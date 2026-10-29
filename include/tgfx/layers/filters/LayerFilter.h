@@ -45,10 +45,15 @@ class LayerFilter : public LayerProperty {
    * positioned within the layer.
    * @param offset If non-null, receives the (x, y) translation of the filtered image relative to
    * the input image origin.
+   * @param inputOrigin The layer-local position that the input image's pixel (0, 0) maps back to.
+   * Together with the input's dimensions this recovers the exact layer-local rect the input image
+   * covers, which geometry-anchored filters (e.g. cross-layer effects) need to place their
+   * sampling math in layer space.
    * @return The filtered image, or nullptr on failure.
    */
   std::shared_ptr<Image> filterImage(std::shared_ptr<Image> input, float scale,
-                                     const Rect& contentBounds, Point* offset = nullptr);
+                                     const Rect& contentBounds, Point* offset = nullptr,
+                                     const Point& inputOrigin = Point::Zero());
 
   /**
    * Returns the bounds of the layer filter after applying it to the scaled layer bounds.
@@ -84,7 +89,8 @@ class LayerFilter : public LayerProperty {
    * parameter semantics.
    */
   virtual std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float scale,
-                                               const Rect& contentBounds, Point* offset) = 0;
+                                               const Rect& contentBounds, Point* offset,
+                                               const Point& inputOrigin) = 0;
 
   /**
    * Marks this filter as dirty and drops any cached state.
