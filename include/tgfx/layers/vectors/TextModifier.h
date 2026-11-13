@@ -139,6 +139,52 @@ class TextModifier : public VectorElement {
    */
   void setAlpha(float value);
 
+  // ==================== Tracking Properties ====================
+
+  /**
+   * Returns the tracking space inserted BEFORE each selected character, in pixels. The space is
+   * scaled by the character's selection factor and accumulated across the line, so partially
+   * selected characters widen the line proportionally. The first character of a line receives
+   * no before-space. Default is 0.
+   */
+  float trackingBefore() const {
+    return _trackingBefore;
+  }
+
+  /**
+   * Sets the tracking space inserted before each selected character, in pixels.
+   */
+  void setTrackingBefore(float value);
+
+  /**
+   * Returns the tracking space inserted AFTER each selected character, in pixels, with the same
+   * line accumulation rules as trackingBefore. The last character of a line receives no
+   * after-space. Default is 0.
+   */
+  float trackingAfter() const {
+    return _trackingAfter;
+  }
+
+  /**
+   * Sets the tracking space inserted after each selected character, in pixels.
+   */
+  void setTrackingAfter(float value);
+
+  /**
+   * Returns the line justification factor that compensates the tracking-induced line growth:
+   * each line starts shifted by -totalTracking * factor. 0 keeps the line start (start/left
+   * alignment), -0.5 keeps the line centered, -1 keeps the line end (end/right alignment).
+   * Default is 0.
+   */
+  float trackingJustify() const {
+    return _trackingJustify;
+  }
+
+  /**
+   * Sets the line justification factor for the tracking compensation.
+   */
+  void setTrackingJustify(float value);
+
   // ==================== Paint Properties ====================
 
   /**
@@ -205,6 +251,9 @@ class TextModifier : public VectorElement {
   float _skewAxis = 0.0f;
   float _rotation = 0.0f;
   float _alpha = 1.0f;
+  float _trackingBefore = 0.0f;
+  float _trackingAfter = 0.0f;
+  float _trackingJustify = 0.0f;
 
   // Paint properties
   std::optional<Color> _fillColor = {};

@@ -174,6 +174,30 @@ void TextModifier::setStrokeWidth(std::optional<float> value) {
   invalidateContent();
 }
 
+void TextModifier::setTrackingBefore(float value) {
+  if (_trackingBefore == value) {
+    return;
+  }
+  _trackingBefore = value;
+  invalidateContent();
+}
+
+void TextModifier::setTrackingAfter(float value) {
+  if (_trackingAfter == value) {
+    return;
+  }
+  _trackingAfter = value;
+  invalidateContent();
+}
+
+void TextModifier::setTrackingJustify(float value) {
+  if (_trackingJustify == value) {
+    return;
+  }
+  _trackingJustify = value;
+  invalidateContent();
+}
+
 void TextModifier::apply(VectorContext* context) {
   auto glyphGeometries = context->getGlyphGeometries();
   if (glyphGeometries.empty()) {
@@ -188,11 +212,79 @@ void TextModifier::apply(VectorContext* context) {
     return;
   }
 
+  // Tracking needs every glyph's selection factor up front: the line-start offset depends on
+  // the whole line's factors, so pass 1 collects them (plus the glyph Y used to detect lines:
+  // glyphs on the same text line share the baseline Y in horizontal layouts).
+  bool hasTracking = _trackingBefore != 0.0f || _trackingAfter != 0.0f;
+  std::vector<float> factors = {};
+  std::vector<float> glyphYs = {};
+  if (hasTracking) {
+    factors.resize(totalCount);
+    glyphYs.resize(totalCount);
+    size_t index = 0;
+    for (auto* geometry : glyphGeometries) {
+      for (auto& glyph : geometry->glyphs) {
+        factors[index] = TextSelector::CalculateCombinedFactor(_selectors, index, totalCount);
+        glyphYs[index] = glyph.matrix.getTranslateY();
+        index++;
+      }
+    }
+  }
+  // Pass 2 computes each line's justification-compensated start offset: the tracking widens a
+  // line, and the justify factor keeps either its start (0), center (-0.5) or end (-1) fixed.
+  std::vector<float> lineStartOffsets = {};
+  if (hasTracking) {
+    lineStartOffsets.resize(totalCount, 0.0f);
+    size_t lineStart = 0;
+    for (size_t i = 1; i <= totalCount; i++) {
+      bool isLineEnd = i == totalCount || glyphYs[i] != glyphYs[lineStart];
+      if (!isLineEnd) {
+        continue;
+      }
+      float trackingLength = 0.0f;
+      for (size_t j = lineStart; j < i; j++) {
+        if (j > lineStart) {
+          trackingLength += _trackingBefore * factors[j];
+        }
+        if (j < i - 1) {
+          trackingLength += _trackingAfter * factors[j];
+        }
+      }
+      float startOffset = -trackingLength * _trackingJustify;
+      for (size_t j = lineStart; j < i; j++) {
+        lineStartOffsets[j] = startOffset;
+      }
+      lineStart = i;
+    }
+  }
+
   size_t globalIndex = 0;
+  float trackingOffset = 0.0f;
+  float currentLineY = 0.0f;
+  bool firstTrackedGlyph = true;
   for (auto* geometry : glyphGeometries) {
     for (auto& glyph : geometry->glyphs) {
-      float factor = TextSelector::CalculateCombinedFactor(_selectors, globalIndex, totalCount);
+      float factor = hasTracking ? factors[globalIndex]
+                                 : TextSelector::CalculateCombinedFactor(_selectors, globalIndex,
+                                                                          totalCount);
+      if (hasTracking) {
+        auto y = glyphYs[globalIndex];
+        if (firstTrackedGlyph || y != currentLineY) {
+          currentLineY = y;
+          firstTrackedGlyph = false;
+          trackingOffset = lineStartOffsets[globalIndex];
+        } else {
+          trackingOffset += _trackingBefore * factor;
+        }
+      }
       if (factor == 0.0f) {
+        // A fully unselected glyph still shifts with the line's accumulated tracking, exactly
+        // like the legacy renderer translates every glyph by the running offset.
+        if (hasTracking && trackingOffset != 0.0f) {
+          Matrix trackingMatrix = Matrix::I();
+          trackingMatrix.postTranslate(trackingOffset, 0.0f);
+          glyph.matrix.preConcat(trackingMatrix);
+        }
         globalIndex++;
         continue;
       }
@@ -218,10 +310,13 @@ void TextModifier::apply(VectorContext* context) {
 
       transform.postRotate(_rotation * factor);
       transform.postTranslate(pivotX, pivotY);
-      transform.postTranslate(_position.x * factor, _position.y * factor);
+      transform.postTranslate(trackingOffset + _position.x * factor, _position.y * factor);
 
       glyph.matrix.preConcat(transform);
 
+      if (hasTracking) {
+        trackingOffset += _trackingAfter * factor;
+      }
       // Apply alpha
       float alphaFactor = (_alpha - 1.0f) * absFactor + 1.0f;
       glyph.style.alpha *= std::max(0.0f, alphaFactor);
