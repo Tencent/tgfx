@@ -250,7 +250,7 @@ void TextModifier::apply(VectorContext* context) {
           trackingLength += _trackingAfter * factors[j];
         }
       }
-      float startOffset = -trackingLength * _trackingJustify;
+      float startOffset = trackingLength * _trackingJustify;
       for (size_t j = lineStart; j < i; j++) {
         lineStartOffsets[j] = startOffset;
       }

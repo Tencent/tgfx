@@ -172,7 +172,7 @@ class TextModifier : public VectorElement {
 
   /**
    * Returns the line justification factor that compensates the tracking-induced line growth:
-   * each line starts shifted by -totalTracking * factor. 0 keeps the line start (start/left
+   * each line starts shifted by totalTracking * factor. 0 keeps the line start (start/left
    * alignment), -0.5 keeps the line centered, -1 keeps the line end (end/right alignment).
    * Default is 0.
    */
