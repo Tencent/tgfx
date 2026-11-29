@@ -145,7 +145,10 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       if (expr.args.empty()) {
         return Fail(error, "a construct expression has no arguments");
       }
-      if (sameArgument) {
+      // GLSL, MSL and WGSL splat a single argument across the constructor's components; HLSL has
+      // no such form (float4(1.0) is "incorrect number of arguments"), so every argument is
+      // spelled there.
+      if (sameArgument && language != ShaderLibraryLanguage::HLSL) {
         out += args[0];
       } else {
         for (size_t index = 0; index < args.size(); ++index) {
@@ -187,6 +190,24 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
         *expression = std::string(expr.binaryOp == IRBinaryOp::Min ? "min(" : "max(") + left +
                       ", " + right + ")";
         return true;
+      }
+      // HLSL has no matrix-vector operator: `mat * vec` is a type error and the product is spelled
+      // mul(mat, vec). GLSL, MSL and WGSL all accept the infix form.
+      if (expr.binaryOp == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL) {
+        const auto leftType = expr.args[0] < program.values.size()
+                                  ? program.values[expr.args[0]].type
+                                  : SLType::Void;
+        const auto rightType = expr.args[1] < program.values.size()
+                                   ? program.values[expr.args[1]].type
+                                   : SLType::Void;
+        const bool leftMatrix = leftType == SLType::Float2x2 || leftType == SLType::Float3x3 ||
+                                leftType == SLType::Float4x4;
+        const bool rightMatrix = rightType == SLType::Float2x2 || rightType == SLType::Float3x3 ||
+                                 rightType == SLType::Float4x4;
+        if (leftMatrix || rightMatrix) {
+          *expression = "mul(" + left + ", " + right + ")";
+          return true;
+        }
       }
       const char* op = nullptr;
       switch (expr.binaryOp) {
@@ -237,7 +258,10 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       // shared reader expresses with the identity swizzle code. A clamped sample carries the
       // subset uniform (the stricter of the strict/draw pair rides the call) with clamp on.
       const int32_t swizzleCode = expr.samplerSwizzleCode < 0 ? 0 : expr.samplerSwizzleCode;
-      std::string subset = std::string(ValueTypeName(language, SLType::Float4)) + "(0.0)";
+      // HLSL has no single-argument splat constructor, so the absent subset is spelled in full.
+      std::string subset = language == ShaderLibraryLanguage::HLSL
+                               ? std::string("float4(0.0, 0.0, 0.0, 0.0)")
+                               : std::string(ValueTypeName(language, SLType::Float4)) + "(0.0)";
       std::string clampOn = "0";
       if (expr.subsetClamped) {
         const ValueID subsetValue =

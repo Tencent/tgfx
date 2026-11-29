@@ -18,7 +18,9 @@
 
 #include "StageCompiler.h"
 #include <cstring>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace tgfx {
 

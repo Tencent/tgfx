@@ -88,8 +88,11 @@ inline const char* ValueBuiltinName(ShaderLibraryLanguage language, IRBuiltin bu
       return "gl_FragCoord";
     case ShaderLibraryLanguage::MSL:
     case ShaderLibraryLanguage::WGSL:
-    case ShaderLibraryLanguage::HLSL:
       return "in.position";
+    case ShaderLibraryLanguage::HLSL:
+      // `in` is a parameter modifier in HLSL, so the stage input cannot carry that name: the
+      // Direct3D shell names its parameter stage_input instead.
+      return "stage_input.position";
     default:
       return "";
   }

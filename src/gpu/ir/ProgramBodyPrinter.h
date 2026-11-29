@@ -59,6 +59,16 @@ class ProgramBodyPrinter {
     return {ShaderLibraryLanguage::WGSL, "out.position", "discard;", true};
   }
 
+  /// The HLSL spellings: the depth range differs from GLSL's and the store already writes z = 0, the
+  /// discard keeps the GLSL statement, and the position lands in the stage-output struct the shell
+  /// declares. The y axis flips like the MSL and WGSL routes (without it the rendered surface
+  /// comes out upside down, which a per-pixel comparison against the GLSL route shows directly).
+  /// `in` and `out` are parameter modifiers in HLSL, so neither can name a variable: the shell's
+  /// stage input is `stage_input` and its output is `stage_output`.
+  static BodyPrintTraits HLSLTraits() {
+    return {ShaderLibraryLanguage::HLSL, "stage_output.position", "discard;", true};
+  }
+
   /// Renames the printable values in place: two emitters that named a value alike (or left it
   /// nameless) get stable generated names, so a printed reference and a printed definition can
   /// only match when they are the same value. Interface-owned names and builtin outputs keep

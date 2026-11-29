@@ -19,6 +19,8 @@
 #include "compile/SPIRVLibrary.h"
 #include <cstring>
 #include <set>
+#include <unordered_map>
+#include <vector>
 #include "compile/StageCompiler.h"
 #include "gpu/ShaderBindingLayout.h"
 

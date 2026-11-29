@@ -1334,6 +1334,217 @@ static void MakeWgslParametersMutable(std::string* block) {
   block->insert(brace + 1, "\n" + copies);
 }
 
+// Cuts a translated module's leftover text into top-level definitions. A declaration without a
+// body is a module-local constant the dummy main used: its names are per-module, so it is dropped
+// rather than shared. Shared by the HLSL section (the MSL splitter predates it and keeps its own
+// copy).
+bool SplitTopLevelBlocks(const std::string& body, std::vector<std::string>* blocks,
+                         std::string* error) {
+  size_t index = 0;
+  while (index < body.size()) {
+    while (index < body.size() && std::isspace(static_cast<unsigned char>(body[index])) != 0) {
+      ++index;
+    }
+    if (index >= body.size()) {
+      break;
+    }
+    const size_t start = index;
+    const size_t open = body.find('{', index);
+    const size_t semi = body.find(';', index);
+    if (open == std::string::npos && semi == std::string::npos) {
+      break;
+    }
+    if (semi != std::string::npos && (open == std::string::npos || semi < open)) {
+      index = semi + 1;
+      continue;
+    }
+    int depth = 0;
+    size_t end = open;
+    for (; end < body.size(); ++end) {
+      if (body[end] == '{') {
+        ++depth;
+      } else if (body[end] == '}') {
+        --depth;
+        if (depth == 0) {
+          ++end;
+          break;
+        }
+      }
+    }
+    const std::string header = body.substr(start, open - start);
+    const bool initializer =
+        header.find('=') != std::string::npos && header.find("struct ") == std::string::npos;
+    if (initializer ||
+        (header.find("struct ") == std::string::npos && header.find('(') == std::string::npos)) {
+      while (end < body.size() && body[end] != ';') {
+        ++end;
+      }
+      index = end < body.size() ? end + 1 : end;
+      continue;
+    }
+    const bool isStruct = header.find("struct ") != std::string::npos;
+    if (isStruct && end < body.size() && body[end] == ';') {
+      ++end;
+    }
+    blocks->push_back(body.substr(start, end - start));
+    index = end;
+  }
+  if (blocks->empty()) {
+    *error = "the translated module carries no blocks";
+    return false;
+  }
+  return true;
+}
+
+// Removes the Direct3D preamble, the entry wrapper and the module-level declarations, then cuts
+// the rest into top-level blocks. The functions the catalog declares are the only thing that
+// travels: the stage shell supplies the cbuffer, the sampler bindings and main, and the entry
+// wrapper's SPIRV_Cross structs would collide with them.
+bool CollectHlslBlocks(const std::string& hlsl, std::vector<std::string>* blocks,
+                       std::string* error) {
+  std::string body = {};
+  bool skippingStruct = false;
+  bool skippingFunction = false;
+  int functionDepth = 0;
+  size_t lineStart = 0;
+  while (lineStart <= hlsl.size()) {
+    size_t lineEnd = hlsl.find('\n', lineStart);
+    if (lineEnd == std::string::npos) {
+      lineEnd = hlsl.size();
+    }
+    const std::string line = hlsl.substr(lineStart, lineEnd - lineStart);
+    const size_t first = line.find_first_not_of(" \t");
+    const std::string trimmed = first == std::string::npos ? "" : line.substr(first);
+    if (skippingStruct) {
+      if (trimmed.find("};") != std::string::npos) {
+        skippingStruct = false;
+      }
+    } else if (skippingFunction) {
+      for (const char character : line) {
+        if (character == '{') {
+          ++functionDepth;
+        } else if (character == '}') {
+          --functionDepth;
+          if (functionDepth == 0) {
+            skippingFunction = false;
+          }
+        }
+      }
+    } else if (trimmed.empty() || trimmed[0] == '#') {
+      // Includes, line markers and pragmas belong to the module the assembler builds.
+    } else if (trimmed.rfind("struct SPIRV_Cross_", 0) == 0 ||
+               trimmed.rfind("struct spirv_", 0) == 0) {
+      if (trimmed.find("};") == std::string::npos) {
+        skippingStruct = true;
+      }
+    } else if (trimmed.find("main(") != std::string::npos) {
+      // The entry wrapper (main, frag_main, vert_main): its signature may span lines, so entering
+      // the skip is unconditional and the brace count starts at the first '{' the head carries.
+      functionDepth = 0;
+      bool opened = false;
+      for (const char character : line) {
+        if (character == '{') {
+          ++functionDepth;
+          opened = true;
+        } else if (character == '}' && opened) {
+          --functionDepth;
+        }
+      }
+      skippingFunction = !(opened && functionDepth == 0);
+    } else if (trimmed.rfind("static ", 0) == 0 && trimmed.find('(') == std::string::npos) {
+      // A module-level constant or resource the dummy main carried: per-module, never shared.
+      if (trimmed.find(';') == std::string::npos) {
+        skippingStruct = true;
+      }
+    } else {
+      body += line;
+      body += '\n';
+    }
+    if (lineEnd == hlsl.size()) {
+      break;
+    }
+    lineStart = lineEnd + 1;
+  }
+  return SplitTopLevelBlocks(body, blocks, error);
+}
+
+// Translates every catalog function to HLSL, keyed by the name the GLSL source declares. The walk
+// is the MSL section's (each function wrapped in a complete shader, compiled and translated), with
+// the HLSL writer in place of the MSL one. The skip list is the MSL one: the rect and external
+// samplers and the entry-coupled readers have no Direct3D form either.
+bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
+                      std::map<std::string, std::string>* hlslByName, std::string* support,
+                      std::string* error) {
+  std::set<std::string> catalogNames = {};
+  for (const auto& entry : entries) {
+    catalogNames.insert(entry.name);
+  }
+  uint32_t moduleIndex = 0;
+  for (const auto& entry : entries) {
+    if (IsMslSkippedFunction(entry)) {
+      hlslByName->insert({entry.name, ""});
+      continue;
+    }
+    std::set<std::string> done = {};
+    std::vector<const CatalogEntry*> ordered = {};
+    if (!CollectMslOrder(entries, entry, &done, &ordered, error)) {
+      return false;
+    }
+    const std::string glsl = BuildMslModuleGLSL(entry, ordered, error);
+    if (glsl.empty()) {
+      return false;
+    }
+    const auto& spirv = compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog_hlsl",
+                                               moduleIndex++, false);
+    if (!spirv.success) {
+      *error = "HLSL section, " + entry.name + ": GLSL to SPIR-V: " + spirv.error;
+      return false;
+    }
+    const auto& hlsl = compiler->translateHLSL(spirv.spirv, ShaderStageType::Fragment);
+    if (!hlsl.success) {
+      *error = "HLSL section, " + entry.name + ": SPIR-V to HLSL: " + hlsl.error;
+      return false;
+    }
+    std::vector<std::string> blocks = {};
+    if (!CollectHlslBlocks(hlsl.text, &blocks, error)) {
+      *error = "HLSL section, " + entry.name + ": " + *error;
+      return false;
+    }
+    bool found = false;
+    for (const auto& block : blocks) {
+      const std::string name = BlockName(block);
+      if (catalogNames.find(name) == catalogNames.end()) {
+        // A helper the translator emitted for this function alone: the support text carries it
+        // once, ahead of every function the assembler pulls.
+        if (support->find(block) == std::string::npos) {
+          *support += block;
+          *support += '\n';
+        }
+        continue;
+      }
+      if (name == entry.name) {
+        found = true;
+      }
+      hlslByName->emplace(name, block);
+    }
+    if (!found) {
+      if (const char* dumpDir = std::getenv("TGFX_HLSL_DUMP")) {
+        std::ofstream dump(std::string(dumpDir) + "/" + entry.name + ".hlsl", std::ios::binary);
+        dump << hlsl.text;
+      }
+      *error = "HLSL section, " + entry.name + ": the translated module lost the function";
+      return false;
+    }
+  }
+  for (const auto& name : catalogNames) {
+    if (hlslByName->find(name) == hlslByName->end()) {
+      *error = "HLSL section: '" + name + "' was never translated";
+      return false;
+    }
+  }
+  return true;
+}
+
 bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
                       std::map<std::string, std::string>* wgslByName, std::string* support,
                       std::string* error) {
@@ -1750,7 +1961,7 @@ bool AppendSpirvSection(const std::string& shaderDir,
 }  // namespace
 
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withWgsl, bool withSpirv,
+                              StageCompiler* compiler, bool withWgsl, bool withHlsl, bool withSpirv,
                               std::string* error) {
   if (error == nullptr) {
     return false;
@@ -1837,12 +2048,39 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
     }
   }
 
+  LibrarySection hlsl = {};
+  hlsl.language = ShaderLibraryLanguage::HLSL;
+  if (withHlsl) {
+    if (compiler == nullptr) {
+      *error = "the HLSL section needs the stage compiler";
+      return false;
+    }
+    std::map<std::string, std::string> hlslByName = {};
+    std::string hlslSupport = {};
+    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslSupport, error)) {
+      return false;
+    }
+    hlsl.entries.reserve(sorted.size() + 1);
+    for (const CatalogEntry* entry : sorted) {
+      const auto found = hlslByName.find(entry->name);
+      if (found == hlslByName.end()) {
+        *error = "HLSL section: '" + entry->name + "' was never translated";
+        return false;
+      }
+      AppendLibraryEntry(&hlsl, entry->name, found->second, RequiresOf(*entry));
+    }
+    AppendLibraryEntry(&hlsl, "__hlsl_support__", hlslSupport, "");
+  }
+
   std::vector<LibrarySection*> sections = {&glsl};
   if (compiler != nullptr) {
     sections.push_back(&msl);
   }
   if (withWgsl) {
     sections.push_back(&wgsl);
+  }
+  if (withHlsl) {
+    sections.push_back(&hlsl);
   }
   if (withSpirv) {
     sections.push_back(&spirv);

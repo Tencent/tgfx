@@ -94,6 +94,8 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   BodyPrintTraits bodyTraits = ProgramBodyPrinter::GLSLTraits();
   if (traits.language == ShaderLibraryLanguage::MSL) {
     bodyTraits = ProgramBodyPrinter::MSLTraits();
+  } else if (traits.language == ShaderLibraryLanguage::HLSL) {
+    bodyTraits = ProgramBodyPrinter::HLSLTraits();
   } else if (libraryTraits) {
     bodyTraits = ProgramBodyPrinter::WGSLTraits();
   }
