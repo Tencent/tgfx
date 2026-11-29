@@ -17,13 +17,13 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPrinter.h"
-#include "core/utils/Log.h"
 #include "GLSLOperatorEmitter.h"
+#include "core/utils/Log.h"
 #include "gpu/ProgramBuilder.h"
-#include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ShaderBuilder.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
+#include "gpu/ir/ProgramBodyPrinter.h"
 
 namespace tgfx {
 namespace {
@@ -111,7 +111,9 @@ std::string GLSLPrinter::PrintStage(const ProgramBuilder& programBuilder, Shader
   AppendSection(&out, outputs);
   AppendSection(&out, builder.functions());
   AppendSection(&out, builder.mainHeader());
-  AppendSection(&out, builder.code());
+  // The assembled body carries no closing brace: the printer that opens the function shell also
+  // closes it, so the MSL and WGSL shells can append their own epilogues before the brace.
+  AppendSection(&out, builder.code() + "}\n");
   return out;
 }
 

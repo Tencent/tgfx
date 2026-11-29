@@ -96,8 +96,6 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
     *fragmentBody += std::string(CUSTOM_COLOR_OUTPUT_NAME) + " = " + CUSTOM_COLOR_OUTPUT_NAME +
                      "." + swizzle.c_str() + ";\n";
   }
-  *vertexBody += "}\n";
-  *fragmentBody += "}\n";
   return true;
 }
 }  // namespace tgfx
