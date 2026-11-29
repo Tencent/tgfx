@@ -163,6 +163,7 @@ VulkanRenderPipeline::VulkanRenderPipeline(VulkanGPU* gpu,
   for (auto& entry : descriptor.layout.textureSamplers) {
     textureUnits[entry.binding] = textureUnit++;
     textureBindingSet.insert(entry.binding);
+    textureBindingOrder.push_back(entry.binding);
   }
   auto vertexShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.fragment.module);
@@ -217,7 +218,10 @@ unsigned VulkanRenderPipeline::getTextureIndex(unsigned binding) const {
   if (result != textureUnits.end()) {
     return result->second;
   }
-  return binding;
+  // An undeclared binding used to fall back to the binding number itself, which silently
+  // masked numbering mismatches (the generic layer's sequential numbers vs the SPIR-V layout
+  // numbers). It is now an explicit error the caller logs and skips.
+  return 0xFFFFFFFFu;
 }
 
 const UniformSlotMapping* VulkanRenderPipeline::getUniformSlots(unsigned binding) const {

@@ -385,13 +385,19 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   // (skip retainResource when the same view/sampler is already bound at that unit) is preserved
   // here, at the flush site, since setTexture no longer has a physical unit to key it against.
   for (auto& [binding, pending] : lastBound.pendingTextures) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(binding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
+    // The generic layer numbers the samplers sequentially (0..N-1) and the pipeline's
+    // declaration order assigns unit i to the i-th declared binding, so the sequence number
+    // is the unit directly. A number past the declaration is a bug to report, not a slot to
+    // guess at: the old undeclared-binding fallback silently masked numbering mismatches.
+    const auto declaredCount = lastBound.pipeline->getTextureBindingOrder().size();
+    if (binding >= declaredCount) {
+      LOGE("VulkanRenderPass: texture binding %u exceeds the %zu samplers the pipeline declared",
+           binding, declaredCount);
       continue;
     }
     auto view = pending.texture->vulkanImageView();
     auto samp = pending.sampler->vulkanSampler();
-    auto& tb = lastBound.textureBindings[unitIndex];
+    auto& tb = lastBound.textureBindings[binding];
     if (tb.imageView == view && tb.sampler == samp) {
       continue;
     }
@@ -461,23 +467,47 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     }
   }
 
-  // Write texture/sampler descriptors into set 2. Binding index equals the texture unit index
-  // (both start from 0), so no offset translation is needed.
-  for (auto userBinding : lastBound.pipeline->getTextureBindings()) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(userBinding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
-      continue;
+  // Write texture/sampler descriptors into set 2: the i-th declared binding takes unit i
+  // (and the set's binding number i), the same order the generic layer's sequential
+  // setTexture() numbering follows.
+  const auto& declarationOrder = lastBound.pipeline->getTextureBindingOrder();
+  for (size_t unit = 0; unit < declarationOrder.size(); ++unit) {
+    VkImageView view = VK_NULL_HANDLE;
+    VkSampler samp = VK_NULL_HANDLE;
+    if (unit < lastBound.textureBindings.size()) {
+      auto& tb = lastBound.textureBindings[unit];
+      view = tb.imageView;
+      samp = tb.sampler;
     }
-    auto& tb = lastBound.textureBindings[unitIndex];
-    if (tb.imageView == VK_NULL_HANDLE || tb.sampler == VK_NULL_HANDLE) {
-      continue;
+    if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
+      // One rule for every declared binding: an unfilled slot still writes a descriptor (the
+      // first bound texture) instead of leaving the binding uninitialized. SwiftShader reads
+      // a null device pointer from an unwritten descriptor and crashes; a real driver reports
+      // a validation error. The LOGE keeps the bug visible while the draw survives.
+      LOGE("VulkanRenderPass: sampler binding %zu has no texture; reusing the first bound one",
+           unit);
+      bool found = false;
+      for (const auto& candidate : lastBound.textureBindings) {
+        if (candidate.imageView != VK_NULL_HANDLE && candidate.sampler != VK_NULL_HANDLE) {
+          view = candidate.imageView;
+          samp = candidate.sampler;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        // Every slot is empty: the pipeline declares samplers nobody bound at all.
+        LOGE("VulkanRenderPass: the pipeline declares %zu samplers but none was bound",
+             declarationOrder.size());
+        continue;
+      }
     }
     // All sampled textures use GENERAL layout, consistent with the layout set by writeTexture().
-    imageInfos.push_back({tb.sampler, tb.imageView, VK_IMAGE_LAYOUT_GENERAL});
+    imageInfos.push_back({samp, view, VK_IMAGE_LAYOUT_GENERAL});
     VkWriteDescriptorSet write = {};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = texSet;
-    write.dstBinding = unitIndex;
+    write.dstBinding = static_cast<uint32_t>(unit);
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &imageInfos.back();

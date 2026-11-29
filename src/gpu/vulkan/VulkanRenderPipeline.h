@@ -83,6 +83,14 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
     return textureBindingSet;
   }
 
+  /// The declared sampler bindings in declaration order: the i-th entry is the binding the
+  /// generic layer's i-th setTexture() call targets. The generic layer numbers the samplers
+  /// sequentially, so the declaration order — not the binding numbers — is the contract
+  /// between the two layers.
+  const std::vector<unsigned>& getTextureBindingOrder() const {
+    return textureBindingOrder;
+  }
+
  protected:
   void onRelease(VulkanGPU* gpu) override;
 
@@ -104,6 +112,7 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
   std::unordered_map<unsigned, unsigned> textureUnits = {};
   std::map<unsigned, UniformSlotMapping> uniformSlots = {};
   std::unordered_set<unsigned> textureBindingSet = {};
+  std::vector<unsigned> textureBindingOrder = {};
 
   friend class VulkanGPU;
 };
