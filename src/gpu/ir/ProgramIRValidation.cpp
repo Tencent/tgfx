@@ -58,7 +58,7 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
     *error = "an integer constant must have int type";
     return false;
   }
-  if (expr.kind == IRExprKind::Swizzle && (expr.args.size() != 1 || expr.swizzle.empty())) {
+  if (expr.kind == IRExprKind::Swizzle && (expr.args.size() != 1 || expr.mask.count == 0)) {
     *error = "a swizzle needs one operand and a swizzle spelling";
     return false;
   }
@@ -84,32 +84,10 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
         components = 1;
         break;
     }
-    for (const char character : expr.swizzle) {
-      uint32_t component = 4;
-      switch (character) {
-        case 'x':
-        case 'r':
-          component = 0;
-          break;
-        case 'y':
-        case 'g':
-          component = 1;
-          break;
-        case 'z':
-        case 'b':
-          component = 2;
-          break;
-        case 'w':
-        case 'a':
-          component = 3;
-          break;
-        default:
-          component = 4;
-          break;
-      }
+    for (size_t index = 0; index < expr.mask.count; ++index) {
+      const auto component = expr.mask.components[index];
       if (component >= components) {
-        *error = "a swizzle reads component '" + std::string(1, character) + "' of a type with " +
-                 std::to_string(components) + " components";
+        *error = "a swizzle reads a component the operand does not have";
         return false;
       }
     }

@@ -112,6 +112,38 @@ enum class IRExprKind : uint8_t {
   Convert,
 };
 
+/// A component selection: up to four component indices (0 = x/r … 3 = w/a) and their count. A
+/// value of 4 marks a component the construction must reject.
+struct SwizzleMask {
+  uint8_t components[4] = {0, 0, 0, 0};
+  uint8_t count = 0;
+};
+
+/// The spelling of a component selection ("xyzw" / "rgba"): the languages share it, so a printed
+/// expression never re-parses the mask.
+inline std::string SwizzleText(const SwizzleMask& mask) {
+  std::string text = {};
+  for (size_t index = 0; index < mask.count; ++index) {
+    switch (mask.components[index]) {
+      case 0:
+        text += 'x';
+        break;
+      case 1:
+        text += 'y';
+        break;
+      case 2:
+        text += 'z';
+        break;
+      case 3:
+        text += 'w';
+        break;
+      default:
+        break;
+    }
+  }
+  return text;
+}
+
 /// One typed expression. Values are always referenced by ValueID; the constant payload is kept as
 /// IEEE-754 bits so text backends cannot lose precision before they format it.
 struct IRExpr {
@@ -123,7 +155,7 @@ struct IRExpr {
   uint32_t constantBits = 0;
   OperatorID op = INVALID_OPERATOR_ID;
   IRBinaryOp binaryOp = IRBinaryOp::Add;
-  std::string swizzle = {};
+  SwizzleMask mask = {};
   IRBuiltin builtin = IRBuiltin::FragCoord;
   SLType samplerType = SLType::Void;
   int32_t samplerSwizzleCode = -1;

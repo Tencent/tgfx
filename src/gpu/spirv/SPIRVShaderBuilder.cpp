@@ -40,25 +40,6 @@ bool Fail(std::string* error, const std::string& message) {
   return false;
 }
 
-int SwizzleIndex(char component) {
-  switch (component) {
-    case 'x':
-    case 'r':
-      return 0;
-    case 'y':
-    case 'g':
-      return 1;
-    case 'z':
-    case 'b':
-      return 2;
-    case 'w':
-    case 'a':
-      return 3;
-    default:
-      return -1;
-  }
-}
-
 bool IsFloatVector(SLType type) {
   return type == SLType::Float || type == SLType::Float2 || type == SLType::Float3 ||
          type == SLType::Float4;
@@ -1376,7 +1357,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       return id;
     }
     case IRExprKind::Swizzle: {
-      if (expr.args.size() != 1 || expr.swizzle.empty()) {
+      if (expr.args.size() != 1 || expr.mask.count == 0) {
         Fail(error, "a swizzle needs one source and a swizzle spelling");
         return 0;
       }
@@ -1385,13 +1366,13 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         return 0;
       }
       std::vector<uint32_t> indices = {};
-      for (const auto component : expr.swizzle) {
-        const auto index = SwizzleIndex(component);
-        if (index < 0) {
+      for (size_t index = 0; index < expr.mask.count; ++index) {
+        const auto component = expr.mask.components[index];
+        if (component > 3) {
           Fail(error, "the swizzle contains an unsupported component");
           return 0;
         }
-        indices.push_back(static_cast<uint32_t>(index));
+        indices.push_back(component);
       }
       const auto type = TypeId(expr.type, error);
       if (type == 0) {

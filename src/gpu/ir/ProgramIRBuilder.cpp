@@ -245,12 +245,42 @@ ValueID ProgramIRBuilder::CreateLoad(ValueID source, SLType type, Precision prec
   return result;
 }
 
+static uint8_t SwizzleComponent(char character) {
+  switch (character) {
+    case 'x':
+    case 'r':
+      return 0;
+    case 'y':
+    case 'g':
+      return 1;
+    case 'z':
+    case 'b':
+      return 2;
+    case 'w':
+    case 'a':
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+static SwizzleMask MakeSwizzleMask(const std::string& swizzle) {
+  SwizzleMask mask = {};
+  for (const char character : swizzle) {
+    if (mask.count >= 4) {
+      break;
+    }
+    mask.components[mask.count++] = SwizzleComponent(character);
+  }
+  return mask;
+}
+
 ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, SLType type, std::string swizzle) {
   IRExpr expr = {};
   expr.kind = IRExprKind::Swizzle;
   expr.type = type;
   expr.args = {source};
-  expr.swizzle = std::move(swizzle);
+  expr.mask = MakeSwizzleMask(swizzle);
   return AddExpr(std::move(expr));
 }
 

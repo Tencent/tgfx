@@ -121,7 +121,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       if (!GLSLOperatorEmitter::EmitValue(program, expr.args[0], &source, error, language)) {
         return false;
       }
-      *expression = source + "." + expr.swizzle;
+      *expression = source + "." + SwizzleText(expr.mask);
       return true;
     }
     case IRExprKind::Construct: {
