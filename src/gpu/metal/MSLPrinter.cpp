@@ -104,24 +104,6 @@ void ReplaceCallName(std::string* text, const std::string& name) {
   ReplaceCallNameWith(text, name, name + "Impl");
 }
 
-void DropWordWithSpace(std::string* text, const char* word) {
-  const std::string needle(word);
-  size_t offset = 0;
-  while ((offset = text->find(needle, offset)) != std::string::npos) {
-    const bool leftOk = offset == 0 || !IsWordChar((*text)[offset - 1]);
-    size_t end = offset + needle.size();
-    const bool rightOk = end >= text->size() || !IsWordChar((*text)[end]);
-    if (leftOk && rightOk) {
-      while (end < text->size() && ((*text)[end] == ' ' || (*text)[end] == '\t')) {
-        ++end;
-      }
-      text->erase(offset, end - offset);
-    } else {
-      offset = end;
-    }
-  }
-}
-
 // texture(NAME, coord) reads through the combined GLSL sampler; MSL splits the sampler into the
 // texture and the sampler state, so every call site names both.
 void RewriteTextureCalls(std::string* text) {
@@ -161,27 +143,12 @@ void RewriteTextureCalls(std::string* text) {
   }
 }
 
-// The GLSL statement text the processors emitted, spelled as MSL.
+// The statement text the printers emitted, spelled as MSL. The body printers and the library
+// section already spell the types, the declarations, the discard statement and the builtin call
+// names in MSL form, so the rewrite only carries what the printed text cannot know: the sampler
+// split MSL applies at every call site.
 std::string RewriteBody(const std::string& text, const MslCallSite& callSite) {
   std::string out = text;
-  DropWordWithSpace(&out, "highp");
-  DropWordWithSpace(&out, "mediump");
-  DropWordWithSpace(&out, "lowp");
-  ReplaceWord(&out, "vec2", "float2");
-  ReplaceWord(&out, "vec3", "float3");
-  ReplaceWord(&out, "vec4", "float4");
-  ReplaceWord(&out, "ivec2", "int2");
-  ReplaceWord(&out, "ivec3", "int3");
-  ReplaceWord(&out, "ivec4", "int4");
-  ReplaceWord(&out, "bvec2", "bool2");
-  ReplaceWord(&out, "bvec3", "bool3");
-  ReplaceWord(&out, "bvec4", "bool4");
-  ReplaceWord(&out, "mat3", "float3x3");
-  ReplaceWord(&out, "mat4", "float4x4");
-  ReplaceWord(&out, "discard;", "discard_fragment();");
-  // GLSL inversesqrt is MSL rsqrt; the parenthesis follows the name, so the call-name form fits.
-  ReplaceCallNameWith(&out, "inversesqrt", "rsqrt");
-
   for (const auto& name : callSite.samplerFunctions) {
     ReplaceCallName(&out, name);
   }
