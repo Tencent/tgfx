@@ -1383,9 +1383,11 @@ std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float
 std::optional<Rect> Layer::getStyleSourceFallbackBounds(const DrawArgs& args, float contentScale) {
   Rect localBounds = Rect::MakeEmpty();
   if (args.renderRects != nullptr && !args.renderRects->empty()) {
-    auto globalMatrix = getGlobalMatrix();
-    Matrix3D globalToLocal = {};
-    if (!globalMatrix.invert(&globalToLocal)) {
+    // The layer lies on its local z=0 plane, so invert the plane homography instead of the full
+    // 3D transform. A full inverse would map world points through a local z the layer never uses.
+    auto planeMatrix = getGlobalMatrix().asMatrix();
+    Matrix globalToLocal = {};
+    if (!planeMatrix.invert(&globalToLocal)) {
       return std::nullopt;
     }
     for (const auto& renderRect : *args.renderRects) {

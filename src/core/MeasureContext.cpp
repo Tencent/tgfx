@@ -25,6 +25,24 @@
 #include "utils/MathExtra.h"
 
 namespace tgfx {
+// TextShape merges every outline before stroking, so the stroke follows each glyph's transform.
+// Atlas glyphs instead rasterize with the stroke already applied and transform the result. A
+// non-unit glyph scale exposes that difference, so those runs need per-glyph measurement.
+static bool HasScaledGlyphTransform(const TextBlob& textBlob) {
+  for (auto run : textBlob) {
+    if (!HasComplexTransform(run) || !HasOnlyAxisAlignedRotation(run)) {
+      continue;
+    }
+    for (size_t index = 0; index < run.glyphCount; index++) {
+      auto scale = GetGlyphMatrix(run, index).getMaxScale();
+      if (!FloatNearlyEqual(scale, 1.0f)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 static Rect MeasureFallbackTextStrokeBounds(const TextBlob& textBlob, const Matrix& matrix,
                                             const Stroke& stroke) {
   Rect result = {};
@@ -37,12 +55,25 @@ static Rect MeasureFallbackTextStrokeBounds(const TextBlob& textBlob, const Matr
       if (font.hasOutlines() && !isColor) {
         Path glyphPath = {};
         if (font.getPath(glyphID, &glyphPath)) {
-          glyphPath.transform(glyphMatrix);
-          auto resolutionScale = matrix.getMaxScale() * glyphMatrix.getMaxScale();
-          if (stroke.applyToPath(&glyphPath, resolutionScale)) {
-            glyphPath.transform(matrix);
-            result.join(glyphPath.getBounds());
-            continue;
+          auto glyphShape = Shape::MakeFrom(std::move(glyphPath));
+          if (glyphShape != nullptr) {
+            // Atlas glyphs stroke in glyph space before the transform, while path fallback strokes
+            // the transformed outline. An atlas miss can switch render paths, so cover both.
+            auto strokeFirst =
+                Shape::ApplyMatrix(Shape::ApplyStroke(glyphShape, &stroke), glyphMatrix);
+            auto transformFirst =
+                Shape::ApplyStroke(Shape::ApplyMatrix(glyphShape, glyphMatrix), &stroke);
+            Rect glyphBounds = {};
+            if (strokeFirst != nullptr) {
+              glyphBounds.join(strokeFirst->getPath().getBounds());
+            }
+            if (transformFirst != nullptr) {
+              glyphBounds.join(transformFirst->getPath().getBounds());
+            }
+            if (!glyphBounds.isEmpty()) {
+              result.join(matrix.mapRect(glyphBounds));
+              continue;
+            }
           }
         }
       }
@@ -117,6 +148,11 @@ void MeasureContext::drawShape(std::shared_ptr<Shape> shape, const Matrix& matri
                                const ClipStack& clip, const Brush&, const Stroke* stroke) {
   DEBUG_ASSERT(shape != nullptr);
   auto localBounds = useTightBounds ? shape->getPath().getBounds() : shape->getBounds();
+  if (useTightBounds && localBounds.isEmpty()) {
+    // Deferred shapes can fail to produce a path, for example a TextBlob with a missing glyph.
+    // Keep their conservative bounds rather than dropping the fill extent entirely.
+    localBounds = shape->getBounds();
+  }
   if (stroke) {
     ApplyStrokeToBounds(*stroke, &localBounds, matrix, !HasNoMiterReach(*shape));
   }
@@ -147,28 +183,30 @@ void MeasureContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matr
   if (useTightBounds) {
     auto deviceBounds = textBlob->getTightBounds(&matrix);
     if (stroke != nullptr) {
-      // Outline glyphs stroke their paths, while color glyphs ignore the stroke. Join both extents
-      // so mixed text keeps the unstroked color glyph bounds as well.
-      auto textShape = Shape::MakeFrom(textBlob);
-      if (textShape != nullptr) {
-        bool measuredStroke = false;
-        auto strokedShape = Shape::ApplyStroke(textShape, stroke);
-        if (strokedShape != nullptr) {
-          auto strokedPath = strokedShape->getPath();
-          if (!strokedPath.isEmpty()) {
-            strokedPath.transform(matrix);
-            deviceBounds.join(strokedPath.getBounds());
-            measuredStroke = true;
+      bool measuredStroke = false;
+      if (!HasScaledGlyphTransform(*textBlob)) {
+        // Outline glyphs stroke their paths, while color glyphs ignore the stroke. Join both
+        // extents so mixed text keeps the unstroked color glyph bounds as well.
+        auto textShape = Shape::MakeFrom(textBlob);
+        if (textShape != nullptr) {
+          auto strokedShape = Shape::ApplyStroke(textShape, stroke);
+          if (strokedShape != nullptr) {
+            auto strokedPath = strokedShape->getPath();
+            if (!strokedPath.isEmpty()) {
+              strokedPath.transform(matrix);
+              deviceBounds.join(strokedPath.getBounds());
+              measuredStroke = true;
+            }
           }
         }
-        if (!measuredStroke) {
-          // TextShape builds all glyph paths together, so one failed glyph drops the whole outline.
-          // Rebuild the stroke extent per glyph so one failed glyph does not discard every valid
-          // glyph's tight bounds.
-          auto fallbackBounds = MeasureFallbackTextStrokeBounds(*textBlob, matrix, *stroke);
-          addDeviceBounds(clip, fallbackBounds);
-          return;
-        }
+      }
+      if (!measuredStroke) {
+        // TextShape builds all glyph paths together, so one failed glyph drops the whole outline.
+        // Scaled per-glyph transforms also need both stroke orders. Rebuild the extent per glyph
+        // so neither case discards every valid glyph's tight bounds.
+        auto fallbackBounds = MeasureFallbackTextStrokeBounds(*textBlob, matrix, *stroke);
+        addDeviceBounds(clip, fallbackBounds);
+        return;
       }
     }
     addDeviceBounds(clip, deviceBounds);

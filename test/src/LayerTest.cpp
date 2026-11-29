@@ -8442,6 +8442,115 @@ TGFX_TEST(LayerTest, GeometryTightBoundsFallbackWhenTextPathIsUnavailable) {
   EXPECT_NEAR(measuredBounds.bottom, expectedBounds.bottom, 0.1f);
 }
 
+TGFX_TEST(LayerTest, GeometryTightBoundsFallbackWhenShapePathIsUnavailable) {
+  PathTypefaceBuilder builder;
+  Path glyph = {};
+  glyph.addRect(Rect::MakeXYWH(0.0f, -10.0f, 10.0f, 10.0f));
+  auto glyphID = builder.addGlyph(glyph, 20.0f);
+  GlyphID glyphs[] = {glyphID, 0};
+  Point positions[] = {{0.0f, 0.0f}, {20.0f, 0.0f}};
+  auto blob = TextBlob::MakeFrom(glyphs, positions, 2, Font(builder.detach(), 1.0f));
+  ASSERT_TRUE(blob != nullptr);
+
+  auto shape = Shape::MakeFrom(blob);
+  ASSERT_TRUE(shape != nullptr);
+  EXPECT_TRUE(shape->getPath().isEmpty()) << "control: the shape has no extractable path";
+  const auto conservativeBounds = shape->getBounds();
+  ASSERT_FALSE(conservativeBounds.isEmpty());
+
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  canvas->drawShape(shape, Paint());
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+
+  const auto measuredBounds = MeasureContext::GetTightBounds(picture);
+  EXPECT_TRUE(measuredBounds.contains(conservativeBounds));
+  EXPECT_NEAR(measuredBounds.left, conservativeBounds.left, 0.1f);
+  EXPECT_NEAR(measuredBounds.top, conservativeBounds.top, 0.1f);
+  EXPECT_NEAR(measuredBounds.right, conservativeBounds.right, 0.1f);
+  EXPECT_NEAR(measuredBounds.bottom, conservativeBounds.bottom, 0.1f);
+}
+
+TGFX_TEST(LayerTest, GeometryTightBoundsUseRendererStrokeSpaceForScaledGlyphs) {
+  PathTypefaceBuilder builder;
+  Path glyph = {};
+  glyph.addRect(Rect::MakeXYWH(0.0f, -10.0f, 10.0f, 10.0f));
+  auto glyphID = builder.addGlyph(glyph, 20.0f);
+  auto typeface = builder.detach();
+
+  const Stroke stroke(10.0f);
+  for (auto scale : {0.5f, 2.0f}) {
+    RSXform xform = RSXform::Make(scale, 0.0f, 0.0f, 0.0f);
+    GlyphID glyphs[] = {glyphID};
+    auto blob = TextBlob::MakeFromRSXform(glyphs, &xform, 1, Font(typeface, 1.0f));
+    ASSERT_TRUE(blob != nullptr);
+
+    Paint paint = {};
+    paint.setStyle(PaintStyle::Stroke);
+    paint.setStroke(stroke);
+    PictureRecorder recorder;
+    auto canvas = recorder.beginRecording();
+    canvas->drawTextBlob(blob, 0.0f, 0.0f, paint);
+    auto picture = recorder.finishRecordingAsPicture();
+    ASSERT_TRUE(picture != nullptr);
+
+    auto glyphShape = Shape::MakeFrom(glyph);
+    ASSERT_TRUE(glyphShape != nullptr);
+    const auto glyphMatrix = Matrix::MakeScale(scale);
+    // The atlas rasterizes the glyph with the stroke before the per-glyph transform, while path
+    // fallback strokes the transformed outline. Bounds must cover both render paths.
+    auto directMaskShape = Shape::ApplyMatrix(Shape::ApplyStroke(glyphShape, &stroke), glyphMatrix);
+    auto pathShape = Shape::ApplyStroke(Shape::ApplyMatrix(glyphShape, glyphMatrix), &stroke);
+    ASSERT_TRUE(directMaskShape != nullptr && pathShape != nullptr);
+    auto expectedBounds = directMaskShape->getPath().getBounds();
+    expectedBounds.join(pathShape->getPath().getBounds());
+
+    const auto measuredBounds = MeasureContext::GetTightBounds(picture);
+    EXPECT_NEAR(measuredBounds.left, expectedBounds.left, 0.1f) << "scale " << scale;
+    EXPECT_NEAR(measuredBounds.top, expectedBounds.top, 0.1f) << "scale " << scale;
+    EXPECT_NEAR(measuredBounds.right, expectedBounds.right, 0.1f) << "scale " << scale;
+    EXPECT_NEAR(measuredBounds.bottom, expectedBounds.bottom, 0.1f) << "scale " << scale;
+  }
+}
+
+TGFX_TEST(LayerTest, GeometryTightBoundsFallbackExpandsHairlineStroke) {
+  PathTypefaceBuilder builder;
+  Path glyph = {};
+  glyph.addRect(Rect::MakeXYWH(0.0f, -10.0f, 10.0f, 10.0f));
+  auto glyphID = builder.addGlyph(glyph, 20.0f);
+  GlyphID glyphs[] = {glyphID, 0};
+  Point positions[] = {{0.0f, 0.0f}, {20.0f, 0.0f}};
+  auto blob = TextBlob::MakeFrom(glyphs, positions, 2, Font(builder.detach(), 1.0f));
+  ASSERT_TRUE(blob != nullptr);
+
+  auto textShape = Shape::MakeFrom(blob);
+  ASSERT_TRUE(textShape != nullptr);
+  EXPECT_TRUE(textShape->getPath().isEmpty()) << "control: the mixed text shape rejects its path";
+
+  const Stroke hairline(0.0f);
+  Paint paint = {};
+  paint.setStyle(PaintStyle::Stroke);
+  paint.setStroke(hairline);
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  canvas->drawTextBlob(blob, 0.0f, 0.0f, paint);
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+
+  auto glyphShape = Shape::MakeFrom(glyph);
+  ASSERT_TRUE(glyphShape != nullptr);
+  auto hairlineShape = Shape::ApplyStroke(glyphShape, &hairline);
+  ASSERT_TRUE(hairlineShape != nullptr);
+  const auto expectedBounds = hairlineShape->getPath().getBounds();
+  const auto measuredBounds = MeasureContext::GetTightBounds(picture);
+  EXPECT_TRUE(measuredBounds.contains(expectedBounds));
+  EXPECT_NEAR(measuredBounds.left, expectedBounds.left, 0.1f);
+  EXPECT_NEAR(measuredBounds.top, expectedBounds.top, 0.1f);
+  EXPECT_NEAR(measuredBounds.right, expectedBounds.right, 0.1f);
+  EXPECT_NEAR(measuredBounds.bottom, expectedBounds.bottom, 0.1f);
+}
+
 TGFX_TEST_PRIVATE(LayerTest, GeometryContourFallbackIgnoresUnusedFontGlyphs) {
   enum class ContourShadow { None, Drop, InnerSpread, Both };
   auto makeLayer = [](bool pooled, ContourShadow shadow) {
@@ -8667,6 +8776,25 @@ TGFX_TEST_PRIVATE(LayerTest, GeometrySourceUsesFiniteBoundsForUnboundedFill) {
           layer->getContentContourImage(args, 1.0f, &contourOffset, &contourMatchesContent, true);
       ASSERT_TRUE(contour != nullptr); EXPECT_EQ(contourOffset, Point::Zero());
       EXPECT_EQ(contour->width(), 300); EXPECT_EQ(contour->height(), 200);)
+}
+
+TGFX_TEST_PRIVATE(LayerTest, StyleSourceFallbackUsesProjectedPlaneInverse) {
+  auto parent = Layer::Make();
+  parent->setPreserve3D(true);
+  auto layer = ShapeLayer::Make();
+  layer->setPreserve3D(true);
+  layer->setMatrix3D(Matrix3D::MakeRotate({1.0f, 0.0f, 0.0f}, 60.0f));
+  parent->addChild(layer);
+
+  std::vector<Rect> renderRects = {Rect::MakeWH(200.0f, 200.0f)};
+  DrawArgs args = {};
+  args.renderRects = &renderRects;
+  TGFX_PRIVATE_ACCESS(
+      auto fallback = layer->getStyleSourceFallbackBounds(args, 1.0f);
+      ASSERT_TRUE(fallback.has_value()); EXPECT_NEAR(fallback->left, 0.0f, 0.1f);
+      EXPECT_NEAR(fallback->top, 0.0f, 0.1f); EXPECT_NEAR(fallback->right, 200.0f, 0.1f);
+      EXPECT_NEAR(fallback->height(), 400.0f, 1.0f)
+      << "the fallback must invert the layer plane projection, not the full 3D transform";)
 }
 
 static std::vector<uint8_t> RenderPooledGlass(Context* context, bool unrelatedGlyph,
