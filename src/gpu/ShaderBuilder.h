@@ -58,23 +58,6 @@ class ShaderBuilder {
 
   void setPrecisionQualifier(const std::string& precision);
 
-  /**
-   * Appends a 2D texture sampler. The vec length and swizzle order of the result depends on the
-   * Texture associated with the SamplerHandle.
-   */
-  void appendTextureLookup(SamplerHandle samplerHandle, const std::string& coordName);
-
-  /// Builds the sampler expression without writing it, for call sites that record the read as an
-  /// instruction instead of raw text.
-  std::string textureLookupExpression(SamplerHandle samplerHandle, const std::string& coordName);
-
-  /**
-   * Called by Processors to add code to one of the shaders.
-   */
-  void codeAppendf(const char format[], ...);
-
-  void codeAppend(const std::string& str);
-
   void addFunction(const std::string& str);
 
   /**
@@ -97,15 +80,6 @@ class ShaderBuilder {
   void setValueTable(ValueTable* table) {
     valueTable = table;
   }
-
-  /**
-   * Emits the subset clamps that precede a texture read: the strict-constraint clamp when
-   * extraSubset names a variable, then the draw-level subset clamp when subset names one.
-   * Returns the name of the variable holding the clamped coordinate (coordName itself when no
-   * clamp applies).
-   */
-  virtual std::string clampToSubsets(const std::string& coordName, const std::string& extraSubset,
-                                     const std::string& subset);
 
   /**
    * The catalog reader for one sampler type: a GLSL function's parameter type is fixed, so the
@@ -200,8 +174,6 @@ class ShaderBuilder {
 
   void appendEnterIfNotEmpty(uint8_t type);
 
-  void appendIndentationIfNeeded(const std::string& code);
-
   ValueRef internValue(const std::string& name, SLType type, ValueOrigin origin);
 
   /**
@@ -222,8 +194,6 @@ class ShaderBuilder {
   std::vector<ShaderVar> outputs;
   uint32_t features = 0;
   bool finalized = false;
-  int indentation = 0;
-  bool atLineStart = false;
 
   friend class ProgramBuilder;
   friend class UniformHandler;

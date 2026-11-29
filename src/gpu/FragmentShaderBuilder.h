@@ -70,8 +70,14 @@ class FragmentShaderBuilder : public ShaderBuilder {
    */
   std::string emitPerspTextCoord(const CoordValue& coordVar);
 
+  /**
+   * Registers the subset clamps that precede a texture read: the strict-constraint clamp when
+   * extraSubset names a variable, then the draw-level subset clamp when subset names one.
+   * Returns the name of the variable holding the clamped coordinate (coordName itself when no
+   * clamp applies).
+   */
   std::string clampToSubsets(const std::string& coordName, const std::string& extraSubset,
-                             const std::string& subset) override;
+                             const std::string& subset);
 
  protected:
   virtual std::string colorOutputName() = 0;

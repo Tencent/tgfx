@@ -218,14 +218,6 @@ void AppendSection(std::string* out, const std::string& section) {
 
 }  // namespace
 
-std::string MSLPrinter::PrintVertexBodyFromIR(const ProgramIR& program) {
-  return ProgramBodyPrinter::PrintVertex(program, ProgramBodyPrinter::MSLTraits());
-}
-
-std::string MSLPrinter::PrintFragmentBodyFromIR(const ProgramIR& program) {
-  return ProgramBodyPrinter::PrintFragment(program, ProgramBodyPrinter::MSLTraits());
-}
-
 std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderStage stage,
                                    const InterfaceIR& interface, const ShaderBuilder& builder,
                                    const MslCallSite& callSite, bool readsDestinationColor) {

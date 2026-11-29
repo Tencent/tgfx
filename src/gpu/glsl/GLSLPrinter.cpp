@@ -38,18 +38,6 @@ void AppendSection(std::string* out, const std::string& section) {
 
 }  // namespace
 
-void GLSLPrinter::UniquifyValueNames(ProgramIR& program) {
-  ProgramBodyPrinter::Uniquify(program);
-}
-
-std::string GLSLPrinter::PrintFragmentBodyFromIR(const ProgramIR& program) {
-  return ProgramBodyPrinter::PrintFragment(program, ProgramBodyPrinter::GLSLTraits());
-}
-
-std::string GLSLPrinter::PrintVertexBodyFromIR(const ProgramIR& program) {
-  return ProgramBodyPrinter::PrintVertex(program, ProgramBodyPrinter::GLSLTraits());
-}
-
 std::string GLSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderStage stage,
                                     const InterfaceIR& interface, const ShaderBuilder& builder) {
   std::string uniforms = builder.extraUniforms();

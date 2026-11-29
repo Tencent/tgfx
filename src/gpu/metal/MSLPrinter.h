@@ -18,12 +18,10 @@
 
 #pragma once
 
-#include "gpu/ir/ProgramIR.h"
-#include "gpu/ir/ProgramDescription.h"
-
 #include <set>
 #include <string>
 #include <vector>
+#include "gpu/ir/ProgramDescription.h"
 #include "gpu/ir/ProgramIR.h"
 #include "tgfx/gpu/ShaderStage.h"
 
@@ -47,12 +45,6 @@ struct MslCallSite {
 
 class MSLPrinter {
  public:
-  /// Prints the stage bodies straight from the ProgramIR statements, spelled in MSL. The stage
-  /// shell (structs, uniform block, prologue and epilogue) still comes from PrintStage.
-  static std::string PrintVertexBodyFromIR(const ProgramIR& program);
-
-  static std::string PrintFragmentBodyFromIR(const ProgramIR& program);
-
   static std::string PrintStage(const ProgramBuilder& programBuilder, ShaderStage stage,
                                 const InterfaceIR& interface, const ShaderBuilder& builder,
                                 const MslCallSite& callSite, bool readsDestinationColor = false);

@@ -26,21 +26,11 @@ namespace tgfx {
 // number of bytes (on the stack) to receive the printf result
 static constexpr size_t ShaderBufferSize = 1024;
 
-static bool NeedsAppendEnter(const std::string& code) {
-  if (code.empty()) {
-    return false;
-  }
-  auto& ch = code[code.size() - 1];
-  return ch == ';' || ch == '{' || ch == '}';
-}
-
 ShaderBuilder::ShaderBuilder(ProgramBuilder* builder) : programBuilder(builder) {
   for (int i = 0; i <= Type::Code; ++i) {
     shaderStrings.emplace_back("");
   }
   shaderStrings[Type::Main] = "void main() {";
-  indentation = 1;
-  atLineStart = true;
 }
 
 const ProgramInfo* ShaderBuilder::getProgramInfo() const {
@@ -64,41 +54,6 @@ ValueRef ShaderBuilder::internValue(const std::string& name, SLType type, ValueO
   return value != nullptr ? *value : ValueRef(name, type, origin);
 }
 
-void ShaderBuilder::codeAppendf(const char* format, ...) {
-  char buffer[ShaderBufferSize] = {};
-  va_list args;
-  va_start(args, format);
-  const auto length = vsnprintf(buffer, ShaderBufferSize, format, args);
-  va_end(args);
-  if (length <= 0) {
-    return;
-  }
-  if (static_cast<size_t>(length) < ShaderBufferSize) {
-    codeAppend(std::string(buffer, static_cast<size_t>(length)));
-    return;
-  }
-  // vsnprintf reports the length it needed; the stack buffer only holds the truncated prefix.
-  std::string expanded(static_cast<size_t>(length) + 1, '\0');
-  va_start(args, format);
-  vsnprintf(expanded.data(), expanded.size(), format, args);
-  va_end(args);
-  expanded.resize(static_cast<size_t>(length));
-  codeAppend(expanded);
-}
-
-void ShaderBuilder::codeAppend(const std::string& str) {
-  if (str.empty()) {
-    return;
-  }
-  auto& code = shaderStrings[Type::Code];
-  appendIndentationIfNeeded(str);
-  code += str;
-  if (NeedsAppendEnter(code)) {
-    appendEnterIfNotEmpty(Type::Code);
-  }
-  atLineStart = code[code.size() - 1] == '\n';
-}
-
 void ShaderBuilder::addFunction(const std::string& str) {
   appendEnterIfNotEmpty(Type::Functions);
   shaderStrings[Type::Functions] += str;
@@ -113,28 +68,6 @@ std::string ShaderBuilder::appendFunction(const char* name) {
     addFunction(text);
   }
   return name;
-}
-
-std::string ShaderBuilder::clampToSubsets(const std::string& coordName,
-                                          const std::string& extraSubset,
-                                          const std::string& subset) {
-  if (extraSubset.empty() && subset.empty()) {
-    return coordName;
-  }
-  auto entry = appendFunction("tgfxClampSubset");
-  if (entry.empty()) {
-    return coordName;
-  }
-  const std::string out = "clampedCoord" + std::to_string(clampedCoordIndex++);
-  codeAppendf("highp vec2 %s = %s;", out.c_str(), coordName.c_str());
-  if (!extraSubset.empty()) {
-    codeAppendf("%s = %s(%s, %s);", out.c_str(), entry.c_str(), out.c_str(), extraSubset.c_str());
-  }
-  if (!subset.empty()) {
-    codeAppendf("%s = %s(%s, %s);", out.c_str(), entry.c_str(), out.c_str(), subset.c_str());
-  }
-  recordClampSubsetsIR(coordName, extraSubset, subset, out);
-  return out;
 }
 
 void ShaderBuilder::recordClampSubsetsIR(const std::string& coordName,
@@ -223,34 +156,6 @@ int ShaderBuilder::ReadSwizzleCode(const Swizzle& swizzle) {
   return -1;
 }
 
-std::string ShaderBuilder::textureLookupExpression(SamplerHandle samplerHandle,
-                                                   const std::string& coordName) {
-  auto uniformHandler = programBuilder->uniformHandler();
-  auto sampler = uniformHandler->getSamplerVariable(samplerHandle);
-  const char* reader = TextureReaderName(sampler.type());
-  auto entry = reader == nullptr ? std::string() : appendFunction(reader);
-  // The 2D reader carries the subset clamp as a call argument, so every reader spells the same
-  // four-argument shape; the rect/external readers keep their two-argument form for now.
-  const bool carriesSubset = sampler.type() == SLType::Texture2DSampler;
-  const int swizzleCode =
-      carriesSubset ? ReadSwizzleCode(uniformHandler->getSamplerSwizzle(samplerHandle)) : -1;
-  std::string expression = {};
-  if (entry.empty()) {
-    expression = "texture(" + sampler.name() + ", " + coordName + ")";
-  } else if (carriesSubset && swizzleCode >= 0) {
-    expression = entry + "(" + sampler.name() + ", " + coordName + ", vec4(0.0), 0, " +
-                 std::to_string(swizzleCode) + ")";
-  } else {
-    expression = entry + "(" + sampler.name() + ", " + coordName + ")";
-  }
-  expression += TextureSwizzleString(uniformHandler->getSamplerSwizzle(samplerHandle));
-  return expression;
-}
-
-void ShaderBuilder::appendTextureLookup(SamplerHandle samplerHandle, const std::string& coordName) {
-  codeAppend(textureLookupExpression(samplerHandle, coordName));
-}
-
 void ShaderBuilder::addFeature(uint32_t featureBit, const std::string& extensionName) {
   if (featureBit & features) {
     return;
@@ -268,8 +173,6 @@ void ShaderBuilder::finalize() {
   }
   auto shaderCaps = programBuilder->getContext()->shaderCaps();
   shaderStrings[Type::VersionDecl] = shaderCaps->versionDeclString;
-  // append the 'footer' to code
-  shaderStrings[Type::Code] += "}\n";
   finalized = true;
 }
 
@@ -280,25 +183,8 @@ void ShaderBuilder::appendEnterIfNotEmpty(uint8_t type) {
   shaderStrings[type] += "\n";
 }
 
-void ShaderBuilder::appendIndentationIfNeeded(const std::string& code) {
-  if (indentation <= 0 || !atLineStart) {
-    return;
-  }
-  if (code.find('}') != std::string::npos) {
-    --indentation;
-  }
-  for (int i = 0; i < indentation; ++i) {
-    shaderStrings[Type::Code] += "    ";
-  }
-  if (code.find('{') != std::string::npos) {
-    ++indentation;
-  }
-  atLineStart = false;
-}
-
 void ShaderBuilder::setCodeText(const std::string& text) {
   shaderStrings[Type::Code] = text;
-  atLineStart = true;
 }
 
 }  // namespace tgfx

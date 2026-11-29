@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLStencilCoverStencilPassGeometryProcessor.h"
+#include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<StencilCoverStencilPassGeometryProcessor>
@@ -51,22 +52,16 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
   //   - Colour output is a placeholder. The bound pipeline disables colour writes via
   //     ColorWriteMask = 0, so the values written here are dropped before reaching the
   //     colour attachment.
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
   auto uniformHandler = args.uniformHandler;
 
   auto matrixName =
       uniformHandler->addUniform("Matrix", UniformFormat::Float3x3, ShaderStage::Vertex);
-  std::string positionName = "position";
-  vertBuilder->transformPoint(positionName, position.name(), matrixName, false);
-
+  // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
+  // stage's only statements; the cover pass re-shades whatever the stencil keeps.
+  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixName);
   auto klmVarying = varyingHandler->addVarying("KLM", SLType::Float3);
-  vertBuilder->storeVarying(klmVarying.vsOut(), klm.name());
-
-  // Loop-Blinn quadratic implicit-curve test: discard fragments where k*k - l > 0
-  // (convex / exterior side of the bezier).
-
-  vertBuilder->storePosition(positionName);
+  emitVaryingIR(args, klmVarying, ShaderVar(klm));
 }
 
 void GLSLStencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData,

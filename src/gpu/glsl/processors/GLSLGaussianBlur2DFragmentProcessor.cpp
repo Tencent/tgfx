@@ -16,7 +16,6 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIREmit.h"
 #include "GLSLGaussianBlur2DFragmentProcessor.h"
 #include <array>
 #include <cmath>
@@ -24,7 +23,7 @@
 #include <string>
 #include <string_view>
 #include "gpu/UniformData.h"
-#include "gpu/glsl/GLSLGaussianKernelWeight.h"
+#include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -65,10 +64,10 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
     auto intern2 = [&](const std::string& name) {
       return ir->InternValue(name, SLType::Float2, Precision::High, IRValueKind::Uniform);
     };
-    const auto radiusXValue = ir->InternValue(radiusXName, SLType::Int, Precision::High,
-                                              IRValueKind::Uniform);
-    const auto radiusYValue = ir->InternValue(radiusYName, SLType::Int, Precision::High,
-                                              IRValueKind::Uniform);
+    const auto radiusXValue =
+        ir->InternValue(radiusXName, SLType::Int, Precision::High, IRValueKind::Uniform);
+    const auto radiusYValue =
+        ir->InternValue(radiusYName, SLType::Int, Precision::High, IRValueKind::Uniform);
     const auto stepXValue = intern2(stepXName);
     const auto stepYValue = intern2(stepYName);
     const auto originValue = intern2(originName);

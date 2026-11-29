@@ -16,8 +16,8 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIREmit.h"
 #include "GLSLQuadPerEdgeAAGeometryProcessor.h"
+#include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Make(
@@ -68,21 +68,21 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionIR(args, ShaderVar(position));
     ir->SetStage(ShaderStage::Fragment);
     if (aa == AAType::Coverage) {
-      const auto coverageIn = ir->InternValue(coverageVar.fsIn(), SLType::Float, Precision::High,
-                                              IRValueKind::Varying);
-    emitOutputCoverageIR(ir, coverageIn, false, args.outputCoverage);
+      const auto coverageIn =
+          ir->InternValue(coverageVar.fsIn(), SLType::Float, Precision::High, IRValueKind::Varying);
+      emitOutputCoverageIR(ir, coverageIn, false, args.outputCoverage);
     } else {
       const auto one = ir->CreateConstant(1.0f);
-    emitOutputCoverageIR(ir, one, false, args.outputCoverage);
+      emitOutputCoverageIR(ir, one, false, args.outputCoverage);
     }
     if (commonColor.has_value()) {
-      const auto colorValue = ir->InternValue(colorUniformName, SLType::Float4, Precision::High,
-                                              IRValueKind::Uniform);
-      const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorValue =
+          ir->InternValue(colorUniformName, SLType::Float4, Precision::High, IRValueKind::Uniform);
+      const auto colorOutput =
+          ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
-    emitOutputColorIR(ir, colorVar.fsIn(), true, args.outputColor);
+      emitOutputColorIR(ir, colorVar.fsIn(), true, args.outputColor);
     }
   }
 }
@@ -135,16 +135,14 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
       // The same corner transform the text calls spell out, so the subset varying has an IR
       // writer of its own: the IR route links the program by reading the varying back here.
       auto ir = args.irBuilder;
-      const auto subsetValue = ir->InternValue(subset.name(), SLType::Float4, Precision::High,
-                                               IRValueKind::Attribute);
+      const auto subsetValue =
+          ir->InternValue(subset.name(), SLType::Float4, Precision::High, IRValueKind::Attribute);
       const auto matrix = ir->InternValue(subsetMatrixName, SLType::Float3x3, Precision::High,
                                           IRValueKind::Uniform);
-      const auto leftTop =
-          TransformSubsetCorner(ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "xy"), matrix,
-                                hasPerspective);
-      const auto rightBottom =
-          TransformSubsetCorner(ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "zw"), matrix,
-                                hasPerspective);
+      const auto leftTop = TransformSubsetCorner(
+          ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "xy"), matrix, hasPerspective);
+      const auto rightBottom = TransformSubsetCorner(
+          ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "zw"), matrix, hasPerspective);
       const auto corners = ir->CreateConstruct(SLType::Float4, {leftTop, rightBottom});
       const auto low = ir->CreateBinary(IRBinaryOp::Min, SLType::Float2,
                                         ir->CreateSwizzle(corners, SLType::Float2, "xy"),
@@ -153,21 +151,11 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
                                          ir->CreateSwizzle(corners, SLType::Float2, "xy"),
                                          ir->CreateSwizzle(corners, SLType::Float2, "zw"));
       const auto normalized = ir->CreateConstruct(SLType::Float4, {low, high});
-      const auto varyingValue = ir->AddVarying(
-          {varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});
+      const auto varyingValue =
+          ir->AddVarying({varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});
       ir->StoreVarying({varyingValue, ""}, normalized);
     }
-    const std::string srcLT = "srcLT";
-    const std::string srcRB = "srcRB";
-    const std::string perspLT = "perspLT";
-    const std::string perspRB = "perspRB";
-    vertexBuilder->swizzleVec2(srcLT, subset.name(), "xy");
-    vertexBuilder->swizzleVec2(srcRB, subset.name(), "zw");
-    vertexBuilder->transformPoint(perspLT, srcLT, subsetMatrixName, hasPerspective);
-    vertexBuilder->transformPoint(perspRB, srcRB, subsetMatrixName, hasPerspective);
-    vertexBuilder->composeVec4("subset", perspLT, perspRB);
-    vertexBuilder->normalizeRect("subset");
-    vertexBuilder->storeVarying(varying.vsOut(), "subset");
+    (void)vertexBuilder;
     *args.outputSubset = varying.fsIn();
   }
 }

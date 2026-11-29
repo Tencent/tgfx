@@ -19,11 +19,10 @@
 #pragma once
 
 #include <string>
-#include "gpu/ir/ProgramIR.h"
-#include "gpu/ir/ProgramDescription.h"
-#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include <vector>
+#include "gpu/ir/ProgramDescription.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
@@ -35,21 +34,6 @@ class ShaderBuilder;
 /// statements. The result is the complete shader text sent to the driver.
 class GLSLPrinter {
  public:
-  /// Prints the fragment main body straight from the ProgramIR statements (the IR printer
-  /// route): one declaration or assignment per statement, expressions through the operator
-  /// emitter. Returns an empty string when a statement cannot be printed yet, so the caller can
-  /// fall back to the recorded text route. outputName seeds the swizzle epilogue's target.
-  /// Uniquifies the printable value names in place: values two emitters named the same (or left
-  /// nameless) get stable generated names, so a printed reference and a printed definition can
-  /// only match when they are the same value. Values the interface owns (uniforms, varyings,
-  /// samplers, attributes) and the builtin outputs keep their names.
-  static void UniquifyValueNames(ProgramIR& program);
-
-  static std::string PrintFragmentBodyFromIR(const ProgramIR& program);
-
-  /// Prints the vertex main body from the ProgramIR vertex statements under the same rules.
-  static std::string PrintVertexBodyFromIR(const ProgramIR& program);
-
   static std::string PrintStage(const ProgramBuilder& programBuilder, ShaderStage stage,
                                 const InterfaceIR& interface, const ShaderBuilder& builder);
 };

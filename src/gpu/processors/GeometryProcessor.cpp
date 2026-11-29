@@ -71,6 +71,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
                                        VaryingHandler* varyingHandler,
                                        UniformHandler* uniformHandler,
                                        const ShaderVar& uvCoordsVar) const {
+  (void)vertexBuilder;
   int i = 0;
   auto transformHandler = args.fpCoordTransformHandler;
   while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
@@ -87,7 +88,6 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
     transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType, varying.id());
     // For perspective: pass vec3 directly, division happens in fragment shader.
     // For non-perspective: compute vec2 directly as an optimization.
-    vertexBuilder->transformVarying(varying.vsOut(), uvCoordsVar.name(), uniName, hasPerspective);
     if (args.irBuilder != nullptr) {
       auto sourceKind = IRValueKind::Local;
       for (const auto& attribute : args.irBuilder->IR().interface.attributes) {
@@ -122,8 +122,8 @@ void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position
   if (ir == nullptr) {
     return;
   }
-  auto positionValue = ir->InternValue(position.name(), position.type(), Precision::High,
-                                       IRValueKind::Attribute);
+  auto positionValue =
+      ir->InternValue(position.name(), position.type(), Precision::High, IRValueKind::Attribute);
   if (position.type() != SLType::Float2) {
     positionValue = ir->CreateSwizzle(positionValue, SLType::Float2, "xy");
   }
@@ -147,8 +147,8 @@ void GeometryProcessor::emitVaryingIR(EmitArgs& args, const Varying& varying,
   if (ir == nullptr) {
     return;
   }
-  const auto varyingValue = ir->AddVarying(
-      {varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});
+  const auto varyingValue =
+      ir->AddVarying({varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});
   const auto sourceValue =
       ir->InternValue(source.name(), source.type(), Precision::High, IRValueKind::Attribute);
   ir->StoreVarying({varyingValue, ""}, sourceValue);

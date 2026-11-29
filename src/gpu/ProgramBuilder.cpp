@@ -200,13 +200,6 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   nameExpression(outputColor, "outputColor");
   nameExpression(outputCoverage, "outputCoverage");
 
-  auto processorIndex = programInfo->getProcessorIndex(geometryProcessor);
-  // Enclose custom code in a block to avoid namespace conflicts
-  fragmentShaderBuilder()->codeAppendf("{ // Processor%d : %s\n", processorIndex,
-                                       geometryProcessor->name().c_str());
-  vertexShaderBuilder()->codeAppendf("// Processor%d : %s\n", processorIndex,
-                                     geometryProcessor->name().c_str());
-
   for (const auto& attribute : geometryProcessor->vertexAttributes()) {
     programIRBuilder().AddAttribute(
         {ShaderVar(attribute).name(), ShaderVar(attribute).type(), Precision::High, 0});
@@ -236,7 +229,6 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
       geoCoverageValue = value.id;
     }
   }
-  fragmentShaderBuilder()->codeAppend("}");
 }
 
 void ProgramBuilder::emitAndInstallFragProcessors(std::string* color, std::string* coverage) {
@@ -282,11 +274,6 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   std::string output;
   nameExpression(&output, "output");
 
-  // Enclose custom code in a block to avoid namespace conflicts
-  fragmentShaderBuilder()->codeAppendf("{ // Processor%d : %s\n",
-                                       programInfo->getProcessorIndex(processor),
-                                       processor->name().c_str());
-
   std::vector<SamplerHandle> texSamplers;
   FragmentProcessor::Iter fpIter(processor);
   int samplerIndex = 0;
@@ -324,9 +311,6 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
                                             const std::string& coverageIn) {
   auto xferProcessor = programInfo->getXferProcessor();
   ProcessorGuard processorGuard(this, xferProcessor);
-  fragmentShaderBuilder()->codeAppendf("{ // Processor%d : %s\n",
-                                       programInfo->getProcessorIndex(xferProcessor),
-                                       xferProcessor->name().c_str());
 
   SamplerHandle dstTextureSamplerHandle;
   if (auto dstTextureView = xferProcessor->dstTextureView()) {
@@ -388,7 +372,6 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
       programIRBuilder().StoreOutput(output, source);
     }
   }
-  fragmentShaderBuilder()->codeAppend("}");
 }
 
 SamplerHandle ProgramBuilder::emitSampler(std::shared_ptr<Texture> texture,
