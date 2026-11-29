@@ -202,7 +202,18 @@ class FragmentProcessor : public Processor {
       return (fragmentProcessor->*COUNT)();
     }
 
-    BuilderInputProvider childInputs(size_t childIndex) const;
+    BuilderInputProvider childInputs(size_t childIndex) const {
+      const FragmentProcessor* child = fragmentProcessor->childProcessor(childIndex);
+      FragmentProcessor::Iter iter(fragmentProcessor);
+      int numToSkip = 0;
+      while (true) {
+        const FragmentProcessor* processor = iter.next();
+        if (processor == child) {
+          return BuilderInputProvider(child, t + numToSkip);
+        }
+        numToSkip += (processor->*COUNT)();
+      }
+    }
 
    private:
     const FragmentProcessor* fragmentProcessor;
