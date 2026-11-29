@@ -240,9 +240,12 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
     if (statement.kind == IRStatementKind::ForLoopBegin) {
       std::string init = {};
       std::string bound = {};
+      std::string step = {};
       if (!GLSLOperatorEmitter::EmitValue(program, statement.loopInit, &init, &error,
                                           traits.language) ||
           !GLSLOperatorEmitter::EmitValue(program, statement.loopBound, &bound, &error,
+                                          traits.language) ||
+          !GLSLOperatorEmitter::EmitValue(program, statement.loopStep, &step, &error,
                                           traits.language)) {
         LOGE("IRPrinter: the loop '%s' bounds cannot be printed: %s", statement.loopVarName.c_str(),
              error.c_str());
@@ -250,12 +253,18 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
       }
       // The counter is a loop-local declared by the header itself.
       declared.insert(statement.loopVarName);
+      // A step of one keeps the shorthand the text route always used; any other step has to be
+      // spelled out or the loop would silently run one iteration per increment.
+      const std::string increment = step == "1" ? (traits.language == ShaderLibraryLanguage::WGSL
+                                                       ? statement.loopVarName + "++"
+                                                       : "++" + statement.loopVarName)
+                                                : statement.loopVarName + " += " + step;
       if (traits.language == ShaderLibraryLanguage::WGSL) {
         out += "  for (var " + statement.loopVarName + " = " + init + "; " + statement.loopVarName +
-               " <= " + bound + "; " + statement.loopVarName + "++) {\n";
+               " <= " + bound + "; " + increment + ") {\n";
       } else {
         out += "  for (int " + statement.loopVarName + " = " + init + "; " + statement.loopVarName +
-               " <= " + bound + "; ++" + statement.loopVarName + ") {\n";
+               " <= " + bound + "; " + increment + ") {\n";
       }
       continue;
     }

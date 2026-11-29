@@ -97,7 +97,8 @@ class SPIRVShaderBuilder {
   /// Declares the sampler's descriptor variable (UniformConstant storage) and returns its id —
   /// the form a linked operator call passes as its sampler parameter. LoadSampler loads this.
   uint32_t EnsureSamplerVariable(const ProgramIR& program, const IRValue& value,
-                                 std::string* error);  bool EnsureUniformBlock(const ProgramIR& program, std::string* error);
+                                 std::string* error);
+  bool EnsureUniformBlock(const ProgramIR& program, std::string* error);
   uint32_t EmitUniformValue(const ProgramIR& program, const IRValue& value, std::string* error);
   uint32_t EmitUniformArrayValue(const ProgramIR& program, const IRValue& value,
                                  std::string* error);
@@ -155,6 +156,8 @@ class SPIRVShaderBuilder {
     uint32_t headerLabel = 0;
     uint32_t exitLabel = 0;
     uint32_t counterVariable = 0;
+    /// The already-emitted increment; loop-invariant, so it resolves once before the loop.
+    uint32_t stepId = 0;
   };
   std::vector<LoopInfo> loopStack = {};
   bool finished = false;

@@ -87,15 +87,29 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
     for (const char character : expr.swizzle) {
       uint32_t component = 4;
       switch (character) {
-        case 'x': case 'r': component = 0; break;
-        case 'y': case 'g': component = 1; break;
-        case 'z': case 'b': component = 2; break;
-        case 'w': case 'a': component = 3; break;
-        default: component = 4; break;
+        case 'x':
+        case 'r':
+          component = 0;
+          break;
+        case 'y':
+        case 'g':
+          component = 1;
+          break;
+        case 'z':
+        case 'b':
+          component = 2;
+          break;
+        case 'w':
+        case 'a':
+          component = 3;
+          break;
+        default:
+          component = 4;
+          break;
       }
       if (component >= components) {
-        *error = "a swizzle reads component '" + std::string(1, character) +
-                 "' of a type with " + std::to_string(components) + " components";
+        *error = "a swizzle reads component '" + std::string(1, character) + "' of a type with " +
+                 std::to_string(components) + " components";
         return false;
       }
     }
@@ -164,6 +178,11 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, s
       if (statement.loopInit == INVALID_VALUE_ID || !HasValue(program, statement.loopInit) ||
           statement.loopBound == INVALID_VALUE_ID || !HasValue(program, statement.loopBound)) {
         *error = "a for loop header references an unknown value";
+        return false;
+      }
+      if (statement.loopStep == INVALID_VALUE_ID || !HasValue(program, statement.loopStep) ||
+          program.values[statement.loopStep].type != SLType::Int) {
+        *error = "a for loop header needs an integer step";
         return false;
       }
       break;

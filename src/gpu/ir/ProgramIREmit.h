@@ -18,10 +18,8 @@
 
 #pragma once
 
-#include <string>
-
 #include <functional>
-
+#include <string>
 #include "GeneratedOperators.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
@@ -86,8 +84,8 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   }
   ValueID ndc = INVALID_VALUE_ID;
   if (!matrixUniformName.empty()) {
-    const auto matrixValue = ir->InternValue(matrixUniformName, SLType::Float3x3, Precision::High,
-                                             IRValueKind::Uniform);
+    const auto matrixValue =
+        ir->InternValue(matrixUniformName, SLType::Float3x3, Precision::High, IRValueKind::Uniform);
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
     const auto transformed =
         ir->CreateBinary(IRBinaryOp::Mul, SLType::Float3, matrixValue, position3);
@@ -119,9 +117,8 @@ inline void emitOutputColorIR(ProgramIRBuilder* ir, const std::string& sourceNam
   if (ir == nullptr) {
     return;
   }
-  const auto sourceValue =
-      ir->InternValue(sourceName, SLType::Float4, Precision::High,
-                      isVarying ? IRValueKind::Varying : IRValueKind::Uniform);
+  const auto sourceValue = ir->InternValue(sourceName, SLType::Float4, Precision::High,
+                                           isVarying ? IRValueKind::Varying : IRValueKind::Uniform);
   const auto output =
       ir->InternValue(outputColorName, SLType::Float4, Precision::High, IRValueKind::Local);
   ir->StoreOutput(output, sourceValue);
@@ -155,26 +152,26 @@ inline ValueID emitWeightedTapLoop(
     return INVALID_VALUE_ID;
   }
   // sum: the accumulator (a local, Load/Store semantics on both backends).
-  const auto sumVar = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                      "blurTapSum");
+  const auto sumVar =
+      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "blurTapSum");
   const auto zero = ir->CreateConstant(0.0f);
   const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   ir->Assign({sumVar, ""}, zero4);
   // i runs from -radius to +radius; the bound (radius uniform) is a float, the counter is int.
   const auto radiusInt = ir->CreateConvert(radiusValue, SLType::Int);
   const auto intZero = ir->CreateIntConstant(0);
+  const auto intOne = ir->CreateIntConstant(1);
   const auto initValue = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusInt);
-  ir->BeginForLoop("blurTapIndex", initValue, radiusInt, intZero);
-  const auto indexValue = ir->InternValue("blurTapIndex", SLType::Int, Precision::High,
-                                          IRValueKind::Local);
+  ir->BeginForLoop("blurTapIndex", initValue, radiusInt, intOne);
+  const auto indexValue =
+      ir->InternValue("blurTapIndex", SLType::Int, Precision::High, IRValueKind::Local);
   // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
   const auto indexFloat = ir->CreateConvert(indexValue, SLType::Float);
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, tapStep, indexFloat);
-  const auto tapCoordValue =
-      ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, baseCoord, scaled);
+  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, baseCoord, scaled);
   const std::string tapCoordName = baseCoordName + "Tap";
-  const auto tapCoordVar = ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local,
-                                           tapCoordName);
+  const auto tapCoordVar =
+      ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, tapCoordName);
   ir->Assign({tapCoordVar, ""}, tapCoordValue);
   // The child evaluates once, at the tap coordinate (the name bridges into the child's
   // coordinate lookup).
@@ -191,7 +188,6 @@ inline ValueID emitWeightedTapLoop(
   ir->EndForLoop();
   return sumVar;
 }
-
 
 /// The gaussian blur 2D slow path: two nested runtime loops over one child evaluation. The child
 /// fires once inside the double loop body (its coordinate is the tap the loops update); the
@@ -212,16 +208,17 @@ inline ValueID emitWeightedTapLoop2D(
   const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   ir->Assign({sumVar, ""}, zero4);
   const auto intZero = ir->CreateIntConstant(0);
+  const auto intOne = ir->CreateIntConstant(1);
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
   const auto initY = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusYValue);
-  ir->BeginForLoop("blur2DY", initY, radiusYValue, intZero);
+  ir->BeginForLoop("blur2DY", initY, radiusYValue, intOne);
   const auto yIndex = ir->InternValue("blur2DY", SLType::Int, Precision::High, IRValueKind::Local);
   const auto yFloat = ir->CreateConvert(yIndex, SLType::Float);
   const auto weightY =
       ir->CreateCall(OperatorID::KernelWeight2, SLType::Float, {kernelY0, kernelY1, yFloat});
   const auto initX = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusXValue);
-  ir->BeginForLoop("blur2DX", initX, radiusXValue, intZero);
+  ir->BeginForLoop("blur2DX", initX, radiusXValue, intOne);
   const auto xIndex = ir->InternValue("blur2DX", SLType::Int, Precision::High, IRValueKind::Local);
   const auto xFloat = ir->CreateConvert(xIndex, SLType::Float);
   const auto weightX =
@@ -230,7 +227,8 @@ inline ValueID emitWeightedTapLoop2D(
   const auto xStep = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, stepXValue, xFloat);
   const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, stepYValue, yFloat);
   const auto stepped = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, xStep, yStep);
-  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, originValue, stepped);
+  const auto tapCoordValue =
+      ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, originValue, stepped);
   const std::string tapCoordName = "blur2DTapCoord";
   const auto tapCoordVar =
       ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, tapCoordName);

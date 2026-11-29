@@ -376,4 +376,59 @@ TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
   EXPECT_EQ(builder.IR().values[local].debugName, "alpha");
 }
 
+TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {
+  ProgramIRBuilder builder = {};
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  builder.Assign({sum, ""}, zero4);
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(2);
+  builder.BeginForLoop("index", start, bound, step);
+  builder.EndForLoop();
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.StoreOutput(output, sum);
+
+  const auto body =
+      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+  EXPECT_NE(body.find("index += 2"), std::string::npos);
+}
+
+TEST(ProgramIRTest, PrintsAStepOfOneAsTheShorthand) {
+  ProgramIRBuilder builder = {};
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  builder.Assign({sum, ""}, zero4);
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  builder.BeginForLoop("index", start, bound, step);
+  builder.EndForLoop();
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.StoreOutput(output, sum);
+
+  const auto body =
+      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+  EXPECT_NE(body.find("++index"), std::string::npos);
+  EXPECT_EQ(body.find("index += 1"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsALoopWithoutAnIntegerStep) {
+  ProgramIRBuilder builder = {};
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  builder.BeginForLoop("index", start, bound, step);
+  builder.EndForLoop();
+  builder.IR().statements[0].loopStep = INVALID_VALUE_ID;
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("integer step"), std::string::npos);
+}
+
 }  // namespace tgfx

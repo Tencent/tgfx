@@ -263,8 +263,7 @@ uint32_t SPIRVShaderBuilder::EnsureAttribute(const ProgramIR& program, const IRV
     }
   }
   if (attribute == nullptr) {
-    Fail(error, "the vertex attribute '" + value.debugName +
-                    "' is missing from the interface");
+    Fail(error, "the vertex attribute '" + value.debugName + "' is missing from the interface");
     return 0;
   }
   const auto typeId = TypeId(value.type, error);
@@ -528,8 +527,8 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
     const auto& member = members[index];
     uint32_t typeId = 0;
     if (member.uniform->count > 1) {
-      typeId = ArrayTypeId(member.uniform->type, member.uniform->count,
-                           member.uniform->arrayStride, true, error);
+      typeId = ArrayTypeId(member.uniform->type, member.uniform->count, member.uniform->arrayStride,
+                           true, error);
       if (typeId == 0) {
         return false;
       }
@@ -712,7 +711,11 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
   writer.Inst(spirv::kOpLoopMerge, {exitLabel, headerLabel, 0});
   writer.Inst(spirv::kOpBranchConditional, {guard, bodyLabel, exitLabel});
   writer.Inst(spirv::kOpLabel, {bodyLabel});
-  loopStack.push_back({headerLabel, exitLabel, counterVariable});
+  uint32_t stepId = 0;
+  if (!EmitValue(program, statement.loopStep, &stepId, error)) {
+    return false;
+  }
+  loopStack.push_back({headerLabel, exitLabel, counterVariable, stepId});
   return true;
 }
 
@@ -725,19 +728,10 @@ bool SPIRVShaderBuilder::EndForLoop(std::string* error) {
   if (intType == 0) {
     return false;
   }
-  writer.Sink(&writer.func);
-  IRExpr one = {};
-  one.kind = IRExprKind::ConstantInt;
-  one.type = SLType::Int;
-  one.constantBits = 1;
-  const auto oneId = ConstantId(one, error);
-  if (oneId == 0) {
-    return false;
-  }
   const auto counter = writer.NewId();
   writer.Inst(spirv::kOpLoad, {intType, counter, loop.counterVariable});
   const auto next = writer.NewId();
-  writer.Inst(spirv::kOpIAdd, {intType, next, counter, oneId});
+  writer.Inst(spirv::kOpIAdd, {intType, next, counter, loop.stepId});
   writer.Inst(spirv::kOpStore, {loop.counterVariable, next});
   writer.Inst(spirv::kOpBranch, {loop.headerLabel});
   writer.Inst(spirv::kOpLabel, {loop.exitLabel});
@@ -893,7 +887,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       if (targetType == 0) {
         return 0;
       }
-      const auto opcode = expr.type == SLType::Float ? spirv::kOpConvertSToF : spirv::kOpConvertFToS;
+      const auto opcode =
+          expr.type == SLType::Float ? spirv::kOpConvertSToF : spirv::kOpConvertFToS;
       writer.Sink(&writer.func);
       const auto id = writer.NewId();
       writer.Inst(opcode, {targetType, id, source});
