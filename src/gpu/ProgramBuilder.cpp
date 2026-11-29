@@ -177,7 +177,6 @@ bool ProgramBuilder::emitAndInstallProcessors() {
   emitAndInstallGeoProc(&inputColor, &inputCoverage);
   emitAndInstallFragProcessors(&inputColor, &inputCoverage);
   emitAndInstallXferProc(inputColor, inputCoverage);
-  emitFSOutputSwizzle();
 
   if (programIR.Failed()) {
     LOGE("ProgramBuilder: %s", programIR.Failure().c_str());
@@ -404,17 +403,6 @@ SamplerHandle ProgramBuilder::emitSampler(std::shared_ptr<Texture> texture,
   return handle;
 }
 
-void ProgramBuilder::emitFSOutputSwizzle() {
-  // Swizzle the fragment shader outputs if necessary.
-  auto swizzle = programInfo->getOutputSwizzle();
-  if (swizzle == Swizzle::RGBA()) {
-    return;
-  }
-  auto fragBuilder = fragmentShaderBuilder();
-  const auto& output = fragBuilder->colorOutputName();
-  fragBuilder->codeAppendf("%s = %s.%s;", output.c_str(), output.c_str(), swizzle.c_str());
-}
-
 std::string ProgramBuilder::nameVariable(const std::string& name) const {
   auto processor = currentProcessors.empty() ? nullptr : currentProcessors.back();
   if (processor == nullptr) {
@@ -424,22 +412,13 @@ std::string ProgramBuilder::nameVariable(const std::string& name) const {
 }
 
 void ProgramBuilder::nameExpression(std::string* output, const std::string& baseName) {
-  // Create var to hold the stage result. If we already have a valid output name, just use that
-  // otherwise create a new mangled one. This name is only valid if we are reordering stages
-  // and have to tell stage exactly where to put its output.
+  // The name only feeds the IR: the printed declaration comes from the value's recorded
+  // precision, so a coverage carrier stays highp without a text declaration here.
   std::string outName;
   if (!output->empty()) {
     outName = *output;
   } else {
     outName = nameVariable(baseName);
-  }
-  // Coverage is a geometric quantity (AA edge / clip / mask) that is sensitive to precision; a
-  // mediump carrier can collapse interior coverage to zero on some ES GPUs. Declare the coverage
-  // stage result as highp while keeping color at the default precision.
-  if (getContext()->shaderCaps()->usesPrecisionModifiers && baseName == "outputCoverage") {
-    fragmentShaderBuilder()->codeAppendf("highp vec4 %s;", outName.c_str());
-  } else {
-    fragmentShaderBuilder()->codeAppendf("vec4 %s;", outName.c_str());
   }
   *output = outName;
 }

@@ -178,8 +178,6 @@ class ProgramBuilder {
 
   SamplerHandle emitSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
-  void emitFSOutputSwizzle();
-
   std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
                                                 const ModuleTraits& traits) const;
 
