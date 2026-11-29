@@ -21,6 +21,7 @@
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/ir/ShaderLanguageNaming.h"
+#include "gpu/ir/StageDeclarations.h"
 
 namespace tgfx {
 namespace {
@@ -32,27 +33,15 @@ const char* WgslType(SLType type) {
   return name != nullptr ? name : "vec4<f32>";
 }
 
-bool HasUniforms(const InterfaceIR& interface, ShaderStage stage) {
-  for (const auto& uniform : interface.uniforms) {
-    if (uniform.stage == stage) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void AppendUniformStruct(std::string* out, const char* blockName, ShaderStage stage,
-                         const InterfaceIR& interface) {
-  if (!HasUniforms(interface, stage)) {
+void AppendUniformStruct(std::string* out, const char* blockName,
+                         const std::vector<UniformIR>& uniforms) {
+  if (uniforms.empty()) {
     return;
   }
   *out += "struct ";
   *out += blockName;
   *out += " {\n";
-  for (const auto& uniform : interface.uniforms) {
-    if (uniform.stage != stage) {
-      continue;
-    }
+  for (const auto& uniform : uniforms) {
     *out += Indent;
     *out += uniform.name;
     *out += ": ";
@@ -67,16 +56,16 @@ void AppendUniformStruct(std::string* out, const char* blockName, ShaderStage st
   *out += "};\n\n";
 }
 
-void AppendSamplers(std::string* out, const InterfaceIR& interface) {
-  for (size_t index = 0; index < interface.samplers.size(); ++index) {
-    const auto& sampler = interface.samplers[index];
+void AppendSamplers(std::string* out, const std::vector<SamplerIR>& samplers) {
+  for (size_t index = 0; index < samplers.size(); ++index) {
+    const auto& sampler = samplers[index];
     const std::string group = std::to_string(TEXTURE_DESCRIPTOR_SET);
     *out += "@group(" + group + ") @binding(" + std::to_string(index * 2) + ") var " +
             sampler.name + ": texture_2d<f32>;\n";
     *out += "@group(" + group + ") @binding(" + std::to_string(index * 2 + 1) + ") var " +
             sampler.name + "_Sampler: sampler;\n";
   }
-  if (!interface.samplers.empty()) {
+  if (!samplers.empty()) {
     *out += "\n";
   }
 }
@@ -98,23 +87,24 @@ void AppendVaryingField(std::string* out, const VaryingIR& varying, size_t index
 std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::string& functions,
                                      const std::string& body, const WgslCallSite& callSite) {
   (void)callSite;
+  const auto declarations = CollectStageDeclarations(interface, ShaderStage::Vertex);
   std::string out = {};
   if (!functions.empty()) {
     out += functions;
     out += "\n";
   }
-  AppendUniformStruct(&out, VertexUniformBlockName, ShaderStage::Vertex, interface);
-  if (HasUniforms(interface, ShaderStage::Vertex)) {
+  AppendUniformStruct(&out, VertexUniformBlockName, declarations.uniforms);
+  if (!declarations.uniforms.empty()) {
     out += "@group(" + std::to_string(VERTEX_UBO_DESCRIPTOR_SET) + ") @binding(" +
            std::to_string(VERTEX_UBO_BINDING_POINT) + ") var<uniform> vb: ";
     out += VertexUniformBlockName;
     out += ";\n\n";
   }
 
-  if (!interface.attributes.empty()) {
+  if (!declarations.attributes.empty()) {
     out += "struct VertexIn {\n";
-    for (size_t index = 0; index < interface.attributes.size(); ++index) {
-      const auto& attribute = interface.attributes[index];
+    for (size_t index = 0; index < declarations.attributes.size(); ++index) {
+      const auto& attribute = declarations.attributes[index];
       out += Indent;
       out += "@location(" + std::to_string(index) + ") " + attribute.name + ": " +
              WgslType(attribute.type) + ",\n";
@@ -124,32 +114,28 @@ std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::st
 
   out += "struct VertexOut {\n";
   out += std::string(Indent) + "@builtin(position) position: vec4<f32>,\n";
-  for (size_t index = 0; index < interface.varyings.size(); ++index) {
-    AppendVaryingField(&out, interface.varyings[index], index);
+  for (size_t index = 0; index < declarations.varyings.size(); ++index) {
+    AppendVaryingField(&out, declarations.varyings[index], index);
   }
   out += "};\n\n";
 
   out += "@vertex\nfn main(";
-  if (!interface.attributes.empty()) {
+  if (!declarations.attributes.empty()) {
     out += "in: VertexIn";
   }
   out += ") -> VertexOut {\n";
   out += std::string(Indent) + "var out: VertexOut;\n";
-  for (const auto& attribute : interface.attributes) {
+  for (const auto& attribute : declarations.attributes) {
     out += Indent + std::string("let ") + attribute.name + " = in." + attribute.name + ";\n";
   }
-  if (HasUniforms(interface, ShaderStage::Vertex)) {
-    for (const auto& uniform : interface.uniforms) {
-      if (uniform.stage == ShaderStage::Vertex) {
-        out += Indent + std::string("let ") + uniform.name + " = vb." + uniform.name + ";\n";
-      }
-    }
+  for (const auto& uniform : declarations.uniforms) {
+    out += Indent + std::string("let ") + uniform.name + " = vb." + uniform.name + ";\n";
   }
-  for (const auto& varying : interface.varyings) {
+  for (const auto& varying : declarations.varyings) {
     out += Indent + std::string("var ") + varying.name + ": " + WgslType(varying.type) + ";\n";
   }
   out += body;
-  for (const auto& varying : interface.varyings) {
+  for (const auto& varying : declarations.varyings) {
     out += Indent + std::string("out.") + varying.name + " = " + varying.name + ";\n";
   }
   out += std::string(Indent) + "return out;\n}\n";
@@ -159,24 +145,25 @@ std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::st
 std::string WGSLPrinter::PrintFragment(const InterfaceIR& interface, const std::string& functions,
                                        const std::string& body, const WgslCallSite& callSite) {
   (void)callSite;
+  const auto declarations = CollectStageDeclarations(interface, ShaderStage::Fragment);
   std::string out = {};
   if (!functions.empty()) {
     out += functions;
     out += "\n";
   }
-  AppendUniformStruct(&out, FragmentUniformBlockName, ShaderStage::Fragment, interface);
-  if (HasUniforms(interface, ShaderStage::Fragment)) {
+  AppendUniformStruct(&out, FragmentUniformBlockName, declarations.uniforms);
+  if (!declarations.uniforms.empty()) {
     out += "@group(" + std::to_string(FRAGMENT_UBO_DESCRIPTOR_SET) + ") @binding(" +
            std::to_string(FRAGMENT_UBO_BINDING_POINT) + ") var<uniform> fb: ";
     out += FragmentUniformBlockName;
     out += ";\n\n";
   }
-  AppendSamplers(&out, interface);
+  AppendSamplers(&out, declarations.samplers);
 
   out += "struct FragmentIn {\n";
   out += std::string(Indent) + "@builtin(position) position: vec4<f32>,\n";
-  for (size_t index = 0; index < interface.varyings.size(); ++index) {
-    AppendVaryingField(&out, interface.varyings[index], index);
+  for (size_t index = 0; index < declarations.varyings.size(); ++index) {
+    AppendVaryingField(&out, declarations.varyings[index], index);
   }
   out += "};\n\n";
 
@@ -184,15 +171,11 @@ std::string WGSLPrinter::PrintFragment(const InterfaceIR& interface, const std::
   out += std::string(Indent) + "var ";
   out += CUSTOM_COLOR_OUTPUT_NAME;
   out += " = vec4<f32>(0.0);\n";
-  for (const auto& varying : interface.varyings) {
+  for (const auto& varying : declarations.varyings) {
     out += Indent + std::string("let ") + varying.name + " = in." + varying.name + ";\n";
   }
-  if (HasUniforms(interface, ShaderStage::Fragment)) {
-    for (const auto& uniform : interface.uniforms) {
-      if (uniform.stage == ShaderStage::Fragment) {
-        out += Indent + std::string("let ") + uniform.name + " = fb." + uniform.name + ";\n";
-      }
-    }
+  for (const auto& uniform : declarations.uniforms) {
+    out += Indent + std::string("let ") + uniform.name + " = fb." + uniform.name + ";\n";
   }
   out += body;
   out += std::string(Indent) + "return ";

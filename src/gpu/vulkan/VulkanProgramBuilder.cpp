@@ -65,15 +65,6 @@ VulkanProgramBuilder::VulkanProgramBuilder(Context* context, const ProgramInfo* 
       _vertexBuilder(this), _fragBuilder(this) {
 }
 
-std::string VulkanProgramBuilder::getShaderVarDeclarations(const ShaderVar&, ShaderStage) const {
-  return "";
-}
-
-std::string VulkanProgramBuilder::getUniformBlockDeclaration(ShaderStage,
-                                                             const std::vector<Uniform>&) const {
-  return "";
-}
-
 bool VulkanProgramBuilder::checkSamplerCounts() {
   return true;
 }

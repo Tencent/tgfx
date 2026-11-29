@@ -28,14 +28,6 @@
 namespace tgfx {
 class GLSLProgramBuilder : public ProgramBuilder {
  public:
-  std::string getShaderVarDeclarations(const ShaderVar& var, ShaderStage stage) const override;
-
-  std::string getUniformBlockDeclaration(ShaderStage stage,
-                                         const std::vector<Uniform>& uniforms) const override;
-
-  std::string getUniformBlockDeclaration(ShaderStage stage,
-                                         const std::vector<UniformDesc>& uniforms) const override;
-
  private:
   GLSLProgramBuilder(Context* context, const ProgramInfo* programInfo);
 

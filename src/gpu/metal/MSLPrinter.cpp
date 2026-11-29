@@ -28,6 +28,7 @@
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/ir/ProgramBodyPrinter.h"
+#include "gpu/ir/StageDeclarations.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
@@ -222,12 +223,8 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
                                    const InterfaceIR& interface, const ShaderBuilder& builder,
                                    const MslCallSite& callSite, bool readsDestinationColor) {
   (void)programBuilder;
-  std::vector<UniformDesc> uniforms = {};
-  for (const auto& uniform : interface.uniforms) {
-    if (uniform.stage == stage) {
-      uniforms.push_back({uniform.name, uniform.type, uniform.stage, uniform.count});
-    }
-  }
+  const auto declarations = CollectStageDeclarations(interface, stage);
+  const auto& uniforms = declarations.uniforms;
   const bool isVertex = stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
 
@@ -260,10 +257,10 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     out += "};\n\n";
   }
   if (isVertex) {
-    if (!interface.attributes.empty()) {
+    if (!declarations.attributes.empty()) {
       out += "struct VertexAttributes {\n";
-      for (size_t index = 0; index < interface.attributes.size(); ++index) {
-        const auto& attribute = interface.attributes[index];
+      for (size_t index = 0; index < declarations.attributes.size(); ++index) {
+        const auto& attribute = declarations.attributes[index];
         out += Indent + std::string(MslTypeName(attribute.type)) + " " + attribute.name +
                " [[attribute(" + std::to_string(index) + ")]];\n";
       }
@@ -271,7 +268,7 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     }
     out += "struct VertexOut {\n";
     out += std::string(Indent) + "float4 position [[position]];\n";
-    for (const auto& varying : interface.varyings) {
+    for (const auto& varying : declarations.varyings) {
       out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name;
       if (varying.flat) {
         out += " [[flat]]";
@@ -282,7 +279,7 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
   } else {
     out += "struct FragmentIn {\n";
     out += std::string(Indent) + "float4 position [[position]];\n";
-    for (const auto& varying : interface.varyings) {
+    for (const auto& varying : declarations.varyings) {
       out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name;
       if (varying.flat) {
         out += " [[flat]]";
@@ -297,16 +294,16 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
   std::string body = RewriteBody(builder.code(), callSite);
   if (isVertex) {
     out += "vertex VertexOut main0(";
-    if (!interface.attributes.empty()) {
+    if (!declarations.attributes.empty()) {
       out += "VertexAttributes in [[stage_in]]";
     }
     if (!uniforms.empty()) {
-      out += std::string(interface.attributes.empty() ? "" : ", ") + "constant " + blockName +
+      out += std::string(declarations.attributes.empty() ? "" : ", ") + "constant " + blockName +
              "& vb [[buffer(0)]]";
     }
     out += ") {\n";
     out += std::string(Indent) + "VertexOut out = {};\n";
-    for (const auto& attribute : interface.attributes) {
+    for (const auto& attribute : declarations.attributes) {
       out += Indent + std::string(MslTypeName(attribute.type)) + " " + attribute.name + " = in." +
              attribute.name + ";\n";
     }
@@ -320,11 +317,11 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
       }
       out += " " + uniform.name + " = vb." + uniform.name + ";\n";
     }
-    for (const auto& varying : interface.varyings) {
+    for (const auto& varying : declarations.varyings) {
       out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name + " = {};\n";
     }
     out += body;
-    for (const auto& varying : interface.varyings) {
+    for (const auto& varying : declarations.varyings) {
       out += std::string(Indent) + "out." + varying.name + " = " + varying.name + ";\n";
     }
     out += std::string(Indent) + "return out;\n}\n";
@@ -341,17 +338,17 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
   }
   out += readsDestinationColor ? "fragment main0_out main0(" : "fragment float4 main0(";
   out += "FragmentIn in [[stage_in]]";
-  if (!uniforms.empty() || !interface.samplers.empty()) {
+  if (!uniforms.empty() || !declarations.samplers.empty()) {
     out += ", ";
   }
   if (!uniforms.empty()) {
     out += std::string("constant ") + blockName + "& fb [[buffer(0)]]";
-    if (!interface.samplers.empty()) {
+    if (!declarations.samplers.empty()) {
       out += ", ";
     }
   }
-  for (size_t index = 0; index < interface.samplers.size(); ++index) {
-    const auto& sampler = interface.samplers[index];
+  for (size_t index = 0; index < declarations.samplers.size(); ++index) {
+    const auto& sampler = declarations.samplers[index];
     if (index > 0) {
       out += ", ";
     }
@@ -372,7 +369,7 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     out += CUSTOM_COLOR_OUTPUT_NAME;
     out += " = float4(0.0);\n";
   }
-  for (const auto& varying : interface.varyings) {
+  for (const auto& varying : declarations.varyings) {
     out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name + " = in." +
            varying.name + ";\n";
   }

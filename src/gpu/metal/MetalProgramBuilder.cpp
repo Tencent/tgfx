@@ -69,20 +69,6 @@ MetalProgramBuilder::MetalProgramBuilder(Context* context, const ProgramInfo* pr
   _fragBuilder.setLibraryLanguage(ShaderLibraryLanguage::MSL);
 }
 
-std::string MetalProgramBuilder::getShaderVarDeclarations(const ShaderVar&, ShaderStage) const {
-  return "";
-}
-
-std::string MetalProgramBuilder::getUniformBlockDeclaration(ShaderStage,
-                                                            const std::vector<Uniform>&) const {
-  return "";
-}
-
-std::string MetalProgramBuilder::getUniformBlockDeclaration(ShaderStage,
-                                                            const std::vector<UniformDesc>&) const {
-  return "";
-}
-
 bool MetalProgramBuilder::checkSamplerCounts() {
   auto shaderCaps = context->shaderCaps();
   if (numFragmentSamplers > shaderCaps->maxFragmentSamplers) {

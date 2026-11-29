@@ -42,14 +42,6 @@ class MetalProgramBuilder : public ProgramBuilder {
    */
   static std::shared_ptr<Program> Create(Context* context, const ProgramInfo* programInfo);
 
-  std::string getShaderVarDeclarations(const ShaderVar& var, ShaderStage stage) const override;
-
-  std::string getUniformBlockDeclaration(ShaderStage stage,
-                                         const std::vector<Uniform>& uniforms) const override;
-
-  std::string getUniformBlockDeclaration(ShaderStage stage,
-                                         const std::vector<UniformDesc>& uniforms) const override;
-
  private:
   MetalProgramBuilder(Context* context, const ProgramInfo* programInfo);
 

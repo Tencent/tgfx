@@ -59,20 +59,6 @@ WebGPUProgramBuilder::WebGPUProgramBuilder(Context* context, const ProgramInfo* 
   _fragBuilder.setLibraryLanguage(ShaderLibraryLanguage::WGSL);
 }
 
-std::string WebGPUProgramBuilder::getShaderVarDeclarations(const ShaderVar&, ShaderStage) const {
-  return "";
-}
-
-std::string WebGPUProgramBuilder::getUniformBlockDeclaration(ShaderStage,
-                                                             const std::vector<Uniform>&) const {
-  return "";
-}
-
-std::string WebGPUProgramBuilder::getUniformBlockDeclaration(
-    ShaderStage, const std::vector<UniformDesc>&) const {
-  return "";
-}
-
 bool WebGPUProgramBuilder::checkSamplerCounts() {
   auto shaderCaps = context->shaderCaps();
   if (numFragmentSamplers > shaderCaps->maxFragmentSamplers) {
