@@ -44,8 +44,11 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   std::set<std::string> emittedFunctions = {};
   const bool libraryTraits = traits.language == ShaderLibraryLanguage::WGSL;
   if (libraryTraits) {
-    ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::WGSL, "__wgsl_support__",
-                                              &emittedFunctions, libraryText);
+    if (!ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::WGSL, "__wgsl_support__",
+                                                   &emittedFunctions, libraryText)) {
+      LOGE("ProgramAssembler: the WGSL section carries no support prelude");
+      return false;
+    }
   }
   for (const auto& expr : ir.exprs) {
     const char* symbol = nullptr;
@@ -71,12 +74,21 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
       continue;
     }
     if (libraryTraits) {
-      ShaderLibraryBundle::Get().appendFunction(traits.language, symbol, &emittedFunctions,
-                                                libraryText);
+      if (!ShaderLibraryBundle::Get().appendFunction(traits.language, symbol, &emittedFunctions,
+                                                    libraryText)) {
+        LOGE("ProgramAssembler: the %u section is missing '%s'",
+             static_cast<unsigned>(traits.language), symbol);
+        return false;
+      }
     } else {
       // Operators and texture readers belong to the fragment stage: their bodies may read
       // fragment-only builtins, so pulling them into the vertex shader would fail to compile.
-      builder->fragmentShaderBuilder()->appendFunction(symbol);
+      // The empty return means the bundle logged the missing entry; the assemble fails here
+      // through the same channel the validation failures use.
+      if (builder->fragmentShaderBuilder()->appendFunction(symbol).empty()) {
+        LOGE("ProgramAssembler: the fragment function section is missing '%s'", symbol);
+        return false;
+      }
     }
   }
   BodyPrintTraits bodyTraits = ProgramBodyPrinter::GLSLTraits();

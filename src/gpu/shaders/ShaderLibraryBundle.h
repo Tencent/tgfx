@@ -23,6 +23,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 #include "gpu/ir/OperatorManifest.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
@@ -92,6 +93,9 @@ class ShaderLibraryBundle {
   struct Section {
     ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
     std::vector<Function> functions = {};
+    /// The functions indexed by name, so a lookup walks no list. The keys point into the
+    /// embedded pool and stay valid for the bundle's lifetime.
+    std::unordered_map<std::string_view, uint32_t> byName = {};
   };
 
   ShaderLibraryBundle(const uint8_t* data, size_t size);

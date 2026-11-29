@@ -141,7 +141,8 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
       function.source = std::string_view(
           reinterpret_cast<const char*>(data + poolOffset + sourceOffset), sourceSize);
       function.requires = requires;
-      section.functions.push_back(function);
+      section.byName.insert({function.name, static_cast<uint32_t>(section.functions.size())});
+      section.functions.push_back(std::move(function));
     }
     _sections.push_back(std::move(section));
     sectionOffset += SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
@@ -177,12 +178,7 @@ bool ShaderLibraryBundle::containsFunction(ShaderLibraryLanguage language, const
   if (section == nullptr || name == nullptr) {
     return false;
   }
-  for (const auto& function : section->functions) {
-    if (function.name == name) {
-      return true;
-    }
-  }
-  return false;
+  return section->byName.count(std::string_view(name)) > 0;
 }
 
 ShaderLibraryBundle::OperatorModule ShaderLibraryBundle::findOperatorModule(OperatorID op) const {
@@ -194,12 +190,12 @@ ShaderLibraryBundle::OperatorModule ShaderLibraryBundle::findOperatorModule(Oper
   if (section == nullptr) {
     return {};
   }
-  for (const auto& function : section->functions) {
-    if (function.name == desc->glslSymbol) {
-      return {reinterpret_cast<const uint8_t*>(function.source.data()), function.source.size()};
-    }
+  const auto found = section->byName.find(desc->glslSymbol);
+  if (found == section->byName.end()) {
+    return {};
   }
-  return {};
+  const auto& function = section->functions[found->second];
+  return {reinterpret_cast<const uint8_t*>(function.source.data()), function.source.size()};
 }
 
 bool ShaderLibraryBundle::appendFunction(ShaderLibraryLanguage language, const char* name,
@@ -221,29 +217,28 @@ bool ShaderLibraryBundle::appendInSection(const Section& section, const char* na
   if (!emitted->insert(name).second) {
     return true;
   }
-  for (const auto& function : section.functions) {
-    if (function.name != name) {
-      continue;
-    }
-    size_t start = 0;
-    while (start <= function.requires.size()) {
-      const size_t comma = function.requires.find(',', start);
-      const std::string dependency(function.requires.substr(
-          start, comma == std::string::npos ? std::string::npos : comma - start));
-      if (!dependency.empty() && !appendInSection(section, dependency.c_str(), emitted, out)) {
-        return false;
-      }
-      if (comma == std::string::npos) {
-        break;
-      }
-      start = comma + 1;
-    }
-    out->append(function.source.data(), function.source.size());
-    out->push_back('\n');
-    return true;
+  const auto found = section.byName.find(std::string_view(name));
+  if (found == section.byName.end()) {
+    LOGE("ShaderLibraryBundle: '%s' is not in the catalog!", name);
+    return false;
   }
-  LOGE("ShaderLibraryBundle: '%s' is not in the catalog!", name);
-  return false;
+  const auto& function = section.functions[found->second];
+  size_t start = 0;
+  while (start <= function.requires.size()) {
+    const size_t comma = function.requires.find(',', start);
+    const std::string dependency(function.requires.substr(
+        start, comma == std::string::npos ? std::string::npos : comma - start));
+    if (!dependency.empty() && !appendInSection(section, dependency.c_str(), emitted, out)) {
+      return false;
+    }
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  out->append(function.source.data(), function.source.size());
+  out->push_back('\n');
+  return true;
 }
 
 }  // namespace tgfx
