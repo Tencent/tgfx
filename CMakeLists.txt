@@ -752,7 +752,8 @@ file(GLOB ZSTD_SOURCES third_party/zstd/lib/common/*.c third_party/zstd/lib/comp
 add_library(tgfx_zstd STATIC ${ZSTD_SOURCES})
 target_include_directories(tgfx_zstd PUBLIC third_party/zstd/lib)
 
-add_vendor_target(tgfx-vendor STATIC_VENDORS ${TGFX_STATIC_VENDORS} SHARED_VENDORS ${TGFX_SHARED_VENDORS})
+add_vendor_target(tgfx-vendor STATIC_VENDORS ${TGFX_STATIC_VENDORS} SHARED_VENDORS ${TGFX_SHARED_VENDORS}
+        CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 find_vendor_libraries(tgfx-vendor STATIC TGFX_VENDOR_STATIC_LIBRARIES SHARED TGFX_VENDOR_SHARED_LIBRARIES)
 list(APPEND TGFX_STATIC_LIBS ${TGFX_VENDOR_STATIC_LIBRARIES})
 list(APPEND TGFX_SHARED_LIBS ${TGFX_VENDOR_SHARED_LIBRARIES})
@@ -880,7 +881,8 @@ if (TGFX_EMBED_SHADER_BUNDLES)
     target_compile_options(shader_build_tool_core PRIVATE ${TGFX_COMPILE_OPTIONS})
     # Keep build-time compiler dependencies isolated from the runtime tgfx archive. No zlib here:
     # the bundle codec compresses with zstd and the tool has no zlib caller left.
-    add_vendor_target(shader-tool-vendor STATIC_VENDORS shaderc SPIRV-Cross)
+    add_vendor_target(shader-tool-vendor STATIC_VENDORS shaderc SPIRV-Cross
+            CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
     add_dependencies(shader_build_tool_core shader-tool-vendor)
     find_vendor_libraries(shader-tool-vendor STATIC SHADER_TOOL_VENDOR_LIBS)
     target_link_libraries(shader_build_tool_core PUBLIC ${SHADER_TOOL_VENDOR_LIBS} tgfx_zstd)
@@ -1181,7 +1183,8 @@ if (TGFX_BUILD_TESTS)
     list(APPEND TGFX_TEST_INCLUDES src test/src hello2d/include third_party/json/include
             third_party/zstd/lib)
 
-    add_vendor_target(test-vendor STATIC_VENDORS googletest)
+    add_vendor_target(test-vendor STATIC_VENDORS googletest
+            CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
     find_vendor_libraries(test-vendor STATIC TEST_VENDOR_STATIC_LIBRARIES)
     list(APPEND TGFX_TEST_LIBS ${TEST_VENDOR_STATIC_LIBRARIES})
     list(APPEND TGFX_TEST_INCLUDES
