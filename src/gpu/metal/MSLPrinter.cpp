@@ -28,6 +28,7 @@
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/ir/ProgramBodyPrinter.h"
+#include "gpu/ir/ShaderLanguageNaming.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
@@ -37,21 +38,13 @@ namespace {
 constexpr char Indent[] = "    ";
 
 const char* MslTypeName(SLType type) {
+  // The arithmetic spellings come from the shared value-type table; the entries below cover
+  // what only a stage shell declares (half precision, the sampler textures) and the fallback
+  // the shell keeps for an unknown type.
+  if (const char* name = ValueTypeName(ShaderLibraryLanguage::MSL, type)) {
+    return name;
+  }
   switch (type) {
-    case SLType::Float:
-      return "float";
-    case SLType::Float2:
-      return "float2";
-    case SLType::Float3:
-      return "float3";
-    case SLType::Float4:
-      return "float4";
-    case SLType::Float2x2:
-      return "float2x2";
-    case SLType::Float3x3:
-      return "float3x3";
-    case SLType::Float4x4:
-      return "float4x4";
     case SLType::Half:
       return "half";
     case SLType::Half2:
@@ -60,14 +53,6 @@ const char* MslTypeName(SLType type) {
       return "half3";
     case SLType::Half4:
       return "half4";
-    case SLType::Int:
-      return "int";
-    case SLType::Int2:
-      return "int2";
-    case SLType::Int3:
-      return "int3";
-    case SLType::Int4:
-      return "int4";
     case SLType::Texture2DSampler:
     case SLType::Texture2DRectSampler:
     case SLType::TextureExternalSampler:

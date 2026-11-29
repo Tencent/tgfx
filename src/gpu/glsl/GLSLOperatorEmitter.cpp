@@ -167,10 +167,13 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       if (!GLSLOperatorEmitter::EmitValue(program, expr.args[0], &source, error, language)) {
         return false;
       }
-      const bool wgsl = language == ShaderLibraryLanguage::WGSL;
-      const char* cast = wgsl ? (expr.type == SLType::Float ? "f32(" : "i32(")
-                              : (expr.type == SLType::Float ? "float(" : "int(");
-      *expression = std::string(cast) + source + ")";
+      // The conversion cast is the type name itself in every language, so the shared table
+      // spells it and no branch on the language stays here.
+      const char* typeName = ValueTypeName(language, expr.type);
+      if (typeName == nullptr) {
+        return Fail(error, "a conversion has no type name in the target language");
+      }
+      *expression = std::string(typeName) + "(" + source + ")";
       return true;
     }
     case IRExprKind::Binary: {
@@ -247,12 +250,9 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
           }
         }
       }
-      // WGSL has no combined samplers: the library reader takes the texture and the sampler state
-      // as two arguments, so the call site names the paired sampler resource as well.
-      std::string samplerArguments = sampler;
-      if (language == ShaderLibraryLanguage::WGSL) {
-        samplerArguments += ", " + sampler + "_Sampler";
-      }
+      // The languages that address the texture and the sampler state as two separate resources
+      // take the pair; a combined-sampler language keeps the single name.
+      const std::string samplerArguments = SamplerCallArguments(language, sampler);
       *expression = "tgfxTextureSample(" + samplerArguments + ", " + coord + ", " + subset + ", " +
                     clampOn + ", " + std::to_string(swizzleCode) + ")";
       return true;
@@ -296,7 +296,7 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, ValueID result,
     return Fail(error, "the operator argument count does not match the manifest");
   }
 
-  std::string out = desc->glslSymbol;
+  std::string out = CallSymbolName(language, desc->glslSymbol);
   out += "(";
   for (size_t index = 0; index < call.args.size(); ++index) {
     std::string argument = {};
@@ -306,17 +306,19 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, ValueID result,
     if (!EmitValue(program, call.args[index], &argument, error, language)) {
       return false;
     }
-    if (language == ShaderLibraryLanguage::WGSL) {
-      for (const auto& sampler : program.interface.samplers) {
-        if (sampler.name == argument) {
-          argument += ", " + argument + "_Sampler";
-          break;
-        }
+    // A sampler argument is one value in the IR while the languages that address the texture and
+    // the sampler state separately spell it as a pair at the call site.
+    for (const auto& sampler : program.interface.samplers) {
+      if (sampler.name == argument) {
+        argument = SamplerCallArguments(language, argument);
+        break;
       }
-      // WGSL's clamp has no scalar-bounds overload for vector values; the GLSL built-in does.
-      if (desc->glslSymbol != nullptr && std::string(desc->glslSymbol) == "clamp" && index > 0) {
-        argument = std::string(ValueTypeName(language, desc->returnType)) + "(" + argument + ")";
-      }
+    }
+    // The languages without the scalar-bounds overloads of the GLSL builtin set must cast the
+    // bounds up to the vector type the call needs.
+    if (CastsScalarBoundsToVector(language) && desc->glslSymbol != nullptr &&
+        std::string(desc->glslSymbol) == "clamp" && index > 0) {
+      argument = std::string(ValueTypeName(language, desc->returnType)) + "(" + argument + ")";
     }
     if (index != 0) {
       out += ", ";
