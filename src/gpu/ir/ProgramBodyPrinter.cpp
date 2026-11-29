@@ -233,6 +233,9 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
   std::string out = {};
   std::string error = {};
   std::set<std::string> declared = {};
+  // A loop body opens its own scope: what it declares must be declared again outside, or the
+  // printed assignment would name a variable the loop already closed.
+  std::vector<std::set<std::string>> loopScopes = {};
   // The fragment epilogue writes through the stage output; it is declared by the header, and the
   // position output is a builtin.
   declared.insert("gl_Position");
@@ -252,6 +255,7 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
         return {};
       }
       // The counter is a loop-local declared by the header itself.
+      loopScopes.push_back(declared);
       declared.insert(statement.loopVarName);
       // A step of one keeps the shorthand the text route always used; any other step has to be
       // spelled out or the loop would silently run one iteration per increment.
@@ -269,6 +273,10 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
       continue;
     }
     if (statement.kind == IRStatementKind::ForLoopEnd) {
+      if (!loopScopes.empty()) {
+        declared = std::move(loopScopes.back());
+        loopScopes.pop_back();
+      }
       out += "  }\n";
       continue;
     }

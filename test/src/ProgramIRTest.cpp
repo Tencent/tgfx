@@ -431,4 +431,25 @@ TEST(ProgramIRTest, RejectsALoopWithoutAnIntegerStep) {
   EXPECT_NE(error.find("integer step"), std::string::npos);
 }
 
+TEST(ProgramIRTest, RejectsAnUnclosedLoop) {
+  ProgramIRBuilder builder = {};
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  builder.BeginForLoop("index", start, bound, step);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("no matching end"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsALoopEndWithoutABegin) {
+  ProgramIRBuilder builder = {};
+  builder.EndForLoop();
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("no matching begin"), std::string::npos);
+}
+
 }  // namespace tgfx

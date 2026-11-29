@@ -212,6 +212,26 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, s
   return true;
 }
 
+bool ValidateLoopBalance(const std::vector<IRStatement>& statements, std::string* error) {
+  int depth = 0;
+  for (const auto& statement : statements) {
+    if (statement.kind == IRStatementKind::ForLoopBegin) {
+      ++depth;
+    } else if (statement.kind == IRStatementKind::ForLoopEnd) {
+      if (depth == 0) {
+        *error = "a for loop end has no matching begin";
+        return false;
+      }
+      --depth;
+    }
+  }
+  if (depth != 0) {
+    *error = "a for loop begin has no matching end";
+    return false;
+  }
+  return true;
+}
+
 bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
   // Half-typed attributes are rejected here instead of at print time: no printer can spell a
   // half vertex attribute, and a silent drop would lose the draw without a trace.
@@ -371,6 +391,10 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     if (!ValidateStatement(program, statement, error)) {
       return false;
     }
+  }
+  if (!ValidateLoopBalance(program.statements, error) ||
+      !ValidateLoopBalance(program.vertexStatements, error)) {
+    return false;
   }
   // A fragment statement may read the interface values it declares and any value a fragment
   // emitter created, but never a vertex-stage local or expression: the stages compile separately,

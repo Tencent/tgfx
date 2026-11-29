@@ -163,6 +163,8 @@ struct IRStatement {
   ValueID loopInit = INVALID_VALUE_ID;
   ValueID loopBound = INVALID_VALUE_ID;
   ValueID loopStep = INVALID_VALUE_ID;
+  /// The counter's IR value, so a backend resolves it by id instead of by name.
+  ValueID loopCounter = INVALID_VALUE_ID;
 };
 
 enum class BindingKind : uint8_t {

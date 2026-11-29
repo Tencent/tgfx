@@ -332,10 +332,21 @@ void ProgramIRBuilder::BeginForLoop(const std::string& varName, ValueID init, Va
   statement.loopInit = init;
   statement.loopBound = bound;
   statement.loopStep = step;
+  // The counter is an IR value the body references; the statement carries its id so the SPIR-V
+  // route never has to resolve it by name again.
+  statement.loopCounter = CreateValue(SLType::Int, Precision::High, IRValueKind::Local, varName);
   (currentStage == ShaderStage::Vertex ? ir.vertexStatements : ir.statements)
       .push_back(std::move(statement));
-  // The counter is an IR value the body references by name.
-  CreateValue(SLType::Int, Precision::High, IRValueKind::Local, varName);
+}
+
+ProgramIRBuilder::ForScope::ForScope(ProgramIRBuilder* builder, const std::string& varName,
+                                     ValueID init, ValueID bound, ValueID step)
+    : builder(builder) {
+  builder->BeginForLoop(varName, init, bound, step);
+}
+
+ProgramIRBuilder::ForScope::~ForScope() {
+  builder->EndForLoop();
 }
 
 void ProgramIRBuilder::EndForLoop() {

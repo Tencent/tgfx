@@ -44,7 +44,6 @@ class ProgramIRBuilder {
 
   ValueID AddUniform(UniformIR uniform);
 
-
   ValueID AddSampler(SamplerIR sampler);
 
   const InterfaceIR& Interface() const {
@@ -87,6 +86,20 @@ class ProgramIRBuilder {
 
   /// Closes the innermost open BeginForLoop.
   void EndForLoop();
+
+  /// Opens a for loop whose end is bound to the scope: an early return between the calls cannot
+  /// leave an unmatched loop in the statement stream.
+  class ForScope {
+   public:
+    ForScope(ProgramIRBuilder* builder, const std::string& varName, ValueID init, ValueID bound,
+             ValueID step);
+    ~ForScope();
+    ForScope(const ForScope&) = delete;
+    ForScope& operator=(const ForScope&) = delete;
+
+   private:
+    ProgramIRBuilder* builder = nullptr;
+  };
 
   /// Converts between int and float (the IR is strongly typed). The target picks the
   /// direction; a source already of the target type returns unchanged.

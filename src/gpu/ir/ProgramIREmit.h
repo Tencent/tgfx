@@ -162,7 +162,7 @@ inline ValueID emitWeightedTapLoop(
   const auto intZero = ir->CreateIntConstant(0);
   const auto intOne = ir->CreateIntConstant(1);
   const auto initValue = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusInt);
-  ir->BeginForLoop("blurTapIndex", initValue, radiusInt, intOne);
+  ProgramIRBuilder::ForScope tapLoop(ir, "blurTapIndex", initValue, radiusInt, intOne);
   const auto indexValue =
       ir->InternValue("blurTapIndex", SLType::Int, Precision::High, IRValueKind::Local);
   // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
@@ -185,7 +185,6 @@ inline ValueID emitWeightedTapLoop(
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, childValue, weight4);
   const auto newSum = ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, sumVar, weighted);
   ir->Assign({sumVar, ""}, newSum);
-  ir->EndForLoop();
   return sumVar;
 }
 
@@ -212,13 +211,13 @@ inline ValueID emitWeightedTapLoop2D(
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
   const auto initY = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusYValue);
-  ir->BeginForLoop("blur2DY", initY, radiusYValue, intOne);
+  ProgramIRBuilder::ForScope yLoop(ir, "blur2DY", initY, radiusYValue, intOne);
   const auto yIndex = ir->InternValue("blur2DY", SLType::Int, Precision::High, IRValueKind::Local);
   const auto yFloat = ir->CreateConvert(yIndex, SLType::Float);
   const auto weightY =
       ir->CreateCall(OperatorID::KernelWeight2, SLType::Float, {kernelY0, kernelY1, yFloat});
   const auto initX = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusXValue);
-  ir->BeginForLoop("blur2DX", initX, radiusXValue, intOne);
+  ProgramIRBuilder::ForScope xLoop(ir, "blur2DX", initX, radiusXValue, intOne);
   const auto xIndex = ir->InternValue("blur2DX", SLType::Int, Precision::High, IRValueKind::Local);
   const auto xFloat = ir->CreateConvert(xIndex, SLType::Float);
   const auto weightX =
@@ -239,8 +238,6 @@ inline ValueID emitWeightedTapLoop2D(
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, childValue, weight4);
   const auto newSum = ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, sumVar, weighted);
   ir->Assign({sumVar, ""}, newSum);
-  ir->EndForLoop();
-  ir->EndForLoop();
   return sumVar;
 }
 

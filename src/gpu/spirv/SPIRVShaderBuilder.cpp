@@ -660,15 +660,9 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
   if (!begun) {
     return Fail(error, "the SPIR-V shader builder has not begun");
   }
-  // The counter's IR value (registered when the loop began on the builder side) resolves to a
-  // function variable the way DeclareLocals creates them.
-  ValueID counterValueId = INVALID_VALUE_ID;
-  for (const auto& value : program.values) {
-    if (value.debugName == statement.loopVarName) {
-      counterValueId = value.id;
-      break;
-    }
-  }
+  // The counter's IR value rides the statement, so a nested loop with a reused counter name
+  // cannot resolve to the wrong value.
+  const ValueID counterValueId = statement.loopCounter;
   if (counterValueId == INVALID_VALUE_ID || counterValueId >= program.values.size()) {
     return Fail(error, "the for loop counter has no IR value");
   }
