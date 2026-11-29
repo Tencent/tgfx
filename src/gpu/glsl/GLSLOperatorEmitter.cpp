@@ -18,9 +18,9 @@
 
 #include "GLSLOperatorEmitter.h"
 #include <cmath>
-#include "gpu/ir/ShaderLanguageNaming.h"
 #include <cstdio>
 #include <cstring>
+#include "gpu/ir/ShaderLanguageNaming.h"
 
 namespace tgfx {
 namespace {
@@ -60,7 +60,6 @@ const char* ReadSwizzleSuffix(int32_t code) {
       return "";
   }
 }
-
 
 bool ValueName(const ProgramIR& program, ValueID id, std::string* name, std::string* error,
                ShaderLibraryLanguage language);
@@ -133,7 +132,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       std::vector<std::string> args(expr.args.size());
       bool sameArgument = true;
       for (size_t index = 0; index < expr.args.size(); ++index) {
-        if (!GLSLOperatorEmitter::EmitValue(program, expr.args[index], &args[index], error, language)) {
+        if (!GLSLOperatorEmitter::EmitValue(program, expr.args[index], &args[index], error,
+                                            language)) {
           return false;
         }
         if (index != 0 && expr.args[index] != expr.args[0]) {
@@ -258,7 +258,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       return true;
     }
     case IRExprKind::Builtin:
-      *expression = expr.builtin == IRBuiltin::FragCoord ? "gl_FragCoord" : "";
+      *expression = ValueBuiltinName(language, expr.builtin);
       return true;
     case IRExprKind::ConstantFloat:
     case IRExprKind::ConstantInt:

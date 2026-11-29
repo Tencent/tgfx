@@ -41,28 +41,6 @@ bool HasUniforms(const InterfaceIR& interface, ShaderStage stage) {
   return false;
 }
 
-bool IsWordChar(char character) {
-  return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
-         (character >= '0' && character <= '9') || character == '_';
-}
-
-void ReplaceWord(std::string* text, const char* from, const char* to) {
-  const std::string needle(from);
-  const std::string replacement(to);
-  size_t offset = 0;
-  while ((offset = text->find(needle, offset)) != std::string::npos) {
-    const bool leftOk = offset == 0 || !IsWordChar((*text)[offset - 1]);
-    const size_t end = offset + needle.size();
-    const bool rightOk = end >= text->size() || !IsWordChar((*text)[end]);
-    if (leftOk && rightOk) {
-      text->replace(offset, needle.size(), replacement);
-      offset += replacement.size();
-    } else {
-      offset = end;
-    }
-  }
-}
-
 void AppendUniformStruct(std::string* out, const char* blockName, ShaderStage stage,
                          const InterfaceIR& interface) {
   if (!HasUniforms(interface, stage)) {
@@ -216,9 +194,7 @@ std::string WGSLPrinter::PrintFragment(const InterfaceIR& interface, const std::
       }
     }
   }
-  std::string fragmentBody = body;
-  ReplaceWord(&fragmentBody, "gl_FragCoord", "in.position");
-  out += fragmentBody;
+  out += body;
   out += std::string(Indent) + "return ";
   out += CUSTOM_COLOR_OUTPUT_NAME;
   out += ";\n}\n";

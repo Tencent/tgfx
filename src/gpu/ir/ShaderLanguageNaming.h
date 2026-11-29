@@ -57,6 +57,24 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
   }
 }
 
+/// The language's spelling of a builtin value: GLSL keeps the builtin's own name, while MSL,
+/// WGSL and HLSL read the fragment position from the stage-input struct their printers declare.
+inline const char* ValueBuiltinName(ShaderLibraryLanguage language, IRBuiltin builtin) {
+  if (builtin != IRBuiltin::FragCoord) {
+    return "";
+  }
+  switch (language) {
+    case ShaderLibraryLanguage::GLSL:
+      return "gl_FragCoord";
+    case ShaderLibraryLanguage::MSL:
+    case ShaderLibraryLanguage::WGSL:
+    case ShaderLibraryLanguage::HLSL:
+      return "in.position";
+    default:
+      return "";
+  }
+}
+
 /// The declaration's precision prefix. Only GLSL carries one; MSL's precision is the type itself.
 inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precision precision) {
   if (language != ShaderLibraryLanguage::GLSL) {

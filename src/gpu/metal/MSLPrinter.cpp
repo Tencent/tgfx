@@ -192,7 +192,6 @@ std::string RewriteBody(const std::string& text, const MslCallSite& callSite) {
   ReplaceWord(&out, "bvec4", "bool4");
   ReplaceWord(&out, "mat3", "float3x3");
   ReplaceWord(&out, "mat4", "float4x4");
-  ReplaceWord(&out, "gl_FragCoord", "in.position");
   ReplaceWord(&out, "discard;", "discard_fragment();");
   // GLSL inversesqrt is MSL rsqrt; the parenthesis follows the name, so the call-name form fits.
   ReplaceCallNameWith(&out, "inversesqrt", "rsqrt");
@@ -280,7 +279,6 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     }
     out += "struct VertexOut {\n";
     out += std::string(Indent) + "float4 position [[position]];\n";
-    out += std::string(Indent) + "float tgfx_FragHeight;\n";
     for (const auto& varying : interface.varyings) {
       out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name;
       if (varying.flat) {
@@ -292,7 +290,6 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
   } else {
     out += "struct FragmentIn {\n";
     out += std::string(Indent) + "float4 position [[position]];\n";
-    out += std::string(Indent) + "float tgfx_FragHeight;\n";
     for (const auto& varying : interface.varyings) {
       out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name;
       if (varying.flat) {
@@ -334,7 +331,6 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     for (const auto& varying : interface.varyings) {
       out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name + " = {};\n";
     }
-    out += std::string(Indent) + "out.tgfx_FragHeight = 2.0 / " + RTAdjustName + ".z;\n";
     out += body;
     for (const auto& varying : interface.varyings) {
       out += std::string(Indent) + "out." + varying.name + " = " + varying.name + ";\n";
@@ -384,7 +380,6 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     out += CUSTOM_COLOR_OUTPUT_NAME;
     out += " = float4(0.0);\n";
   }
-  out += std::string(Indent) + "float tgfx_FragHeight = in.tgfx_FragHeight;\n";
   for (const auto& varying : interface.varyings) {
     out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name + " = in." +
            varying.name + ";\n";
