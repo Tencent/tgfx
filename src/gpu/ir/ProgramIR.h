@@ -72,6 +72,17 @@ enum class IRValueKind : uint8_t {
 };
 
 /// One SSA value. The debug name is only a printing aid; the ID and type are the semantics.
+/// The structural role a value plays in its stage. A role is a fact about the program the
+/// printers and the backend builders decide on (the clip-space output, the fetched destination
+/// color); the value's name stays a printing aid and never carries a decision.
+enum class IRStageRole : uint8_t {
+  None = 0,
+  /// The clip-space position the vertex stage stores ("gl_Position").
+  VertexPosition,
+  /// The framebuffer-fetched destination color an advanced blend reads ("tgfx_FragColor").
+  DestinationColor,
+};
+
 struct IRValue {
   ValueID id = INVALID_VALUE_ID;
   SLType type = SLType::Void;
@@ -82,6 +93,7 @@ struct IRValue {
   ShaderStage stage = ShaderStage::Fragment;
   ExprID definingExpr = INVALID_EXPR_ID;
   std::string debugName = {};
+  IRStageRole role = IRStageRole::None;
 };
 
 enum class IRBinaryOp : uint8_t {
@@ -285,5 +297,36 @@ struct ProgramIR {
 
 /// Returns the IEEE-754 binary32 bits of a float, without a double round-trip.
 uint32_t FloatBits(float value);
+
+/// Whether the vertex statements store the clip-space position.
+inline bool WritesVertexPosition(const ProgramIR& program) {
+  for (const auto& statement : program.vertexStatements) {
+    if (statement.kind == IRStatementKind::StoreOutput &&
+        statement.dst.base < program.values.size() &&
+        program.values[statement.dst.base].role == IRStageRole::VertexPosition) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Whether any expression argument or statement source reads the fetched destination color.
+inline bool ReadsDestinationColor(const ProgramIR& program) {
+  for (const auto& expr : program.exprs) {
+    for (const auto arg : expr.args) {
+      if (arg < program.values.size() &&
+          program.values[arg].role == IRStageRole::DestinationColor) {
+        return true;
+      }
+    }
+  }
+  for (const auto& statement : program.statements) {
+    if (statement.src < program.values.size() &&
+        program.values[statement.src].role == IRStageRole::DestinationColor) {
+      return true;
+    }
+  }
+  return false;
+}
 
 }  // namespace tgfx

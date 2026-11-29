@@ -31,27 +31,6 @@
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
-namespace {
-
-bool IRReadsStageColor(const ProgramIR& program) {
-  for (const auto& expr : program.exprs) {
-    for (const auto arg : expr.args) {
-      if (arg < program.values.size() &&
-          program.values[arg].debugName == CUSTOM_COLOR_OUTPUT_NAME) {
-        return true;
-      }
-    }
-  }
-  for (const auto& statement : program.statements) {
-    if (statement.src < program.values.size() &&
-        program.values[statement.src].debugName == CUSTOM_COLOR_OUTPUT_NAME) {
-      return true;
-    }
-  }
-  return false;
-}
-
-}  // namespace
 
 std::shared_ptr<Program> MetalProgramBuilder::Create(Context* context,
                                                      const ProgramInfo* programInfo) {
@@ -87,22 +66,13 @@ std::shared_ptr<Program> MetalProgramBuilder::finalize() {
   if (!assembler.assemble(MSL_Language, &vertexBody, &fragmentBody, &libraryText)) {
     return nullptr;
   }
-  bool writesPosition = false;
-  for (const auto& statement : programIRBuilder().IR().vertexStatements) {
-    if (statement.kind == IRStatementKind::StoreOutput &&
-        statement.dst.base < programIRBuilder().IR().values.size() &&
-        programIRBuilder().IR().values[statement.dst.base].debugName == "gl_Position") {
-      writesPosition = true;
-      break;
-    }
-  }
-  if (!writesPosition) {
+  if (!WritesVertexPosition(programIRBuilder().IR())) {
     LOGE("MetalProgramBuilder: the vertex stage never writes the clip-space position");
     return nullptr;
   }
   _vertexBuilder.setCodeText(vertexBody);
   _fragBuilder.setCodeText(fragmentBody);
-  const bool readsDestinationColor = IRReadsStageColor(programIRBuilder().IR());
+  const bool readsDestinationColor = ReadsDestinationColor(programIRBuilder().IR());
 
   MslCallSite callSite = {};
   for (const auto& sampler : programIRBuilder().IR().interface.samplers) {

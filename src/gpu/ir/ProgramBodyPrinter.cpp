@@ -55,7 +55,7 @@ bool PrintIRStatement(const ProgramIR& program, const IRStatement& statement,
   // A language that keeps the clip-space position in its stage output writes it there, flipping y
   // where the language's clip space points the other way.
   if (traits.positionTarget != nullptr && statement.dst.base < program.values.size() &&
-      program.values[statement.dst.base].debugName == "gl_Position") {
+      program.values[statement.dst.base].role == IRStageRole::VertexPosition) {
     *out += "  ";
     *out += traits.positionTarget;
     *out += " = ";

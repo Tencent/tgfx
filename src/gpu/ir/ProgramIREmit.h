@@ -107,6 +107,7 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   const auto position4 = ir->CreateConstruct(SLType::Float4, {shifted, zero, one});
   const auto output =
       ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
+  ir->MarkStageRole(output, IRStageRole::VertexPosition);
   ir->StoreOutput(output, position4);
 }
 

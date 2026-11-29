@@ -106,6 +106,12 @@ class ProgramIRBuilder {
   ValueID CreateConvert(ValueID source, SLType target);
 
   void StoreOutput(ValueID dst, ValueID src);
+
+  /// Marks the structural role a value plays in its stage (see IRStageRole). The emitters call
+  /// this right after creating the value; the backends' semantic decisions read the role
+  /// instead of matching the value's printed name.
+  void MarkStageRole(ValueID value, IRStageRole role);
+
   void CreateDiscard(ValueID condition);
 
   void StoreVarying(LValue dst, ValueID src);

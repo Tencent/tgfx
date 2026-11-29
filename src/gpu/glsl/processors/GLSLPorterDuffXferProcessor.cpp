@@ -107,6 +107,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
                    ->frameBufferFetchSupport) {
       dstValue = ir->InternValue(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, Precision::High,
                                  IRValueKind::Local);
+      ir->MarkStageRole(dstValue, IRStageRole::DestinationColor);
     } else {
       const auto one = ir->CreateConstant(1.0f);
       dstValue = ir->CreateConstruct(SLType::Float4, {one, one, one, one});

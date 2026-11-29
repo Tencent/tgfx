@@ -28,20 +28,6 @@
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
-namespace {
-
-bool IRWritesPosition(const ProgramIR& program) {
-  for (const auto& statement : program.vertexStatements) {
-    if (statement.kind == IRStatementKind::StoreOutput &&
-        statement.dst.base < program.values.size() &&
-        program.values[statement.dst.base].debugName == "gl_Position") {
-      return true;
-    }
-  }
-  return false;
-}
-
-}  // namespace
 
 std::shared_ptr<Program> WebGPUProgramBuilder::Create(Context* context,
                                                       const ProgramInfo* programInfo) {
@@ -77,7 +63,7 @@ std::shared_ptr<Program> WebGPUProgramBuilder::finalize() {
   if (!assembler.assemble(WGSL_Language, &vertexBody, &fragmentBody, &libraryText)) {
     return nullptr;
   }
-  if (!IRWritesPosition(programIRBuilder().IR())) {
+  if (!WritesVertexPosition(programIRBuilder().IR())) {
     LOGE("WebGPUProgramBuilder: the vertex stage never writes the clip-space position");
     return nullptr;
   }

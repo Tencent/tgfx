@@ -354,6 +354,14 @@ void ProgramIRBuilder::SetStage(ShaderStage stage) {
   currentStage = stage;
 }
 
+void ProgramIRBuilder::MarkStageRole(ValueID value, IRStageRole role) {
+  if (value == INVALID_VALUE_ID || value >= ir.values.size()) {
+    MarkFailed("a stage role was marked on an invalid value");
+    return;
+  }
+  ir.values[value].role = role;
+}
+
 void ProgramIRBuilder::BeginForLoop(const std::string& varName, ValueID init, ValueID bound,
                                     ValueID step) {
   IRStatement statement = {};
