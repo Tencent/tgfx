@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gtest/gtest.h"
@@ -142,8 +143,8 @@ TEST(ProgramIRTest, LaysOutUniformsWithStd140) {
 
 TEST(ProgramIRTest, LaysOutUniformArraysWithStd140) {
   ProgramIRBuilder builder = {};
-  const auto id = builder.AddUniform(
-      {"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
+  const auto id =
+      builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
   ASSERT_NE(id, INVALID_VALUE_ID);
   ASSERT_EQ(builder.Interface().uniforms.size(), 1u);
   const auto& uniform = builder.Interface().uniforms[0];
@@ -310,6 +311,69 @@ TEST(ProgramIRTest, RejectsResourceWithDefinition) {
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("cannot have a defining expression"), std::string::npos);
+}
+
+TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {
+  ProgramIRBuilder builder = {};
+  const auto first =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "shared");
+  const auto second =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "shared");
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.Assign({first, ""}, one);
+  builder.Assign({second, ""}, one);
+
+  ProgramBodyPrinter::Uniquify(builder.IR());
+  const auto& firstName = builder.IR().values[first].debugName;
+  const auto& secondName = builder.IR().values[second].debugName;
+  EXPECT_FALSE(firstName.empty());
+  EXPECT_FALSE(secondName.empty());
+  EXPECT_NE(firstName, secondName);
+}
+
+TEST(ProgramIRTest, UniquifySkipsANameAnotherValueKept) {
+  ProgramIRBuilder builder = {};
+  const auto kept = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "v0");
+  const auto nameless = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
+  ASSERT_NE(kept, INVALID_VALUE_ID);
+  ASSERT_NE(nameless, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.Assign({kept, ""}, one);
+  builder.Assign({nameless, ""}, one);
+
+  ProgramBodyPrinter::Uniquify(builder.IR());
+  EXPECT_EQ(builder.IR().values[kept].debugName, "v0");
+  EXPECT_EQ(builder.IR().values[nameless].debugName, "v1");
+}
+
+TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
+  ProgramIRBuilder builder = {};
+  const auto uniform =
+      builder.AddUniform({"size", SLType::Float4, Precision::Default, ShaderStage::Fragment, 1});
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "size");
+  ASSERT_NE(uniform, INVALID_VALUE_ID);
+  ASSERT_NE(local, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.Assign({local, ""}, one);
+
+  ProgramBodyPrinter::Uniquify(builder.IR());
+  EXPECT_EQ(builder.IR().values[uniform].debugName, "size");
+  EXPECT_NE(builder.IR().values[local].debugName, "size");
+}
+
+TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
+  ProgramIRBuilder builder = {};
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "alpha");
+  ASSERT_NE(local, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.Assign({local, ""}, one);
+
+  ProgramBodyPrinter::Uniquify(builder.IR());
+  EXPECT_EQ(builder.IR().values[local].debugName, "alpha");
 }
 
 }  // namespace tgfx

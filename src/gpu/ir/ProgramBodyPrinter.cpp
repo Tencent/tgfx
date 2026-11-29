@@ -23,16 +23,16 @@
 #include <set>
 #include <string>
 #include "core/utils/Log.h"
+#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 #include "gpu/ir/ShaderLanguageNaming.h"
-#include "gpu/FragmentShaderBuilder.h"
 
 namespace tgfx {
 namespace {
 
 bool PrintIRStatement(const ProgramIR& program, const IRStatement& statement,
-                       std::set<std::string>* declared, std::string* out,
-                       const BodyPrintTraits& traits) {
+                      std::set<std::string>* declared, std::string* out,
+                      const BodyPrintTraits& traits) {
   std::string source = {};
   std::string error = {};
   if (statement.src == INVALID_VALUE_ID) {
@@ -76,7 +76,8 @@ bool PrintIRStatement(const ProgramIR& program, const IRStatement& statement,
   }
   // A field assignment (yuv.x = ...) cannot declare through the whole-variable path below, so
   // its base is declared once here; the fields then assign into that variable.
-  if (!statement.dst.swizzle.empty() && !isColorOutput && declared->insert(dstValue.debugName).second) {
+  if (!statement.dst.swizzle.empty() && !isColorOutput &&
+      declared->insert(dstValue.debugName).second) {
     if (const char* typeName = ValueTypeName(traits.language, dstValue.type)) {
       if (traits.language == ShaderLibraryLanguage::WGSL) {
         *out += std::string("  var ") + dstValue.debugName + ": " + typeName + ";\n";
@@ -130,7 +131,12 @@ void CollectExprValueRefs(const ProgramIR& program, ExprID exprId, std::set<Valu
     return;
   }
   const auto& expr = program.exprs[exprId];
-  for (const auto arg : expr.args) {
+  // The printed call spells the subset operands as arguments too, so they are part of what the
+  // body reads even though they ride their own expression fields.
+  std::vector<ValueID> operands = expr.args;
+  operands.push_back(expr.strictSubset);
+  operands.push_back(expr.drawSubset);
+  for (const auto arg : operands) {
     if (arg == INVALID_VALUE_ID || arg >= program.values.size()) {
       continue;
     }
@@ -162,16 +168,36 @@ void ProgramBodyPrinter::Uniquify(ProgramIR& program) {
   };
   collectStatements(program.statements);
   collectStatements(program.vertexStatements);
-  // Count printable names: only local/expr values own renameable names.
+  // The interface owns the header's declarations, so a local must never take one of those names:
+  // the declaration the body printed would shadow the resource the header declared.
+  std::set<std::string> fixedNames = {};
+  for (const auto& attribute : program.interface.attributes) {
+    fixedNames.insert(attribute.name);
+  }
+  for (const auto& varying : program.interface.varyings) {
+    fixedNames.insert(varying.name);
+  }
+  for (const auto& uniform : program.interface.uniforms) {
+    fixedNames.insert(uniform.name);
+  }
+  for (const auto& sampler : program.interface.samplers) {
+    fixedNames.insert(sampler.name);
+  }
+  // Only local/expr values own renameable names; count how many reachable values share each.
   std::map<std::string, size_t> counts = {};
   for (const auto id : referenced) {
     const auto& value = program.values[id];
-    if ((value.kind == IRValueKind::Local || value.kind == IRValueKind::Expr) &&
-        !IsReservedName(value.debugName)) {
-      ++counts[value.debugName];
+    if (value.kind == IRValueKind::Local || value.kind == IRValueKind::Expr) {
+      if (!IsReservedName(value.debugName)) {
+        ++counts[value.debugName];
+      }
+    } else if (!value.debugName.empty()) {
+      fixedNames.insert(value.debugName);
     }
   }
-  size_t counter = 0;
+
+  std::set<std::string> taken = fixedNames;
+  std::vector<ValueID> pending = {};
   for (const auto id : referenced) {
     auto& value = program.values[id];
     if (value.kind != IRValueKind::Local && value.kind != IRValueKind::Expr) {
@@ -180,14 +206,30 @@ void ProgramBodyPrinter::Uniquify(ProgramIR& program) {
     if (IsReservedName(value.debugName)) {
       continue;
     }
-    if (value.debugName.empty() || counts[value.debugName] > 1) {
-      value.debugName = "v" + std::to_string(counter++);
+    const auto count = counts.find(value.debugName);
+    const bool keepsName = !value.debugName.empty() && count != counts.end() &&
+                           count->second == 1 && fixedNames.count(value.debugName) == 0;
+    if (keepsName) {
+      taken.insert(value.debugName);
+    } else {
+      pending.push_back(id);
     }
+  }
+  // A generated name skips every name already in use, so it can never collide with a value that
+  // kept its own name (the collision would print one declaration and two assignments).
+  size_t counter = 0;
+  for (const auto id : pending) {
+    std::string candidate = {};
+    do {
+      candidate = "v" + std::to_string(counter++);
+    } while (taken.count(candidate) != 0);
+    program.values[id].debugName = candidate;
+    taken.insert(candidate);
   }
 }
 
 std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
-                                             const BodyPrintTraits& traits) {
+                                              const BodyPrintTraits& traits) {
   std::string out = {};
   std::string error = {};
   std::set<std::string> declared = {};
@@ -198,7 +240,8 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
     if (statement.kind == IRStatementKind::ForLoopBegin) {
       std::string init = {};
       std::string bound = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, statement.loopInit, &init, &error, traits.language) ||
+      if (!GLSLOperatorEmitter::EmitValue(program, statement.loopInit, &init, &error,
+                                          traits.language) ||
           !GLSLOperatorEmitter::EmitValue(program, statement.loopBound, &bound, &error,
                                           traits.language)) {
         LOGE("IRPrinter: the loop '%s' bounds cannot be printed: %s", statement.loopVarName.c_str(),
@@ -208,11 +251,11 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
       // The counter is a loop-local declared by the header itself.
       declared.insert(statement.loopVarName);
       if (traits.language == ShaderLibraryLanguage::WGSL) {
-        out += "  for (var " + statement.loopVarName + " = " + init + "; " +
-               statement.loopVarName + " <= " + bound + "; " + statement.loopVarName + "++) {\n";
+        out += "  for (var " + statement.loopVarName + " = " + init + "; " + statement.loopVarName +
+               " <= " + bound + "; " + statement.loopVarName + "++) {\n";
       } else {
-        out += "  for (int " + statement.loopVarName + " = " + init + "; " +
-               statement.loopVarName + " <= " + bound + "; ++" + statement.loopVarName + ") {\n";
+        out += "  for (int " + statement.loopVarName + " = " + init + "; " + statement.loopVarName +
+               " <= " + bound + "; ++" + statement.loopVarName + ") {\n";
       }
       continue;
     }
@@ -222,7 +265,8 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
     }
     if (statement.kind == IRStatementKind::Discard) {
       std::string condition = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, statement.src, &condition, &error, traits.language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, statement.src, &condition, &error,
+                                          traits.language)) {
         LOGE("IRPrinter: the discard condition cannot be printed: %s", error.c_str());
         return {};
       }
@@ -232,7 +276,8 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
              ".b <= 0.0) {\n    " + traits.discardStatement + "\n  }\n";
       continue;
     }
-    if (statement.kind != IRStatementKind::Assign && statement.kind != IRStatementKind::StoreOutput) {
+    if (statement.kind != IRStatementKind::Assign &&
+        statement.kind != IRStatementKind::StoreOutput) {
       return {};
     }
     if (!PrintIRStatement(program, statement, &declared, &out, traits)) {
@@ -261,7 +306,7 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
 }
 
 std::string ProgramBodyPrinter::PrintVertex(const ProgramIR& program,
-                                           const BodyPrintTraits& traits) {
+                                            const BodyPrintTraits& traits) {
   std::string out = {};
   std::set<std::string> declared = {};
   declared.insert("gl_Position");
@@ -271,7 +316,8 @@ std::string ProgramBodyPrinter::PrintVertex(const ProgramIR& program,
       std::string source = {};
       std::string error = {};
       if (statement.src == INVALID_VALUE_ID ||
-          !GLSLOperatorEmitter::EmitValue(program, statement.src, &source, &error, traits.language)) {
+          !GLSLOperatorEmitter::EmitValue(program, statement.src, &source, &error,
+                                          traits.language)) {
         return {};
       }
       const auto* varyingValue = statement.dst.base < program.values.size()
@@ -283,7 +329,8 @@ std::string ProgramBodyPrinter::PrintVertex(const ProgramIR& program,
       out += "  " + varyingValue->debugName + " = " + source + ";\n";
       continue;
     }
-    if (statement.kind == IRStatementKind::Assign || statement.kind == IRStatementKind::StoreOutput) {
+    if (statement.kind == IRStatementKind::Assign ||
+        statement.kind == IRStatementKind::StoreOutput) {
       if (!PrintIRStatement(program, statement, &declared, &out, traits)) {
         return {};
       }
