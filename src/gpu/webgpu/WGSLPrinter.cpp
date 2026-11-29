@@ -103,7 +103,7 @@ void AppendSamplers(std::string* out, const InterfaceIR& interface) {
   }
 }
 
-void AppendVaryingField(std::string* out, const VaryingDesc& varying, size_t index) {
+void AppendVaryingField(std::string* out, const VaryingIR& varying, size_t index) {
   *out += Indent;
   *out += "@location(" + std::to_string(index) + ") ";
   if (varying.flat) {
@@ -178,9 +178,8 @@ std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::st
   return out;
 }
 
-std::string WGSLPrinter::PrintFragment(const InterfaceIR& interface,
-                                       const std::string& functions, const std::string& body,
-                                       const WgslCallSite& callSite) {
+std::string WGSLPrinter::PrintFragment(const InterfaceIR& interface, const std::string& functions,
+                                       const std::string& body, const WgslCallSite& callSite) {
   (void)callSite;
   std::string out = {};
   if (!functions.empty()) {

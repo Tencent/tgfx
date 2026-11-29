@@ -21,13 +21,10 @@
 #include "WGSLPrinter.h"
 #include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
+#include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
-#include "gpu/ir/OperatorManifest.h"
-#include "gpu/ir/ProgramBodyPrinter.h"
-#include "gpu/ir/ProgramIRValidation.h"
-#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
@@ -87,54 +84,21 @@ bool WebGPUProgramBuilder::checkSamplerCounts() {
 
 std::shared_ptr<Program> WebGPUProgramBuilder::finalize() {
   fragmentShaderBuilder()->declareCustomOutputColor();
-  finalizeShaders();
-
-  auto& ir = programIRBuilder().IR();
-  std::string validationError;
-  if (!ValidateProgramIR(ir, &validationError)) {
-    LOGE("WebGPUProgramBuilder: %s", validationError.c_str());
+  ProgramAssembler assembler(this);
+  std::string vertexBody = {};
+  std::string fragmentBody = {};
+  std::string libraryText = {};
+  if (!assembler.assemble(WGSL_Language, &vertexBody, &fragmentBody, &libraryText)) {
     return nullptr;
   }
-  if (!IRWritesPosition(ir)) {
+  if (!IRWritesPosition(programIRBuilder().IR())) {
     LOGE("WebGPUProgramBuilder: the vertex stage never writes the clip-space position");
     return nullptr;
-  }
-
-  ProgramBodyPrinter::Uniquify(ir);
-  const auto vertexBody = ProgramBodyPrinter::PrintVertex(ir, ProgramBodyPrinter::WGSLTraits());
-  auto fragmentBody = ProgramBodyPrinter::PrintFragment(ir, ProgramBodyPrinter::WGSLTraits());
-  if (vertexBody.empty() || fragmentBody.empty()) {
-    LOGE("WebGPUProgramBuilder: the stage bodies cannot be printed from the IR");
-    return nullptr;
-  }
-  const auto swizzle = getProgramInfo()->getOutputSwizzle();
-  if (swizzle != Swizzle::RGBA()) {
-    fragmentBody += std::string(CUSTOM_COLOR_OUTPUT_NAME) + " = " + CUSTOM_COLOR_OUTPUT_NAME + "." +
-                    swizzle.c_str() + ";\n";
   }
 
   WgslCallSite callSite = {};
   for (const auto& sampler : programIRBuilder().IR().interface.samplers) {
     callSite.samplerNames.insert(sampler.name);
-  }
-  std::set<std::string> emittedFunctions = {};
-  std::string libraryText = {};
-  ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::WGSL, "__wgsl_support__",
-                                            &emittedFunctions, &libraryText);
-  for (const auto& expr : ir.exprs) {
-    const char* symbol = nullptr;
-    if (expr.kind == IRExprKind::TextureSample) {
-      symbol = "tgfxTextureSample";
-    } else if (expr.kind == IRExprKind::Call) {
-      const auto* desc = FindOperator(expr.op);
-      if (desc != nullptr && desc->glslSymbol != nullptr) {
-        symbol = desc->glslSymbol;
-      }
-    }
-    if (symbol != nullptr) {
-      ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::WGSL, symbol,
-                                                &emittedFunctions, &libraryText);
-    }
   }
   auto vertexText = WGSLPrinter::PrintVertex(programIRBuilder().IR().interface, libraryText,
                                              vertexBody, callSite);
