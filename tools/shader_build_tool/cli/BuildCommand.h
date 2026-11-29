@@ -122,7 +122,7 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options);
  * module per operator, the payload the Vulkan stitching route links against its printed main.
  */
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withWgsl, bool withSpirv,
+                              StageCompiler* compiler, bool withWgsl, bool withHlsl, bool withSpirv,
                               std::string* error);
 
 }  // namespace tgfx

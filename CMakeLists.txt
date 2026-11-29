@@ -210,6 +210,7 @@ file(GLOB_RECURSE SRC_FILES
         src/core/shapes/*.*
         src/core/utils/*.*
         src/gpu/glsl/*.*
+        src/gpu/hlsl/*.*
         src/gpu/ir/*.*
         src/gpu/precompiled/*.*
         src/gpu/spirv/*.*
@@ -1018,6 +1019,11 @@ if (TGFX_EMBED_SHADER_BUNDLES)
     endif ()
     if (TGFX_USE_WEBGPU)
         set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_SHADER_LIBRARY_LANGUAGES},wgsl")
+    endif ()
+    if (TGFX_USE_D3D12)
+        # The Direct3D backend assembles its shaders from the HLSL section: every operator call
+        # resolves through that section's block, so a d3d12 build must carry it.
+        set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_SHADER_LIBRARY_LANGUAGES},hlsl")
     endif ()
     if (TGFX_USE_VULKAN)
         # The Vulkan route links the main it prints against one precompiled module per operator.

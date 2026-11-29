@@ -25,6 +25,8 @@
 #include <fstream>
 #include <iterator>
 #include <regex>
+#include <string>
+#include <vector>
 #if !defined(_WIN32)
 #include <fcntl.h>
 #include <spawn.h>
