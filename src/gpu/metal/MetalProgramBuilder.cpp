@@ -17,15 +17,15 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MetalProgramBuilder.h"
-#include "gpu/ProgramAssembler.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include "core/utils/Log.h"
+#include "gpu/FragmentShaderBuilder.h"
+#include "gpu/ProgramAssembler.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRValidation.h"
-#include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ShaderBindingLayout.h"
 #include "gpu/metal/MSLPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "tgfx/gpu/GPU.h"
@@ -139,66 +139,20 @@ std::shared_ptr<Program> MetalProgramBuilder::finalize() {
     }
     listStart = comma + 1;
   }
-  const auto vertexText = MSLPrinter::PrintStage(*this, ShaderStage::Vertex, programIRBuilder().IR().interface,
-                                                 _vertexBuilder, callSite);
-  const auto fragmentText = MSLPrinter::PrintStage(*this, ShaderStage::Fragment,
-                                                   programIRBuilder().IR().interface, _fragBuilder,
-                                                   callSite,
-                                                   readsDestinationColor);
-  auto gpu = context->gpu();
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = vertexText;
-  vertexModule.stage = ShaderStage::Vertex;
-  vertexModule.format = ShaderCodeFormat::MSL;
-  if (hasUniformBlock(ShaderStage::Vertex)) {
-    vertexModule.uniformSlots[VertexUniformBlockName] = 0;
-  }
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
+  const auto vertexText = MSLPrinter::PrintStage(
+      *this, ShaderStage::Vertex, programIRBuilder().IR().interface, _vertexBuilder, callSite);
+  const auto fragmentText =
+      MSLPrinter::PrintStage(*this, ShaderStage::Fragment, programIRBuilder().IR().interface,
+                             _fragBuilder, callSite, readsDestinationColor);
+  auto modules = makeStageModules(vertexText, fragmentText, {ShaderCodeFormat::MSL, {0, 0}});
+  if (modules.first == nullptr || modules.second == nullptr) {
     return nullptr;
   }
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = fragmentText;
-  fragmentModule.stage = ShaderStage::Fragment;
-  fragmentModule.format = ShaderCodeFormat::MSL;
-  if (hasUniformBlock(ShaderStage::Fragment)) {
-    fragmentModule.uniformSlots[FragmentUniformBlockName] = 0;
-  }
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
-    return nullptr;
-  }
-  RenderPipelineDescriptor descriptor = {};
-  VertexBufferLayout vertexLayout(programInfo->getVertexAttributes());
-  descriptor.vertex.bufferLayouts = {vertexLayout};
-  auto& instanceAttributes = programInfo->getInstanceAttributes();
-  if (!instanceAttributes.empty()) {
-    VertexBufferLayout instanceLayout(instanceAttributes, VertexStepMode::Instance);
-    descriptor.vertex.bufferLayouts.push_back(instanceLayout);
-  }
-  descriptor.vertex.module = vertexShader;
-  descriptor.fragment.module = fragmentShader;
-  descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
+  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
+                                           AttributeBinding::ByName, nullptr);
   auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
   auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  if (vertexUniformData) {
-    BindingEntry vertexBinding = {VertexUniformBlockName, VERTEX_UBO_BINDING_POINT,
-                                  ShaderVisibility::Vertex};
-    descriptor.layout.uniformBlocks.push_back(vertexBinding);
-  }
-  if (fragmentUniformData) {
-    BindingEntry fragmentBinding = {FragmentUniformBlockName, FRAGMENT_UBO_BINDING_POINT,
-                                    ShaderVisibility::Fragment};
-    descriptor.layout.uniformBlocks.push_back(fragmentBinding);
-  }
-  int textureBinding = 0;
-  for (const auto& sampler : _uniformHandler.getSamplers()) {
-    descriptor.layout.textureSamplers.emplace_back(sampler.name(), textureBinding++);
-  }
-  descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
-  descriptor.multisample.count = programInfo->getSampleCount();
-  descriptor.depthStencil = programInfo->getDepthStencil();
-  auto pipeline = gpu->createRenderPipeline(descriptor);
+  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
   if (pipeline == nullptr) {
     return nullptr;
   }

@@ -21,9 +21,9 @@
 #include <string>
 #include "GLSLPrinter.h"
 #include "core/utils/Log.h"
+#include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/UniformData.h"
-#include "gpu/ProgramAssembler.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "tgfx/gpu/GPU.h"
 #if defined(TGFX_USE_VULKAN)
@@ -267,70 +267,23 @@ std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
   }
   _vertexBuilder.setCodeText(vertexBody);
   _fragBuilder.setCodeText(fragmentBody);
-  const auto vertexText =
-      GLSLPrinter::PrintStage(*this, ShaderStage::Vertex, programIRBuilder().IR().interface, _vertexBuilder);
-  const auto fragmentText =
-      GLSLPrinter::PrintStage(*this, ShaderStage::Fragment, programIRBuilder().IR().interface, _fragBuilder);
-  auto gpu = context->gpu();
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = vertexText;
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
+  const auto vertexText = GLSLPrinter::PrintStage(
+      *this, ShaderStage::Vertex, programIRBuilder().IR().interface, _vertexBuilder);
+  const auto fragmentText = GLSLPrinter::PrintStage(
+      *this, ShaderStage::Fragment, programIRBuilder().IR().interface, _fragBuilder);
+  auto modules = makeStageModules(vertexText, fragmentText, {ShaderCodeFormat::GLSL, {-1, -1}});
+  if (modules.first == nullptr || modules.second == nullptr) {
     return nullptr;
   }
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = fragmentText;
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
-    return nullptr;
-  }
-  RenderPipelineDescriptor descriptor = {};
-  VertexBufferLayout vertexLayout(programInfo->getVertexAttributes());
-  descriptor.vertex.bufferLayouts = {vertexLayout};
-  auto& instanceAttributes = programInfo->getInstanceAttributes();
-  if (!instanceAttributes.empty()) {
-    VertexBufferLayout instanceLayout(instanceAttributes, VertexStepMode::Instance);
-    descriptor.vertex.bufferLayouts.push_back(instanceLayout);
-  }
-  descriptor.vertex.module = vertexShader;
-  descriptor.fragment.module = fragmentShader;
-  descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
+  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
+                                           AttributeBinding::ByName, nullptr);
   auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
   auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  if (vertexUniformData) {
-    BindingEntry vertexBinding = {VertexUniformBlockName, VERTEX_UBO_BINDING_POINT,
-                                  ShaderVisibility::Vertex};
-    descriptor.layout.uniformBlocks.push_back(vertexBinding);
-  }
-  if (fragmentUniformData) {
-    BindingEntry fragmentBinding = {FragmentUniformBlockName, FRAGMENT_UBO_BINDING_POINT,
-                                    ShaderVisibility::Fragment};
-    descriptor.layout.uniformBlocks.push_back(fragmentBinding);
-  }
-  int textureBinding = 0;
-  for (const auto& sampler : _uniformHandler.getSamplers()) {
-    descriptor.layout.textureSamplers.emplace_back(sampler.name(), textureBinding++);
-  }
-  // Although the vertexProvider constructs the rectangle in a counterclockwise order, the model
-  // uses a coordinate system with the Y-axis pointing downward, which is opposite to OpenGL's
-  // default Y-axis direction (upward). Therefore, it is necessary to define the clockwise
-  // direction as the front face, which is the opposite of OpenGL's default.
-  descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
-  // Only sampleCount is needed here. The mask and alphaToCoverage are only used in RuntimeEffect.
-  // If they are added here later, remember to encode them into ProgramInfo::getProgram()'s key.
-  descriptor.multisample.count = programInfo->getSampleCount();
-  // Forward the depth/stencil descriptor configured by the draw op (if any). Default
-  // construction leaves all stencil ops at Keep so existing draw ops which never opt into
-  // stencil writes keep their previous behaviour.
-  descriptor.depthStencil = programInfo->getDepthStencil();
-  auto pipeline = gpu->createRenderPipeline(descriptor);
+  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
   if (pipeline == nullptr) {
     return nullptr;
   }
-  const auto sourceDigest =
-      HashSource(HashSource(0xCBF29CE484222325ULL, vertexText), fragmentText);
+  const auto sourceDigest = HashSource(HashSource(0xCBF29CE484222325ULL, vertexText), fragmentText);
   return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
                                    std::move(fragmentUniformData), sourceDigest);
 }

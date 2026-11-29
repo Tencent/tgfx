@@ -26,6 +26,7 @@
 #include "VertexShaderBuilder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/processors/GeometryProcessor.h"
+#include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
 class ProgramBuilder {
@@ -105,6 +106,39 @@ class ProgramBuilder {
   /// single place they were assigned, never recomputed.
   std::unique_ptr<UniformData> makeUniformData(ShaderStage stage);
 
+  /// The per-backend module facts: the payload format and the physical slot each stage's uniform
+  /// block reports (Metal buffer(N), WGSL @binding(N), HLSL b{N}). GLSL leaves the slots unset
+  /// because the GL path resolves the block by scanning the source.
+  struct ModuleTraits {
+    ShaderCodeFormat format = ShaderCodeFormat::GLSL;
+    /// Indexed by ShaderStage; a negative entry leaves that stage's slot unreported.
+    int uniformSlots[2] = {-1, -1};
+  };
+
+  /// How vertex attributes reach the shader: by name (GL and Metal declare plain names and the
+  /// pipeline looks them up) or by flattened location index (Vulkan, WebGPU and D3D12 declare the
+  /// dense location/semantic convention).
+  enum class AttributeBinding { ByName, ByLocation };
+
+  /// Creates both stage modules from the assembled stage texts. The Vulkan route does not use
+  /// this: its modules are SPIR-V binaries whose slots come from the linker's layout.
+  std::pair<std::shared_ptr<ShaderModule>, std::shared_ptr<ShaderModule>> makeStageModules(
+      const std::string& vertexText, const std::string& fragmentText,
+      const ModuleTraits& traits) const;
+
+  /// Fills the pipeline descriptor every backend shares: the vertex and instance buffer layouts,
+  /// both modules, the color attachment, the resource layout and the fixed primitive, multisample
+  /// and depth-stencil state. layoutOverride replaces the synthesized uniform and sampler layout
+  /// (the Vulkan route's SPIR-V numbering); a null pointer synthesizes from the program IR.
+  RenderPipelineDescriptor fillPipelineDescriptor(std::shared_ptr<ShaderModule> vertexModule,
+                                                  std::shared_ptr<ShaderModule> fragmentModule,
+                                                  AttributeBinding binding,
+                                                  const BindingLayout* layoutOverride) const;
+
+  /// The uniform-block and texture-sampler bindings the program IR declares, in the order the
+  /// backends bind them.
+  BindingLayout synthesizeBindingLayout() const;
+
   /// The fragment chain's tail outputs (the id protocol): the xfer reads these directly
   /// instead of searching values by name. A chain that never emitted stays invalid.
   ValueID colorChainValue = INVALID_VALUE_ID;
@@ -137,14 +171,17 @@ class ProgramBuilder {
   void emitAndInstallFragProcessors(std::string* color, std::string* coverage);
 
   std::pair<std::string, ValueID> emitAndInstallFragProc(const FragmentProcessor* processor,
-                                     size_t transformedCoordVarsIdx, const std::string& input,
-                                     bool isCoverage);
+                                                         size_t transformedCoordVarsIdx,
+                                                         const std::string& input, bool isCoverage);
 
   void emitAndInstallXferProc(const std::string& colorIn, const std::string& coverageIn);
 
   SamplerHandle emitSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
   void emitFSOutputSwizzle();
+
+  std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
+                                                const ModuleTraits& traits) const;
 
   friend class FragmentShaderBuilder;
   friend class ProgramAssembler;

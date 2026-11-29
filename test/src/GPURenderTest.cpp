@@ -694,6 +694,42 @@ TGFX_TEST(GPURenderTest, InstancedGridRender) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/InstancedGridRender"));
 }
 
+TGFX_TEST(GPURenderTest, InstancedShapeBatch) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  // Eight 60x60 triangles with a 20 px gap fill 620 px, leaving the 50 px margin the screenshot
+  // convention asks for on a 720x160 surface.
+  constexpr int triangle = 60;
+  constexpr int spacing = 20;
+  constexpr int count = 8;
+  constexpr int width = 2 * 50 + count * triangle + (count - 1) * spacing;
+  constexpr int height = 2 * 50 + triangle;
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+
+  auto path = Path();
+  path.moveTo(0, 0);
+  path.lineTo(triangle, 0);
+  path.lineTo(0, triangle);
+  path.close();
+  Paint paint = {};
+  paint.setColor(Color::Red());
+
+  // Eight translated copies of one path batch into a single instanced draw: the translation rides
+  // the per-instance offset attribute, so a backend that drops the instance buffer layout parks
+  // every copy on the first one and the screenshot loses seven triangles.
+  for (int index = 0; index < count; ++index) {
+    canvas->save();
+    canvas->translate(50 + index * (triangle + spacing), 50);
+    canvas->drawPath(path, paint);
+    canvas->restore();
+  }
+  EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/InstancedShapeBatch"));
+}
+
 // ==================== Stencil Pipeline Tests ====================
 
 // End-to-end exercise of the stencil-aware pipeline plumbing introduced for the bezier

@@ -47,7 +47,7 @@ bool IRWritesPosition(const ProgramIR& program) {
 }  // namespace
 
 std::shared_ptr<Program> WebGPUProgramBuilder::Create(Context* context,
-                                                     const ProgramInfo* programInfo) {
+                                                      const ProgramInfo* programInfo) {
   WebGPUProgramBuilder builder(context, programInfo);
   if (!builder.emitAndInstallProcessors()) {
     return nullptr;
@@ -66,8 +66,8 @@ std::string WebGPUProgramBuilder::getShaderVarDeclarations(const ShaderVar&, Sha
   return "";
 }
 
-std::string WebGPUProgramBuilder::getUniformBlockDeclaration(
-    ShaderStage, const std::vector<Uniform>&) const {
+std::string WebGPUProgramBuilder::getUniformBlockDeclaration(ShaderStage,
+                                                             const std::vector<Uniform>&) const {
   return "";
 }
 
@@ -136,73 +136,22 @@ std::shared_ptr<Program> WebGPUProgramBuilder::finalize() {
                                                 &emittedFunctions, &libraryText);
     }
   }
-  auto vertexText = WGSLPrinter::PrintVertex(programIRBuilder().IR().interface, libraryText, vertexBody, callSite);
-  auto fragmentText =
-      WGSLPrinter::PrintFragment(programIRBuilder().IR().interface, libraryText, fragmentBody, callSite);
+  auto vertexText = WGSLPrinter::PrintVertex(programIRBuilder().IR().interface, libraryText,
+                                             vertexBody, callSite);
+  auto fragmentText = WGSLPrinter::PrintFragment(programIRBuilder().IR().interface, libraryText,
+                                                 fragmentBody, callSite);
 
-  auto gpu = context->gpu();
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = std::move(vertexText);
-  vertexModule.stage = ShaderStage::Vertex;
-  vertexModule.format = ShaderCodeFormat::WGSL;
-  if (!_uniformHandler.getUniforms(ShaderStage::Vertex).empty()) {
-    vertexModule.uniformSlots[VertexUniformBlockName] = VERTEX_UBO_BINDING_POINT;
-  }
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
+  auto modules = makeStageModules(
+      vertexText, fragmentText,
+      {ShaderCodeFormat::WGSL, {VERTEX_UBO_BINDING_POINT, FRAGMENT_UBO_BINDING_POINT}});
+  if (modules.first == nullptr || modules.second == nullptr) {
     return nullptr;
   }
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = std::move(fragmentText);
-  fragmentModule.stage = ShaderStage::Fragment;
-  fragmentModule.format = ShaderCodeFormat::WGSL;
-  if (!_uniformHandler.getUniforms(ShaderStage::Fragment).empty()) {
-    fragmentModule.uniformSlots[FragmentUniformBlockName] = FRAGMENT_UBO_BINDING_POINT;
-  }
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
-    return nullptr;
-  }
-
-  RenderPipelineDescriptor descriptor = {};
-  const auto& vertexAttributes = programInfo->getVertexAttributes();
-  VertexBufferLayout vertexLayout(vertexAttributes);
-  for (size_t index = 0; index < vertexAttributes.size(); ++index) {
-    vertexLayout.shaderLocations.push_back(static_cast<uint32_t>(index));
-  }
-  descriptor.vertex.bufferLayouts = {vertexLayout};
-  const auto& instanceAttributes = programInfo->getInstanceAttributes();
-  if (!instanceAttributes.empty()) {
-    VertexBufferLayout instanceLayout(instanceAttributes, VertexStepMode::Instance);
-    for (size_t index = 0; index < instanceAttributes.size(); ++index) {
-      instanceLayout.shaderLocations.push_back(
-          static_cast<uint32_t>(vertexAttributes.size() + index));
-    }
-    descriptor.vertex.bufferLayouts.push_back(instanceLayout);
-  }
-  descriptor.vertex.module = vertexShader;
-  descriptor.fragment.module = fragmentShader;
-  descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
+  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
+                                           AttributeBinding::ByLocation, nullptr);
   auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
   auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  if (vertexUniformData) {
-    BindingEntry vertexBinding = {VertexUniformBlockName, VERTEX_UBO_BINDING_POINT,
-                                  ShaderVisibility::Vertex};
-    descriptor.layout.uniformBlocks.push_back(vertexBinding);
-  }
-  if (fragmentUniformData) {
-    BindingEntry fragmentBinding = {FragmentUniformBlockName, FRAGMENT_UBO_BINDING_POINT,
-                                    ShaderVisibility::Fragment};
-    descriptor.layout.uniformBlocks.push_back(fragmentBinding);
-  }
-  int textureBinding = 0;
-  for (const auto& sampler : _uniformHandler.getSamplers()) {
-    descriptor.layout.textureSamplers.emplace_back(sampler.name(), textureBinding++);
-  }
-  descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
-  descriptor.multisample.count = programInfo->getSampleCount();
-  descriptor.depthStencil = programInfo->getDepthStencil();
-  auto pipeline = gpu->createRenderPipeline(descriptor);
+  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
   if (pipeline == nullptr) {
     return nullptr;
   }

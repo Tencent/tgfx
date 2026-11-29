@@ -129,21 +129,9 @@ std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
     LOGE("VulkanProgramBuilder: %s", error.c_str());
     return nullptr;
   }
-  RenderPipelineDescriptor descriptor = {};
-  const auto& attributes = programInfo->getVertexAttributes();
-  VertexBufferLayout vertexLayout(attributes);
-  for (size_t index = 0; index < attributes.size(); ++index) {
-    vertexLayout.shaderLocations.push_back(static_cast<uint32_t>(index));
-  }
-  descriptor.vertex.bindAttributesByLocation = true;
-  descriptor.vertex.bufferLayouts = {vertexLayout};
-  descriptor.vertex.module = vertexShader;
-  descriptor.fragment.module = fragmentShader;
-  descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
-  descriptor.layout = bindingLayout;
-  descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
-  descriptor.multisample.count = programInfo->getSampleCount();
-  descriptor.depthStencil = programInfo->getDepthStencil();
+  RenderPipelineDescriptor descriptor =
+      fillPipelineDescriptor(std::move(vertexShader), std::move(fragmentShader),
+                             AttributeBinding::ByLocation, &bindingLayout);
   auto pipeline = gpu->createRenderPipeline(descriptor);
   if (pipeline == nullptr) {
     LOGE("VulkanProgramBuilder: the IR render pipeline could not be created");

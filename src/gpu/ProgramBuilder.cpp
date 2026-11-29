@@ -18,6 +18,7 @@
 
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/processors/FragmentProcessor.h"
@@ -44,6 +45,96 @@ ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo)
 
 std::unique_ptr<UniformData> ProgramBuilder::makeUniformData(ShaderStage stage) {
   return UniformData::Make(programIR.IR().interface, stage);
+}
+
+static const char* UniformBlockNameOf(ShaderStage stage) {
+  return stage == ShaderStage::Vertex ? VertexUniformBlockName : FragmentUniformBlockName;
+}
+
+std::shared_ptr<ShaderModule> ProgramBuilder::makeStageModule(ShaderStage stage,
+                                                              const std::string& text,
+                                                              const ModuleTraits& traits) const {
+  ShaderModuleDescriptor descriptor = {};
+  descriptor.code = text;
+  descriptor.stage = stage;
+  descriptor.format = traits.format;
+  const int slot = traits.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1];
+  if (slot >= 0 && hasUniformBlock(stage)) {
+    descriptor.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
+  }
+  return context->gpu()->createShaderModule(descriptor);
+}
+
+std::pair<std::shared_ptr<ShaderModule>, std::shared_ptr<ShaderModule>>
+ProgramBuilder::makeStageModules(const std::string& vertexText, const std::string& fragmentText,
+                                 const ModuleTraits& traits) const {
+  auto vertexShader = makeStageModule(ShaderStage::Vertex, vertexText, traits);
+  if (vertexShader == nullptr) {
+    return {nullptr, nullptr};
+  }
+  auto fragmentShader = makeStageModule(ShaderStage::Fragment, fragmentText, traits);
+  if (fragmentShader == nullptr) {
+    return {nullptr, nullptr};
+  }
+  return {vertexShader, fragmentShader};
+}
+
+BindingLayout ProgramBuilder::synthesizeBindingLayout() const {
+  BindingLayout layout = {};
+  if (hasUniformBlock(ShaderStage::Vertex)) {
+    layout.uniformBlocks.emplace_back(VertexUniformBlockName, VERTEX_UBO_BINDING_POINT,
+                                      ShaderVisibility::Vertex);
+  }
+  if (hasUniformBlock(ShaderStage::Fragment)) {
+    layout.uniformBlocks.emplace_back(FragmentUniformBlockName, FRAGMENT_UBO_BINDING_POINT,
+                                      ShaderVisibility::Fragment);
+  }
+  int textureBinding = 0;
+  for (const auto& sampler : uniformHandler()->getSamplers()) {
+    layout.textureSamplers.emplace_back(sampler.name(), textureBinding++);
+  }
+  return layout;
+}
+
+RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
+    std::shared_ptr<ShaderModule> vertexModule, std::shared_ptr<ShaderModule> fragmentModule,
+    AttributeBinding binding, const BindingLayout* layoutOverride) const {
+  RenderPipelineDescriptor descriptor = {};
+  const auto& vertexAttributes = programInfo->getVertexAttributes();
+  const auto& instanceAttributes = programInfo->getInstanceAttributes();
+  const bool byLocation = binding == AttributeBinding::ByLocation;
+  VertexBufferLayout vertexLayout(vertexAttributes);
+  if (byLocation) {
+    for (size_t index = 0; index < vertexAttributes.size(); ++index) {
+      vertexLayout.shaderLocations.push_back(static_cast<uint32_t>(index));
+    }
+  }
+  descriptor.vertex.bufferLayouts = {vertexLayout};
+  if (!instanceAttributes.empty()) {
+    // An instanced draw's per-instance attributes ride their own buffer; their locations continue
+    // the per-vertex numbering, the dense convention every location-based backend declares.
+    VertexBufferLayout instanceLayout(instanceAttributes, VertexStepMode::Instance);
+    if (byLocation) {
+      for (size_t index = 0; index < instanceAttributes.size(); ++index) {
+        instanceLayout.shaderLocations.push_back(
+            static_cast<uint32_t>(vertexAttributes.size() + index));
+      }
+    }
+    descriptor.vertex.bufferLayouts.push_back(instanceLayout);
+  }
+  descriptor.vertex.bindAttributesByLocation = byLocation;
+  descriptor.vertex.module = std::move(vertexModule);
+  descriptor.fragment.module = std::move(fragmentModule);
+  descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
+  descriptor.layout = layoutOverride != nullptr ? *layoutOverride : synthesizeBindingLayout();
+  // The vertex provider walks the rectangle counterclockwise, while the model's y axis points
+  // down; a clockwise front face matches the winding the model produces.
+  descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
+  // Only the sample count is needed here. The mask and alphaToCoverage belong to RuntimeEffect
+  // pipelines and would have to join the program key if this route ever sets them.
+  descriptor.multisample.count = programInfo->getSampleCount();
+  descriptor.depthStencil = programInfo->getDepthStencil();
+  return descriptor;
 }
 
 ValueID ProgramBuilder::registerUniform(const std::string& baseName, const std::string& name,
@@ -186,8 +277,8 @@ static const T* GetPointer(const std::vector<T>& vector, size_t atIndex) {
 }
 
 std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
-    const FragmentProcessor* processor, size_t transformedCoordVarsIdx,
-    const std::string& input, bool isCoverage) {
+    const FragmentProcessor* processor, size_t transformedCoordVarsIdx, const std::string& input,
+    bool isCoverage) {
   ProcessorGuard processorGuard(this, processor);
   std::string output;
   nameExpression(&output, "output");
@@ -260,8 +351,8 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
   };
   const auto inputColorValue = chainValue(colorChainValue, geoColorValue);
   const auto inputCoverageValue =
-      chainValue(coverageChainValue, geoCoverageValue != INVALID_VALUE_ID ? geoCoverageValue
-                                                                          : INVALID_VALUE_ID);
+      chainValue(coverageChainValue,
+                 geoCoverageValue != INVALID_VALUE_ID ? geoCoverageValue : INVALID_VALUE_ID);
   const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                           IRValueKind::Local, "fragmentOutput");
   XferProcessor::EmitArgs args(fragmentShaderBuilder(), uniformHandler(), inputColor, inputCoverage,
