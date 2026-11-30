@@ -68,6 +68,11 @@ class SPIRVShaderBuilder {
   bool StoreOutput(const ProgramIR& program, ValueID dst, ValueID value,
                    std::string* error = nullptr);
 
+  /// Emits the text route's zero-coverage early-out: a premultiplied source whose rgb is all at
+  /// or below zero kills the pixel. The condition value is the vec4 coverage, so the three
+  /// channels are compared one by one and anded before the conditional OpKill.
+  bool EmitDiscard(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
+
   /// Imports a bundle function and returns its module-local id. The declaration is appended after
   /// the main function in Finish so a function is never declared inside another function.
   uint32_t ImportFunction(const OperatorDesc& desc, const OperatorArtifact& artifact,
@@ -85,6 +90,7 @@ class SPIRVShaderBuilder {
   uint32_t BoolVectorTypeId(uint32_t components, std::string* error);
   uint32_t ConstantId(const IRExpr& expr, std::string* error);
   uint32_t IntConstantId(int32_t value, std::string* error);
+  uint32_t FloatConstantId(float value, std::string* error);
   uint32_t ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride, bool decorateStride,
                        std::string* error);
   uint32_t FunctionParamTypeId(const OperatorParam& param, std::string* error);

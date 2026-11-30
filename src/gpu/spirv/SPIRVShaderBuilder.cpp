@@ -432,6 +432,14 @@ uint32_t SPIRVShaderBuilder::IntConstantId(int32_t value, std::string* error) {
   return ConstantId(expr, error);
 }
 
+uint32_t SPIRVShaderBuilder::FloatConstantId(float value, std::string* error) {
+  IRExpr expr = {};
+  expr.kind = IRExprKind::ConstantFloat;
+  expr.type = SLType::Float;
+  expr.constantBits = FloatBits(value);
+  return ConstantId(expr, error);
+}
+
 uint32_t SPIRVShaderBuilder::ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride,
                                          bool decorateStride, std::string* error) {
   const auto elementTypeId = TypeId(elementType, error);
@@ -878,6 +886,50 @@ bool SPIRVShaderBuilder::Assign(const ProgramIR& program, const LValue& dst, Val
   }
   writer.Sink(&writer.func);
   writer.Inst(spirv::kOpStore, {target, source});
+  return true;
+}
+
+bool SPIRVShaderBuilder::EmitDiscard(const ProgramIR& program, ValueID condition,
+                                     std::string* error) {
+  if (!begun) {
+    return Fail(error, "the SPIR-V shader builder has not begun");
+  }
+  if (stage != ShaderStage::Fragment) {
+    return Fail(error, "a discard is only valid in a fragment shader");
+  }
+  const auto coverage = EmitValueAsValue(program, condition, error);
+  if (coverage == 0) {
+    return false;
+  }
+  const auto floatType = TypeId(SLType::Float, error);
+  const auto boolType = BoolTypeId(error);
+  const auto zero = FloatConstantId(0.0f, error);
+  if (floatType == 0 || boolType == 0 || zero == 0) {
+    return false;
+  }
+  writer.Sink(&writer.func);
+  uint32_t allChannelsClear = 0;
+  for (size_t component = 0; component < 3; ++component) {
+    const auto channel = writer.NewId();
+    writer.Inst(spirv::kOpCompositeExtract,
+                {floatType, channel, coverage, static_cast<uint32_t>(component)});
+    const auto clear = writer.NewId();
+    writer.Inst(spirv::kOpFOrdLessThanEqual, {boolType, clear, channel, zero});
+    if (allChannelsClear == 0) {
+      allChannelsClear = clear;
+      continue;
+    }
+    const auto combined = writer.NewId();
+    writer.Inst(spirv::kOpLogicalAnd, {boolType, combined, allChannelsClear, clear});
+    allChannelsClear = combined;
+  }
+  const auto killLabel = writer.NewId();
+  const auto mergeLabel = writer.NewId();
+  writer.Inst(spirv::kOpSelectionMerge, {mergeLabel, 0});
+  writer.Inst(spirv::kOpBranchConditional, {allChannelsClear, killLabel, mergeLabel});
+  writer.Inst(spirv::kOpLabel, {killLabel});
+  writer.Inst(spirv::kOpKill);
+  writer.Inst(spirv::kOpLabel, {mergeLabel});
   return true;
 }
 

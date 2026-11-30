@@ -72,7 +72,10 @@ bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statem
         }
         break;
       case IRStatementKind::Discard:
-        return Fail(error, "the SPIR-V backend does not emit discard statements yet");
+        if (!builder->EmitDiscard(program, statement.src, error)) {
+          return false;
+        }
+        break;
       case IRStatementKind::Call:
       case IRStatementKind::Return:
         break;
