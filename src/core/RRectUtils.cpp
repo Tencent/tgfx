@@ -382,7 +382,7 @@ UnitSmoothCornerCoeffs RRectUtils::ComputeUnitSmoothCornerCoeffs(float smoothnes
 
 // The sub-half-pixel threshold classifies a corner as "sharp" only when the arc would be
 // shorter than one device pixel; therefore the local radius must be projected to device space
-// via the current CTM's max scale before comparison. Without this, a tiny local-space radius
+// via the max scale of viewMatrix before comparison. Without this, a tiny local-space radius
 // inside a large scale-up (e.g. a 0.9-unit oval under 100x) is wrongly treated as sharp and
 // the dedicated RRect op is bypassed.
 static bool HasSharpCorner(const std::array<Point, 4>& radii, const Matrix& viewMatrix) {
@@ -567,9 +567,9 @@ bool RRectUtils::UseDrawPath(const RRect& rRect, const Stroke* stroke, const Mat
 RRectDrawType RRectUtils::GetDrawType(const RRect& rRect, const Stroke* stroke,
                                       const Matrix& viewMatrix, bool antiAlias) {
   // The sub-half-pixel threshold is evaluated in device space, so the local radii are scaled by the
-  // current CTM's max scale before comparing. Otherwise a layer-local small RRect inside a
-  // scaled-up parent (e.g. a 0.9x0.9 oval inside a 100x scale) would be wrongly degenerated into a
-  // rect even though its arcs are clearly visible after the transform. A singular CTM
+  // max scale of viewMatrix before comparing. Otherwise a small RRect under a
+  // scale-up (e.g. a 0.9x0.9 oval under a 100x scale) would be wrongly degenerated into a
+  // rect even though its arcs are clearly visible after the transform. A singular viewMatrix
   // (max scale == 0) projects all geometry to a zero-area region, so nothing visible would be
   // drawn anyway.
   auto deviceScale = viewMatrix.getMaxScale();
