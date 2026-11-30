@@ -18,13 +18,12 @@
 
 #include "core/ClipStack.h"
 #include "core/utils/BlockAllocator.h"
-#include "gpu/DrawingManager.h"
 #include "gpu/OpsCompositor.h"
-#include "gpu/RenderContext.h"
 #include "gpu/processors/RRectEffect.h"
 #include "gpu/processors/RectEffect.h"
 #include "gpu/processors/SmoothRRectEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "gpu/tasks/OpsRenderTask.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Canvas.h"
@@ -70,9 +69,7 @@ static ClipStack MakeDegenerateClip() {
  */
 TGFX_PRIVATE_ACCESS(
     static FragmentProcessor* FlushAndGetLastCoverageFP(const std::shared_ptr<Surface>& surface) {
-      surface->renderContext->flush();
-      auto drawingBuffer = surface->getContext()->drawingManager()->getDrawingBuffer();
-      auto* task = static_cast<OpsRenderTask*>(drawingBuffer->renderTasks.back().get());
+      auto task = FlushAndGetLastRenderTask(surface);
       const auto& coverages = task->drawOps.back()->coverages;
       return coverages.empty() ? nullptr : coverages.back().get();
     })
