@@ -54,14 +54,27 @@ vec4 tgxxGlassSDFRounded(vec4 inputColor /*@in*/, vec4 GlassShapeP0, vec4 GlassS
   vec2 refractDir = mix(gradientDir, centerDir, effectiveSplay);
   float refractLength = length(refractDir);
   refractDir = refractLength < 0.000001 ? gradientDir : refractDir / refractLength;
-  vec2 ellipseNormal = vec2(px / (halfW * halfW), py / (halfH * halfH));
-  float ellipseLen = length(ellipseNormal);
-  float faceLight = 0.0;
-  if (ellipseLen > 0.000001) {
-    float nDotL = dot(ellipseNormal / ellipseLen, GlassLightDir);
-    faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
+  // The face light blends axis-aligned normals with the corner arc's normal, so straight edges
+  // light like flat faces and corners light like the quarter circle they follow.
+  float lightCornerRadius = min(min(halfW, halfH), cornerRadius);
+  float lightQx = abs(px) - (halfW - lightCornerRadius);
+  float lightQy = abs(py) - (halfH - lightCornerRadius);
+  float faceMix = smoothstep(-0.5 * edgeBand, 0.5 * edgeBand, lightQx - lightQy);
+  float nDotX = dot(vec2(sign(px), 0.0), GlassLightDir);
+  float faceX = smoothstep(0.35, 1.0, nDotX) + 0.6 * smoothstep(0.35, 1.0, -nDotX);
+  float nDotY = dot(vec2(0.0, sign(py)), GlassLightDir);
+  float faceY = smoothstep(0.35, 1.0, nDotY) + 0.6 * smoothstep(0.35, 1.0, -nDotY);
+  float faceResponse = faceMix * faceX + (1.0 - faceMix) * faceY;
+  vec2 arcVec = sign(vec2(px, py)) * vec2(lightQx, lightQy);
+  float arcLen = length(arcVec);
+  float arcResponse = 0.0;
+  if (arcLen > 0.000001) {
+    float nDotA = dot(arcVec / arcLen, GlassLightDir);
+    arcResponse = smoothstep(0.35, 1.0, nDotA) + 0.6 * smoothstep(0.35, 1.0, -nDotA);
   }
+  float arcWeight = smoothstep(0.0, 0.5 * edgeBand, lightQx) * smoothstep(0.0, 0.5 * edgeBand, lightQy);
+  float faceLightValue = mix(faceResponse, arcResponse, arcWeight);
   float lightResponse =
-      edgeWeight * faceLight + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
+      edgeWeight * faceLightValue + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
   return vec4(refractDir, offsetDist, lightResponse);
 }
