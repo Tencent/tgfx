@@ -17,13 +17,11 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "HLSLProgramBuilder.h"
-#include <atomic>
-#include <cstdio>
-#include <cstdlib>
 #include <string>
 #include "core/utils/Log.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/hlsl/HLSLPrinter.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "tgfx/gpu/GPU.h"
@@ -81,21 +79,10 @@ std::shared_ptr<Program> HLSLProgramBuilder::finalize() {
                                                   _vertexBuilder);
   const auto fragmentText = HLSLPrinter::PrintStage(*this, ShaderStage::Fragment, ir.interface,
                                                     _fragBuilder);
-  // Diagnostic dump of the emitted stage texts (TGFX_DUMP_PROGRAM=dir): the HLSL route's shader is
+  // Diagnostic dump of the emitted stage texts (TGFX_DUMP_SHADERS=dir): the HLSL route's shader is
   // otherwise only visible to D3DCompile.
-  if (const char* dumpDir = std::getenv("TGFX_DUMP_PROGRAM")) {
-    static std::atomic<int> dumpIndex{0};
-    const int index = dumpIndex.fetch_add(1);
-    const std::string base = std::string(dumpDir) + "/hlsl_program_" + std::to_string(index);
-    if (auto* file = fopen((base + ".vert").c_str(), "wb")) {
-      fwrite(vertexText.data(), 1, vertexText.size(), file);
-      fclose(file);
-    }
-    if (auto* file = fopen((base + ".frag").c_str(), "wb")) {
-      fwrite(fragmentText.data(), 1, fragmentText.size(), file);
-      fclose(file);
-    }
-  }
+  DumpShaderStage("d3d12", ShaderStage::Vertex, "hlsl", vertexText);
+  DumpShaderStage("d3d12", ShaderStage::Fragment, "hlsl", fragmentText);
   ModuleTraits traits = {};
   traits.format = ShaderCodeFormat::HLSL;
   traits.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;

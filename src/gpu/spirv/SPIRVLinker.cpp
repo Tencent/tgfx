@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include "gpu/ShaderDump.h"
 #include "gpu/spirv/SPIRVWriter.h"
 #include "spirv-tools/libspirv.hpp"
 #include "spirv-tools/linker.hpp"
@@ -77,6 +78,7 @@ bool LinkChainSPIRV(const std::vector<std::vector<uint32_t>>& modules, std::vect
     *error = diagnostic.empty() ? "the modules did not link" : diagnostic;
     return false;
   }
+  DumpShaderBinary("vulkan", "spv", out->data(), out->size() * sizeof(uint32_t));
   return ValidateSPIRVModule(*out, error);
 }
 

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/shaders/ShaderLibraryBundle.h"
+#include <cstdlib>
 #include <cstring>
 #include "core/utils/Log.h"
 
@@ -53,6 +54,22 @@ bool IsKnownLanguage(uint32_t value) {
          value == static_cast<uint32_t>(ShaderLibraryLanguage::HLSL) ||
          value == static_cast<uint32_t>(ShaderLibraryLanguage::WGSL) ||
          value == static_cast<uint32_t>(ShaderLibraryLanguage::SPIRV);
+}
+
+const char* LanguageName(ShaderLibraryLanguage language) {
+  switch (language) {
+    case ShaderLibraryLanguage::GLSL:
+      return "GLSL";
+    case ShaderLibraryLanguage::MSL:
+      return "MSL";
+    case ShaderLibraryLanguage::HLSL:
+      return "HLSL";
+    case ShaderLibraryLanguage::WGSL:
+      return "WGSL";
+    case ShaderLibraryLanguage::SPIRV:
+      return "SPIRV";
+  }
+  return "unknown";
 }
 
 const char* FindString(const uint8_t* data, size_t poolBegin, size_t poolSize, uint32_t offset,
@@ -196,6 +213,56 @@ ShaderLibraryBundle::OperatorModule ShaderLibraryBundle::findOperatorModule(Oper
   }
   const auto& function = section->functions[found->second];
   return {reinterpret_cast<const uint8_t*>(function.source.data()), function.source.size()};
+}
+
+void ShaderLibraryBundle::ValidateForBackendOrDie(ShaderLibraryLanguage required,
+                                                  bool requireOperatorModules,
+                                                  const char* backendName) {
+  // One validation per process: a process hosts one backend, and re-running the manifest walk on
+  // every program build would waste the draw path.
+  static bool validated = false;
+  if (validated) {
+    return;
+  }
+  validated = true;
+  const auto& bundle = Get();
+  if (!bundle.valid()) {
+    LOGE("ShaderLibraryBundle: the embedded shader library is missing or unreadable, so backend %s "
+         "has no shaders. It is generated at build time — rebuild tgfx (target "
+         "shader_library_bundle).",
+         backendName);
+    abort();
+  }
+  if (!bundle.hasLanguage(required)) {
+    std::string carried = {};
+    for (const auto& section : bundle._sections) {
+      if (!carried.empty()) {
+        carried += ", ";
+      }
+      carried += LanguageName(section.language);
+    }
+    LOGE("ShaderLibraryBundle: backend %s assembles its shaders from the %s section, which the "
+         "bundle does not carry (it carries: %s). Rebuild tgfx with the backend enabled (target "
+         "shader_library_bundle).",
+         backendName, LanguageName(required), carried.c_str());
+    abort();
+  }
+  if (requireOperatorModules) {
+    for (size_t index = 0; index < OperatorCount(); ++index) {
+      const auto* desc = OperatorAt(index);
+      if (desc == nullptr) {
+        continue;
+      }
+      const auto module = bundle.findOperatorModule(desc->id);
+      if (module.data == nullptr) {
+        LOGE("ShaderLibraryBundle: the SPIR-V section carries no module for operator %s, which "
+             "backend %s links. Rebuild tgfx with Vulkan enabled (target "
+             "shader_library_bundle).",
+             desc->debugName, backendName);
+        abort();
+      }
+    }
+  }
 }
 
 bool ShaderLibraryBundle::appendFunction(ShaderLibraryLanguage language, const char* name,

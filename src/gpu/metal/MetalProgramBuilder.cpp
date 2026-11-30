@@ -24,6 +24,7 @@
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/metal/MSLPrinter.h"
@@ -100,6 +101,10 @@ std::shared_ptr<Program> MetalProgramBuilder::finalize() {
   const auto fragmentText =
       MSLPrinter::PrintStage(*this, ShaderStage::Fragment, programIRBuilder().IR().interface,
                              _fragBuilder, callSite, readsDestinationColor);
+  // The Metal route previously had no dump exit at all; a build with TGFX_DUMP_SHADERS=dir now
+  // captures the final MSL the backend compiles, before the shader module takes it.
+  DumpShaderStage("metal", ShaderStage::Vertex, "metal", vertexText);
+  DumpShaderStage("metal", ShaderStage::Fragment, "metal", fragmentText);
   auto modules = makeStageModules(vertexText, fragmentText, {ShaderCodeFormat::MSL, {0, 0}});
   if (modules.first == nullptr || modules.second == nullptr) {
     return nullptr;

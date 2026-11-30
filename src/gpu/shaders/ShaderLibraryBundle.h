@@ -83,6 +83,18 @@ class ShaderLibraryBundle {
    */
   OperatorModule findOperatorModule(OperatorID op) const;
 
+  /**
+   * Validates the embedded bundle against one backend's needs and terminates the process when it
+   * cannot serve that backend: a bundle without the backend's language section, or without the
+   * per-operator SPIR-V modules the Vulkan route links, is a build-contract violation, and dying
+   * up front with a rebuild hint beats silently dropping draws.
+   * @param required The language section the backend assembles its shaders from.
+   * @param requireOperatorModules True when the backend links the per-operator SPIR-V modules.
+   * @param backendName The backend name the error message carries.
+   */
+  static void ValidateForBackendOrDie(ShaderLibraryLanguage required, bool requireOperatorModules,
+                                      const char* backendName);
+
  private:
   struct Function {
     std::string_view name = {};

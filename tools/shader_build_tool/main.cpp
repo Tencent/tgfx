@@ -40,6 +40,21 @@ int main(int argc, char** argv) {
     // rejected": scripts can tell a usage mistake from a real build failure.
     return 2;
   }
+  if (!options.describeOperator.empty()) {
+    // The describe route only needs the shader directory: it answers a question about the
+    // operators, it produces no bundle.
+    if (options.shaderDir.empty()) {
+      std::cerr << "ERROR: --shader-dir is required with --describe\n";
+      tgfx::PrintUsage();
+      return 2;
+    }
+    std::string describeError = {};
+    if (!tgfx::DescribeOperator(options.shaderDir, options.describeOperator, &describeError)) {
+      std::cerr << "ERROR: " << describeError << "\n";
+      return 1;
+    }
+    return 0;
+  }
   if (options.shaderDir.empty() || options.libraryBundlePath.empty()) {
     std::cerr << "ERROR: --shader-dir and --library-bundle are required\n";
     tgfx::PrintUsage();

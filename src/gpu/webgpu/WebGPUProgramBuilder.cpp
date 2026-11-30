@@ -23,6 +23,7 @@
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "tgfx/gpu/GPU.h"
@@ -76,6 +77,8 @@ std::shared_ptr<Program> WebGPUProgramBuilder::finalize() {
                                              vertexBody, callSite);
   auto fragmentText = WGSLPrinter::PrintFragment(programIRBuilder().IR().interface, libraryText,
                                                  fragmentBody, callSite);
+  DumpShaderStage("webgpu", ShaderStage::Vertex, "wgsl", vertexText);
+  DumpShaderStage("webgpu", ShaderStage::Fragment, "wgsl", fragmentText);
 
   auto modules = makeStageModules(
       vertexText, fragmentText,

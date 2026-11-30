@@ -1,0 +1,72 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except in
+//  compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include "gpu/ShaderDump.h"
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include "core/utils/Log.h"
+
+namespace tgfx {
+namespace {
+
+std::atomic<int> gDumpIndex = {0};
+
+std::string DumpPath(const char* backend, const char* stageSuffix, const char* extension) {
+  return std::string(ShaderDumpDirectory()) + "/" + backend + "_" +
+         std::to_string(gDumpIndex.fetch_add(1)) + stageSuffix + "." + extension;
+}
+
+void WriteDumpFile(const std::string& path, const void* data, size_t size) {
+  FILE* file = fopen(path.c_str(), "wb");
+  if (file == nullptr) {
+    LOGE("ShaderDump: cannot open %s", path.c_str());
+    return;
+  }
+  const size_t written = fwrite(data, 1, size, file);
+  fclose(file);
+  if (written != size) {
+    LOGE("ShaderDump: wrote %zu of %zu bytes to %s", written, size, path.c_str());
+  }
+}
+
+}  // namespace
+
+const char* ShaderDumpDirectory() {
+  static const char* const directory = std::getenv("TGFX_DUMP_SHADERS");
+  return directory != nullptr && directory[0] != '\0' ? directory : nullptr;
+}
+
+void DumpShaderStage(const char* backend, ShaderStage stage, const char* extension,
+                     const std::string& text) {
+  if (ShaderDumpDirectory() == nullptr) {
+    return;
+  }
+  const char* stageName = stage == ShaderStage::Fragment ? "frag" : "vert";
+  WriteDumpFile(DumpPath(backend, stageName, extension), text.data(), text.size());
+}
+
+void DumpShaderBinary(const char* backend, const char* extension, const void* data, size_t size) {
+  if (ShaderDumpDirectory() == nullptr || data == nullptr || size == 0) {
+    return;
+  }
+  WriteDumpFile(DumpPath(backend, "", extension), data, size);
+}
+
+}  // namespace tgfx

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLGPU.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/opengl/GLBuffer.h"
 #if defined(__EMSCRIPTEN__)
 #include "gpu/opengl/webgl/WebGLBuffer.h"
@@ -219,6 +220,7 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
     LOGE("GLGPU::createShaderModule() shader code is empty!");
     return nullptr;
   }
+  DumpShaderStage("opengl", descriptor.stage, "glsl", descriptor.code);
   unsigned shaderType = 0;
   switch (descriptor.stage) {
     case ShaderStage::Vertex:

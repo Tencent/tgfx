@@ -46,6 +46,9 @@ struct BuildOptions {
   /// backend compiles). Requesting dxbc on a host without D3DCompiler fails the build that needs
   /// the bytecode, not every unrelated build.
   std::string d3d12ShaderFormat = "dxbc";
+  /// The operator name to describe (--describe <name>): the tool prints the operator's card to
+  /// stdout and exits without writing any bundle.
+  std::string describeOperator;
 };
 
 /// The role one operator parameter plays when the generated glue emits a call.
@@ -106,6 +109,11 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
 /// The usage text, one entry per option ParseArgs accepts. Returned rather than printed so a test
 /// can assert the documented options and the parser agree (see test/shader_tool/CliTest.cpp).
 std::string UsageText();
+
+/// Prints the operator card (source .inc, signature with parameter roles, stage, uniform names)
+/// the --describe option asks for. Returns false with an error listing the known operators when
+/// the name is unknown under the shader directory.
+bool DescribeOperator(const std::string& shaderDir, const std::string& opName, std::string* error);
 
 /// Writes UsageText() to stderr.
 void PrintUsage();

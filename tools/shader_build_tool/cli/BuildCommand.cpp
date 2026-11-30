@@ -47,6 +47,8 @@ std::string UsageText() {
          "                        Comma-separated sections the library bundle carries (glsl,\n"
          "                        msl, hlsl, wgsl, spirv); the MSL and HLSL sections translate\n"
          "                        every function to that language\n"
+         "  --describe <name>     Print one operator's card (source .inc, signature, stage,\n"
+         "                        uniforms) and exit; no bundle is written\n"
          "\n"
          "  --metal-sdk <sdk>     Platform of the Metal section: macosx (default), iphoneos or\n"
          "                        iphonesimulator\n"
@@ -74,6 +76,8 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
       options->metalMinOS = argv[++i];
     } else if (std::strcmp(argv[i], "--d3d12-shader-format") == 0 && i + 1 < argc) {
       options->d3d12ShaderFormat = argv[++i];
+    } else if (std::strcmp(argv[i], "--describe") == 0 && i + 1 < argc) {
+      options->describeOperator = argv[++i];
     } else {
       std::cerr << "Unknown option: " << argv[i] << "\n";
       PrintUsage();
@@ -81,6 +85,69 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
     }
   }
   return true;
+}
+
+bool DescribeOperator(const std::string& shaderDir, const std::string& opName, std::string* error) {
+  std::vector<OperatorSignature> signatures = {};
+  if (!CollectOperatorSignatures(shaderDir, &signatures, error)) {
+    return false;
+  }
+  for (const auto& signature : signatures) {
+    if (signature.opName != opName) {
+      continue;
+    }
+    std::string sources = {};
+    for (const auto& include : signature.includes) {
+      if (!sources.empty()) {
+        sources += ", ";
+      }
+      sources += include;
+    }
+    std::cout << signature.opName << "\n";
+    std::cout << "  Source: " << sources << "\n";
+    std::cout << "  " << signature.returnType << " " << signature.functionName << "(";
+    bool firstParam = true;
+    std::string uniforms = {};
+    for (const auto& param : signature.params) {
+      if (!firstParam) {
+        std::cout << ", ";
+      }
+      firstParam = false;
+      std::cout << param.type << " " << param.name;
+      if (param.arrayCount > 0) {
+        std::cout << "[" << param.arrayCount << "]";
+      }
+      if (param.role == OperatorParamRole::In || param.role == OperatorParamRole::Sampler) {
+        std::cout << " /*@in*/";
+      }
+      if (param.role == OperatorParamRole::Uniform || param.role == OperatorParamRole::UniformArray) {
+        if (!uniforms.empty()) {
+          uniforms += ", ";
+        }
+        uniforms += param.name;
+        if (param.role == OperatorParamRole::UniformArray) {
+          uniforms += "[" + std::to_string(param.arrayCount) + "]";
+        }
+      }
+    }
+    std::cout << ")\n";
+    std::cout << "  Stage: " << signature.stage << "\n";
+    if (!uniforms.empty()) {
+      std::cout << "  Uniforms: " << uniforms << "  (fill " << signature.opName
+                << "Uniforms in onSetData)\n";
+    }
+    return true;
+  }
+  std::string names = {};
+  for (const auto& signature : signatures) {
+    if (!names.empty()) {
+      names += ", ";
+    }
+    names += signature.opName;
+  }
+  *error = "no operator named '" + opName + "' under " + shaderDir +
+           (names.empty() ? "'" : "'; known operators: " + names);
+  return false;
 }
 
 }  // namespace tgfx

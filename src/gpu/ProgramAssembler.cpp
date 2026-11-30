@@ -18,14 +18,53 @@
 
 #include "ProgramAssembler.h"
 #include <set>
+#include <vector>
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
+#include "GeneratedOperators.h"
 #include "gpu/FragmentShaderBuilder.h"
+#include "gpu/ir/OperatorManifest.h"
 #include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
+namespace {
+
+/// One self-describing line per operator the program calls: which .inc the body came from and
+/// which uniforms the upload side feeds it, so a dumped shader reads without the manifest at
+/// hand. The uniform names come from the generated operator glue, the only place that carries
+/// them next to the role.
+std::string DescribeOperatorLine(const OperatorDesc* desc) {
+  std::string line = std::string(desc->debugName) + " -> " + desc->glslSymbol + " (";
+  if (!desc->includes.empty() && desc->includes.front() != nullptr) {
+    line += desc->includes.front();
+  }
+  line += ")";
+  std::string uniforms = {};
+  const auto* generated = FindGeneratedOperator(desc->debugName);
+  if (generated != nullptr) {
+    for (uint32_t index = 0; index < generated->paramCount; ++index) {
+      const auto& param = generated->params[index];
+      const bool uniformRole = param.role == GeneratedParamRole::Uniform ||
+                               param.role == GeneratedParamRole::UniformArray;
+      if (!uniformRole) {
+        continue;
+      }
+      if (!uniforms.empty()) {
+        uniforms += ", ";
+      }
+      uniforms += param.name;
+    }
+  }
+  if (!uniforms.empty()) {
+    line += " | uniforms: " + uniforms;
+  }
+  return line;
+}
+
+}  // namespace
+
 ProgramAssembler::ProgramAssembler(ProgramBuilder* builder) : builder(builder) {
 }
 
@@ -42,6 +81,8 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   // reference and a printed definition can only match when they are the same value.
   ProgramBodyPrinter::Uniquify(ir);
   std::set<std::string> emittedFunctions = {};
+  std::set<const char*> notedOperators = {};
+  std::vector<std::string> operatorNotes = {};
   const bool libraryTraits = traits.language == ShaderLibraryLanguage::WGSL;
   if (libraryTraits) {
     if (!ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::WGSL, "__wgsl_support__",
@@ -69,6 +110,9 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
         continue;
       }
       symbol = desc->glslSymbol;
+      if (notedOperators.insert(symbol).second) {
+        operatorNotes.push_back(DescribeOperatorLine(desc));
+      }
     }
     if (symbol == nullptr) {
       continue;
@@ -104,6 +148,18 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   if (vertexBody->empty() || fragmentBody->empty()) {
     LOGE("ProgramAssembler: the stage bodies cannot be printed from the IR");
     return false;
+  }
+  if (!operatorNotes.empty()) {
+    // The notes lead the fragment body: each line names one operator's source .inc and the
+    // uniforms its upload feeds, so a dumped shader points at the file to read without the
+    // manifest at hand.
+    std::string notes = {};
+    for (const auto& note : operatorNotes) {
+      notes += "// op ";
+      notes += note;
+      notes += "\n";
+    }
+    *fragmentBody = notes + *fragmentBody;
   }
   return true;
 }
