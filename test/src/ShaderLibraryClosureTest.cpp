@@ -70,7 +70,9 @@ TEST(ShaderLibraryClosureTest, EveryOperatorCarriesASpirvModule) {
   for (size_t index = 0; index < OperatorCount(); ++index) {
     const auto* desc = OperatorAt(index);
     ASSERT_NE(desc, nullptr);
-    if (desc->glslSymbol == nullptr) {
+    if (desc->glslSymbol == nullptr || desc->includes.empty()) {
+      // The assembling path skips exactly this shape: an operator with no includes calls a
+      // language builtin directly (Clamp over clamp()) and never pulls a bundle module.
       continue;
     }
     const auto module = bundle.findOperatorModule(desc->id);
