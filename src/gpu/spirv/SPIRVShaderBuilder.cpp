@@ -45,6 +45,13 @@ bool IsFloatVector(SLType type) {
          type == SLType::Float4;
 }
 
+/// The float types that actually have components. IsFloatVector also takes the scalar, which is
+/// what the arithmetic dispatch wants, but a vector-times-scalar opcode must not see a scalar on
+/// both sides.
+bool IsFloatVectorType(SLType type) {
+  return type == SLType::Float2 || type == SLType::Float3 || type == SLType::Float4;
+}
+
 }  // namespace
 
 SPIRVShaderBuilder::SPIRVShaderBuilder(ShaderStage stage) : stage(stage) {
@@ -567,7 +574,23 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   if (!EnsureUniformBlock(program, error)) {
     return 0;
   }
-  const auto member = uniformMemberIndices.find(value.debugName);
+  // An array element reaches the emitter as "name[index]"; the block member is the array itself,
+  // so the element index becomes the access chain's second index.
+  size_t elementIndex = 0;
+  size_t bracket = std::string::npos;
+  bool hasElement = false;
+  if (!value.debugName.empty() && value.debugName.back() == ']') {
+    bracket = value.debugName.rfind('[');
+    if (bracket != std::string::npos) {
+      const auto digits = value.debugName.substr(bracket + 1, value.debugName.size() - bracket - 2);
+      if (!digits.empty() && digits.find_first_not_of("0123456789") == std::string::npos) {
+        elementIndex = static_cast<size_t>(std::strtoul(digits.c_str(), nullptr, 10));
+        hasElement = true;
+      }
+    }
+  }
+  const auto memberName = hasElement ? value.debugName.substr(0, bracket) : value.debugName;
+  const auto member = uniformMemberIndices.find(memberName);
   if (member == uniformMemberIndices.end()) {
     Fail(error, "the uniform has no member in the SPIR-V block");
     return 0;
@@ -581,9 +604,19 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   if (memberId == 0) {
     return 0;
   }
+  std::vector<uint32_t> indices = {uniformBlockVariableId, memberId};
+  if (hasElement) {
+    const auto elementId = IntConstantId(static_cast<int32_t>(elementIndex), error);
+    if (elementId == 0) {
+      return 0;
+    }
+    indices.push_back(elementId);
+  }
   writer.Sink(&writer.func);
   const auto accessId = writer.NewId();
-  writer.Inst(spirv::kOpAccessChain, {pointer, accessId, uniformBlockVariableId, memberId});
+  std::vector<uint32_t> access = {pointer, accessId};
+  access.insert(access.end(), indices.begin(), indices.end());
+  writer.Inst(spirv::kOpAccessChain, access);
   const auto loadId = writer.NewId();
   writer.Inst(spirv::kOpLoad, {typeId, loadId, accessId});
   return loadId;
@@ -676,6 +709,7 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
   writer.Inst(spirv::kOpStore, {counterVariable, initId});
   const auto headerLabel = writer.NewId();
   const auto bodyLabel = writer.NewId();
+  const auto continueLabel = writer.NewId();
   const auto exitLabel = writer.NewId();
   writer.Inst(spirv::kOpBranch, {headerLabel});
   writer.Inst(spirv::kOpLabel, {headerLabel});
@@ -683,14 +717,14 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
   writer.Inst(spirv::kOpLoad, {intType, counter, counterVariable});
   const auto guard = writer.NewId();
   writer.Inst(spirv::kOpSLessThanEqual, {boolType, guard, counter, boundId});
-  writer.Inst(spirv::kOpLoopMerge, {exitLabel, headerLabel, 0});
+  writer.Inst(spirv::kOpLoopMerge, {exitLabel, continueLabel, 0});
   writer.Inst(spirv::kOpBranchConditional, {guard, bodyLabel, exitLabel});
   writer.Inst(spirv::kOpLabel, {bodyLabel});
   uint32_t stepId = 0;
   if (!EmitValue(program, statement.loopStep, &stepId, error)) {
     return false;
   }
-  loopStack.push_back({headerLabel, exitLabel, counterVariable, stepId});
+  loopStack.push_back({headerLabel, continueLabel, exitLabel, counterVariable, stepId});
   return true;
 }
 
@@ -703,6 +737,10 @@ bool SPIRVShaderBuilder::EndForLoop(std::string* error) {
   if (intType == 0) {
     return false;
   }
+  // The increment belongs to its own continue block: a back edge that sits in the body does not
+  // post-dominate a continue target that can still branch straight to the merge block.
+  writer.Inst(spirv::kOpBranch, {loop.continueLabel});
+  writer.Inst(spirv::kOpLabel, {loop.continueLabel});
   const auto counter = writer.NewId();
   writer.Inst(spirv::kOpLoad, {intType, counter, loop.counterVariable});
   const auto next = writer.NewId();
@@ -843,6 +881,39 @@ bool SPIRVShaderBuilder::Assign(const ProgramIR& program, const LValue& dst, Val
   return true;
 }
 
+uint32_t SPIRVShaderBuilder::SplatScalar(uint32_t scalar, SLType type, std::string* error) {
+  const auto vectorType = TypeId(type, error);
+  if (vectorType == 0) {
+    return 0;
+  }
+  size_t components = 0;
+  switch (type) {
+    case SLType::Float2:
+      components = 2;
+      break;
+    case SLType::Float3:
+      components = 3;
+      break;
+    case SLType::Float4:
+      components = 4;
+      break;
+    default:
+      break;
+  }
+  if (components == 0) {
+    Fail(error, "only a float vector can be splatted from a scalar");
+    return 0;
+  }
+  writer.Sink(&writer.func);
+  const auto id = writer.NewId();
+  std::vector<uint32_t> operands = {vectorType, id};
+  for (size_t index = 0; index < components; ++index) {
+    operands.push_back(scalar);
+  }
+  writer.Inst(spirv::kOpCompositeConstruct, operands);
+  return id;
+}
+
 uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, uint32_t right,
                                              std::string* error) {
   const auto type = TypeId(expr.type, error);
@@ -891,16 +962,28 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         Fail(error, "a conversion needs one source");
         return 0;
       }
-      uint32_t source = 0;
-      if (!EmitValue(program, expr.args[0], &source, error)) {
+      const auto sourceType = program.values[expr.args[0]].type;
+      if (sourceType == expr.type) {
+        return EmitValueAsValue(program, expr.args[0], error);
+      }
+      uint16_t opcode = 0;
+      if (sourceType == SLType::Int && expr.type == SLType::Float) {
+        opcode = spirv::kOpConvertSToF;
+      } else if (sourceType == SLType::Float && expr.type == SLType::Int) {
+        opcode = spirv::kOpConvertFToS;
+      }
+      if (opcode == 0) {
+        Fail(error, "the conversion is not supported by the SPIR-V builder yet");
+        return 0;
+      }
+      const auto source = EmitValueAsValue(program, expr.args[0], error);
+      if (source == 0) {
         return 0;
       }
       const auto targetType = TypeId(expr.type, error);
       if (targetType == 0) {
         return 0;
       }
-      const auto opcode =
-          expr.type == SLType::Float ? spirv::kOpConvertSToF : spirv::kOpConvertFToS;
       writer.Sink(&writer.func);
       const auto id = writer.NewId();
       writer.Inst(opcode, {targetType, id, source});
@@ -1456,11 +1539,30 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       }
       uint32_t vectorOperand = left;
       uint32_t scalarOperand = right;
-      if (expr.binaryOp == IRBinaryOp::Mul && IsFloatVector(leftType) &&
-          rightType == SLType::Float) {
+      uint32_t leftOperand = left;
+      uint32_t rightOperand = right;
+      if (leftType == SLType::Int && rightType == SLType::Int && expr.type == SLType::Int) {
+        switch (expr.binaryOp) {
+          case IRBinaryOp::Add:
+            opcode = spirv::kOpIAdd;
+            break;
+          case IRBinaryOp::Sub:
+            opcode = spirv::kOpISub;
+            break;
+          case IRBinaryOp::Mul:
+            opcode = spirv::kOpIMul;
+            break;
+          case IRBinaryOp::Div:
+            opcode = spirv::kOpSDiv;
+            break;
+          default:
+            break;
+        }
+      } else if (expr.binaryOp == IRBinaryOp::Mul && IsFloatVectorType(leftType) &&
+                 rightType == SLType::Float) {
         opcode = spirv::kOpVectorTimesScalar;
       } else if (expr.binaryOp == IRBinaryOp::Mul && leftType == SLType::Float &&
-                 IsFloatVector(rightType)) {
+                 IsFloatVectorType(rightType)) {
         opcode = spirv::kOpVectorTimesScalar;
         vectorOperand = right;
         scalarOperand = left;
@@ -1468,6 +1570,22 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
                  expr.binaryOp == IRBinaryOp::Mul) {
         opcode = spirv::kOpMatrixTimesVector;
       } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
+        if (leftType != rightType) {
+          if (expr.type == leftType && rightType == SLType::Float) {
+            rightOperand = SplatScalar(right, leftType, error);
+            if (rightOperand == 0) {
+              return 0;
+            }
+          } else if (expr.type == rightType && leftType == SLType::Float) {
+            leftOperand = SplatScalar(left, rightType, error);
+            if (leftOperand == 0) {
+              return 0;
+            }
+          } else {
+            Fail(error, "the binary operands have incompatible float types");
+            return 0;
+          }
+        }
         switch (expr.binaryOp) {
           case IRBinaryOp::Add:
             opcode = spirv::kOpFAdd;
@@ -1494,7 +1612,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       if (opcode == spirv::kOpVectorTimesScalar) {
         writer.Inst(opcode, {type, id, vectorOperand, scalarOperand});
       } else {
-        writer.Inst(opcode, {type, id, left, right});
+        writer.Inst(opcode, {type, id, leftOperand, rightOperand});
       }
       return id;
     }

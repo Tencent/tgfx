@@ -106,6 +106,9 @@ class SPIRVShaderBuilder {
   /// Min and Max have no core SPIR-V opcode: they lower to a compare plus OpSelect, the same
   /// shape the operator bodies use for their floatMin/floatMax helpers.
   uint32_t EmitFloatMinMax(const IRExpr& expr, uint32_t left, uint32_t right, std::string* error);
+  /// Replicates a scalar into every component of a float vector: SPIR-V arithmetic requires both
+  /// operands to be the result type, so a vector-scalar expression needs the scalar widened first.
+  uint32_t SplatScalar(uint32_t scalar, SLType type, std::string* error);
   uint32_t PointerTypeId(SLType type, uint32_t storageClass, std::string* error);
   uint32_t PointerTypeIdFor(uint32_t pointeeType, uint32_t storageClass, std::string* error);
 
@@ -157,9 +160,10 @@ class SPIRVShaderBuilder {
   /// continue from, and the counter's function variable.
   struct LoopInfo {
     uint32_t headerLabel = 0;
+    uint32_t continueLabel = 0;
     uint32_t exitLabel = 0;
     uint32_t counterVariable = 0;
-    /// The already-emitted increment; loop-invariant, so it resolves once before the loop.
+    /// The already-emitted increment; loop-invariant, so it resolves once before the loop body.
     uint32_t stepId = 0;
   };
   std::vector<LoopInfo> loopStack = {};
