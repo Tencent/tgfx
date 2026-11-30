@@ -18,6 +18,7 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLShapeInstancedGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "gpu/VertexShaderBuilder.h"
 
 namespace tgfx {
@@ -40,10 +41,10 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
   auto uniformHandler = args.uniformHandler;
 
-  auto uvMatrixName =
-      uniformHandler->addUniform("UVMatrix", UniformFormat::Float3x3, ShaderStage::Vertex);
-  auto viewMatrixName =
-      uniformHandler->addUniform("ViewMatrix", UniformFormat::Float3x3, ShaderStage::Vertex);
+  ShapeInstancedUniformIds uniformIds = {};
+  if (args.irBuilder != nullptr) {
+    uniformIds = ShapeInstancedDeclare::All(args.irBuilder);
+  }
 
   // UV transforms use the unshifted local coords ('local'): the mask texture and shader patterns
   // are local-space, only the device position takes the offset. The IR route computes the value
@@ -54,8 +55,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto positionValue = ir->InternValue(position.name(), SLType::Float2, Precision::High,
                                                IRValueKind::Attribute);
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
-    const auto uvMatrixValue =
-        ir->InternValue(uvMatrixName, SLType::Float3x3, Precision::High, IRValueKind::Uniform);
+    const auto uvMatrixValue = uniformIds.UVMatrix;
     const auto localTrans =
         ir->CreateBinary(IRBinaryOp::Mul, SLType::Float3, uvMatrixValue, position3);
     const auto localXY = ir->CreateSwizzle(localTrans, SLType::Float2, "xy");
@@ -93,7 +93,8 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     // device position = viewMatrix * position + offset (the shared template).
     const std::string offsetName = offset.name();
-    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, viewMatrixName,
+    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2,
+                            uniformIds.ViewMatrix,
                             &offsetName);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
@@ -115,8 +116,10 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLShapeInstancedGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,
                                                   FPCoordTransformIter* transformIter) const {
-  vertexUniformData->setData("UVMatrix", uvMatrix);
-  vertexUniformData->setData("ViewMatrix", viewMatrix);
+  ShapeInstancedVertexUniforms uniforms = {};
+  uniforms.UVMatrix = uvMatrix;
+  uniforms.ViewMatrix = viewMatrix;
+  uniforms.upload(vertexUniformData);
   // For instanced rendering, emitTransforms uses local coords directly. The coord transform
   // matrices only need the FP's own transform since uvMatrix already recovers local coords.
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);

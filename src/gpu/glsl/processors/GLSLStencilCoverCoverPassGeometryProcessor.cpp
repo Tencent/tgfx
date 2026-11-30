@@ -18,6 +18,7 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLStencilCoverCoverPassGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "gpu/VertexShaderBuilder.h"
 
 namespace tgfx {
@@ -41,24 +42,28 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   auto varyingHandler = args.varyingHandler;
   auto uniformHandler = args.uniformHandler;
 
-  auto matrixName =
-      uniformHandler->addUniform("Matrix", UniformFormat::Float3x3, ShaderStage::Vertex);
+  ValueID matrixUniform = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    matrixUniform = StencilCoverCoverPassDeclare::Matrix(args.irBuilder);
+  }
 
   emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(position));
 
   // Brush colour uniform — matches GLSLDefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.
-  auto colorName =
-      uniformHandler->addUniform("Color", UniformFormat::Float4, ShaderStage::Fragment);
+  ValueID colorUniform = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    colorUniform = StencilCoverCoverPassDeclare::Color(args.irBuilder);
+  }
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.
   if (args.irBuilder != nullptr) {
     auto ir = args.irBuilder;
-    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixName);
+    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     const auto one = ir->CreateConstant(1.0f);
     ir->SetStage(ShaderStage::Fragment);
-    emitOutputColorIR(args, colorName, false);
+    emitOutputColorIR(args, colorUniform);
     emitOutputCoverageIR(args, one, false);
   }
 }
@@ -67,7 +72,11 @@ void GLSLStencilCoverCoverPassGeometryProcessor::setData(
     UniformData* vertexUniformData, UniformData* fragmentUniformData,
     FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
-  vertexUniformData->setData("Matrix", viewMatrix);
-  fragmentUniformData->setData("Color", color);
+  StencilCoverCoverPassVertexUniforms matrixUniforms = {};
+  matrixUniforms.Matrix = viewMatrix;
+  matrixUniforms.upload(vertexUniformData);
+  StencilCoverCoverPassFragmentUniforms colorUniforms = {};
+  colorUniforms.Color = {color.red, color.green, color.blue, color.alpha};
+  colorUniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

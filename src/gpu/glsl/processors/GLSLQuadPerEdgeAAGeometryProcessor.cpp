@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLQuadPerEdgeAAGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
@@ -41,7 +42,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& uvCoordsVar = uvCoord.empty() ? position : uvCoord;
   emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(uvCoordsVar));
 
-  std::string colorUniformName = {};
+  ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {
@@ -49,8 +50,9 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   if (commonColor.has_value()) {
-    colorUniformName =
-        args.uniformHandler->addUniform("Color", UniformFormat::Float4, ShaderStage::Fragment);
+    colorUniformValue =
+        args.irBuilder != nullptr ? QuadPerEdgeAADeclare::Color(args.irBuilder)
+                                                : INVALID_VALUE_ID;
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -77,7 +79,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     if (commonColor.has_value()) {
       const auto colorValue =
-          ir->InternValue(colorUniformName, SLType::Float4, Precision::High, IRValueKind::Uniform);
+          colorUniformValue;
       const auto colorOutput =
           args.outputColorValue =
               ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
@@ -93,7 +95,10 @@ void GLSLQuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
                                                  FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(uvMatrix.value_or(Matrix::I()), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    fragmentUniformData->setData("Color", *commonColor);
+    QuadPerEdgeAAFragmentUniforms uniforms = {};
+      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
+                        commonColor->alpha};
+      uniforms.upload(fragmentUniformData);
   }
 }
 

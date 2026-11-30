@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLAtlasTextGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
 namespace tgfx {
@@ -38,8 +39,10 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
   auto uniformHandler = args.uniformHandler;
 
-  auto atlasName =
-      uniformHandler->addUniform(atlasSizeUniformName, UniformFormat::Float2, ShaderStage::Vertex);
+  ValueID atlasUniform = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    atlasUniform = AtlasTextDeclare::atlasSizeInv(args.irBuilder);
+  }
 
   auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
   emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(position));
@@ -49,11 +52,12 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
   }
 
-  std::string colorUniformName = {};
+  ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (commonColor.has_value()) {
-    colorUniformName =
-        args.uniformHandler->addUniform("Color", UniformFormat::Float4, ShaderStage::Fragment);
+    colorUniformValue =
+        args.irBuilder != nullptr ? AtlasTextDeclare::Color(args.irBuilder)
+                                                : INVALID_VALUE_ID;
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -70,8 +74,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   if (args.irBuilder != nullptr && readSwizzle >= 0) {
     auto ir = args.irBuilder;
     // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
-    const auto atlasValue =
-        ir->InternValue(atlasName, SLType::Float2, Precision::High, IRValueKind::Uniform);
+    const auto atlasValue = atlasUniform;
     const auto maskCoordValue = ir->InternValue(maskCoord.name(), SLType::Float2, Precision::High,
                                                IRValueKind::Attribute);
     const auto atlasCoord =
@@ -88,8 +91,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionIR(args, ShaderVar(position));
     ir->SetStage(ShaderStage::Fragment);
     if (commonColor.has_value()) {
-      const auto colorValue = ir->InternValue(colorUniformName, SLType::Float4, Precision::High,
-                                              IRValueKind::Uniform);
+      const auto colorValue = colorUniformValue;
       const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
@@ -126,10 +128,15 @@ void GLSLAtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
                                              UniformData* fragmentUniformData,
                                              FPCoordTransformIter* transformIter) const {
   auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
-  vertexUniformData->setData(atlasSizeUniformName, atlasSizeInv);
+  AtlasTextVertexUniforms atlasUniforms = {};
+  atlasUniforms.atlasSizeInv = {atlasSizeInv.x, atlasSizeInv.y};
+  atlasUniforms.upload(vertexUniformData);
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    fragmentUniformData->setData("Color", *commonColor);
+    AtlasTextFragmentUniforms uniforms = {};
+      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
+                        commonColor->alpha};
+      uniforms.upload(fragmentUniformData);
   }
 }
 }  // namespace tgfx

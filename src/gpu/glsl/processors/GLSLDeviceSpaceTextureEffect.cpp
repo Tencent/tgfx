@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLDeviceSpaceTextureEffect.h"
+#include "GeneratedProcessorUniforms.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -36,8 +37,10 @@ GLSLDeviceSpaceTextureEffect::GLSLDeviceSpaceTextureEffect(
 void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   auto uniformHandler = args.uniformHandler;
-  auto deviceCoordMatrixName = uniformHandler->addUniform(
-      "DeviceCoordMatrix", UniformFormat::Float3x3, ShaderStage::Fragment);
+  ValueID deviceCoordMatrixValue = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    deviceCoordMatrixValue = DeviceSpaceDeclare::DeviceCoordMatrix(args.irBuilder);
+  }
   const auto& sampler = (*args.textureSamplers)[0];
   const int swizzleCode =
       ShaderBuilder::ReadSwizzleCode(uniformHandler->getSamplerSwizzle(sampler));
@@ -61,8 +64,7 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
       args.irBuilder->MarkFailed("the device-space sampler has no IR value");
       return;
     }
-    const auto matrixValue = args.irBuilder->InternValue(deviceCoordMatrixName, SLType::Float3x3,
-                                                         Precision::High, IRValueKind::Uniform);
+    const auto matrixValue = deviceCoordMatrixValue;
     const auto fragCoordValue = args.irBuilder->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
     const auto xyValue = args.irBuilder->CreateSwizzle(fragCoordValue, SLType::Float2, "xy");
     const auto deviceCoordValue = args.irBuilder->CreateCall(
@@ -101,6 +103,8 @@ void GLSLDeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   auto deviceCoordMatrix = uvMatrix;
   auto scale = textureView->getTextureCoord(1, 1);
   deviceCoordMatrix.postScale(scale.x, scale.y);
-  fragmentUniformData->setData("DeviceCoordMatrix", deviceCoordMatrix);
+  DeviceSpaceFragmentUniforms uniforms = {};
+  uniforms.DeviceCoordMatrix = deviceCoordMatrix;
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

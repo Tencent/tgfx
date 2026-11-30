@@ -71,10 +71,12 @@ void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
 
 void GLSLDualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                   UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("scale01", scale01);
-  fragmentUniformData->setData("bias01", bias01);
-  fragmentUniformData->setData("scale23", scale23);
-  fragmentUniformData->setData("bias23", bias23);
-  fragmentUniformData->setData("threshold", threshold);
+  DualGradientColorUniforms uniforms = {};
+  uniforms.scale01 = {scale01.red, scale01.green, scale01.blue, scale01.alpha};
+  uniforms.bias01 = {bias01.red, bias01.green, bias01.blue, bias01.alpha};
+  uniforms.scale23 = {scale23.red, scale23.green, scale23.blue, scale23.alpha};
+  uniforms.bias23 = {bias23.red, bias23.green, bias23.blue, bias23.alpha};
+  uniforms.threshold = threshold;
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

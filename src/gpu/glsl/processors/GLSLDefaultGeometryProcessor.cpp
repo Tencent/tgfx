@@ -46,8 +46,8 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   if (args.irBuilder != nullptr) {
     // The declaration order (Matrix, then Color below) matches the addUniform calls this replaces,
     // so the std140 offsets the program prints stay byte-identical.
-    uniformIds = DeclareDefaultGeometryUniforms(args.irBuilder);
-    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, uniformIds.matrix);
+    uniformIds = DefaultGeometryDeclare::All(args.irBuilder);
+    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, uniformIds.Matrix);
   }
 
   emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(position));
@@ -85,7 +85,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->SetStage(ShaderStage::Fragment);
     const auto colorOutput = args.outputColorValue = args.irBuilder->InternValue(args.outputColor, SLType::Float4,
                                                          Precision::High, IRValueKind::Local);
-    args.irBuilder->StoreOutput(colorOutput, uniformIds.color);
+    args.irBuilder->StoreOutput(colorOutput, uniformIds.Color);
   }
 
 }
@@ -95,10 +95,10 @@ void GLSLDefaultGeometryProcessor::setData(UniformData* vertexUniformData,
                                            FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(uvMatrix, vertexUniformData, transformIter);
   DefaultGeometryFragmentUniforms fragmentUniforms = {};
-  fragmentUniforms.color = {color.red, color.green, color.blue, color.alpha};
+  fragmentUniforms.Color = {color.red, color.green, color.blue, color.alpha};
   fragmentUniforms.upload(fragmentUniformData);
   DefaultGeometryVertexUniforms vertexUniforms = {};
-  vertexUniforms.matrix = viewMatrix;
+  vertexUniforms.Matrix = viewMatrix;
   vertexUniforms.upload(vertexUniformData);
 }
 }  // namespace tgfx

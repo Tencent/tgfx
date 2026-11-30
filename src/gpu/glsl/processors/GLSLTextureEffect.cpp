@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLTextureEffect.h"
+#include "GeneratedProcessorUniforms.h"
 #include <unordered_map>
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 #include "gpu/ir/ProgramIREmit.h"
@@ -176,11 +177,8 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
         read.value == INVALID_VALUE_ID) {
       return;
     }
-    auto alphaStartName =
-        uniformHandler->addUniform("AlphaStart", UniformFormat::Float2, ShaderStage::Fragment);
+    const auto alphaStartValue = TextureEffectDeclare::AlphaStart(args.irBuilder);
     const auto alphaSampler = args.samplerValue(textureSampler);
-    const auto alphaStartValue = args.irBuilder->InternValue(alphaStartName, SLType::Float2,
-                                                             Precision::High, IRValueKind::Uniform);
     const auto finalCoordValue = args.irBuilder->InternValue(finalCoordName, SLType::Float2,
                                                              Precision::High, IRValueKind::Local);
     const auto coordValue =
@@ -336,14 +334,11 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
       return;
     }
   } else {
-    auto alphaStartName =
-        uniformHandler->addUniform("AlphaStart", UniformFormat::Float2, ShaderStage::Fragment);
     std::string alphaVertexColor = "alphaVertexColor";
     if (args.irBuilder != nullptr) {
       // The text route spells the offset coordinate as an alias; the IR needs the defining
       // binary, or the alpha sample below references a name nothing declares.
-      const auto alphaStartValue = args.irBuilder->InternValue(
-          alphaStartName, SLType::Float2, Precision::High, IRValueKind::Uniform);
+      const auto alphaStartValue = TextureEffectDeclare::AlphaStart(args.irBuilder);
       const auto finalCoordValue = args.irBuilder->InternValue(finalCoordName, SLType::Float2,
                                                                Precision::High, IRValueKind::Local);
       if (alphaStartValue == INVALID_VALUE_ID || finalCoordValue == INVALID_VALUE_ID) {
@@ -369,7 +364,9 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   }
   if (alphaStart != Point::Zero()) {
     auto alphaStartValue = textureView->getTextureCoord(alphaStart.x, alphaStart.y);
-    fragmentUniformData->setData("AlphaStart", alphaStartValue);
+    TextureEffectFragmentUniforms uniforms = {};
+    uniforms.AlphaStart = {alphaStartValue.x, alphaStartValue.y};
+    uniforms.upload(fragmentUniformData);
   }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLEllipseGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
 namespace tgfx {
@@ -43,11 +44,12 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", SLType::Float4);
 
   // setup pass through color
-  std::string colorUniformName = {};
+  ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformName =
-        args.uniformHandler->addUniform("Color", UniformFormat::Float4, ShaderStage::Fragment);
+    colorUniformValue =
+        args.irBuilder != nullptr ? EllipseDeclare::Color(args.irBuilder)
+                                                : INVALID_VALUE_ID;
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -68,8 +70,7 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionIR(args, ShaderVar(inPosition));
     ir->SetStage(ShaderStage::Fragment);
     if (commonColor.has_value()) {
-      const auto colorValue = ir->InternValue(colorUniformName, SLType::Float4, Precision::High,
-                                              IRValueKind::Uniform);
+      const auto colorValue = colorUniformValue;
       const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
@@ -109,7 +110,10 @@ void GLSLEllipseGeometryProcessor::setData(UniformData* vertexUniformData,
                                            FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    fragmentUniformData->setData("Color", *commonColor);
+    EllipseFragmentUniforms uniforms = {};
+      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
+                        commonColor->alpha};
+      uniforms.upload(fragmentUniformData);
   }
 }
 }  // namespace tgfx

@@ -51,7 +51,9 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
 
 void GLSLSingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("start", start);
-  fragmentUniformData->setData("end", end);
+  SingleGradientColorUniforms uniforms = {};
+  uniforms.start = {start.red, start.green, start.blue, start.alpha};
+  uniforms.end = {end.red, end.green, end.blue, end.alpha};
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

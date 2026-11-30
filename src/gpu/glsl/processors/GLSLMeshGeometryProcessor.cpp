@@ -18,6 +18,7 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLMeshGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "gpu/VertexShaderBuilder.h"
 
 namespace tgfx {
@@ -41,8 +42,10 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
   auto uniformHandler = args.uniformHandler;
 
-  auto matrixName =
-      uniformHandler->addUniform("Matrix", UniformFormat::Float3x3, ShaderStage::Vertex);
+  ValueID matrixUniform = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    matrixUniform = MeshDeclare::Matrix(args.irBuilder);
+  }
 
   const std::string positionName = "position";
 
@@ -57,13 +60,13 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
     emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(position));
   }
 
-  std::string colorUniformName = {};
+  ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (hasColors) {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   } else {
-    colorUniformName =
-        uniformHandler->addUniform("Color", UniformFormat::Float4, ShaderStage::Fragment);
+    colorUniformValue = args.irBuilder != nullptr ? MeshDeclare::Color(args.irBuilder)
+                                                   : INVALID_VALUE_ID;
   }
 
   // Handle coverage for anti-aliasing
@@ -85,13 +88,13 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
     if (hasCoverage) {
       emitVaryingIR(args, coverageVar, ShaderVar(coverage));
     }
-    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixName);
+    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     const auto one = ir->CreateConstant(1.0f);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
     emitOutputColorIR(args, colorVar.fsIn(), true);
     } else {
-    emitOutputColorIR(args, colorUniformName, false);
+    emitOutputColorIR(args, colorUniformValue);
     }
     if (hasCoverage) {
       const auto coverageIn = coverageVar.value();
@@ -105,7 +108,9 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
 void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
                                         UniformData* fragmentUniformData,
                                         FPCoordTransformIter* transformIter) const {
-  vertexUniformData->setData("Matrix", viewMatrix);
+  MeshVertexUniforms matrixUniforms = {};
+  matrixUniforms.Matrix = viewMatrix;
+  matrixUniforms.upload(vertexUniformData);
 
   // For mesh, position is already in local coordinate space (not pre-transformed like shape).
   // Both hasTexCoords and !hasTexCoords cases use identity since coordinates don't need
@@ -113,7 +118,10 @@ void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
 
   if (!hasColors) {
-    fragmentUniformData->setData("Color", commonColor);
+    MeshFragmentUniforms colorUniforms = {};
+    colorUniforms.Color = {commonColor.red, commonColor.green, commonColor.blue,
+                           commonColor.alpha};
+    colorUniforms.upload(fragmentUniformData);
   }
 }
 

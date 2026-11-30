@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRRectInnerShadowFragmentProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "GLSLShapeBlurFunctions.h"
 #include "core/utils/Log.h"
@@ -50,16 +51,10 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
 
   const bool highQuadrature = quadratureCount >= 8;
-  auto maskHalfName = args.uniformHandler->addUniform("MaskHalfOverSigma", UniformFormat::Float2,
-                                                      ShaderStage::Fragment);
-  auto maskCornerName = args.uniformHandler->addUniform(
-      "MaskCornerOverSigma", UniformFormat::Float2, ShaderStage::Fragment);
-  auto shadowHalfName = args.uniformHandler->addUniform("ShadowHalfSize", UniformFormat::Float2,
-                                                        ShaderStage::Fragment);
-  auto shadowCornerName = args.uniformHandler->addUniform(
-      "ShadowCornerRadius", UniformFormat::Float2, ShaderStage::Fragment);
-  auto colorName = args.uniformHandler->addUniform("Color", UniformFormat::Float4,
-                                                   ShaderStage::Fragment);
+  RRectInnerShadowUniformIds uniformIds = {};
+  if (args.irBuilder != nullptr) {
+    uniformIds = RRectInnerShadowDeclare::All(args.irBuilder);
+  }
 
   const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
   const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]).value;
@@ -71,14 +66,10 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto maskHalf =
-      ir->InternValue(maskHalfName, SLType::Float2, Precision::High, IRValueKind::Uniform);
-  const auto maskCorner =
-      ir->InternValue(maskCornerName, SLType::Float2, Precision::High, IRValueKind::Uniform);
-  const auto shadowHalf =
-      ir->InternValue(shadowHalfName, SLType::Float2, Precision::High, IRValueKind::Uniform);
-  const auto shadowCorner =
-      ir->InternValue(shadowCornerName, SLType::Float2, Precision::High, IRValueKind::Uniform);
+  const auto maskHalf = uniformIds.MaskHalfOverSigma;
+  const auto maskCorner = uniformIds.MaskCornerOverSigma;
+  const auto shadowHalf = uniformIds.ShadowHalfSize;
+  const auto shadowCorner = uniformIds.ShadowCornerRadius;
   const auto blur =
       highQuadrature
           ? ShapeBlurRRectCoverageHighOp::Emit(ir,  maskCoord,
@@ -95,8 +86,7 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto maskCoverageVec =
       ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
   const auto coverage = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, inverted, maskCoverageVec);
-  const auto color =
-      ir->InternValue(colorName, SLType::Float4, Precision::High, IRValueKind::Uniform);
+  const auto color = uniformIds.Color;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
   ValueID inputValue = args.inputValue;
@@ -112,10 +102,12 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRRectInnerShadowFragmentProcessor::onSetData(UniformData*,
                                                       UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("MaskHalfOverSigma", maskHalfOverSigma);
-  fragmentUniformData->setData("MaskCornerOverSigma", maskCornerOverSigma);
-  fragmentUniformData->setData("ShadowHalfSize", shadowHalfSize);
-  fragmentUniformData->setData("ShadowCornerRadius", shadowCornerRadius);
-  fragmentUniformData->setData("Color", color);
+  RRectInnerShadowFragmentUniforms uniforms = {};
+  uniforms.MaskHalfOverSigma = {maskHalfOverSigma.x, maskHalfOverSigma.y};
+  uniforms.MaskCornerOverSigma = {maskCornerOverSigma.x, maskCornerOverSigma.y};
+  uniforms.ShadowHalfSize = {shadowHalfSize.x, shadowHalfSize.y};
+  uniforms.ShadowCornerRadius = {shadowCornerRadius.x, shadowCornerRadius.y};
+  uniforms.Color = {color.red, color.green, color.blue, color.alpha};
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

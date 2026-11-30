@@ -129,6 +129,18 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
 
 /// Emits the fragment color output: the source (a uniform or a varying name) becomes the stage's
 /// output color. The caller selects the source kind; the shape is identical either way.
+inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceValue) {
+  auto ir = args.irBuilder;
+  if (ir == nullptr || sourceValue == INVALID_VALUE_ID) {
+    return;
+  }
+  args.outputColorValue =
+      ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
+  ir->StoreOutput(args.outputColorValue, sourceValue);
+}
+
+/// The name-based entry the callers that still register the source through the uniform handler
+/// use; it resolves the name to its IR value and forwards.
 inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, const std::string& sourceName,
                               bool isVarying) {
   auto ir = args.irBuilder;
@@ -137,9 +149,7 @@ inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, const std::stri
   }
   const auto sourceValue = ir->InternValue(sourceName, SLType::Float4, Precision::High,
                                            isVarying ? IRValueKind::Varying : IRValueKind::Uniform);
-  args.outputColorValue =
-      ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
-  ir->StoreOutput(args.outputColorValue, sourceValue);
+  emitOutputColorIR(args, sourceValue);
 }
 
 /// Emits the fragment coverage output as vec4: a scalar source is splatted, a vec4 passes through.

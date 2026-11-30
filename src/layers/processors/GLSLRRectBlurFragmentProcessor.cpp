@@ -18,6 +18,7 @@
 
 #include "GLSLRRectBlurFragmentProcessor.h"
 #include "GeneratedOperators.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GLSLShapeBlurFunctions.h"
 #include "core/utils/Log.h"
 
@@ -47,12 +48,10 @@ GLSLRRectBlurFragmentProcessor::GLSLRRectBlurFragmentProcessor(const Point& half
 
 void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  auto halfSizeName = args.uniformHandler->addUniform("HalfSizeOverSigma", UniformFormat::Float2,
-                                                      ShaderStage::Fragment);
-  auto cornerName = args.uniformHandler->addUniform("CornerOverSigma", UniformFormat::Float2,
-                                                    ShaderStage::Fragment);
-  auto colorName = args.uniformHandler->addUniform("Color", UniformFormat::Float4,
-                                                   ShaderStage::Fragment);
+  RRectBlurUniformIds uniformIds = {};
+  if (args.irBuilder != nullptr) {
+    uniformIds = RRectBlurDeclare::All(args.irBuilder);
+  }
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
@@ -63,10 +62,8 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   auto ir = args.irBuilder;
   const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
-  const auto halfSize =
-      ir->InternValue(halfSizeName, SLType::Float2, Precision::High, IRValueKind::Uniform);
-  const auto corner =
-      ir->InternValue(cornerName, SLType::Float2, Precision::High, IRValueKind::Uniform);
+  const auto halfSize = uniformIds.HalfSizeOverSigma;
+  const auto corner = uniformIds.CornerOverSigma;
   const bool highQuadrature = quadratureCount >= 8;
   const auto coverage =
       highQuadrature
@@ -74,8 +71,7 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
                                                corner)
           : ShapeBlurRRectCoverageLowOp::Emit(ir,  coord, halfSize,
                                               corner);
-  const auto color =
-      ir->InternValue(colorName, SLType::Float4, Precision::High, IRValueKind::Uniform);
+  const auto color = uniformIds.Color;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
   ValueID inputValue = args.inputValue;
@@ -93,8 +89,10 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRRectBlurFragmentProcessor::onSetData(UniformData*,
                                                UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("HalfSizeOverSigma", halfSizeOverSigma);
-  fragmentUniformData->setData("CornerOverSigma", cornerOverSigma);
-  fragmentUniformData->setData("Color", color);
+  RRectBlurFragmentUniforms uniforms = {};
+  uniforms.HalfSizeOverSigma = {halfSizeOverSigma.x, halfSizeOverSigma.y};
+  uniforms.CornerOverSigma = {cornerOverSigma.x, cornerOverSigma.y};
+  uniforms.Color = {color.red, color.green, color.blue, color.alpha};
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

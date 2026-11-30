@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLNonAARRectGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
 namespace tgfx {
@@ -39,11 +40,12 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   // Emit attributes
 
   // Setup color output
-  std::string colorUniformName = {};
+  ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformName =
-        uniformHandler->addUniform("Color", UniformFormat::Float4, ShaderStage::Fragment);
+    colorUniformValue =
+        args.irBuilder != nullptr ? NonAARRectDeclare::Color(args.irBuilder)
+                                                : INVALID_VALUE_ID;
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -85,8 +87,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     ir->SetStage(ShaderStage::Fragment);
     if (commonColor.has_value()) {
-      const auto colorValue = ir->InternValue(colorUniformName, SLType::Float4, Precision::High,
-                                              IRValueKind::Uniform);
+      const auto colorValue = colorUniformValue;
       const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
@@ -129,7 +130,10 @@ void GLSLNonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,
                                               FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    fragmentUniformData->setData("Color", *commonColor);
+    NonAARRectFragmentUniforms uniforms = {};
+      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
+                        commonColor->alpha};
+      uniforms.upload(fragmentUniformData);
   }
 }
 }  // namespace tgfx

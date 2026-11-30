@@ -71,12 +71,6 @@ class Blur1DFragmentProcessor : public FragmentProcessor {
   // code, so subclasses must include the loop bound in the processor key.
   virtual int kernelLoopUpperBound() const = 0;
 
-  /**
-   * Uploads the packed kernel and radius uniforms. The half-kernel uploads kernelRadius + 1
-   * weights.
-   */
-  void setKernelData(UniformData* fragmentUniformData) const;
-
   // The single-sided radius of the kernel.
   int kernelRadius = 0;
   // The normalized half-kernel weights. kernel[0] is the center weight; kernel[i] is the shared

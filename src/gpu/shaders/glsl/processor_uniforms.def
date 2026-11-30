@@ -1,12 +1,63 @@
 # The hand-written processor uniforms: one row per uniform, declared once here and
 # generated twice by shader_build_tool (GeneratedProcessorUniforms.h/.cpp) as
-#   - Declare<Processor>Uniforms: the IR registration (the same AddUniform call
+#   - <Processor>Declare::All / ::<Name>: the IR registration (the same AddUniform call
 #     UniformHandler::addUniform makes today, byte for byte), returning the ValueIDs
 #     the emit code uses without a name lookup;
 #   - <Processor><Stage>Uniforms: one struct per stage whose upload() writes every
 #     member by base name, replacing the hand-written setData calls in onSetData.
-# Columns: processor  uniform-name  glsl-type  stage(vertex|fragment)
+# Columns: processor  uniform-name  glsl-type  stage(vertex|fragment)  [array-count]
 # The glsl-type column rides the same mapping table the operator uniforms use
 # (SLTypeNameOf / UniformFieldCppType), so both sides share one type spelling.
-DefaultGeometry  Matrix  mat3  vertex
-DefaultGeometry  Color   vec4  fragment
+# Rows keep the declaration order the processors' addUniform calls made, so the
+# generated registration walks them in the same order and the std140 offsets stay
+# byte-identical.
+DefaultGeometry    Matrix                    mat3    vertex
+DefaultGeometry    Color                     vec4    fragment
+AtlasText          Color                     vec4    fragment
+AtlasText          atlasSizeInv              vec2    vertex
+ClampedGradient    leftBorderColor           vec4    fragment
+ClampedGradient    rightBorderColor          vec4    fragment
+ComplexEllipse     Color                     vec4    fragment
+ComplexNonAARRect  Color                     vec4    fragment
+DeviceSpace        DeviceCoordMatrix         mat3    fragment
+Ellipse            Color                     vec4    fragment
+GaussianBlur2D     KernelX                   vec4    fragment  17
+GaussianBlur2D     KernelY                   vec4    fragment  17
+GaussianBlur2D     RadiusX                   int     fragment
+GaussianBlur2D     RadiusY                   int     fragment
+GaussianBlur2D     StepX                     vec2    fragment
+GaussianBlur2D     StepY                     vec2    fragment
+GaussianBlur2D     Origin                    vec2    fragment
+HairlineLine       Matrix                    mat3    vertex
+HairlineLine       Color                     vec4    fragment
+HairlineQuad       Matrix                    mat3    vertex
+HairlineQuad       Color                     vec4    fragment
+Mesh               Matrix                    mat3    vertex
+Mesh               Color                     vec4    fragment
+NonAARRect         Color                     vec4    fragment
+PorterDuff         DstTextureUpperLeft       vec2    fragment
+PorterDuff         DstTextureCoordScale      vec2    fragment
+QuadPerEdgeAA      Color                     vec4    fragment
+QuadPerEdgeAA      texSubsetMatrix           mat3    vertex
+RoundStrokeRect    Color                     vec4    fragment
+ShapeInstanced     UVMatrix                  mat3    vertex
+ShapeInstanced     ViewMatrix                mat3    vertex
+StencilCoverCoverPass    Matrix              mat3    vertex
+StencilCoverCoverPass    Color               vec4    fragment
+StencilCoverStencilPass  Matrix              mat3    vertex
+TextureEffect      Subset                    vec4    fragment
+TextureEffect      AlphaStart                vec2    fragment
+TiledTexture       Dimension                 vec2    fragment
+RRectBlur          HalfSizeOverSigma         vec2    fragment
+RRectBlur          CornerOverSigma           vec2    fragment
+RRectBlur          Color                     vec4    fragment
+RRectInnerShadow   MaskHalfOverSigma         vec2    fragment
+RRectInnerShadow   MaskCornerOverSigma       vec2    fragment
+RRectInnerShadow   ShadowHalfSize            vec2    fragment
+RRectInnerShadow   ShadowCornerRadius        vec2    fragment
+RRectInnerShadow   Color                     vec4    fragment
+RectBlur           HalfSizeOverSigma         vec2    fragment
+RectBlur           Color                     vec4    fragment
+RectInnerShadow    MaskHalfOverSigma         vec2    fragment
+RectInnerShadow    ShadowHalfSize            vec2    fragment
+RectInnerShadow    Color                     vec4    fragment

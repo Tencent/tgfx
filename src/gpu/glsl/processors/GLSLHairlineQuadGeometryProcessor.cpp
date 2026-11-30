@@ -18,6 +18,7 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLHairlineQuadGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "tgfx/core/Color.h"
@@ -43,10 +44,13 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
   auto uniformHandler = args.uniformHandler;
 
-  auto matrixName =
-      uniformHandler->addUniform("Matrix", UniformFormat::Float3x3, ShaderStage::Vertex);
-  auto colorName = uniformHandler->addUniform("Color", UniformFormat::Float4,
-                                              ShaderStage::Fragment);
+  ValueID matrixUniform = INVALID_VALUE_ID;
+  ValueID colorUniform = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    const auto uniformIds = HairlineQuadDeclare::All(args.irBuilder);
+    matrixUniform = uniformIds.Matrix;
+    colorUniform = uniformIds.Color;
+  }
   auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", SLType::Float4);
   if (args.irBuilder != nullptr) {
     HairlineQuadCoverageOp::EnsureUniforms(args.irBuilder);
@@ -59,9 +63,9 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   if (args.irBuilder != nullptr) {
     auto ir = args.irBuilder;
     emitVaryingIR(args, edgeVarying, ShaderVar(hairQuadEdge));
-    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixName);
+    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     ir->SetStage(ShaderStage::Fragment);
-    emitOutputColorIR(args, colorName, false);
+    emitOutputColorIR(args, colorUniform);
     const auto edgeValue =
         edgeVarying.value();
     const auto coverageResult = HairlineQuadCoverageOp::Emit(
@@ -76,8 +80,12 @@ void GLSLHairlineQuadGeometryProcessor::setData(UniformData* vertexUniformData,
   if (uvMatrix.has_value()) {
     setTransformDataHelper(*uvMatrix, vertexUniformData, transformIter);
   }
-  fragmentUniformData->setData("Color", color);
-  vertexUniformData->setData("Matrix", viewMatrix);
+  HairlineQuadFragmentUniforms colorUniforms = {};
+  colorUniforms.Color = {color.red, color.green, color.blue, color.alpha};
+  colorUniforms.upload(fragmentUniformData);
+  HairlineQuadVertexUniforms matrixUniforms = {};
+  matrixUniforms.Matrix = viewMatrix;
+  matrixUniforms.upload(vertexUniformData);
   HairlineQuadCoverageUniforms coverageUniforms = {};
   coverageUniforms.coverageScale = coverage;
   coverageUniforms.upload(fragmentUniformData);

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLClampedGradientEffect.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
@@ -37,11 +38,13 @@ GLSLClampedGradientEffect::GLSLClampedGradientEffect(PlacementPtr<FragmentProces
 }
 
 void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
-  auto uniformHandler = args.uniformHandler;
-  auto leftBorderColorName =
-      uniformHandler->addUniform("leftBorderColor", UniformFormat::Float4, ShaderStage::Fragment);
-  auto rightBorderColorName = uniformHandler->addUniform("rightBorderColor", UniformFormat::Float4,
-                                                          ShaderStage::Fragment);
+  ValueID leftBorderUniform = INVALID_VALUE_ID;
+  ValueID rightBorderUniform = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    const auto uniformIds = ClampedGradientDeclare::All(args.irBuilder);
+    leftBorderUniform = uniformIds.leftBorderColor;
+    rightBorderUniform = uniformIds.rightBorderColor;
+  }
   // Both children emit once (their declarations and IR blocks); the boundary selection, the
   // premultiply and the input modulation all live in the shared function the call below records.
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
@@ -57,10 +60,8 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
     // The bounds come from this processor's own uniforms: the operator's declared pair would be a
     // second set nothing uploads, and the call would read zeros.
     auto ir = args.irBuilder;
-    const auto leftBorderValue = ir->InternValue(leftBorderColorName, SLType::Float4,
-                                                 Precision::High, IRValueKind::Uniform);
-    const auto rightBorderValue = ir->InternValue(rightBorderColorName, SLType::Float4,
-                                                  Precision::High, IRValueKind::Uniform);
+    const auto leftBorderValue = leftBorderUniform;
+    const auto rightBorderValue = rightBorderUniform;
     const auto result =
         ir->CreateCall(OperatorID::ClampedGradient, SLType::Float4,
                        {tValue, colorizedValue, args.inputValue, leftBorderValue, rightBorderValue});
@@ -74,7 +75,11 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
 
 void GLSLClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("leftBorderColor", leftBorderColor);
-  fragmentUniformData->setData("rightBorderColor", rightBorderColor);
+  ClampedGradientFragmentUniforms uniforms = {};
+  uniforms.leftBorderColor = {leftBorderColor.red, leftBorderColor.green, leftBorderColor.blue,
+                              leftBorderColor.alpha};
+  uniforms.rightBorderColor = {rightBorderColor.red, rightBorderColor.green, rightBorderColor.blue,
+                               rightBorderColor.alpha};
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

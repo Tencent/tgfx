@@ -107,17 +107,17 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLPerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  float baseFreq[2] = {paintingData->baseFrequencyX, paintingData->baseFrequencyY};
-  fragmentUniformData->setData("baseFrequency", baseFreq);
+  PerlinNoiseKernelUniforms uniforms = {};
+  uniforms.baseFrequency = {paintingData->baseFrequencyX, paintingData->baseFrequencyY};
 
   // The kernel always reads the member, and the uniform buffer is pooled and reused, so a skipped
   // write would expose the previous draw's bytes. Zero is the no-stitching value the shader's step
   // term expects.
-  float stitchDataValues[2] = {0.0f, 0.0f};
+  uniforms.stitchData = {0.0f, 0.0f};
   if (stitchTiles) {
-    stitchDataValues[0] = static_cast<float>(paintingData->stitchWidth);
-    stitchDataValues[1] = static_cast<float>(paintingData->stitchHeight);
+    uniforms.stitchData = {static_cast<float>(paintingData->stitchWidth),
+                           static_cast<float>(paintingData->stitchHeight)};
   }
-  fragmentUniformData->setData("stitchData", stitchDataValues);
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

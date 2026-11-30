@@ -19,6 +19,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPorterDuffXferProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
@@ -75,14 +76,8 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
         ir->MarkFailed("the porter-duff dst sampler has no IR value");
         return;
       }
-      const auto upperLeftName = uniformHandler->addUniform(
-          "DstTextureUpperLeft", UniformFormat::Float2, ShaderStage::Fragment);
-      const auto coordScaleName = uniformHandler->addUniform(
-          "DstTextureCoordScale", UniformFormat::Float2, ShaderStage::Fragment);
-      const auto upperLeft =
-          ir->InternValue(upperLeftName, SLType::Float2, Precision::High, IRValueKind::Uniform);
-      const auto coordScale =
-          ir->InternValue(coordScaleName, SLType::Float2, Precision::High, IRValueKind::Uniform);
+      const auto upperLeft = PorterDuffDeclare::DstTextureUpperLeft(ir);
+      const auto coordScale = PorterDuffDeclare::DstTextureCoordScale(ir);
       const auto fragCoord = ir->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
       const auto fragXY = ir->CreateSwizzle(fragCoord, SLType::Float2, "xy");
       const auto shifted = ir->CreateBinary(IRBinaryOp::Sub, SLType::Float2, fragXY, upperLeft);
@@ -329,7 +324,8 @@ void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
   if (dstTextureView == nullptr) {
     return;
   }
-  fragmentUniformData->setData("DstTextureUpperLeft", dstTextureInfo.offset);
+  PorterDuffFragmentUniforms uniforms = {};
+  uniforms.DstTextureUpperLeft = {dstTextureInfo.offset.x, dstTextureInfo.offset.y};
   int width;
   int height;
   if (dstTextureView->getTexture()->type() == TextureType::Rectangle) {
@@ -339,7 +335,8 @@ void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
     width = dstTextureView->width();
     height = dstTextureView->height();
   }
-  float scales[] = {1.f / static_cast<float>(width), 1.f / static_cast<float>(height)};
-  fragmentUniformData->setData("DstTextureCoordScale", scales);
+  uniforms.DstTextureCoordScale = {1.f / static_cast<float>(width),
+                                   1.f / static_cast<float>(height)};
+  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

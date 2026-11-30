@@ -18,6 +18,7 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLHairlineLineGeometryProcessor.h"
+#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/AAType.h"
 #include "gpu/VertexShaderBuilder.h"
@@ -43,10 +44,13 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
   auto uniformHandler = args.uniformHandler;
 
-  auto matrixName =
-      uniformHandler->addUniform("Matrix", UniformFormat::Float3x3, ShaderStage::Vertex);
-  auto colorName = uniformHandler->addUniform("Color", UniformFormat::Float4,
-                                              ShaderStage::Fragment);
+  ValueID matrixUniform = INVALID_VALUE_ID;
+  ValueID colorUniform = INVALID_VALUE_ID;
+  if (args.irBuilder != nullptr) {
+    const auto uniformIds = HairlineLineDeclare::All(args.irBuilder);
+    matrixUniform = uniformIds.Matrix;
+    colorUniform = uniformIds.Color;
+  }
   // The position's transform lives in the IR block below; the text path is gone.
   auto edgeVarying = varyingHandler->addVarying("EdgeDistance", SLType::Float);
   if (args.irBuilder != nullptr) {
@@ -60,9 +64,9 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   if (args.irBuilder != nullptr) {
     auto ir = args.irBuilder;
     emitVaryingIR(args, edgeVarying, ShaderVar(edgeDistance));
-    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixName);
+    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     ir->SetStage(ShaderStage::Fragment);
-    emitOutputColorIR(args, colorName, false);
+    emitOutputColorIR(args, colorUniform);
     const auto edgeValue =
         edgeVarying.value();
     const auto coverageResult = HairlineLineCoverageOp::Emit(
@@ -77,8 +81,12 @@ void GLSLHairlineLineGeometryProcessor::setData(UniformData* vertexUniformData,
   if (uvMatrix.has_value()) {
     setTransformDataHelper(*uvMatrix, vertexUniformData, transformIter);
   }
-  fragmentUniformData->setData("Color", color);
-  vertexUniformData->setData("Matrix", viewMatrix);
+  HairlineLineFragmentUniforms colorUniforms = {};
+  colorUniforms.Color = {color.red, color.green, color.blue, color.alpha};
+  colorUniforms.upload(fragmentUniformData);
+  HairlineLineVertexUniforms matrixUniforms = {};
+  matrixUniforms.Matrix = viewMatrix;
+  matrixUniforms.upload(vertexUniformData);
   HairlineLineCoverageUniforms coverageUniforms = {};
   coverageUniforms.coverageScale = coverage;
   coverageUniforms.upload(fragmentUniformData);
