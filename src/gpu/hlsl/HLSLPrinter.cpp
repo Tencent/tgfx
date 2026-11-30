@@ -127,6 +127,13 @@ std::string HLSLPrinter::PrintStage(const ProgramBuilder& programBuilder, Shader
     out += ") {\n";
     for (const auto& uniform : uniforms) {
       out += Indent;
+      // Matrices are row-major and products spell mul(vector, matrix), the same form the
+      // SPIRV-Cross route emits: equal math, but only the same operand order reproduces that
+      // route's floating-point result bit for bit.
+      if (uniform.type == SLType::Float2x2 || uniform.type == SLType::Float3x3 ||
+          uniform.type == SLType::Float4x4) {
+        out += "row_major ";
+      }
       out += HlslTypeName(uniform.type);
       // The block's members carry a prefix and main copies them into plain locals: a cbuffer
       // member is implicitly const, and the operator library takes some of its parameters as

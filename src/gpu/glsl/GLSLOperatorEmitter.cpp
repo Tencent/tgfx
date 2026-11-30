@@ -192,7 +192,9 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
         return true;
       }
       // HLSL has no matrix-vector operator: `mat * vec` is a type error and the product is spelled
-      // mul(mat, vec). GLSL, MSL and WGSL all accept the infix form.
+      // mul(). The operand order matches the SPIRV-Cross spelling (row-major matrix, vector
+      // first): the two forms are mathematically equal but compile to different FMA groupings, so
+      // only the same order reproduces the reference route's pixels bit for bit.
       if (expr.binaryOp == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL) {
         const auto leftType = expr.args[0] < program.values.size()
                                   ? program.values[expr.args[0]].type
@@ -205,7 +207,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
         const bool rightMatrix = rightType == SLType::Float2x2 || rightType == SLType::Float3x3 ||
                                  rightType == SLType::Float4x4;
         if (leftMatrix || rightMatrix) {
-          *expression = "mul(" + left + ", " + right + ")";
+          *expression = "mul(" + right + ", " + left + ")";
           return true;
         }
       }
