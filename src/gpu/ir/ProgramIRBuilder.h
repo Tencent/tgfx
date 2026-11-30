@@ -87,6 +87,11 @@ class ProgramIRBuilder {
                               ValueID strictSubset = INVALID_VALUE_ID,
                               ValueID drawSubset = INVALID_VALUE_ID, bool coverageSample = false);
 
+  /// One element of an array uniform: the element's printed spelling is "arrayName[index]", so
+  /// the value interns under that name while the array itself stays one declared uniform. The
+  /// element type must match the array's element type.
+  ValueID ArrayElementValue(ValueID array, uint32_t index, SLType elementType);
+
   void SetStage(ShaderStage stage);
 
   /// The render target's write swizzle ("aaaa" for an alpha-only target). StoreOutput applies it

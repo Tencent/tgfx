@@ -21,8 +21,8 @@ ComplexEllipse     Color                     vec4    fragment
 ComplexNonAARRect  Color                     vec4    fragment
 DeviceSpace        DeviceCoordMatrix         mat3    fragment
 Ellipse            Color                     vec4    fragment
-GaussianBlur2D     KernelX                   vec4    fragment  17
-GaussianBlur2D     KernelY                   vec4    fragment  17
+GaussianBlur2D     KernelX                   vec4    fragment  2
+GaussianBlur2D     KernelY                   vec4    fragment  2
 GaussianBlur2D     RadiusX                   int     fragment
 GaussianBlur2D     RadiusY                   int     fragment
 GaussianBlur2D     StepX                     vec2    fragment
@@ -61,3 +61,30 @@ RectBlur           Color                     vec4    fragment
 RectInnerShadow    MaskHalfOverSigma         vec2    fragment
 RectInnerShadow    ShadowHalfSize            vec2    fragment
 RectInnerShadow    Color                     vec4    fragment
+
+ColorXform         SrcTF0                    vec4    fragment
+ColorXform         SrcTF1                    vec4    fragment
+ColorXform         SrcOOTF                   vec4    fragment
+ColorXform         ColorXform                mat3    fragment
+ColorXform         DstOOTF                   vec4    fragment
+ColorXform         DstTF0                    vec4    fragment
+ColorXform         DstTF1                    vec4    fragment
+UnrolledBinary     scale0_1                  vec4    fragment
+UnrolledBinary     scale2_3                  vec4    fragment
+UnrolledBinary     scale4_5                  vec4    fragment
+UnrolledBinary     scale6_7                  vec4    fragment
+UnrolledBinary     scale8_9                  vec4    fragment
+UnrolledBinary     scale10_11                vec4    fragment
+UnrolledBinary     scale12_13                vec4    fragment
+UnrolledBinary     scale14_15                vec4    fragment
+UnrolledBinary     bias0_1                   vec4    fragment
+UnrolledBinary     bias2_3                   vec4    fragment
+UnrolledBinary     bias4_5                   vec4    fragment
+UnrolledBinary     bias6_7                   vec4    fragment
+UnrolledBinary     bias8_9                   vec4    fragment
+UnrolledBinary     bias10_11                 vec4    fragment
+UnrolledBinary     bias12_13                vec4    fragment
+UnrolledBinary     bias14_15                 vec4    fragment
+UnrolledBinary     thresholds1_7             vec4    fragment
+UnrolledBinary     thresholds9_13            vec4    fragment
+TextureEffect      Mat3ColorConversion       mat3row fragment

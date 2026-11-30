@@ -105,7 +105,7 @@ const char* SLTypeNameOf(const std::string& glslType) {
   if (glslType == "ivec4") {
     return "Int4";
   }
-  if (glslType == "mat3") {
+  if (glslType == "mat3" || glslType == "mat3row") {
     return "Float3x3";
   }
   if (glslType == "mat4") {
@@ -141,6 +141,9 @@ std::string GlslToCppType(const std::string& glslType) {
   }
   if (glslType == "mat3") {
     return "Matrix";
+  }
+  if (glslType == "mat3row") {
+    return "std::array<float, 12>";
   }
   if (glslType == "mat4") {
     return "std::array<float, 16>";
@@ -845,7 +848,7 @@ std::string DefFieldCppType(const ProcessorUniformEntry& entry) {
     floats = 3;
   } else if (entry.glslType == "vec4") {
     floats = 4;
-  } else if (entry.glslType == "mat3") {
+  } else if (entry.glslType == "mat3" || entry.glslType == "mat3row") {
     floats = 12;
   } else if (entry.glslType == "mat4") {
     floats = 16;
@@ -957,6 +960,13 @@ bool WriteGeneratedProcessorUniforms(const std::string& defPath, const std::stri
       header += members;
       header += "\n  /// Writes every member into the stage's uniform block by its base name.\n";
       header += "  void upload(UniformData* uniformData) const;\n";
+      header += "  /// Writes the single member; the processors whose registration is conditional\n";
+      header += "  /// per member (each with its own gate) call the one they registered.\n";
+      for (const auto& entry : entries) {
+        if (entry.processor == processor && entry.stage == stage) {
+          header += "  void upload_" + entry.name + "(UniformData* uniformData) const;\n";
+        }
+      }
       header += "};\n\n";
     }
   }
@@ -1014,6 +1024,15 @@ bool WriteGeneratedProcessorUniforms(const std::string& defPath, const std::stri
       source += "void " + processor + stageName + "Uniforms::upload(UniformData* uniformData) const {\n";
       source += writes;
       source += "}\n\n";
+      for (const auto& entry : entries) {
+        if (entry.processor != processor || entry.stage != stage) {
+          continue;
+        }
+        source += "void " + processor + stageName + "Uniforms::upload_" + entry.name +
+                  "(UniformData* uniformData) const {\n";
+        source += "  uniformData->setData(\"" + entry.name + "\", " + entry.name + ");\n";
+        source += "}\n\n";
+      }
     }
   }
   source += "}  // namespace tgfx\n";

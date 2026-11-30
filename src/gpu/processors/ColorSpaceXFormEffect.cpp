@@ -32,15 +32,6 @@ ValueID InputColorIR(FragmentProcessor::EmitArgs& args) {
   return args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
 }
 
-/// The uniform an enabled stage declared, or the fallback value when the stage is off.
-ValueID StageUniformIR(ProgramIRBuilder* ir, const std::string& name) {
-  return internOrReuseIR(ir, name, SLType::Float4, IRValueKind::Uniform);
-}
-
-ValueID GamutUniformIR(ProgramIRBuilder* ir, const std::string& name) {
-  const auto value = internOrReuseIR(ir, name, SLType::Float3x3, IRValueKind::Uniform);
-  return value == INVALID_VALUE_ID ? identityMatrixIR(ir) : value;
-}
 }  // namespace
 
 PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(BlockAllocator* allocator,
@@ -57,9 +48,8 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
 
 
 void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
-  auto uniformHandler = args.uniformHandler;
   ColorSpaceXformHelper helper{};
-  helper.emitCode(uniformHandler, colorSpaceXformSteps.get());
+  helper.emitCode(colorSpaceXformSteps.get(), args.irBuilder);
   const bool recordIR = args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID;
   if (helper.isNoop()) {
     if (recordIR) {
@@ -83,14 +73,6 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
     flags &= ~8u;
     dstTFType = 0;
   }
-  const std::string srcTF0 = helper.applySrcTF() ? helper.srcTFUniform0() : "vec4(0.0)";
-  const std::string srcTF1 = helper.applySrcTF() ? helper.srcTFUniform1() : "vec4(0.0)";
-  const std::string srcOOTF = helper.applySrcOOTF() ? helper.srcOOTFUniform() : "vec4(0.0)";
-  const std::string colorXform =
-      helper.applyGamutXform() ? helper.gamutXformUniform() : "mat3(1.0)";
-  const std::string dstOOTF = helper.applyDstOOTF() ? helper.dstOOTFUniform() : "vec4(0.0)";
-  const std::string dstTF0 = helper.applyDstTF() ? helper.dstTFUniform0() : "vec4(0.0)";
-  const std::string dstTF1 = helper.applyDstTF() ? helper.dstTFUniform1() : "vec4(0.0)";
   if (!recordIR) {
     return;
   }
@@ -100,14 +82,14 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
   const std::vector<ValueID> operands = {
       InputColorIR(args),
       ir->CreateIntConstant(static_cast<int32_t>(flags)),
-      helper.applySrcTF() ? StageUniformIR(ir, helper.srcTFUniform0()) : zeroColorIR(ir),
-      helper.applySrcTF() ? StageUniformIR(ir, helper.srcTFUniform1()) : zeroColorIR(ir),
+      helper.applySrcTF() ? helper.srcTFUniform0() : zeroColorIR(ir),
+      helper.applySrcTF() ? helper.srcTFUniform1() : zeroColorIR(ir),
       ir->CreateIntConstant(static_cast<int32_t>(srcTFType)),
-      helper.applySrcOOTF() ? StageUniformIR(ir, helper.srcOOTFUniform()) : zeroColorIR(ir),
-      helper.applyGamutXform() ? GamutUniformIR(ir, helper.gamutXformUniform()) : identityMatrixIR(ir),
-      helper.applyDstOOTF() ? StageUniformIR(ir, helper.dstOOTFUniform()) : zeroColorIR(ir),
-      helper.applyDstTF() ? StageUniformIR(ir, helper.dstTFUniform0()) : zeroColorIR(ir),
-      helper.applyDstTF() ? StageUniformIR(ir, helper.dstTFUniform1()) : zeroColorIR(ir),
+      helper.applySrcOOTF() ? helper.srcOOTFUniform() : zeroColorIR(ir),
+      helper.applyGamutXform() ? helper.gamutXformUniform() : identityMatrixIR(ir),
+      helper.applyDstOOTF() ? helper.dstOOTFUniform() : zeroColorIR(ir),
+      helper.applyDstTF() ? helper.dstTFUniform0() : zeroColorIR(ir),
+      helper.applyDstTF() ? helper.dstTFUniform1() : zeroColorIR(ir),
       ir->CreateIntConstant(static_cast<int32_t>(dstTFType))};
   const auto result = ir->CreateCall(OperatorID::ColorSpaceXform, SLType::Float4, operands);
   if (result == INVALID_VALUE_ID) {

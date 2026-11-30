@@ -19,34 +19,33 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include "GeneratedProcessorUniforms.h"
 #include "core/utils/Log.h"
 namespace tgfx {
 
-void ColorSpaceXformHelper::emitCode(UniformHandler* uniformHandler,
-                                     const ColorSpaceXformSteps* colorSpaceXform,
-                                     ShaderStage shaderStage) {
+void ColorSpaceXformHelper::emitCode(const ColorSpaceXformSteps* colorSpaceXform,
+                                     ProgramIRBuilder* ir) {
   if (colorSpaceXform) {
     flags = colorSpaceXform->flags;
     if (this->applySrcTF()) {
-      srcTFVar0 = uniformHandler->addUniform("SrcTF0", UniformFormat::Float4, shaderStage);
-      srcTFVar1 = uniformHandler->addUniform("SrcTF1", UniformFormat::Float4, shaderStage);
+      srcTFVar0 = ir != nullptr ? ColorXformDeclare::SrcTF0(ir) : INVALID_VALUE_ID;
+      srcTFVar1 = ir != nullptr ? ColorXformDeclare::SrcTF1(ir) : INVALID_VALUE_ID;
       _srcTFType =
           gfx::skcms_TransferFunction_getType(reinterpret_cast<const gfx::skcms_TransferFunction*>(
               &colorSpaceXform->srcTransferFunction));
     }
     if (this->applySrcOOTF()) {
-      srcOOTFVar = uniformHandler->addUniform("SrcOOTF", UniformFormat::Float4, shaderStage);
+      srcOOTFVar = ir != nullptr ? ColorXformDeclare::SrcOOTF(ir) : INVALID_VALUE_ID;
     }
     if (this->applyGamutXform()) {
-      gamutXformVar =
-          uniformHandler->addUniform("ColorXform", UniformFormat::Float3x3, shaderStage);
+      gamutXformVar = ir != nullptr ? ColorXformDeclare::ColorXform(ir) : INVALID_VALUE_ID;
     }
     if (this->applyDstOOTF()) {
-      dstOOTFVar = uniformHandler->addUniform("DstOOTF", UniformFormat::Float4, shaderStage);
+      dstOOTFVar = ir != nullptr ? ColorXformDeclare::DstOOTF(ir) : INVALID_VALUE_ID;
     }
     if (this->applyDstTF()) {
-      dstTFVar0 = uniformHandler->addUniform("DstTF0", UniformFormat::Float4, shaderStage);
-      dstTFVar1 = uniformHandler->addUniform("DstTF1", UniformFormat::Float4, shaderStage);
+      dstTFVar0 = ir != nullptr ? ColorXformDeclare::DstTF0(ir) : INVALID_VALUE_ID;
+      dstTFVar1 = ir != nullptr ? ColorXformDeclare::DstTF1(ir) : INVALID_VALUE_ID;
       _dstTFType =
           gfx::skcms_TransferFunction_getType(reinterpret_cast<const gfx::skcms_TransferFunction*>(
               &colorSpaceXform->dstTransferFunctionInverse));
@@ -58,35 +57,43 @@ void ColorSpaceXformHelper::setData(UniformData* uniformData,
                                     const ColorSpaceXformSteps* colorSpaceXform) {
   if (colorSpaceXform) {
     flags = colorSpaceXform->flags;
+    ColorXformFragmentUniforms uniforms = {};
     if (this->applySrcTF()) {
-      float srcTF0[4] = {
+      uniforms.SrcTF0 = {
           colorSpaceXform->srcTransferFunction.g, colorSpaceXform->srcTransferFunction.a,
           colorSpaceXform->srcTransferFunction.b, colorSpaceXform->srcTransferFunction.c};
-      float srcTF1[4] = {colorSpaceXform->srcTransferFunction.d,
+      uniforms.SrcTF1 = {colorSpaceXform->srcTransferFunction.d,
                          colorSpaceXform->srcTransferFunction.e,
                          colorSpaceXform->srcTransferFunction.f, 0.0f};
-      uniformData->setData("SrcTF0", srcTF0);
-      uniformData->setData("SrcTF1", srcTF1);
+      uniforms.upload_SrcTF0(uniformData);
+      uniforms.upload_SrcTF1(uniformData);
     }
     if (this->applySrcOOTF()) {
-      uniformData->setData("SrcOOTF", colorSpaceXform->srcOOTF);
+      uniforms.SrcOOTF = {colorSpaceXform->srcOOTF[0], colorSpaceXform->srcOOTF[1],
+                          colorSpaceXform->srcOOTF[2], colorSpaceXform->srcOOTF[3]};
+      uniforms.upload_SrcOOTF(uniformData);
     }
     if (this->applyGamutXform()) {
-      uniformData->setData("ColorXform", colorSpaceXform->srcToDstMatrix);
+      // ColorMatrix33 and Matrix both pack column-major through the same setData overload, so the
+      // repack through set9 keeps the twelve bytes the previous ColorMatrix33 write produced.
+      uniforms.ColorXform.set9(&colorSpaceXform->srcToDstMatrix.values[0][0]);
+      uniforms.upload_ColorXform(uniformData);
     }
     if (this->applyDstOOTF()) {
-      uniformData->setData("DstOOTF", colorSpaceXform->dstOOTF);
+      uniforms.DstOOTF = {colorSpaceXform->dstOOTF[0], colorSpaceXform->dstOOTF[1],
+                          colorSpaceXform->dstOOTF[2], colorSpaceXform->dstOOTF[3]};
+      uniforms.upload_DstOOTF(uniformData);
     }
     if (this->applyDstTF()) {
-      float dstTF0[4] = {colorSpaceXform->dstTransferFunctionInverse.g,
+      uniforms.DstTF0 = {colorSpaceXform->dstTransferFunctionInverse.g,
                          colorSpaceXform->dstTransferFunctionInverse.a,
                          colorSpaceXform->dstTransferFunctionInverse.b,
                          colorSpaceXform->dstTransferFunctionInverse.c};
-      float dstTF1[4] = {colorSpaceXform->dstTransferFunctionInverse.d,
+      uniforms.DstTF1 = {colorSpaceXform->dstTransferFunctionInverse.d,
                          colorSpaceXform->dstTransferFunctionInverse.e,
                          colorSpaceXform->dstTransferFunctionInverse.f, 0.0f};
-      uniformData->setData("DstTF0", dstTF0);
-      uniformData->setData("DstTF1", dstTF1);
+      uniforms.upload_DstTF0(uniformData);
+      uniforms.upload_DstTF1(uniformData);
     }
   }
 }

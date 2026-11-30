@@ -19,11 +19,9 @@
 #pragma once
 #include <skcms.h>
 #include <cstdint>
-#include <string>
 #include "UniformData.h"
-#include "UniformHandler.h"
 #include "core/ColorSpaceXformSteps.h"
-#include "gpu/ShaderVar.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
 
@@ -36,8 +34,7 @@ class ColorSpaceXformHelper {
  public:
   ColorSpaceXformHelper() = default;
 
-  void emitCode(UniformHandler* uniformHandler, const ColorSpaceXformSteps* colorSpaceXform,
-                ShaderStage shaderStage = ShaderStage::Fragment);
+  void emitCode(const ColorSpaceXformSteps* colorSpaceXform, ProgramIRBuilder* ir);
 
   void setData(UniformData* uniformData, const ColorSpaceXformSteps* colorSpaceXform);
 
@@ -78,36 +75,36 @@ class ColorSpaceXformHelper {
     return _dstTFType;
   }
 
-  const std::string& srcTFUniform0() const {
+  ValueID srcTFUniform0() const {
     return srcTFVar0;
   }
-  const std::string& srcTFUniform1() const {
+  ValueID srcTFUniform1() const {
     return srcTFVar1;
   }
-  const std::string& srcOOTFUniform() const {
+  ValueID srcOOTFUniform() const {
     return srcOOTFVar;
   }
-  const std::string& gamutXformUniform() const {
+  ValueID gamutXformUniform() const {
     return gamutXformVar;
   }
-  const std::string& dstOOTFUniform() const {
+  ValueID dstOOTFUniform() const {
     return dstOOTFVar;
   }
-  const std::string& dstTFUniform0() const {
+  ValueID dstTFUniform0() const {
     return dstTFVar0;
   }
-  const std::string& dstTFUniform1() const {
+  ValueID dstTFUniform1() const {
     return dstTFVar1;
   }
 
  private:
-  std::string srcTFVar0;
-  std::string srcTFVar1;
-  std::string srcOOTFVar;
-  std::string gamutXformVar;
-  std::string dstOOTFVar;
-  std::string dstTFVar0;
-  std::string dstTFVar1;
+  ValueID srcTFVar0 = INVALID_VALUE_ID;
+  ValueID srcTFVar1 = INVALID_VALUE_ID;
+  ValueID srcOOTFVar = INVALID_VALUE_ID;
+  ValueID gamutXformVar = INVALID_VALUE_ID;
+  ValueID dstOOTFVar = INVALID_VALUE_ID;
+  ValueID dstTFVar0 = INVALID_VALUE_ID;
+  ValueID dstTFVar1 = INVALID_VALUE_ID;
   ColorSpaceXformSteps::Flags flags;
   gfx::skcms_TFType _srcTFType;
   gfx::skcms_TFType _dstTFType;

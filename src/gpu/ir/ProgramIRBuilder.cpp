@@ -373,6 +373,18 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
   return AddExpr(std::move(expr), debugName);
 }
 
+ValueID ProgramIRBuilder::ArrayElementValue(ValueID array, uint32_t index, SLType elementType) {
+  if (array == INVALID_VALUE_ID || array >= ir.values.size()) {
+    return INVALID_VALUE_ID;
+  }
+  const auto& value = ir.values[array];
+  if (value.debugName.empty()) {
+    return INVALID_VALUE_ID;
+  }
+  const std::string name = value.debugName + "[" + std::to_string(index) + "]";
+  return InternValue(name, elementType, value.precision, value.kind);
+}
+
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
   currentStage = stage;
 }

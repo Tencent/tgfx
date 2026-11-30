@@ -294,8 +294,9 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, extraSubsetName, subsetName);
     recordSample(1, chromaCoord, "yuv", "ra", "yz", SLType::Float2);
   }
-  auto mat3Name = uniformHandler->addUniform("Mat3ColorConversion", UniformFormat::Float3x3,
-                                             ShaderStage::Fragment);
+  ValueID mat3Uniform = args.irBuilder != nullptr
+                            ? TextureEffectDeclare::Mat3ColorConversion(args.irBuilder)
+                            : INVALID_VALUE_ID;
   const std::string limitedRange =
       std::to_string(IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
   auto emitYUVCall = [&](bool hasAlpha, std::string* expression) -> bool {
@@ -304,8 +305,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     }
     const auto yuvValue =
         args.irBuilder->InternValue("yuv", SLType::Float3, Precision::High, IRValueKind::Local);
-    const auto matrixValue = args.irBuilder->InternValue(mat3Name, SLType::Float3x3,
-                                                         Precision::High, IRValueKind::Uniform);
+    const auto matrixValue = mat3Uniform;
     const auto limitedRangeValue = args.irBuilder->CreateIntConstant(
         IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
     const auto hasAlphaValue = args.irBuilder->CreateIntConstant(hasAlpha ? 1 : 0);
@@ -366,32 +366,39 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     auto alphaStartValue = textureView->getTextureCoord(alphaStart.x, alphaStart.y);
     TextureEffectFragmentUniforms uniforms = {};
     uniforms.AlphaStart = {alphaStartValue.x, alphaStartValue.y};
-    uniforms.upload(fragmentUniformData);
+    uniforms.upload_AlphaStart(fragmentUniformData);
   }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
-    std::string mat3ColorConversion = "Mat3ColorConversion";
+    TextureEffectFragmentUniforms uniforms = {};
     switch (yuvTexture->yuvColorSpace()) {
       case YUVColorSpace::BT601_LIMITED: {
-        fragmentUniformData->setData(mat3ColorConversion, AlignMat3(ColorConversion601LimitRange));
+        uniforms.Mat3ColorConversion = AlignMat3(ColorConversion601LimitRange);
+        uniforms.upload_Mat3ColorConversion(fragmentUniformData);
       } break;
       case YUVColorSpace::BT601_FULL:
-        fragmentUniformData->setData(mat3ColorConversion, AlignMat3(ColorConversion601FullRange));
+        uniforms.Mat3ColorConversion = AlignMat3(ColorConversion601FullRange);
+        uniforms.upload_Mat3ColorConversion(fragmentUniformData);
         break;
       case YUVColorSpace::BT709_LIMITED:
-        fragmentUniformData->setData(mat3ColorConversion, AlignMat3(ColorConversion709LimitRange));
+        uniforms.Mat3ColorConversion = AlignMat3(ColorConversion709LimitRange);
+        uniforms.upload_Mat3ColorConversion(fragmentUniformData);
         break;
       case YUVColorSpace::BT709_FULL:
-        fragmentUniformData->setData(mat3ColorConversion, AlignMat3(ColorConversion709FullRange));
+        uniforms.Mat3ColorConversion = AlignMat3(ColorConversion709FullRange);
+        uniforms.upload_Mat3ColorConversion(fragmentUniformData);
         break;
       case YUVColorSpace::BT2020_LIMITED:
-        fragmentUniformData->setData(mat3ColorConversion, AlignMat3(ColorConversion2020LimitRange));
+        uniforms.Mat3ColorConversion = AlignMat3(ColorConversion2020LimitRange);
+        uniforms.upload_Mat3ColorConversion(fragmentUniformData);
         break;
       case YUVColorSpace::BT2020_FULL:
-        fragmentUniformData->setData(mat3ColorConversion, AlignMat3(ColorConversion2020FullRange));
+        uniforms.Mat3ColorConversion = AlignMat3(ColorConversion2020FullRange);
+        uniforms.upload_Mat3ColorConversion(fragmentUniformData);
         break;
       case YUVColorSpace::JPEG_FULL:
-        fragmentUniformData->setData(mat3ColorConversion, AlignMat3(ColorConversionJPEGFullRange));
+        uniforms.Mat3ColorConversion = AlignMat3(ColorConversionJPEGFullRange);
+        uniforms.upload_Mat3ColorConversion(fragmentUniformData);
         break;
       default:
         break;
