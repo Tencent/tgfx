@@ -197,7 +197,7 @@ returnType + circleCornerFunc + R"((highp vec2 q, highp float radius, highp vec4
     highp vec2 arcCtrl1 = ps + arcCoeffs.z * vec2(-turnCos, turnSin) * radii;
     highp vec2 arcCtrl2 = pe - arcCoeffs.z * vec2(-turnSin, turnCos) * radii;
     return )" + arcFunc + R"((q, ps, arcCtrl1, arcCtrl2, pe);
-  )";
+    )";
     // clang-format on
   } else {
     // An antialiased fill only needs accurate distances within the antialiasing ramp. The Sampson
@@ -208,7 +208,7 @@ returnType + circleCornerFunc + R"((highp vec2 q, highp float radius, highp vec4
     // clang-format off
     ellipseArcCode = R"(
     return )" + arcFunc + R"((q - radii, radii);
-  )";
+    )";
     // clang-format on
   }
 
