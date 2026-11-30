@@ -168,6 +168,15 @@ class ProgramBuilder {
   std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
                                                 const ModuleTraits& traits) const;
 
+  /// Pushes the processor onto the name-mangling stack and mirrors its owner and suffix into
+  /// the IR builder, so both uniform routes (the handler and the generated operator glue)
+  /// register under the same identity. The leave restores the parent scope, never a blank one.
+  void enterProcessorScope(const Processor* processor);
+
+  void leaveProcessorScope();
+
+  void syncProcessorScope();
+
   friend class FragmentShaderBuilder;
   friend class ProgramAssembler;
   friend class ShaderBuilder;

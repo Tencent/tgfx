@@ -92,11 +92,11 @@ TextureReadResult FragmentShaderBuilder::readTexture(
 }
 
 void FragmentShaderBuilder::onBeforeChildProcEmitCode(const FragmentProcessor* child) const {
-  programBuilder->currentProcessors.push_back(child);
+  programBuilder->enterProcessorScope(child);
 }
 
 void FragmentShaderBuilder::onAfterChildProcEmitCode() const {
-  programBuilder->currentProcessors.pop_back();
+  programBuilder->leaveProcessorScope();
 }
 
 std::string FragmentShaderBuilder::emitPerspTextCoord(const CoordValue& coordVar) {

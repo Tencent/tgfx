@@ -173,6 +173,29 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   return id;
 }
 
+void ProgramIRBuilder::EnterProcessor(uint32_t ownerIndex, std::string suffix) {
+  processorOwner = ownerIndex;
+  processorSuffix = std::move(suffix);
+}
+
+void ProgramIRBuilder::LeaveProcessor() {
+  processorOwner = NO_UNIFORM_OWNER;
+  processorSuffix.clear();
+}
+
+ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type,
+                                       ShaderStage stage, uint32_t count) {
+  UniformIR uniform = {};
+  uniform.name = baseName + processorSuffix;
+  uniform.type = type;
+  uniform.stage = stage;
+  uniform.count = count;
+  uniform.precision = Precision::High;
+  uniform.baseName = baseName;
+  uniform.owner = processorOwner;
+  return AddUniform(std::move(uniform));
+}
+
 ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
   for (const auto& existing : ir.interface.samplers) {
     if (existing.name == sampler.name) {

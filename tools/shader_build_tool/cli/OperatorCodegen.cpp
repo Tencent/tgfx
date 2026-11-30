@@ -38,7 +38,6 @@ const char* const HeaderPrelude =
     "#include <cstdint>\n"
     "#include <string>\n"
     "#include \"gpu/UniformData.h\"\n"
-    "#include \"gpu/UniformHandler.h\"\n"
     "#include \"gpu/ir/OperatorManifest.h\"\n"
     "#include \"gpu/ir/ProgramIRBuilder.h\"\n"
     "#include \"tgfx/core/Matrix.h\"\n"
@@ -114,11 +113,6 @@ const char* SLTypeNameOf(const std::string& glslType) {
     return "Texture2DRectSampler";
   }
   return nullptr;
-}
-
-/// The UniformFormat spelling of one GLSL type, or nullptr outside the supported set.
-const char* UniformFormatNameOf(const std::string& glslType) {
-  return SLTypeNameOf(glslType);
 }
 
 /// The C++ field type of one uniform-side parameter, or nullptr when the mapping fails.
@@ -313,21 +307,15 @@ void AppendEmitClass(const OperatorSignature& signature, std::string* text) {
   *text += "struct ";
   *text += signature.opName;
   *text += "Op {\n";
-  *text += "  /// The mangled uniform names Emit declared, for the text route's call arguments.\n";
-  *text += "  struct UniformNames {\n";
-  for (const auto& param : signature.params) {
-    if (param.role == OperatorParamRole::Uniform || param.role == OperatorParamRole::UniformArray) {
-      *text += "    std::string ";
-      *text += param.name;
-      *text += ";\n";
-    }
+  if (HasUniformMembers(signature)) {
+    *text += "  /// Declares the operator's uniforms under the current processor context. The IR\n";
+    *text += "  /// deduplicates by name, so a repeat call is free; every program form can call it\n";
+    *text += "  /// unconditionally and carry the full uniform set the upload side fills.\n";
+    *text += "  static void EnsureUniforms(ProgramIRBuilder* ir);\n";
+    *text += "\n";
   }
-  *text += "  };\n";
-  *text += "\n";
-  *text += "  /// Declares the operator's uniforms (on the text-side uniform handler; the IR\n";
-  *text += "  /// interface picks them up from there) and emits the operator call. textNames may be\n";
-  *text += "  /// null when the caller does not assemble the text route. Returns the result value\n";
-  *text += "  /// id, or the invalid id when the builder rejects the call.\n";
+  *text += "  /// Emits the operator call and returns the result value id, or the invalid id when\n";
+  *text += "  /// the builder rejects the call.\n";
   if (HasIntLiterals(signature)) {
     *text += "  /// key must encode: every int literal argument below (";
     bool first = true;
@@ -342,17 +330,7 @@ void AppendEmitClass(const OperatorSignature& signature, std::string* text) {
     }
     *text += ").\n";
   }
-  if (HasUniformMembers(signature)) {
-    *text += "  /// Declares the operator's uniforms once. A second call returns immediately, so both\n";
-    *text += "  /// the linked-call path and the inline paths can call it unconditionally; every program\n";
-    *text += "  /// form then carries the full uniform set the upload side fills. textNames must not be\n";
-    *text += "  /// null.\n";
-    *text += "  static void EnsureUniforms(ProgramIRBuilder* ir, UniformHandler* uniformHandler,\n";
-    *text += "                            UniformNames* textNames);\n";
-    *text += "\n";
-  }
-  *text += "  static ValueID Emit(ProgramIRBuilder* ir, UniformHandler* uniformHandler,\n";
-  *text += "                      UniformNames* textNames, ";
+  *text += "  static ValueID Emit(ProgramIRBuilder* ir, ";
   AppendEmitSignatureParams(signature, text);
   *text += ");\n";
   *text += "};\n";
@@ -485,33 +463,15 @@ void AppendEnsureUniformsImpl(const OperatorSignature& signature, std::string* t
                                                         : "ShaderStage::Fragment";
   *text += "void ";
   *text += signature.opName;
-  *text += "Op::EnsureUniforms(ProgramIRBuilder* ir, UniformHandler* uniformHandler,\n";
-  *text += "                           ";
-  *text += signature.opName;
-  *text += "Op::UniformNames* textNames) {\n";
-  const std::string& firstUniform = [&]() -> const std::string& {
-    for (const auto& param : signature.params) {
-      if (param.role == OperatorParamRole::Uniform ||
-          param.role == OperatorParamRole::UniformArray) {
-        return param.name;
-      }
-    }
-    static const std::string none = {};
-    return none;
-  }();
-  *text += "  if (!textNames->";
-  *text += firstUniform;
-  *text += ".empty()) {\n    return;\n  }\n";
+  *text += "Op::EnsureUniforms(ProgramIRBuilder* ir) {\n";
   for (const auto& param : signature.params) {
     if (param.role != OperatorParamRole::Uniform && param.role != OperatorParamRole::UniformArray) {
       continue;
     }
-    *text += "  textNames->";
+    *text += "  ir->AddOpUniform(\"";
     *text += param.name;
-    *text += " = uniformHandler->addUniform(\"";
-    *text += param.name;
-    *text += "\", UniformFormat::";
-    *text += UniformFormatNameOf(param.type);
+    *text += "\", SLType::";
+    *text += SLTypeNameOf(param.type);
     *text += ", ";
     *text += stage;
     if (param.role == OperatorParamRole::UniformArray) {
@@ -519,31 +479,19 @@ void AppendEnsureUniformsImpl(const OperatorSignature& signature, std::string* t
       *text += std::to_string(param.arrayCount);
     }
     *text += ");\n";
-    *text += "  ir->InternValue(textNames->";
-    *text += param.name;
-    *text += ", SLType::";
-    *text += SLTypeNameOf(param.type);
-    *text += ", Precision::High, IRValueKind::Uniform);\n";
   }
   *text += "}\n";
   *text += "\n";
 }
 
 void AppendEmitImpl(const OperatorSignature& signature, std::string* text) {
+  const std::string stage = signature.stage == "vertex" ? "ShaderStage::Vertex"
+                                                        : "ShaderStage::Fragment";
   *text += "ValueID ";
   *text += signature.opName;
-  *text += "Op::Emit(ProgramIRBuilder* ir, UniformHandler* uniformHandler,\n";
-  *text += "                     ";
-  *text += signature.opName;
-  *text += "Op::UniformNames* textNames, ";
+  *text += "Op::Emit(ProgramIRBuilder* ir, ";
   AppendEmitSignatureParams(signature, text);
   *text += ") {\n";
-  if (HasUniformMembers(signature)) {
-    *text += "  EnsureUniforms(ir, uniformHandler, textNames);\n";
-  } else {
-    *text += "  (void)uniformHandler;\n";
-    *text += "  (void)textNames;\n";
-  }
   for (const auto& param : signature.params) {
     if (param.role == OperatorParamRole::In && param.intLiteral) {
       *text += "  const auto ";
@@ -554,16 +502,22 @@ void AppendEmitImpl(const OperatorSignature& signature, std::string* text) {
     }
   }
   for (const auto& param : signature.params) {
-    if (param.role != OperatorParamRole::Uniform) {
+    if (param.role != OperatorParamRole::Uniform && param.role != OperatorParamRole::UniformArray) {
       continue;
     }
     *text += "  const auto ";
     *text += param.name;
-    *text += "Value = ir->InternValue(textNames->";
+    *text += "Value = ir->AddOpUniform(\"";
     *text += param.name;
-    *text += ", SLType::";
+    *text += "\", SLType::";
     *text += SLTypeNameOf(param.type);
-    *text += ", Precision::High, IRValueKind::Uniform);\n";
+    *text += ", ";
+    *text += stage;
+    if (param.role == OperatorParamRole::UniformArray) {
+      *text += ", ";
+      *text += std::to_string(param.arrayCount);
+    }
+    *text += ");\n";
   }
   *text += "  return ir->CreateCall(OperatorID::";
   *text += signature.opName;

@@ -66,15 +66,15 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
       ir->InternValue(shadowCoordName, SLType::Float2, Precision::High, IRValueKind::Varying);
   const auto shadowHalf =
       ir->InternValue(shadowHalfName, SLType::Float2, Precision::High, IRValueKind::Uniform);
-  const auto blur = ShapeBlurRectCoverageOp::Emit(ir, args.uniformHandler, nullptr, maskCoord,
+  const auto blur = ShapeBlurRectCoverageOp::Emit(ir,  maskCoord,
                                                   maskHalf);
   const auto one = ir->CreateConstant(1.0f);
   const auto oneVec = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
   const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
   const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec, blurVec);
   const auto sdf =
-      ShapeMaskRectSDFOp::Emit(ir, args.uniformHandler, nullptr, shadowCoord, shadowHalf);
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, args.uniformHandler, nullptr, sdf);
+      ShapeMaskRectSDFOp::Emit(ir,  shadowCoord, shadowHalf);
+  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir,  sdf);
   const auto maskCoverageVec =
       ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
   const auto coverage = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, inverted, maskCoverageVec);

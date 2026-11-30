@@ -72,9 +72,9 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const bool highQuadrature = quadratureCount >= 8;
   const auto coverage =
       highQuadrature
-          ? ShapeBlurRRectCoverageHighOp::Emit(ir, args.uniformHandler, nullptr, coord, halfSize,
+          ? ShapeBlurRRectCoverageHighOp::Emit(ir,  coord, halfSize,
                                                corner)
-          : ShapeBlurRRectCoverageLowOp::Emit(ir, args.uniformHandler, nullptr, coord, halfSize,
+          : ShapeBlurRRectCoverageLowOp::Emit(ir,  coord, halfSize,
                                               corner);
   const auto color =
       ir->InternValue(colorName, SLType::Float4, Precision::High, IRValueKind::Uniform);

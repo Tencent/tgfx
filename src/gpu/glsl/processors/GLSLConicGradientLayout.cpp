@@ -33,9 +33,8 @@ GLSLConicGradientLayout::GLSLConicGradientLayout(Matrix matrix, float bias, floa
 void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   // The generated glue owns the uniforms (the names match on both routes).
-  ConicGradientOp::UniformNames names = {};
   if (args.irBuilder != nullptr) {
-    ConicGradientOp::EnsureUniforms(args.irBuilder, args.uniformHandler, &names);
+    ConicGradientOp::EnsureUniforms(args.irBuilder);
   }
   const auto coordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   // The IR route: the angle position through the shared function, splatted to vec4.
@@ -43,7 +42,7 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     const auto coord =
         ir->InternValue(coordName, SLType::Float2, Precision::High, IRValueKind::Varying);
-    const auto t = ConicGradientOp::Emit(ir, args.uniformHandler, &names, coord);
+    const auto t = ConicGradientOp::Emit(ir,  coord);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
     const auto position = ir->CreateConstruct(SLType::Float4, {t, one, zero, zero});

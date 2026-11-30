@@ -145,8 +145,8 @@ inline void emitOutputCoverageIR(ProgramIRBuilder* ir, ValueID value, bool value
 // callback fires once at build time inside the loop), so the IR stays as compact as the text
 // route's for loop.
 inline ValueID emitWeightedTapLoop(
-    ProgramIRBuilder* ir, UniformHandler* uniformHandler, ValueID baseCoord, ValueID tapStep,
-    ValueID radiusValue, const std::string& baseCoordName,
+    ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep, ValueID radiusValue,
+    const std::string& baseCoordName,
     const std::function<ValueID(ValueID tapCoordValue, const std::string& tapCoordName)>&
         childEvaluator) {
   if (ir == nullptr) {
@@ -177,11 +177,9 @@ inline ValueID emitWeightedTapLoop(
   // The child evaluates once, at the tap coordinate (the name bridges into the child's
   // coordinate lookup).
   const auto childValue = childEvaluator(tapCoordValue, tapCoordName);
-  // weight: kernelWeight(i) splatted to vec4.
-  KernelWeightOp::UniformNames kernelNames = {};
-  KernelWeightOp::EnsureUniforms(ir, uniformHandler, &kernelNames);
-  // The operator's offset parameter is a float: the loop counter converts first.
-  const auto weight = KernelWeightOp::Emit(ir, uniformHandler, &kernelNames, indexFloat);
+  // weight: kernelWeight(i) splatted to vec4. The operator's offset parameter is a float:
+  // the loop counter converts first.
+  const auto weight = KernelWeightOp::Emit(ir, indexFloat);
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, childValue, weight4);
   const auto newSum = ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, sumVar, weighted);

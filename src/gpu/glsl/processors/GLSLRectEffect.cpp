@@ -61,12 +61,11 @@ void GLSLRectEffect::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  RectCoverageOp::UniformNames names = {};
   const auto fragCoordValue =
       args.irBuilder->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
   const auto fragCoordXY =
       args.irBuilder->CreateSwizzle(fragCoordValue, SLType::Float2, "xy");
-  const auto result = RectCoverageOp::Emit(args.irBuilder, args.uniformHandler, &names,
+  const auto result = RectCoverageOp::Emit(args.irBuilder, 
                                            args.inputValue, fragCoordXY);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }

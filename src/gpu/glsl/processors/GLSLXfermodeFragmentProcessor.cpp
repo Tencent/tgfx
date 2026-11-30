@@ -54,7 +54,6 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  auto uniformHandler = args.uniformHandler;
   auto inputOrWhite = [&]() -> ValueID {
     if (args.inputValue != INVALID_VALUE_ID) {
       return args.inputValue;
@@ -64,7 +63,7 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   };
 #define EMIT_XP_CASE(name)                                                                        \
   case BlendMode::name:                                                                           \
-    return XpBlend##name##Op::Emit(ir, uniformHandler, nullptr, src, dst, dstSrcAlpha, srcDstAlpha);
+    return XpBlend##name##Op::Emit(ir,  src, dst, dstSrcAlpha, srcDstAlpha);
   auto emitBlend = [&](BlendMode blendMode, ValueID src, ValueID dst) -> ValueID {
     const auto srcAlpha = ir->CreateSwizzle(src, SLType::Float4, "aaaa");
     const auto dstAlpha = ir->CreateSwizzle(dst, SLType::Float4, "aaaa");

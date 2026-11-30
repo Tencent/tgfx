@@ -109,13 +109,13 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
       const auto textTexel = ir->CreateTextureSample(samplerValue, textureCoordsIn,
                                                      SLType::Float4, "textTexel",
                                                      SLType::Texture2DSampler, readSwizzle);
-      const auto textCoverage = TextCoverageFromAlphaOp::Emit(ir, uniformHandler, nullptr,
+      const auto textCoverage = TextCoverageFromAlphaOp::Emit(ir, 
                                                               textTexel);
       const auto coverageOutput = ir->InternValue(args.outputCoverage, SLType::Float4,
                                                    Precision::High, IRValueKind::Local);
       ir->StoreOutput(coverageOutput, textCoverage);
       if (!textureView->isAlphaOnly()) {
-        const auto textColor = TextColorUnpremulOp::Emit(ir, uniformHandler, nullptr, textTexel);
+        const auto textColor = TextColorUnpremulOp::Emit(ir,  textTexel);
         const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4,
                                                  Precision::High, IRValueKind::Local);
         ir->StoreOutput(colorOutput, textColor);

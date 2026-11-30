@@ -37,8 +37,7 @@ void GLSLRadialGradientLayout::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     const auto coord =
         ir->InternValue(coordName, SLType::Float2, Precision::High, IRValueKind::Varying);
-    RadialGradientOp::UniformNames names = {};
-    const auto t = RadialGradientOp::Emit(ir, args.uniformHandler, &names, coord);
+    const auto t = RadialGradientOp::Emit(ir,  coord);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
     const auto position = ir->CreateConstruct(SLType::Float4, {t, one, zero, zero});

@@ -112,7 +112,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
     }
     const auto coverageValue = NonAARRectCoverageOp::Emit(
-        ir, uniformHandler, nullptr, localCoordIn, boundsIn, radiiIn, strokeWidthIn,
+        ir,  localCoordIn, boundsIn, radiiIn, strokeWidthIn,
         stroke ? 1 : 0);
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});

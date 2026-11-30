@@ -97,9 +97,8 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the perlin noise coordinate has no IR value");
     return;
   }
-  PerlinNoiseKernelOp::UniformNames names = {};
   ir->StoreOutput(args.outputValue,
-                  PerlinNoiseKernelOp::Emit(ir, args.uniformHandler, &names, permSampler,
+                  PerlinNoiseKernelOp::Emit(ir,  permSampler,
                                             noiseSampler, coord,
                                             static_cast<int32_t>(numOctaves),
                                             static_cast<int32_t>(noiseType),

@@ -127,7 +127,7 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
   const auto thresholds1_7 = AddUniform(uniformHandler, "thresholds1_7", intervalCount, -1);
   const auto thresholds9_13 = AddUniform(uniformHandler, "thresholds9_13", intervalCount, -1);
   const auto result = UnrolledBinaryGradientOp::Emit(
-      ir, uniformHandler, nullptr, args.inputValue, intervalCount,
+      ir,  args.inputValue, intervalCount,
       uniformValue(AddUniform(uniformHandler, "scale0_1", intervalCount, 0)),
       uniformValue(AddUniform(uniformHandler, "scale2_3", intervalCount, 1)),
       uniformValue(AddUniform(uniformHandler, "scale4_5", intervalCount, 2)),

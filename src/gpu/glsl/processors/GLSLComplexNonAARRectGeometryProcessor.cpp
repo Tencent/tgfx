@@ -117,7 +117,7 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
     }
     const auto coverageValue =
-        ComplexRRectCoverageOp::Emit(ir, uniformHandler, nullptr, localCoordIn, boundsIn, xRadiiIn,
+        ComplexRRectCoverageOp::Emit(ir,  localCoordIn, boundsIn, xRadiiIn,
                                       yRadiiIn, strokeWidthIn, stroke ? 1 : 0);
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});

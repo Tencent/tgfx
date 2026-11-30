@@ -28,11 +28,11 @@ namespace tgfx {
 class ProcessorGuard {
  public:
   ProcessorGuard(ProgramBuilder* builder, const Processor* processor) : builder(builder) {
-    builder->currentProcessors.push_back(processor);
+    builder->enterProcessorScope(processor);
   }
 
   ~ProcessorGuard() {
-    builder->currentProcessors.pop_back();
+    builder->leaveProcessorScope();
   }
 
  private:
@@ -385,6 +385,24 @@ SamplerHandle ProgramBuilder::emitSampler(std::shared_ptr<Texture> texture,
   }
   samplerValues[handle.toIndex()] = value;
   return handle;
+}
+
+void ProgramBuilder::enterProcessorScope(const Processor* processor) {
+  currentProcessors.push_back(processor);
+  syncProcessorScope();
+}
+
+void ProgramBuilder::leaveProcessorScope() {
+  currentProcessors.pop_back();
+  syncProcessorScope();
+}
+
+void ProgramBuilder::syncProcessorScope() {
+  const auto processor = currentProcessors.empty() ? nullptr : currentProcessors.back();
+  const int index = processor == nullptr ? -1 : programInfo->getProcessorIndex(processor);
+  programIR.EnterProcessor(
+      index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index),
+      processor == nullptr ? std::string() : programInfo->getMangledSuffix(processor));
 }
 
 std::string ProgramBuilder::nameVariable(const std::string& name) const {

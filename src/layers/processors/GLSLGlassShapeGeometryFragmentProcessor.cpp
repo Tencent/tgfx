@@ -50,13 +50,11 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   auto ir = args.irBuilder;
   if (shapeType == GlassShapeType::RoundedRect) {
-    GlassSDFRoundedOp::UniformNames names = {};
     ir->StoreOutput(args.outputValue,
-                    GlassSDFRoundedOp::Emit(ir, args.uniformHandler, &names, args.inputValue));
+                    GlassSDFRoundedOp::Emit(ir,  args.inputValue));
   } else {
-    GlassSFDEllipseOp::UniformNames names = {};
     ir->StoreOutput(args.outputValue,
-                    GlassSFDEllipseOp::Emit(ir, args.uniformHandler, &names, args.inputValue));
+                    GlassSFDEllipseOp::Emit(ir,  args.inputValue));
   }
 }
 
@@ -112,10 +110,9 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the UDF geometry edge sampler has no IR value");
     return;
   }
-  GlassUDFGeometryOp::UniformNames names = {};
   const int32_t edgeOn = enableEdgeLighting ? 1 : 0;
   ir->StoreOutput(args.outputValue,
-                  GlassUDFGeometryOp::Emit(ir, args.uniformHandler, &names, maskSampler,
+                  GlassUDFGeometryOp::Emit(ir,  maskSampler,
                                            edgeSampler, args.inputValue, edgeOn));
 }
 

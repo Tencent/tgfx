@@ -36,9 +36,8 @@ void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  ColorMatrixOp::UniformNames names = {};
   const auto result =
-      ColorMatrixOp::Emit(args.irBuilder, args.uniformHandler, &names, args.inputValue);
+      ColorMatrixOp::Emit(args.irBuilder,  args.inputValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 

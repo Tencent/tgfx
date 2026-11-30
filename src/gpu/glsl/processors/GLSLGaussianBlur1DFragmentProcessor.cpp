@@ -67,9 +67,8 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // uniform slots. The set is declared for every program form (the linked call and the inline
   // loop both read it through tgfxKernelWeight), so EnsureUniforms runs before the path split;
   // it is idempotent, so the Emit call below finds the registration already done.
-  GaussianBlur1DOp::UniformNames names = {};
   if (args.irBuilder != nullptr) {
-    GaussianBlur1DOp::EnsureUniforms(args.irBuilder, args.uniformHandler, &names);
+    GaussianBlur1DOp::EnsureUniforms(args.irBuilder);
   }
 
   // The tap loop expresses itself as one call when the child's whole composition is a single
@@ -129,7 +128,7 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
         const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
         const auto result = GaussianBlur1DOp::Emit(
-            args.irBuilder, args.uniformHandler, &names, samplerValue, coordValue, subsetValue,
+            args.irBuilder,  samplerValue, coordValue, subsetValue,
             0 /*subsetEnabled*/, tiledSource, modeX, modeY, subsetValue, clampValue, dimensionValue,
             seamBlend, borderPass);
         if (result == INVALID_VALUE_ID) {
@@ -150,15 +149,18 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
       auto childCoords = args.transformedCoords->childInputs(0);
       if (childCoords.count() >= 1 && childCoords[0].type() == SLType::Float2) {
         auto ir = args.irBuilder;
+        // The slow path reads the same uniforms the pre-split EnsureUniforms declared; the
+        // name-keyed dedup returns their value ids (tapRadius keeps its declared Int type, the
+        // loop's Convert to Int is then the no-op it always was).
         const auto stepValue =
-            ir->InternValue(names.tapStep, SLType::Float2, Precision::High, IRValueKind::Uniform);
+            ir->AddOpUniform("tapStep", SLType::Float2, ShaderStage::Fragment);
         const auto radiusValue =
-            ir->InternValue(names.tapRadius, SLType::Float, Precision::High, IRValueKind::Uniform);
+            ir->AddOpUniform("tapRadius", SLType::Int, ShaderStage::Fragment);
         const auto baseCoord = ir->InternValue(childCoords[0].name(), SLType::Float2,
                                                Precision::High, IRValueKind::Varying);
         const std::string baseCoordName = childCoords[0].name();
         const auto sumValue = emitWeightedTapLoop(
-            ir, args.uniformHandler, baseCoord, stepValue, radiusValue, baseCoordName,
+            ir, baseCoord, stepValue, radiusValue, baseCoordName,
             [&](ValueID /*tapCoordValue*/, const std::string& tapCoordName) -> ValueID {
               std::string childName = "blurTapChild";
               return emitChildIR(

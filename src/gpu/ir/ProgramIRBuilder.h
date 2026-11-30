@@ -44,6 +44,18 @@ class ProgramIRBuilder {
 
   ValueID AddUniform(UniformIR uniform);
 
+  /// Sets the processor context AddOpUniform registers under: the owner index and the name
+  /// suffix the program assigns. ProgramBuilder's guard pairs every Enter with a Leave.
+  void EnterProcessor(uint32_t ownerIndex, std::string suffix);
+
+  void LeaveProcessor();
+
+  /// Declares one operator uniform under the current processor context: the base name gains the
+  /// context's suffix and owner, byte for byte the registration the UniformHandler route makes.
+  /// A repeat registration returns the existing value, so EnsureUniforms and Emit compose.
+  ValueID AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage,
+                       uint32_t count = 1);
+
   ValueID AddSampler(SamplerIR sampler);
 
   const InterfaceIR& Interface() const {
@@ -152,6 +164,8 @@ class ProgramIRBuilder {
   ShaderStage currentStage = ShaderStage::Fragment;
   std::string outputSwizzle = {};
   std::unordered_map<std::string, ValueID> valuesByName = {};
+  uint32_t processorOwner = NO_UNIFORM_OWNER;
+  std::string processorSuffix = {};
   uint32_t nextAttributeLocation = 0;
   uint32_t nextVaryingLocation = 0;
   uint32_t nextSamplerBinding = 0;

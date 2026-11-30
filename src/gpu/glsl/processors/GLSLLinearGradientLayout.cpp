@@ -37,8 +37,7 @@ void GLSLLinearGradientLayout::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     const auto coord =
         ir->InternValue(coordName, SLType::Float2, Precision::High, IRValueKind::Varying);
-    LinearGradientOp::UniformNames names = {};
-    const auto t = LinearGradientOp::Emit(ir, args.uniformHandler, &names, coord);
+    const auto t = LinearGradientOp::Emit(ir,  coord);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
     const auto position = ir->CreateConstruct(SLType::Float4, {t, one, zero, zero});

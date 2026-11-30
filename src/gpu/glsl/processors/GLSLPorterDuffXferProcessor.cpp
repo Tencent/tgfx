@@ -274,7 +274,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
           ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, srcValue, sepDstAlpha);
 #define EMIT_SEP_CASE(name)                                                            \
   case BlendMode::name:                                                                \
-    blended = XpBlend##name##Op::Emit(ir, uniformHandler, nullptr, srcValue, dstValue, \
+    blended = XpBlend##name##Op::Emit(ir,  srcValue, dstValue, \
                                       sepDstSrcAlpha, sepSrcDstAlpha);                 \
     break;
       switch (blendMode) {

@@ -41,8 +41,7 @@ void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
     const auto one = args.irBuilder->CreateConstant(1.0f);
     inputValue = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
   }
-  ConstColorOp::UniformNames names = {};
-  const auto result = ConstColorOp::Emit(args.irBuilder, args.uniformHandler, &names, inputValue,
+  const auto result = ConstColorOp::Emit(args.irBuilder,  inputValue,
                                          static_cast<int32_t>(inputMode));
   args.irBuilder->StoreOutput(args.outputValue, result);
 }

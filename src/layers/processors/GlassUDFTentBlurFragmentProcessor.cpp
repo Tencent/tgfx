@@ -88,12 +88,11 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->MarkFailed("the UDF tent blur coordinate has no IR value");
     return;
   }
-  GlassUDFTentBlurOp::UniformNames names = {};
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
   const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
   const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;
   ir->StoreOutput(args.outputValue,
-                  GlassUDFTentBlurOp::Emit(ir, args.uniformHandler, &names, samplerValue,
+                  GlassUDFTentBlurOp::Emit(ir,  samplerValue,
                                            texCoord, maxRadiusInt, refractionPacked, edgeLight));
 }
 

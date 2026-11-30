@@ -35,10 +35,9 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  SingleGradientColorOp::UniformNames names = {};
   const auto t = args.irBuilder->CreateSwizzle(args.inputValue, SLType::Float, "x");
   const auto result =
-      SingleGradientColorOp::Emit(args.irBuilder, args.uniformHandler, &names, t);
+      SingleGradientColorOp::Emit(args.irBuilder,  t);
   args.irBuilder->StoreOutput(args.outputValue, result);
   std::string expression = {};
   std::string error = {};

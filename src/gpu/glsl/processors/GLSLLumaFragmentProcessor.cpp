@@ -31,8 +31,7 @@ void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  LumaOp::UniformNames names = {};
-  const auto result = LumaOp::Emit(args.irBuilder, args.uniformHandler, &names, args.inputValue);
+  const auto result = LumaOp::Emit(args.irBuilder,  args.inputValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 

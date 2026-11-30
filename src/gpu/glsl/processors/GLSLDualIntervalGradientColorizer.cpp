@@ -56,9 +56,8 @@ void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  DualGradientColorOp::UniformNames names = {};
   const auto t = args.irBuilder->CreateSwizzle(args.inputValue, SLType::Float, "x");
-  const auto result = DualGradientColorOp::Emit(args.irBuilder, args.uniformHandler, &names, t);
+  const auto result = DualGradientColorOp::Emit(args.irBuilder,  t);
   args.irBuilder->StoreOutput(args.outputValue, result);
   std::string expression = {};
   std::string error = {};

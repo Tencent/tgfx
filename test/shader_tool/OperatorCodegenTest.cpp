@@ -184,16 +184,16 @@ TEST_F(OperatorCodegenTest, GeneratesEnumTableAndUniforms) {
   EXPECT_NE(header.find("float kr = {};"), std::string::npos);
   EXPECT_NE(header.find("void upload(UniformData* uniformData) const;"), std::string::npos);
   EXPECT_NE(header.find("struct ConstColorOp {"), std::string::npos);
-  EXPECT_NE(header.find("struct UniformNames {"), std::string::npos);
-  EXPECT_NE(header.find("std::string constColor;"), std::string::npos);
-  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, "
-                        "UniformHandler* uniformHandler,"),
+  EXPECT_NE(header.find("static void EnsureUniforms(ProgramIRBuilder* ir);"),
             std::string::npos);
-  EXPECT_NE(header.find("UniformNames* textNames, ValueID inputColor, int32_t inputMode);"),
+  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID inputColor, "
+                        "int32_t inputMode);"),
             std::string::npos);
   EXPECT_NE(header.find("key must encode: every int literal argument below (inputMode)."),
             std::string::npos);
-  EXPECT_NE(header.find("UniformNames* textNames, ValueID color);"), std::string::npos);
+  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID color);"),
+            std::string::npos);
+  EXPECT_EQ(header.find("UniformNames"), std::string::npos);
 
   std::ifstream sourceFile(sourcePath);
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
@@ -207,13 +207,12 @@ TEST_F(OperatorCodegenTest, GeneratesEnumTableAndUniforms) {
   EXPECT_NE(source.find("uniformData->setData(\"kr\", kr);"), std::string::npos);
   EXPECT_NE(source.find("uniformData->setData(\"constColor\", constColor);"), std::string::npos);
   EXPECT_NE(source.find("const uint32_t kGeneratedOperatorCount = 2;"), std::string::npos);
-  EXPECT_NE(source.find("uniformHandler->addUniform(\"kr\", UniformFormat::Float, "
-                        "ShaderStage::Fragment);"),
+  EXPECT_NE(source.find("ir->AddOpUniform(\"kr\", SLType::Float, ShaderStage::Fragment);"),
             std::string::npos);
   EXPECT_NE(source.find("const auto inputModeValue = ir->CreateIntConstant(inputMode);"),
             std::string::npos);
-  EXPECT_NE(source.find("const auto krValue = ir->InternValue(textNames->kr, SLType::Float, "
-                        "Precision::High, IRValueKind::Uniform);"),
+  EXPECT_NE(source.find("const auto krValue = ir->AddOpUniform(\"kr\", SLType::Float, "
+                        "ShaderStage::Fragment);"),
             std::string::npos);
   EXPECT_NE(source.find("return ir->CreateCall(OperatorID::Luma, SLType::Float4, "
                         "{color, krValue, kgValue, kbValue});"),

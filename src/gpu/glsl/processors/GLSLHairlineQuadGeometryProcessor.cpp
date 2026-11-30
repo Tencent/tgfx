@@ -48,9 +48,8 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   auto colorName = uniformHandler->addUniform("Color", UniformFormat::Float4,
                                               ShaderStage::Fragment);
   auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", SLType::Float4);
-  HairlineQuadCoverageOp::UniformNames coverageNames = {};
   if (args.irBuilder != nullptr) {
-    HairlineQuadCoverageOp::EnsureUniforms(args.irBuilder, uniformHandler, &coverageNames);
+    HairlineQuadCoverageOp::EnsureUniforms(args.irBuilder);
   }
   const std::string positionName = "transformedPosition";
   emitTransforms(args, vertBuilder, varyingHandler, uniformHandler,
@@ -66,7 +65,7 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto edgeValue =
         ir->InternValue(edgeVarying.fsIn(), SLType::Float4, Precision::High, IRValueKind::Varying);
     const auto coverageResult = HairlineQuadCoverageOp::Emit(
-        ir, uniformHandler, &coverageNames, edgeValue, aaType == AAType::Coverage ? 1 : 0);
+        ir,  edgeValue, aaType == AAType::Coverage ? 1 : 0);
     emitOutputCoverageIR(ir, coverageResult, false, args.outputCoverage);
   }
 }
