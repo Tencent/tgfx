@@ -1004,25 +1004,37 @@ TGFX_TEST(PathTest, AccumulatedUnionDoesNotComputeSharedSourceBounds) {
   source.cubicTo(0, 20, 20, 20, 20, 0);
   source.close();
   auto sourceBefore = source;
+  // MSVC has no equivalent of clang's -fno-access-control, so the bounds-cache check only runs
+  // where the test target enables private access.
+#ifdef TGFX_TEST_ACCESS_PRIVATE
   ASSERT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+#endif
   Path first = {};
   Path second = {};
   ASSERT_TRUE(PathRef::AccumulateUnion(first, source));
+#ifdef TGFX_TEST_ACCESS_PRIVATE
   EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+#endif
   ASSERT_TRUE(PathRef::AccumulateUnion(second, source));
+#ifdef TGFX_TEST_ACCESS_PRIVATE
   EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+#endif
   EXPECT_TRUE(source.isSame(sourceBefore));
   EXPECT_EQ(first, source);
   EXPECT_EQ(second, source);
   EXPECT_EQ(first.getBounds(), Rect::MakeWH(20, 20));
   EXPECT_EQ(second.getBounds(), Rect::MakeWH(20, 20));
+#ifdef TGFX_TEST_ACCESS_PRIVATE
   EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+#endif
 }
 
 TGFX_TEST(PathTest, AccumulatedUnionRejectsNonFiniteFirstOperand) {
   auto source = MakeNonFinitePath();
   auto sourceBefore = source;
+#ifdef TGFX_TEST_ACCESS_PRIVATE
   ASSERT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+#endif
   Path path = {};
   auto before = path;
   auto key = PathRef::GetUniqueKey(path);
@@ -1032,7 +1044,9 @@ TGFX_TEST(PathTest, AccumulatedUnionRejectsNonFiniteFirstOperand) {
   EXPECT_EQ(PathRef::GetUniqueKey(path), key);
   EXPECT_EQ(source, sourceBefore);
   EXPECT_TRUE(source.isSame(sourceBefore));
+#ifdef TGFX_TEST_ACCESS_PRIVATE
   EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+#endif
 
   Path valid = {};
   valid.addRect(Rect::MakeXYWH(100, 0, 10, 10));
