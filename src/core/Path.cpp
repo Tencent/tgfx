@@ -557,6 +557,9 @@ bool Path::addPath(const Path& src, PathOp op) {
 }
 
 bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
+  if (!ReadAccess(source).isFinite()) {
+    return false;
+  }
   if (source.isEmpty() && !source.isInverseFillType()) {
     return true;
   }
