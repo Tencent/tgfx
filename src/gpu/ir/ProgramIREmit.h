@@ -24,6 +24,7 @@
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/processors/GeometryProcessor.h"
 
 namespace tgfx {
 
@@ -113,21 +114,23 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
 
 /// Emits the fragment color output: the source (a uniform or a varying name) becomes the stage's
 /// output color. The caller selects the source kind; the shape is identical either way.
-inline void emitOutputColorIR(ProgramIRBuilder* ir, const std::string& sourceName, bool isVarying,
-                              const std::string& outputColorName) {
+inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, const std::string& sourceName,
+                              bool isVarying) {
+  auto ir = args.irBuilder;
   if (ir == nullptr) {
     return;
   }
   const auto sourceValue = ir->InternValue(sourceName, SLType::Float4, Precision::High,
                                            isVarying ? IRValueKind::Varying : IRValueKind::Uniform);
-  const auto output =
-      ir->InternValue(outputColorName, SLType::Float4, Precision::High, IRValueKind::Local);
-  ir->StoreOutput(output, sourceValue);
+  args.outputColorValue =
+      ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
+  ir->StoreOutput(args.outputColorValue, sourceValue);
 }
 
 /// Emits the fragment coverage output as vec4: a scalar source is splatted, a vec4 passes through.
-inline void emitOutputCoverageIR(ProgramIRBuilder* ir, ValueID value, bool valueIsFloat4,
-                                 const std::string& outputCoverageName) {
+inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID value,
+                                 bool valueIsFloat4) {
+  auto ir = args.irBuilder;
   if (ir == nullptr || value == INVALID_VALUE_ID) {
     return;
   }
@@ -135,9 +138,9 @@ inline void emitOutputCoverageIR(ProgramIRBuilder* ir, ValueID value, bool value
   if (!valueIsFloat4) {
     coverage4 = ir->CreateConstruct(SLType::Float4, {value, value, value, value});
   }
-  const auto output =
-      ir->InternValue(outputCoverageName, SLType::Float4, Precision::High, IRValueKind::Local);
-  ir->StoreOutput(output, coverage4);
+  args.outputCoverageValue =
+      ir->InternValue(args.outputCoverage, SLType::Float4, Precision::High, IRValueKind::Local);
+  ir->StoreOutput(args.outputCoverageValue, coverage4);
 }
 
 // The weighted tap loop: the gaussian blur family's slow path, expressed as a runtime loop over

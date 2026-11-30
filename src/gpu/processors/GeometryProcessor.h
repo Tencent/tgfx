@@ -87,6 +87,10 @@ class GeometryProcessor : public Processor {
     const ShaderCaps* caps;
     const std::string outputColor;
     const std::string outputCoverage;
+    /// Out: the value ids the geometry's own emission stored its color and coverage under. The
+    /// builder reads them back after emitCode, so the chain link never searches values by name.
+    ValueID outputColorValue = INVALID_VALUE_ID;
+    ValueID outputCoverageValue = INVALID_VALUE_ID;
     FPCoordTransformHandler* fpCoordTransformHandler;
     std::string* outputSubset = nullptr;
     ProgramIRBuilder* irBuilder = nullptr;

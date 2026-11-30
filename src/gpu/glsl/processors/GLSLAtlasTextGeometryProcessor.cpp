@@ -90,12 +90,12 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     if (commonColor.has_value()) {
       const auto colorValue = ir->InternValue(colorUniformName, SLType::Float4, Precision::High,
                                               IRValueKind::Uniform);
-      const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
+      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
       const auto colorValue = colorVar.value();
-      const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
+      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     }
@@ -109,12 +109,12 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
                                                      SLType::Texture2DSampler, readSwizzle);
       const auto textCoverage = TextCoverageFromAlphaOp::Emit(ir, 
                                                               textTexel);
-      const auto coverageOutput = ir->InternValue(args.outputCoverage, SLType::Float4,
+      const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,
                                                    Precision::High, IRValueKind::Local);
       ir->StoreOutput(coverageOutput, textCoverage);
       if (!textureView->isAlphaOnly()) {
         const auto textColor = TextColorUnpremulOp::Emit(ir,  textTexel);
-        const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4,
+        const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4,
                                                  Precision::High, IRValueKind::Local);
         ir->StoreOutput(colorOutput, textColor);
       }

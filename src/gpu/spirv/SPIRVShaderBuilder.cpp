@@ -1913,7 +1913,7 @@ bool SPIRVShaderBuilder::StoreOutput(const ProgramIR& program, ValueID dst, Valu
   }
   uint32_t target = outputPointerId;
   if (stage == ShaderStage::Fragment && dst != INVALID_VALUE_ID && dst < program.values.size() &&
-      !IsFragmentOutputName(program.values[dst].debugName)) {
+      program.values[dst].role != IRStageRole::FragmentOutput) {
     if (!EmitValue(program, dst, &target, error)) {
       return false;
     }

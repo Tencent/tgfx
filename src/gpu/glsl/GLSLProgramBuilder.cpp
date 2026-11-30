@@ -100,22 +100,35 @@ std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
     return nullptr;
   }
   // A varying the fragment body reads must be written by the printed vertex body, or the link
-  // stage rejects the program.
+  // stage rejects the program. The comparison runs on value ids: the names only print.
   {
-    std::set<std::string> writtenVaryings = {};
-    for (const auto& statement : programIRBuilder().IR().vertexStatements) {
-      if (statement.kind == IRStatementKind::StoreVarying &&
-          statement.dst.base < programIRBuilder().IR().values.size()) {
-        writtenVaryings.insert(programIRBuilder().IR().values[statement.dst.base].debugName);
+    const auto& program = programIRBuilder().IR();
+    std::set<ValueID> writtenVaryings = {};
+    for (const auto& statement : program.vertexStatements) {
+      if (statement.kind == IRStatementKind::StoreVarying) {
+        writtenVaryings.insert(statement.dst.base);
       }
     }
-    for (const auto& varying : programIRBuilder().IR().interface.varyings) {
-      if (fragmentBody.find(varying.name) == std::string::npos) {
-        continue;
+    std::set<ValueID> readValues = {};
+    for (const auto& statement : program.statements) {
+      if (statement.src < program.values.size()) {
+        readValues.insert(statement.src);
       }
-      if (writtenVaryings.count(varying.name) == 0) {
+      if (statement.dst.base < program.values.size()) {
+        readValues.insert(statement.dst.base);
+      }
+    }
+    for (const auto& expr : program.exprs) {
+      for (const auto arg : expr.args) {
+        if (arg < program.values.size()) {
+          readValues.insert(arg);
+        }
+      }
+    }
+    for (const auto id : readValues) {
+      if (program.values[id].kind == IRValueKind::Varying && writtenVaryings.count(id) == 0) {
         LOGE("GLSLProgramBuilder: the varying '%s' has no vertex-side IR writer",
-             varying.name.c_str());
+             program.values[id].debugName.c_str());
         return nullptr;
       }
     }

@@ -220,16 +220,10 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   geometryProcessor->emitCode(args);
   programIRBuilder().SetStage(ShaderStage::Fragment);
   programIRBuilder().SetOutputSwizzle(programInfo->getOutputSwizzle().c_str());
-  // The id registry reads back the values the geometry's own emission created (its output
-  // statements' destinations): minting fresh ones here would break the link the moment the
-  // printer's name pass makes same-name-different-id pairs print differently.
-  for (const auto& value : programIRBuilder().IR().values) {
-    if (value.debugName == *outputColor) {
-      geoColorValue = value.id;
-    } else if (value.debugName == *outputCoverage) {
-      geoCoverageValue = value.id;
-    }
-  }
+  // The id protocol: the geometry's emission reported the values it stored through the args, so
+  // the chain link reads them back without searching values by name.
+  geoColorValue = args.outputColorValue;
+  geoCoverageValue = args.outputCoverageValue;
 }
 
 void ProgramBuilder::emitAndInstallFragProcessors(std::string* color, std::string* coverage) {
@@ -339,6 +333,7 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
                  geoCoverageValue != INVALID_VALUE_ID ? geoCoverageValue : INVALID_VALUE_ID);
   const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                           IRValueKind::Local, "fragmentOutput");
+  programIRBuilder().MarkStageRole(outputValue, IRStageRole::FragmentOutput);
   XferProcessor::EmitArgs args(fragmentShaderBuilder(), uniformHandler(), inputColor, inputCoverage,
                                fragmentShaderBuilder()->colorOutputName(), dstTextureSamplerHandle,
                                &programIRBuilder(), inputColorValue, inputCoverageValue,
@@ -370,6 +365,7 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
     if (source != INVALID_VALUE_ID) {
       const auto output = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                          IRValueKind::Local, "fragmentOutput");
+      programIRBuilder().MarkStageRole(output, IRStageRole::FragmentOutput);
       programIRBuilder().StoreOutput(output, source);
     }
   }

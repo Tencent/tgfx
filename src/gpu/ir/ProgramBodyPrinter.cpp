@@ -69,7 +69,7 @@ bool PrintIRStatement(const ProgramIR& program, const IRStatement& statement,
   }
   // The xfer route's logical output name maps to the stage's color output (the same mapping the
   // SPIR-V route applies to its output variable).
-  const bool isColorOutput = dstValue.debugName == "fragmentOutput";
+  const bool isColorOutput = dstValue.role == IRStageRole::FragmentOutput;
   std::string dst = isColorOutput ? CUSTOM_COLOR_OUTPUT_NAME : dstValue.debugName;
   if (!statement.dst.swizzle.empty()) {
     dst += "." + statement.dst.swizzle;

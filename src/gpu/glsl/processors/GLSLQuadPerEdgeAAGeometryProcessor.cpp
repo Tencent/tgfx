@@ -70,19 +70,20 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
     if (aa == AAType::Coverage) {
       const auto coverageIn =
           coverageVar.value();
-      emitOutputCoverageIR(ir, coverageIn, false, args.outputCoverage);
+      emitOutputCoverageIR(args, coverageIn, false);
     } else {
       const auto one = ir->CreateConstant(1.0f);
-      emitOutputCoverageIR(ir, one, false, args.outputCoverage);
+      emitOutputCoverageIR(args, one, false);
     }
     if (commonColor.has_value()) {
       const auto colorValue =
           ir->InternValue(colorUniformName, SLType::Float4, Precision::High, IRValueKind::Uniform);
       const auto colorOutput =
-          ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
+          args.outputColorValue =
+              ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
-      emitOutputColorIR(ir, colorVar.fsIn(), true, args.outputColor);
+      emitOutputColorIR(args, colorVar.fsIn(), true);
     }
   }
 }

@@ -89,15 +89,15 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto one = ir->CreateConstant(1.0f);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
-    emitOutputColorIR(ir, colorVar.fsIn(), true, args.outputColor);
+    emitOutputColorIR(args, colorVar.fsIn(), true);
     } else {
-    emitOutputColorIR(ir, colorUniformName, false, args.outputColor);
+    emitOutputColorIR(args, colorUniformName, false);
     }
     if (hasCoverage) {
       const auto coverageIn = coverageVar.value();
-    emitOutputCoverageIR(ir, coverageIn, false, args.outputCoverage);
+    emitOutputCoverageIR(args, coverageIn, false);
     } else {
-    emitOutputCoverageIR(ir, one, false, args.outputCoverage);
+    emitOutputCoverageIR(args, one, false);
     }
   }
 }

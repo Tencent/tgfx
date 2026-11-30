@@ -446,7 +446,7 @@ void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
 
 void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   if (currentStage == ShaderStage::Fragment && !outputSwizzle.empty() && dst < ir.values.size() &&
-      IsFragmentOutputName(ir.values[dst].debugName)) {
+      ir.values[dst].role == IRStageRole::FragmentOutput) {
     src = CreateSwizzle(src, SLType::Float4, outputSwizzle);
     if (src == INVALID_VALUE_ID) {
       return;

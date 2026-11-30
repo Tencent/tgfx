@@ -70,12 +70,12 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     if (commonColor.has_value()) {
       const auto colorValue = ir->InternValue(colorUniformName, SLType::Float4, Precision::High,
                                               IRValueKind::Uniform);
-      const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
+      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
       const auto colorValue = colorVarying.value();
-      const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
+      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     }
@@ -85,7 +85,7 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
         EllipseCoverageOp::Emit(ir,  offsetsIn, radiiIn, stroke ? 1 : 0);
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    const auto coverageOutput = ir->InternValue(args.outputCoverage, SLType::Float4,
+    const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,
                                                 Precision::High, IRValueKind::Local);
     ir->StoreOutput(coverageOutput, coverage4);
   }

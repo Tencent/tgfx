@@ -81,6 +81,9 @@ enum class IRStageRole : uint8_t {
   VertexPosition,
   /// The framebuffer-fetched destination color an advanced blend reads ("tgfx_FragColor").
   DestinationColor,
+  /// The color output the fragment stage stores to the framebuffer: the render target's write
+  /// swizzle applies to it and to nothing else.
+  FragmentOutput,
 };
 
 struct IRValue {
@@ -130,12 +133,6 @@ struct SwizzleMask {
   uint8_t components[4] = {0, 0, 0, 0};
   uint8_t count = 0;
 };
-
-/// The names a fragment program stores its color output under. Those stores reach the framebuffer
-/// instead of a local, so the render target's write swizzle applies to them and to nothing else.
-inline bool IsFragmentOutputName(const std::string& name) {
-  return name == "fragmentOutput" || name == "outputColor";
-}
 
 /// The spelling of a component selection ("xyzw" / "rgba"): the languages share it, so a printed
 /// expression never re-parses the mask.

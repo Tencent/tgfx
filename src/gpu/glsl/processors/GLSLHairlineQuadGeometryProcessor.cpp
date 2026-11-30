@@ -61,12 +61,12 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     emitVaryingIR(args, edgeVarying, ShaderVar(hairQuadEdge));
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixName);
     ir->SetStage(ShaderStage::Fragment);
-    emitOutputColorIR(ir, colorName, false, args.outputColor);
+    emitOutputColorIR(args, colorName, false);
     const auto edgeValue =
         edgeVarying.value();
     const auto coverageResult = HairlineQuadCoverageOp::Emit(
         ir,  edgeValue, aaType == AAType::Coverage ? 1 : 0);
-    emitOutputCoverageIR(ir, coverageResult, false, args.outputCoverage);
+    emitOutputCoverageIR(args, coverageResult, false);
   }
 }
 
