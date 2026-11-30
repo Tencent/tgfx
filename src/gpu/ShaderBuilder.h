@@ -23,9 +23,10 @@
 #include <string>
 #include <vector>
 #include "gpu/SamplerHandle.h"
+#include "gpu/SLType.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
-#include "gpu/ir/ProgramDescription.h"
+#include "gpu/ir/ValueRef.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/ShaderStage.h"
 

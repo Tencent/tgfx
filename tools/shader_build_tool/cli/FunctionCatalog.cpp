@@ -46,14 +46,10 @@ struct CatalogEntry {
   std::string source = {};
   std::vector<std::string>
   requires = {};
-  std::string opPrefix = {};
   /// The operator name of a `//@op <Name> [vertex|fragment]` annotation; empty for helpers.
   std::string opName = {};
   /// The stage the annotation declares ("vertex" or "fragment").
   std::string opStage = {};
-  std::vector<std::pair<std::string, std::string>> members = {};     // param -> member
-  std::vector<std::pair<std::string, std::string>> sources = {};     // param -> enum override
-  std::vector<std::pair<std::string, std::string>> conditions = {};  // param -> guard
 };
 
 // Drops comments and blank lines from a catalog function (the bundle ships into the binary).
@@ -268,8 +264,6 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
     }
     const std::string functionTag = "//@function ";
     const std::string opTag = "//@op ";
-
-    const std::string requiresTag = "//@requires ";
     if (line.rfind(functionTag, 0) == 0) {
       if (!declaredName.empty()) {
         *error = "a file declares more than one //@function";
@@ -277,12 +271,7 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
       }
       const std::string rest = line.substr(functionTag.size());
       const auto space = rest.find(' ');
-      if (space != std::string::npos) {
-        declaredName = rest.substr(0, space);
-        entry->opPrefix = rest.substr(space + 1);
-      } else {
-        declaredName = rest;
-      }
+      declaredName = space != std::string::npos ? rest.substr(0, space) : rest;
     } else if (line.rfind(opTag, 0) == 0) {
       if (!entry->opName.empty()) {
         *error = "a file declares more than one //@op";
@@ -302,11 +291,6 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
         return false;
       }
       entry->opStage = line == "//@vert" ? "vertex" : "fragment";
-    } else if (line.rfind("//@members ", 0) == 0 || line.rfind("//@member ", 0) == 0 ||
-               line.rfind("//@source ", 0) == 0 || line.rfind("//@when ", 0) == 0 ||
-               line.rfind("//@member-start ", 0) == 0 || line.rfind("//@requires ", 0) == 0) {
-      *error = "retired annotation: " + line + " (see the //@function prefix form)";
-      return false;
     } else if (line.rfind("#pragma tgfx_", 0) == 0) {
       // Build-tool directives (the spec reader marker and its gates): the runtime consumers
       // assemble plain GLSL, so the pragmas stay out of the emitted text.
@@ -969,23 +953,50 @@ std::string BlockName(const std::string& block) {
 
 // Functions the MSL section cannot own. The ...Rect variants and the external-sampler read are GL
 // text only: sampler2DRect and samplerExternalOES have no Metal equivalent and no Vulkan GLSL form.
-// The entry-coupled entries read the entry's uniform block or gl_FragCoord, so they only compile
-// inside an assembled shader; the Metal entry and tail are emitted by the assembler instead of
-// being looked up in the catalog.
 bool IsMslSkippedFunction(const CatalogEntry& entry) {
   if (entry.name.size() > 4 && entry.name.compare(entry.name.size() - 4, 4, "Rect") == 0) {
     return true;
   }
-  if (entry.name.rfind("chainTail_", 0) == 0) {
-    return true;
-  }
-  if (entry.source.find("samplerExternalOES") != std::string::npos) {
-    return true;
-  }
-  return entry.source.find("DstTexture") != std::string::npos ||
-         entry.source.find("XPBlendMode") != std::string::npos ||
-         entry.source.find("gl_FragCoord") != std::string::npos;
+  return entry.source.find("samplerExternalOES") != std::string::npos;
 }
+
+// The array wrapper MSLPrinter declares every array uniform with. The translator only emits it
+// beside a function that takes an array parameter, so the support entry must not depend on such a
+// function existing: the entry always starts with this text, and a translated copy of the same
+// block is skipped by the duplicate check.
+const char* const SPV_UNSAFE_ARRAY_BLOCK = R"MSL(template<typename T, size_t Num>
+struct spvUnsafeArray
+{
+    T elements[Num ? Num : 1];
+    thread T& operator [] (size_t pos) thread
+    {
+        return elements[pos];
+    }
+    constexpr const thread T& operator [] (size_t pos) const thread
+    {
+        return elements[pos];
+    }
+    device T& operator [] (size_t pos) device
+    {
+        return elements[pos];
+    }
+    constexpr const device T& operator [] (size_t pos) const device
+    {
+        return elements[pos];
+    }
+    constexpr const constant T& operator [] (size_t pos) const constant
+    {
+        return elements[pos];
+    }
+    threadgroup T& operator [] (size_t pos) threadgroup
+    {
+        return elements[pos];
+    }
+    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup
+    {
+        return elements[pos];
+    }
+};)MSL";
 
 // Translates every catalog function to MSL and keys the result by name: each function body stands
 // alone so the runtime assembles a shader the same way it assembles GLSL, and the support types the
@@ -996,6 +1007,10 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
+  }
+  if (support->empty()) {
+    *support += SPV_UNSAFE_ARRAY_BLOCK;
+    *support += '\n';
   }
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {

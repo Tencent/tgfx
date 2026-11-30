@@ -274,8 +274,6 @@ struct UniformBlockIR {
   std::string name = {};
 };
 
-;
-
 struct SamplerIR {
   std::string name = {};
   SLType type = SLType::Void;

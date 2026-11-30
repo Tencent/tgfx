@@ -18,11 +18,14 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include "gpu/SLType.h"
-#include "gpu/ir/ProgramDescription.h"
 
 namespace tgfx {
+
+using VaryingID = uint16_t;
+constexpr VaryingID INVALID_VARYING = static_cast<VaryingID>(-1);
 
 /// One FP coordinate after the vertex/fragment interface has been declared. The name is what the
 /// fragment shader spells; the ID is the stable link to the varying producer. Keeping both during

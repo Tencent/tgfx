@@ -20,7 +20,8 @@
 
 #include <vector>
 #include "gpu/ShaderVar.h"
-#include "gpu/ir/ProgramDescription.h"
+#include "gpu/SLType.h"
+#include "gpu/ir/CoordValue.h"
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {

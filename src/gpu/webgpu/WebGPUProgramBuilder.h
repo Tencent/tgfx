@@ -24,7 +24,6 @@
 #include "gpu/VaryingHandler.h"
 #include "gpu/glsl/GLSLFragmentShaderBuilder.h"
 #include "gpu/glsl/GLSLVertexShaderBuilder.h"
-#include "gpu/ir/ProgramDescription.h"
 
 namespace tgfx {
 /**

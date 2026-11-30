@@ -23,7 +23,6 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/UniformHandler.h"
 #include "gpu/glsl/GLSLFragmentShaderBuilder.h"
-#include "gpu/ir/ProgramDescription.h"
 
 namespace tgfx {
 class GLSLProgramBuilder : public ProgramBuilder {

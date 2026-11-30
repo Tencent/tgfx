@@ -23,7 +23,6 @@
 #include <string>
 #include <string_view>
 #include "GeneratedOperators.h"
-#include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
 
@@ -91,12 +90,6 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
       fragBuilder->onAfterChildProcEmitCode();
       const bool tiledRead = described && !tiled.plainRead;
       if (described && (!tiledRead || (!tiled.subsetName.empty() && !tiled.clampName.empty()))) {
-        const auto samplerName = args.uniformHandler->getSamplerVariable(childSamplers[0]).name();
-        const std::string subset = tiledRead ? tiled.subsetName : std::string("vec4(0.0)");
-        const std::string clamp = tiledRead ? tiled.clampName : std::string("vec4(0.0)");
-        const std::string dimension = tiledRead && !tiled.dimensionName.empty()
-                                          ? tiled.dimensionName
-                                          : std::string("vec2(1.0)");
         if (args.irBuilder == nullptr) {
           return;
         }
@@ -144,43 +137,6 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
           return;
         }
         args.irBuilder->StoreOutput(args.outputValue, result);
-        std::string expression = {};
-        std::string error = {};
-        if (!GLSLOperatorEmitter::EmitCall(args.irBuilder->IR(), result, &expression, &error)) {
-          args.irBuilder->MarkFailed(error);
-          return;
-        }
-        std::vector<ValueRef> callArgs = {samplerName,
-                                          childCoords[0].name(),
-                                          names.tapStep,
-                                          names.tapRadius,
-                                          subset,
-                                          "0",
-                                          std::to_string(tiledSource),
-                                          std::to_string(modeX),
-                                          std::to_string(modeY),
-                                          subset,
-                                          clamp,
-                                          dimension,
-                                          std::to_string(seamBlend),
-                                          std::to_string(borderPass)};
-        callArgs.push_back(names.kernelSlot0);
-        callArgs.push_back(names.kernelSlot1);
-        callArgs.push_back(names.kernelSlot2);
-        callArgs.push_back(names.kernelSlot3);
-        callArgs.push_back(names.kernelSlot4);
-        callArgs.push_back(names.kernelSlot5);
-        callArgs.push_back(names.kernelSlot6);
-        callArgs.push_back(names.kernelSlot7);
-        callArgs.push_back(names.kernelSlot8);
-        callArgs.push_back(names.kernelSlot9);
-        callArgs.push_back(names.kernelSlot10);
-        callArgs.push_back(names.kernelSlot11);
-        callArgs.push_back(names.kernelSlot12);
-        callArgs.push_back(names.kernelSlot13);
-        callArgs.push_back(names.kernelSlot14);
-        callArgs.push_back(names.kernelSlot15);
-        callArgs.push_back(names.kernelSlot16);
         return;
       }
     }

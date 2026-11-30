@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 #include "ShaderBuilder.h"
-#include "gpu/ir/ProgramDescription.h"
+#include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
 static const std::string RTAdjustName = "tgfx_RTAdjust";

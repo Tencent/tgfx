@@ -21,7 +21,6 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "gpu/ir/ProgramDescription.h"
 #include "gpu/ir/ProgramIR.h"
 #include "tgfx/gpu/ShaderStage.h"
 
