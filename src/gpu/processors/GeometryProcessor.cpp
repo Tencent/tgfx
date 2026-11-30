@@ -85,7 +85,8 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
     const SLType varyingType = CoordinateBinder::VaryingType(hasPerspective);
     auto varying = varyingHandler->addVarying(CoordinateBinder::VaryingName(static_cast<size_t>(i)),
                                               varyingType);
-    transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType, varying.id());
+    transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType, varying.id(),
+                                                         varying.value());
     // For perspective: pass vec3 directly, division happens in fragment shader.
     // For non-perspective: compute vec2 directly as an optimization.
     if (args.irBuilder != nullptr) {
@@ -107,9 +108,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
       const auto coord = hasPerspective
                              ? transformed
                              : args.irBuilder->CreateSwizzle(transformed, SLType::Float2, "xy");
-      const auto varyingValue = args.irBuilder->AddVarying(
-          {varying.name(), varyingType, Precision::High, 0, varying.isFlat()});
-      args.irBuilder->StoreVarying({varyingValue, ""}, coord);
+      args.irBuilder->StoreVarying({varying.value(), ""}, coord);
     }
     onEmitTransform(args, vertexBuilder, varyingHandler, uniformHandler, uniName, hasPerspective,
                     i);
@@ -148,11 +147,9 @@ void GeometryProcessor::emitVaryingIR(EmitArgs& args, const Varying& varying,
   if (ir == nullptr) {
     return;
   }
-  const auto varyingValue =
-      ir->AddVarying({varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});
   const auto sourceValue =
       ir->InternValue(source.name(), source.type(), Precision::High, IRValueKind::Attribute);
-  ir->StoreVarying({varyingValue, ""}, sourceValue);
+  ir->StoreVarying({varying.value(), ""}, sourceValue);
 }
 
 }  // namespace tgfx

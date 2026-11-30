@@ -60,8 +60,8 @@ class GeometryProcessor : public Processor {
     }
 
     void specifyCoordsForCurrCoordTransform(const std::string& name, SLType type,
-                                            VaryingID varying) {
-      transformedCoordVars->push_back({name, type, varying});
+                                            VaryingID varying, ValueID fsValue) {
+      transformedCoordVars->push_back({name, type, varying, fsValue});
     }
 
    private:

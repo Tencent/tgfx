@@ -94,8 +94,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
-      const auto colorValue = ir->InternValue(colorVar.fsIn(), SLType::Float4, Precision::High,
-                                              IRValueKind::Varying);
+      const auto colorValue = colorVar.value();
       const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
@@ -104,8 +103,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto samplerValue = ir->InternValue(samplerVariableName, SLType::Texture2DSampler,
                                               Precision::Default, IRValueKind::Sampler);
     if (samplerValue != INVALID_VALUE_ID) {
-      const auto textureCoordsIn = ir->InternValue(samplerVarying.fsIn(), SLType::Float2,
-                                                   Precision::High, IRValueKind::Varying);
+      const auto textureCoordsIn = samplerVarying.value();
       const auto textTexel = ir->CreateTextureSample(samplerValue, textureCoordsIn,
                                                      SLType::Float4, "textTexel",
                                                      SLType::Texture2DSampler, readSwizzle);

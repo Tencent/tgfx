@@ -28,6 +28,13 @@ class ProgramIRBuilder;
 
 static constexpr char CUSTOM_COLOR_OUTPUT_NAME[] = "tgfx_FragColor";
 
+/// A transformed coordinate the fragment stage reads: the IR value (the transform varying
+/// itself, or the persp-divided local) beside the name the text route prints.
+struct TextCoord {
+  ValueID value = INVALID_VALUE_ID;
+  std::string name = {};
+};
+
 struct TextureReadResult {
   std::string name = {};
   ValueID value = INVALID_VALUE_ID;
@@ -68,7 +75,7 @@ class FragmentShaderBuilder : public ShaderBuilder {
    * name of the resulting 2D coordinate. A Float2 coordinate needs no division and is returned
    * unchanged.
    */
-  std::string emitPerspTextCoord(const CoordValue& coordVar);
+  TextCoord emitPerspTextCoord(const CoordValue& coordVar);
 
   /**
    * Registers the subset clamps that precede a texture read: the strict-constraint clamp when

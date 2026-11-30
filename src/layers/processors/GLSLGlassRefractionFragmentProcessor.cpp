@@ -50,19 +50,17 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   auto ir = args.irBuilder;
   const auto sampler = args.samplerValue((*args.textureSamplers)[0]);
-  const auto texCoordName = args.fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  if (sampler == INVALID_VALUE_ID || texCoordName.empty()) {
+  const auto texCoord = args.fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  if (sampler == INVALID_VALUE_ID || texCoord.value == INVALID_VALUE_ID) {
     ir->MarkFailed("the glass refraction inputs have no IR values");
     return;
   }
   GlassRefractionOp::EnsureUniforms(ir);
-  const auto texCoord =
-      ir->InternValue(texCoordName, SLType::Float2, Precision::High, IRValueKind::Varying);
   const auto offsets =
       ir->AddOpUniform("GlassOpticsP2", SLType::Float4, ShaderStage::Fragment);
   const auto mapping =
       ir->AddOpUniform("GlassOpticsP3", SLType::Float4, ShaderStage::Fragment);
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, texCoord,
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, texCoord.value,
                                        ir->CreateSwizzle(offsets, SLType::Float2, "xy"));
   const auto glassUV =
       ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, scaled,
@@ -80,7 +78,7 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   const int32_t dispersionOn = params.dispersion >= 0.01f ? 1 : 0;
   const int32_t lightingOn = params.lightIntensity > 0.0f ? 1 : 0;
   ir->StoreOutput(args.outputValue,
-                  GlassRefractionOp::Emit(ir,  sampler, texCoord,
+                  GlassRefractionOp::Emit(ir, sampler, texCoord.value,
                                           geometry, udfShape, dispersionOn, lightingOn));
 }
 

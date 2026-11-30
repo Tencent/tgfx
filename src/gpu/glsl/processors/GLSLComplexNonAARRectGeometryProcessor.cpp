@@ -94,24 +94,18 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
-      const auto colorValue = ir->InternValue(colorVarying.fsIn(), SLType::Float4,
-                                              Precision::High, IRValueKind::Varying);
+      const auto colorValue = colorVarying.value();
       const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     }
-    const auto localCoordIn = ir->InternValue(localCoordVarying.fsIn(), SLType::Float2,
-                                              Precision::High, IRValueKind::Varying);
-    const auto boundsIn = ir->InternValue(boundsVarying.fsIn(), SLType::Float4, Precision::High,
-                                          IRValueKind::Varying);
-    const auto xRadiiIn = ir->InternValue(xRadiiVarying.fsIn(), SLType::Float4, Precision::High,
-                                          IRValueKind::Varying);
-    const auto yRadiiIn = ir->InternValue(yRadiiVarying.fsIn(), SLType::Float4, Precision::High,
-                                          IRValueKind::Varying);
+    const auto localCoordIn = localCoordVarying.value();
+    const auto boundsIn = boundsVarying.value();
+    const auto xRadiiIn = xRadiiVarying.value();
+    const auto yRadiiIn = yRadiiVarying.value();
     ValueID strokeWidthIn = INVALID_VALUE_ID;
     if (stroke) {
-      strokeWidthIn = ir->InternValue(strokeWidthVarying.fsIn(), SLType::Float2, Precision::High,
-                                      IRValueKind::Varying);
+      strokeWidthIn = strokeWidthVarying.value();
     } else {
       const auto zero = ir->CreateConstant(0.0f);
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});

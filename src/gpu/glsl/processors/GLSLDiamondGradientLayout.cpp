@@ -31,14 +31,12 @@ GLSLDiamondGradientLayout::GLSLDiamondGradientLayout(Matrix matrix)
 
 void GLSLDiamondGradientLayout::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  const auto coordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
   if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
-    const auto coord =
-        ir->InternValue(coordName, SLType::Float2, Precision::High, IRValueKind::Varying);
-    const auto t = DiamondGradientOp::Emit(ir,  coord);
+    const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
+    const auto t = DiamondGradientOp::Emit(ir, coord);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
     const auto position = ir->CreateConstruct(SLType::Float4, {t, one, zero, zero});

@@ -420,7 +420,8 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     // emit a transparent color as the output color.
     return;
   }
-  auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  const auto texCoordText = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto texCoordName = texCoordText.name;
   if (args.coordFunc) {
     texCoordName = args.coordFunc(texCoordName);
   }

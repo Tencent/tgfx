@@ -27,10 +27,10 @@ Varying VaryingHandler::addVarying(const std::string& name, SLType type, bool is
   varying._name = programBuilder->nameVariable(name);
   varying._id = static_cast<VaryingID>(varyings.size());
   varying._isFlat = isFlat;
+  const auto value = programBuilder->registerVarying(varying._name, type, isFlat);
+  varying._value = value;
   varyings.push_back(std::move(varying));
-  const auto& added = varyings.back();
-  programBuilder->registerVarying(added.name(), added.type(), added.isFlat());
-  return added;
+  return varyings.back();
 }
 
 }  // namespace tgfx

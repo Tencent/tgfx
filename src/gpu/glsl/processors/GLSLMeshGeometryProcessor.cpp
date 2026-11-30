@@ -94,8 +94,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
     emitOutputColorIR(ir, colorUniformName, false, args.outputColor);
     }
     if (hasCoverage) {
-      const auto coverageIn = ir->InternValue(coverageVar.fsIn(), SLType::Float, Precision::High,
-                                              IRValueKind::Varying);
+      const auto coverageIn = coverageVar.value();
     emitOutputCoverageIR(ir, coverageIn, false, args.outputCoverage);
     } else {
     emitOutputCoverageIR(ir, one, false, args.outputCoverage);

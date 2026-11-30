@@ -48,8 +48,8 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   auto colorName = args.uniformHandler->addUniform("Color", UniformFormat::Float4,
                                                    ShaderStage::Fragment);
 
-  auto shadowCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  auto maskCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]);
+  const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
+  const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]).value;
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
@@ -58,12 +58,8 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto maskCoord =
-      ir->InternValue(maskCoordName, SLType::Float2, Precision::High, IRValueKind::Varying);
   const auto maskHalf =
       ir->InternValue(maskHalfName, SLType::Float2, Precision::High, IRValueKind::Uniform);
-  const auto shadowCoord =
-      ir->InternValue(shadowCoordName, SLType::Float2, Precision::High, IRValueKind::Varying);
   const auto shadowHalf =
       ir->InternValue(shadowHalfName, SLType::Float2, Precision::High, IRValueKind::Uniform);
   const auto blur = ShapeBlurRectCoverageOp::Emit(ir,  maskCoord,

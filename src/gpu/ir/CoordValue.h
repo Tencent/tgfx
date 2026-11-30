@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <string>
 #include "gpu/SLType.h"
+#include "gpu/ir/ValueRef.h"
 
 namespace tgfx {
 
@@ -34,6 +35,13 @@ struct CoordValue {
   std::string coordName = {};
   SLType coordType = SLType::Void;
   VaryingID varying = INVALID_VARYING;
+  /// The IR value the fragment stage reads: the transform varying itself, so the printers and
+  /// the processors cannot drift onto different values for the same coordinate.
+  ValueID fsValue = INVALID_VALUE_ID;
+
+  ValueID value() const {
+    return fsValue;
+  }
 
   const std::string& name() const {
     return coordName;

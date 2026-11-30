@@ -105,8 +105,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
       ir->StoreOutput(colorOutput, color4);
     }
     if (aa == AAType::Coverage) {
-      const auto coverageIn = ir->InternValue(coverageVar.fsIn(), SLType::Float, Precision::High,
-                                              IRValueKind::Varying);
+      const auto coverageIn = coverageVar.value();
     emitOutputCoverageIR(ir, coverageIn, false, args.outputCoverage);
     } else {
     emitOutputCoverageIR(ir, one, false, args.outputCoverage);

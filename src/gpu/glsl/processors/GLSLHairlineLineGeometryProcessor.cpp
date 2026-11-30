@@ -64,7 +64,7 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->SetStage(ShaderStage::Fragment);
     emitOutputColorIR(ir, colorName, false, args.outputColor);
     const auto edgeValue =
-        ir->InternValue(edgeVarying.fsIn(), SLType::Float, Precision::High, IRValueKind::Varying);
+        edgeVarying.value();
     const auto coverageResult = HairlineLineCoverageOp::Emit(
         ir,  edgeValue, aaType == AAType::Coverage ? 1 : 0);
     emitOutputCoverageIR(ir, coverageResult, false, args.outputCoverage);

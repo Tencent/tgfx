@@ -22,6 +22,7 @@
 #include "gpu/ShaderVar.h"
 #include "gpu/SLType.h"
 #include "gpu/ir/CoordValue.h"
+#include "gpu/ir/ValueRef.h"
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
@@ -49,6 +50,12 @@ class Varying {
     return _id;
   }
 
+  /// The IR value this varying reads and writes: one id serves both stages, so the vertex
+  /// store and the fragment read cannot drift onto different values.
+  ValueID value() const {
+    return _value;
+  }
+
   bool isFlat() const {
     return _isFlat;
   }
@@ -57,6 +64,7 @@ class Varying {
   SLType _type = SLType::Void;
   std::string _name;
   VaryingID _id = INVALID_VARYING;
+  ValueID _value = INVALID_VALUE_ID;
   bool _isFlat = false;
 
   friend class VaryingHandler;

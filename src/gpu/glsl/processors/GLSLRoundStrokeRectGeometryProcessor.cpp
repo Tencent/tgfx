@@ -78,22 +78,18 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
-      const auto colorValue = ir->InternValue(colorVar.fsIn(), SLType::Float4, Precision::High,
-                                              IRValueKind::Varying);
+      const auto colorValue = colorVar.value();
       const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     }
-    const auto offsetsValue = ir->InternValue(ellipseOffsets.fsIn(), SLType::Float2, Precision::High,
-                                              IRValueKind::Varying);
+    const auto offsetsValue = ellipseOffsets.value();
     ValueID radiiValue = INVALID_VALUE_ID;
     ValueID coverageValue = INVALID_VALUE_ID;
     int32_t aaFlag = 0;
     if (aaType == AAType::Coverage) {
-      radiiValue = ir->InternValue(ellipseRadii.fsIn(), SLType::Float2, Precision::High,
-                                   IRValueKind::Varying);
-      coverageValue = ir->InternValue(coverageVar.fsIn(), SLType::Float, Precision::High,
-                                      IRValueKind::Varying);
+      radiiValue = ellipseRadii.value();
+      coverageValue = coverageVar.value();
       aaFlag = 1;
     } else {
       const auto zero = ir->CreateConstant(0.0f);

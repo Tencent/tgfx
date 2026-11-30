@@ -54,7 +54,6 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto colorName = args.uniformHandler->addUniform("Color", UniformFormat::Float4,
                                                    ShaderStage::Fragment);
 
-  auto coordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
@@ -63,8 +62,7 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto coord =
-      ir->InternValue(coordName, SLType::Float2, Precision::High, IRValueKind::Varying);
+  const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
   const auto halfSize =
       ir->InternValue(halfSizeName, SLType::Float2, Precision::High, IRValueKind::Uniform);
   const auto corner =

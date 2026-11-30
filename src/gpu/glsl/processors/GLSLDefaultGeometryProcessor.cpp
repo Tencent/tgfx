@@ -60,8 +60,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
           coverage.name(), SLType::Float, Precision::High, IRValueKind::Attribute);
       args.irBuilder->StoreVarying({coverageVarying, ""}, coverageValue);
       args.irBuilder->SetStage(ShaderStage::Fragment);
-      const auto coverageInput = args.irBuilder->InternValue(coverageVar.fsIn(), SLType::Float,
-                                                             Precision::High, IRValueKind::Varying);
+      const auto coverageInput = coverageVar.value();
       const auto coverage4 = args.irBuilder->CreateConstruct(
           SLType::Float4, {coverageInput, coverageInput, coverageInput, coverageInput});
       const auto coverageOutput = args.irBuilder->CreateValue(

@@ -85,22 +85,17 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
-      const auto colorValue = ir->InternValue(colorVarying.fsIn(), SLType::Float4,
-                                              Precision::High, IRValueKind::Varying);
+      const auto colorValue = colorVarying.value();
       const auto colorOutput = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     }
-    const auto offsetsIn = ir->InternValue(ellipseOffsets.fsIn(), SLType::Float2, Precision::High,
-                                           IRValueKind::Varying);
-    const auto radiiIn = ir->InternValue(ellipseRadii.fsIn(), SLType::Float4, Precision::High,
-                                         IRValueKind::Varying);
-    const auto edgeDistIn = ir->InternValue(edgeDist.fsIn(), SLType::Float2, Precision::High,
-                                            IRValueKind::Varying);
+    const auto offsetsIn = ellipseOffsets.value();
+    const auto radiiIn = ellipseRadii.value();
+    const auto edgeDistIn = edgeDist.value();
     ValueID strokeWidthIn = INVALID_VALUE_ID;
     if (stroke) {
-      strokeWidthIn = ir->InternValue(strokeWidthVarying.fsIn(), SLType::Float2, Precision::High,
-                                      IRValueKind::Varying);
+      strokeWidthIn = strokeWidthVarying.value();
     } else {
       const auto zero = ir->CreateConstant(0.0f);
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});

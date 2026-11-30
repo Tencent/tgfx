@@ -113,7 +113,8 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     return;
   }
   auto& textureSampler = (*args.textureSamplers)[0];
-  auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  const auto texCoordText = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto texCoordName = texCoordText.name;
   if (args.coordFunc) {
     texCoordName = args.coordFunc(texCoordName);
   }
@@ -251,7 +252,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto uniformHandler = args.uniformHandler;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  const auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  const auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).name;
   std::string subsetName = "";
   if (needSubset()) {
     subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);

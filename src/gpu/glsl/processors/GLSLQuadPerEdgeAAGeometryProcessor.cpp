@@ -69,7 +69,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->SetStage(ShaderStage::Fragment);
     if (aa == AAType::Coverage) {
       const auto coverageIn =
-          ir->InternValue(coverageVar.fsIn(), SLType::Float, Precision::High, IRValueKind::Varying);
+          coverageVar.value();
       emitOutputCoverageIR(ir, coverageIn, false, args.outputCoverage);
     } else {
       const auto one = ir->CreateConstant(1.0f);
