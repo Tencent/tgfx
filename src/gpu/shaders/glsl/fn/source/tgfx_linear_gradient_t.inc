@@ -3,6 +3,6 @@
 //@function tgfxLinearGradientT
 //@op LinearGradient
 //@frag
-float tgfxLinearGradientT(highp vec2 coord /*@in*/) {
+highp float tgfxLinearGradientT(highp vec2 coord /*@in*/) {
   return coord.x + 1.0000000000000001e-05;
 }

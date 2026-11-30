@@ -2,6 +2,6 @@
 //@function tgfxDiamondGradientT
 //@op DiamondGradient
 //@frag
-float tgfxDiamondGradientT(highp vec2 coord /*@in*/) {
+highp float tgfxDiamondGradientT(highp vec2 coord /*@in*/) {
   return max(abs(coord.x), abs(coord.y));
 }
