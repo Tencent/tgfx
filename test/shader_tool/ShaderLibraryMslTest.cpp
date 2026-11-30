@@ -86,7 +86,8 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   StageCache cache;
   StageCompiler compiler(&cache);
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, &error))
+  ASSERT_TRUE(
+      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
@@ -118,7 +119,8 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   StageCache cache;
   StageCompiler compiler(&cache);
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, &error))
+  ASSERT_TRUE(
+      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
