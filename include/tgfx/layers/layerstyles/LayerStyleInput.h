@@ -104,8 +104,7 @@ class GeometryInputSource : public StyleInputSource {
    */
   static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
                                                    float contentScale,
-                                                   std::shared_ptr<ColorSpace> colorSpace,
-                                                   const Rect* fallbackBounds = nullptr);
+                                                   std::shared_ptr<ColorSpace> colorSpace);
 
   /** The same recording, rasterized for a GPU cache; the offset and shape are carried over. */
   std::shared_ptr<GeometryInputSource> makeRasterized() const;

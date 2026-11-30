@@ -29,8 +29,7 @@
 namespace tgfx {
 
 std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
-    std::shared_ptr<Picture> picture, float contentScale, std::shared_ptr<ColorSpace> colorSpace,
-    const Rect* fallbackBounds) {
+    std::shared_ptr<Picture> picture, float contentScale, std::shared_ptr<ColorSpace> colorSpace) {
   if (picture == nullptr) {
     return nullptr;
   }
@@ -42,11 +41,6 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
       shape.has_value() && shape->shape != nullptr ? shape->getBounds() : Rect::MakeEmpty();
   if (!bounds.isEmpty()) {
     bounds.scale(contentScale, contentScale);
-  } else if (picture->hasUnboundedFill()) {
-    if (fallbackBounds == nullptr || fallbackBounds->isEmpty()) {
-      return nullptr;
-    }
-    bounds = *fallbackBounds;
   } else {
     // Rejected shapes still need the recording's tight extent for styles whose geometry cannot be
     // represented as one outline, such as strokes or image-sampled painters.

@@ -773,6 +773,7 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
         continue;
       }
     }
+    // Inverted masks retain the complement, so their bounds cannot clip the child.
     if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
       auto maskRelativeMatrix = child->_mask->getRelativeMatrix3D(child.get());
       maskRelativeMatrix.postConcat(childMatrix);
@@ -1355,17 +1356,9 @@ std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float
     return nullptr;
   }
   auto imageOffset = Point::Zero();
-  std::optional<Rect> fallbackBounds = std::nullopt;
   Rect bounds = Rect::MakeEmpty();
   const Rect* imageBounds = nullptr;
-  if (picture->hasUnboundedFill()) {
-    fallbackBounds = getStyleSourceFallbackBounds(args, contentScale);
-    if (!fallbackBounds.has_value()) {
-      return nullptr;
-    }
-    bounds = *fallbackBounds;
-    imageBounds = &bounds;
-  } else if (useTightBounds) {
+  if (useTightBounds) {
     bounds = MeasureContext::GetTightBounds(picture);
     imageBounds = &bounds;
   }
@@ -1378,30 +1371,6 @@ std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float
     *contourMatchesContent = allMatch;
   }
   return image;
-}
-
-std::optional<Rect> Layer::getStyleSourceFallbackBounds(const DrawArgs& args, float contentScale) {
-  Rect localBounds = Rect::MakeEmpty();
-  if (args.renderRects != nullptr && !args.renderRects->empty()) {
-    // The layer lies on its local z=0 plane, so invert the plane homography instead of the full
-    // 3D transform. A full inverse would map world points through a local z the layer never uses.
-    auto planeMatrix = getGlobalMatrix().asMatrix();
-    Matrix globalToLocal = {};
-    if (!planeMatrix.invert(&globalToLocal)) {
-      return std::nullopt;
-    }
-    for (const auto& renderRect : *args.renderRects) {
-      localBounds.join(globalToLocal.mapRect(renderRect));
-    }
-  } else {
-    localBounds = computeBounds(Matrix3D::I(), false, true);
-  }
-  if (localBounds.isEmpty()) {
-    return std::nullopt;
-  }
-  localBounds.scale(contentScale, contentScale);
-  localBounds.roundOut();
-  return localBounds;
 }
 
 std::shared_ptr<GeometryInputSource> Layer::getGeometryImage(const DrawArgs& args,
@@ -1424,12 +1393,7 @@ std::shared_ptr<GeometryInputSource> Layer::getGeometryImage(const DrawArgs& arg
     return nullptr;
   }
   // The source owns the pairing: the raster and the shape are read from this one picture.
-  std::optional<Rect> fallbackBounds = std::nullopt;
-  if (picture->hasUnboundedFill()) {
-    fallbackBounds = getStyleSourceFallbackBounds(args, contentScale);
-  }
-  return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace,
-                                   fallbackBounds.has_value() ? &*fallbackBounds : nullptr);
+  return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace);
 }
 
 bool Layer::shouldPassThroughBackground(BlendMode blendMode) const {
@@ -2295,6 +2259,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
     if (child->_scrollRect) {
       clipRect = *child->_scrollRect;
     }
+    // Inverted masks retain the complement, so their bounds cannot clip the child.
     if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
       auto maskBounds = child->_mask->getBounds(child.get());
       if (clipRect.has_value()) {

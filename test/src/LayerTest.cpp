@@ -8735,7 +8735,7 @@ TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {
   }
 }
 
-TGFX_TEST_PRIVATE(LayerTest, GeometrySourceUsesFiniteBoundsForUnboundedFill) {
+TGFX_TEST_PRIVATE(LayerTest, EmptyInverseGeometryDoesNotUseRenderRectsAsExtent) {
   auto layer = ShapeLayer::Make();
   Path inversePath = {};
   inversePath.setFillType(PathFillType::InverseWinding);
@@ -8753,48 +8753,64 @@ TGFX_TEST_PRIVATE(LayerTest, GeometrySourceUsesFiniteBoundsForUnboundedFill) {
   layer->addChild(child);
   layer->setLayerStyles({GlassStyle::Make(100, 65, 4, 60, 30, 45, 90)});
 
-  std::vector<Rect> renderRects = {Rect::MakeWH(300.0f, 200.0f)};
-  DrawArgs args = {};
-  args.renderRects = &renderRects;
-  TGFX_PRIVATE_ACCESS(
-      auto fallback = layer->getStyleSourceFallbackBounds(args, 1.0f);
-      ASSERT_TRUE(fallback.has_value()); EXPECT_EQ(*fallback, renderRects[0]);
-      auto content = layer->getContent(); ASSERT_TRUE(content != nullptr);
-      OpaqueContext opaqueContext; auto* canvas = opaqueContext.beginRecording();
-      content->drawContour(canvas, true, true);
-      auto geometryPicture = opaqueContext.finishRecordingAsPicture();
-      ASSERT_TRUE(geometryPicture != nullptr); EXPECT_TRUE(geometryPicture->hasUnboundedFill());
-      auto geometrySource = layer->getGeometryImage(args, 1.0f);
-      ASSERT_TRUE(geometrySource != nullptr); ASSERT_TRUE(geometrySource->image() != nullptr);
-      auto source = layer->getLayerStyleSource(args, Matrix::I(), 1.0f);
-      ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
-      ASSERT_TRUE(source->groups[0]->geometry != nullptr);
-      auto geometry = source->groups[0]->geometry->image(); ASSERT_TRUE(geometry != nullptr);
-      EXPECT_EQ(geometry->width(), 300); EXPECT_EQ(geometry->height(), 200);
-      Point contourOffset = {}; bool contourMatchesContent = false;
-      auto contour =
-          layer->getContentContourImage(args, 1.0f, &contourOffset, &contourMatchesContent, true);
-      ASSERT_TRUE(contour != nullptr); EXPECT_EQ(contourOffset, Point::Zero());
-      EXPECT_EQ(contour->width(), 300); EXPECT_EQ(contour->height(), 200);)
+  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_TRUE(content != nullptr);
+                      OpaqueContext opaqueContext; auto* canvas = opaqueContext.beginRecording();
+                      content->drawContour(canvas, true, true);
+                      auto geometryPicture = opaqueContext.finishRecordingAsPicture();
+                      ASSERT_TRUE(geometryPicture != nullptr);
+                      EXPECT_TRUE(geometryPicture->hasUnboundedFill());)
+
+  for (const auto& renderRect :
+       {Rect::MakeWH(300.0f, 200.0f), Rect::MakeXYWH(20.0f, 20.0f, 80.0f, 60.0f)}) {
+    std::vector<Rect> renderRects = {renderRect};
+    DrawArgs args = {};
+    args.renderRects = &renderRects;
+    TGFX_PRIVATE_ACCESS(
+        EXPECT_EQ(layer->getGeometryImage(args, 1.0f), nullptr)
+            << "an empty inverse outline must not acquire a physical size from the dirty region";
+        Point contourOffset = {}; bool contourMatchesContent = false;
+        auto contour =
+            layer->getContentContourImage(args, 1.0f, &contourOffset, &contourMatchesContent, true);
+        ASSERT_TRUE(contour != nullptr); EXPECT_EQ(contourOffset, Point::Make(10.0f, 10.0f));
+        EXPECT_EQ(contour->width(), 40); EXPECT_EQ(contour->height(), 40);)
+  }
 }
 
-TGFX_TEST_PRIVATE(LayerTest, StyleSourceFallbackUsesProjectedPlaneInverse) {
-  auto parent = Layer::Make();
-  parent->setPreserve3D(true);
+TGFX_TEST_PRIVATE(LayerTest, InverseGeometryExtentIgnoresRenderRects) {
   auto layer = ShapeLayer::Make();
-  layer->setPreserve3D(true);
-  layer->setMatrix3D(Matrix3D::MakeRotate({1.0f, 0.0f, 0.0f}, 60.0f));
-  parent->addChild(layer);
+  Path path = {};
+  path.moveTo(10.0f, 20.0f);
+  path.lineTo(110.0f, 20.0f);
+  path.lineTo(10.0f, 100.0f);
+  path.close();
+  path.setFillType(PathFillType::InverseWinding);
+  layer->setPath(std::move(path));
+  layer->setFillStyle(ShapeStyle::Make(Color::White()));
+  layer->setLayerStyles({GlassStyle::Make(100, 65, 4, 60, 30, 45, 90)});
 
-  std::vector<Rect> renderRects = {Rect::MakeWH(200.0f, 200.0f)};
-  DrawArgs args = {};
-  args.renderRects = &renderRects;
-  TGFX_PRIVATE_ACCESS(
-      auto fallback = layer->getStyleSourceFallbackBounds(args, 1.0f);
-      ASSERT_TRUE(fallback.has_value()); EXPECT_NEAR(fallback->left, 0.0f, 0.1f);
-      EXPECT_NEAR(fallback->top, 0.0f, 0.1f); EXPECT_NEAR(fallback->right, 200.0f, 0.1f);
-      EXPECT_NEAR(fallback->height(), 400.0f, 1.0f)
-      << "the fallback must invert the layer plane projection, not the full 3D transform";)
+  for (const auto& renderRect :
+       {Rect::MakeWH(300.0f, 200.0f), Rect::MakeXYWH(20.0f, 30.0f, 40.0f, 40.0f)}) {
+    std::vector<Rect> renderRects = {renderRect};
+    DrawArgs args = {};
+    args.renderRects = &renderRects;
+    for (float scale : {0.25f, 1.0f, 2.0f}) {
+      auto expectedBounds = Rect::MakeXYWH(10.0f, 20.0f, 100.0f, 80.0f);
+      expectedBounds.scale(scale, scale);
+      expectedBounds.roundOut();
+      TGFX_PRIVATE_ACCESS(
+          auto geometry = layer->getGeometryImage(args, scale); ASSERT_TRUE(geometry != nullptr);
+          ASSERT_TRUE(geometry->image() != nullptr);
+          EXPECT_EQ(geometry->imageOffset(), Point::Make(expectedBounds.left, expectedBounds.top));
+          EXPECT_EQ(geometry->image()->width(), static_cast<int>(expectedBounds.width()));
+          EXPECT_EQ(geometry->image()->height(), static_cast<int>(expectedBounds.height()));
+          Point contourOffset = {}; bool contourMatchesContent = false;
+          auto contour = layer->getContentContourImage(args, scale, &contourOffset,
+                                                       &contourMatchesContent, true);
+          ASSERT_TRUE(contour != nullptr); EXPECT_EQ(contourOffset, geometry->imageOffset());
+          EXPECT_EQ(contour->width(), geometry->image()->width());
+          EXPECT_EQ(contour->height(), geometry->image()->height());)
+    }
+  }
 }
 
 static std::vector<uint8_t> RenderPooledGlass(Context* context, bool unrelatedGlyph,
