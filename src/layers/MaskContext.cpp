@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MaskContext.h"
+#include "core/PathRef.h"
 #include "core/utils/Log.h"
 #include "tgfx/core/Canvas.h"
 
@@ -100,7 +101,7 @@ bool MaskContext::finish(Path* result) {
         DEBUG_ASSERT(false);
         break;
       case ClipState::WideOpen:
-        if (!maskPath.addPath(record.path, PathOp::Union)) {
+        if (!PathRef::AccumulateUnion(maskPath, record.path)) {
           return false;
         }
         break;
@@ -111,7 +112,7 @@ bool MaskContext::finish(Path* result) {
           break;
         }
         if (clipBounds.contains(pathBounds)) {
-          if (!maskPath.addPath(record.path, PathOp::Union)) {
+          if (!PathRef::AccumulateUnion(maskPath, record.path)) {
             return false;
           }
           break;
@@ -129,7 +130,7 @@ bool MaskContext::finish(Path* result) {
         if (!clippedPath.addPath(record.path, PathOp::Intersect)) {
           return false;
         }
-        if (!maskPath.addPath(clippedPath, PathOp::Union)) {
+        if (!PathRef::AccumulateUnion(maskPath, clippedPath)) {
           return false;
         }
         break;

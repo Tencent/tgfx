@@ -956,6 +956,38 @@ TGFX_TEST(PathTest, UnionWithEmptySourceMergesOverlappingContours) {
   ExpectOverlappingRectsMerged(path);
 }
 
+TGFX_TEST(PathTest, AccumulatedUnionKeepsDisjointPathsConcatenating) {
+  // Area-only accumulators take the first outline as the base. Starting with a boolean pass would
+  // leave an even-odd result behind, and every later Winding operand would run the boolean path
+  // even when its bounds are disjoint, turning a linear accumulation into a super-linear one.
+  Path path = {};
+  for (int i = 0; i < 4; i++) {
+    Path rect = {};
+    rect.addRect(Rect::MakeXYWH(i * 100.0f, 0.0f, 10.0f, 10.0f));
+    ASSERT_TRUE(PathRef::AccumulateUnion(path, rect));
+  }
+  EXPECT_EQ(path.getFillType(), PathFillType::Winding);
+  EXPECT_EQ(CountMoveVerbs(path), 4) << "disjoint outlines must be appended, not merged";
+}
+
+TGFX_TEST(PathTest, AccumulatedUnionSkipsEmptyOperands) {
+  Path path = {};
+  ASSERT_TRUE(PathRef::AccumulateUnion(path, Path{}));
+  EXPECT_TRUE(path.isEmpty()) << "an empty operand must not start the accumulation";
+  Path rect = {};
+  rect.addRect(Rect::MakeLTRB(0.0f, 0.0f, 10.0f, 10.0f));
+  ASSERT_TRUE(PathRef::AccumulateUnion(path, rect));
+  ASSERT_TRUE(PathRef::AccumulateUnion(path, Path{}));
+  EXPECT_EQ(path.getFillType(), PathFillType::Winding);
+  EXPECT_EQ(CountMoveVerbs(path), 1);
+
+  Path inverseEmpty = {};
+  inverseEmpty.toggleInverseFillType();
+  Path plane = {};
+  ASSERT_TRUE(PathRef::AccumulateUnion(plane, inverseEmpty));
+  EXPECT_TRUE(plane.isInverseFillType()) << "an empty inverse operand fills the whole plane";
+}
+
 TGFX_TEST(PathTest, UnionOfDisjointPathsStillConcatenates) {
   // Empty operands are the only union inputs that must not take the concatenation shortcut: two
   // non-empty outlines with disjoint bounds are still concatenated, which keeps the sources' rule

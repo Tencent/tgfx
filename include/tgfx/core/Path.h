@@ -382,7 +382,8 @@ class Path {
    * Adds a src to this Path.
    * @param src the Path to combine with this one.
    * @param op how to combine them. Append and Extend concatenate the outlines; the rest combine the
-   * filled areas the two paths describe.
+   * filled areas the two paths describe. A Union with an empty path still normalizes the remaining
+   * outline, so overlapping contours are merged even when one operand has no area.
    * @return false if the combination failed, in which case this Path is unchanged. Append and
    * Extend always succeed, and a true result can still drop contours that could not be resolved.
    */
