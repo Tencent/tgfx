@@ -324,23 +324,39 @@ static std::vector<TreeLevelCoverage> CollectStaleGridCoverages(
   if (staleScales.empty() || tilePool->size(TileType::Grid) == 0) {
     return coverages;
   }
-  for (auto scaleInt : staleScales) {
-    TreeLevelCoverage coverage = {};
-    coverage.zoomToRaster = ToZoomScaleFloat(scaleInt, zoomScalePrecision) / zoomScale;
-    InitCoverage(&coverage, renderRect, tileSize);
-    bool found = false;
-    for (auto tileY = coverage.startY; tileY < coverage.startY + coverage.countY; ++tileY) {
-      for (auto tileX = coverage.startX; tileX < coverage.startX + coverage.countX; ++tileX) {
-        if (auto tile = tilePool->find(TileKey::MakeGrid(tileX, tileY, scaleInt))) {
-          coverage.tileAt(tileX, tileY) = std::move(tile);
-          found = true;
-        }
-      }
-    }
-    if (found) {
-      coverages.push_back(std::move(coverage));
-    }
+  coverages.resize(staleScales.size());
+  for (size_t i = 0; i < staleScales.size(); ++i) {
+    coverages[i].zoomToRaster = ToZoomScaleFloat(staleScales[i], zoomScalePrecision) / zoomScale;
+    InitCoverage(&coverages[i], renderRect, tileSize);
   }
+  // A stale scale much finer than the current one spans far more cells than the pool holds tiles,
+  // so walk the cached grid tiles once instead of looking up every cell.
+  std::vector<bool> found(staleScales.size(), false);
+  for (const auto& key : tilePool->keysOf(TileType::Grid)) {
+    auto scale = std::find(staleScales.begin(), staleScales.end(), key.scaleInt);
+    if (scale == staleScales.end()) {
+      continue;
+    }
+    auto index = static_cast<size_t>(scale - staleScales.begin());
+    auto& coverage = coverages[index];
+    if (key.tileX < coverage.startX || key.tileX >= coverage.startX + coverage.countX ||
+        key.tileY < coverage.startY || key.tileY >= coverage.startY + coverage.countY) {
+      continue;
+    }
+    coverage.tileAt(key.tileX, key.tileY) = tilePool->find(key);
+    found[index] = true;
+  }
+  size_t kept = 0;
+  for (size_t i = 0; i < coverages.size(); ++i) {
+    if (!found[i]) {
+      continue;
+    }
+    if (kept != i) {
+      coverages[kept] = std::move(coverages[i]);
+    }
+    ++kept;
+  }
+  coverages.resize(kept);
   // A scale closer to the current one is stretched less, so it shows sharper.
   std::stable_sort(coverages.begin(), coverages.end(),
                    [](const TreeLevelCoverage& a, const TreeLevelCoverage& b) {
