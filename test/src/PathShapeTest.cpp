@@ -713,6 +713,13 @@ TGFX_TEST(PathShapeTest, ShapeFillTypeMatchesOutline) {
   EXPECT_EQ(pathA.getFillType(), PathFillType::Winding);
   EXPECT_EQ(pathA.getBounds(), Rect::MakeXYWH(0, 0, 1010, 10));
 
+  // Union with an empty shape has no second area to merge, so it is an outline normalization and
+  // reports the rule of the boolean result rather than the first operand's rule.
+  Path emptyOutline = {};
+  auto emptyShape = Shape::MakeFrom(emptyOutline);
+  ExpectRuleMatchesOutline(Shape::Merge(emptyShape, rect, PathOp::Union), "union empty+rect");
+  ExpectRuleMatchesOutline(Shape::Merge(rect, emptyShape, PathOp::Union), "union rect+empty");
+
   // Append: an empty operand drops out, and an empty inverse one fills the whole plane.
   Path emptyPath = {};
   auto empty = Shape::MakeFrom(emptyPath);

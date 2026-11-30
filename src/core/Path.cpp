@@ -534,6 +534,12 @@ bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firs
       firstFillType == PathFillType::InverseEvenOdd) {
     return false;
   }
+  // A zero-area operand makes the union an outline normalization of the other path rather than a
+  // merge of two disjoint areas: that path may still hold overlapping contours, which only the
+  // boolean pass merges.
+  if (firstBounds.isEmpty() || secondBounds.isEmpty()) {
+    return false;
+  }
   return !Rect::Intersects(firstBounds, secondBounds);
 }
 

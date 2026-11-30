@@ -903,4 +903,72 @@ TGFX_TEST(PathTest, ToWindingRejectsNonFiniteCoordinates) {
   EXPECT_EQ(path.getFillType(), PathFillType::EvenOdd) << "a failure must leave the path alone";
 }
 
+namespace {
+
+int CountMoveVerbs(const Path& path) {
+  int count = 0;
+  for (const auto& segment : path) {
+    if (segment.verb == PathVerb::Move) {
+      count++;
+    }
+  }
+  return count;
+}
+
+void AddOverlappingRects(Path* path) {
+  path->addRect(Rect::MakeLTRB(400.0f, 0.0f, 600.0f, 1000.0f));
+  path->addRect(Rect::MakeLTRB(0.0f, 400.0f, 1000.0f, 600.0f));
+}
+
+void ExpectOverlappingRectsMerged(const Path& path) {
+  EXPECT_EQ(path.getBounds(), Rect::MakeLTRB(0.0f, 0.0f, 1000.0f, 1000.0f));
+  EXPECT_EQ(CountMoveVerbs(path), 1) << "overlapping contours must be merged into one";
+  Path evenOdd = path;
+  evenOdd.setFillType(PathFillType::EvenOdd);
+  EXPECT_TRUE(evenOdd.contains(500.0f, 500.0f)) << "intersection must be filled";
+  EXPECT_TRUE(evenOdd.contains(500.0f, 100.0f)) << "first contour lost";
+  EXPECT_TRUE(evenOdd.contains(100.0f, 500.0f)) << "second contour lost";
+}
+
+}  // namespace
+
+TGFX_TEST(PathTest, UnionIntoEmptyPathMergesOverlappingContours) {
+  // Union with an empty path is how callers normalize an outline: the empty operand adds no area,
+  // so the remaining path still needs the boolean pass that merges overlapping contours. Copying
+  // its outline instead leaves both contours in place, and an even-odd fill would punch a hole
+  // through their intersection.
+  Path source = {};
+  AddOverlappingRects(&source);
+
+  Path normalized = {};
+  ASSERT_TRUE(normalized.addPath(source, PathOp::Union));
+  ASSERT_FALSE(normalized.isEmpty());
+  ExpectOverlappingRectsMerged(normalized);
+}
+
+TGFX_TEST(PathTest, UnionWithEmptySourceMergesOverlappingContours) {
+  // The empty operand can sit on either side: Union(A, empty) is still an outline normalization,
+  // not an append that leaves A's overlapping contours alone.
+  Path path = {};
+  AddOverlappingRects(&path);
+
+  ASSERT_TRUE(path.addPath(Path{}, PathOp::Union));
+  ExpectOverlappingRectsMerged(path);
+}
+
+TGFX_TEST(PathTest, UnionOfDisjointPathsStillConcatenates) {
+  // Empty operands are the only union inputs that must not take the concatenation shortcut: two
+  // non-empty outlines with disjoint bounds are still concatenated, which keeps the sources' rule
+  // instead of the even-odd result a boolean pass writes.
+  Path path = {};
+  path.addRect(Rect::MakeLTRB(0.0f, 0.0f, 10.0f, 10.0f));
+  Path far = {};
+  far.addRect(Rect::MakeLTRB(100.0f, 0.0f, 110.0f, 10.0f));
+
+  ASSERT_TRUE(path.addPath(far, PathOp::Union));
+  EXPECT_EQ(path.getFillType(), PathFillType::Winding) << "a boolean pass would report EvenOdd";
+  EXPECT_EQ(path.getBounds(), Rect::MakeLTRB(0.0f, 0.0f, 110.0f, 10.0f));
+  EXPECT_EQ(CountMoveVerbs(path), 2) << "both disjoint outlines must survive";
+}
+
 }  // namespace tgfx
