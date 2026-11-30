@@ -65,7 +65,7 @@ namespace tgfx {
 static std::pair<std::string, std::string> EmitCornerFunctions(ShaderBuilder* builder) {
   // Antialiased coverage only reads distances within the antialiasing ramp, where this iteration
   // count keeps the measured error subpixel.
-  const auto transitionDistFunc = EmitCubicBezierNewtonDistFunction(builder, 2, false);
+  const auto transitionDistFunc = EmitCubicBezierDistFunction(builder, 2, false);
   const auto transitionImplicitFunc = EmitTransitionImplicitFunction(builder);
 
   // Computes the signed distance to the smoothed circular corner, negative inside.

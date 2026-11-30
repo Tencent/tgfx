@@ -25,8 +25,8 @@
 namespace tgfx {
 class SmoothCornerBaseFunctions {
  public:
-  SmoothCornerBaseFunctions(ShaderBuilder* builder, int newtonIterations, bool needNormal)
-      : builder(builder), newtonIterations(newtonIterations), needNormal(needNormal) {
+  SmoothCornerBaseFunctions(ShaderBuilder* builder, int iterations, bool needNormal)
+      : builder(builder), iterations(iterations), needNormal(needNormal) {
   }
 
   const std::string& transitionImplicit() {
@@ -43,12 +43,11 @@ class SmoothCornerBaseFunctions {
     return ellipseImplicitFunc;
   }
 
-  const std::string& bezierNewtonDist() {
-    if (bezierNewtonDistFunc.empty()) {
-      bezierNewtonDistFunc =
-          EmitCubicBezierNewtonDistFunction(builder, newtonIterations, needNormal);
+  const std::string& bezierDist() {
+    if (bezierDistFunc.empty()) {
+      bezierDistFunc = EmitCubicBezierDistFunction(builder, iterations, needNormal);
     }
-    return bezierNewtonDistFunc;
+    return bezierDistFunc;
   }
 
   const std::string& ellipseSampsonDist() {
@@ -60,11 +59,11 @@ class SmoothCornerBaseFunctions {
 
  private:
   ShaderBuilder* builder = nullptr;
-  int newtonIterations = 0;
+  int iterations = 0;
   bool needNormal = false;
   std::string transitionImplicitFunc;
   std::string ellipseImplicitFunc;
-  std::string bezierNewtonDistFunc;
+  std::string bezierDistFunc;
   std::string ellipseSampsonDistFunc;
 };
 
@@ -148,7 +147,7 @@ static std::pair<std::string, std::string> EmitCornerFunctions(ShaderBuilder* bu
                                    coeffs.w * radius);)";
     // clang-format on
   } else {
-    const auto& transitionFunc = baseFunctions.bezierNewtonDist();
+    const auto& transitionFunc = baseFunctions.bezierDist();
     // clang-format off
     circleTransitionCode = R"(
   return )" + transitionFunc + R"((q, b0, b1, b2, b3);)";
@@ -191,7 +190,7 @@ returnType + circleCornerFunc + R"((highp vec2 q, highp float radius, highp vec4
 
   std::string ellipseArcCode;
   if (stroke) {
-    const auto& arcFunc = baseFunctions.bezierNewtonDist();
+    const auto& arcFunc = baseFunctions.bezierDist();
     // Approximate the elliptical C2 with a cubic Bezier curve and evaluate its distance.
     // clang-format off
     ellipseArcCode = R"(
@@ -225,7 +224,7 @@ returnType + circleCornerFunc + R"((highp vec2 q, highp float radius, highp vec4
                                    coeffs.z * axes.x, coeffs.w * axes.y);)";
     // clang-format on
   } else {
-    const auto& transitionFunc = baseFunctions.bezierNewtonDist();
+    const auto& transitionFunc = baseFunctions.bezierDist();
     // clang-format off
     ellipseTransitionCode = R"(
   return )" + transitionFunc + R"((q, b0, b1, b2, b3);)";

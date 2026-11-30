@@ -68,8 +68,7 @@ highp float )" + implicitFunc + R"((highp vec2 q, highp vec2 radii) {
   return implicitFunc;
 }
 
-std::string EmitCubicBezierNewtonDistFunction(ShaderBuilder* builder, int iterations,
-                                              bool needNormal) {
+std::string EmitCubicBezierDistFunction(ShaderBuilder* builder, int iterations, bool needNormal) {
   // Performs one Gauss-Newton step toward the parameter of the nearest point on the cubic.
   // For the cubic
   //   B(t) = (1-t)^3*B0 + 3(1-t)^2*t*B1 + 3(1-t)*t^2*B2 + t^3*B3
@@ -81,11 +80,11 @@ std::string EmitCubicBezierNewtonDistFunction(ShaderBuilder* builder, int iterat
   //   t       the current curve parameter
   //   d0..d3  the coefficients of B(t) - q for t^0 through t^3
   //   return  the updated curve parameter, not clamped to [0, 1]
-  const auto newtonStepFunc = builder->getMangledFunctionName("smoothCornerBezierNewtonStep");
+  const auto stepFunc = builder->getMangledFunctionName("smoothCornerBezierStep");
   // clang-format off
   builder->addFunction(R"(
-highp float )" + newtonStepFunc + R"((highp float t, highp vec2 d0, highp vec2 d1, highp vec2 d2,
-                                      highp vec2 d3) {
+highp float )" + stepFunc + R"((highp float t, highp vec2 d0, highp vec2 d1, highp vec2 d2,
+                                highp vec2 d3) {
   highp vec2 a2 = d2 + t * d3;
   highp vec2 a1 = d1 + t * a2;
   highp vec2 b2 = a2 + t * d3;
@@ -114,7 +113,7 @@ highp float )" + newtonStepFunc + R"((highp float t, highp vec2 d0, highp vec2 d
   // tells which side of the tangent q lies on. The contour runs from the x-axis edge toward the
   // y-axis edge, so the cross product is negative inside the shape. The normal is
   //   n = (B'(t*).y, -B'(t*).x)
-  const auto distFunc = builder->getMangledFunctionName("smoothCornerBezierNewtonDist");
+  const auto distFunc = builder->getMangledFunctionName("smoothCornerBezierDist");
   // clang-format off
   builder->addFunction(
 returnType + distFunc + R"((highp vec2 q, highp vec2 b0, highp vec2 b1, highp vec2 b2,
@@ -129,7 +128,7 @@ returnType + distFunc + R"((highp vec2 q, highp vec2 b0, highp vec2 b1, highp ve
   for (int i = 0; i < 3; i++) {
     highp float t = seed;
     for (int j = 0; j < )" + std::to_string(iterations) + R"(; j++) {
-      t = )" + newtonStepFunc + R"((t, d0, d1, d2, d3);
+      t = )" + stepFunc + R"((t, d0, d1, d2, d3);
     }
     t = clamp(t, 0.0, 1.0);
     highp vec2 diff = ((d3 * t + d2) * t + d1) * t + d0;

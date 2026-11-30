@@ -65,8 +65,7 @@ std::string EmitEllipseImplicitFunction(ShaderBuilder* builder);
  * @param needNormal whether the function also returns the nearest-point normal
  * @return the mangled function name
  */
-std::string EmitCubicBezierNewtonDistFunction(ShaderBuilder* builder, int iterations,
-                                              bool needNormal);
+std::string EmitCubicBezierDistFunction(ShaderBuilder* builder, int iterations, bool needNormal);
 
 /**
  * Emits a Sampson approximate distance function for an ellipse. The function has the signature:
