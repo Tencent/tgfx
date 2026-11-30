@@ -99,7 +99,11 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     auto loadAction = ca.loadAction;
     if (loadAction == LoadAction::Load &&
         vulkanTexture->currentLayout() == VK_IMAGE_LAYOUT_UNDEFINED) {
-      loadAction = LoadAction::DontCare;
+      // A never-written attachment has nothing to load. DontCare would keep whatever the
+      // recycled backing-store memory holds: an Approx target is larger than its logical size,
+      // the pass writes only the logical rect, and edge sampling can read the unwritten padding.
+      // Clearing costs one full-attachment clear and is always safe here.
+      loadAction = LoadAction::Clear;
     }
     auto oldLayout = (loadAction == LoadAction::Load) ? vulkanTexture->currentLayout()
                                                       : VK_IMAGE_LAYOUT_UNDEFINED;
