@@ -117,11 +117,18 @@ class UniformData {
   /// Whether a write missed its member or overflowed it. The program build fails on either.
   bool hasUploadError() const;
 
-  /// The number of declared members no write has reached yet.
-  size_t unwrittenCount() const;
+  /// One declared member no write has reached, resolved to the owner the upload should have
+  /// written under: the processor index, or NO_UNIFORM_OWNER for program-level members.
+  struct UnwrittenMember {
+    uint32_t owner = NO_UNIFORM_OWNER;
+    std::string baseName = {};
+  };
 
-  /// The declared names (mangled) no write has reached yet, for diagnostics.
-  std::vector<std::string> unwrittenNames() const;
+  /**
+   * The declared members no write has reached, sorted by owner then base name, for diagnostics.
+   * The owner lets the caller name the processor whose onSetData should have written each group.
+   */
+  std::vector<UnwrittenMember> unwrittenMembers() const;
 
  private:
   struct Field {

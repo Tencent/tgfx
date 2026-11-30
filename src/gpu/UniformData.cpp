@@ -17,11 +17,24 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "UniformData.h"
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include "core/utils/Log.h"
 #include "gpu/ir/ProgramIR.h"
 
 namespace tgfx {
+namespace {
+
+bool UnwrittenMemberLess(const UniformData::UnwrittenMember& left,
+                         const UniformData::UnwrittenMember& right) {
+  if (left.owner != right.owner) {
+    return left.owner < right.owner;
+  }
+  return left.baseName < right.baseName;
+}
+
+}  // namespace
 
 std::unique_ptr<UniformData> UniformData::Make(const InterfaceIR& interface, ShaderStage stage) {
   const UniformBlockIR* block = nullptr;
@@ -66,28 +79,20 @@ bool UniformData::hasUploadError() const {
   return uploadError;
 }
 
-size_t UniformData::unwrittenCount() const {
-  size_t count = 0;
+std::vector<UniformData::UnwrittenMember> UniformData::unwrittenMembers() const {
+  std::vector<UnwrittenMember> members = {};
   for (const auto& [baseName, fields] : byBaseName) {
     for (const auto& field : fields) {
       if (!field.written) {
-        ++count;
+        UnwrittenMember member = {};
+        member.owner = field.owner;
+        member.baseName = baseName;
+        members.push_back(member);
       }
     }
   }
-  return count;
-}
-
-std::vector<std::string> UniformData::unwrittenNames() const {
-  std::vector<std::string> names = {};
-  for (const auto& [baseName, fields] : byBaseName) {
-    for (const auto& field : fields) {
-      if (!field.written) {
-        names.push_back(field.name);
-      }
-    }
-  }
-  return names;
+  std::sort(members.begin(), members.end(), UnwrittenMemberLess);
+  return members;
 }
 
 void UniformData::onSetData(const std::string& baseName, const void* data, size_t size) const {
@@ -114,6 +119,16 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
          field->size);
     uploadError = true;
     return;
+  }
+  static const bool dumpUniforms = std::getenv("TGFX_DUMP_UNIFORMS") != nullptr;
+  if (dumpUniforms) {
+    auto count = size / sizeof(float);
+    std::string text = {};
+    for (size_t index = 0; index < count && index < 16; ++index) {
+      text += std::to_string(static_cast<const float*>(data)[index]);
+      text += " ";
+    }
+    LOGE("UNIDATA %s n=%zu [%s]", baseName.c_str(), count, text.c_str());
   }
   memcpy(_buffer + field->offset, data, size);
   field->written = true;

@@ -190,9 +190,15 @@ bool ProgramInfo::validateUniformUpload(const Program* program) const {
   writeUniformData(vertexUniformData, fragmentUniformData);
   const bool failed = (vertexUniformData != nullptr && vertexUniformData->hasUploadError()) ||
                       (fragmentUniformData != nullptr && fragmentUniformData->hasUploadError());
-  const size_t unwritten =
-      (vertexUniformData != nullptr ? vertexUniformData->unwrittenCount() : 0) +
-      (fragmentUniformData != nullptr ? fragmentUniformData->unwrittenCount() : 0);
+  std::vector<UniformData::UnwrittenMember> unwritten = {};
+  if (vertexUniformData != nullptr) {
+    const auto members = vertexUniformData->unwrittenMembers();
+    unwritten.insert(unwritten.end(), members.begin(), members.end());
+  }
+  if (fragmentUniformData != nullptr) {
+    const auto members = fragmentUniformData->unwrittenMembers();
+    unwritten.insert(unwritten.end(), members.begin(), members.end());
+  }
   if (vertexUniformData != nullptr) {
     vertexUniformData->setBuffer(nullptr);
   }
@@ -203,24 +209,39 @@ bool ProgramInfo::validateUniformUpload(const Program* program) const {
     LOGE("ProgramInfo::getProgram() the uniform upload does not match the program");
     return false;
   }
-  if (unwritten > 0) {
-    std::string names = {};
-    const auto append = [&names](const std::vector<std::string>& list) {
-      for (const auto& name : list) {
+  if (!unwritten.empty()) {
+    // Every unwritten member belongs to the processor whose onSetData should have written it; the
+    // group label names that processor, so the missing upload is a one-step lookup instead of a
+    // mangled-name guess. The declared-but-never-written state reads as zeroed uniforms on the
+    // GPU, so it fails the program build instead of drawing wrong pixels.
+    std::string report = {};
+    size_t groupStart = 0;
+    while (groupStart < unwritten.size()) {
+      const uint32_t groupOwner = unwritten[groupStart].owner;
+      std::string names = {};
+      size_t index = groupStart;
+      while (index < unwritten.size() && unwritten[index].owner == groupOwner) {
         if (!names.empty()) {
-          names += ",";
+          names += ", ";
         }
-        names += name;
+        names += unwritten[index].baseName;
+        ++index;
       }
-    };
-    if (vertexUniformData != nullptr) {
-      append(vertexUniformData->unwrittenNames());
+      std::string ownerLabel = "program";
+      for (const auto& entry : processorIndices) {
+        if (entry.second >= 0 && static_cast<uint32_t>(entry.second) == groupOwner) {
+          ownerLabel = entry.first->name() + "(P" + std::to_string(entry.second) + ")";
+        }
+      }
+      if (!report.empty()) {
+        report += "; ";
+      }
+      report += ownerLabel + ": " + names;
+      groupStart = index;
     }
-    if (fragmentUniformData != nullptr) {
-      append(fragmentUniformData->unwrittenNames());
-    }
-    LOGE("ProgramInfo::getProgram() %zu uniforms are declared but never written: %s", unwritten,
-         names.c_str());
+    LOGE("ProgramInfo::getProgram() %zu uniforms are declared but never written: %s",
+         unwritten.size(), report.c_str());
+    return false;
   }
   return true;
 }
@@ -311,11 +332,18 @@ void ProgramInfo::writePipelineStateKey(BytesKey* key) const {
 }
 
 #if DEBUG
+static bool AuditEnvironmentDisabled() {
+  const char* value = std::getenv("TGFX_AUDIT_PROGRAM_KEYS");
+  return value != nullptr && value[0] == '0' && value[1] == '\0';
+}
+
 /// The program-key audit: on a cache hit, rebuild the program and compare the emitted source.
 /// A key that maps two different shaders onto one entry is otherwise invisible, because the
-/// second draw never reaches the builder. Off unless the environment asks for it.
+/// second draw never reaches the builder. Debug builds run it by default; set
+/// TGFX_AUDIT_PROGRAM_KEYS=0 to disable it (the audit rebuilds every hit program, so it costs
+/// build time on top of each cache hit).
 static bool ProgramKeyAuditEnabled() {
-  static const bool enabled = std::getenv("TGFX_AUDIT_PROGRAM_KEYS") != nullptr;
+  static const bool enabled = !AuditEnvironmentDisabled();
   return enabled;
 }
 #endif

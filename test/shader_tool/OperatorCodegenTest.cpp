@@ -222,6 +222,60 @@ TEST_F(OperatorCodegenTest, GeneratesEnumTableAndUniforms) {
             std::string::npos);
 }
 
+TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {
+  WriteInc("op_luma.inc",
+           "//@op Luma\n"
+           "//@frag\n"
+           "vec4 pmApplyLuma(/*@in*/ vec4 color, float kr, float kg, float kb) "
+           "{ return color; }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_EQ(signatures.size(), 1u);
+
+  const auto headerPath = root / "GeneratedOperators.h";
+  const auto sourcePath = root / "GeneratedOperators.cpp";
+  const auto idsPath = root / "GeneratedOperatorIDs.h";
+  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
+                                      idsPath.string(), &error))
+      << error;
+
+  std::ifstream headerFile(headerPath);
+  std::string header((std::istreambuf_iterator<char>(headerFile)),
+                     std::istreambuf_iterator<char>());
+  EXPECT_NE(header.find("/// Source: fn/op_luma.inc"), std::string::npos);
+  EXPECT_NE(header.find("///   vec4 pmApplyLuma(vec4 color /*@in*/, float kr, float kg, float kb)"),
+            std::string::npos);
+  EXPECT_NE(header.find("/// Stage: fragment"), std::string::npos);
+  EXPECT_NE(header.find("/// Uniforms: kr, kg, kb (fill LumaUniforms in onSetData)"),
+            std::string::npos);
+  EXPECT_NE(header.find("all emit through these operators"), std::string::npos);
+}
+
+TEST_F(OperatorCodegenTest, OmitsTheUniformsLineWithoutUniformMembers) {
+  WriteInc("op_blend.inc",
+           "//@op MyBlend\n"
+           "//@frag\n"
+           "vec4 pmBlend(/*@in*/ vec4 S, /*@in*/ vec4 D) { return S; }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_EQ(signatures.size(), 1u);
+
+  const auto headerPath = root / "GeneratedOperators.h";
+  const auto sourcePath = root / "GeneratedOperators.cpp";
+  const auto idsPath = root / "GeneratedOperatorIDs.h";
+  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
+                                      idsPath.string(), &error))
+      << error;
+
+  std::ifstream headerFile(headerPath);
+  std::string header((std::istreambuf_iterator<char>(headerFile)),
+                     std::istreambuf_iterator<char>());
+  EXPECT_EQ(header.find("/// Uniforms:"), std::string::npos);
+  EXPECT_NE(header.find("///   vec4 pmBlend(vec4 S /*@in*/, vec4 D /*@in*/)"), std::string::npos);
+}
+
 TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   WriteInc("helper.inc", "//@function pmHelper\nfloat pmHelper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
