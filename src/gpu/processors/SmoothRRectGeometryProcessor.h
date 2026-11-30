@@ -48,16 +48,24 @@ class SmoothRRectGeometryProcessor : public GeometryProcessor {
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
-  Attribute inPosition;    // device-space position after applying the view matrix (2 floats)
-  Attribute inLocalCoord;  // local coordinates (2 floats)
-  Attribute inXRadii;      // per-corner x radii in [TL, TR, BR, BL] order (4 floats)
-  Attribute inYRadii;      // per-corner y radii in [TL, TR, BR, BL] order (4 floats)
-  Attribute inSmoothness;  // corner smoothness shared by the four corners (1 float)
-  Attribute inRectBounds;  // rect bounds: left, top, right, bottom (4 floats)
+  // Device-space position after applying the view matrix (2 floats).
+  Attribute inPosition;
+  // Local coordinates (2 floats).
+  Attribute inLocalCoord;
+  // Per-corner x radii in [TL, TR, BR, BL] order (4 floats).
+  Attribute inXRadii;
+  // Per-corner y radii in [TL, TR, BR, BL] order (4 floats).
+  Attribute inYRadii;
+  // Corner smoothness shared by the four corners (1 float).
+  Attribute inSmoothness;
+  // Rect bounds: left, top, right, bottom (4 floats).
+  Attribute inRectBounds;
 
   // Optional attributes.
-  Attribute inColor;            // color (4 bytes as UByte4Normalized)
-  Attribute inHalfStrokeWidth;  // half stroke width, stroke variant only (1 float)
+  // Color (4 bytes as UByte4Normalized).
+  Attribute inColor;
+  // Half stroke width, stroke variant only (1 float).
+  Attribute inHalfStrokeWidth;
   // Reciprocals of the view matrix's axis scales, which convert unscaled local distances to the
   // scaled local frame where the AA ramp is defined (2 floats). Required only for AA unscaled
   // geometry; see unscaledGeometry.
