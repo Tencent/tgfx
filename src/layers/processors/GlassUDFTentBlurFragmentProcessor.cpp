@@ -109,9 +109,10 @@ void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformDa
   auto matrix = transform->getTotalMatrix();
   matrix.mapPoints(stepVectors, 2);
   Point step = stepVectors[1] - stepVectors[0];
-  fragmentUniformData->setData("Radius",
-                               field == GlassUDFField::Refraction ? fineRadius : coarseRadius);
-  fragmentUniformData->setData("Step", step);
+  GlassUDFTentBlurUniforms uniforms = {};
+  uniforms.Radius = field == GlassUDFField::Refraction ? fineRadius : coarseRadius;
+  uniforms.Step = {step.x, step.y};
+  uniforms.upload(fragmentUniformData);
 }
 
 

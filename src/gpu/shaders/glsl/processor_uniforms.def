@@ -1,0 +1,12 @@
+# The hand-written processor uniforms: one row per uniform, declared once here and
+# generated twice by shader_build_tool (GeneratedProcessorUniforms.h/.cpp) as
+#   - Declare<Processor>Uniforms: the IR registration (the same AddUniform call
+#     UniformHandler::addUniform makes today, byte for byte), returning the ValueIDs
+#     the emit code uses without a name lookup;
+#   - <Processor><Stage>Uniforms: one struct per stage whose upload() writes every
+#     member by base name, replacing the hand-written setData calls in onSetData.
+# Columns: processor  uniform-name  glsl-type  stage(vertex|fragment)
+# The glsl-type column rides the same mapping table the operator uniforms use
+# (SLTypeNameOf / UniformFieldCppType), so both sides share one type spelling.
+DefaultGeometry  Matrix  mat3  vertex
+DefaultGeometry  Color   vec4  fragment

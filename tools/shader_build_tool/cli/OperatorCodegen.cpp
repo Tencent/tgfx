@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
@@ -118,30 +120,29 @@ const char* SLTypeNameOf(const std::string& glslType) {
   return nullptr;
 }
 
-/// The C++ field type of one uniform-side parameter, or nullptr when the mapping fails.
-std::string UniformFieldCppType(const OperatorParamInfo& param) {
-  if (param.type == "float") {
+std::string GlslToCppType(const std::string& glslType) {
+  if (glslType == "float") {
     return "float";
   }
-  if (param.type == "int") {
+  if (glslType == "int") {
     return "int32_t";
   }
-  if (param.type == "vec2") {
+  if (glslType == "vec2") {
     return "std::array<float, 2>";
   }
-  if (param.type == "vec3") {
+  if (glslType == "vec3") {
     return "std::array<float, 3>";
   }
-  if (param.type == "vec4") {
+  if (glslType == "vec4") {
     return "std::array<float, 4>";
   }
-  if (param.type == "ivec4") {
+  if (glslType == "ivec4") {
     return "std::array<int32_t, 4>";
   }
-  if (param.type == "mat3") {
+  if (glslType == "mat3") {
     return "Matrix";
   }
-  if (param.type == "mat4") {
+  if (glslType == "mat4") {
     return "std::array<float, 16>";
   }
   return {};
@@ -350,7 +351,7 @@ void AppendUniformsStruct(const OperatorSignature& signature, std::string* text)
   for (const auto& param : signature.params) {
     if (param.role == OperatorParamRole::Uniform) {
       *text += "  ";
-      *text += UniformFieldCppType(param);
+      *text += GlslToCppType(param.type);
       *text += " ";
       *text += param.name;
       *text += " = {};\n";
@@ -698,7 +699,7 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
     }
     for (const auto& param : signature.params) {
       if (param.role == OperatorParamRole::Uniform) {
-        if (UniformFieldCppType(param).empty()) {
+        if (GlslToCppType(param.type).empty()) {
           *error = signature.opName + ": the parameter '" + param.name +
                    "' has no C++ mapping";
           return false;
@@ -765,6 +766,204 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
 
   return WriteIfChanged(outIdsHeader, idsHeader, error) && WriteIfChanged(outHeader, header, error) &&
          WriteIfChanged(outSource, source, error);
+}
+
+namespace {
+
+/// One row of processor_uniforms.def: a hand-written processor uniform the generator emits both
+/// sides of (the IR declaration and the typed upload struct).
+struct ProcessorUniformEntry {
+  std::string processor = {};
+  std::string name = {};
+  std::string glslType = {};
+  std::string stage = {};
+};
+
+/// The uniform's field spelling in the generated structs: the declared name with a lower-case
+/// first letter, matching the operator-side convention (their uniform names start lower).
+std::string LowerFirst(const std::string& name) {
+  if (name.empty() || name[0] < 'A' || name[0] > 'Z') {
+    return name;
+  }
+  return static_cast<char>(name[0] - 'A' + 'a') + name.substr(1);
+}
+
+/// Whether a def row is a non-empty, non-comment line with the exact column count.
+bool ParseDefLine(const std::string& line, ProcessorUniformEntry* entry, std::string* error) {
+  std::istringstream stream(line);
+  std::vector<std::string> columns = {};
+  std::string column = {};
+  while (stream >> column) {
+    columns.push_back(column);
+  }
+  if (columns.empty()) {
+    return true;
+  }
+  if (columns[0][0] == '#') {
+    return true;
+  }
+  if (columns.size() != 4) {
+    *error = "processor_uniforms.def: '" + line + "' needs exactly 4 columns";
+    return false;
+  }
+  entry->processor = columns[0];
+  entry->name = columns[1];
+  entry->glslType = columns[2];
+  entry->stage = columns[3];
+  if (entry->stage != "vertex" && entry->stage != "fragment") {
+    *error = "processor_uniforms.def: '" + line + "' names a stage other than vertex/fragment";
+    return false;
+  }
+  if (SLTypeNameOf(entry->glslType) == nullptr) {
+    *error = "processor_uniforms.def: '" + line + "' has no SLType mapping";
+    return false;
+  }
+  return true;
+}
+
+/// The header the field type needs beyond the fixed set: only Matrix arrives as its own overload.
+std::string IncludeOfType(const std::string& glslType) {
+  if (glslType == "mat3") {
+    return "tgfx/core/Matrix.h";
+  }
+  return {};
+}
+
+}  // namespace
+
+bool WriteGeneratedProcessorUniforms(const std::string& defPath, const std::string& outHeader,
+                                     const std::string& outSource, std::string* error) {
+  std::ifstream def(defPath);
+  if (!def.is_open()) {
+    *error = "cannot read " + defPath;
+    return false;
+  }
+  std::vector<ProcessorUniformEntry> entries = {};
+  std::string line = {};
+  while (std::getline(def, line)) {
+    ProcessorUniformEntry entry = {};
+    if (!ParseDefLine(line, &entry, error)) {
+      return false;
+    }
+    if (!entry.processor.empty()) {
+      entries.push_back(entry);
+    }
+  }
+  // The def rows keep the declaration order the processors' addUniform calls made; the generated
+  // Declare walks them in the same order so the std140 offsets stay byte-identical.
+  for (size_t i = 0; i < entries.size(); ++i) {
+    for (size_t j = 0; j < i; ++j) {
+      if (entries[i].processor == entries[j].processor && entries[i].name == entries[j].name &&
+          entries[i].stage == entries[j].stage) {
+        *error = "processor_uniforms.def: '" + entries[i].processor + " " + entries[i].name +
+                 "' is declared twice for one stage";
+        return false;
+      }
+    }
+  }
+  std::vector<std::string> processors = {};
+  for (const auto& entry : entries) {
+    if (std::find(processors.begin(), processors.end(), entry.processor) == processors.end()) {
+      processors.push_back(entry.processor);
+    }
+  }
+
+  std::string includes = "#include <array>\n#include <cstdint>\n";
+  std::set<std::string> extraIncludes = {};
+  for (const auto& entry : entries) {
+    const std::string include = IncludeOfType(entry.glslType);
+    if (!include.empty()) {
+      extraIncludes.insert(include);
+    }
+  }
+  for (const auto& include : extraIncludes) {
+    includes += "#include \"" + include + "\"\n";
+  }
+
+  std::string header = {};
+  header += "// Generated by shader_build_tool from processor_uniforms.def. Do not edit.\n";
+  header += "// One Declare entry point per processor (the declaration side of the hand-written\n";
+  header += "// uniforms; the same AddUniform registration UniformHandler::addUniform makes, so\n";
+  header += "// the offsets and names stay byte-identical) and one <Processor><Stage>Uniforms struct\n";
+  header += "// per stage (the upload side onSetData fills, replacing the setData calls by name).\n";
+  header += "#pragma once\n\n";
+  header += includes;
+  header += "#include \"gpu/UniformData.h\"\n";
+  header += "#include \"gpu/ir/ProgramIRBuilder.h\"\n\n";
+  header += "namespace tgfx {\n\n";
+  for (const auto& processor : processors) {
+    header += "/// The IR values of " + processor + "'s uniforms, resolved by Declare" + processor +
+              "Uniforms.\n";
+    header += "struct " + processor + "UniformIds {\n";
+    for (const auto& entry : entries) {
+      if (entry.processor == processor) {
+        header += "  ValueID " + LowerFirst(entry.name) + " = INVALID_VALUE_ID;\n";
+      }
+    }
+    header += "};\n\n";
+    header += "/// Declares " + processor + "'s uniforms under the current processor context. The IR\n";
+    header += "/// deduplicates by name, so a repeat call is free.\n";
+    header += processor + "UniformIds Declare" + processor + "Uniforms(ProgramIRBuilder* ir);\n\n";
+    for (const std::string& stage : {"vertex", "fragment"}) {
+      const std::string stageName = stage == "vertex" ? "Vertex" : "Fragment";
+      std::string members = {};
+      for (const auto& entry : entries) {
+        if (entry.processor == processor && entry.stage == stage) {
+          members += "  " + GlslToCppType(entry.glslType) + " " + LowerFirst(entry.name) + " = {};\n";
+        }
+      }
+      if (members.empty()) {
+        continue;
+      }
+      header += "/// The " + stage + "-stage uniforms of " + processor +
+                ": one field per member, uploaded by base name.\n";
+      header += "struct " + processor + stageName + "Uniforms {\n";
+      header += members;
+      header += "\n  /// Writes every member into the stage's uniform block by its base name.\n";
+      header += "  void upload(UniformData* uniformData) const;\n";
+      header += "};\n\n";
+    }
+  }
+  header += "}  // namespace tgfx\n";
+
+  std::string source = {};
+  source += "// Generated by shader_build_tool from processor_uniforms.def. Do not edit.\n";
+  source += "#include \"GeneratedProcessorUniforms.h\"\n\n";
+  source += "namespace tgfx {\n\n";
+  for (const auto& processor : processors) {
+    source += processor + "UniformIds Declare" + processor + "Uniforms(ProgramIRBuilder* ir) {\n";
+    source += "  " + processor + "UniformIds ids = {};\n";
+    for (const auto& entry : entries) {
+      if (entry.processor != processor) {
+        continue;
+      }
+      const std::string stage = entry.stage == "vertex" ? "ShaderStage::Vertex"
+                                                        : "ShaderStage::Fragment";
+      source += "  ids." + LowerFirst(entry.name) + " = ir->AddOpUniform(\"" + entry.name +
+                "\", SLType::" + SLTypeNameOf(entry.glslType) + ", " + stage + ");\n";
+    }
+    source += "  return ids;\n";
+    source += "}\n\n";
+    for (const std::string& stage : {"vertex", "fragment"}) {
+      const std::string stageName = stage == "vertex" ? "Vertex" : "Fragment";
+      std::string writes = {};
+      for (const auto& entry : entries) {
+        if (entry.processor == processor && entry.stage == stage) {
+          writes += "  uniformData->setData(\"" + entry.name + "\", " + LowerFirst(entry.name) +
+                    ");\n";
+        }
+      }
+      if (writes.empty()) {
+        continue;
+      }
+      source += "void " + processor + stageName + "Uniforms::upload(UniformData* uniformData) const {\n";
+      source += writes;
+      source += "}\n\n";
+    }
+  }
+  source += "}  // namespace tgfx\n";
+
+  return WriteIfChanged(outHeader, header, error) && WriteIfChanged(outSource, source, error);
 }
 
 }  // namespace tgfx

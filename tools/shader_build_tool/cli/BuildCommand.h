@@ -106,6 +106,14 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
                              const std::string& outHeader, const std::string& outSource,
                              const std::string& outIdsHeader, std::string* error);
 
+/// Generates the processor-uniform glue (GeneratedProcessorUniforms.h/.cpp) from
+/// processor_uniforms.def: one Declare<Processor>Uniforms entry point (the IR registration the
+/// hand-written addUniform calls make today, byte for byte, returning the ValueIDs) and one
+/// <Processor><Stage>Uniforms upload struct per stage (replacing the setData calls by name).
+/// The def file must exist; an empty one generates the headers only.
+bool WriteGeneratedProcessorUniforms(const std::string& defPath, const std::string& outHeader,
+                                     const std::string& outSource, std::string* error);
+
 /// The usage text, one entry per option ParseArgs accepts. Returned rather than printed so a test
 /// can assert the documented options and the parser agree (see test/shader_tool/CliTest.cpp).
 std::string UsageText();

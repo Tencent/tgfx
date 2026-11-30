@@ -64,13 +64,13 @@ inline ValueID identityMatrixIR(ProgramIRBuilder* ir) {
 }
 
 /// Emits the whole vertex position path:
-///   position3 = vec3(position.xy, 1);  transformed = matrixUniform * position3;
+///   position3 = vec3(position.xy, 1);  transformed = matrixValue * position3;
 ///   ndc = transformed.xy (+ offsetAttribute) * RTAdjust.xz + RTAdjust.yw;
 ///   gl_Position = vec4(ndc, 0, 1);
-/// Pass offsetAttribute for the instanced-offset variant; pass a null matrixUniformName for the
+/// Pass offsetAttribute for the instanced-offset variant; pass an invalid matrixValue for the
 /// pass-through variant (the position goes straight to the RTAdjust step).
 inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& positionName,
-                                    SLType positionType, const std::string& matrixUniformName,
+                                    SLType positionType, ValueID matrixValue,
                                     const std::string* offsetName = nullptr,
                                     SLType offsetType = SLType::Float2) {
   if (ir == nullptr) {
@@ -84,9 +84,7 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
     positionValue = ir->CreateSwizzle(positionValue, SLType::Float2, "xy");
   }
   ValueID ndc = INVALID_VALUE_ID;
-  if (!matrixUniformName.empty()) {
-    const auto matrixValue =
-        ir->InternValue(matrixUniformName, SLType::Float3x3, Precision::High, IRValueKind::Uniform);
+  if (matrixValue != INVALID_VALUE_ID) {
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
     const auto transformed =
         ir->CreateBinary(IRBinaryOp::Mul, SLType::Float3, matrixValue, position3);
@@ -110,6 +108,23 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
       ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
   ir->MarkStageRole(output, IRStageRole::VertexPosition);
   ir->StoreOutput(output, position4);
+}
+
+/// The name-based entry the callers that still register the matrix through the uniform handler
+/// use; it resolves the name to its IR value and forwards. Batches migrating to
+/// Declare<Processor>Uniforms pass the ValueID directly.
+inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& positionName,
+                                    SLType positionType, const std::string& matrixUniformName,
+                                    const std::string* offsetName = nullptr,
+                                    SLType offsetType = SLType::Float2) {
+  if (ir == nullptr || matrixUniformName.empty()) {
+    emitPositionTransformIR(ir, positionName, positionType, INVALID_VALUE_ID, offsetName,
+                            offsetType);
+    return;
+  }
+  const auto matrixValue =
+      ir->InternValue(matrixUniformName, SLType::Float3x3, Precision::High, IRValueKind::Uniform);
+  emitPositionTransformIR(ir, positionName, positionType, matrixValue, offsetName, offsetType);
 }
 
 /// Emits the fragment color output: the source (a uniform or a varying name) becomes the stage's

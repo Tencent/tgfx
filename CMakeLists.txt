@@ -958,7 +958,8 @@ if (TGFX_EMBED_SHADER_BUNDLES)
             src/gpu/shaders/glsl/*.frag
             src/gpu/shaders/glsl/*.vert
             src/gpu/shaders/glsl/*.inc
-            src/gpu/shaders/glsl/*.glsl)
+            src/gpu/shaders/glsl/*.glsl
+            src/gpu/shaders/glsl/*.def)
     # The binding and naming constants ride in a regular header outside the shader directory: the
     # templates get their binding values injected from it, so a change must trigger a rebuild like
     # a shader-source change. The declaration headers need no glob: they are compiled into the
@@ -1036,6 +1037,8 @@ if (TGFX_EMBED_SHADER_BUNDLES)
             BYPRODUCTS ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
                        ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.h
                        ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp
+                       ${TGFX_SHADER_BUNDLE_DIR}/GeneratedProcessorUniforms.h
+                       ${TGFX_SHADER_BUNDLE_DIR}/GeneratedProcessorUniforms.cpp
             COMMAND ${TGFX_SHADER_TOOL_COMMAND}
                     --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                     --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}
@@ -1069,6 +1072,13 @@ if (TGFX_EMBED_SHADER_BUNDLES)
     set(TGFX_GENERATED_OPERATORS "${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp")
     target_sources(tgfx PRIVATE ${TGFX_GENERATED_OPERATORS})
     set_source_files_properties(${TGFX_GENERATED_OPERATORS} PROPERTIES GENERATED TRUE)
+
+    # The typed processor-uniform glue (Declare / upload) the migrated processors call, generated
+    # from processor_uniforms.def by the same tool run.
+    set(TGFX_GENERATED_PROCESSOR_UNIFORMS
+            "${TGFX_SHADER_BUNDLE_DIR}/GeneratedProcessorUniforms.cpp")
+    target_sources(tgfx PRIVATE ${TGFX_GENERATED_PROCESSOR_UNIFORMS})
+    set_source_files_properties(${TGFX_GENERATED_PROCESSOR_UNIFORMS} PROPERTIES GENERATED TRUE)
 
 endif ()
 

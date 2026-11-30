@@ -2158,8 +2158,19 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   const std::filesystem::path operatorHeader = outputPath.parent_path() / "GeneratedOperators.h";
   const std::filesystem::path operatorSource = outputPath.parent_path() / "GeneratedOperators.cpp";
   const std::filesystem::path operatorIds = outputPath.parent_path() / "GeneratedOperatorIDs.h";
-  return WriteGeneratedOperators(signatures, operatorHeader.string(), operatorSource.string(),
-                                 operatorIds.string(), error);
+  if (!WriteGeneratedOperators(signatures, operatorHeader.string(), operatorSource.string(),
+                                operatorIds.string(), error)) {
+    return false;
+  }
+  const std::filesystem::path processorUniformsDef =
+      std::filesystem::path(shaderDir) / "processor_uniforms.def";
+  const std::filesystem::path processorUniformsHeader =
+      outputPath.parent_path() / "GeneratedProcessorUniforms.h";
+  const std::filesystem::path processorUniformsSource =
+      outputPath.parent_path() / "GeneratedProcessorUniforms.cpp";
+  return WriteGeneratedProcessorUniforms(processorUniformsDef.string(),
+                                         processorUniformsHeader.string(),
+                                         processorUniformsSource.string(), error);
 }
 
 }  // namespace tgfx
