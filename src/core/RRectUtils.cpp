@@ -385,12 +385,12 @@ UnitSmoothCornerCoeffs RRectUtils::ComputeUnitSmoothCornerCoeffs(float smoothnes
 // via the current CTM's max scale before comparison. Without this, a tiny local-space radius
 // inside a large scale-up (e.g. a 0.9-unit oval under 100x) is wrongly treated as sharp and
 // the dedicated RRect op is bypassed.
-static bool HasSharpCorner(const RRect& rRect, const Matrix& viewMatrix) {
+static bool HasSharpCorner(const std::array<Point, 4>& radii, const Matrix& viewMatrix) {
   auto deviceScale = viewMatrix.getMaxScale();
   if (FloatNearlyZero(deviceScale)) {
     return true;
   }
-  for (const auto& r : rRect.radii()) {
+  for (const auto& r : radii) {
     if (r.x * deviceScale < 0.5f || r.y * deviceScale < 0.5f) {
       return true;
     }
@@ -472,13 +472,12 @@ static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool is
  * this function returns true so the caller falls back to drawPath for an accurate stroke.
  */
 static bool UseDrawPathForRRect(const std::array<Point, 4>& radii, bool isComplex,
-                                const Stroke* stroke, const Matrix& viewMatrix,
-                                bool hasSharpCorner) {
+                                const Stroke* stroke, const Matrix& viewMatrix) {
   // Sharp corners (sub-half-unit local radius on either axis) make the ellipse implicit
   // equation degenerate: at zero radius the equation is undefined, and under stroke the
   // inner ellipse radius would become negative. Fall back to drawPath so the sharp
   // geometry renders correctly.
-  if (hasSharpCorner) {
+  if (HasSharpCorner(radii, viewMatrix)) {
     return true;
   }
   if (stroke == nullptr) {
@@ -562,8 +561,7 @@ bool RRectUtils::UseDrawPath(const RRect& rRect, const Stroke* stroke, const Mat
     return UseDrawPathForSmoothRRect(rRect.radii(), rRect.isComplex(), stroke, viewMatrix,
                                      antiAlias);
   }
-  return UseDrawPathForRRect(rRect.radii(), rRect.isComplex(), stroke, viewMatrix,
-                             HasSharpCorner(rRect, viewMatrix));
+  return UseDrawPathForRRect(rRect.radii(), rRect.isComplex(), stroke, viewMatrix);
 }
 
 RRectDrawType RRectUtils::GetDrawType(const RRect& rRect, const Stroke* stroke,
