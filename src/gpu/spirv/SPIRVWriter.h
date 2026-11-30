@@ -25,7 +25,9 @@
 namespace tgfx {
 namespace spirv {
 
-// The opcodes, decorations and enumerants the emitters touch.
+/// The opcodes, decorations and enumerants the emitters touch. The opcode block is sorted by
+/// number and must match the SPIR-V spec exactly: a wrong value is at best rejected by the
+/// validator and at worst silently means a different instruction.
 enum : uint16_t {
   kOpName = 5,
   kOpMemberName = 6,
@@ -63,31 +65,36 @@ enum : uint16_t {
   kOpVectorShuffle = 79,
   kOpCompositeConstruct = 80,
   kOpCompositeExtract = 81,
+  kOpCompositeInsert = 82,
   kOpImageSampleImplicitLod = 87,
+  kOpConvertFToS = 110,
+  kOpConvertSToF = 111,
+  kOpIAdd = 128,
   kOpFAdd = 129,
-  kOpFSub = 130,
+  kOpISub = 130,
+  kOpFSub = 131,
+  kOpIMul = 132,
   kOpFMul = 133,
+  kOpSDiv = 135,
   kOpFDiv = 136,
-  kOpFMin = 187,
-  kOpFMax = 188,
   kOpVectorTimesScalar = 142,
   kOpMatrixTimesVector = 145,
   kOpDot = 148,
+  kOpLogicalAnd = 167,
   kOpSelect = 169,
   kOpIEqual = 170,
   kOpINotEqual = 171,
+  kOpSLessThanEqual = 179,
   kOpFOrdLessThan = 184,
   kOpFUnordLessThan = 185,
   kOpFOrdGreaterThan = 186,
-  kOpSelectionMerge = 247,
+  kOpFOrdLessThanEqual = 188,
   kOpLoopMerge = 246,
+  kOpSelectionMerge = 247,
   kOpLabel = 248,
   kOpBranch = 249,
   kOpBranchConditional = 250,
-  kOpConvertSToF = 123,
-  kOpConvertFToS = 129,
-  kOpIAdd = 128,
-  kOpSLessThanEqual = 133,
+  kOpKill = 252,
   kOpReturn = 253,
   kOpReturnValue = 254,
 };

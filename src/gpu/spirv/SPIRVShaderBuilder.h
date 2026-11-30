@@ -103,6 +103,9 @@ class SPIRVShaderBuilder {
   uint32_t EmitUniformArrayValue(const ProgramIR& program, const IRValue& value,
                                  std::string* error);
   uint32_t EmitExpr(const ProgramIR& program, const IRExpr& expr, std::string* error);
+  /// Min and Max have no core SPIR-V opcode: they lower to a compare plus OpSelect, the same
+  /// shape the operator bodies use for their floatMin/floatMax helpers.
+  uint32_t EmitFloatMinMax(const IRExpr& expr, uint32_t left, uint32_t right, std::string* error);
   uint32_t PointerTypeId(SLType type, uint32_t storageClass, std::string* error);
   uint32_t PointerTypeIdFor(uint32_t pointeeType, uint32_t storageClass, std::string* error);
 

@@ -843,6 +843,43 @@ bool SPIRVShaderBuilder::Assign(const ProgramIR& program, const LValue& dst, Val
   return true;
 }
 
+uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, uint32_t right,
+                                             std::string* error) {
+  const auto type = TypeId(expr.type, error);
+  if (type == 0) {
+    return 0;
+  }
+  uint32_t conditionType = 0;
+  switch (expr.type) {
+    case SLType::Float:
+      conditionType = BoolTypeId(error);
+      break;
+    case SLType::Float2:
+      conditionType = BoolVectorTypeId(2, error);
+      break;
+    case SLType::Float3:
+      conditionType = BoolVectorTypeId(3, error);
+      break;
+    case SLType::Float4:
+      conditionType = BoolVectorTypeId(4, error);
+      break;
+    default:
+      break;
+  }
+  if (conditionType == 0) {
+    Fail(error, "a float min or max has an unsupported result type");
+    return 0;
+  }
+  writer.Sink(&writer.func);
+  const auto comparison = writer.NewId();
+  writer.Inst(expr.binaryOp == IRBinaryOp::Min ? spirv::kOpFOrdLessThan
+                                               : spirv::kOpFOrdGreaterThan,
+              {conditionType, comparison, left, right});
+  const auto id = writer.NewId();
+  writer.Inst(spirv::kOpSelect, {type, id, comparison, left, right});
+  return id;
+}
+
 uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& expr,
                                       std::string* error) {
   switch (expr.kind) {
@@ -1410,6 +1447,13 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       uint16_t opcode = 0;
       const auto leftType = program.values[expr.args[0]].type;
       const auto rightType = program.values[expr.args[1]].type;
+      if (expr.binaryOp == IRBinaryOp::Min || expr.binaryOp == IRBinaryOp::Max) {
+        if (!IsFloatVector(leftType) || leftType != rightType || leftType != expr.type) {
+          Fail(error, "a float min or max needs two operands of the same float type");
+          return 0;
+        }
+        return EmitFloatMinMax(expr, left, right, error);
+      }
       uint32_t vectorOperand = left;
       uint32_t scalarOperand = right;
       if (expr.binaryOp == IRBinaryOp::Mul && IsFloatVector(leftType) &&
@@ -1437,11 +1481,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
           case IRBinaryOp::Div:
             opcode = spirv::kOpFDiv;
             break;
-          case IRBinaryOp::Min:
-            opcode = spirv::kOpFMin;
-            break;
-          case IRBinaryOp::Max:
-            opcode = spirv::kOpFMax;
+          default:
             break;
         }
       }
