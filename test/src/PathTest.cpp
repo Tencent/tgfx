@@ -998,6 +998,30 @@ TGFX_TEST(PathTest, AccumulatedUnionSkipsEmptyOperands) {
   EXPECT_TRUE(plane.isInverseFillType()) << "an empty inverse operand fills the whole plane";
 }
 
+TGFX_TEST(PathTest, AccumulatedUnionRejectsNonFiniteFirstOperand) {
+  auto source = MakeNonFinitePath();
+  auto sourceBefore = source;
+  ASSERT_FALSE(PathRef::ReadAccess(source).isFinite());
+  Path path = {};
+  auto before = path;
+  auto key = PathRef::GetUniqueKey(path);
+  EXPECT_FALSE(PathRef::AccumulateUnion(path, source));
+  EXPECT_TRUE(path.isEmpty());
+  EXPECT_TRUE(path.isSame(before));
+  EXPECT_EQ(PathRef::GetUniqueKey(path), key);
+  EXPECT_EQ(source, sourceBefore);
+  EXPECT_TRUE(source.isSame(sourceBefore));
+
+  Path valid = {};
+  valid.addRect(Rect::MakeXYWH(100, 0, 10, 10));
+  valid.setFillType(PathFillType::EvenOdd);
+  EXPECT_TRUE(PathRef::AccumulateUnion(path, valid));
+  EXPECT_TRUE(PathRef::ReadAccess(path).isFinite());
+  EXPECT_EQ(path.getBounds(), Rect::MakeXYWH(100, 0, 10, 10));
+  EXPECT_TRUE(path.contains(105, 5));
+  EXPECT_FALSE(path.contains(5, 5));
+}
+
 TGFX_TEST(PathTest, FailedBooleanOperationsPreserveOperands) {
   auto source = MakeNonFinitePath();
   auto sourceBefore = source;
