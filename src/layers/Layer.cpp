@@ -19,7 +19,6 @@
 #include "tgfx/layers/Layer.h"
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <string>
 #include <unordered_map>
@@ -29,7 +28,6 @@
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
 #include "core/images/TextureImage.h"
-#include "core/utils/GpuProbe.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -1503,7 +1501,6 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   drawDirectly(drawArgs, recordingCanvas, 1.0f);
   auto picture = recorder.finishRecordingAsPicture();
   if (!picture) {
-    ++gCaptureProbe.subtreeFailPicture;
     return nullptr;
   }
 
@@ -1511,7 +1508,6 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   auto image = PictureUtils::ToImageWithOffset(std::move(picture), &offset, &pictureBounds,
                                                args.dstColorSpace, false);
   if (image == nullptr) {
-    ++gCaptureProbe.subtreeFailImage;
     return nullptr;
   }
 
@@ -1523,7 +1519,6 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
     offset += filterOffset;
     if (image == nullptr) {
-      ++gCaptureProbe.subtreeFailFilter;
       return nullptr;
     }
   }
@@ -1531,63 +1526,27 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   drawingMatrix->setScale(1.0f / contentScale, 1.0f / contentScale);
   drawingMatrix->preTranslate(offset.x, offset.y);
 
-  auto textureImage = image->makeTextureImage(args.context);
-  if (textureImage == nullptr) {
-    ++gCaptureProbe.subtreeFailTexture;
-  } else {
-    ++gCaptureProbe.subtreeOk;
-  }
-  return textureImage;
+  return image->makeTextureImage(args.context);
 }
 
 SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr,
                                           const Rect& layerBounds) {
   auto longEdge = *longEdgePtr;
   if (subtreeCache->hasCache(args.context, longEdge)) {
-    ++gCaptureProbe.subtreeHits;
     return subtreeCache.get();
   }
   if (args.renderFlags & RenderFlags::DisableCache || longEdge > args.subtreeCacheMaxSize) {
-    ++gCaptureProbe.subtreeRefused;
     return nullptr;
   }
   if (args.tileBudget != nullptr && args.tileBudget->expired()) {
     // Building a cache would overrun the budget further; another size draws the subtree blurrier
     // or sharper for now, and the tile is rasterized again in a later frame.
     if (auto nearest = subtreeCache->findNearest(args.context, longEdge)) {
-      ++gCaptureProbe.subtreeBorrows;
       args.tileBudget->borrowedCache = true;
       *longEdgePtr = nearest;
       return subtreeCache.get();
     }
   }
-  if (subtreeCache->hasEntry(longEdge)) {
-    ++gCaptureProbe.subtreeRebuilds;
-  } else {
-    ++gCaptureProbe.subtreeNewBuilds;
-  }
-  int edgeIndex = 0;
-  while ((1 << (edgeIndex + 1)) <= longEdge && edgeIndex < 15) {
-    ++edgeIndex;
-  }
-  ++gCaptureProbe.subtreeBuildsByEdge[edgeIndex];
-  const auto buildStart = std::chrono::steady_clock::now();
-  struct BuildTimer {
-    std::chrono::steady_clock::time_point start;
-    ~BuildTimer() {
-      gCaptureProbe.subtreeBuildMs +=
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-              .count();
-    }
-  } buildTimer{buildStart};
-  struct BuildDepth {
-    BuildDepth() {
-      ++gStyleProbe.subtreeBuildDepth;
-    }
-    ~BuildDepth() {
-      --gStyleProbe.subtreeBuildDepth;
-    }
-  } buildDepth;
   auto maxBoundsSize = std::max(layerBounds.width(), layerBounds.height());
   if (FloatNearlyZero(maxBoundsSize)) {
     return nullptr;
@@ -1596,13 +1555,6 @@ SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr
   auto imageMatrix = Matrix::I();
   auto image = createSubtreeCacheImage(args, cacheScale, layerBounds, &imageMatrix);
   if (image == nullptr) {
-    if (layerBounds.isEmpty()) {
-      ++gCaptureProbe.subtreeFailEmptyBounds;
-    }
-    if (_children.empty()) {
-      ++gCaptureProbe.subtreeFailLeaf;
-    }
-    gCaptureProbe.subtreeFailMaxEdge = std::max(gCaptureProbe.subtreeFailMaxEdge, maxBoundsSize);
     return nullptr;
   }
   auto textureProxy = std::static_pointer_cast<TextureImage>(image)->getTextureProxy();
@@ -1613,7 +1565,6 @@ SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr
 bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alpha,
                                  BlendMode blendMode,
                                  const std::shared_ptr<MaskFilter>& maskFilter) {
-  GpuProbeTag probeTag("subtreeCache");
   // Non-leaf nodes in 3D rendering context layer tree have caching disabled.
   DEBUG_ASSERT(!canPreserve3D());
   auto layerBounds = getBounds();
@@ -1636,7 +1587,6 @@ bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alp
 
 void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, BlendMode blendMode,
                           const std::shared_ptr<MaskFilter>& maskFilter) {
-  GpuProbeTag probeTag("offscreen");
   // preserve3D layers never require offscreen rendering; their effects (filters, group opacity,
   // mask filter, non-SrcOver blend) are intentionally not supported because each preserve3D
   // middle node is rasterized as a flat quad before BSP compositing. Non-preserve3D leaves may
@@ -1704,36 +1654,9 @@ void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
   if (args.backgroundHandler != nullptr) {
     sourcePtr = args.backgroundHandler->getCachedLayerStyleSource(this);
   }
-  const int probePass = gCaptureProbe.inCapture ? 1 : 0;
-  const int probeDepth = std::min(gCaptureProbe.depth, CaptureProbe::MaxDepth - 1);
-  if (sourcePtr != nullptr) {
-    ++gCaptureProbe.sourceCacheHits[probePass][probeDepth];
-  }
   std::unique_ptr<LayerStyleSource> ownedSource;
   if (sourcePtr == nullptr && !_layerStyles.empty()) {
-    const auto probeStart = std::chrono::steady_clock::now();
-    ++gCaptureProbe.depth;
-    gCaptureProbe.maxDepth = std::max(gCaptureProbe.maxDepth, gCaptureProbe.depth);
-    {
-      GpuProbeTag probeTag("srcRecord");
-      ownedSource = getLayerStyleSource(args, canvas->getMatrix(), alpha);
-    }
-    --gCaptureProbe.depth;
-    const auto probeMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probeStart)
-            .count();
-    ++gCaptureProbe.sourceCalls[probePass][probeDepth];
-    if (ownedSource != nullptr) {
-      ++gCaptureProbe.sourceNonNull[probePass][probeDepth];
-    }
-    gCaptureProbe.sourceMs[probePass][probeDepth] += probeMs;
-    if (gCaptureProbe.inCapture) {
-      ++gCaptureProbe.styleSources;
-      gCaptureProbe.styleSourceMs += probeMs;
-    } else {
-      ++gCaptureProbe.drawStyleSources;
-      gCaptureProbe.drawStyleSourceMs += probeMs;
-    }
+    ownedSource = getLayerStyleSource(args, canvas->getMatrix(), alpha);
     if (ownedSource != nullptr && args.backgroundHandler != nullptr &&
         args.backgroundHandler->canCacheLayerStyleSource(this, canvas)) {
       sourcePtr = args.backgroundHandler->cacheLayerStyleSource(this, std::move(ownedSource));
@@ -1906,7 +1829,6 @@ bool Layer::drawChildren(const DrawArgs& args, Canvas* canvas, float alpha,
 
 void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const Matrix3D& matrix3D,
                                     LayerDrawFunc drawFunc, float alpha) {
-  GpuProbeTag probeTag("3d");
   DEBUG_ASSERT(canPreserve3D());
   // args.render3DContext may be non-null when this preserve3D layer is nested inside a
   // non-preserve3D leaf that is being rasterized in an outer 3D context. The nested context is
@@ -2111,7 +2033,6 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
 void Layer::drawLayerStyles(const DrawArgs& args, Canvas* canvas, float alpha,
                             const LayerStyleSource* source, LayerStylePosition position) {
-  GpuProbeTag probeTag("style");
   DEBUG_ASSERT(source != nullptr && !FloatNearlyZero(source->contentScale));
   for (const auto& layerStyle : _layerStyles) {
     DEBUG_ASSERT(layerStyle != nullptr);
@@ -2213,29 +2134,6 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
   LayerStyleInput styleInput = {};
   styleInput.content = std::move(contentSource);
   styleInput.contentScale = source->contentScale;
-  static const char* const ProbeTags[] = {"style:Other",      "style:BgBlur",    "style:Drop",
-                                          "style:Inner",      "style:MonoNoise", "style:DuoNoise",
-                                          "style:MultiNoise", "style:Glass"};
-  const int probeType = std::clamp(static_cast<int>(layerStyle->Type()), 0, StyleProbe::Types - 1);
-  const int probePlace = gCaptureProbe.inCapture ? 1 : (gStyleProbe.subtreeBuildDepth > 0 ? 2 : 0);
-  GpuProbeTag styleProbeTag(ProbeTags[probeType]);
-  ++gStyleProbe.calls[probePlace][probeType];
-  if (auto contentImage = styleInput.content->image()) {
-    if (!contentImage->isTextureBacked()) {
-      ++gStyleProbe.lazyContent[probePlace][probeType];
-    }
-    gStyleProbe.contentMpx[probePlace][probeType] +=
-        static_cast<double>(contentImage->width()) * contentImage->height() / 1e6;
-  }
-  if (probePlace == 0) {
-    auto key = std::make_tuple(static_cast<const void*>(this), static_cast<const void*>(layerStyle),
-                               source->contentScale);
-    gStyleProbe.liveKeys.insert(key);
-    if (gStyleProbe.previousLiveKeys.count(key) > 0) {
-      ++gStyleProbe.liveRepeatsFromPrevious;
-    }
-  }
-  gStyleProbe.lastType = probeType;
   auto sourceFlags = layerStyle->extraSourceType();
   if (HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour)) {
     // The Contour extra source is the shared contour; its contentShape is the legacy spread outline
@@ -2248,7 +2146,6 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
         std::move(contourImage), contourOffset, source->contentShape));
   }
   layerStyle->draw(canvas, styleInput, alpha);
-  gStyleProbe.lastType = -1;
 }
 
 bool Layer::getLayersUnderPointInternal(float x, float y,

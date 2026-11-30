@@ -20,8 +20,6 @@
 
 #include <memory>
 #include <optional>
-#include <set>
-#include <tuple>
 #include <unordered_map>
 #include <vector>
 #include "layers/BackgroundSnapshotMap.h"
@@ -38,101 +36,6 @@ class Layer;
 class LayerStyle;
 class Surface;
 struct LayerStyleSource;
-
-// TEMP probe: counters for profiling tiled background capture and tile backdrop reads.
-struct CaptureProbe {
-  bool inCapture = false;
-  int styleSources = 0;
-  double styleSourceMs = 0.0;
-  int drawStyleSources = 0;
-  double drawStyleSourceMs = 0.0;
-  int snapshots = 0;
-  double snapshotMs = 0.0;
-  int tileReads = 0;
-  double tileReadMs = 0.0;
-  int snapshotReads = 0;
-  int missing = 0;
-  int fallbacks = 0;
-  double fallbackMs = 0.0;
-  // Level captures of the frame and the time they took.
-  int levelCaptures = 0;
-  double captureMs = 0.0;
-  // Background styles drawn by the consumer, including their backdrop reads (CPU side only).
-  int bgStyles = 0;
-  double bgStyleMs = 0.0;
-  // Subtree cache lookups: hits, builds of a size never built for the layer, rebuilds of a size
-  // whose texture was purged, and lookups refused (cache disabled or size over the limit).
-  int subtreeHits = 0;
-  int subtreeNewBuilds = 0;
-  int subtreeRebuilds = 0;
-  int subtreeRefused = 0;
-  int subtreeBorrows = 0;
-  // Cells shown as background, by where the decision was made: 0 blank grid tile, 1 no fallback in
-  // collectScreenTasks, 2 no free tile, 3 blank grid tile and 4 no fallback after deferring.
-  int skipped[5] = {};
-  // Blank tree cells shown by AppendFallbackScreenTasks.
-  int blankTreeCells = 0;
-  // Tiles evicted from the pool this frame, by type: 0 grid, 1 tree.
-  int evicted[2] = {};
-  double subtreeBuildMs = 0.0;
-  // Builds per long edge, indexed by log2(longEdge) (5 = 32 px ... 11 = 2048 px).
-  int subtreeBuildsByEdge[16] = {};
-  // Failed builds by reason: empty picture, image from the picture, filters, texture upload.
-  int subtreeFailPicture = 0;
-  int subtreeFailImage = 0;
-  int subtreeFailFilter = 0;
-  int subtreeFailTexture = 0;
-  int subtreeOk = 0;
-  // Bounds of failed layers: count with empty bounds, and the largest long edge in local units.
-  int subtreeFailEmptyBounds = 0;
-  float subtreeFailMaxEdge = 0.0f;
-  int subtreeFailLeaf = 0;
-  // Style source recordings split by nesting depth (0, 1, 2, 3+) and by pass (0: draw, 1: capture).
-  // A recording at depth N runs inside the subtree drawing of a recording at depth N - 1, so the
-  // inclusive time at depth 0 minus that at depth 1 is the cost depth 0 spends on its own.
-  static constexpr int MaxDepth = 4;
-  int depth = 0;
-  int maxDepth = 0;
-  int sourceCalls[2][MaxDepth] = {};
-  int sourceNonNull[2][MaxDepth] = {};
-  int sourceCacheHits[2][MaxDepth] = {};
-  double sourceMs[2][MaxDepth] = {};
-
-  void reset() {
-    *this = {};
-  }
-};
-extern CaptureProbe gCaptureProbe;
-
-// TEMP probe: non-background layer style draws per tiled frame.
-struct StyleProbe {
-  // Where a style is drawn: 0 live into a tile, 1 into a background capture, 2 into a subtree
-  // cache image being built.
-  static constexpr int Places = 3;
-  // Indexed by LayerStyleType.
-  static constexpr int Types = 8;
-  int subtreeBuildDepth = 0;
-  int calls[Places][Types] = {};
-  int analytic[Places][Types] = {};
-  // Draws whose content image is not texture backed, so drawing it rasterizes it again.
-  int lazyContent[Places][Types] = {};
-  double contentMpx[Places][Types] = {};
-  // Distinct (layer, style, contentScale) keys drawn live this frame, and how many live draws hit
-  // a key also drawn live in the previous frame.
-  std::set<std::tuple<const void*, const void*, float>> liveKeys = {};
-  std::set<std::tuple<const void*, const void*, float>> previousLiveKeys = {};
-  int liveRepeatsFromPrevious = 0;
-  int lastType = -1;
-
-  void beginFrame() {
-    auto previous = std::move(liveKeys);
-    auto depth = subtreeBuildDepth;
-    *this = {};
-    previousLiveKeys = std::move(previous);
-    subtreeBuildDepth = depth;
-  }
-};
-extern StyleProbe gStyleProbe;
 
 /**
  * Strategy for rendering Background-sourced LayerStyles.

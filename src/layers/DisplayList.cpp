@@ -20,15 +20,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <functional>
 #include <limits>
-#include <map>
-#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include "core/utils/DecomposeRects.h"
-#include "core/utils/GpuProbe.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/TileSortCompareFunc.h"
@@ -447,7 +443,6 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
     if (coverage->isBlank(tileX, tileY)) {
       drawRect.scale(displayScale, displayScale);
       backgroundRects->push_back(drawRect);
-      ++gCaptureProbe.blankTreeCells;
     } else {
       tasks->emplace_back(coverage->tileAt(tileX, tileY), tileSize, drawRect, displayScale);
     }
@@ -757,7 +752,6 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                            const std::vector<Rect>& dirtyRegions) {
   const auto frameStart = std::chrono::steady_clock::now();
-  gCaptureProbe.reset();
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
@@ -793,9 +787,6 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     forceCaptureZoomScaleInt = _zoomScaleInt;
   }
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  // TEMP probe: how much of a tiled frame the per-level background captures take.
-  const auto drawStart = std::chrono::steady_clock::now();
-  const auto captureProbe = gCaptureProbe;
   double budgetSeconds = 0.0;
   if (_tileTimeBudget > 0.0f) {
     const auto elapsed =
@@ -813,112 +804,6 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   }
   if (drawnCount < tileTasks.size() || !deferredPatches.empty()) {
     hasZoomBlurTiles = true;
-  }
-  {
-    const auto& p = gCaptureProbe;
-    int skippedCount = 0;
-    for (auto value : p.skipped) {
-      skippedCount += value;
-    }
-    if (skippedCount > 0 || p.blankTreeCells > 0) {
-      std::map<int, int> treeLevels = {};
-      for (const auto& key : tilePool->keysOf(TileType::Tree)) {
-        ++treeLevels[key.level];
-      }
-      std::string levels = {};
-      for (const auto& [level, count] : treeLevels) {
-        levels += " L" + std::to_string(level) + "=" + std::to_string(count);
-      }
-      std::printf(
-          "[TILE-SKIP] zoom=%.4f base=%d maxLevel=%d skipped=%d/%d/%d/%d/%d blankTree=%d "
-          "evicted=%d/%d grid=%zu/%zu tree=%zu/%zu empty=%zu tasks=%zu drawn=%zu pool:%s\n",
-          static_cast<double>(zoomScale), GetTileLevel(zoomScale), maxTreeLevel(), p.skipped[0],
-          p.skipped[1], p.skipped[2], p.skipped[3], p.skipped[4], p.blankTreeCells, p.evicted[0],
-          p.evicted[1], tilePool->size(TileType::Grid), tilePool->quota(TileType::Grid),
-          tilePool->size(TileType::Tree), tilePool->quota(TileType::Tree), emptyTiles.size(),
-          tileTasks.size(), drawnCount, levels.c_str());
-    }
-  }
-  if (!tileTasks.empty()) {
-    std::printf(
-        "[TILE-BUDGET] tasks=%zu drawn=%zu deferredPatches=%zu borrows=%d ms=%.1f\n",
-        tileTasks.size(), drawnCount, deferredPatches.size(), gCaptureProbe.subtreeBorrows,
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart)
-            .count());
-  }
-  if (gCaptureProbe.levelCaptures > 0 || gCaptureProbe.captureMs > 2.0) {
-    std::printf("[CAP-FRAME] tasks=%zu levels=%d ms=%.1f\n", drawnCount,
-                gCaptureProbe.levelCaptures, gCaptureProbe.captureMs);
-  }
-  if (!tileTasks.empty()) {
-    const auto& p = gCaptureProbe;
-    if (p.subtreeHits + p.subtreeNewBuilds + p.subtreeRebuilds + p.subtreeRefused > 0) {
-      std::printf(
-          "[SUB-CACHE] tasks=%zu zoom=%lld hits=%d new=%d rebuilt=%d refused=%d buildMs=%.1f "
-          "edges=%d/%d/%d/%d/%d/%d/%d ok=%d fail=%d/%d/%d/%d failEmpty=%d failLeaf=%d "
-          "failMaxEdge=%.1f\n",
-          drawnCount, static_cast<long long>(_zoomScaleInt), p.subtreeHits, p.subtreeNewBuilds,
-          p.subtreeRebuilds, p.subtreeRefused, p.subtreeBuildMs, p.subtreeBuildsByEdge[5],
-          p.subtreeBuildsByEdge[6], p.subtreeBuildsByEdge[7], p.subtreeBuildsByEdge[8],
-          p.subtreeBuildsByEdge[9], p.subtreeBuildsByEdge[10], p.subtreeBuildsByEdge[11],
-          p.subtreeOk, p.subtreeFailPicture, p.subtreeFailImage, p.subtreeFailFilter,
-          p.subtreeFailTexture, p.subtreeFailEmptyBounds, p.subtreeFailLeaf,
-          static_cast<double>(p.subtreeFailMaxEdge));
-    }
-  }
-  if (!tileTasks.empty()) {
-    auto& sp = gStyleProbe;
-    static const char* const PlaceNames[] = {"live", "capture", "subtree"};
-    std::string line = {};
-    char buffer[200];
-    for (int place = 0; place < StyleProbe::Places; ++place) {
-      for (int type = 0; type < StyleProbe::Types; ++type) {
-        if (sp.calls[place][type] == 0 || type == 1) {
-          continue;
-        }
-        std::snprintf(buffer, sizeof(buffer), " %s.t%d=%d/%d/%d/%.3f", PlaceNames[place], type,
-                      sp.calls[place][type], sp.analytic[place][type], sp.lazyContent[place][type],
-                      sp.contentMpx[place][type]);
-        line += buffer;
-      }
-    }
-    if (!line.empty()) {
-      std::printf("[STYLE] tasks=%zu uniqueLive=%zu repeatLive=%d%s\n", drawnCount,
-                  sp.liveKeys.size(), sp.liveRepeatsFromPrevious, line.c_str());
-    }
-    sp.beginFrame();
-  }
-  if (hasBackgroundStyle && !tileTasks.empty()) {
-    const double drawMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drawStart)
-            .count();
-    std::printf(
-        "[CAP-DRAW] tasks=%zu ms=%.1f tileReads=%d tileReadMs=%.1f snapReads=%d missing=%d "
-        "fallbacks=%d fallbackMs=%.1f drawSrcN=%d drawSrcMs=%.1f bgStyleN=%d bgStyleMs=%.1f\n",
-        drawnCount, drawMs - gCaptureProbe.captureMs,
-        gCaptureProbe.tileReads - captureProbe.tileReads,
-        gCaptureProbe.tileReadMs - captureProbe.tileReadMs,
-        gCaptureProbe.snapshotReads - captureProbe.snapshotReads,
-        gCaptureProbe.missing - captureProbe.missing, gCaptureProbe.fallbacks,
-        gCaptureProbe.fallbackMs, gCaptureProbe.drawStyleSources - captureProbe.drawStyleSources,
-        gCaptureProbe.drawStyleSourceMs - captureProbe.drawStyleSourceMs,
-        gCaptureProbe.bgStyles - captureProbe.bgStyles,
-        gCaptureProbe.bgStyleMs - captureProbe.bgStyleMs);
-    for (int pass = 0; pass < 2; ++pass) {
-      const auto& p = gCaptureProbe;
-      if (p.sourceCalls[pass][0] == 0 && p.sourceCacheHits[pass][0] == 0) {
-        continue;
-      }
-      std::printf(
-          "[CAP-SRC] pass=%s maxDepth=%d d0=%d/%d/%d/%.1f d1=%d/%d/%d/%.1f d2=%d/%d/%d/%.1f "
-          "d3=%d/%d/%d/%.1f\n",
-          pass == 0 ? "draw" : "capture", p.maxDepth, p.sourceCalls[pass][0],
-          p.sourceNonNull[pass][0], p.sourceCacheHits[pass][0], p.sourceMs[pass][0],
-          p.sourceCalls[pass][1], p.sourceNonNull[pass][1], p.sourceCacheHits[pass][1],
-          p.sourceMs[pass][1], p.sourceCalls[pass][2], p.sourceNonNull[pass][2],
-          p.sourceCacheHits[pass][2], p.sourceMs[pass][2], p.sourceCalls[pass][3],
-          p.sourceNonNull[pass][3], p.sourceCacheHits[pass][3], p.sourceMs[pass][3]);
-    }
   }
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
   return dirtyRects;
@@ -941,23 +826,18 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
   std::vector<Rect> taskRects = {};
   std::vector<size_t> capturedTasks = {};
   taskRects.reserve(taskIndices.size());
-  const auto scanStart = std::chrono::steady_clock::now();
-  int forcedCount = 0;
-  int missingRectCount = 0;
   for (auto index : taskIndices) {
     const auto& task = tileTasks[index];
     taskRects.push_back(task.tileRect());
     if (isForceCaptured(task)) {
       captureRects.push_back(task.tileRect());
       capturedTasks.push_back(index);
-      ++forcedCount;
       continue;
     }
     std::vector<Rect> missingRects = {};
     if (!collectMissingBackdrops(task, &missingRects)) {
       continue;
     }
-    missingRectCount += static_cast<int>(missingRects.size());
     // One rect per task: capture culls layers per rect, so a rect per style would multiply the
     // cost of walking the tree by the number of styles.
     auto missingUnion = Rect::MakeEmpty();
@@ -969,39 +849,12 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
     captureRects.push_back(captureRect);
     capturedTasks.push_back(index);
   }
-  const double scanMs =
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scanStart)
-          .count();
   std::unique_ptr<BackgroundSnapshotMap> map = nullptr;
   if (!captureRects.empty()) {
     // Every task of this level draws with the map, so the layer style sources it caches are
     // recorded against all task rects rather than the narrowed capture rects.
-    double captureArea = 0.0;
-    for (const auto& rect : captureRects) {
-      captureArea += static_cast<double>(rect.width()) * static_cast<double>(rect.height());
-    }
-    double tileArea = 0.0;
-    for (auto index : capturedTasks) {
-      const auto& rect = tileTasks[index].tileRect();
-      tileArea += static_cast<double>(rect.width()) * static_cast<double>(rect.height());
-    }
-    const auto before = gCaptureProbe;
-    const auto levelStart = std::chrono::steady_clock::now();
     map = captureBackgrounds(surface, captureRects, viewMatrix, taskRects);
-    const double levelMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - levelStart)
-            .count();
-    const double sourceMs = gCaptureProbe.styleSourceMs - before.styleSourceMs;
-    const double snapMs = gCaptureProbe.snapshotMs - before.snapshotMs;
-    std::printf(
-        "[CAP-LEVEL] level=%d tiles=%zu ms=%.1f tasks=%zu forced=%d missRects=%d scanMs=%.2f "
-        "areaRatio=%.2f srcN=%d srcMs=%.1f snapN=%d snapMs=%.1f restMs=%.1f\n",
-        level, capturedTasks.size(), levelMs, taskIndices.size(), forcedCount, missingRectCount,
-        scanMs, tileArea > 0.0 ? captureArea / tileArea : 0.0,
-        gCaptureProbe.styleSources - before.styleSources, sourceMs,
-        gCaptureProbe.snapshots - before.snapshots, snapMs, levelMs - sourceMs - snapMs);
   } else {
-    std::printf("[CAP-SKIP] level=%d tasks=%zu scanMs=%.2f\n", level, taskIndices.size(), scanMs);
     // Every task reads its backdrops from the tile, but the layer style sources are still
     // shared: the first task records each one and the others reuse it.
     map = std::make_unique<BackgroundSnapshotMap>();
@@ -1062,13 +915,8 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     tileBudget = mayBorrow ? &budget : nullptr;
     std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
     if (hasBackgroundStyle) {
-      const auto captureStart = std::chrono::steady_clock::now();
       snapshots = captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.level,
                                          zoomScale, &taskSnapshotCover);
-      ++gCaptureProbe.levelCaptures;
-      gCaptureProbe.captureMs +=
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - captureStart)
-              .count();
     }
     for (auto taskIndex : group.taskIndices) {
       const auto& task = tileTasks[taskIndex];
@@ -1083,17 +931,9 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
         Matrix viewMatrix = Matrix::I();
         Rect clipRect = {};
         auto rasterScale = getTileDrawGeometry(task, &viewMatrix, &clipRect);
-        const auto fallbackStart = std::chrono::steady_clock::now();
         auto taskSnapshots =
             captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
         hasContent = drawTileTask(task, taskSnapshots.get(), true);
-        const double fallbackMs = std::chrono::duration<double, std::milli>(
-                                      std::chrono::steady_clock::now() - fallbackStart)
-                                      .count();
-        ++gCaptureProbe.fallbacks;
-        gCaptureProbe.fallbackMs += fallbackMs;
-        std::printf("[CAP-FALLBACK] level=%d missing=%d ms=%.1f\n", task.treeLevel(),
-                    missingBackdrops, fallbackMs);
       }
       if (!hasContent && task.coversTiles()) {
         recycleBlankTiles(task);
@@ -1456,7 +1296,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       screenTasks.emplace_back(tile, _tileSize, tileRect);
     } else if (blankTiles->contains(key)) {
       skippedRects->push_back(getGridRect(grid));
-      ++gCaptureProbe.skipped[0];
     } else {
       missingGrids.push_back(grid);
     }
@@ -1574,7 +1413,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
           skippedRects->push_back(gridRect);
-          ++gCaptureProbe.skipped[1];
         }
       }
     }
@@ -1647,7 +1485,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
           skippedRects->push_back(gridRect);
-          ++gCaptureProbe.skipped[2];
         }
       }
       dirtyGrids.resize(freeTiles.size());
@@ -1735,14 +1572,12 @@ std::vector<DrawTask> DisplayList::collectDisplayTasks(const Surface* surface,
         screenTasks.emplace_back(tile, _tileSize, tile->getTileRect(_tileSize, &renderRect));
       } else if (blankTiles->contains(key)) {
         skippedRects->push_back(gridRect);
-        ++gCaptureProbe.skipped[3];
       } else if (auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize)) {
         AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
       } else if (auto stale = FindFinestCoverage(&staleCoverages, gridRect, _tileSize)) {
         AppendFallbackScreenTasks(stale, gridRect, _tileSize, &screenTasks, skippedRects);
       } else {
         skippedRects->push_back(gridRect);
-        ++gCaptureProbe.skipped[4];
       }
     }
   }
@@ -1819,7 +1654,6 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
   emptyTiles.resize(emptyTiles.size() - emptyCount);
   auto evictInto = [&](TileType evictType, size_t count) {
     auto evicted = tilePool->evict(evictType, std::min(count, tileCount - tiles.size()));
-    gCaptureProbe.evicted[evictType == TileType::Grid ? 0 : 1] += static_cast<int>(evicted.size());
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
   };
   const auto otherType = type == TileType::Grid ? TileType::Tree : TileType::Grid;
@@ -1981,7 +1815,6 @@ static Rect GlobalRenderRect(const Rect& drawRect, const Matrix& viewMatrix) {
 
 bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
                                bool snapshotsCover, int* missingBackdrops) const {
-  GpuProbeTag probeTag("tile");
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -2501,7 +2334,6 @@ std::vector<Rect> DisplayList::makeStyleSourceRects(const std::vector<Rect>& ren
 std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
     Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
     const std::vector<Rect>& styleSourceRects) const {
-  GpuProbeTag probeTag("capture");
   DEBUG_ASSERT(surface != nullptr);
   if (!_root->hasBackgroundStyle(1.0f)) {
     return nullptr;
@@ -2599,10 +2431,8 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   // styleSourceRects when the caller passes a wider area than the captured one.
   snapshotMap->styleSourceRects =
       styleSourceRects.empty() ? worldRects : makeStyleSourceRects(styleSourceRects, viewMatrix);
-  gCaptureProbe.inCapture = true;
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           snapshotMap->styleSourceRects, 1.0f);
-  gCaptureProbe.inCapture = false;
   return snapshotMap;
 }
 

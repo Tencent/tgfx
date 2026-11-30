@@ -18,9 +18,6 @@
 
 #include "BackgroundHandler.h"
 #include <algorithm>
-#include <chrono>
-#include <cstdio>
-#include "core/utils/GpuProbe.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -38,14 +35,6 @@
 #include "tgfx/layers/layerstyles/LayerStyle.h"
 
 namespace tgfx {
-
-CaptureProbe gCaptureProbe = {};
-StyleProbe gStyleProbe = {};
-
-static double ProbeMsSince(std::chrono::steady_clock::time_point start) {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-      .count();
-}
 
 namespace {
 
@@ -325,7 +314,6 @@ float BackgroundCapturer::consumerContentScale(float contentScale) const {
 void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
                                              float /*alpha*/, LayerStyle* style,
                                              const LayerStyleSource* source) {
-  GpuProbeTag probeTag("capSnap");
   if (snapshots == nullptr || bgSource == nullptr || source == nullptr || canvas == nullptr) {
     return;
   }
@@ -420,7 +408,6 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
                        visibleLocal.top * contentScale - contentOffset.y,
                        visibleLocal.width() * contentScale, visibleLocal.height() * contentScale);
   }
-  const auto probeStart = std::chrono::steady_clock::now();
   auto bgImage = bgSource->getBackgroundImage();
   if (bgImage == nullptr) {
     return;
@@ -447,9 +434,6 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     recording->drawImage(std::move(smallBgImage));
   } else {
     // Fallback when detached copy is unavailable; original path may trigger COW.
-    std::printf("[CAP-NODETACH] bg=%dx%d content=%.0f,%.0f,%.0f,%.0f\n", bgImage->width(),
-                bgImage->height(), contentBounds.left, contentBounds.top, contentBounds.right,
-                contentBounds.bottom);
     recording->drawImage(bgImage);
   }
   auto picture = recorder.finishRecordingAsPicture();
@@ -463,8 +447,6 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     return;
   }
   entries.back() = BackgroundSnapshotEntry{std::move(image), offset};
-  ++gCaptureProbe.snapshots;
-  gCaptureProbe.snapshotMs += ProbeMsSince(probeStart);
 }
 
 const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* layer) const {
@@ -698,14 +680,6 @@ std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
                                              float alpha, LayerStyle* style,
                                              const LayerStyleSource* source) {
-  GpuProbeTag probeTag("bgStyle");
-  struct ProbeScope {
-    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-    ~ProbeScope() {
-      ++gCaptureProbe.bgStyles;
-      gCaptureProbe.bgStyleMs += ProbeMsSince(start);
-    }
-  } probeScope;
   if (source == nullptr || FloatNearlyZero(source->contentScale)) {
     return;
   }
@@ -747,12 +721,8 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
       drawnBackdropBounds.push_back(layer->renderBounds);
     }
     if (fromTile) {
-      const auto probeStart = std::chrono::steady_clock::now();
-      GpuProbeTag probeTag("tileRead");
       bgImage = makeTileBackdrop(args, canvas, contentBounds, source->contentScale, &bgOffset);
       fromTile = bgImage != nullptr;
-      ++gCaptureProbe.tileReads;
-      gCaptureProbe.tileReadMs += ProbeMsSince(probeStart);
     }
   }
   BackgroundSnapshotKey key{layer, style};
@@ -781,7 +751,6 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     }
     bgImage = entry.image;
     bgOffset = entry.offset;
-    ++gCaptureProbe.snapshotReads;
   } else if (snapshots != nullptr && !tileBackdrop.has_value()) {
     // Surface path without tile reads: the map is authoritative, so a miss is a capture-side
     // coverage bug. Silently skip rather than masking the bug with on-the-fly synthesis.
@@ -791,7 +760,6 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     // covers it. Synthesizing here replays the ancestors for every such style and can stall a frame
     // for seconds, so skip the style and let the caller redraw the tile with a capture.
     ++missingCount;
-    ++gCaptureProbe.missing;
     return;
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the

@@ -19,8 +19,6 @@
 #include "tgfx/core/Surface.h"
 #include "core/images/TextureImage.h"
 #include "core/utils/CopyPixels.h"
-#include <cstdio>
-#include "core/utils/GpuProbe.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PixelFormatUtil.h"
@@ -274,8 +272,6 @@ std::shared_ptr<Image> Surface::makeImageSnapshot() {
   if (cachedImage != nullptr) {
     return cachedImage;
   }
-  ++gGpuProbe.snapshots;
-  ++gGpuProbe.current().snapshots;
   auto drawingManager = getContext()->drawingManager();
   auto renderTarget = resolveCopySource(drawingManager);
   if (renderTarget == nullptr) {
@@ -386,12 +382,6 @@ bool Surface::aboutToDraw(bool discardContent) {
   if (renderTarget->externallyOwned()) {
     return true;
   }
-  ++gGpuProbe.cow;
-  std::printf("[GPU-COW] %dx%d uses=%ld tag=%s\n", renderTarget->width(), renderTarget->height(),
-              static_cast<long>(oldContent ? oldContent.use_count() : 0), gGpuProbe.tag);
-  gGpuProbe.cowPx += static_cast<double>(renderTarget->width()) * renderTarget->height();
-  ++gGpuProbe.current().cow;
-  gGpuProbe.current().cowPx += static_cast<double>(renderTarget->width()) * renderTarget->height();
   auto newRenderTarget = renderTarget->makeRenderTargetProxy();
   if (newRenderTarget == nullptr) {
     LOGE("Surface::aboutToDraw(): Failed to make a copy of the renderTarget!");
