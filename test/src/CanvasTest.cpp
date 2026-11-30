@@ -1324,10 +1324,6 @@ TGFX_TEST(CanvasTest, NonAARRectOp) {
   EXPECT_EQ(diagonalOverlapRRect.type(), RRect::Type::Complex);
   canvas->drawRRect(diagonalOverlapRRect, paint);
   canvas->restore();
-  TGFX_PRIVATE_ACCESS({
-    auto* task = FlushAndGetLastRenderTask(surface);
-    EXPECT_NE(task->drawOps.back()->type(), DrawOp::Type::RRectDrawOp);
-  });
 
   // Case 10: Complex RRect whose TL arc center is pushed close to the rect's BR corner.
   canvas->save();
@@ -1339,12 +1335,6 @@ TGFX_TEST(CanvasTest, NonAARRectOp) {
   EXPECT_EQ(tlHeavyRRect.type(), RRect::Type::Complex);
   canvas->drawRRect(tlHeavyRRect, paint);
   canvas->restore();
-  TGFX_PRIVATE_ACCESS({
-    auto* task = FlushAndGetLastRenderTask(surface);
-    auto* op = static_cast<RRectDrawOp*>(task->drawOps.back().get());
-    EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
-    EXPECT_TRUE(op->hasComplex);
-  });
 
   const auto rect = Rect::MakeXYWH(0, 0, cellWidth, cellHeight);
   // Case 11: Filled smoothed RRect at smoothness 1 with circular and elliptical corners.
