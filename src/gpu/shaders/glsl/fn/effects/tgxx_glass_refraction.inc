@@ -41,12 +41,7 @@ vec4 tgxxGlassRefraction(sampler2D sourceSampler, highp vec2 texCoord /*@in*/,
     srcAlpha = srcColor.a;
   }
   if (lightingOn != 0) {
-    if (edgeWeight > 0.0) {
-      float NdotL = dot(-refractDir, GlassOpticsP1.zw);
-      float diffuse = smoothstep(0.35, 1.0, NdotL) * edgeWeight * GlassOpticsP2.z;
-      float rim = smoothstep(0.35, 1.0, -NdotL) * edgeWeight * GlassOpticsP2.z * 0.6;
-      finalColor += vec3(diffuse + rim);
-    }
+    finalColor += vec3(edgeWeight * GlassOpticsP2.z);
   }
   return vec4(finalColor, srcAlpha);
 }

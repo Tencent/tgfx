@@ -5,7 +5,8 @@
 //@function tgxxGlassSDFRounded
 //@op GlassSDFRounded
 //@frag
-vec4 tgxxGlassSDFRounded(vec4 inputColor /*@in*/, vec4 GlassShapeP0, vec4 GlassShapeP1) {
+vec4 tgxxGlassSDFRounded(vec4 inputColor /*@in*/, vec4 GlassShapeP0, vec4 GlassShapeP1,
+                         vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -23,7 +24,7 @@ vec4 tgxxGlassSDFRounded(vec4 inputColor /*@in*/, vec4 GlassShapeP0, vec4 GlassS
   }
   float edgeDist = -outerSDF;
   float edgeBand = max(1.0, GlassShapeP1.w);
-  float edgeWeight = 1.0 - smoothstep(0.0, edgeBand, edgeDist);
+  float edgeWeight = smoothstep(-(edgeBand + 0.001), -0.2 * edgeBand, -edgeDist);
   float rd = max(GlassShapeP0.w, 0.0001);
   float heightT = clamp((rd - edgeDist) / rd, 0.0, 1.0);
   float offsetDist = min(GlassShapeP1.x * rd * pow(heightT, 3.5), 0.999 * rd);
@@ -53,5 +54,14 @@ vec4 tgxxGlassSDFRounded(vec4 inputColor /*@in*/, vec4 GlassShapeP0, vec4 GlassS
   vec2 refractDir = mix(gradientDir, centerDir, effectiveSplay);
   float refractLength = length(refractDir);
   refractDir = refractLength < 0.000001 ? gradientDir : refractDir / refractLength;
-  return vec4(refractDir, offsetDist, edgeWeight);
+  vec2 ellipseNormal = vec2(px / (halfW * halfW), py / (halfH * halfH));
+  float ellipseLen = length(ellipseNormal);
+  float faceLight = 0.0;
+  if (ellipseLen > 0.000001) {
+    float nDotL = dot(ellipseNormal / ellipseLen, GlassLightDir);
+    faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
+  }
+  float lightResponse =
+      edgeWeight * faceLight + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
+  return vec4(refractDir, offsetDist, lightResponse);
 }

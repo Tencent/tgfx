@@ -67,6 +67,9 @@ void GLSLGlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
   float effectData[4] = {params.refractionFactor, params.splay, params.glassThickness,
                          params.edgeBandLayerPixels};
   fragmentUniformData->setData("GlassShapeP1", effectData);
+  float angle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
+  float lightDirData[2] = {std::sin(angle), std::cos(angle)};
+  fragmentUniformData->setData("GlassLightDir", lightDirData);
 }
 
 PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcessor::Make(
@@ -128,6 +131,9 @@ void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
   fragmentUniformData->setData("GlassGradientRadius", gradientRadiusData);
   float edgeSpanData[2] = {params.edgeSpanX, params.edgeSpanY};
   fragmentUniformData->setData("GlassEdgeSpan", edgeSpanData);
+  float lightAngle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
+  float lightDirData[2] = {std::sin(lightAngle), std::cos(lightAngle)};
+  fragmentUniformData->setData("GlassLightDir", lightDirData);
   float textureWidth = static_cast<float>(maskProxy->width());
   float textureHeight = static_cast<float>(maskProxy->height());
   float coreWidth = std::round(params.halfW * 2.0f / params.udfPixelToLayerPixelX);
