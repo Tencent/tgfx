@@ -557,8 +557,14 @@ bool Path::addPath(const Path& src, PathOp op) {
 }
 
 bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
-  if (!ReadAccess(source).isFinite()) {
-    return false;
+  // SkPath::isFinite() 会写入共享的惰性边界缓存，只扫描不可变点坐标。
+  const auto& sourcePath = ReadAccess(source);
+  auto pointCount = sourcePath.countPoints();
+  for (int index = 0; index < pointCount; ++index) {
+    auto point = sourcePath.getPoint(index);
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
+      return false;
+    }
   }
   if (source.isEmpty() && !source.isInverseFillType()) {
     return true;

@@ -998,10 +998,31 @@ TGFX_TEST(PathTest, AccumulatedUnionSkipsEmptyOperands) {
   EXPECT_TRUE(plane.isInverseFillType()) << "an empty inverse operand fills the whole plane";
 }
 
+TGFX_TEST(PathTest, AccumulatedUnionDoesNotComputeSharedSourceBounds) {
+  Path source = {};
+  source.moveTo(0, 0);
+  source.cubicTo(0, 20, 20, 20, 20, 0);
+  source.close();
+  auto sourceBefore = source;
+  ASSERT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+  Path first = {};
+  Path second = {};
+  ASSERT_TRUE(PathRef::AccumulateUnion(first, source));
+  EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+  ASSERT_TRUE(PathRef::AccumulateUnion(second, source));
+  EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+  EXPECT_TRUE(source.isSame(sourceBefore));
+  EXPECT_EQ(first, source);
+  EXPECT_EQ(second, source);
+  EXPECT_EQ(first.getBounds(), Rect::MakeWH(20, 20));
+  EXPECT_EQ(second.getBounds(), Rect::MakeWH(20, 20));
+  EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
+}
+
 TGFX_TEST(PathTest, AccumulatedUnionRejectsNonFiniteFirstOperand) {
   auto source = MakeNonFinitePath();
   auto sourceBefore = source;
-  ASSERT_FALSE(PathRef::ReadAccess(source).isFinite());
+  ASSERT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
   Path path = {};
   auto before = path;
   auto key = PathRef::GetUniqueKey(path);
@@ -1011,6 +1032,7 @@ TGFX_TEST(PathTest, AccumulatedUnionRejectsNonFiniteFirstOperand) {
   EXPECT_EQ(PathRef::GetUniqueKey(path), key);
   EXPECT_EQ(source, sourceBefore);
   EXPECT_TRUE(source.isSame(sourceBefore));
+  EXPECT_FALSE(PathRef::ReadAccess(source).hasComputedBounds());
 
   Path valid = {};
   valid.addRect(Rect::MakeXYWH(100, 0, 10, 10));
