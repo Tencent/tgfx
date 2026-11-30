@@ -572,9 +572,9 @@ bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
 }
 
 bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool concatenate) {
-  auto& path = WriteAccess(destination);
-  const auto& newPath = ReadAccess(source);
   if (op == PathOp::Append || op == PathOp::Extend) {
+    auto& path = WriteAccess(destination);
+    const auto& newPath = ReadAccess(source);
     // An empty inverse path fills the whole plane, so it is not a no-op operand: overwriting it with
     // the next one would drop the plane. Only a path with neither contours nor an inverse rule is.
     if (path.isEmpty() && !path.isInverseFillType()) {
@@ -586,6 +586,8 @@ bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool con
     return true;
   }
   if (concatenate) {
+    auto& path = WriteAccess(destination);
+    const auto& newPath = ReadAccess(source);
     // An empty destination can take the operand directly instead of appending a copy of it.
     if (path.isEmpty()) {
       path = newPath;
@@ -609,7 +611,13 @@ bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool con
       pathOp = SkPathOp::kUnion_SkPathOp;
       break;
   }
-  return Op(path, newPath, pathOp, &path);
+  // Simplify 可能在失败前写入部分轮廓，因此完整布尔结果生成之前不能分离或失效原路径。
+  SkPath result;
+  if (!Op(ReadAccess(destination), ReadAccess(source), pathOp, &result)) {
+    return false;
+  }
+  WriteAccess(destination) = std::move(result);
+  return true;
 }
 
 struct PathAreaBounds {

@@ -920,6 +920,16 @@ void AddOverlappingRects(Path* path) {
   path->addRect(Rect::MakeLTRB(0.0f, 400.0f, 1000.0f, 600.0f));
 }
 
+Path MakeNonFinitePath() {
+  Path path = {};
+  path.addRect(Rect::MakeWH(10, 10));
+  path.moveTo(20, 20);
+  path.cubicTo(std::numeric_limits<float>::infinity(), 20, 30, 30, 20, 30);
+  path.close();
+  path.setFillType(PathFillType::EvenOdd);
+  return path;
+}
+
 void ExpectOverlappingRectsMerged(const Path& path) {
   EXPECT_EQ(path.getBounds(), Rect::MakeLTRB(0.0f, 0.0f, 1000.0f, 1000.0f));
   EXPECT_EQ(CountMoveVerbs(path), 1) << "overlapping contours must be merged into one";
@@ -986,6 +996,103 @@ TGFX_TEST(PathTest, AccumulatedUnionSkipsEmptyOperands) {
   Path plane = {};
   ASSERT_TRUE(PathRef::AccumulateUnion(plane, inverseEmpty));
   EXPECT_TRUE(plane.isInverseFillType()) << "an empty inverse operand fills the whole plane";
+}
+
+TGFX_TEST(PathTest, FailedBooleanOperationsPreserveOperands) {
+  auto source = MakeNonFinitePath();
+  auto sourceBefore = source;
+  auto sourceKey = PathRef::GetUniqueKey(source);
+  for (auto op : {PathOp::Union, PathOp::Intersect, PathOp::Difference, PathOp::XOR}) {
+    for (bool shared : {false, true}) {
+      Path path = {};
+      path.addRect(Rect::MakeWH(10, 10));
+      auto bounds = path.getBounds();
+      auto key = PathRef::GetUniqueKey(path);
+      pk::SkPath before = PathRef::ReadAccess(path);
+      Path sharedPath = {};
+      if (shared) {
+        sharedPath = path;
+      }
+      EXPECT_FALSE(path.addPath(source, op));
+      EXPECT_EQ(PathRef::ReadAccess(path), before);
+      EXPECT_EQ(path.getBounds(), bounds);
+      EXPECT_EQ(PathRef::GetUniqueKey(path), key);
+      if (shared) {
+        EXPECT_TRUE(path.isSame(sharedPath));
+      }
+      EXPECT_EQ(source, sourceBefore);
+      EXPECT_TRUE(source.isSame(sourceBefore));
+      EXPECT_EQ(PathRef::GetUniqueKey(source), sourceKey);
+    }
+  }
+}
+
+TGFX_TEST(PathTest, FailedEmptyUnionsPreserveOperands) {
+  for (bool emptyFirst : {false, true}) {
+    auto path = emptyFirst ? Path{} : MakeNonFinitePath();
+    auto source = emptyFirst ? MakeNonFinitePath() : Path{};
+    path.setFillType(PathFillType::EvenOdd);
+    source.setFillType(PathFillType::EvenOdd);
+    auto before = path;
+    auto sourceBefore = source;
+    auto key = PathRef::GetUniqueKey(path);
+    EXPECT_FALSE(path.addPath(source, PathOp::Union));
+    EXPECT_EQ(path, before);
+    EXPECT_TRUE(path.isSame(before));
+    EXPECT_EQ(PathRef::GetUniqueKey(path), key);
+    EXPECT_EQ(source, sourceBefore);
+    EXPECT_TRUE(source.isSame(sourceBefore));
+  }
+}
+
+TGFX_TEST(PathTest, FailedSelfBooleanOperationsPreservePath) {
+  for (auto op : {PathOp::Union, PathOp::Intersect, PathOp::Difference, PathOp::XOR}) {
+    auto path = MakeNonFinitePath();
+    pk::SkPath before = PathRef::ReadAccess(path);
+    auto key = PathRef::GetUniqueKey(path);
+    EXPECT_FALSE(path.addPath(path, op));
+    EXPECT_EQ(PathRef::ReadAccess(path), before);
+    EXPECT_EQ(PathRef::GetUniqueKey(path), key);
+  }
+}
+
+TGFX_TEST(PathTest, SelfBooleanOperationsUseOriginalOperands) {
+  for (auto op : {PathOp::Union, PathOp::Intersect, PathOp::Difference, PathOp::XOR}) {
+    Path path = {};
+    path.addRect(Rect::MakeWH(10, 10));
+    auto before = path;
+    auto bounds = path.getBounds();
+    ASSERT_TRUE(path.addPath(path, op));
+    EXPECT_EQ(path.getFillType(), PathFillType::EvenOdd);
+    if (op == PathOp::Union || op == PathOp::Intersect) {
+      EXPECT_EQ(path.getBounds(), bounds);
+      EXPECT_TRUE(path.contains(5, 5));
+    } else {
+      EXPECT_TRUE(path.isEmpty());
+    }
+    EXPECT_EQ(before.getFillType(), PathFillType::Winding);
+    EXPECT_EQ(before.getBounds(), bounds);
+    EXPECT_TRUE(before.contains(5, 5));
+  }
+}
+
+TGFX_TEST(PathTest, SuccessfulBooleanUnionUpdatesSharedDestination) {
+  Path path = {};
+  path.addRect(Rect::MakeWH(10, 10));
+  auto before = path;
+  auto bounds = path.getBounds();
+  auto key = PathRef::GetUniqueKey(path);
+  Path source = {};
+  source.addRect(Rect::MakeXYWH(5, 0, 10, 10));
+  ASSERT_TRUE(path.addPath(source, PathOp::Union));
+  EXPECT_EQ(path.getBounds(), Rect::MakeWH(15, 10));
+  EXPECT_EQ(path.getFillType(), PathFillType::EvenOdd);
+  EXPECT_NE(PathRef::GetUniqueKey(path), key);
+  EXPECT_FALSE(path.isSame(before));
+  EXPECT_EQ(before.getBounds(), bounds);
+  EXPECT_EQ(before.getFillType(), PathFillType::Winding);
+  EXPECT_EQ(PathRef::GetUniqueKey(before), key);
+  EXPECT_EQ(source.getBounds(), Rect::MakeXYWH(5, 0, 10, 10));
 }
 
 TGFX_TEST(PathTest, UnionOfDisjointPathsStillConcatenates) {
