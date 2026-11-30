@@ -52,6 +52,73 @@ bool IsFloatVectorType(SLType type) {
   return type == SLType::Float2 || type == SLType::Float3 || type == SLType::Float4;
 }
 
+/// A square float matrix's dimension, or 0 for a type that is not a matrix. SPIR-V constructs a
+/// matrix from that many column vectors, so both the column count and the column type follow it.
+size_t MatrixDimension(SLType type) {
+  switch (type) {
+    case SLType::Float2x2:
+      return 2;
+    case SLType::Float3x3:
+      return 3;
+    case SLType::Float4x4:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+SLType MatrixColumnType(SLType type) {
+  switch (type) {
+    case SLType::Float2x2:
+      return SLType::Float2;
+    case SLType::Float3x3:
+      return SLType::Float3;
+    case SLType::Float4x4:
+      return SLType::Float4;
+    default:
+      return SLType::Void;
+  }
+}
+
+size_t FloatComponentCount(SLType type) {
+  switch (type) {
+    case SLType::Float:
+      return 1;
+    case SLType::Float2:
+      return 2;
+    case SLType::Float3:
+      return 3;
+    case SLType::Float4:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+/// Maps the spelling of one component ("xyzw" or "rgba") to its index.
+bool SwizzleComponentIndex(char character, uint32_t* index) {
+  switch (character) {
+    case 'x':
+    case 'r':
+      *index = 0;
+      return true;
+    case 'y':
+    case 'g':
+      *index = 1;
+      return true;
+    case 'z':
+    case 'b':
+      *index = 2;
+      return true;
+    case 'w':
+    case 'a':
+      *index = 3;
+      return true;
+    default:
+      return false;
+  }
+}
+
 }  // namespace
 
 SPIRVShaderBuilder::SPIRVShaderBuilder(ShaderStage stage) : stage(stage) {
@@ -874,7 +941,7 @@ bool SPIRVShaderBuilder::Assign(const ProgramIR& program, const LValue& dst, Val
     return Fail(error, "the SPIR-V shader builder has not begun");
   }
   if (!dst.swizzle.empty()) {
-    return Fail(error, "the SPIR-V builder does not support swizzled assignment yet");
+    return AssignSwizzled(program, dst, value, error);
   }
   uint32_t target = 0;
   if (!EmitValue(program, dst.base, &target, error)) {
@@ -886,6 +953,53 @@ bool SPIRVShaderBuilder::Assign(const ProgramIR& program, const LValue& dst, Val
   }
   writer.Sink(&writer.func);
   writer.Inst(spirv::kOpStore, {target, source});
+  return true;
+}
+
+bool SPIRVShaderBuilder::AssignSwizzled(const ProgramIR& program, const LValue& dst, ValueID value,
+                                        std::string* error) {
+  uint32_t target = 0;
+  if (!EmitValue(program, dst.base, &target, error)) {
+    return false;
+  }
+  const auto baseType = TypeId(program.values[dst.base].type, error);
+  if (baseType == 0) {
+    return false;
+  }
+  const auto source = EmitValueAsValue(program, value, error);
+  if (source == 0) {
+    return false;
+  }
+  const auto sourceType = program.values[value].type;
+  const auto sourceComponents = FloatComponentCount(sourceType);
+  if (sourceComponents == 0 ||
+      (sourceComponents != 1 && sourceComponents != dst.swizzle.size())) {
+    return Fail(error, "a swizzled assignment needs a scalar or a vector of the swizzle's width");
+  }
+  writer.Sink(&writer.func);
+  const auto loaded = writer.NewId();
+  writer.Inst(spirv::kOpLoad, {baseType, loaded, target});
+  uint32_t composite = loaded;
+  for (size_t index = 0; index < dst.swizzle.size(); ++index) {
+    uint32_t componentIndex = 0;
+    if (!SwizzleComponentIndex(dst.swizzle[index], &componentIndex)) {
+      return Fail(error, "the swizzled assignment contains an unsupported component");
+    }
+    uint32_t component = source;
+    if (sourceType != SLType::Float) {
+      const auto floatType = TypeId(SLType::Float, error);
+      if (floatType == 0) {
+        return false;
+      }
+      component = writer.NewId();
+      writer.Inst(spirv::kOpCompositeExtract,
+                  {floatType, component, source, static_cast<uint32_t>(index)});
+    }
+    const auto updated = writer.NewId();
+    writer.Inst(spirv::kOpCompositeInsert, {baseType, updated, component, composite, componentIndex});
+    composite = updated;
+  }
+  writer.Inst(spirv::kOpStore, {target, composite});
   return true;
 }
 
@@ -1520,6 +1634,32 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       const auto type = TypeId(expr.type, error);
       if (type == 0) {
         return 0;
+      }
+      const auto dimension = MatrixDimension(expr.type);
+      if (dimension != 0 && args.size() == dimension * dimension) {
+        // SPIR-V takes a matrix as its columns, never as a flat list of scalars, so a
+        // matN(a, b, ...) constructor packs each column first. GLSL spells the arguments
+        // column-major, which is the same order the columns are built in.
+        const auto columnType = TypeId(MatrixColumnType(expr.type), error);
+        if (columnType == 0) {
+          return 0;
+        }
+        writer.Sink(&writer.func);
+        std::vector<uint32_t> columns = {};
+        for (size_t column = 0; column < dimension; ++column) {
+          const auto columnId = writer.NewId();
+          std::vector<uint32_t> columnOperands = {columnType, columnId};
+          for (size_t row = 0; row < dimension; ++row) {
+            columnOperands.push_back(args[column * dimension + row]);
+          }
+          writer.Inst(spirv::kOpCompositeConstruct, columnOperands);
+          columns.push_back(columnId);
+        }
+        const auto matrixId = writer.NewId();
+        std::vector<uint32_t> matrixOperands = {type, matrixId};
+        matrixOperands.insert(matrixOperands.end(), columns.begin(), columns.end());
+        writer.Inst(spirv::kOpCompositeConstruct, matrixOperands);
+        return matrixId;
       }
       writer.Sink(&writer.func);
       const auto id = writer.NewId();
