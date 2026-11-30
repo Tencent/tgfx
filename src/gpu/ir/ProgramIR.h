@@ -131,6 +131,12 @@ struct SwizzleMask {
   uint8_t count = 0;
 };
 
+/// The names a fragment program stores its color output under. Those stores reach the framebuffer
+/// instead of a local, so the render target's write swizzle applies to them and to nothing else.
+inline bool IsFragmentOutputName(const std::string& name) {
+  return name == "fragmentOutput" || name == "outputColor";
+}
+
 /// The spelling of a component selection ("xyzw" / "rgba"): the languages share it, so a printed
 /// expression never re-parses the mask.
 inline std::string SwizzleText(const SwizzleMask& mask) {

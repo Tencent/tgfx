@@ -105,11 +105,6 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
     LOGE("ProgramAssembler: the stage bodies cannot be printed from the IR");
     return false;
   }
-  const auto swizzle = builder->getProgramInfo()->getOutputSwizzle();
-  if (swizzle != Swizzle::RGBA()) {
-    *fragmentBody += std::string(CUSTOM_COLOR_OUTPUT_NAME) + " = " + CUSTOM_COLOR_OUTPUT_NAME +
-                     "." + swizzle.c_str() + ";\n";
-  }
   return true;
 }
 }  // namespace tgfx

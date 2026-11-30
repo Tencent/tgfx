@@ -417,7 +417,18 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
       .push_back(std::move(statement));
 }
 
+void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
+  outputSwizzle = std::move(swizzle);
+}
+
 void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
+  if (currentStage == ShaderStage::Fragment && !outputSwizzle.empty() && dst < ir.values.size() &&
+      IsFragmentOutputName(ir.values[dst].debugName)) {
+    src = CreateSwizzle(src, SLType::Float4, outputSwizzle);
+    if (src == INVALID_VALUE_ID) {
+      return;
+    }
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::StoreOutput;
   statement.dst.base = dst;

@@ -219,6 +219,7 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   programIRBuilder().SetStage(ShaderStage::Vertex);
   geometryProcessor->emitCode(args);
   programIRBuilder().SetStage(ShaderStage::Fragment);
+  programIRBuilder().SetOutputSwizzle(programInfo->getOutputSwizzle().c_str());
   // The id registry reads back the values the geometry's own emission created (its output
   // statements' destinations): minting fresh ones here would break the link the moment the
   // printer's name pass makes same-name-different-id pairs print differently.

@@ -77,6 +77,10 @@ class ProgramIRBuilder {
 
   void SetStage(ShaderStage stage);
 
+  /// The render target's write swizzle ("aaaa" for an alpha-only target). StoreOutput applies it
+  /// to the color output, so the channel the target keeps receives the right component.
+  void SetOutputSwizzle(std::string swizzle);
+
   void Assign(LValue dst, ValueID src);
 
   /// Begins a runtime for loop: the statements pushed until the matching EndForLoop form the
@@ -146,6 +150,7 @@ class ProgramIRBuilder {
   ProgramIR ir = {};
   std::string failure = {};
   ShaderStage currentStage = ShaderStage::Fragment;
+  std::string outputSwizzle = {};
   std::unordered_map<std::string, ValueID> valuesByName = {};
   uint32_t nextAttributeLocation = 0;
   uint32_t nextVaryingLocation = 0;
