@@ -1108,4 +1108,31 @@ TGFX_TEST_PRIVATE(TilePoolTest, TimeBudgetShowsCoarserLevelsForDeferredTiles) {
   }
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, DeferredGridTilesWithoutTreeTilesBelowUnitZoom) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 1024, 1024);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Immediate);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(0.25f);
+  displayList->render(surface.get());
+  // The grid tiles of the previous scale cover the viewport and no tree level is allowed, so the
+  // next frame only refines grid tiles, and the budget leaves some of them to later frames while no
+  // tree tile exists. A zoom of 0.2 makes the base tree level 2.
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(64);
+  displayList->setMinFallbackScale(1.0f);
+  displayList->setTileTimeBudget(1e-9f);
+  displayList->setZoomScale(0.2f);
+  TGFX_PRIVATE_ACCESS(ASSERT_EQ(displayList->tilePool->size(TileType::Tree), 0u));
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Tree), 0u));
+  EXPECT_TRUE(displayList->hasContentChanged());
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
+}
+
 }  // namespace tgfx

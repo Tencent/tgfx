@@ -1700,12 +1700,11 @@ std::vector<DrawTask> DisplayList::collectDisplayTasks(const Surface* surface,
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
   // Cells whose tiles were left to a later frame show any coarser level still cached, even past
   // the fallback levels a frame rasterizes, since they are only on screen until those tiles exist.
-  int coarsestLevel = std::numeric_limits<int>::min();
-  for (const auto& key : tilePool->keysOf(TileType::Tree)) {
-    coarsestLevel = std::max(coarsestLevel, key.level);
-  }
   auto baseLevel = GetTileLevel(zoomScale);
-  auto levelCount = std::max(coarsestLevel - baseLevel + 1, TREE_LEVEL_COUNT);
+  auto levelCount = TREE_LEVEL_COUNT;
+  for (const auto& key : tilePool->keysOf(TileType::Tree)) {
+    levelCount = std::max(levelCount, key.level - baseLevel + 1);
+  }
   auto coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                         _tileSize, maxTreeLevel(), levelCount);
   auto staleCoverages = CollectStaleGridCoverages(
