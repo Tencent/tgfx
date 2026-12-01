@@ -37,7 +37,7 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     *error = "expression " + std::to_string(expr.id) + " has no result value";
     return false;
   }
-  for (const auto argument : expr.args) {
+  for (const auto argument : ExprArgs(expr)) {
     if (!HasValue(program, argument)) {
       *error = "expression " + std::to_string(expr.id) + " references an unknown value";
       return false;
@@ -55,14 +55,14 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     *error = "an integer constant must have int type";
     return false;
   }
-  if (expr.kind == IRExprKind::Swizzle && (expr.args.size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0)) {
+  if (expr.kind == IRExprKind::Swizzle && (ExprArgs(expr).size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0)) {
     *error = "a swizzle needs one operand and a swizzle spelling";
     return false;
   }
-  if (expr.kind == IRExprKind::Swizzle && expr.args[0] < program.values.size()) {
+  if (expr.kind == IRExprKind::Swizzle && ExprArgs(expr)[0] < program.values.size()) {
     // A swizzle names components of its operand; a letter past the operand's width would print an
     // invalid expression and lose the draw at driver compile time, so it is a construction error.
-    const auto& source = program.values[expr.args[0]];
+    const auto& source = program.values[ExprArgs(expr)[0]];
     const auto components = static_cast<uint32_t>(SLTypeComponentCount(source.type));
     for (size_t index = 0; index < ExprData<SwizzleData>(expr)->mask.count; ++index) {
       const auto component = ExprData<SwizzleData>(expr)->mask.components[index];
@@ -72,7 +72,7 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
       }
     }
   }
-  if (expr.kind == IRExprKind::Binary && expr.args.size() != 2) {
+  if (expr.kind == IRExprKind::Binary && ExprArgs(expr).size() != 2) {
     *error = "a binary expression needs two operands";
     return false;
   }
@@ -90,12 +90,12 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
       *error = "a call result type does not match the operator manifest";
       return false;
     }
-    if (expr.args.size() != operatorDesc->params.size()) {
+    if (ExprArgs(expr).size() != operatorDesc->params.size()) {
       *error = "a call argument count does not match the operator manifest";
       return false;
     }
-    for (size_t index = 0; index < expr.args.size(); ++index) {
-      const auto& argument = program.values[expr.args[index]];
+    for (size_t index = 0; index < ExprArgs(expr).size(); ++index) {
+      const auto& argument = program.values[ExprArgs(expr)[index]];
       if (argument.type != operatorDesc->params[index].type) {
         *error = "argument " + std::to_string(index) + " of '" +
                  (operatorDesc->debugName != nullptr ? operatorDesc->debugName : "?") + "' is " +
@@ -105,12 +105,12 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
       }
     }
   }
-  if (expr.kind == IRExprKind::TextureSample && expr.args.size() != 2) {
+  if (expr.kind == IRExprKind::TextureSample && ExprArgs(expr).size() != 2) {
     *error = "a texture sample needs a sampler and a coordinate";
     return false;
   }
   if (expr.kind == IRExprKind::Convert) {
-    if (expr.args.size() != 1 || !HasValue(program, expr.args[0])) {
+    if (ExprArgs(expr).size() != 1 || !HasValue(program, ExprArgs(expr)[0])) {
       *error = "a conversion needs a source value";
       return false;
     }
@@ -378,7 +378,7 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
       return false;
     }
     if (value.definingExpr != INVALID_EXPR_ID && value.definingExpr < program.exprs.size()) {
-      for (const auto arg : program.exprs[value.definingExpr].args) {
+      for (const auto arg : ExprArgs(program.exprs[value.definingExpr])) {
         pending.push_back(arg);
       }
     }

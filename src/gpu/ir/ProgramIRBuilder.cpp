@@ -297,8 +297,7 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, SLType type, std::string
   IRExpr expr = {};
   expr.kind = IRExprKind::Swizzle;
   expr.type = type;
-  expr.args = {source};
-  expr.data = SwizzleData{source, MakeSwizzleMask(swizzle)};
+  expr.data = SwizzleData{{source}, MakeSwizzleMask(swizzle)};
   return AddExpr(std::move(expr));
 }
 
@@ -306,7 +305,7 @@ ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID
   IRExpr expr = {};
   expr.kind = IRExprKind::Construct;
   expr.type = type;
-  expr.args = args;
+  expr.data = ConstructData{args};
   return AddExpr(std::move(expr));
 }
 
@@ -315,8 +314,7 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, SLType type, ValueID left,
   IRExpr expr = {};
   expr.kind = IRExprKind::Binary;
   expr.type = type;
-  expr.data = BinaryData{op};
-  expr.args = {left, right};
+  expr.data = BinaryData{op, {left, right}};
   return AddExpr(std::move(expr), debugName);
 }
 
@@ -325,8 +323,7 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, SLType type, const std::vect
   IRExpr expr = {};
   expr.kind = IRExprKind::Call;
   expr.type = type;
-  expr.data = CallData{op};
-  expr.args = args;
+  expr.data = CallData{op, args};
   return AddExpr(std::move(expr), debugName);
 }
 
@@ -357,8 +354,9 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
   IRExpr expr = {};
   expr.kind = IRExprKind::TextureSample;
   expr.type = type;
-  expr.args = {sampler, coordinate};
-  expr.data = SampleData{samplerType, samplerSwizzleCode, subsetClamped, strictSubset, drawSubset};
+  expr.data = SampleData{
+      {sampler, coordinate}, samplerType, samplerSwizzleCode, subsetClamped, strictSubset,
+      drawSubset};
   return AddExpr(std::move(expr), debugName);
 }
 
@@ -428,7 +426,7 @@ ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
   IRExpr expr = {};
   expr.kind = IRExprKind::Convert;
   expr.type = target;
-  expr.args = {source};
+  expr.data = ConvertData{{source}};
   return AddExpr(std::move(expr), {});
 }
 

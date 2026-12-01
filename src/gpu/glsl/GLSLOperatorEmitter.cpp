@@ -118,7 +118,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
   switch (expr.kind) {
     case IRExprKind::Swizzle: {
       std::string source = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, expr.args[0], &source, error, language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[0], &source, error, language)) {
         return false;
       }
       *expression = source + "." + SwizzleText(ExprData<SwizzleData>(expr)->mask);
@@ -129,20 +129,20 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       if (typeName == nullptr) {
         return Fail(error, "a construct expression has no GLSL type");
       }
-      std::vector<std::string> args(expr.args.size());
+      std::vector<std::string> args(ExprArgs(expr).size());
       bool sameArgument = true;
-      for (size_t index = 0; index < expr.args.size(); ++index) {
-        if (!GLSLOperatorEmitter::EmitValue(program, expr.args[index], &args[index], error,
+      for (size_t index = 0; index < ExprArgs(expr).size(); ++index) {
+        if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[index], &args[index], error,
                                             language)) {
           return false;
         }
-        if (index != 0 && expr.args[index] != expr.args[0]) {
+        if (index != 0 && ExprArgs(expr)[index] != ExprArgs(expr)[0]) {
           sameArgument = false;
         }
       }
       std::string out = typeName;
       out += "(";
-      if (expr.args.empty()) {
+      if (ExprArgs(expr).empty()) {
         return Fail(error, "a construct expression has no arguments");
       }
       // GLSL, MSL and WGSL splat a single argument across the constructor's components; HLSL has
@@ -163,11 +163,11 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       return true;
     }
     case IRExprKind::Convert: {
-      if (expr.args.size() != 1) {
+      if (ExprArgs(expr).size() != 1) {
         return Fail(error, "a conversion needs one source");
       }
       std::string source = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, expr.args[0], &source, error, language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[0], &source, error, language)) {
         return false;
       }
       // The conversion cast is the type name itself in every language, so the shared table
@@ -182,8 +182,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
     case IRExprKind::Binary: {
       std::string left = {};
       std::string right = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, expr.args[0], &left, error, language) ||
-          !GLSLOperatorEmitter::EmitValue(program, expr.args[1], &right, error, language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[0], &left, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[1], &right, error, language)) {
         return false;
       }
       if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min || ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
@@ -196,11 +196,11 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       // first): the two forms are mathematically equal but compile to different FMA groupings, so
       // only the same order reproduces the reference route's pixels bit for bit.
       if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL) {
-        const auto leftType = expr.args[0] < program.values.size()
-                                  ? program.values[expr.args[0]].type
+        const auto leftType = ExprArgs(expr)[0] < program.values.size()
+                                  ? program.values[ExprArgs(expr)[0]].type
                                   : SLType::Void;
-        const auto rightType = expr.args[1] < program.values.size()
-                                   ? program.values[expr.args[1]].type
+        const auto rightType = ExprArgs(expr)[1] < program.values.size()
+                                   ? program.values[ExprArgs(expr)[1]].type
                                    : SLType::Void;
         const bool leftMatrix = leftType == SLType::Float2x2 || leftType == SLType::Float3x3 ||
                                 leftType == SLType::Float4x4;
@@ -240,13 +240,13 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
     case IRExprKind::Call:
       return GLSLOperatorEmitter::EmitCall(program, id, expression, error, language);
     case IRExprKind::TextureSample: {
-      if (expr.args.size() != 2) {
+      if (ExprArgs(expr).size() != 2) {
         return Fail(error, "a texture sample needs a sampler and a coordinate");
       }
       std::string sampler = {};
       std::string coord = {};
-      if (!ValueName(program, expr.args[0], &sampler, error, language) ||
-          !GLSLOperatorEmitter::EmitValue(program, expr.args[1], &coord, error, language)) {
+      if (!ValueName(program, ExprArgs(expr)[0], &sampler, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[1], &coord, error, language)) {
         return false;
       }
       if (ExprData<SampleData>(expr)->samplerType == SLType::Texture2DRectSampler ||
@@ -320,21 +320,22 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, ValueID result,
     return Fail(error, "the value is not defined by an operator call");
   }
   const auto* desc = FindOperator(ExprData<CallData>(call)->op);
+  const auto& callArgs = ExprData<CallData>(call)->args;
   if (desc == nullptr || desc->glslSymbol == nullptr) {
     return Fail(error, "the operator has no GLSL symbol");
   }
-  if (call.args.size() != desc->params.size()) {
+  if (callArgs.size() != desc->params.size()) {
     return Fail(error, "the operator argument count does not match the manifest");
   }
 
   std::string out = CallSymbolName(language, desc->glslSymbol);
   out += "(";
-  for (size_t index = 0; index < call.args.size(); ++index) {
+  for (size_t index = 0; index < callArgs.size(); ++index) {
     std::string argument = {};
     // An argument with a defining expression prints the expression inline: the IR printer route
     // has no named staging local for it, and a bare debug name would be undeclared there. Resource
     // and named values keep their names, which the text route declares.
-    if (!EmitValue(program, call.args[index], &argument, error, language)) {
+    if (!EmitValue(program, callArgs[index], &argument, error, language)) {
       return false;
     }
     // A sampler argument is one value in the IR while the languages that address the texture and

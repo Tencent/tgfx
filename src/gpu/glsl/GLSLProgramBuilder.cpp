@@ -160,7 +160,7 @@ std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
       }
     }
     for (const auto& expr : program.exprs) {
-      for (const auto arg : expr.args) {
+      for (const auto arg : ExprArgs(expr)) {
         if (arg < program.values.size()) {
           readValues.insert(arg);
         }

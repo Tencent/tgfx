@@ -48,7 +48,7 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   EXPECT_EQ(call.kind, IRExprKind::Call);
   ASSERT_NE(ExprData<CallData>(call), nullptr);
   EXPECT_EQ(ExprData<CallData>(call)->op, OperatorID::Luma);
-  EXPECT_EQ(call.args, (std::vector<ValueID>{input, kr, kg, kb}));
+  EXPECT_EQ(ExprData<CallData>(call)->args, (std::vector<ValueID>{input, kr, kg, kb}));
   EXPECT_EQ(builder.IR().statements[0].kind, IRStatementKind::StoreOutput);
 }
 
@@ -292,9 +292,8 @@ TEST(ProgramIRTest, RejectsForwardReferences) {
   IRExpr expr = {};
   expr.id = 0;
   expr.kind = IRExprKind::Call;
-  expr.args = {1};
   expr.type = SLType::Float4;
-  expr.data = CallData{OperatorID::Luma};
+  expr.data = CallData{OperatorID::Luma, {1}};
   program.exprs = {expr};
 
   std::string error;

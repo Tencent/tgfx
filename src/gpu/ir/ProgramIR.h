@@ -163,30 +163,39 @@ inline std::string SwizzleText(const SwizzleMask& mask) {
 
 /// One typed expression. Values are always referenced by ValueID; the constant payload is kept as
 /// IEEE-754 bits so text backends cannot lose precision before they format it.
-// ---- The per-kind payloads: each expression kind carries only its own fields. ----
+// ---- The per-kind payloads: each expression kind carries its operands and only its own facts.
+// ----
 /// The bit pattern of a constant (FloatBits for float kinds, the integer itself for int kinds).
 struct ConstantData {
   uint32_t bits = 0;
 };
 
-/// The component selection and its operand.
+/// The component selection over its single operand.
 struct SwizzleData {
-  ValueID source = INVALID_VALUE_ID;
+  std::vector<ValueID> args = {};
   SwizzleMask mask = {};
 };
 
-/// The binary operator (the operands stay in IRExpr::args).
+/// The constructed vector's component operands.
+struct ConstructData {
+  std::vector<ValueID> args = {};
+};
+
+/// The binary operator and its two operands, left then right.
 struct BinaryData {
   IRBinaryOp op = IRBinaryOp::Add;
+  std::vector<ValueID> args = {};
 };
 
-/// The operator a call invokes (the arguments stay in IRExpr::args).
+/// The operator a call invokes and the arguments it passes, in declaration order.
 struct CallData {
   OperatorID op = INVALID_OPERATOR_ID;
+  std::vector<ValueID> args = {};
 };
 
-/// The sampling facts a texture read carries.
+/// The sampling facts a texture read carries; the sampler and the coordinate are its operands.
 struct SampleData {
+  std::vector<ValueID> args = {};
   SLType samplerType = SLType::Void;
   int32_t swizzleCode = -1;
   bool subsetClamped = false;
@@ -199,17 +208,53 @@ struct BuiltinData {
   IRBuiltin builtin = IRBuiltin::FragCoord;
 };
 
+/// The conversion's single operand.
+struct ConvertData {
+  std::vector<ValueID> args = {};
+};
+
 struct IRExpr {
   ExprID id = INVALID_EXPR_ID;
   IRExprKind kind = IRExprKind::Call;
-  std::vector<ValueID> args = {};
   SLType type = SLType::Void;
 
-  /// The kind-specific payload; the fields above are the transition copy the migration removes.
-  std::variant<std::monostate, ConstantData, SwizzleData, BinaryData, CallData, SampleData,
-               BuiltinData>
+  /// The single carrier of the expression: its operands live in the payload, so no fact is kept
+  /// twice and the kind cannot disagree with the argument list.
+  std::variant<std::monostate, ConstantData, SwizzleData, ConstructData, BinaryData, CallData,
+               SampleData, BuiltinData, ConvertData>
       data = {};
 };
+
+/// The operand list of an expression, whichever payload kind carries it. A constant or a builtin
+/// has none.
+template <typename T>
+const std::vector<ValueID>* ArgsOf(const IRExpr& expr) {
+  const auto* payload = std::get_if<T>(&expr.data);
+  return payload != nullptr ? &payload->args : nullptr;
+}
+
+inline const std::vector<ValueID>& ExprArgs(const IRExpr& expr) {
+  if (const auto* args = ArgsOf<SwizzleData>(expr)) {
+    return *args;
+  }
+  if (const auto* args = ArgsOf<ConstructData>(expr)) {
+    return *args;
+  }
+  if (const auto* args = ArgsOf<BinaryData>(expr)) {
+    return *args;
+  }
+  if (const auto* args = ArgsOf<CallData>(expr)) {
+    return *args;
+  }
+  if (const auto* args = ArgsOf<SampleData>(expr)) {
+    return *args;
+  }
+  if (const auto* args = ArgsOf<ConvertData>(expr)) {
+    return *args;
+  }
+  static const std::vector<ValueID> kNoOperands = {};
+  return kNoOperands;
+}
 
 /// The kind-specific payload of an expression, or null when the expression is not that kind. The
 /// no-exception Android build forbids std::get, so every consumer goes through this pointer check.
@@ -359,7 +404,7 @@ inline bool WritesVertexPosition(const ProgramIR& program) {
 /// Whether any expression argument or statement source reads the fetched destination color.
 inline bool ReadsDestinationColor(const ProgramIR& program) {
   for (const auto& expr : program.exprs) {
-    for (const auto arg : expr.args) {
+    for (const auto arg : ExprArgs(expr)) {
       if (arg < program.values.size() &&
           program.values[arg].role == IRStageRole::DestinationColor) {
         return true;

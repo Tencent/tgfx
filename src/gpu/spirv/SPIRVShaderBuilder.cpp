@@ -1114,13 +1114,13 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
     case IRExprKind::ConstantInt:
       return ConstantId(expr, error);
     case IRExprKind::Convert: {
-      if (expr.args.size() != 1) {
+      if (ExprArgs(expr).size() != 1) {
         Fail(error, "a conversion needs one source");
         return 0;
       }
-      const auto sourceType = program.values[expr.args[0]].type;
+      const auto sourceType = program.values[ExprArgs(expr)[0]].type;
       if (sourceType == expr.type) {
-        return EmitValueAsValue(program, expr.args[0], error);
+        return EmitValueAsValue(program, ExprArgs(expr)[0], error);
       }
       uint16_t opcode = 0;
       if (sourceType == SLType::Int && expr.type == SLType::Float) {
@@ -1132,7 +1132,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         Fail(error, "the conversion is not supported by the SPIR-V builder yet");
         return 0;
       }
-      const auto source = EmitValueAsValue(program, expr.args[0], error);
+      const auto source = EmitValueAsValue(program, ExprArgs(expr)[0], error);
       if (source == 0) {
         return 0;
       }
@@ -1164,16 +1164,16 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         Fail(error, "implicit-lod texture sampling is only available in fragment shaders");
         return 0;
       }
-      if (expr.args.size() != 2) {
+      if (ExprArgs(expr).size() != 2) {
         Fail(error, "a texture sample needs a sampler and a coordinate");
         return 0;
       }
-      const auto sampledImage = LoadSampler(program, expr.args[0], error);
+      const auto sampledImage = LoadSampler(program, ExprArgs(expr)[0], error);
       uint32_t coordinate = 0;
-      if (sampledImage == 0 || !EmitValue(program, expr.args[1], &coordinate, error)) {
+      if (sampledImage == 0 || !EmitValue(program, ExprArgs(expr)[1], &coordinate, error)) {
         return 0;
       }
-      const auto& coordinateValue = program.values[expr.args[1]];
+      const auto& coordinateValue = program.values[ExprArgs(expr)[1]];
       if (coordinateValue.kind == IRValueKind::Local &&
           coordinateValue.definingExpr == INVALID_EXPR_ID) {
         const auto coordinateType = TypeId(coordinateValue.type, error);
@@ -1236,7 +1236,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
             return 0;
           }
           std::vector<uint32_t> arguments = {};
-          for (const auto argument : expr.args) {
+          for (const auto argument : ExprArgs(expr)) {
             uint32_t id = 0;
             if (!loadArgument(argument, &id)) {
               return 0;
@@ -1247,7 +1247,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         }
       }
       auto arg = [&](size_t index, uint32_t* id) {
-        return index < expr.args.size() && loadArgument(expr.args[index], id);
+        return index < ExprArgs(expr).size() && loadArgument(ExprArgs(expr)[index], id);
       };
       auto splat = [&](uint32_t scalar, SLType vectorType, uint32_t* id) {
         const auto type = TypeId(vectorType, error);
@@ -1591,7 +1591,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
     }
     case IRExprKind::Construct: {
       std::vector<uint32_t> args = {};
-      for (const auto argument : expr.args) {
+      for (const auto argument : ExprArgs(expr)) {
         const auto id = EmitValueAsValue(program, argument, error);
         if (id == 0) {
           return 0;
@@ -1636,11 +1636,11 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       return id;
     }
     case IRExprKind::Swizzle: {
-      if (expr.args.size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0) {
+      if (ExprArgs(expr).size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0) {
         Fail(error, "a swizzle needs one source and a swizzle spelling");
         return 0;
       }
-      const auto source = EmitValueAsValue(program, expr.args[0], error);
+      const auto source = EmitValueAsValue(program, ExprArgs(expr)[0], error);
       if (source == 0) {
         return 0;
       }
@@ -1673,12 +1673,12 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       return id;
     }
     case IRExprKind::Binary: {
-      if (expr.args.size() != 2) {
+      if (ExprArgs(expr).size() != 2) {
         Fail(error, "a binary expression needs two operands");
         return 0;
       }
-      const auto left = EmitValueAsValue(program, expr.args[0], error);
-      const auto right = EmitValueAsValue(program, expr.args[1], error);
+      const auto left = EmitValueAsValue(program, ExprArgs(expr)[0], error);
+      const auto right = EmitValueAsValue(program, ExprArgs(expr)[1], error);
       if (left == 0 || right == 0) {
         return 0;
       }
@@ -1687,8 +1687,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         return 0;
       }
       uint16_t opcode = 0;
-      const auto leftType = program.values[expr.args[0]].type;
-      const auto rightType = program.values[expr.args[1]].type;
+      const auto leftType = program.values[ExprArgs(expr)[0]].type;
+      const auto rightType = program.values[ExprArgs(expr)[1]].type;
       if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min || ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
         if (!IsFloatVector(leftType) || leftType != rightType || leftType != expr.type) {
           Fail(error, "a float min or max needs two operands of the same float type");
