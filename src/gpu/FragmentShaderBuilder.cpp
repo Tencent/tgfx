@@ -4,7 +4,7 @@
 //
 //  Copyright (C) 2023 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
@@ -40,20 +40,19 @@ void FragmentShaderBuilder::declareCustomOutputColor() {
   outputs.emplace_back(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, typeModifier);
 }
 
-std::string FragmentShaderBuilder::clampToSubsets(const std::string& coordName,
-                                                  ValueID strictSubset, ValueID drawSubset) {
+ValueID FragmentShaderBuilder::clampToSubsets(ValueID coordValue, ValueID strictSubset,
+                                              ValueID drawSubset) {
   if (strictSubset == INVALID_VALUE_ID && drawSubset == INVALID_VALUE_ID) {
-    return coordName;
+    return coordValue;
   }
   const std::string out = "clampedCoord" + std::to_string(clampedCoordIndex++);
-  recordClampSubsetsIR(coordName, strictSubset, drawSubset, out);
-  return out;
+  return recordClampSubsetsIR(coordValue, strictSubset, drawSubset, out);
 }
 
-TextureReadResult FragmentShaderBuilder::readTexture(
-    SamplerHandle handle, const std::string& coordName, ValueID strictSubsetValue,
-    ValueID drawSubsetValue, bool* recorded, ProgramIRBuilder* irBuilder, ValueID samplerValue,
-    SLType coordType) {
+ValueID FragmentShaderBuilder::readTexture(SamplerHandle handle, ValueID coordValue,
+                                           ValueID strictSubsetValue, ValueID drawSubsetValue,
+                                           bool* recorded, ProgramIRBuilder* irBuilder,
+                                           ValueID samplerValue) {
   if (recorded != nullptr) {
     *recorded = false;
   }
@@ -62,33 +61,23 @@ TextureReadResult FragmentShaderBuilder::readTexture(
   const std::string temp = "tgfxRead" + std::to_string(tempCallIndex++);
   const bool clampInside =
       strictSubsetValue != INVALID_VALUE_ID || drawSubsetValue != INVALID_VALUE_ID;
-  TextureReadResult result = {temp, INVALID_VALUE_ID};
-  if (irBuilder == nullptr || samplerValue == INVALID_VALUE_ID || coordType == SLType::Void) {
-    return result;
+  if (irBuilder == nullptr || samplerValue == INVALID_VALUE_ID ||
+      coordValue == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
   }
   // Only the 2D reader carries the subsets as arguments; the rect and external readers apply them
   // as a coordinate clamp, so the clamped value has to exist in the IR before the sample reads it.
   const bool carriesSubset = sampler.type() == SLType::Texture2DSampler;
-  const std::string sampleCoord =
-      carriesSubset ? coordName : clampToSubsets(coordName, strictSubsetValue, drawSubsetValue);
-  auto coordKind = IRValueKind::Local;
-  for (const auto& varying : irBuilder->IR().interface.varyings) {
-    if (varying.name == sampleCoord) {
-      coordKind = IRValueKind::Varying;
-      break;
-    }
-  }
-  const auto coordValue =
-      irBuilder->InternValue(sampleCoord, coordType, Precision::High, coordKind);
-  if (coordValue != INVALID_VALUE_ID) {
-    result.value = irBuilder->CreateTextureSample(
-        samplerValue, coordValue, SLType::Float4, temp, sampler.type(), swizzleCode, clampInside,
-        strictSubsetValue, drawSubsetValue);
-  }
+  const auto sampleCoord = carriesSubset
+                               ? coordValue
+                               : clampToSubsets(coordValue, strictSubsetValue, drawSubsetValue);
+  const auto value = irBuilder->CreateTextureSample(
+      samplerValue, sampleCoord, SLType::Float4, temp, sampler.type(), swizzleCode, clampInside,
+      strictSubsetValue, drawSubsetValue);
   if (recorded != nullptr) {
-    *recorded = result.value != INVALID_VALUE_ID;
+    *recorded = value != INVALID_VALUE_ID;
   }
-  return result;
+  return value;
 }
 
 void FragmentShaderBuilder::onBeforeChildProcEmitCode(const FragmentProcessor* child) const {
@@ -99,30 +88,31 @@ void FragmentShaderBuilder::onAfterChildProcEmitCode() const {
   programBuilder->leaveProcessorScope();
 }
 
-TextCoord FragmentShaderBuilder::emitPerspTextCoord(const CoordValue& coordVar) {
+ValueID FragmentShaderBuilder::emitPerspTextCoord(const CoordValue& coordVar) {
   if (coordVar.type() == SLType::Float2) {
-    return {coordVar.value(), coordVar.name()};
+    return coordVar.value();
   }
   if (coordVar.type() == SLType::Float3) {
     const std::string perspCoordName = "persp_" + coordVar.name();
     // The IR definition of the projection: without it a sampler that consumes this coordinate
     // registers an undefined value (the class of unresolved-name failures).
     const auto sourceValue = coordVar.value();
-    if (sourceValue != INVALID_VALUE_ID) {
-      auto& ir = programBuilder->programIRBuilder();
-      const auto xy = ir.CreateSwizzle(sourceValue, SLType::Float2, "xy");
-      const auto z = ir.CreateSwizzle(sourceValue, SLType::Float, "z");
-      const auto projected = ir.CreateBinary(IRBinaryOp::Div, SLType::Float2, xy, z);
-      const auto perspValue =
-          ir.InternValue(perspCoordName, SLType::Float2, Precision::High, IRValueKind::Local);
-      if (perspValue != INVALID_VALUE_ID) {
-        ir.Assign({perspValue, ""}, projected);
-        return {perspValue, perspCoordName};
-      }
+    if (sourceValue == INVALID_VALUE_ID) {
+      return INVALID_VALUE_ID;
     }
-    return {INVALID_VALUE_ID, perspCoordName};
+    auto& ir = programBuilder->programIRBuilder();
+    const auto xy = ir.CreateSwizzle(sourceValue, SLType::Float2, "xy");
+    const auto z = ir.CreateSwizzle(sourceValue, SLType::Float, "z");
+    const auto projected = ir.CreateBinary(IRBinaryOp::Div, SLType::Float2, xy, z);
+    const auto perspValue =
+        ir.InternValue(perspCoordName, SLType::Float2, Precision::High, IRValueKind::Local);
+    if (perspValue == INVALID_VALUE_ID) {
+      return INVALID_VALUE_ID;
+    }
+    ir.Assign({perspValue, ""}, projected);
+    return perspValue;
   }
   DEBUG_ASSERT(false);
-  return {};
+  return INVALID_VALUE_ID;
 }
 }  // namespace tgfx

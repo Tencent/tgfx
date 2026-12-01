@@ -61,25 +61,17 @@ std::string ShaderBuilder::appendFunction(const char* name) {
   return name;
 }
 
-void ShaderBuilder::recordClampSubsetsIR(const std::string& coordName, ValueID strictSubset,
-                                         ValueID drawSubset, const std::string& out) {
+ValueID ShaderBuilder::recordClampSubsetsIR(ValueID coordValue, ValueID strictSubset,
+                                            ValueID drawSubset, const std::string& out) {
   auto& ir = programBuilder->programIRBuilder();
-  auto coordKind = IRValueKind::Local;
-  for (const auto& varying : ir.IR().interface.varyings) {
-    if (varying.name == coordName) {
-      coordKind = IRValueKind::Varying;
-      break;
-    }
-  }
-  const auto sourceValue = ir.InternValue(coordName, SLType::Float2, Precision::High, coordKind);
-  if (sourceValue == INVALID_VALUE_ID) {
-    return;
+  if (coordValue == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
   }
   const auto outValue = ir.InternValue(out, SLType::Float2, Precision::High, IRValueKind::Local);
   if (outValue == INVALID_VALUE_ID) {
-    return;
+    return INVALID_VALUE_ID;
   }
-  ValueID current = sourceValue;
+  ValueID current = coordValue;
   if (strictSubset != INVALID_VALUE_ID) {
     current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, strictSubset}, out);
   }
@@ -87,6 +79,7 @@ void ShaderBuilder::recordClampSubsetsIR(const std::string& coordName, ValueID s
     current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, drawSubset}, out);
   }
   ir.Assign({outValue, ""}, current);
+  return outValue;
 }
 
 int ShaderBuilder::ReadSwizzleCode(const Swizzle& swizzle) {

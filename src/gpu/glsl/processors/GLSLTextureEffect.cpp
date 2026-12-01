@@ -23,6 +23,20 @@
 #include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
+
+namespace {
+/// Resolves the coordinate a parent's override names: the IR value the override was recorded
+/// under. The name bridge retires when the children become callable functions.
+ValueID ResolveCoordOverride(FragmentProcessor::EmitArgs& args, ValueID coordinate) {
+  const auto& ir = args.irBuilder->IR();
+  if (coordinate >= ir.values.size()) {
+    return INVALID_VALUE_ID;
+  }
+  const auto& name = ir.values[coordinate].debugName;
+  return args.irBuilder->InternValue(args.coordFunc(name), SLType::Float2, Precision::High,
+                                     IRValueKind::Local);
+}
+}  // namespace
 static std::array<float, 12> AlignMat3(const float* mat3) {
   // clang-format off
   return {
@@ -111,10 +125,9 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     return;
   }
   auto& textureSampler = (*args.textureSamplers)[0];
-  const auto texCoordText = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  auto texCoordName = texCoordText.name;
+  auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   if (args.coordFunc) {
-    texCoordName = args.coordFunc(texCoordName);
+    texCoordValue = ResolveCoordOverride(args, texCoordValue);
   }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
@@ -126,43 +139,39 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   // plan cannot name, so those draws stay on their fallback.
   if (alphaStart == Point::Zero()) {
     bool recorded = false;
-    const auto read = fragBuilder->readTexture(
-        textureSampler, texCoordName, strictSubsetValue, subsetValue, &recorded, args.irBuilder,
-        args.samplerValue(textureSampler), (*args.transformedCoords)[0].type());
-    if (args.outputValue != INVALID_VALUE_ID &&
-        read.value != INVALID_VALUE_ID) {
+    const auto readValue = fragBuilder->readTexture(
+        textureSampler, texCoordValue, strictSubsetValue, subsetValue, &recorded, args.irBuilder,
+        args.samplerValue(textureSampler));
+    if (args.outputValue != INVALID_VALUE_ID && readValue != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
       // IR must record the same call or the printed body skips the modulation entirely.
-      ValueID result = read.value;
+      ValueID result = readValue;
       if (args.inputValue != INVALID_VALUE_ID) {
         if (textureProxy->isAlphaOnly()) {
           result = args.irBuilder->CreateCall(OperatorID::AlphaModulate, SLType::Float4,
-                                              {read.value, args.inputValue}, read.name);
+                                              {readValue, args.inputValue});
         } else {
           result = args.irBuilder->CreateCall(OperatorID::MulAlpha, SLType::Float4,
-                                              {read.value, args.inputValue}, read.name);
+                                              {readValue, args.inputValue});
         }
       }
       args.irBuilder->StoreOutput(args.outputValue, result);
     }
     return;
   }
-  const auto finalCoordName =
-      fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
+  const auto finalCoordValue =
+      fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
   bool recorded = false;
-  const auto read = fragBuilder->readTexture(textureSampler, finalCoordName, INVALID_VALUE_ID,
-                                             INVALID_VALUE_ID, &recorded, args.irBuilder,
-                                             args.samplerValue(textureSampler),
-                                             (*args.transformedCoords)[0].type());
+  const auto readValue =
+      fragBuilder->readTexture(textureSampler, finalCoordValue, INVALID_VALUE_ID,
+                               INVALID_VALUE_ID, &recorded, args.irBuilder,
+                               args.samplerValue(textureSampler));
   if (alphaStart != Point::Zero()) {
-    if (args.outputValue == INVALID_VALUE_ID ||
-        read.value == INVALID_VALUE_ID) {
+    if (args.outputValue == INVALID_VALUE_ID || readValue == INVALID_VALUE_ID) {
       return;
     }
     const auto alphaStartValue = args.irBuilder->AddOpUniform("AlphaStart", SLType::Float2, ShaderStage::Fragment);
     const auto alphaSampler = args.samplerValue(textureSampler);
-    const auto finalCoordValue = args.irBuilder->InternValue(finalCoordName, SLType::Float2,
-                                                             Precision::High, IRValueKind::Local);
     const auto coordValue =
         finalCoordValue != INVALID_VALUE_ID && alphaStartValue != INVALID_VALUE_ID
             ? args.irBuilder->CreateBinary(IRBinaryOp::Add, SLType::Float2, finalCoordValue,
@@ -174,7 +183,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
       return;
     }
-    args.irBuilder->Assign({colorValue, ""}, read.value);
+    args.irBuilder->Assign({colorValue, ""}, readValue);
     const auto alphaValue =
         args.irBuilder->InternValue("alpha", SLType::Float4, Precision::High, IRValueKind::Local);
     const auto zero = args.irBuilder->CreateConstant(0.0f);
@@ -216,20 +225,18 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto programBuilder = args.programBuilder;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  const auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).name;
+  const auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
     subsetValue = args.irBuilder->AddOpUniform("Subset", SLType::Float4, ShaderStage::Fragment);
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
-  auto finalCoordName = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
-  auto recordSample = [&](size_t samplerIndex, const std::string& coordName,
-                          const std::string& baseName, const std::string& swizzle,
-                          const std::string& field, SLType type) {
+  const auto finalCoordValue =
+      fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
+  auto recordSample = [&](size_t samplerIndex, ValueID coordinate, const std::string& baseName,
+                          const std::string& swizzle, const std::string& field, SLType type) {
     const auto sampler = args.samplerValue(textureSamplers[samplerIndex]);
-    const auto coordinate =
-        args.irBuilder->InternValue(coordName, SLType::Float2, Precision::High, IRValueKind::Local);
     if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
       return;
     }
@@ -245,14 +252,14 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
                                     Precision::High, IRValueKind::Local);
     args.irBuilder->Assign({base, field}, channel);
   };
-  recordSample(0, finalCoordName, "yuv", "r", "x", SLType::Float);
+  recordSample(0, finalCoordValue, "yuv", "r", "x", SLType::Float);
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
+    auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
     recordSample(1, chromaCoord, "yuv", "r", "y", SLType::Float);
-    chromaCoord = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
+    chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
     recordSample(2, chromaCoord, "yuv", "r", "z", SLType::Float);
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
+    auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
     recordSample(1, chromaCoord, "yuv", "ra", "yz", SLType::Float2);
   }
   const auto mat3Uniform = args.irBuilder->AddOpUniform("Mat3ColorConversion", SLType::Float3x3, ShaderStage::Fragment);
@@ -298,17 +305,17 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
 
       // The text route spells the offset coordinate as an alias; the IR needs the defining
       // binary, or the alpha sample below references a name nothing declares.
-      const auto alphaStartValue = args.irBuilder->AddOpUniform("AlphaStart", SLType::Float2, ShaderStage::Fragment);
-      const auto finalCoordValue = args.irBuilder->InternValue(finalCoordName, SLType::Float2,
-                                                               Precision::High, IRValueKind::Local);
+      const auto alphaStartValue =
+          args.irBuilder->AddOpUniform("AlphaStart", SLType::Float2, ShaderStage::Fragment);
       if (alphaStartValue == INVALID_VALUE_ID || finalCoordValue == INVALID_VALUE_ID) {
         args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
         return;
       }
-      args.irBuilder->CreateBinary(IRBinaryOp::Add, SLType::Float2, finalCoordValue,
-                                   alphaStartValue, alphaVertexColor);
+      const auto alphaCoordValue =
+          args.irBuilder->CreateBinary(IRBinaryOp::Add, SLType::Float2, finalCoordValue,
+                                       alphaStartValue, alphaVertexColor);
+      recordSample(0, alphaCoordValue, "yuv_a", "r", "", SLType::Float);
     }
-    recordSample(0, alphaVertexColor, "yuv_a", "r", "", SLType::Float);
     std::string expression = {};
     if (!emitYUVCall(true, &expression)) {
       return;

@@ -35,7 +35,7 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   // The IR route: the angle position through the shared function, splatted to vec4.
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
-    const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
+    const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
     const auto biasValue = ir->AddOpUniform("bias", SLType::Float, ShaderStage::Fragment);
     const auto scaleValue = ir->AddOpUniform("scale", SLType::Float, ShaderStage::Fragment);
     const auto t = ConicGradientOp::Emit(ir, coord, biasValue, scaleValue);

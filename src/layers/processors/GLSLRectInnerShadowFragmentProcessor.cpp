@@ -50,8 +50,8 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto colorValue =
       args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
 
-  const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
-  const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]).value;
+  const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]);
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.

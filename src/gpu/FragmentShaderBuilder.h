@@ -28,18 +28,6 @@ class ProgramIRBuilder;
 
 static constexpr char CUSTOM_COLOR_OUTPUT_NAME[] = "tgfx_FragColor";
 
-/// A transformed coordinate the fragment stage reads: the IR value (the transform varying
-/// itself, or the persp-divided local) beside the name the text route prints.
-struct TextCoord {
-  ValueID value = INVALID_VALUE_ID;
-  std::string name = {};
-};
-
-struct TextureReadResult {
-  std::string name = {};
-  ValueID value = INVALID_VALUE_ID;
-};
-
 class FragmentShaderBuilder : public ShaderBuilder {
  public:
   explicit FragmentShaderBuilder(ProgramBuilder* program);
@@ -51,15 +39,14 @@ class FragmentShaderBuilder : public ShaderBuilder {
   }
 
   /**
-   * Reads one sampler at the named coordinate. The read becomes a typed TextureSample value in the
-   * IR; the returned name labels that value for the printers. The subsets travel into the sample
-   * itself, so no clamp statement is emitted here.
+   * Reads one sampler at the coordinate value. The read becomes a typed TextureSample value in the
+   * IR and its id is returned. The subsets travel into the sample itself, so no clamp statement is
+   * emitted here.
    */
-  TextureReadResult readTexture(SamplerHandle handle, const std::string& coordName,
-                                ValueID strictSubsetValue, ValueID drawSubsetValue,
-                                bool* recorded, ProgramIRBuilder* irBuilder = nullptr,
-                                ValueID samplerValue = INVALID_VALUE_ID,
-                                SLType coordType = SLType::Void);
+  ValueID readTexture(SamplerHandle handle, ValueID coordValue, ValueID strictSubsetValue,
+                      ValueID drawSubsetValue, bool* recorded,
+                      ProgramIRBuilder* irBuilder = nullptr,
+                      ValueID samplerValue = INVALID_VALUE_ID);
 
   void onBeforeChildProcEmitCode(const FragmentProcessor* child) const;
 
@@ -69,19 +56,16 @@ class FragmentShaderBuilder : public ShaderBuilder {
 
   /**
    * Registers the perspective divide of a projective texture coordinate in the IR and returns the
-   * name of the resulting 2D coordinate. A Float2 coordinate needs no division and is returned
-   * unchanged.
+   * resulting 2D coordinate value. A Float2 coordinate needs no division and is returned unchanged.
    */
-  TextCoord emitPerspTextCoord(const CoordValue& coordVar);
+  ValueID emitPerspTextCoord(const CoordValue& coordVar);
 
   /**
    * Registers the subset clamps that precede a texture read: the strict-constraint clamp when
    * extraSubset names a variable, then the draw-level subset clamp when subset names one.
-   * Returns the name of the variable holding the clamped coordinate (coordName itself when no
-   * clamp applies).
+   * Returns the clamped coordinate value (the input value when no clamp applies).
    */
-  std::string clampToSubsets(const std::string& coordName, ValueID strictSubset,
-                             ValueID drawSubset);
+  ValueID clampToSubsets(ValueID coordValue, ValueID strictSubset, ValueID drawSubset);
 
  protected:
   virtual std::string colorOutputName() = 0;

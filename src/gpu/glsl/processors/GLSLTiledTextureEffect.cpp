@@ -188,36 +188,6 @@ ValueID EmitTiledReadIR(ProgramIRBuilder* ir, ValueID samplerValue, ValueID texC
   return color;
 }
 
-/// The tiled read's coordinate in IR. coordName is the name the text route reads: the varying
-/// itself, or the coordinate the caller rewrote for this read (the blur chain's per-tap one). The
-/// text route's emitPerspTextCoord divides a Float3 varying by its z, and that projected name is
-/// not an IR value, so the divide is spelled here.
-ValueID TiledCoordIR(ProgramIRBuilder* ir, const CoordValue& coordVar,
-                     const std::string& coordName) {
-  if (ir == nullptr) {
-    return INVALID_VALUE_ID;
-  }
-  if (coordName != coordVar.name()) {
-    return internOrReuseIR(ir, coordName, SLType::Float2, IRValueKind::Local);
-  }
-  auto kind = IRValueKind::Local;
-  for (const auto& varying : ir->IR().interface.varyings) {
-    if (varying.name == coordVar.name()) {
-      kind = IRValueKind::Varying;
-      break;
-    }
-  }
-  if (coordVar.type() != SLType::Float3) {
-    return internOrReuseIR(ir, coordVar.name(), SLType::Float2, kind);
-  }
-  const auto varying = internOrReuseIR(ir, coordVar.name(), SLType::Float3, kind);
-  if (varying == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  return ir->CreateBinary(IRBinaryOp::Div, SLType::Float2,
-                          ir->CreateSwizzle(varying, SLType::Float2, "xy"),
-                          ir->CreateSwizzle(varying, SLType::Float, "z"));
-}
 }  // namespace
 PlacementPtr<FragmentProcessor> TiledTextureEffect::Make(BlockAllocator* allocator,
                                                          std::shared_ptr<TextureProxy> proxy,
@@ -394,32 +364,25 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     // emit a transparent color as the output color.
     return;
   }
-  const auto texCoordText = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  auto texCoordName = texCoordText.name;
+  auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   if (args.coordFunc) {
-    texCoordName = args.coordFunc(texCoordName);
+    // The parent's override still travels as a name; the child-as-function project retires it.
+    const auto& programIR = args.irBuilder->IR();
+    if (texCoordValue < programIR.values.size()) {
+      const auto& overrideName = programIR.values[texCoordValue].debugName;
+      texCoordValue = args.irBuilder->InternValue(args.coordFunc(overrideName), SLType::Float2,
+                                                  Precision::High, IRValueKind::Local);
+    }
   }
   Sampling sampling(textureView, samplerState, subset);
   const auto& sampler = (*args.textureSamplers)[0];
   const auto samplerVar = args.programBuilder->samplerVariable(sampler);
   const auto samplerName = samplerVar.name();
   ValueID textureValue = INVALID_VALUE_ID;
-  auto makeCoordValue = [&](const std::string& name) -> ValueID {
-    const auto* existing = args.irBuilder->FindValue(name);
-    if (existing != nullptr) {
-      if (existing->type == SLType::Float2) {
-        return existing->id;
-      }
-      if (existing->type == SLType::Float3 || existing->type == SLType::Float4) {
-        return args.irBuilder->CreateSwizzle(existing->id, SLType::Float2, "xy");
-      }
-    }
-    return args.irBuilder->InternValue(name, SLType::Float2, Precision::High, IRValueKind::Local);
-  };
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
     if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
-      const auto coordValue = makeCoordValue(texCoordName);
+      const auto coordValue = texCoordValue;
       const auto swizzleCode =
           ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(sampler));
       textureValue = args.irBuilder->CreateTextureSample(args.samplerValue(sampler), coordValue,
@@ -486,7 +449,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
           strictSubset = ir->CreateConstruct(SLType::Float4, {low, high});
         }
       }
-      const auto coordValue = TiledCoordIR(ir, (*args.transformedCoords)[0], texCoordName);
+      const auto coordValue = texCoordValue;
       textureValue =
           EmitTiledReadIR(ir, args.samplerValue(sampler), coordValue, subsetValue, clampValue,
                           dimensionsValue, strictSubset, modes, typeSuffix == "Rect");

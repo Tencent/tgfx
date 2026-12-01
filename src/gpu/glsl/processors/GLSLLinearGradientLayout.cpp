@@ -34,7 +34,7 @@ void GLSLLinearGradientLayout::emitCode(EmitArgs& args) const {
   // vec4 form (t, 1, 0, 0).
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
-    const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
+    const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
     const auto t = LinearGradientOp::Emit(ir, coord);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);

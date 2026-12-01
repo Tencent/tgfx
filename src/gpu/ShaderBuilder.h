@@ -152,7 +152,7 @@ class ShaderBuilder {
    * Defines the clamped coordinate in the IR, statement for statement with the clamps the text
    * emits. Without it a sampler that consumes the clamped name resolves nothing.
    */
-  void recordClampSubsetsIR(const std::string& coordName, ValueID strictSubset, ValueID drawSubset,
+  ValueID recordClampSubsetsIR(ValueID coordValue, ValueID strictSubset, ValueID drawSubset,
                             const std::string& out);
 
   std::vector<std::string> shaderStrings;

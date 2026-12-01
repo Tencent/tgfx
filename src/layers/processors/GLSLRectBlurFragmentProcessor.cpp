@@ -53,7 +53,7 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
+  const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   const auto halfSize = halfSizeOverSigmaValue;
   const auto coverage =
       ShapeBlurRectCoverageOp::Emit(ir,  coord, halfSize);
