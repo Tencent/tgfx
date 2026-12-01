@@ -119,6 +119,16 @@ GLSLProgramBuilder::GLSLProgramBuilder(Context* context, const ProgramInfo* prog
 }
 
 std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
+  // The destination-color fetch rides the fragment output itself: when the IR reads it and the
+  // device's GL extension supports fetching through the output variable, declaring the output
+  // inout (declareCustomOutputColor below) and the extension together makes the read return the
+  // previous fragment's color. Without the extension the dst copy covers the read instead.
+  auto shaderCaps = getContext()->shaderCaps();
+  if (ReadsDestinationColor(programIRBuilder().IR()) && shaderCaps->frameBufferFetchSupport &&
+      !shaderCaps->frameBufferFetchUsesSubpassInput &&
+      !shaderCaps->frameBufferFetchExtensionString.empty()) {
+    fragmentShaderBuilder()->enableFramebufferFetch(shaderCaps->frameBufferFetchExtensionString);
+  }
   fragmentShaderBuilder()->declareCustomOutputColor();
   ProgramAssembler assembler(this);
   std::string vertexBody = {};

@@ -29,8 +29,10 @@ FragmentShaderBuilder::FragmentShaderBuilder(ProgramBuilder* program) : ShaderBu
 void FragmentShaderBuilder::declareCustomOutputColor() {
   auto typeModifier = ShaderVar::TypeModifier::Out;
   auto shaderCaps = programBuilder->getContext()->shaderCaps();
+  // The FramebufferFetch feature bit is set exactly when the IR reads the destination color and
+  // the device's GL extension fetches through the output variable, so the inout declaration and
+  // the extension the feature carries are emitted for the same programs.
   if ((features & PrivateFeature::FramebufferFetch) &&
-      shaderCaps->frameBufferFetchNeedsCustomOutput &&
       !shaderCaps->frameBufferFetchUsesSubpassInput) {
     typeModifier = ShaderVar::TypeModifier::InOut;
   }

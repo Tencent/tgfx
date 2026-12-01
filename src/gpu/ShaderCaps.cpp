@@ -75,7 +75,6 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
   uboOffsetAlignment = limits->minUniformBufferOffsetAlignment;
   if (info->backend == Backend::Metal) {
     frameBufferFetchSupport = true;
-    frameBufferFetchNeedsCustomOutput = true;
   } else if (info->backend == Backend::WebGPU) {
     frameBufferFetchSupport = false;
     requiresUniformControlFlow = true;
@@ -83,13 +82,12 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
     frameBufferFetchSupport = true;
     frameBufferFetchExtensionString = "GL_EXT_shader_framebuffer_fetch";
   } else if (HasExtension(info, "GL_NV_shader_framebuffer_fetch")) {
-    // Actually, we haven't seen an ES3.0 device with this extension yet, so we don't know.
     frameBufferFetchSupport = true;
     frameBufferFetchExtensionString = "GL_NV_shader_framebuffer_fetch";
-  } else if (HasExtension(info, "GL_ARM_shader_framebuffer_fetch")) {
-    frameBufferFetchSupport = true;
-    frameBufferFetchExtensionString = "GL_ARM_shader_framebuffer_fetch";
   }
+  // The ARM fetch extension reads a built-in input rather than the fragment output variable, so a
+  // device without the EXT/NV forms keeps frameBufferFetchSupport off and the dst copy covers the
+  // read instead of declaring an inout output the extension cannot back.
 }
 
 }  // namespace tgfx

@@ -116,17 +116,12 @@ class ShaderBuilder {
   const std::string& extensions() const {
     return shaderStrings[Type::Extensions];
   }
-
   const std::string& definitions() const {
     return shaderStrings[Type::Definitions];
   }
 
   const std::string& precisionQualifier() const {
     return shaderStrings[Type::PrecisionQualifier];
-  }
-
-  const std::string& extraUniforms() const {
-    return shaderStrings[Type::Uniforms];
   }
 
   const std::string& functions() const {

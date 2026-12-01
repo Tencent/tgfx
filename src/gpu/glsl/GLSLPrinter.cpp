@@ -155,7 +155,7 @@ std::string GLSLPrinter::PrintStage(const ProgramBuilder& programBuilder, Shader
                                     const InterfaceIR& interface, const ShaderBuilder& builder) {
   const auto declarations = CollectStageDeclarations(interface, stage);
   const auto* shaderCaps = programBuilder.getContext()->shaderCaps();
-  std::string uniforms = builder.extraUniforms();
+  std::string uniforms = {};
   uniforms += UniformBlockDeclaration(stage, declarations, shaderCaps);
   for (const auto& sampler : declarations.samplers) {
     ShaderVar var(sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform);

@@ -25,13 +25,7 @@ class GLSLFragmentShaderBuilder : public FragmentShaderBuilder {
  public:
   explicit GLSLFragmentShaderBuilder(ProgramBuilder* program);
 
-  std::string dstColor() override;
-
  private:
   std::string colorOutputName() override;
-
-  void declareSubpassInput();
-
-  bool subpassInputDeclared = false;
 };
 }  // namespace tgfx

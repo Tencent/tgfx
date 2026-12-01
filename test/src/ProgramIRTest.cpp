@@ -452,4 +452,30 @@ TEST(ProgramIRTest, RejectsALoopEndWithoutABegin) {
   EXPECT_NE(error.find("no matching begin"), std::string::npos);
 }
 
+TEST(ProgramIRTest, ReadsDestinationColorFollowsTheRole) {
+  ProgramIRBuilder builder = {};
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  const auto dst =
+      builder.InternValue("tgx_FragColor", SLType::Float4, Precision::High, IRValueKind::Local);
+  const auto plain = builder.CreateConstant(1.0f);
+  // A program that never touches the destination color reads it as false.
+  EXPECT_FALSE(ReadsDestinationColor(builder.IR()));
+  // The read counts through a call argument and through an assignment source alike.
+  builder.MarkStageRole(dst, IRStageRole::DestinationColor);
+  const auto read =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "dstRead");
+  builder.Assign({read, ""}, dst);
+  builder.StoreOutput(output, read);
+  EXPECT_TRUE(ReadsDestinationColor(builder.IR()));
+  // Values without the role, even when read, keep the answer false.
+  ProgramIRBuilder other = {};
+  const auto otherOut = other.InternValue("fragmentOutput", SLType::Float4, Precision::High,
+                                          IRValueKind::Local);
+  other.StoreOutput(otherOut, other.CreateConstant(1.0f));
+  other.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "plain");
+  EXPECT_FALSE(ReadsDestinationColor(other.IR()));
+  (void)plain;
+}
+
 }  // namespace tgfx

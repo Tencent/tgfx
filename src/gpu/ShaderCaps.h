@@ -51,16 +51,6 @@ class ShaderCaps {
   bool frameBufferFetchSupport = false;
 
   /**
-   * Whether the framebuffer fetch path needs a custom output declaration in the fragment shader.
-   */
-  bool frameBufferFetchNeedsCustomOutput = false;
-
-  /**
-   * The color name the fragment shader reads the framebuffer through, when supported.
-   */
-  std::string frameBufferFetchColorName;
-
-  /**
    * The extension string required to enable framebuffer fetch support, if any.
    */
   std::string frameBufferFetchExtensionString;
