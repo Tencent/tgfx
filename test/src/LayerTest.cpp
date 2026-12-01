@@ -7556,11 +7556,19 @@ TGFX_TEST(LayerTest, StyleInputSourceBounds) {
   StyleInputSource rasterSource(image, Point::Zero());
   EXPECT_EQ(rasterSource.getBounds(), rasterBounds);
   EXPECT_EQ(rasterSource.getBounds(true), rasterBounds);
+  EXPECT_FALSE(rasterSource.tightBounds().has_value());
 
-  auto tightBounds = Rect::MakeXYWH(4.0f, 6.0f, 10.0f, 12.0f);
+  auto tightBounds = Rect::MakeXYWH(4.25f, 6.5f, 10.5f, 12.25f);
   StyleInputSource tightSource(image, Point::Zero(), tightBounds);
   EXPECT_EQ(tightSource.getBounds(), rasterBounds);
   EXPECT_EQ(tightSource.getBounds(true), tightBounds);
+  EXPECT_EQ(tightSource.tightBounds(), std::optional<Rect>(tightBounds));
+
+  auto emptyTightBounds = Rect::MakeEmpty();
+  StyleInputSource emptyTightSource(image, Point::Zero(), emptyTightBounds);
+  EXPECT_EQ(emptyTightSource.getBounds(), rasterBounds);
+  EXPECT_EQ(emptyTightSource.getBounds(true), emptyTightBounds);
+  EXPECT_TRUE(emptyTightSource.tightBounds().has_value());
 
   ContourInputSource contourSource(image, Point::Zero(), std::nullopt, tightBounds);
   EXPECT_EQ(contourSource.getBounds(), rasterBounds);
@@ -8366,9 +8374,14 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
   EXPECT_EQ(fontSource->imageOffset(), expectedOffset);
   EXPECT_EQ(fontSource->image()->width(), expectedImage->width());
   EXPECT_EQ(fontSource->image()->height(), expectedImage->height());
+  auto expectedTightBounds = tightBounds;
+  expectedTightBounds.offset(-fontSource->imageOffset().x, -fontSource->imageOffset().y);
+  EXPECT_EQ(fontSource->getBounds(true), expectedTightBounds);
+  EXPECT_TRUE(fontSource->tightBounds().has_value());
   auto rasterizedFontSource = fontSource->makeRasterized();
   ASSERT_TRUE(rasterizedFontSource != nullptr);
   EXPECT_EQ(rasterizedFontSource->getBounds(true), fontSource->getBounds(true));
+  EXPECT_EQ(rasterizedFontSource->tightBounds(), fontSource->tightBounds());
 
   Point legacyOffset = {};
   auto legacyImage =
@@ -8555,7 +8568,9 @@ TGFX_TEST_PRIVATE(LayerTest, TightContourKeepsSiblingStyleInputsStable) {
         ASSERT_TRUE(isolatedContour != nullptr && pooledContour != nullptr);
         EXPECT_EQ(isolatedContour->imageOffset(), pooledContour->imageOffset());
         EXPECT_EQ(isolatedContour->image()->width(), pooledContour->image()->width());
-        EXPECT_EQ(isolatedContour->image()->height(), pooledContour->image()->height());)
+        EXPECT_EQ(isolatedContour->image()->height(), pooledContour->image()->height());
+        EXPECT_TRUE(isolatedContour->tightBounds().has_value());
+        EXPECT_EQ(isolatedContour->getBounds(true), pooledContour->getBounds(true));)
   }
 
   auto makeContentLayer = [](bool withGlass) {
@@ -8618,7 +8633,97 @@ TGFX_TEST_PRIVATE(LayerTest, TightContourPropagatesThroughMaskedChildren) {
       ASSERT_TRUE(isolatedContour != nullptr && pooledContour != nullptr);
       EXPECT_EQ(isolatedContour->imageOffset(), pooledContour->imageOffset());
       EXPECT_EQ(isolatedContour->image()->width(), pooledContour->image()->width());
-      EXPECT_EQ(isolatedContour->image()->height(), pooledContour->image()->height());)
+      EXPECT_EQ(isolatedContour->image()->height(), pooledContour->image()->height());
+      EXPECT_TRUE(isolatedContour->tightBounds().has_value());
+      EXPECT_EQ(isolatedContour->getBounds(true), pooledContour->getBounds(true));)
+}
+
+static std::shared_ptr<Surface> RenderSiblingShadowFromContour(Context* context, bool loose,
+                                                               bool innerShadow) {
+  auto surface = Surface::Make(context, 640, 360);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  auto blob = MakePooledBoundsText(true);
+  PictureRecorder contentRecorder;
+  auto* contentCanvas = contentRecorder.beginRecording();
+  Paint contentPaint = {};
+  contentPaint.setColor(Color::White());
+  contentCanvas->drawTextBlob(blob, 30.0f, 100.0f, contentPaint);
+  auto contentPicture = contentRecorder.finishRecordingAsPicture();
+  auto contentBounds = MeasureContext::GetTightBounds(contentPicture);
+  Point contentOffset = {};
+  auto contentImage = PictureUtils::ToImageWithOffset(std::move(contentPicture), &contentOffset,
+                                                      &contentBounds, ColorSpace::SRGB());
+  if (contentImage == nullptr) {
+    return nullptr;
+  }
+
+  auto parent = Layer::Make();
+  auto child = VectorLayer::Make();
+  auto text = Text::Make(blob);
+  text->setPosition({30.0f, 100.0f});
+  child->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
+  auto mask = SolidLayer::Make();
+  mask->setWidth(640.0f);
+  mask->setHeight(360.0f);
+  mask->setColor(Color::White());
+  child->setMask(mask);
+  child->setMaskType(LayerMaskType::Luminance);
+  parent->addChild(child);
+  parent->addChild(mask);
+
+  std::shared_ptr<Image> tightContourImage = nullptr;
+  std::shared_ptr<Image> looseContourImage = nullptr;
+  Point tightOffset = {};
+  Point looseOffset = {};
+  TGFX_PRIVATE_ACCESS(
+      DrawArgs args; bool matches = false;
+      tightContourImage = parent->getContentContourImage(args, 1.0f, &tightOffset, &matches, true);
+      looseContourImage =
+          parent->getContentContourImage(args, 1.0f, &looseOffset, &matches, false);)
+  auto contourImage = loose ? looseContourImage : tightContourImage;
+  auto contourOffset = loose ? looseOffset : tightOffset;
+  if (contourImage == nullptr) {
+    return nullptr;
+  }
+
+  LayerStyleInput input = {};
+  input.content = std::make_shared<StyleInputSource>(contentImage, Point::Zero());
+  input.contentScale = 1.0f;
+  input.extraSources.push_back(std::make_shared<ContourInputSource>(
+      contourImage,
+      Point::Make(contourOffset.x - contentOffset.x, contourOffset.y - contentOffset.y)));
+
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+  canvas->save();
+  canvas->translate(contentOffset.x, contentOffset.y);
+  if (innerShadow) {
+    auto style = InnerShadowStyle::Make(0.0f, 4.0f, 4.0f, 4.0f, Color::Black());
+    style->setSpread(6.0f);
+    style->draw(canvas, input, 1.0f);
+  } else {
+    auto style = DropShadowStyle::Make(0.0f, 8.0f, 4.0f, 4.0f, Color::Black(), false);
+    style->draw(canvas, input, 1.0f);
+  }
+  canvas->restore();
+  return surface;
+}
+
+TGFX_TEST_PRIVATE(LayerTest, SiblingShadowIgnoresContourPadding) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto dropTight = RenderSiblingShadowFromContour(context, false, false);
+  auto dropLoose = RenderSiblingShadowFromContour(context, true, false);
+  auto innerTight = RenderSiblingShadowFromContour(context, false, true);
+  auto innerLoose = RenderSiblingShadowFromContour(context, true, true);
+  ASSERT_TRUE(dropTight != nullptr && dropLoose != nullptr && innerTight != nullptr &&
+              innerLoose != nullptr);
+  auto scene = Rect::MakeWH(640, 360);
+  EXPECT_EQ(CountDifferingPixels(dropTight.get(), dropLoose.get(), scene, 1), 0);
+  EXPECT_EQ(CountDifferingPixels(innerTight.get(), innerLoose.get(), scene, 1), 0);
 }
 
 TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {

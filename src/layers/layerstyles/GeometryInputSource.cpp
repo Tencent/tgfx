@@ -46,16 +46,18 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
     // represented as one outline, such as strokes or image-sampled painters.
     bounds = MeasureContext::GetTightBounds(picture);
   }
+  auto tightBounds = bounds;
   Point offset = Point::Zero();
   auto image =
       PictureUtils::ToImageWithOffset(std::move(picture), &offset, &bounds, std::move(colorSpace));
   if (image == nullptr) {
     return nullptr;
   }
+  tightBounds.offset(-offset.x, -offset.y);
   // A private constructor is only reachable through the class' own access, so the source is built
   // here instead of through make_shared.
   return std::shared_ptr<GeometryInputSource>(
-      new GeometryInputSource(std::move(image), offset, std::move(shape)));
+      new GeometryInputSource(std::move(image), offset, std::move(shape), tightBounds));
 }
 
 std::shared_ptr<GeometryInputSource> GeometryInputSource::makeRasterized() const {
@@ -64,7 +66,7 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::makeRasterized() const
   }
   // Only the raster changes; the offset and the shape describe the same recording as before.
   return std::shared_ptr<GeometryInputSource>(
-      new GeometryInputSource(image()->makeRasterized(), imageOffset(), shape(), getBounds(true)));
+      new GeometryInputSource(image()->makeRasterized(), imageOffset(), shape(), tightBounds()));
 }
 
 }  // namespace tgfx

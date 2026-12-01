@@ -1330,7 +1330,11 @@ MaskData Layer::getMaskData(const DrawArgs& args, float scale,
 
 std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float contentScale,
                                                      Point* offset, bool* contourMatchesContent,
-                                                     bool useTightBounds) {
+                                                     bool useTightBounds,
+                                                     std::optional<Rect>* tightBounds) {
+  if (tightBounds) {
+    *tightBounds = std::nullopt;
+  }
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1364,6 +1368,11 @@ std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float
   }
   auto image = PictureUtils::ToImageWithOffset(std::move(picture), &imageOffset, imageBounds,
                                                args.dstColorSpace);
+  if (tightBounds && useTightBounds) {
+    auto relativeBounds = bounds;
+    relativeBounds.offset(-imageOffset.x, -imageOffset.y);
+    *tightBounds = relativeBounds;
+  }
   if (offset) {
     *offset = imageOffset;
   }
@@ -1921,12 +1930,14 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     if (needContour[i]) {
       std::shared_ptr<Image> image = nullptr;
       Point offset = {};
+      std::optional<Rect> contourTightBounds = std::nullopt;
       image = getContentContourImage(drawArgs, contentScale, &offset, &allContourMatch,
-                                     bucketNeedsGeometry[i]);
+                                     bucketNeedsGeometry[i], &contourTightBounds);
       if (image == nullptr) {
         bucketUsable = false;
       } else {
-        auto contourSource = std::make_shared<ContourInputSource>(image, offset);
+        auto contourSource =
+            std::make_shared<ContourInputSource>(image, offset, std::nullopt, contourTightBounds);
         if (allContourMatch && !bucketNeedsGeometry[i]) {
           // Tight geometry and ordinary content have different extents. Reusing the tight contour
           // would let adding a Geometry style resize the content consumed by sibling styles.
@@ -1972,9 +1983,12 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
         // recording reads drawArgs.excludeEffects, so it must stay inside the loop.
         std::shared_ptr<Image> image = nullptr;
         Point offset = {};
-        image = getContentContourImage(drawArgs, contentScale, &offset, nullptr, true);
+        std::optional<Rect> contourTightBounds = std::nullopt;
+        image = getContentContourImage(drawArgs, contentScale, &offset, nullptr, true,
+                                       &contourTightBounds);
         if (image != nullptr) {
-          group->contour = std::make_shared<ContourInputSource>(image, offset);
+          group->contour =
+              std::make_shared<ContourInputSource>(image, offset, std::nullopt, contourTightBounds);
           bucketUsable = true;
         }
       }
@@ -2110,8 +2124,10 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
     // The Contour extra source is the shared contour; its contentShape is the legacy spread outline
     // derived from the shared content side, so it is not this raster's own shape.
     auto contourImage = group->contour != nullptr ? group->contour->image() : nullptr;
-    auto contourBounds =
-        group->contour != nullptr ? group->contour->getBounds(true) : Rect::MakeEmpty();
+    std::optional<Rect> contourBounds = std::nullopt;
+    if (group->contour != nullptr) {
+      contourBounds = group->contour->tightBounds();
+    }
     auto contourOffset = contourImage
                              ? group->contour->imageOffset() - styleInput.content->imageOffset()
                              : Point::Zero();

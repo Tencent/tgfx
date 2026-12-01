@@ -57,7 +57,8 @@ class StyleInputSource {
    *                    imageOffset().
    * @param tightBounds Optional exact source bounds in image pixels; empty uses the image extent.
    */
-  StyleInputSource(std::shared_ptr<Image> image, Point imageOffset, Rect tightBounds = {})
+  StyleInputSource(std::shared_ptr<Image> image, Point imageOffset,
+                   std::optional<Rect> tightBounds = std::nullopt)
       : _type(Type::Base), _image(std::move(image)), _imageOffset(imageOffset),
         _tightBounds(tightBounds) {
   }
@@ -87,8 +88,8 @@ class StyleInputSource {
    * source that carries exact bounds returns those bounds; otherwise the raster extent is used.
    */
   virtual Rect getBounds(bool computeTightBounds = false) const {
-    if (computeTightBounds && !_tightBounds.isEmpty()) {
-      return _tightBounds;
+    if (computeTightBounds && _tightBounds.has_value()) {
+      return *_tightBounds;
     }
     if (_image == nullptr) {
       return Rect::MakeEmpty();
@@ -96,9 +97,14 @@ class StyleInputSource {
     return Rect::MakeWH(static_cast<float>(_image->width()), static_cast<float>(_image->height()));
   }
 
+  /** Returns exact bounds when this source carries them; nullopt falls back to the raster extent. */
+  const std::optional<Rect>& tightBounds() const {
+    return _tightBounds;
+  }
+
  protected:
   StyleInputSource(Type type, std::shared_ptr<Image> image, Point imageOffset,
-                   Rect tightBounds = {})
+                   std::optional<Rect> tightBounds = std::nullopt)
       : _type(type), _image(std::move(image)), _imageOffset(imageOffset),
         _tightBounds(tightBounds) {
   }
@@ -107,7 +113,7 @@ class StyleInputSource {
   Type _type = Type::Base;
   std::shared_ptr<Image> _image;
   Point _imageOffset = {};
-  Rect _tightBounds = {};
+  std::optional<Rect> _tightBounds = std::nullopt;
 };
 
 /**
@@ -136,7 +142,8 @@ class GeometryInputSource : public StyleInputSource {
 
  private:
   GeometryInputSource(std::shared_ptr<Image> image, Point imageOffset,
-                      std::optional<StyledShape> shape, Rect tightBounds = {})
+                      std::optional<StyledShape> shape,
+                      std::optional<Rect> tightBounds = std::nullopt)
       : StyleInputSource(Type::Geometry, std::move(image), imageOffset, tightBounds),
         _shape(std::move(shape)) {
   }
@@ -158,7 +165,8 @@ class ContourInputSource : public StyleInputSource {
    * @param tightBounds Optional exact contour bounds in image pixels; empty uses the image extent.
    */
   ContourInputSource(std::shared_ptr<Image> image, Point imageOffset,
-                     std::optional<StyledShape> contentShape = std::nullopt, Rect tightBounds = {})
+                     std::optional<StyledShape> contentShape = std::nullopt,
+                     std::optional<Rect> tightBounds = std::nullopt)
       : StyleInputSource(Type::Contour, std::move(image), imageOffset, tightBounds),
         _contentShape(std::move(contentShape)) {
   }
