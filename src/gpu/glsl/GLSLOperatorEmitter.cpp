@@ -78,15 +78,15 @@ bool ValueName(const ProgramIR& program, ValueID id, std::string* name, std::str
     }
     const auto& constant = program.exprs[value.definingExpr];
     if (constant.kind == IRExprKind::ConstantInt) {
-      *name = std::to_string(static_cast<int32_t>(constant.constantBits));
+      *name = std::to_string(static_cast<int32_t>(ExprData<ConstantData>(constant)->bits));
       return true;
     }
     if (constant.kind != IRExprKind::ConstantFloat) {
       return Fail(error, "a constant has an unsupported expression");
     }
     float valueAsFloat = 0.0f;
-    static_assert(sizeof(valueAsFloat) == sizeof(constant.constantBits));
-    std::memcpy(&valueAsFloat, &constant.constantBits, sizeof(valueAsFloat));
+    static_assert(sizeof(valueAsFloat) == sizeof(ExprData<ConstantData>(constant)->bits));
+    std::memcpy(&valueAsFloat, &ExprData<ConstantData>(constant)->bits, sizeof(valueAsFloat));
     if (!std::isfinite(valueAsFloat)) {
       return Fail(error, "a non-finite float cannot be emitted as GLSL");
     }
@@ -121,7 +121,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       if (!GLSLOperatorEmitter::EmitValue(program, expr.args[0], &source, error, language)) {
         return false;
       }
-      *expression = source + "." + SwizzleText(expr.mask);
+      *expression = source + "." + SwizzleText(ExprData<SwizzleData>(expr)->mask);
       return true;
     }
     case IRExprKind::Construct: {
@@ -186,8 +186,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
           !GLSLOperatorEmitter::EmitValue(program, expr.args[1], &right, error, language)) {
         return false;
       }
-      if (expr.binaryOp == IRBinaryOp::Min || expr.binaryOp == IRBinaryOp::Max) {
-        *expression = std::string(expr.binaryOp == IRBinaryOp::Min ? "min(" : "max(") + left +
+      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min || ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
+        *expression = std::string(ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ? "min(" : "max(") + left +
                       ", " + right + ")";
         return true;
       }
@@ -195,7 +195,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       // mul(). The operand order matches the SPIRV-Cross spelling (row-major matrix, vector
       // first): the two forms are mathematically equal but compile to different FMA groupings, so
       // only the same order reproduces the reference route's pixels bit for bit.
-      if (expr.binaryOp == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL) {
+      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL) {
         const auto leftType = expr.args[0] < program.values.size()
                                   ? program.values[expr.args[0]].type
                                   : SLType::Void;
@@ -212,7 +212,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
         }
       }
       const char* op = nullptr;
-      switch (expr.binaryOp) {
+      switch (ExprData<BinaryData>(expr)->op) {
         case IRBinaryOp::Add:
           op = "+";
           break;
@@ -249,30 +249,30 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
           !GLSLOperatorEmitter::EmitValue(program, expr.args[1], &coord, error, language)) {
         return false;
       }
-      if (expr.samplerType == SLType::Texture2DRectSampler ||
-          expr.samplerType == SLType::TextureExternalSampler) {
+      if (ExprData<SampleData>(expr)->samplerType == SLType::Texture2DRectSampler ||
+          ExprData<SampleData>(expr)->samplerType == SLType::TextureExternalSampler) {
         // The rect and external readers take the sampler and coordinate alone: no subset clamp and
         // no swizzle code. The channel selection they cannot carry rides as a suffix, which is how
         // the text route spells the same read.
-        const char* reader = expr.samplerType == SLType::Texture2DRectSampler
+        const char* reader = ExprData<SampleData>(expr)->samplerType == SLType::Texture2DRectSampler
                                  ? "tgfxTextureSampleRect"
                                  : "tgfxTextureSampleExternal";
         *expression = std::string(reader) + "(" + sampler + ", " + coord + ")" +
-                      ReadSwizzleSuffix(expr.samplerSwizzleCode);
+                      ReadSwizzleSuffix(ExprData<SampleData>(expr)->swizzleCode);
         return true;
       }
       // A plain sample (no swizzle code recorded) reads the sampler's own channels, which the
       // shared reader expresses with the identity swizzle code. A clamped sample carries the
       // subset uniform (the stricter of the strict/draw pair rides the call) with clamp on.
-      const int32_t swizzleCode = expr.samplerSwizzleCode < 0 ? 0 : expr.samplerSwizzleCode;
+      const int32_t swizzleCode = ExprData<SampleData>(expr)->swizzleCode < 0 ? 0 : ExprData<SampleData>(expr)->swizzleCode;
       // HLSL has no single-argument splat constructor, so the absent subset is spelled in full.
       std::string subset = language == ShaderLibraryLanguage::HLSL
                                ? std::string("float4(0.0, 0.0, 0.0, 0.0)")
                                : std::string(ValueTypeName(language, SLType::Float4)) + "(0.0)";
       std::string clampOn = "0";
-      if (expr.subsetClamped) {
+      if (ExprData<SampleData>(expr)->subsetClamped) {
         const ValueID subsetValue =
-            expr.strictSubset != INVALID_VALUE_ID ? expr.strictSubset : expr.drawSubset;
+            ExprData<SampleData>(expr)->strictSubset != INVALID_VALUE_ID ? ExprData<SampleData>(expr)->strictSubset : ExprData<SampleData>(expr)->drawSubset;
         if (subsetValue != INVALID_VALUE_ID && subsetValue < program.values.size()) {
           std::string subsetName = {};
           if (ValueName(program, subsetValue, &subsetName, error, language)) {
@@ -289,7 +289,7 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       return true;
     }
     case IRExprKind::Builtin:
-      *expression = ValueBuiltinName(language, expr.builtin);
+      *expression = ValueBuiltinName(language, ExprData<BuiltinData>(expr)->builtin);
       return true;
     case IRExprKind::ConstantFloat:
     case IRExprKind::ConstantInt:
@@ -319,7 +319,7 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, ValueID result,
   if (call.kind != IRExprKind::Call) {
     return Fail(error, "the value is not defined by an operator call");
   }
-  const auto* desc = FindOperator(call.op);
+  const auto* desc = FindOperator(ExprData<CallData>(call)->op);
   if (desc == nullptr || desc->glslSymbol == nullptr) {
     return Fail(error, "the operator has no GLSL symbol");
   }

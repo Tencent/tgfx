@@ -137,8 +137,10 @@ void CollectExprValueRefs(const ProgramIR& program, ExprID exprId, std::set<Valu
   // The printed call spells the subset operands as arguments too, so they are part of what the
   // body reads even though they ride their own expression fields.
   std::vector<ValueID> operands = expr.args;
-  operands.push_back(expr.strictSubset);
-  operands.push_back(expr.drawSubset);
+  if (const auto* sample = ExprData<SampleData>(expr)) {
+    operands.push_back(sample->strictSubset);
+    operands.push_back(sample->drawSubset);
+  }
   for (const auto arg : operands) {
     if (arg == INVALID_VALUE_ID || arg >= program.values.size()) {
       continue;

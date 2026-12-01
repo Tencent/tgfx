@@ -59,7 +59,7 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
     *error = "an integer constant must have int type";
     return false;
   }
-  if (expr.kind == IRExprKind::Swizzle && (expr.args.size() != 1 || expr.mask.count == 0)) {
+  if (expr.kind == IRExprKind::Swizzle && (expr.args.size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0)) {
     *error = "a swizzle needs one operand and a swizzle spelling";
     return false;
   }
@@ -68,8 +68,8 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
     // invalid expression and lose the draw at driver compile time, so it is a construction error.
     const auto& source = program.values[expr.args[0]];
     const auto components = static_cast<uint32_t>(SLTypeComponentCount(source.type));
-    for (size_t index = 0; index < expr.mask.count; ++index) {
-      const auto component = expr.mask.components[index];
+    for (size_t index = 0; index < ExprData<SwizzleData>(expr)->mask.count; ++index) {
+      const auto component = ExprData<SwizzleData>(expr)->mask.components[index];
       if (component >= components) {
         *error = "a swizzle reads a component the operand does not have";
         return false;
@@ -80,12 +80,12 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
     *error = "a binary expression needs two operands";
     return false;
   }
-  if (expr.kind == IRExprKind::Call && expr.op == INVALID_OPERATOR_ID) {
+  if (expr.kind == IRExprKind::Call && ExprData<CallData>(expr)->op == INVALID_OPERATOR_ID) {
     *error = "a call needs an operator id";
     return false;
   }
   if (expr.kind == IRExprKind::Call) {
-    const auto* operatorDesc = FindOperator(expr.op);
+    const auto* operatorDesc = FindOperator(ExprData<CallData>(expr)->op);
     if (operatorDesc == nullptr) {
       *error = "a call references an unknown operator";
       return false;

@@ -262,7 +262,7 @@ uint32_t SPIRVShaderBuilder::PointerTypeIdFor(uint32_t pointeeType, uint32_t sto
 }
 
 uint32_t SPIRVShaderBuilder::ConstantId(const IRExpr& expr, std::string* error) {
-  const auto key = (static_cast<uint64_t>(expr.type) << 32) | expr.constantBits;
+  const auto key = (static_cast<uint64_t>(expr.type) << 32) | ExprData<ConstantData>(expr)->bits;
   const auto found = constantIds.find(key);
   if (found != constantIds.end()) {
     return found->second;
@@ -274,7 +274,7 @@ uint32_t SPIRVShaderBuilder::ConstantId(const IRExpr& expr, std::string* error) 
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpConstant, {type, id, expr.constantBits});
+  writer.Inst(spirv::kOpConstant, {type, id, ExprData<ConstantData>(expr)->bits});
   writer.Sink(saved);
   constantIds.emplace(key, id);
   return id;
@@ -484,7 +484,7 @@ uint32_t SPIRVShaderBuilder::IntConstantId(int32_t value, std::string* error) {
   IRExpr expr = {};
   expr.kind = IRExprKind::ConstantInt;
   expr.type = SLType::Int;
-  expr.constantBits = static_cast<uint32_t>(value);
+  expr.data = ConstantData{static_cast<uint32_t>(value)};
   return ConstantId(expr, error);
 }
 
@@ -492,7 +492,7 @@ uint32_t SPIRVShaderBuilder::FloatConstantId(float value, std::string* error) {
   IRExpr expr = {};
   expr.kind = IRExprKind::ConstantFloat;
   expr.type = SLType::Float;
-  expr.constantBits = FloatBits(value);
+  expr.data = ConstantData{FloatBits(value)};
   return ConstantId(expr, error);
 }
 
@@ -1098,7 +1098,7 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, 
   }
   writer.Sink(&writer.func);
   const auto comparison = writer.NewId();
-  writer.Inst(expr.binaryOp == IRBinaryOp::Min ? spirv::kOpFOrdLessThan
+  writer.Inst(ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ? spirv::kOpFOrdLessThan
                                                : spirv::kOpFOrdGreaterThan,
               {conditionType, comparison, left, right});
   const auto id = writer.NewId();
@@ -1145,7 +1145,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       return id;
     }
     case IRExprKind::Builtin: {
-      if (stage != ShaderStage::Fragment || expr.builtin != IRBuiltin::FragCoord) {
+      if (stage != ShaderStage::Fragment || ExprData<BuiltinData>(expr)->builtin != IRBuiltin::FragCoord) {
         Fail(error, "the builtin read is not supported by the SPIR-V builder yet");
         return 0;
       }
@@ -1191,7 +1191,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       writer.Sink(&writer.func);
       const auto id = writer.NewId();
       writer.Inst(spirv::kOpImageSampleImplicitLod, {type, id, sampledImage, coordinate});
-      if (expr.samplerSwizzleCode <= 0 || expr.samplerSwizzleCode > 5 ||
+      if (ExprData<SampleData>(expr)->swizzleCode <= 0 || ExprData<SampleData>(expr)->swizzleCode > 5 ||
           type != TypeId(SLType::Float4, error)) {
         return id;
       }
@@ -1199,13 +1199,13 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
           {0, 1, 2, 3}, {0, 0, 0, 0}, {0, 0, 0, 3}, {0, 1, 0, 1}, {3, 3, 3, 3}, {2, 1, 0, 3},
       };
       const auto swizzled = writer.NewId();
-      const auto& indices = swizzleIndices[expr.samplerSwizzleCode];
+      const auto& indices = swizzleIndices[ExprData<SampleData>(expr)->swizzleCode];
       writer.Inst(spirv::kOpVectorShuffle,
                   {type, swizzled, id, id, indices[0], indices[1], indices[2], indices[3]});
       return swizzled;
     }
     case IRExprKind::Call: {
-      const auto* desc = FindOperator(expr.op);
+      const auto* desc = FindOperator(ExprData<CallData>(expr)->op);
       if (desc == nullptr) {
         Fail(error, "the operator is missing from the manifest");
         return 0;
@@ -1228,7 +1228,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         return true;
       };
       if (operatorBundle != nullptr) {
-        const auto* artifact = operatorBundle->Find(expr.op, OperatorBackend::SPIRV);
+        const auto* artifact = operatorBundle->Find(ExprData<CallData>(expr)->op, OperatorBackend::SPIRV);
         if (artifact != nullptr && artifact->spirvCount != 0) {
           const auto functionId = ImportFunction(*desc, *artifact, error);
           if (functionId == 0) {
@@ -1285,7 +1285,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         IRExpr constant = {};
         constant.kind = IRExprKind::ConstantFloat;
         constant.type = SLType::Float;
-        constant.constantBits = FloatBits(value);
+        constant.data = ConstantData{FloatBits(value)};
         return ConstantId(constant, error);
       };
       auto conditionType = [&](uint32_t type) {
@@ -1324,7 +1324,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpSelect, {type, *result, greater, left, right});
         return true;
       };
-      if (expr.op == OperatorID::ColorMatrix) {
+      if (ExprData<CallData>(expr)->op == OperatorID::ColorMatrix) {
         uint32_t color = 0;
         uint32_t matrix = 0;
         uint32_t translate = 0;
@@ -1393,7 +1393,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpCompositeConstruct, {float4, result, premultiplied, clampedAlpha});
         return result;
       }
-      if (expr.op == OperatorID::AlphaThreshold) {
+      if (ExprData<CallData>(expr)->op == OperatorID::AlphaThreshold) {
         uint32_t color = 0;
         uint32_t threshold = 0;
         if (!arg(0, &color) || !arg(1, &threshold)) {
@@ -1449,7 +1449,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpSelect, {float4, finalResult, alphaPositive, clamped, zero4});
         return finalResult;
       }
-      if (expr.op == OperatorID::ConstColor) {
+      if (ExprData<CallData>(expr)->op == OperatorID::ConstColor) {
         uint32_t constColor = 0;
         uint32_t inputColor = 0;
         uint32_t mode = 0;
@@ -1486,7 +1486,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpSelect, {float4, result, isModeOne, multiplied, withAlpha});
         return result;
       }
-      if (expr.op == OperatorID::Luma) {
+      if (ExprData<CallData>(expr)->op == OperatorID::Luma) {
         uint32_t color = 0;
         uint32_t kr = 0;
         uint32_t kg = 0;
@@ -1511,7 +1511,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpCompositeConstruct, {float4, result, luma, luma, luma, luma});
         return result;
       }
-      if (expr.op == OperatorID::DeviceCoord) {
+      if (ExprData<CallData>(expr)->op == OperatorID::DeviceCoord) {
         uint32_t matrix = 0;
         uint32_t coord = 0;
         if (!arg(0, &matrix) || !arg(1, &coord)) {
@@ -1525,7 +1525,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         IRExpr oneExpr = {};
         oneExpr.kind = IRExprKind::ConstantFloat;
         oneExpr.type = SLType::Float;
-        oneExpr.constantBits = FloatBits(1.0f);
+        oneExpr.data = ConstantData{FloatBits(1.0f)};
         const auto one = ConstantId(oneExpr, error);
         if (one == 0) {
           return 0;
@@ -1539,14 +1539,14 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpVectorShuffle, {float2, result, transformed, transformed, 0, 1});
         return result;
       }
-      if (expr.op == OperatorID::MulAlpha || expr.op == OperatorID::AlphaModulate) {
+      if (ExprData<CallData>(expr)->op == OperatorID::MulAlpha || ExprData<CallData>(expr)->op == OperatorID::AlphaModulate) {
         uint32_t first = 0;
         uint32_t second = 0;
         if (!arg(0, &first) || !arg(1, &second)) {
           return 0;
         }
-        const auto alphaSource = expr.op == OperatorID::MulAlpha ? second : first;
-        const auto colorSource = expr.op == OperatorID::MulAlpha ? first : second;
+        const auto alphaSource = ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? second : first;
+        const auto colorSource = ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? first : second;
         uint32_t alpha = 0;
         uint32_t splatted = 0;
         if (!extractScalar(alphaSource, 3, &alpha) || !splat(alpha, SLType::Float4, &splatted)) {
@@ -1561,7 +1561,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpFMul, {float4, result, colorSource, splatted});
         return result;
       }
-      if (expr.op == OperatorID::Clamp) {
+      if (ExprData<CallData>(expr)->op == OperatorID::Clamp) {
         uint32_t value = 0;
         uint32_t low = 0;
         uint32_t high = 0;
@@ -1635,7 +1635,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       return id;
     }
     case IRExprKind::Swizzle: {
-      if (expr.args.size() != 1 || expr.mask.count == 0) {
+      if (expr.args.size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0) {
         Fail(error, "a swizzle needs one source and a swizzle spelling");
         return 0;
       }
@@ -1644,8 +1644,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         return 0;
       }
       std::vector<uint32_t> indices = {};
-      for (size_t index = 0; index < expr.mask.count; ++index) {
-        const auto component = expr.mask.components[index];
+      for (size_t index = 0; index < ExprData<SwizzleData>(expr)->mask.count; ++index) {
+        const auto component = ExprData<SwizzleData>(expr)->mask.components[index];
         if (component > 3) {
           Fail(error, "the swizzle contains an unsupported component");
           return 0;
@@ -1688,7 +1688,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       uint16_t opcode = 0;
       const auto leftType = program.values[expr.args[0]].type;
       const auto rightType = program.values[expr.args[1]].type;
-      if (expr.binaryOp == IRBinaryOp::Min || expr.binaryOp == IRBinaryOp::Max) {
+      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min || ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
         if (!IsFloatVector(leftType) || leftType != rightType || leftType != expr.type) {
           Fail(error, "a float min or max needs two operands of the same float type");
           return 0;
@@ -1700,7 +1700,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       uint32_t leftOperand = left;
       uint32_t rightOperand = right;
       if (leftType == SLType::Int && rightType == SLType::Int && expr.type == SLType::Int) {
-        switch (expr.binaryOp) {
+        switch (ExprData<BinaryData>(expr)->op) {
           case IRBinaryOp::Add:
             opcode = spirv::kOpIAdd;
             break;
@@ -1716,16 +1716,16 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
           default:
             break;
         }
-      } else if (expr.binaryOp == IRBinaryOp::Mul && IsFloatVectorType(leftType) &&
+      } else if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul && IsFloatVectorType(leftType) &&
                  rightType == SLType::Float) {
         opcode = spirv::kOpVectorTimesScalar;
-      } else if (expr.binaryOp == IRBinaryOp::Mul && leftType == SLType::Float &&
+      } else if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul && leftType == SLType::Float &&
                  IsFloatVectorType(rightType)) {
         opcode = spirv::kOpVectorTimesScalar;
         vectorOperand = right;
         scalarOperand = left;
       } else if (leftType == SLType::Float3x3 && rightType == SLType::Float3 &&
-                 expr.binaryOp == IRBinaryOp::Mul) {
+                 ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul) {
         opcode = spirv::kOpMatrixTimesVector;
       } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
         if (leftType != rightType) {
@@ -1744,7 +1744,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
             return 0;
           }
         }
-        switch (expr.binaryOp) {
+        switch (ExprData<BinaryData>(expr)->op) {
           case IRBinaryOp::Add:
             opcode = spirv::kOpFAdd;
             break;

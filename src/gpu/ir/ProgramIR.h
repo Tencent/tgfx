@@ -19,11 +19,13 @@
 #pragma once
 
 #include <cstdint>
+#include <variant>
 #include <string>
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/ir/OperatorManifest.h"
 #include <cstdint>
+#include <variant>
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
@@ -161,23 +163,67 @@ inline std::string SwizzleText(const SwizzleMask& mask) {
 
 /// One typed expression. Values are always referenced by ValueID; the constant payload is kept as
 /// IEEE-754 bits so text backends cannot lose precision before they format it.
+// ---- The per-kind payloads: each expression kind carries only its own fields. ----
+/// The bit pattern of a constant (FloatBits for float kinds, the integer itself for int kinds).
+struct ConstantData {
+  uint32_t bits = 0;
+};
+
+/// The component selection and its operand.
+struct SwizzleData {
+  ValueID source = INVALID_VALUE_ID;
+  SwizzleMask mask = {};
+};
+
+/// The binary operator (the operands stay in IRExpr::args).
+struct BinaryData {
+  IRBinaryOp op = IRBinaryOp::Add;
+};
+
+/// The operator a call invokes (the arguments stay in IRExpr::args).
+struct CallData {
+  OperatorID op = INVALID_OPERATOR_ID;
+};
+
+/// The sampling facts a texture read carries.
+struct SampleData {
+  SLType samplerType = SLType::Void;
+  int32_t swizzleCode = -1;
+  bool subsetClamped = false;
+  ValueID strictSubset = INVALID_VALUE_ID;
+  ValueID drawSubset = INVALID_VALUE_ID;
+};
+
+/// The built-in a built-in expression names.
+struct BuiltinData {
+  IRBuiltin builtin = IRBuiltin::FragCoord;
+};
+
 struct IRExpr {
   ExprID id = INVALID_EXPR_ID;
   IRExprKind kind = IRExprKind::Call;
   ValueID result = INVALID_VALUE_ID;
   std::vector<ValueID> args = {};
   SLType type = SLType::Void;
-  uint32_t constantBits = 0;
-  OperatorID op = INVALID_OPERATOR_ID;
-  IRBinaryOp binaryOp = IRBinaryOp::Add;
-  SwizzleMask mask = {};
-  IRBuiltin builtin = IRBuiltin::FragCoord;
-  SLType samplerType = SLType::Void;
-  int32_t samplerSwizzleCode = -1;
-  bool subsetClamped = false;
-  ValueID strictSubset = INVALID_VALUE_ID;
-  ValueID drawSubset = INVALID_VALUE_ID;
+
+  /// The kind-specific payload; the fields above are the transition copy the migration removes.
+  std::variant<std::monostate, ConstantData, SwizzleData, BinaryData, CallData, SampleData,
+               BuiltinData>
+      data = {};
 };
+
+/// The kind-specific payload of an expression, or null when the expression is not that kind. The
+/// no-exception Android build forbids std::get, so every consumer goes through this pointer check.
+template <typename T>
+const T* ExprData(const IRExpr& expr) {
+  return std::get_if<T>(&expr.data);
+}
+
+/// The mutable counterpart, for the two spots that rebuild a constant in place.
+template <typename T>
+T* ExprData(IRExpr& expr) {
+  return std::get_if<T>(&expr.data);
+}
 
 /// A destination value, optionally narrowed to a swizzle such as yuv.x.
 struct LValue {

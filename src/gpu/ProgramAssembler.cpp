@@ -95,14 +95,22 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
         symbol = "tgfxTextureSample";
       } else {
         symbol = "tgfxTextureSample";
-        if (expr.samplerType == SLType::Texture2DRectSampler) {
+        const auto* sample = ExprData<SampleData>(expr);
+        if (sample == nullptr) {
+          continue;
+        }
+        if (sample->samplerType == SLType::Texture2DRectSampler) {
           symbol = "tgfxTextureSampleRect";
-        } else if (expr.samplerType == SLType::TextureExternalSampler) {
+        } else if (sample->samplerType == SLType::TextureExternalSampler) {
           symbol = "tgfxTextureSampleExternal";
         }
       }
     } else if (expr.kind == IRExprKind::Call) {
-      const auto* desc = FindOperator(expr.op);
+      const auto* call = ExprData<CallData>(expr);
+      if (call == nullptr) {
+        continue;
+      }
+      const auto* desc = FindOperator(call->op);
       if (desc == nullptr || desc->glslSymbol == nullptr || desc->includes.empty()) {
         continue;
       }

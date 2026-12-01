@@ -234,7 +234,7 @@ ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
   IRExpr expr = {};
   expr.kind = IRExprKind::ConstantFloat;
   expr.type = SLType::Float;
-  expr.constantBits = FloatBits(value);
+  expr.data = ConstantData{FloatBits(value)};
   const auto result = AddExpr(std::move(expr));
   if (result != INVALID_VALUE_ID) {
     ir.values[result].kind = IRValueKind::Constant;
@@ -247,7 +247,7 @@ ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
   IRExpr expr = {};
   expr.kind = IRExprKind::ConstantInt;
   expr.type = SLType::Int;
-  expr.constantBits = static_cast<uint32_t>(value);
+  expr.data = ConstantData{static_cast<uint32_t>(value)};
   const auto result = AddExpr(std::move(expr));
   if (result != INVALID_VALUE_ID) {
     ir.values[result].kind = IRValueKind::Constant;
@@ -291,7 +291,7 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, SLType type, std::string
   expr.kind = IRExprKind::Swizzle;
   expr.type = type;
   expr.args = {source};
-  expr.mask = MakeSwizzleMask(swizzle);
+  expr.data = SwizzleData{source, MakeSwizzleMask(swizzle)};
   return AddExpr(std::move(expr));
 }
 
@@ -308,7 +308,7 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, SLType type, ValueID left,
   IRExpr expr = {};
   expr.kind = IRExprKind::Binary;
   expr.type = type;
-  expr.binaryOp = op;
+  expr.data = BinaryData{op};
   expr.args = {left, right};
   return AddExpr(std::move(expr), debugName);
 }
@@ -318,7 +318,7 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, SLType type, const std::vect
   IRExpr expr = {};
   expr.kind = IRExprKind::Call;
   expr.type = type;
-  expr.op = op;
+  expr.data = CallData{op};
   expr.args = args;
   return AddExpr(std::move(expr), debugName);
 }
@@ -339,7 +339,7 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin, SLType type) {
   IRExpr expr = {};
   expr.kind = IRExprKind::Builtin;
   expr.type = type;
-  expr.builtin = builtin;
+  expr.data = BuiltinData{builtin};
   return AddExpr(std::move(expr), BuiltinSpelling(builtin));
 }
 
@@ -351,11 +351,7 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
   expr.kind = IRExprKind::TextureSample;
   expr.type = type;
   expr.args = {sampler, coordinate};
-  expr.samplerType = samplerType;
-  expr.samplerSwizzleCode = samplerSwizzleCode;
-  expr.subsetClamped = subsetClamped;
-  expr.strictSubset = strictSubset;
-  expr.drawSubset = drawSubset;
+  expr.data = SampleData{samplerType, samplerSwizzleCode, subsetClamped, strictSubset, drawSubset};
   return AddExpr(std::move(expr), debugName);
 }
 

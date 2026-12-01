@@ -46,7 +46,8 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   ASSERT_EQ(builder.IR().statements.size(), 1u);
   const auto& call = builder.IR().exprs.back();
   EXPECT_EQ(call.kind, IRExprKind::Call);
-  EXPECT_EQ(call.op, OperatorID::Luma);
+  ASSERT_NE(ExprData<CallData>(call), nullptr);
+  EXPECT_EQ(ExprData<CallData>(call)->op, OperatorID::Luma);
   EXPECT_EQ(call.args, (std::vector<ValueID>{input, kr, kg, kb}));
   EXPECT_EQ(builder.IR().statements[0].kind, IRStatementKind::StoreOutput);
 }
@@ -56,7 +57,8 @@ TEST(ProgramIRTest, KeepsFloatConstantsAsBits) {
   const auto value = builder.CreateConstant(0.1f);
   ASSERT_NE(value, INVALID_VALUE_ID);
   ASSERT_EQ(builder.IR().exprs.size(), 1u);
-  EXPECT_EQ(builder.IR().exprs[0].constantBits, FloatBits(0.1f));
+  ASSERT_NE(ExprData<ConstantData>(builder.IR().exprs[0]), nullptr);
+  EXPECT_EQ(ExprData<ConstantData>(builder.IR().exprs[0])->bits, FloatBits(0.1f));
 }
 
 TEST(ProgramIRTest, RecordsFieldAssignment) {
@@ -72,11 +74,13 @@ TEST(ProgramIRTest, RecordsFieldAssignment) {
   const auto sample = builder.CreateTextureSample(sampler, coord, SLType::Float4, "tgfxRead0",
                                                   SLType::Texture2DSampler, 3, true, strict, draw);
   EXPECT_EQ(builder.IR().values[sample].debugName, "tgfxRead0");
-  EXPECT_EQ(builder.IR().exprs.back().samplerType, SLType::Texture2DSampler);
-  EXPECT_EQ(builder.IR().exprs.back().samplerSwizzleCode, 3);
-  EXPECT_TRUE(builder.IR().exprs.back().subsetClamped);
-  EXPECT_EQ(builder.IR().exprs.back().strictSubset, strict);
-  EXPECT_EQ(builder.IR().exprs.back().drawSubset, draw);
+  const auto* sampleData = ExprData<SampleData>(builder.IR().exprs.back());
+  ASSERT_NE(sampleData, nullptr);
+  EXPECT_EQ(sampleData->samplerType, SLType::Texture2DSampler);
+  EXPECT_EQ(sampleData->swizzleCode, 3);
+  EXPECT_TRUE(sampleData->subsetClamped);
+  EXPECT_EQ(sampleData->strictSubset, strict);
+  EXPECT_EQ(sampleData->drawSubset, draw);
   const auto red = builder.CreateSwizzle(sample, SLType::Float, "r");
   builder.Assign({yuv, "x"}, red);
 
@@ -214,7 +218,8 @@ TEST(ProgramIRTest, RecordsBuiltinReads) {
   ASSERT_NE(fragCoord, INVALID_VALUE_ID);
   ASSERT_EQ(builder.IR().exprs.size(), 1u);
   EXPECT_EQ(builder.IR().exprs[0].kind, IRExprKind::Builtin);
-  EXPECT_EQ(builder.IR().exprs[0].builtin, IRBuiltin::FragCoord);
+  ASSERT_NE(ExprData<BuiltinData>(builder.IR().exprs[0]), nullptr);
+  EXPECT_EQ(ExprData<BuiltinData>(builder.IR().exprs[0])->builtin, IRBuiltin::FragCoord);
   EXPECT_EQ(builder.IR().values[fragCoord].debugName, "gl_FragCoord");
 
   std::string error;
@@ -245,7 +250,7 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   ASSERT_EQ(builder.IR().statements.size(), 1u);
   EXPECT_EQ(builder.IR().exprs.back().kind, IRExprKind::Call);
-  EXPECT_EQ(builder.IR().exprs.back().op, OperatorID::MulAlpha);
+  EXPECT_EQ(ExprData<CallData>(builder.IR().exprs.back())->op, OperatorID::MulAlpha);
   EXPECT_EQ(builder.IR().values[coord].debugName, "deviceCoord");
   EXPECT_EQ(builder.IR().values[read].debugName, "deviceRead");
 }
@@ -264,7 +269,7 @@ TEST(ProgramIRTest, RejectsUnknownOperatorCall) {
   expr.kind = IRExprKind::Call;
   expr.result = 0;
   expr.type = SLType::Float4;
-  expr.op = static_cast<OperatorID>(999);
+  expr.data = CallData{static_cast<OperatorID>(999)};
   program.exprs.push_back(expr);
 
   std::string error;
@@ -291,7 +296,7 @@ TEST(ProgramIRTest, RejectsForwardReferences) {
   expr.result = 0;
   expr.args = {1};
   expr.type = SLType::Float4;
-  expr.op = OperatorID::Luma;
+  expr.data = CallData{OperatorID::Luma};
   program.exprs = {expr};
 
   std::string error;
