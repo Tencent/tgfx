@@ -73,8 +73,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying coverageVar = {};
   if (hasCoverage) {
     coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
-  } else {
-  }
+}
 
   // The IR route: the transformed position and every optional varying as SSA values.
   if (args.irBuilder != nullptr) {

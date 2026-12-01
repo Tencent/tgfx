@@ -24,7 +24,7 @@
 #include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
 #include "gpu/Uniform.h"
-#include "gpu/ir/ValueRef.h"
+#include "gpu/ir/ProgramIR.h"
 #include "tgfx/gpu/ShaderStage.h"
 #include "tgfx/gpu/Texture.h"
 

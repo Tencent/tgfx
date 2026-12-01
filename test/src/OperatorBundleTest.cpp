@@ -26,7 +26,6 @@ TEST(OperatorBundleTest, FindsBackendArtifactsByOperatorAndBackend) {
   glsl.id = OperatorID::Luma;
   glsl.backend = OperatorBackend::GLSL;
   glsl.symbol = "pmApplyLuma";
-  glsl.source = "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb);";
 
   OperatorArtifact spirv = {};
   spirv.id = OperatorID::Luma;
@@ -38,14 +37,12 @@ TEST(OperatorBundleTest, FindsBackendArtifactsByOperatorAndBackend) {
   const auto* glslArtifact = bundle.Find(OperatorID::Luma, OperatorBackend::GLSL);
   ASSERT_NE(glslArtifact, nullptr);
   EXPECT_EQ(glslArtifact->symbol, "pmApplyLuma");
-  EXPECT_FALSE(glslArtifact->source.empty());
   EXPECT_TRUE(glslArtifact->spirv.empty());
 
   const auto* spirvArtifact = bundle.Find(OperatorID::Luma, OperatorBackend::SPIRV);
   ASSERT_NE(spirvArtifact, nullptr);
   EXPECT_EQ(spirvArtifact->symbol, "pmApplyLuma");
   EXPECT_EQ(spirvArtifact->spirv.size(), 2u);
-  EXPECT_TRUE(spirvArtifact->source.empty());
 
   EXPECT_EQ(bundle.Find(OperatorID::Luma, OperatorBackend::MSL), nullptr);
   EXPECT_EQ(bundle.Find(OperatorID::ConstColor, OperatorBackend::GLSL), nullptr);

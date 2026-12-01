@@ -77,20 +77,6 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
         args.irBuilder->CreateCall(static_cast<OperatorID>(op), SLType::Float4,
                                    {deviceReadValue, args.inputValue}, args.outputColor);
     args.irBuilder->StoreOutput(args.outputValue, result);
-
-    std::string coordExpression = {};
-    std::string readExpression = {};
-    std::string mulExpression = {};
-    std::string error = {};
-    if (!GLSLOperatorEmitter::EmitValue(args.irBuilder->IR(), deviceCoordValue, &coordExpression,
-                                        &error) ||
-        !GLSLOperatorEmitter::EmitValue(args.irBuilder->IR(), deviceReadValue, &readExpression,
-                                        &error) ||
-        !GLSLOperatorEmitter::EmitValue(args.irBuilder->IR(), result, &mulExpression, &error)) {
-      args.irBuilder->MarkFailed(error);
-      return;
-    }
-    const auto samplerName = uniformHandler->getSamplerVariable(sampler).name();
   }
 }
 

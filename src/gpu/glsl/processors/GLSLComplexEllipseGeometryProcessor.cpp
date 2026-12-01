@@ -114,8 +114,7 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   // Fragment shader: the shared offset-based region dispatch. The stroke form rides the
   // function's runtime flag as a literal, so the driver folds the arm this draw does not use.
   if (stroke) {
-  } else {
-  }
+}
 }
 
 void GLSLComplexEllipseGeometryProcessor::setData(UniformData* vertexUniformData,

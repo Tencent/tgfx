@@ -46,15 +46,6 @@ int AxisModeOf(TiledTextureEffect::ShaderMode mode) {
   return 0;
 }
 
-// The coordinates the shader works in are normalized by the Dimension uniform (see emitCode), so a
-// sample re-applies it. Empty dimensions (rectangle textures) leave the expression alone.
-std::string ScaledCoord(const std::string& coord, const std::string& dimensions) {
-  if (dimensions.empty()) {
-    return coord;
-  }
-  return "(" + coord + ") * " + dimensions;
-}
-
 ValueID ScalarOf(ProgramIRBuilder* ir, ValueID value, const char* component) {
   return ir->CreateSwizzle(value, SLType::Float, component);
 }
@@ -460,8 +451,6 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
                         ShaderModeUsesClamp(sampling.shaderModeY)};
     auto names = initUniform(args, textureView, sampling, useClamp);
     const std::string typeSuffix = samplerVar.type() == SLType::Texture2DRectSampler ? "Rect" : "";
-    const std::string subsetArg = names.subsetName.empty() ? "vec4(0.0)" : names.subsetName;
-    const std::string clampArg = names.clampName.empty() ? "vec4(0.0)" : names.clampName;
     const int modeX = AxisModeOf(sampling.shaderModeX);
     const int modeY = AxisModeOf(sampling.shaderModeY);
     const bool mipmapX = modeX == 2;
@@ -485,44 +474,6 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     auto axisClamp = fragBuilder->appendFunction("tgfxTiledAxisClamp");
     if (axisCoord.empty() || axisClamp.empty()) {
       return;
-    }
-    if (!names.dimensionsName.empty()) {
-    }
-    if (constraint == SrcRectConstraint::Strict) {
-      std::string strictSubset = args.inputSubset;
-      if (!names.dimensionsName.empty()) {
-        strictSubset = "extraSubset";
-      }
-    }
-    if (mipmapX) {
-    }
-    if (mipmapY) {
-    }
-    const std::string clampedScaled = ScaledCoord("clampedCoord", names.dimensionsName);
-    if (mipmapX && mipmapY) {
-    } else if (mipmapX) {
-    } else if (mipmapY) {
-    } else {
-    }
-    const bool needErrX = repeatX || borderLinearX;
-    const bool needErrY = repeatY || borderLinearY;
-    if (needErrX) {
-    }
-    if (needErrY) {
-    }
-    if (repeatX) {
-    }
-    if (repeatY) {
-    }
-    if (repeatX || repeatY) {
-      const std::string repeatScaled =
-          ScaledCoord(std::string("vec2(") + (repeatX ? "repeatCoordX" : "0.0") + ", " +
-                          (repeatY ? "repeatCoordY" : "0.0") + ")",
-                      names.dimensionsName);
-    }
-    if (borderLinearX || borderLinearY) {
-    }
-    if (borderNearestX || borderNearestY) {
     }
     if (args.irBuilder != nullptr && args.samplerValue(sampler) != INVALID_VALUE_ID) {
       auto ir = args.irBuilder;
@@ -569,8 +520,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     }
   }
   if (textureProxy->isAlphaOnly()) {
-  } else {
-  }
+}
   if (textureValue != INVALID_VALUE_ID && args.irBuilder != nullptr &&
       args.outputValue != INVALID_VALUE_ID) {
     // A top-level emission has no input value: the text route multiplies by the literal

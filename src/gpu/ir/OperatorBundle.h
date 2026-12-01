@@ -33,14 +33,13 @@ enum class OperatorBackend : uint8_t {
   WGSL,
 };
 
-/// One backend function for an operator. Text backends carry source; Vulkan carries the
+/// One backend function for an operator. Text backends carry the symbol; Vulkan carries the
 /// precompiled function module words. The manifest remains the single source of the logical
 /// signature; this artifact is the physical function the emitter calls.
 struct OperatorArtifact {
   OperatorID id = INVALID_OPERATOR_ID;
   OperatorBackend backend = OperatorBackend::GLSL;
   std::string symbol = {};
-  std::string source = {};
   std::vector<uint32_t> spirv = {};
 };
 

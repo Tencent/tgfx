@@ -59,12 +59,8 @@ void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   const auto t = args.irBuilder->CreateSwizzle(args.inputValue, SLType::Float, "x");
   const auto result = DualGradientColorOp::Emit(args.irBuilder,  t);
   args.irBuilder->StoreOutput(args.outputValue, result);
-  std::string expression = {};
-  std::string error = {};
-  if (result == INVALID_VALUE_ID ||
-      !GLSLOperatorEmitter::EmitCall(args.irBuilder->IR(), result, &expression, &error)) {
-    args.irBuilder->MarkFailed(error.empty() ? "the dual-interval colorizer could not be emitted"
-                                             : error);
+  if (result == INVALID_VALUE_ID) {
+    args.irBuilder->MarkFailed("the dual-interval colorizer could not be emitted");
     return;
   }
 }

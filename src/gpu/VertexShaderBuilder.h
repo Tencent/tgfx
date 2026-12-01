@@ -31,9 +31,5 @@ class VertexShaderBuilder : public ShaderBuilder {
  public:
   explicit VertexShaderBuilder(ProgramBuilder* program) : ShaderBuilder(program) {
   }
-
-  ShaderStage shaderStage() const override {
-    return ShaderStage::Vertex;
-  }
 };
 }  // namespace tgfx

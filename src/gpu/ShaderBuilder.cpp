@@ -45,15 +45,6 @@ void ShaderBuilder::setPrecisionQualifier(const std::string& precision) {
   shaderStrings[Type::PrecisionQualifier] = precision;
 }
 
-ValueRef ShaderBuilder::internValue(const std::string& name, SLType type, ValueOrigin origin) {
-  if (valueTable == nullptr) {
-    return ValueRef(name, type, origin);
-  }
-  const auto id = valueTable->Intern(name, type, origin);
-  const auto* value = valueTable->Find(id);
-  return value != nullptr ? *value : ValueRef(name, type, origin);
-}
-
 void ShaderBuilder::addFunction(const std::string& str) {
   appendEnterIfNotEmpty(Type::Functions);
   shaderStrings[Type::Functions] += str;
@@ -101,36 +92,6 @@ void ShaderBuilder::recordClampSubsetsIR(const std::string& coordName,
     current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, subsetValue}, out);
   }
   ir.Assign({outValue, ""}, current);
-}
-
-std::string ShaderBuilder::getMangledFunctionName(const char* baseName) {
-  return programBuilder->nameVariable(baseName);
-}
-
-static std::string TextureSwizzleString(const Swizzle& swizzle) {
-  if (swizzle == Swizzle::RGBA()) {
-    return "";
-  }
-  std::string ret = ".";
-  ret.append(swizzle.c_str());
-  return ret;
-}
-
-std::string ShaderBuilder::getSamplerSwizzleSuffix(SamplerHandle samplerHandle) const {
-  return TextureSwizzleString(programBuilder->uniformHandler()->getSamplerSwizzle(samplerHandle));
-}
-
-const char* ShaderBuilder::TextureReaderName(SLType samplerType) {
-  switch (samplerType) {
-    case SLType::Texture2DSampler:
-      return "tgfxTextureSample";
-    case SLType::Texture2DRectSampler:
-      return "tgfxTextureSampleRect";
-    case SLType::TextureExternalSampler:
-      return "tgfxTextureSampleExternal";
-    default:
-      return nullptr;
-  }
 }
 
 int ShaderBuilder::ReadSwizzleCode(const Swizzle& swizzle) {

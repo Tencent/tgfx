@@ -125,8 +125,7 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   // rides the function's runtime flag as a literal, so the driver folds the arm this draw does
   // not use.
   if (stroke) {
-  } else {
-  }
+}
 }
 
 void GLSLComplexNonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,

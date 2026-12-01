@@ -44,10 +44,6 @@ class FragmentShaderBuilder : public ShaderBuilder {
  public:
   explicit FragmentShaderBuilder(ProgramBuilder* program);
 
-  ShaderStage shaderStage() const override {
-    return ShaderStage::Fragment;
-  }
-
   /// Emits the GL extension the destination-color fetch needs; the following output declaration
   /// turns inout for the same programs. Called by the program builder once the IR is complete.
   void enableFramebufferFetch(const std::string& extensionName) {

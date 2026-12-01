@@ -39,12 +39,8 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   const auto result =
       SingleGradientColorOp::Emit(args.irBuilder,  t);
   args.irBuilder->StoreOutput(args.outputValue, result);
-  std::string expression = {};
-  std::string error = {};
-  if (result == INVALID_VALUE_ID ||
-      !GLSLOperatorEmitter::EmitCall(args.irBuilder->IR(), result, &expression, &error)) {
-    args.irBuilder->MarkFailed(error.empty() ? "the single-interval colorizer could not be emitted"
-                                             : error);
+  if (result == INVALID_VALUE_ID) {
+    args.irBuilder->MarkFailed("the single-interval colorizer could not be emitted");
     return;
   }
 }

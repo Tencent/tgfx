@@ -147,14 +147,6 @@ class ShaderCache {
    */
   void clear();
 
-  size_t moduleCount() const {
-    return moduleMap.size();
-  }
-
-  size_t pipelineCount() const {
-    return pipelineMap.size();
-  }
-
   const ShaderCacheStats& stats() const {
     return _stats;
   }

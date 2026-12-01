@@ -108,10 +108,6 @@ class ProgramInfo {
    * Whether coverage processors follow the color ones. The pipeline's blend formula reads it, so
    * the program key carries it: two draws that differ only here need different pipelines.
    */
-  bool blendFormulaHasCoverage() const {
-    return hasCoverageForBlend;
-  }
-
   std::shared_ptr<GPUBuffer> getUniformBuffer(const Program* program, size_t* vertexOffset,
                                               size_t* fragmentOffset) const;
 
@@ -196,18 +192,6 @@ class ProgramInfo {
   Backend backend() const;
 
   /**
-   * The diagnostics-only effect signature, built by the op from its processor lists (empty when
-   * diagnostic recording is off). Nothing that selects, keys or writes a program reads it.
-   */
-  void setEffectSignature(std::string signature) {
-    effectSignature = std::move(signature);
-  }
-
-  const std::string& getEffectSignature() const {
-    return effectSignature;
-  }
-
-  /**
    * Returns the context owning this program's render target, or null when the target is absent.
    */
   Context* getContext() const {
@@ -244,8 +228,5 @@ class ProgramInfo {
   /// Builds the blocks on scratch memory and runs one upload: a name that does not resolve or a
   /// write that outgrows its member fails the program build; a member no write reaches is logged.
   bool validateUniformUpload(const Program* program) const;
-
-  // The diagnostics-only signature (see setEffectSignature).
-  std::string effectSignature = {};
 };
 }  // namespace tgfx

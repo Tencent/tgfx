@@ -26,7 +26,6 @@
 #include "gpu/SLType.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
-#include "gpu/ir/ValueRef.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/ShaderStage.h"
 
@@ -55,8 +54,6 @@ class ShaderBuilder {
 
   virtual ~ShaderBuilder() = default;
 
-  virtual ShaderStage shaderStage() const = 0;
-
   void setPrecisionQualifier(const std::string& precision);
 
   void addFunction(const std::string& str);
@@ -77,32 +74,11 @@ class ShaderBuilder {
     libraryLanguage = language;
   }
 
-  /// The symbol table the builder interns call outputs and arguments into.
-  void setValueTable(ValueTable* table) {
-    valueTable = table;
-  }
-
-  /**
-   * The catalog reader for one sampler type: a GLSL function's parameter type is fixed, so the
-   * three sampler types carry three names instead of one overloaded entry.
-   */
-  static const char* TextureReaderName(SLType samplerType);
-
   /**
    * The read swizzle as the code the shared read function takes: 0 identity, then the channel
    * selections the texture formats need. Returns -1 for a selection the function does not carry.
    */
   static int ReadSwizzleCode(const Swizzle& swizzle);
-
-  /**
-   * The channel swizzle a read of the sampler's texture applies, as a GLSL suffix (".rrrr" and
-   * the like), or an empty string for RGBA. Callers that spell the read through a shared function
-   * append this to the result; a read and its swizzle commute through the linear blends those
-   * functions perform, so one suffix on the result equals the per-read form.
-   */
-  std::string getSamplerSwizzleSuffix(SamplerHandle samplerHandle) const;
-
-  std::string getMangledFunctionName(const char* baseName);
 
   /**
    * Combines the various parts of the shader to create a single finalized shader string.
@@ -170,7 +146,6 @@ class ShaderBuilder {
 
   void appendEnterIfNotEmpty(uint8_t type);
 
-  ValueRef internValue(const std::string& name, SLType type, ValueOrigin origin);
 
   /**
    * Defines the clamped coordinate in the IR, statement for statement with the clamps the text
@@ -182,7 +157,6 @@ class ShaderBuilder {
   std::vector<std::string> shaderStrings;
   std::set<std::string> emittedFunctions = {};
   ShaderLibraryLanguage libraryLanguage = ShaderLibraryLanguage::GLSL;
-  ValueTable* valueTable = nullptr;
   int tempCallIndex = 0;
   int clampedCoordIndex = 0;
   ProgramBuilder* programBuilder = nullptr;

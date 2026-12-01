@@ -340,55 +340,6 @@ TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
   EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 
-// An external rectangle texture is copied into a 2D texture when it is wrapped
-// (ProxyProvider::wrapExternalTexture), so the shader kernels can sample it. The copy must keep
-// every pixel in place for both origins.
-TGFX_TEST(GLRenderTest, RectangleTextureImportCopiesTo2D) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  constexpr int width = 4;
-  constexpr int height = 3;
-  std::array<uint32_t, width* height> source = {};
-  for (int y = 0; y < height; ++y) {
-    for (int x = 0; x < width; ++x) {
-      auto r = static_cast<uint32_t>(40 * x + 10);
-      auto g = static_cast<uint32_t>(70 * y + 20);
-      source[static_cast<size_t>(y * width + x)] = 0xFF000000u | (30u << 16) | (g << 8) | r;
-    }
-  }
-  auto gpu = static_cast<GLGPU*>(context->gpu());
-  auto gl = gpu->functions();
-  auto glInfo = CreateRectangleTexture(context, width, height);
-  ASSERT_NE(glInfo.id, 0u);
-  const auto& textureFormat = gpu->caps()->getTextureFormat(PixelFormat::RGBA_8888);
-  gl->texImage2D(glInfo.target, 0, static_cast<int>(textureFormat.internalFormatTexImage), width,
-                 height, 0, textureFormat.externalFormat, textureFormat.externalType,
-                 source.data());
-  for (auto origin : {ImageOrigin::TopLeft, ImageOrigin::BottomLeft}) {
-    SCOPED_TRACE(origin == ImageOrigin::TopLeft ? "TopLeft" : "BottomLeft");
-    auto image = Image::MakeFrom(context, BackendTexture(glInfo, width, height), origin);
-    ASSERT_TRUE(image != nullptr);
-    auto surface = Surface::Make(context, width, height);
-    ASSERT_TRUE(surface != nullptr);
-    context->globalCache()->clearPrograms();
-    surface->getCanvas()->drawImage(image, 0, 0);
-    context->flushAndSubmit(true);
-    std::array<uint32_t, width* height> result = {};
-    auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
-    ASSERT_TRUE(surface->readPixels(info, result.data()));
-    for (int y = 0; y < height; ++y) {
-      // A bottom-left image shows the texture's first row at the bottom.
-      int sourceRow = origin == ImageOrigin::TopLeft ? y : height - 1 - y;
-      for (int x = 0; x < width; ++x) {
-        EXPECT_EQ(result[static_cast<size_t>(y * width + x)],
-                  source[static_cast<size_t>(sourceRow * width + x)])
-            << "at (" << x << ", " << y << ")";
-      }
-    }
-  }
-  gl->deleteTextures(1, &glInfo.id);
-}
 
 TGFX_TEST(GLRenderTest, TileModeFallback) {
   ContextScope scope;

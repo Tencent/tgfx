@@ -98,8 +98,7 @@ void GLSLTextureEffect::emitCode(EmitArgs& args) const {
     emitDefaultTextureCode(args);
   }
   if (textureProxy->isAlphaOnly()) {
-  } else {
-  }
+}
 }
 
 void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
@@ -226,22 +225,6 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     // Only the store: assigning the result back into 'color' first would make the stored
     // expression read the already-premultiplied rgb and multiply by the alpha plane twice.
     args.irBuilder->StoreOutput(args.outputValue, result);
-
-    std::string coordExpression = {};
-    std::string colorExpression = {};
-    std::string alphaExpression = {};
-    std::string resultExpression = {};
-    std::string error = {};
-    if (!GLSLOperatorEmitter::EmitValue(args.irBuilder->IR(), coordValue, &coordExpression,
-                                        &error) ||
-        !GLSLOperatorEmitter::EmitValue(args.irBuilder->IR(), clampedColor, &colorExpression,
-                                        &error) ||
-        !GLSLOperatorEmitter::EmitValue(args.irBuilder->IR(), clampedAlpha, &alphaExpression,
-                                        &error) ||
-        !GLSLOperatorEmitter::EmitValue(args.irBuilder->IR(), result, &resultExpression, &error)) {
-      args.irBuilder->MarkFailed(error);
-      return;
-    }
   }
 }
 

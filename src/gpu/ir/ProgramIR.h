@@ -23,10 +23,13 @@
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/ir/OperatorManifest.h"
-#include "gpu/ir/ValueRef.h"
+#include <cstdint>
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
+
+using ValueID = uint32_t;
+constexpr ValueID INVALID_VALUE_ID = static_cast<ValueID>(-1);
 
 using ExprID = uint32_t;
 using BindingID = uint32_t;
@@ -46,7 +49,6 @@ inline constexpr uint32_t NO_UNIFORM_OWNER = 0xFFFFFFFFu;
 
 enum class TiledReadFlag : uint32_t {
   None = 0,
-  StrictSubset = 1 << 0,
   RepeatX = 1 << 1,
   RepeatY = 1 << 2,
   BorderLinearX = 1 << 3,
@@ -219,7 +221,6 @@ enum class BindingKind : uint8_t {
   Varying,
   UniformBuffer,
   Sampler,
-  PushConstant,
 };
 
 struct ResourceBinding {

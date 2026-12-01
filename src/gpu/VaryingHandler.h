@@ -22,7 +22,7 @@
 #include "gpu/ShaderVar.h"
 #include "gpu/SLType.h"
 #include "gpu/ir/CoordValue.h"
-#include "gpu/ir/ValueRef.h"
+#include "gpu/ir/ProgramIR.h"
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
@@ -30,10 +30,6 @@ class ProgramBuilder;
 
 class Varying {
  public:
-  const std::string& vsOut() const {
-    return _name;
-  }
-
   const std::string& fsIn() const {
     return _name;
   }
@@ -78,14 +74,6 @@ class VaryingHandler {
   virtual ~VaryingHandler() = default;
 
   Varying addVarying(const std::string& name, SLType type, bool isFlat = false);
-
-  /**
-   * Returns the varyings added so far, in declaration order. The bytecode route derives its
-   * interface block from this list.
-   */
-  const std::vector<Varying>& getVaryings() const {
-    return varyings;
-  }
 
  private:
   std::vector<Varying> varyings;

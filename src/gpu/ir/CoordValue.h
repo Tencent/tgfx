@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <string>
 #include "gpu/SLType.h"
-#include "gpu/ir/ValueRef.h"
+#include "gpu/ir/ProgramIR.h"
 
 namespace tgfx {
 
