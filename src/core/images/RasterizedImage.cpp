@@ -108,9 +108,6 @@ PlacementPtr<FragmentProcessor> RasterizedImage::asFragmentProcessor(
 std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight,
                                                      const SamplingOptions& sampling) const {
   auto newSource = source->makeScaled(newWidth, newHeight, sampling);
-  if (newSource == nullptr) {
-    return nullptr;
-  }
   return newSource->makeRasterized();
 }
 

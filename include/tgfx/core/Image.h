@@ -302,8 +302,7 @@ class Image {
    * create its own GPU cache but uses the full resolution cache created by the original Image.
    * If you want the subset Image or scaled Image to create its own GPU cache, call makeRasterized()
    * on the Image. The returned Image always has the same mipmap state as the original Image.
-   * @return If the Image is already rasterized the original Image is returned; nullptr if the Image
-   * is not managed by a shared_ptr and therefore cannot be wrapped.
+   * @return If the Image is already rasterized the original Image is returned.
    */
   virtual std::shared_ptr<Image> makeRasterized() const;
 

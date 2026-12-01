@@ -74,9 +74,6 @@ std::shared_ptr<Image> ScaledImage::onMakeScaled(int newWidth, int newHeight,
     return source;
   }
   auto result = source->makeScaled(newWidth, newHeight, sampling);
-  if (result == nullptr) {
-    return nullptr;
-  }
   return result->makeMipmapped(hasMipmaps());
 }
 

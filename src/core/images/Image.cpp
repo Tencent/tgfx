@@ -209,14 +209,7 @@ std::shared_ptr<Image> Image::makeScaled(int newWidth, int newHeight,
 }
 
 std::shared_ptr<Image> Image::makeRasterized() const {
-  // An expired weakThis means the caller does not own this image through a shared_ptr, so there is
-  // nothing for the RasterizedImage to wrap. Returning the wrapper anyway would hand back a
-  // non-null image with an empty source that crashes on the first width()/height() dispatch.
-  auto source = weakThis.lock();
-  if (source == nullptr) {
-    return nullptr;
-  }
-  auto result = std::make_shared<RasterizedImage>(UniqueKey::Make(), std::move(source));
+  auto result = std::make_shared<RasterizedImage>(UniqueKey::Make(), weakThis.lock());
   result->weakThis = result;
   return result;
 }
