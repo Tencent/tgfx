@@ -120,9 +120,12 @@ bool PrintIRStatement(const ProgramIR& program, const IRStatement& statement,
   return true;
 }
 
-bool IsReservedName(const std::string& name) {
-  return name == "gl_Position" || name == "gl_FragCoord" || name == "fragmentOutput" ||
-         name == CUSTOM_COLOR_OUTPUT_NAME;
+/// The values whose printed name is a stage target or a built-in the printer spells itself; the
+/// renamer must leave them alone. The two stage targets carry a role; gl_FragCoord is the one
+/// built-in the IR references by name.
+bool IsReservedName(const IRValue& value) {
+  return value.role == IRStageRole::VertexPosition || value.role == IRStageRole::FragmentOutput ||
+         value.debugName == "gl_FragCoord";
 }
 }  // namespace
 
@@ -188,7 +191,7 @@ void ProgramBodyPrinter::Uniquify(ProgramIR& program) {
   for (const auto id : referenced) {
     const auto& value = program.values[id];
     if (value.kind == IRValueKind::Local || value.kind == IRValueKind::Expr) {
-      if (!IsReservedName(value.debugName)) {
+      if (!IsReservedName(value)) {
         ++counts[value.debugName];
       }
     } else if (!value.debugName.empty()) {
@@ -203,7 +206,7 @@ void ProgramBodyPrinter::Uniquify(ProgramIR& program) {
     if (value.kind != IRValueKind::Local && value.kind != IRValueKind::Expr) {
       continue;
     }
-    if (IsReservedName(value.debugName)) {
+    if (IsReservedName(value)) {
       continue;
     }
     const auto count = counts.find(value.debugName);
