@@ -207,22 +207,49 @@ class DisplayList {
    * The tile pool derives its capacity from the surface instead of taking a tile count: a viewport
    * needs roughly one tile per tile-sized cell plus up to four fallback levels above it, so a fixed
    * count either wastes memory on small surfaces or runs out on large ones. The demand is rounded
-   * up to whole atlases (up to 4096x4096 RGBA each, 64 MB) and capped at 32 atlases, which reserves
-   * about this much for the default 256 pixel tile when all four levels fit:
+   * up to whole atlases (up to 4096x4096 RGBA each, 64 MB), which reserves about this much for the
+   * default 256 pixel tile when all four levels fit:
    *
    *    surface            reserved tile memory
    *    1080x2400 (phone)  192 MB
    *    1600x900           128 MB
    *    3840x2160 (4K)     384 MB
    *    7680x4320 (8K)     1280 MB
-   *    larger             2048 MB (the 32 atlas cap)
    *
    * A smaller tile needs more slots for the same viewport and a larger one needs fewer, so the
    * reserved amount changes with this value: 128 pixels reserves about 128 MB for a phone-sized
    * surface and 512 pixels about 256 MB. Changing this value or the surface size recomputes the
    * quotas, so set it before rendering rather than per frame.
+   *
+   * TileUpdateMode::Immediate keeps no fallback level, so it reserves about a third of the amounts
+   * in the table; setMaxTileCount() lowers them further.
    */
   void setTileSize(int tileSize);
+
+  /**
+   * Returns the maximum number of tiles the pool may allocate, or 0 when the pool sizes itself from
+   * the surface.
+   */
+  int maxTileCount() const {
+    return _maxTileCount;
+  }
+
+  /**
+   * Sets the maximum number of tiles the pool may allocate. A value of 0, the default, keeps the
+   * capacity derived from the surface: the viewport plus up to four fallback levels above it, whose
+   * memory setTileSize() lists.
+   *
+   * The limit is a ceiling, not a quota: a count above the computed capacity changes nothing, and
+   * one below what covering the viewport needs is raised to it. The fallback levels are what give
+   * way, from the coarsest level down. Tiles and atlases are allocated whole, so the count is
+   * rounded down to atlases: a 4096x4096 atlas holds 256 tiles of the default size, so a limit of
+   * 300 means one atlas. It only applies to new allocations, because the atlases already created
+   * are kept until the caches are reset.
+   *
+   * The count is in tiles, so the memory it bounds depends on tileSize(); an atlas of the default
+   * size takes 64 MB.
+   */
+  void setMaxTileCount(int count);
 
   /**
    * Returns the current tile update mode. This setting only applies in tiled rendering mode and
@@ -237,7 +264,13 @@ class DisplayList {
    * Sets the tile update mode used in tiled rendering mode.
    */
   void setTileUpdateMode(TileUpdateMode mode) {
+    if (_tileUpdateMode == mode) {
+      return;
+    }
     _tileUpdateMode = mode;
+    // The capacity depends on the mode: Immediate keeps no fallback level, so nothing reserves room
+    // for one.
+    totalTileCount = 0;
   }
 
   /**
@@ -331,6 +364,7 @@ class DisplayList {
   Point _contentOffset = {};
   RenderMode _renderMode = RenderMode::Partial;
   int _tileSize = 256;
+  int _maxTileCount = 0;
   TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
   int _maxTilesRefinedPerFrame = 5;
   int _subtreeCacheMaxSize = 0;

@@ -424,12 +424,65 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
       EXPECT_EQ(displayList->tilePool->find(TileKey::MakeTree(0, 0, 1)), coarseTile));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, ImmediateReservesOnlyTheGrid) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  auto surface = Surface::Make(context, 1080, 2400);
+  ASSERT_NE(surface, nullptr);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->tilePool->quota(TileType::Tree), 0u);
+                      EXPECT_GT(displayList->totalTileCount, 546));
+
+  // Immediate keeps no fallback level, so the pool only has to hold the viewport at the current
+  // zoom scale, which is one atlas for this surface.
+  displayList->setTileUpdateMode(TileUpdateMode::Immediate);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 0u);
+                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 256u));
+  EXPECT_EQ(ReadPixel(surface, 500, 1200), OPAQUE_RED);
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, MaxTileCountCapsTheFallbackLevels) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  auto surface = Surface::Make(context, 1080, 2400);
+  ASSERT_NE(surface, nullptr);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->tilePool->quota(TileType::Tree), 0u));
+
+  // One atlas leaves the viewport its tiles and no fallback level, so the pool keeps the grid only.
+  displayList->setMaxTileCount(256);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 0u);
+                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 256u));
+  EXPECT_EQ(ReadPixel(surface, 500, 1200), OPAQUE_RED);
+
+  // A limit below one atlas cannot cover the viewport either, so the viewport wins: the pool keeps
+  // the tiles the viewport needs, which still fit in that single atlas.
+  displayList->setMaxTileCount(1);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 0u);
+                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 84u));
+}
+
 TGFX_TEST_PRIVATE(TilePoolTest, CapacityFollowsViewport) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto displayList = std::make_unique<DisplayList>();
   displayList->setRenderMode(RenderMode::Tiled);
+  // The fallback levels are what this test sizes, and only the modes that keep them reserve room.
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
 
   auto surface = Surface::Make(context, 1600, 900);

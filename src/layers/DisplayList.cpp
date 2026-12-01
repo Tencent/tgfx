@@ -42,9 +42,6 @@ static constexpr float DIRTY_REGION_ANTIALIAS_MARGIN = 0.5f;
 static constexpr int MIN_TILE_SIZE = 16;
 static constexpr int MAX_TILE_SIZE = 2048;
 static constexpr int MAX_ATLAS_SIZE = 4096;
-// Bounds the tile memory at roughly 2 GB (32 atlases of 64 MB). Every display resolution fits,
-// including 8K, so the bound only stops a surface far larger than any display from exhausting it.
-static constexpr size_t MAX_ATLAS_COUNT = 32;
 static constexpr size_t BLANK_MARKS_PER_TILE = 4;
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
@@ -509,6 +506,18 @@ void DisplayList::setTileSize(int tileSize) {
   }
 }
 
+void DisplayList::setMaxTileCount(int count) {
+  if (count < 0) {
+    count = 0;
+  }
+  if (_maxTileCount == count) {
+    return;
+  }
+  _maxTileCount = count;
+  // The capacity is computed from the surface, so the next frame recomputes it with the limit.
+  totalTileCount = 0;
+}
+
 void DisplayList::setBackgroundColor(const Color& color) {
   if (_backgroundColor == color) {
     return;
@@ -799,11 +808,20 @@ void DisplayList::checkTileCount(Surface* renderSurface) {
   // A tree tile of the viewport's level covers more than half a tile size on screen.
   auto treeTiles = countTiles(tileSize * 0.5f);
   auto gridTiles = countTiles(tileSize);
-  auto total = 2 * treeTiles + gridTiles;
+  // Immediate keeps no fallback level, so reserving room for the tree levels there only lets the
+  // grid grow into slots nothing will ever use.
+  auto keepsFallbacks = _tileUpdateMode != TileUpdateMode::Immediate;
+  auto total = keepsFallbacks ? 2 * treeTiles + gridTiles : gridTiles;
   auto maxTilesPerAtlas = static_cast<size_t>(getMaxTileCountPerAtlas(renderSurface->getContext()));
   if (maxTilesPerAtlas > 0) {
     auto atlasCount = (total + maxTilesPerAtlas - 1) / maxTilesPerAtlas;
-    total = std::min(atlasCount, MAX_ATLAS_COUNT) * maxTilesPerAtlas;
+    total = atlasCount * maxTilesPerAtlas;
+  }
+  if (_maxTileCount > 0 && maxTilesPerAtlas > 0) {
+    // Atlases are whole, so the limit is rounded down to them before it caps the capacity.
+    auto cap = static_cast<size_t>(_maxTileCount) / maxTilesPerAtlas * maxTilesPerAtlas;
+    // A limit below the grid demand would leave cells without a tile, so the viewport wins.
+    total = std::max(std::min(total, cap), gridTiles);
   }
   totalTileCount = static_cast<int>(total);
   // The grid is what draws this frame, so the fallback levels only get the slots it does not need.
@@ -823,7 +841,9 @@ void DisplayList::checkTileCount(Surface* renderSurface) {
   }
   tilePool->setQuota(TileType::Tree, treeQuota);
   tilePool->setQuota(TileType::Grid, total - treeQuota);
-  if (gridTiles > total || treeLevelCount < MAX_TREE_LEVEL_COUNT) {
+  // Immediate keeps no fallback level by design, so only the modes that want them report a pool
+  // too small to hold them.
+  if (keepsFallbacks && (gridTiles > total || treeLevelCount < MAX_TREE_LEVEL_COUNT)) {
     LOGI(
         "DisplayList::checkTileCount() %dx%d limits the pool to %zu tiles, %zu for the grid and "
         "%d fallback level(s).",
