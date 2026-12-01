@@ -1107,6 +1107,7 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, 
 }
 
 uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& expr,
+                                     ValueID resultId,
                                       std::string* error) {
   switch (expr.kind) {
     case IRExprKind::ConstantFloat:
@@ -1242,7 +1243,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
             }
             arguments.push_back(id);
           }
-          return EmitFunctionCall(expr.result, expr.type, arguments, functionId, error);
+          return EmitFunctionCall(resultId, expr.type, arguments, functionId, error);
         }
       }
       auto arg = [&](size_t index, uint32_t* id) {
@@ -1855,7 +1856,7 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
                            std::to_string(static_cast<int>(irValue.kind)) + ", name='" +
                            irValue.debugName + "')");
   }
-  const auto id = EmitExpr(program, program.exprs[irValue.definingExpr], error);
+  const auto id = EmitExpr(program, program.exprs[irValue.definingExpr], irValue.id, error);
   if (id == 0) {
     return false;
   }

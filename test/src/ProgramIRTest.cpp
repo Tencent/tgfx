@@ -267,7 +267,6 @@ TEST(ProgramIRTest, RejectsUnknownOperatorCall) {
   IRExpr expr = {};
   expr.id = 0;
   expr.kind = IRExprKind::Call;
-  expr.result = 0;
   expr.type = SLType::Float4;
   expr.data = CallData{static_cast<OperatorID>(999)};
   program.exprs.push_back(expr);
@@ -293,7 +292,6 @@ TEST(ProgramIRTest, RejectsForwardReferences) {
   IRExpr expr = {};
   expr.id = 0;
   expr.kind = IRExprKind::Call;
-  expr.result = 0;
   expr.args = {1};
   expr.type = SLType::Float4;
   expr.data = CallData{OperatorID::Luma};

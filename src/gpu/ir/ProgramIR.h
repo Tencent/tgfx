@@ -202,7 +202,6 @@ struct BuiltinData {
 struct IRExpr {
   ExprID id = INVALID_EXPR_ID;
   IRExprKind kind = IRExprKind::Call;
-  ValueID result = INVALID_VALUE_ID;
   std::vector<ValueID> args = {};
   SLType type = SLType::Void;
 

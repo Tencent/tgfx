@@ -108,7 +108,8 @@ class SPIRVShaderBuilder {
   uint32_t EmitUniformValue(const ProgramIR& program, const IRValue& value, std::string* error);
   uint32_t EmitUniformArrayValue(const ProgramIR& program, const IRValue& value,
                                  std::string* error);
-  uint32_t EmitExpr(const ProgramIR& program, const IRExpr& expr, std::string* error);
+  uint32_t EmitExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId,
+                    std::string* error);
   /// A component assignment ("color.rgb = value") is a read-modify-write: load the value, insert
   /// each component, store it back. SPIR-V has no assignable swizzle.
   bool AssignSwizzled(const ProgramIR& program, const LValue& dst, ValueID value,

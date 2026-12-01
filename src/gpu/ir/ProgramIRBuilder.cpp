@@ -224,7 +224,6 @@ ValueID ProgramIRBuilder::AddExpr(IRExpr expr, const std::string& debugName) {
     return INVALID_VALUE_ID;
   }
   expr.id = static_cast<ExprID>(ir.exprs.size());
-  expr.result = result;
   ir.values[result].definingExpr = expr.id;
   ir.exprs.push_back(std::move(expr));
   return result;

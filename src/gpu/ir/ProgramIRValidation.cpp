@@ -27,18 +27,14 @@ bool HasValue(const ProgramIR& program, ValueID id) {
   return id != INVALID_VALUE_ID && id < program.values.size();
 }
 
-bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* error) {
+bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId,
+                  std::string* error) {
   if (expr.id == INVALID_EXPR_ID || expr.id >= program.exprs.size()) {
     *error = "an expression has an invalid id";
     return false;
   }
-  if (!HasValue(program, expr.result)) {
-    *error = "expression " + std::to_string(expr.id) + " has an invalid result";
-    return false;
-  }
-  const auto& result = program.values[expr.result];
-  if (result.definingExpr != expr.id) {
-    *error = "expression " + std::to_string(expr.id) + " is not the definition of its result";
+  if (!HasValue(program, resultId)) {
+    *error = "expression " + std::to_string(expr.id) + " has no result value";
     return false;
   }
   for (const auto argument : expr.args) {
@@ -46,7 +42,7 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
       *error = "expression " + std::to_string(expr.id) + " references an unknown value";
       return false;
     }
-    if (argument >= expr.result) {
+    if (argument >= resultId) {
       *error = "expression " + std::to_string(expr.id) + " references a later value";
       return false;
     }
@@ -335,8 +331,16 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
       return false;
     }
   }
+  // The value side owns the expression link: one table resolves each expression's result, so the
+  // two sides cannot disagree the way the retired IRExpr::result field allowed.
+  std::vector<ValueID> resultOf(program.exprs.size(), INVALID_VALUE_ID);
+  for (const auto& value : program.values) {
+    if (value.definingExpr != INVALID_EXPR_ID && value.definingExpr < resultOf.size()) {
+      resultOf[value.definingExpr] = value.id;
+    }
+  }
   for (const auto& expr : program.exprs) {
-    if (!ValidateExpr(program, expr, error)) {
+    if (!ValidateExpr(program, expr, resultOf[expr.id], error)) {
       return false;
     }
   }
