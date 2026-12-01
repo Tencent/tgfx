@@ -47,17 +47,17 @@ void GLSLComposeFragmentProcessor::emitCode(EmitArgs& args) const {
     }
     const size_t last = numChildProcessors() - 1;
     std::string temp = "out0";
-    ValueID inputValue = emitChildIR(0, args.inputColor, &temp, args, chainInput);
+    ValueID inputValue = emitChildIR(0, &temp, args, chainInput);
     for (size_t i = 1; i < last; ++i) {
       temp = "out" + std::to_string(i);
-      inputValue = emitChildIR(i, "", &temp, args, inputValue);
+      inputValue = emitChildIR(i, &temp, args, inputValue);
       if (inputValue == INVALID_VALUE_ID) {
         ir->MarkFailed("a compose child emitted no IR value");
         return;
       }
     }
     std::string lastOut = "outLast";
-    const auto lastValue = emitChildIR(last, "", &lastOut, args, inputValue);
+    const auto lastValue = emitChildIR(last, &lastOut, args, inputValue);
     if (lastValue == INVALID_VALUE_ID) {
       ir->MarkFailed("the compose tail child emitted no IR value");
       return;
@@ -66,14 +66,14 @@ void GLSLComposeFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   std::string temp = "out0";
-  emitChild(0, args.inputColor, &temp, args);
+  emitChild(0, &temp, args);
   std::string input = temp;
   for (size_t i = 1; i < numChildProcessors() - 1; ++i) {
     temp = "out" + std::to_string(i);
-    emitChild(i, input, &temp, args);
+    emitChild(i, &temp, args);
     input = temp;
   }
   // The last guy writes to our output variable.
-  emitChild(numChildProcessors() - 1, input, args);
+  emitChild(numChildProcessors() - 1, args);
 }
 }  // namespace tgfx

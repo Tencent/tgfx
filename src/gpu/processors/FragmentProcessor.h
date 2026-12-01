@@ -243,14 +243,14 @@ class FragmentProcessor : public Processor {
 
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
-             std::string outputColor, std::string inputColor, ValueID inputSubsetValue,
+             std::string outputColor, ValueID inputSubsetValue,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
              std::function<std::string(std::string_view)> coordFunc = {},
              ProgramIRBuilder* irBuilder = nullptr, ValueID inputValue = INVALID_VALUE_ID,
              ValueID outputValue = INVALID_VALUE_ID,
              const std::vector<ValueID>* samplerValues = nullptr, bool isCoverage = false)
         : fragBuilder(fragBuilder), programBuilder(programBuilder),
-          outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
+          outputColor(std::move(outputColor)),
           transformedCoords(transformedCoords), textureSamplers(textureSamplers),
           coordFunc(std::move(coordFunc)), inputSubsetValue(inputSubsetValue),
           irBuilder(irBuilder), inputValue(inputValue), outputValue(outputValue),
@@ -266,10 +266,6 @@ class FragmentProcessor : public Processor {
      * A predefined vec4 in the FS in which the stage should place its output color (or coverage).
      */
     const std::string outputColor;
-    /**
-     * A vec4 that holds the input color to the stage in the FS.
-     */
-    const std::string inputColor;
     /**
      * Fragment shader variables containing the coords computed using each of the
      * FragmentProcessor's CoordTransforms.
@@ -319,24 +315,10 @@ class FragmentProcessor : public Processor {
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;
 
   /**
-   * Emit the child with the default input color (solid white)
+   * Emits the child with the parent's output color as its input; the child's output lands in
+   * `outputColor` (mangled here).
    */
   void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs,
-                 std::function<std::string(std::string_view)> coordFunc = {}) const {
-    emitChild(childIndex, "", outputColor, parentArgs, std::move(coordFunc));
-  }
-
-  /**
-   * Will emit the code of a child proc in its own scope. Pass in the parent's EmitArgs and
-   * emitChild will automatically extract the coords and samplers of that child and pass them
-   * on to the child's emitCode(). Also, any uniforms or functions emitted by the child will
-   * have their names mangled to prevent redefinitions. The output color name is also mangled
-   * therefore in an in/out param. It will be declared in mangled form by emitChild(). It is
-   * legal to pass empty string as inputColor, since all fragment processors are required to work
-   * without an input color.
-   */
-  void emitChild(size_t childIndex, const std::string& inputColor, std::string* outputColor,
-                 EmitArgs& parentArgs,
                  std::function<std::string(std::string_view)> coordFunc = {}) const;
 
   /**
@@ -345,14 +327,14 @@ class FragmentProcessor : public Processor {
    * child input local gets an IR assignment from it); INVALID_VALUE_ID uses the parent's input
    * value. Returns the child's output value id, or INVALID_VALUE_ID when there is no IR route.
    */
-  ValueID emitChildIR(size_t childIndex, const std::string& inputColor, std::string* outputColor,
-                      EmitArgs& parentArgs, ValueID inputColorValue,
+  ValueID emitChildIR(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs,
+                      ValueID inputColorValue,
                       std::function<std::string(std::string_view)> coordFunc = {}) const;
 
   /**
    * Variation that uses the parent's output color variable to hold the child's output.
    */
-  void emitChild(size_t childIndex, const std::string& inputColor, EmitArgs& parentArgs) const;
+  void emitChild(size_t childIndex, EmitArgs& parentArgs) const;
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
@@ -406,7 +388,7 @@ class FragmentProcessor : public Processor {
     return {};
   }
 
-  void internalEmitChild(size_t, const std::string&, const std::string&, EmitArgs&,
+  void internalEmitChild(size_t, const std::string&, EmitArgs&,
                          std::function<std::string(std::string_view)> = {},
                          ValueID inputColorValue = INVALID_VALUE_ID,
                          ValueID* childOutputValue = nullptr) const;

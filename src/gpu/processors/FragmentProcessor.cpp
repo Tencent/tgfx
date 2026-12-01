@@ -147,22 +147,20 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
   onSetData(vertexUniformData, fragmentUniformData);
 }
 
-void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputColor,
-                                  std::string* outputColor, EmitArgs& args,
+void FragmentProcessor::emitChild(size_t childIndex, std::string* outputColor, EmitArgs& args,
                                   std::function<std::string(std::string_view)> coordFunc) const {
   auto fragBuilder = args.fragBuilder;
   auto programInfo = fragBuilder->getProgramInfo();
   outputColor->append(programInfo->getMangledSuffix(this));
-  internalEmitChild(childIndex, inputColor, *outputColor, args, std::move(coordFunc));
+  internalEmitChild(childIndex, *outputColor, args, std::move(coordFunc));
 }
 
-void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputColor,
-                                  EmitArgs& parentArgs) const {
-  internalEmitChild(childIndex, inputColor, parentArgs.outputColor, parentArgs);
+void FragmentProcessor::emitChild(size_t childIndex, EmitArgs& parentArgs) const {
+  internalEmitChild(childIndex, parentArgs.outputColor, parentArgs);
 }
 
 void FragmentProcessor::internalEmitChild(
-    size_t childIndex, const std::string& inputColor, const std::string& outputColor, EmitArgs& args,
+    size_t childIndex, const std::string& outputColor, EmitArgs& args,
     std::function<std::string(std::string_view)> coordFunc, ValueID inputColorValue,
     ValueID* childOutputValue) const {
   auto fragBuilder = args.fragBuilder;
@@ -172,7 +170,7 @@ void FragmentProcessor::internalEmitChild(
   // Prepare a mangled input color variable if the default is not used,
   // inputName remains the empty string if no variable is needed.
   std::string inputName;
-  if (!inputColor.empty() && inputColor != "vec4(1.0)") {
+  if (inputColorValue != INVALID_VALUE_ID) {
     // The input name is based off of the current mangle string, and
     // since this is called after onBeforeChildProcEmitCode(), it will be
     // unique to the child processor (exactly what we want for its input).
@@ -208,10 +206,9 @@ void FragmentProcessor::internalEmitChild(
     irChildOutputValue = args.irBuilder->InternValue(outputColor, SLType::Float4,
                                                      Precision::High, IRValueKind::Local);
   }
-  EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor,
-                     inputName.empty() ? "vec4(1.0)" : inputName, args.inputSubsetValue, &coordVars,
-                     &textureSamplers, std::move(coordFunc), args.irBuilder, childInputValue,
-                     irChildOutputValue, args.samplerValues);
+  EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
+                     &coordVars, &textureSamplers, std::move(coordFunc), args.irBuilder,
+                     childInputValue, irChildOutputValue, args.samplerValues);
   childProcessor(childIndex)->emitCode(childArgs);
 
   fragBuilder->onAfterChildProcEmitCode();
@@ -221,14 +218,14 @@ void FragmentProcessor::internalEmitChild(
 }
 
 ValueID FragmentProcessor::emitChildIR(
-    size_t childIndex, const std::string& inputColor, std::string* outputColor, EmitArgs& args,
-    ValueID inputColorValue, std::function<std::string(std::string_view)> coordFunc) const {
+    size_t childIndex, std::string* outputColor, EmitArgs& args, ValueID inputColorValue,
+    std::function<std::string(std::string_view)> coordFunc) const {
   auto fragBuilder = args.fragBuilder;
   auto programInfo = fragBuilder->getProgramInfo();
   outputColor->append(programInfo->getMangledSuffix(this));
   ValueID childOutput = INVALID_VALUE_ID;
-  internalEmitChild(childIndex, inputColor, *outputColor, args, std::move(coordFunc),
-                    inputColorValue, &childOutput);
+  internalEmitChild(childIndex, *outputColor, args, std::move(coordFunc), inputColorValue,
+                    &childOutput);
   // The IR contract: a child that returns an output value must define it, or the printed body
   // references a value nothing writes and the stage silently draws nothing.
   if (args.irBuilder != nullptr && childOutput != INVALID_VALUE_ID) {

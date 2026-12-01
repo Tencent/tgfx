@@ -227,7 +227,12 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
           break;
         case IRBinaryOp::Min:
         case IRBinaryOp::Max:
-          break;
+          // The min/max forms return before this switch; reaching them here means a new binary op
+          // landed without a spelling, and an empty op would build garbage instead of failing.
+          if (error != nullptr) {
+            *error = "the binary operator has no infix spelling";
+          }
+          return false;
       }
       *expression = "(" + left + " " + op + " " + right + ")";
       return true;

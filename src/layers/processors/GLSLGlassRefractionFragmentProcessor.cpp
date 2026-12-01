@@ -68,8 +68,7 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto zero = ir->CreateConstant(0.0f);
   const auto geometryInput = ir->CreateConstruct(SLType::Float4, {glassUV, zero, zero});
   std::string geometryName = "glassGeometry";
-  const auto geometry =
-      emitChildIR(geometryIndex, "glassGeometryInput", &geometryName, args, geometryInput);
+  const auto geometry = emitChildIR(geometryIndex, &geometryName, args, geometryInput);
   if (geometry == INVALID_VALUE_ID) {
     ir->MarkFailed("the glass geometry child has no IR output");
     return;

@@ -280,9 +280,9 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   }
   const auto outputValue =
       programIR.InternValue(output, SLType::Float4, Precision::High, IRValueKind::Local);
-  FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), this, output, input,
-                                   subsetValue, &coords, &textureSamplers, {}, &programIR,
-                                   inputValue, outputValue, &samplerValues, isCoverage);
+  FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), this, output, subsetValue, &coords,
+                                   &textureSamplers, {}, &programIR, inputValue, outputValue,
+                                   &samplerValues, isCoverage);
 
   processor->emitCode(args);
   return {output, outputValue};
@@ -298,8 +298,10 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
     dstTextureSamplerHandle = emitSampler(dstTextureView->getTexture(), "DstTextureSampler");
   }
 
-  std::string inputColor = !colorIn.empty() ? colorIn : "vec4(1.0)";
-  std::string inputCoverage = !coverageIn.empty() ? coverageIn : "vec4(1.0)";
+  // The chain head names no input; the processors read the value ids, and the white constant the
+  // emit path builds stands in for the literal the text route spelled.
+  const std::string inputColor = colorIn;
+  const std::string inputCoverage = coverageIn;
   // The id protocol: the chain tails come from the registry, not from a name search. A chain
   // that never emitted (a GP-only program) reads the literal constants, matching the text
   // route's defaults.
@@ -320,7 +322,7 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
   const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                           IRValueKind::Local, "fragmentOutput");
   programIRBuilder().MarkStageRole(outputValue, IRStageRole::FragmentOutput);
-  XferProcessor::EmitArgs args(fragmentShaderBuilder(), this, inputColor, inputCoverage,
+  XferProcessor::EmitArgs args(fragmentShaderBuilder(), this,
                                fragmentShaderBuilder()->colorOutputName(), dstTextureSamplerHandle,
                                &programIRBuilder(), inputColorValue, inputCoverageValue,
                                outputValue);

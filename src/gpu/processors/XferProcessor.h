@@ -33,12 +33,11 @@ class XferProcessor : public Processor {
  public:
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
-             std::string inputColor, std::string inputCoverage, std::string outputColor,
-             const SamplerHandle dstTextureSamplerHandle, ProgramIRBuilder* irBuilder = nullptr,
+             std::string outputColor, const SamplerHandle dstTextureSamplerHandle,
+             ProgramIRBuilder* irBuilder = nullptr,
              ValueID inputColorValue = INVALID_VALUE_ID,
              ValueID inputCoverageValue = INVALID_VALUE_ID, ValueID outputValue = INVALID_VALUE_ID)
         : fragBuilder(fragBuilder), programBuilder(programBuilder),
-          inputColor(std::move(inputColor)), inputCoverage(std::move(inputCoverage)),
           outputColor(std::move(outputColor)), dstTextureSamplerHandle(dstTextureSamplerHandle),
           irBuilder(irBuilder), inputColorValue(inputColorValue),
           inputCoverageValue(inputCoverageValue), outputValue(outputValue) {
@@ -51,8 +50,6 @@ class XferProcessor : public Processor {
     }
     FragmentShaderBuilder* fragBuilder;
     ProgramBuilder* programBuilder;
-    const std::string inputColor;
-    const std::string inputCoverage;
     const std::string outputColor;
     const SamplerHandle dstTextureSamplerHandle;
     ProgramIRBuilder* irBuilder = nullptr;

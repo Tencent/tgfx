@@ -162,7 +162,7 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
             [&](ValueID /*tapCoordValue*/, const std::string& tapCoordName) -> ValueID {
               std::string childName = "blurTapChild";
               return emitChildIR(
-                  0, "", &childName, args, INVALID_VALUE_ID,
+                  0, &childName, args, INVALID_VALUE_ID,
                   [&tapCoordName](std::string_view) -> std::string { return tapCoordName; });
             });
         if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {

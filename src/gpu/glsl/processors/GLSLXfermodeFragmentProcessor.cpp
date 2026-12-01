@@ -109,8 +109,8 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
     const auto opaque = ir->CreateConstruct(SLType::Float4, {rgb, one});
     std::string srcName = "xfer_src";
     std::string dstName = "xfer_dst";
-    const auto srcValue = emitChildIR(0, "", &srcName, args, opaque);
-    const auto dstValue = emitChildIR(1, "", &dstName, args, opaque);
+    const auto srcValue = emitChildIR(0, &srcName, args, opaque);
+    const auto dstValue = emitChildIR(1, &dstName, args, opaque);
     const auto blended = emitBlend(mode, srcValue, dstValue);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
     const auto result = ir->CreateCall(OperatorID::MulAlpha, SLType::Float4,
@@ -127,7 +127,7 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
     const auto one = ir->CreateConstant(1.0f);
     return ir->CreateConstruct(SLType::Float4, {rgb, one});
   };
-  const auto childValue = emitChildIR(0, "", &childColor, args, childInput());
+  const auto childValue = emitChildIR(0, &childColor, args, childInput());
   // The single-child form blends the child against the input; which side is src depends on the
   // child kind (the text route's argument order).
   const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input : childValue;
