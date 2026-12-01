@@ -84,9 +84,18 @@ std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
   }
   const auto& program = programIRBuilder().IR();
 
-  if (program.vertexStatements.empty() || program.statements.empty()) {
+  size_t vertexCount = 0;
+  size_t fragmentCount = 0;
+  for (const auto& statement : program.statements) {
+    if (statement.stage == ShaderStage::Vertex) {
+      ++vertexCount;
+    } else {
+      ++fragmentCount;
+    }
+  }
+  if (vertexCount == 0 || fragmentCount == 0) {
     LOGE("VulkanProgramBuilder: the IR is empty (%zu vertex statements, %zu fragment statements)",
-         program.vertexStatements.size(), program.statements.size());
+         vertexCount, fragmentCount);
     return nullptr;
   }
   SPIRVProgramModules modules = {};

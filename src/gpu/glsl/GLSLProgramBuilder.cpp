@@ -142,7 +142,10 @@ std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
   {
     const auto& program = programIRBuilder().IR();
     std::set<ValueID> writtenVaryings = {};
-    for (const auto& statement : program.vertexStatements) {
+    for (const auto& statement : program.statements) {
+      if (statement.stage != ShaderStage::Vertex) {
+        continue;
+      }
       if (statement.kind == IRStatementKind::StoreVarying) {
         writtenVaryings.insert(statement.dst.base);
       }

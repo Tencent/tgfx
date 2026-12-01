@@ -166,9 +166,13 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, s
   return true;
 }
 
-bool ValidateLoopBalance(const std::vector<IRStatement>& statements, std::string* error) {
+bool ValidateLoopBalance(const std::vector<IRStatement>& statements, ShaderStage stage,
+                         std::string* error) {
   int depth = 0;
   for (const auto& statement : statements) {
+    if (statement.stage != stage) {
+      continue;
+    }
     if (statement.kind == IRStatementKind::ForLoopBegin) {
       ++depth;
     } else if (statement.kind == IRStatementKind::ForLoopEnd) {
@@ -341,13 +345,8 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
       return false;
     }
   }
-  for (const auto& statement : program.vertexStatements) {
-    if (!ValidateStatement(program, statement, error)) {
-      return false;
-    }
-  }
-  if (!ValidateLoopBalance(program.statements, error) ||
-      !ValidateLoopBalance(program.vertexStatements, error)) {
+  if (!ValidateLoopBalance(program.statements, ShaderStage::Vertex, error) ||
+      !ValidateLoopBalance(program.statements, ShaderStage::Fragment, error)) {
     return false;
   }
   // A fragment statement may read the interface values it declares and any value a fragment
@@ -357,7 +356,9 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   // first hop, and the vertex-stage local it reads may sit several arguments deep.
   std::vector<ValueID> pending = {};
   for (const auto& statement : program.statements) {
-    pending.push_back(statement.src);
+    if (statement.stage == ShaderStage::Fragment) {
+      pending.push_back(statement.src);
+    }
   }
   std::unordered_set<ValueID> visited = {};
   while (!pending.empty()) {

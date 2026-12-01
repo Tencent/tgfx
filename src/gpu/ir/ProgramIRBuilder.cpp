@@ -394,8 +394,8 @@ void ProgramIRBuilder::BeginForLoop(const std::string& varName, ValueID init, Va
   // The counter is an IR value the body references; the statement carries its id so the SPIR-V
   // route never has to resolve it by name again.
   statement.loopCounter = CreateValue(SLType::Int, Precision::High, IRValueKind::Local, varName);
-  (currentStage == ShaderStage::Vertex ? ir.vertexStatements : ir.statements)
-      .push_back(std::move(statement));
+  statement.stage = currentStage;
+  ir.statements.push_back(std::move(statement));
 }
 
 ProgramIRBuilder::ForScope::ForScope(ProgramIRBuilder* builder, const std::string& varName,
@@ -411,8 +411,8 @@ ProgramIRBuilder::ForScope::~ForScope() {
 void ProgramIRBuilder::EndForLoop() {
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopEnd;
-  (currentStage == ShaderStage::Vertex ? ir.vertexStatements : ir.statements)
-      .push_back(std::move(statement));
+  statement.stage = currentStage;
+  ir.statements.push_back(std::move(statement));
 }
 
 ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
@@ -434,8 +434,8 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
   statement.kind = IRStatementKind::Assign;
   statement.dst = std::move(dst);
   statement.src = src;
-  (currentStage == ShaderStage::Vertex ? ir.vertexStatements : ir.statements)
-      .push_back(std::move(statement));
+  statement.stage = currentStage;
+  ir.statements.push_back(std::move(statement));
 }
 
 void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
@@ -454,16 +454,16 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   statement.kind = IRStatementKind::StoreOutput;
   statement.dst.base = dst;
   statement.src = src;
-  (currentStage == ShaderStage::Vertex ? ir.vertexStatements : ir.statements)
-      .push_back(std::move(statement));
+  statement.stage = currentStage;
+  ir.statements.push_back(std::move(statement));
 }
 
 void ProgramIRBuilder::CreateDiscard(ValueID condition) {
   IRStatement statement = {};
   statement.kind = IRStatementKind::Discard;
   statement.src = condition;
-  (currentStage == ShaderStage::Vertex ? ir.vertexStatements : ir.statements)
-      .push_back(std::move(statement));
+  statement.stage = currentStage;
+  ir.statements.push_back(std::move(statement));
 }
 
 void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
@@ -471,8 +471,8 @@ void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
   statement.kind = IRStatementKind::StoreVarying;
   statement.dst = std::move(dst);
   statement.src = src;
-  (currentStage == ShaderStage::Vertex ? ir.vertexStatements : ir.statements)
-      .push_back(std::move(statement));
+  statement.stage = currentStage;
+  ir.statements.push_back(std::move(statement));
 }
 
 }  // namespace tgfx

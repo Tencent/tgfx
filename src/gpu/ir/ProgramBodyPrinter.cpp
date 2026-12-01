@@ -170,7 +170,6 @@ void ProgramBodyPrinter::Uniquify(ProgramIR& program) {
     }
   };
   collectStatements(program.statements);
-  collectStatements(program.vertexStatements);
   // The interface owns the header's declarations, so a local must never take one of those names:
   // the declaration the body printed would shadow the resource the header declared.
   std::set<std::string> fixedNames = {};
@@ -243,6 +242,9 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
   // position output is a builtin.
   declared.insert("gl_Position");
   for (const auto& statement : program.statements) {
+    if (statement.stage != ShaderStage::Fragment) {
+      continue;
+    }
     if (statement.kind == IRStatementKind::ForLoopBegin) {
       std::string init = {};
       std::string bound = {};
@@ -331,7 +333,10 @@ std::string ProgramBodyPrinter::PrintVertex(const ProgramIR& program,
   std::string out = {};
   std::set<std::string> declared = {};
   declared.insert("gl_Position");
-  for (const auto& statement : program.vertexStatements) {
+  for (const auto& statement : program.statements) {
+    if (statement.stage != ShaderStage::Vertex) {
+      continue;
+    }
     if (statement.kind == IRStatementKind::StoreVarying) {
       // The varying is declared by the header; the body only assigns it.
       std::string source = {};

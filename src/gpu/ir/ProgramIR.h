@@ -198,6 +198,9 @@ enum class IRStatementKind : uint8_t {
 
 struct IRStatement {
   IRStatementKind kind = IRStatementKind::Assign;
+  /// The stage whose emitter created the statement; the two stage bodies interleave in one list
+  /// so the printers and validators walk a single sequence.
+  ShaderStage stage = ShaderStage::Fragment;
   LValue dst = {};
   ValueID src = INVALID_EXPR_ID;
   /// ForLoopBegin: the loop counter's name, init, bound (i <= bound) and step. The counter
@@ -288,7 +291,6 @@ struct ProgramIR {
   std::vector<IRValue> values = {};
   std::vector<IRExpr> exprs = {};
   std::vector<IRStatement> statements = {};
-  std::vector<IRStatement> vertexStatements = {};
 };
 
 /// Returns the IEEE-754 binary32 bits of a float, without a double round-trip.
@@ -296,7 +298,10 @@ uint32_t FloatBits(float value);
 
 /// Whether the vertex statements store the clip-space position.
 inline bool WritesVertexPosition(const ProgramIR& program) {
-  for (const auto& statement : program.vertexStatements) {
+  for (const auto& statement : program.statements) {
+    if (statement.stage != ShaderStage::Vertex) {
+      continue;
+    }
     if (statement.kind == IRStatementKind::StoreOutput &&
         statement.dst.base < program.values.size() &&
         program.values[statement.dst.base].role == IRStageRole::VertexPosition) {
