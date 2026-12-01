@@ -114,7 +114,7 @@ std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
 }
 
 GLSLProgramBuilder::GLSLProgramBuilder(Context* context, const ProgramInfo* programInfo)
-    : ProgramBuilder(context, programInfo), _varyingHandler(this), _uniformHandler(this),
+    : ProgramBuilder(context, programInfo), _varyingHandler(this),
       _vertexBuilder(this), _fragBuilder(this) {
 }
 

@@ -21,7 +21,6 @@
 #include "GLSLVertexShaderBuilder.h"
 #include "gpu/Program.h"
 #include "gpu/ProgramBuilder.h"
-#include "gpu/UniformHandler.h"
 #include "gpu/glsl/GLSLFragmentShaderBuilder.h"
 
 namespace tgfx {
@@ -32,13 +31,7 @@ class GLSLProgramBuilder : public ProgramBuilder {
 
   std::shared_ptr<Program> finalize();
 
-  UniformHandler* uniformHandler() override {
-    return &_uniformHandler;
-  }
 
-  const UniformHandler* uniformHandler() const override {
-    return &_uniformHandler;
-  }
 
   VaryingHandler* varyingHandler() override {
     return &_varyingHandler;
@@ -55,7 +48,6 @@ class GLSLProgramBuilder : public ProgramBuilder {
   bool checkSamplerCounts() override;
 
   VaryingHandler _varyingHandler;
-  UniformHandler _uniformHandler;
   GLSLVertexShaderBuilder _vertexBuilder;
   GLSLFragmentShaderBuilder _fragBuilder;
   size_t vertexStride = 0;

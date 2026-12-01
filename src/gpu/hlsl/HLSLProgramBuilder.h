@@ -20,7 +20,6 @@
 
 #include "gpu/Program.h"
 #include "gpu/ProgramBuilder.h"
-#include "gpu/UniformHandler.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/glsl/GLSLFragmentShaderBuilder.h"
 #include "gpu/glsl/GLSLVertexShaderBuilder.h"
@@ -42,13 +41,7 @@ class HLSLProgramBuilder : public ProgramBuilder {
 
   bool checkSamplerCounts() override;
 
-  UniformHandler* uniformHandler() override {
-    return &_uniformHandler;
-  }
 
-  const UniformHandler* uniformHandler() const override {
-    return &_uniformHandler;
-  }
 
   VaryingHandler* varyingHandler() override {
     return &_varyingHandler;
@@ -63,7 +56,6 @@ class HLSLProgramBuilder : public ProgramBuilder {
   }
 
   VaryingHandler _varyingHandler;
-  UniformHandler _uniformHandler;
   GLSLVertexShaderBuilder _vertexBuilder;
   GLSLFragmentShaderBuilder _fragBuilder;
 

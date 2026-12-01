@@ -208,7 +208,7 @@ void FragmentProcessor::internalEmitChild(
     irChildOutputValue = args.irBuilder->InternValue(outputColor, SLType::Float4,
                                                      Precision::High, IRValueKind::Local);
   }
-  EmitArgs childArgs(fragBuilder, args.uniformHandler, outputColor,
+  EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor,
                      inputName.empty() ? "vec4(1.0)" : inputName, args.inputSubset, &coordVars,
                      &textureSamplers, std::move(coordFunc), args.irBuilder, childInputValue,
                      irChildOutputValue, args.samplerValues);

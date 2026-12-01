@@ -63,7 +63,7 @@ OperatorBundle BuildOperatorBundle() {
 }  // namespace
 
 VulkanProgramBuilder::VulkanProgramBuilder(Context* context, const ProgramInfo* programInfo)
-    : ProgramBuilder(context, programInfo), _varyingHandler(this), _uniformHandler(this),
+    : ProgramBuilder(context, programInfo), _varyingHandler(this),
       _vertexBuilder(this), _fragBuilder(this) {
 }
 

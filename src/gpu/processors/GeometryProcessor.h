@@ -71,19 +71,19 @@ class GeometryProcessor : public Processor {
 
   struct EmitArgs {
     EmitArgs(VertexShaderBuilder* vertBuilder, FragmentShaderBuilder* fragBuilder,
-             VaryingHandler* varyingHandler, UniformHandler* uniformHandler, const ShaderCaps* caps,
+             VaryingHandler* varyingHandler, ProgramBuilder* programBuilder, const ShaderCaps* caps,
              std::string outputColor, std::string outputCoverage,
              FPCoordTransformHandler* transformHandler, std::string* outputSubset,
              ProgramIRBuilder* irBuilder = nullptr)
         : vertBuilder(vertBuilder), fragBuilder(fragBuilder), varyingHandler(varyingHandler),
-          uniformHandler(uniformHandler), caps(caps), outputColor(std::move(outputColor)),
+          programBuilder(programBuilder), caps(caps), outputColor(std::move(outputColor)),
           outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
           outputSubset(outputSubset), irBuilder(irBuilder) {
     }
     VertexShaderBuilder* vertBuilder;
     FragmentShaderBuilder* fragBuilder;
     VaryingHandler* varyingHandler;
-    UniformHandler* uniformHandler;
+    ProgramBuilder* programBuilder;
     const ShaderCaps* caps;
     const std::string outputColor;
     const std::string outputCoverage;

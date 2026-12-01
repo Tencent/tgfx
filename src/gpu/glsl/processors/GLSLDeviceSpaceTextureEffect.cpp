@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLDeviceSpaceTextureEffect.h"
+#include "gpu/ProgramBuilder.h"
 #include "GeneratedProcessorUniforms.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
@@ -36,14 +37,14 @@ GLSLDeviceSpaceTextureEffect::GLSLDeviceSpaceTextureEffect(
 
 void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  auto uniformHandler = args.uniformHandler;
+  auto programBuilder = args.programBuilder;
   ValueID deviceCoordMatrixValue = INVALID_VALUE_ID;
   if (args.irBuilder != nullptr) {
     deviceCoordMatrixValue = DeviceSpaceDeclare::DeviceCoordMatrix(args.irBuilder);
   }
   const auto& sampler = (*args.textureSamplers)[0];
   const int swizzleCode =
-      ShaderBuilder::ReadSwizzleCode(uniformHandler->getSamplerSwizzle(sampler));
+      ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(sampler));
   auto coordEntry = fragBuilder->appendFunction("tgfxDeviceCoord");
   auto readEntry = fragBuilder->appendFunction("tgfxTextureSample");
   auto mulEntry = fragBuilder->appendFunction(textureProxy->isAlphaOnly() ? "tgfxAlphaModulate"
@@ -68,7 +69,7 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
         OperatorID::DeviceCoord, SLType::Float2, {matrixValue, xyValue}, "deviceCoord");
     const auto deviceReadValue = args.irBuilder->CreateTextureSample(
         samplerValue, deviceCoordValue, SLType::Float4, "deviceRead",
-        uniformHandler->getSamplerVariable(sampler).type(), swizzleCode);
+        programBuilder->samplerVariable(sampler).type(), swizzleCode);
     const auto op = textureProxy->isAlphaOnly() ? OperatorID::AlphaModulate : OperatorID::MulAlpha;
     const auto result =
         args.irBuilder->CreateCall(static_cast<OperatorID>(op), SLType::Float4,

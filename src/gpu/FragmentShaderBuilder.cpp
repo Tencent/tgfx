@@ -58,9 +58,8 @@ TextureReadResult FragmentShaderBuilder::readTexture(
   if (recorded != nullptr) {
     *recorded = false;
   }
-  auto uniformHandler = programBuilder->uniformHandler();
-  auto sampler = uniformHandler->getSamplerVariable(handle);
-  const int swizzleCode = ReadSwizzleCode(uniformHandler->getSamplerSwizzle(handle));
+  auto sampler = programBuilder->samplerVariable(handle);
+  const int swizzleCode = ReadSwizzleCode(programBuilder->samplerSwizzle(handle));
   const std::string temp = "tgfxRead" + std::to_string(tempCallIndex++);
   const bool clampInside = !strictSubset.empty() || !drawSubset.empty();
   TextureReadResult result = {temp, INVALID_VALUE_ID};

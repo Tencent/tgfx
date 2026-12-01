@@ -24,7 +24,6 @@
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
-#include "gpu/UniformHandler.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/processors/Processor.h"
@@ -246,14 +245,14 @@ class FragmentProcessor : public Processor {
   };
 
   struct EmitArgs {
-    EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
+    EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
              std::string outputColor, std::string inputColor, std::string inputSubset,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
              std::function<std::string(std::string_view)> coordFunc = {},
              ProgramIRBuilder* irBuilder = nullptr, ValueID inputValue = INVALID_VALUE_ID,
              ValueID outputValue = INVALID_VALUE_ID,
              const std::vector<ValueID>* samplerValues = nullptr, bool isCoverage = false)
-        : fragBuilder(fragBuilder), uniformHandler(uniformHandler),
+        : fragBuilder(fragBuilder), programBuilder(programBuilder),
           outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
           transformedCoords(transformedCoords), textureSamplers(textureSamplers),
           coordFunc(std::move(coordFunc)), inputSubset(std::move(inputSubset)),
@@ -265,7 +264,7 @@ class FragmentProcessor : public Processor {
      * Interface used to emit code in the shaders.
      */
     FragmentShaderBuilder* fragBuilder;
-    UniformHandler* uniformHandler;
+    ProgramBuilder* programBuilder;
     /**
      * A predefined vec4 in the FS in which the stage should place its output color (or coverage).
      */

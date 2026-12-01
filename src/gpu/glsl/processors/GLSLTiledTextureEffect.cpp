@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLTiledTextureEffect.h"
+#include "gpu/ProgramBuilder.h"
 #include "GeneratedProcessorUniforms.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
@@ -330,7 +331,7 @@ bool GLSLTiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sam
   if (textureView == nullptr || isStrict() || isAlphaOnly() || hasPerspective()) {
     return false;
   }
-  const auto samplerVar = args.uniformHandler->getSamplerVariable(sampler);
+  const auto samplerVar = args.programBuilder->samplerVariable(sampler);
   if (samplerVar.type() != SLType::Texture2DSampler) {
     return false;
   }
@@ -422,7 +423,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   }
   Sampling sampling(textureView, samplerState, subset);
   const auto& sampler = (*args.textureSamplers)[0];
-  const auto samplerVar = args.uniformHandler->getSamplerVariable(sampler);
+  const auto samplerVar = args.programBuilder->samplerVariable(sampler);
   const auto samplerName = samplerVar.name();
   ValueID textureValue = INVALID_VALUE_ID;
   auto makeCoordValue = [&](const std::string& name) -> ValueID {
@@ -442,7 +443,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     if (args.irBuilder != nullptr && args.samplerValue(sampler) != INVALID_VALUE_ID) {
       const auto coordValue = makeCoordValue(texCoordName);
       const auto swizzleCode =
-          ShaderBuilder::ReadSwizzleCode(args.uniformHandler->getSamplerSwizzle(sampler));
+          ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(sampler));
       textureValue = args.irBuilder->CreateTextureSample(args.samplerValue(sampler), coordValue,
                                                          SLType::Float4, args.outputColor,
                                                          samplerVar.type(), swizzleCode);
@@ -514,7 +515,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       textureValue =
           EmitTiledReadIR(ir, args.samplerValue(sampler), coordValue, subsetValue, clampValue,
                           dimensionsValue, strictSubset, modes, typeSuffix == "Rect");
-      const auto swizzle = args.uniformHandler->getSamplerSwizzle(sampler);
+      const auto swizzle = args.programBuilder->samplerSwizzle(sampler);
       if (textureValue != INVALID_VALUE_ID && swizzle != Swizzle::RGBA()) {
         textureValue = ir->CreateSwizzle(textureValue, SLType::Float4, swizzle.c_str());
       }

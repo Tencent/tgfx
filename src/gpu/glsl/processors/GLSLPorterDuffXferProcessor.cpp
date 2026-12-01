@@ -19,6 +19,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPorterDuffXferProcessor.h"
+#include "gpu/ProgramBuilder.h"
 #include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/ProgramInfo.h"
@@ -39,7 +40,7 @@ GLSLPorterDuffXferProcessor::GLSLPorterDuffXferProcessor(BlendMode blend,
 }
 
 void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
-  auto uniformHandler = args.uniformHandler;
+  auto programBuilder = args.programBuilder;
   if (args.irBuilder != nullptr && args.inputColorValue != INVALID_VALUE_ID &&
       args.inputCoverageValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
@@ -57,7 +58,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     if (args.dstTextureSamplerHandle.isValid()) {
       const auto dstSampler = args.samplerValue(args.dstTextureSamplerHandle);
       const auto swizzleCode = ShaderBuilder::ReadSwizzleCode(
-          uniformHandler->getSamplerSwizzle(args.dstTextureSamplerHandle));
+          programBuilder->samplerSwizzle(args.dstTextureSamplerHandle));
       if (dstSampler == INVALID_VALUE_ID || swizzleCode < 0) {
         ir->MarkFailed("the porter-duff dst sampler has no IR value");
         return;
@@ -71,7 +72,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       // The dst copy is a rect texture when the render target itself is the source: the read must
       // name the reader its sampler type selects, or the printed call cannot link.
       const auto dstSamplerType =
-          uniformHandler->getSamplerVariable(args.dstTextureSamplerHandle).type();
+          programBuilder->samplerVariable(args.dstTextureSamplerHandle).type();
       // The read lands in a named local: every blend form reads the destination more than once,
       // and the text route's single _dstColor sample is what the printed body must reproduce.
       const auto dstSample = ir->CreateTextureSample(dstSampler, dstCoord, SLType::Float4, {},

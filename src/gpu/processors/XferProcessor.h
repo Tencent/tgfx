@@ -21,7 +21,6 @@
 #include <memory>
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/UniformData.h"
-#include "gpu/UniformHandler.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/ir/XferFacts.h"
 #include "gpu/processors/Processor.h"
@@ -33,12 +32,12 @@ class ProgramIRBuilder;
 class XferProcessor : public Processor {
  public:
   struct EmitArgs {
-    EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
+    EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
              std::string inputColor, std::string inputCoverage, std::string outputColor,
              const SamplerHandle dstTextureSamplerHandle, ProgramIRBuilder* irBuilder = nullptr,
              ValueID inputColorValue = INVALID_VALUE_ID,
              ValueID inputCoverageValue = INVALID_VALUE_ID, ValueID outputValue = INVALID_VALUE_ID)
-        : fragBuilder(fragBuilder), uniformHandler(uniformHandler),
+        : fragBuilder(fragBuilder), programBuilder(programBuilder),
           inputColor(std::move(inputColor)), inputCoverage(std::move(inputCoverage)),
           outputColor(std::move(outputColor)), dstTextureSamplerHandle(dstTextureSamplerHandle),
           irBuilder(irBuilder), inputColorValue(inputColorValue),
@@ -51,7 +50,7 @@ class XferProcessor : public Processor {
       return (*samplerValues)[handle.toIndex()];
     }
     FragmentShaderBuilder* fragBuilder;
-    UniformHandler* uniformHandler;
+    ProgramBuilder* programBuilder;
     const std::string inputColor;
     const std::string inputCoverage;
     const std::string outputColor;

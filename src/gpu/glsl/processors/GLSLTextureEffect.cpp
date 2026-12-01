@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLTextureEffect.h"
+#include "gpu/ProgramBuilder.h"
 #include "GeneratedProcessorUniforms.h"
 #include <unordered_map>
 #include "gpu/glsl/GLSLOperatorEmitter.h"
@@ -103,7 +104,7 @@ void GLSLTextureEffect::emitCode(EmitArgs& args) const {
 
 void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  auto uniformHandler = args.uniformHandler;
+  auto programBuilder = args.programBuilder;
   if (args.textureSamplers == nullptr || args.textureSamplers->count() == 0) {
     // The sampler the processor declares was not registered by the install walk: the tree and
     // the registration disagree, so emit a transparent pixel and report the offending processor
@@ -197,10 +198,10 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
         args.irBuilder->CreateCall(OperatorID::Clamp, SLType::Float4, {colorValue, zero, one});
     // The alpha plane lives in the same texture, so the read names the sampler's own reader and
     // carries the same channel selection the color read does.
-    const auto samplerVar = uniformHandler->getSamplerVariable(textureSampler);
+    const auto samplerVar = programBuilder->samplerVariable(textureSampler);
     const auto alphaSwizzleCode =
         samplerVar.type() == SLType::Texture2DSampler
-            ? ShaderBuilder::ReadSwizzleCode(uniformHandler->getSamplerSwizzle(textureSampler))
+            ? ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(textureSampler))
             : -1;
     const auto alphaSample =
         args.irBuilder->CreateTextureSample(alphaSampler, coordValue, SLType::Float4, "alphaRead",
@@ -227,7 +228,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
 
 void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  auto uniformHandler = args.uniformHandler;
+  auto programBuilder = args.programBuilder;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
   const auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).name;
@@ -253,7 +254,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     // The plane readers follow the sampler the install walk registered; the channel selection is
     // spelled by the swizzle below, so the read carries no code of its own.
     const auto samplerType =
-        uniformHandler->getSamplerVariable(textureSamplers[samplerIndex]).type();
+        programBuilder->samplerVariable(textureSamplers[samplerIndex]).type();
     const auto sample =
         args.irBuilder->CreateTextureSample(sampler, coordinate, SLType::Float4, {}, samplerType);
     const auto channel = args.irBuilder->CreateSwizzle(sample, type, swizzle);

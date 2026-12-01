@@ -20,7 +20,6 @@
 
 #include <vector>
 #include "gpu/ProgramBuilder.h"
-#include "gpu/UniformHandler.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/glsl/GLSLFragmentShaderBuilder.h"
 #include "gpu/glsl/GLSLVertexShaderBuilder.h"
@@ -48,13 +47,7 @@ class VulkanProgramBuilder : public ProgramBuilder {
 
   std::shared_ptr<Program> buildIRProgram();
 
-  UniformHandler* uniformHandler() override {
-    return &_uniformHandler;
-  }
 
-  const UniformHandler* uniformHandler() const override {
-    return &_uniformHandler;
-  }
 
   VaryingHandler* varyingHandler() override {
     return &_varyingHandler;
@@ -71,7 +64,6 @@ class VulkanProgramBuilder : public ProgramBuilder {
   bool checkSamplerCounts() override;
 
   VaryingHandler _varyingHandler;
-  UniformHandler _uniformHandler;
   GLSLVertexShaderBuilder _vertexBuilder;
   GLSLFragmentShaderBuilder _fragBuilder;
 

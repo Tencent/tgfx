@@ -21,7 +21,6 @@
 #include "FragmentShaderBuilder.h"
 #include "ProgramInfo.h"
 #include "UniformData.h"
-#include "UniformHandler.h"
 #include "VaryingHandler.h"
 #include "VertexShaderBuilder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
@@ -52,11 +51,6 @@ class ProgramBuilder {
   std::string nameVariable(const std::string& name) const;
 
   /// Registers one uniform into the program IR, the single place its offset is assigned. Called
-  /// by UniformHandler::addUniform right after the name is mangled, so the entry order matches
-  /// the declaration order the printers walk.
-  ValueID registerUniform(const std::string& baseName, const std::string& name,
-                          UniformFormat format, ShaderStage stage, uint32_t count);
-
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
 
@@ -65,12 +59,26 @@ class ProgramBuilder {
   ValueID registerVarying(const std::string& name, SLType type, bool isFlat);
 
   /// Registers one sampler into the program IR where it is created. Both the emit path and the
-  /// processors that call UniformHandler::addSampler directly end up here.
+  /// processors that add a sampler directly end up here.
   ValueID registerSampler(const std::string& name, SLType type);
 
-  virtual UniformHandler* uniformHandler() = 0;
+  /// Every sampler the program uses, in registration order.
+  const std::vector<Uniform>& samplers() const {
+    return samplerList;
+  }
 
-  virtual const UniformHandler* uniformHandler() const = 0;
+  /// Declares one sampler and registers its IR value; the handle indexes samplers()/the parallel
+  /// swizzle and id vectors.
+  SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name);
+
+  /// The sampler's variable, IR value and read swizzle, by handle.
+  ShaderVar samplerVariable(SamplerHandle handle) const;
+  ValueID samplerValue(SamplerHandle handle) const {
+    return samplerValues[handle.toIndex()];
+  }
+  Swizzle samplerSwizzle(SamplerHandle handle) const {
+    return samplerSwizzles[handle.toIndex()];
+  }
 
   virtual VaryingHandler* varyingHandler() = 0;
 
@@ -146,6 +154,8 @@ class ProgramBuilder {
   std::vector<CoordValue> transformedCoordVars = {};
   std::string subsetVarName = {};
   ProgramIRBuilder programIR = {};
+  std::vector<Uniform> samplerList = {};
+  std::vector<Swizzle> samplerSwizzles = {};
   std::vector<ValueID> samplerValues = {};
 
   /**

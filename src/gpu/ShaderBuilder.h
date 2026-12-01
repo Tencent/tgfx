@@ -166,6 +166,5 @@ class ShaderBuilder {
   bool finalized = false;
 
   friend class ProgramBuilder;
-  friend class UniformHandler;
 };
 }  // namespace tgfx

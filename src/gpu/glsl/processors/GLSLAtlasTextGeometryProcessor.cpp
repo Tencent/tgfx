@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLAtlasTextGeometryProcessor.h"
+#include "gpu/ProgramBuilder.h"
 #include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
@@ -37,7 +38,7 @@ GLSLAtlasTextGeometryProcessor::GLSLAtlasTextGeometryProcessor(
 void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
+  auto programBuilder = args.programBuilder;
 
   ValueID atlasUniform = INVALID_VALUE_ID;
   if (args.irBuilder != nullptr) {
@@ -64,10 +65,10 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
-  auto samplerHandle = uniformHandler->addSampler(textureView->getTexture(), "TextureSampler");
+  auto samplerHandle = programBuilder->makeSampler(textureView->getTexture(), "TextureSampler");
   // The atlas is a mask, so the read carries its sampler's own channel swizzle.
   const int readSwizzle =
-      ShaderBuilder::ReadSwizzleCode(uniformHandler->getSamplerSwizzle(samplerHandle));
+      ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(samplerHandle));
 
   // The IR route: the atlas coordinate multiply, the texture read and the two text operators as
   // SSA values. The finalize step pulls the operator function sources the IR references.
@@ -101,7 +102,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
                                                IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     }
-    const auto samplerVariableName = uniformHandler->getSamplerVariable(samplerHandle).name();
+    const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
     const auto samplerValue = ir->InternValue(samplerVariableName, SLType::Texture2DSampler,
                                               Precision::Default, IRValueKind::Sampler);
     if (samplerValue != INVALID_VALUE_ID) {

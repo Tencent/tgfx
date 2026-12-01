@@ -40,7 +40,7 @@ std::shared_ptr<Program> WebGPUProgramBuilder::Create(Context* context,
 }
 
 WebGPUProgramBuilder::WebGPUProgramBuilder(Context* context, const ProgramInfo* programInfo)
-    : ProgramBuilder(context, programInfo), _varyingHandler(this), _uniformHandler(this),
+    : ProgramBuilder(context, programInfo), _varyingHandler(this),
       _vertexBuilder(this), _fragBuilder(this) {
   _vertexBuilder.setLibraryLanguage(ShaderLibraryLanguage::WGSL);
   _fragBuilder.setLibraryLanguage(ShaderLibraryLanguage::WGSL);

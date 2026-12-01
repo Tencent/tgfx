@@ -55,7 +55,7 @@ class ProgramIRBuilder {
   void LeaveProcessor();
 
   /// Declares one operator uniform under the current processor context: the base name gains the
-  /// context's suffix and owner, byte for byte the registration the UniformHandler route makes.
+  /// context's suffix and owner, so the names and offsets match a hand-registered uniform.
   /// A repeat registration returns the existing value, so EnsureUniforms and Emit compose.
   ValueID AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage,
                        uint32_t count = 1);

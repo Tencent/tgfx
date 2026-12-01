@@ -153,6 +153,5 @@ class UniformData {
   const Field* findField(const std::string& baseName) const;
 
   friend class ProgramInfo;
-  friend class UniformHandler;
 };
 }  // namespace tgfx

@@ -90,7 +90,7 @@ BindingLayout ProgramBuilder::synthesizeBindingLayout() const {
                                       ShaderVisibility::Fragment);
   }
   int textureBinding = 0;
-  for (const auto& sampler : uniformHandler()->getSamplers()) {
+  for (const auto& sampler : samplers()) {
     layout.textureSamplers.emplace_back(sampler.name(), textureBinding++);
   }
   return layout;
@@ -137,23 +137,6 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   return descriptor;
 }
 
-ValueID ProgramBuilder::registerUniform(const std::string& baseName, const std::string& name,
-                                        UniformFormat format, ShaderStage stage, uint32_t count) {
-  const auto processor = currentProcessors.empty() ? nullptr : currentProcessors.back();
-  const int index = processor == nullptr ? -1 : programInfo->getProcessorIndex(processor);
-  UniformIR uniform = {};
-  uniform.name = name;
-  uniform.type = SLTypeOf(format);
-  uniform.stage = stage;
-  uniform.count = count;
-  // The registration precedes every expression that reads the value, so this precision is the one
-  // the value keeps (InternValue deduplicates by name and never lowers it).
-  uniform.precision = Precision::High;
-  uniform.baseName = baseName;
-  uniform.owner = index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index);
-  return programIR.AddUniform(std::move(uniform));
-}
-
 ValueID ProgramBuilder::registerVarying(const std::string& name, SLType type, bool isFlat) {
   return programIR.AddVarying({name, type, Precision::High, 0, isFlat});
 }
@@ -191,9 +174,9 @@ bool ProgramBuilder::emitAndInstallProcessors() {
 }
 
 void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string* outputCoverage) {
-  // We don't want the RTAdjustName to be mangled, so we add it to the uniform handler before the
-  // processor guard.
-  uniformHandler()->addUniform(RTAdjustName, UniformFormat::Float4, ShaderStage::Vertex);
+  // We don't want the RTAdjustName to be mangled, so it registers before the processor guard (the
+  // suffix comes from the current processor, which is empty here).
+  programIRBuilder().AddOpUniform(RTAdjustName, SLType::Float4, ShaderStage::Vertex);
   auto geometryProcessor = programInfo->getGeometryProcessor();
   // Set the current processor so that all variable names will be mangled correctly.
   ProcessorGuard processorGuard(this, geometryProcessor);
@@ -213,7 +196,7 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   GeometryProcessor::FPCoordTransformHandler transformHandler(programInfo, &transformedCoordVars);
 
   GeometryProcessor::EmitArgs args(vertexShaderBuilder(), fragmentShaderBuilder(), varyingHandler(),
-                                   uniformHandler(), getContext()->shaderCaps(), *outputColor,
+                                   this, getContext()->shaderCaps(), *outputColor,
                                    *outputCoverage, &transformHandler, &subsetVarName,
                                    &programIRBuilder());
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
@@ -297,7 +280,7 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   }
   const auto outputValue =
       programIR.InternValue(output, SLType::Float4, Precision::High, IRValueKind::Local);
-  FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), uniformHandler(), output, input,
+  FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), this, output, input,
                                    subsetVarName, &coords, &textureSamplers, {}, &programIR,
                                    inputValue, outputValue, &samplerValues, isCoverage);
 
@@ -337,7 +320,7 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
   const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                           IRValueKind::Local, "fragmentOutput");
   programIRBuilder().MarkStageRole(outputValue, IRStageRole::FragmentOutput);
-  XferProcessor::EmitArgs args(fragmentShaderBuilder(), uniformHandler(), inputColor, inputCoverage,
+  XferProcessor::EmitArgs args(fragmentShaderBuilder(), this, inputColor, inputCoverage,
                                fragmentShaderBuilder()->colorOutputName(), dstTextureSamplerHandle,
                                &programIRBuilder(), inputColorValue, inputCoverageValue,
                                outputValue);
@@ -363,16 +346,45 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
   }
 }
 
+SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
+                                           const std::string& name) {
+  // The same texture can be added multiple times, each with a different name.
+  UniformFormat format;
+  switch (texture->type()) {
+    case TextureType::External:
+      fragmentShaderBuilder()->addFeature(PrivateFeature::OESTexture,
+                                          "GL_OES_EGL_image_external_essl3");
+      format = UniformFormat::TextureExternalSampler;
+      break;
+    case TextureType::Rectangle:
+      format = UniformFormat::Texture2DRectSampler;
+      break;
+    default:
+      format = UniformFormat::Texture2DSampler;
+      break;
+  }
+  const auto samplerName = nameVariable(name);
+  samplerList.emplace_back(samplerName, format);
+  const auto index = samplerList.size() - 1;
+  // Registered here rather than at the emit path: some processors add a sampler directly, and the
+  // interface must carry every sampler the shader uses. The value is kept beside the handle so the
+  // emit path never has to register it twice.
+  if (samplerValues.size() <= index) {
+    samplerValues.resize(index + 1, INVALID_VALUE_ID);
+  }
+  samplerValues[index] = registerSampler(samplerName, SLTypeOf(format));
+  samplerSwizzles.push_back(Swizzle::ForRead(texture->format()));
+  return SamplerHandle(index);
+}
+
+ShaderVar ProgramBuilder::samplerVariable(SamplerHandle handle) const {
+  return ShaderVar(samplerList[handle.toIndex()]);
+}
+
 SamplerHandle ProgramBuilder::emitSampler(std::shared_ptr<Texture> texture,
                                           const std::string& name) {
   ++numFragmentSamplers;
-  const auto handle = uniformHandler()->addSampler(texture, name);
-  const auto value = uniformHandler()->getSamplerValue(handle);
-  if (samplerValues.size() <= handle.toIndex()) {
-    samplerValues.resize(handle.toIndex() + 1, INVALID_VALUE_ID);
-  }
-  samplerValues[handle.toIndex()] = value;
-  return handle;
+  return makeSampler(texture, name);
 }
 
 void ProgramBuilder::enterProcessorScope(const Processor* processor) {
