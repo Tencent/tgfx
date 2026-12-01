@@ -65,5 +65,7 @@ class DecodedImage : public PixelImage {
   DecodedImage(int width, int height, bool alphaOnly,
                std::shared_ptr<DataSource<ImageBuffer>> source, bool mipmapped,
                std::shared_ptr<ColorSpace> colorSpace = nullptr);
+
+  friend class Image;
 };
 }  // namespace tgfx
