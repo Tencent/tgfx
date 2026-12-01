@@ -35,7 +35,6 @@ GLSLDeviceSpaceTextureEffect::GLSLDeviceSpaceTextureEffect(
 }
 
 void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   auto programBuilder = args.programBuilder;
   ValueID deviceCoordMatrixValue = INVALID_VALUE_ID;
   {
@@ -47,12 +46,8 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   const auto& sampler = (*args.textureSamplers)[0];
   const int swizzleCode =
       ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(sampler));
-  auto coordEntry = fragBuilder->appendFunction("tgfxDeviceCoord");
-  auto readEntry = fragBuilder->appendFunction("tgfxTextureSample");
-  auto mulEntry = fragBuilder->appendFunction(textureProxy->isAlphaOnly() ? "tgfxAlphaModulate"
-                                                                          : "tgfxMulAlpha");
-  if (coordEntry.empty() || readEntry.empty() || mulEntry.empty() || swizzleCode < 0) {
-    args.irBuilder->MarkFailed("the device-space functions are missing from the bundle");
+  if (swizzleCode < 0) {
+    args.irBuilder->MarkFailed("the device-space sampler swizzle has no read code");
     return;
   }
   if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {

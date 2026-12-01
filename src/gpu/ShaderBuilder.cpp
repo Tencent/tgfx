@@ -50,17 +50,6 @@ void ShaderBuilder::addFunction(const std::string& str) {
   shaderStrings[Type::Functions] += str;
 }
 
-std::string ShaderBuilder::appendFunction(const char* name) {
-  std::string text;
-  if (!ShaderLibraryBundle::Get().appendFunction(libraryLanguage, name, &emittedFunctions, &text)) {
-    return "";
-  }
-  if (!text.empty()) {
-    addFunction(text);
-  }
-  return name;
-}
-
 ValueID ShaderBuilder::recordClampSubsetsIR(ValueID coordValue, ValueID strictSubset,
                                             ValueID drawSubset, const std::string& out) {
   auto& ir = programBuilder->programIRBuilder();

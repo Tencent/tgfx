@@ -46,8 +46,6 @@ std::shared_ptr<Program> HLSLProgramBuilder::Create(Context* context,
 HLSLProgramBuilder::HLSLProgramBuilder(Context* context, const ProgramInfo* programInfo)
     : ProgramBuilder(context, programInfo), _varyingHandler(this),
       _vertexBuilder(this), _fragBuilder(this) {
-  _vertexBuilder.setLibraryLanguage(ShaderLibraryLanguage::HLSL);
-  _fragBuilder.setLibraryLanguage(ShaderLibraryLanguage::HLSL);
 }
 
 bool HLSLProgramBuilder::checkSamplerCounts() {

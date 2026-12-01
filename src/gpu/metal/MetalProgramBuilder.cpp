@@ -45,8 +45,6 @@ std::shared_ptr<Program> MetalProgramBuilder::Create(Context* context,
 MetalProgramBuilder::MetalProgramBuilder(Context* context, const ProgramInfo* programInfo)
     : ProgramBuilder(context, programInfo), _varyingHandler(this),
       _vertexBuilder(this), _fragBuilder(this) {
-  _vertexBuilder.setLibraryLanguage(ShaderLibraryLanguage::MSL);
-  _fragBuilder.setLibraryLanguage(ShaderLibraryLanguage::MSL);
 }
 
 bool MetalProgramBuilder::checkSamplerCounts() {

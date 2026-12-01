@@ -413,11 +413,6 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     const bool borderNearestY =
         sampling.shaderModeY == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
 
-    auto axisCoord = fragBuilder->appendFunction("tgfxTiledAxisCoord");
-    auto axisClamp = fragBuilder->appendFunction("tgfxTiledAxisClamp");
-    if (axisCoord.empty() || axisClamp.empty()) {
-      return;
-    }
     if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
       auto ir = args.irBuilder;
       TiledReadModes modes = {};

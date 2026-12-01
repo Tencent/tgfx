@@ -60,22 +60,6 @@ class ShaderBuilder {
   void addFunction(const std::string& str);
 
   /**
-   * Appends the named catalog function and its dependencies to this shader's function section,
-   * deduplicated within this shader. Returns the entry name to spell at the call site, or an empty
-   * string when the catalog is absent or the name is unknown; the caller must then skip the call
-   * site, or the shader would reference an undefined function.
-   */
-  std::string appendFunction(const char* name);
-
-  /**
-   * Selects the library section appendFunction reads: the printed language of the shader the
-   * builder is emitting. Defaults to GLSL.
-   */
-  void setLibraryLanguage(ShaderLibraryLanguage language) {
-    libraryLanguage = language;
-  }
-
-  /**
    * The read swizzle as the code the shared read function takes: 0 identity, then the channel
    * selections the texture formats need. Returns -1 for a selection the function does not carry.
    */
@@ -156,8 +140,6 @@ class ShaderBuilder {
                             const std::string& out);
 
   std::vector<std::string> shaderStrings;
-  std::set<std::string> emittedFunctions = {};
-  ShaderLibraryLanguage libraryLanguage = ShaderLibraryLanguage::GLSL;
   int tempCallIndex = 0;
   int clampedCoordIndex = 0;
   ProgramBuilder* programBuilder = nullptr;

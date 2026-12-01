@@ -57,6 +57,7 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   // reference and a printed definition can only match when they are the same value.
   ProgramBodyPrinter::Uniquify(ir);
   std::set<std::string> emittedFunctions = {};
+  std::set<std::string> fragmentEmitted = {};
   std::set<const char*> notedOperators = {};
   std::vector<std::string> operatorNotes = {};
   const bool libraryTraits = traits.language == ShaderLibraryLanguage::WGSL;
@@ -111,11 +112,14 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
     } else {
       // Operators and texture readers belong to the fragment stage: their bodies may read
       // fragment-only builtins, so pulling them into the vertex shader would fail to compile.
-      // The empty return means the bundle logged the missing entry; the assemble fails here
-      // through the same channel the validation failures use.
-      if (builder->fragmentShaderBuilder()->appendFunction(symbol).empty()) {
+      std::string fragmentText = {};
+      if (!ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::GLSL, symbol,
+                                                    &fragmentEmitted, &fragmentText)) {
         LOGE("ProgramAssembler: the fragment function section is missing '%s'", symbol);
         return false;
+      }
+      if (!fragmentText.empty()) {
+        builder->fragmentShaderBuilder()->addFunction(fragmentText);
       }
     }
   }
