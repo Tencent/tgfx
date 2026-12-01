@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLEllipseGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
 namespace tgfx {
@@ -47,7 +46,7 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVarying = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        EllipseDeclare::Color(args.irBuilder);
+        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -109,10 +108,9 @@ void GLSLEllipseGeometryProcessor::setData(UniformData* vertexUniformData,
                                            FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    EllipseFragmentUniforms uniforms = {};
-      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
-                        commonColor->alpha};
-      uniforms.upload(fragmentUniformData);
+    fragmentUniformData->setData(
+        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+                                      commonColor->alpha});
   }
 }
 }  // namespace tgfx

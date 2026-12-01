@@ -18,7 +18,6 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLHairlineQuadGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "tgfx/core/Color.h"
@@ -43,14 +42,10 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
-  ValueID matrixUniform = INVALID_VALUE_ID;
-  ValueID colorUniform = INVALID_VALUE_ID;
-  {
-
-    const auto uniformIds = HairlineQuadDeclare::All(args.irBuilder);
-    matrixUniform = uniformIds.Matrix;
-    colorUniform = uniformIds.Color;
-  }
+  const auto matrixUniform =
+      args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
+  const auto colorUniform =
+      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", SLType::Float4);
   // The coverage scale registers before the transform walk, the same position the retired
   // EnsureUniforms call held, so the uniform block order stays put.
@@ -83,12 +78,9 @@ void GLSLHairlineQuadGeometryProcessor::setData(UniformData* vertexUniformData,
   if (uvMatrix.has_value()) {
     setTransformDataHelper(*uvMatrix, vertexUniformData, transformIter);
   }
-  HairlineQuadFragmentUniforms colorUniforms = {};
-  colorUniforms.Color = {color.red, color.green, color.blue, color.alpha};
-  colorUniforms.upload(fragmentUniformData);
-  HairlineQuadVertexUniforms matrixUniforms = {};
-  matrixUniforms.Matrix = viewMatrix;
-  matrixUniforms.upload(vertexUniformData);
+  fragmentUniformData->setData(
+      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  vertexUniformData->setData("Matrix", viewMatrix);
   fragmentUniformData->setData("coverageScale", coverage);
 }
 

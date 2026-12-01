@@ -18,7 +18,6 @@
 
 #include "GLSLTiledTextureEffect.h"
 #include "gpu/ProgramBuilder.h"
-#include "GeneratedProcessorUniforms.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ir/ProgramIREmit.h"
@@ -304,16 +303,16 @@ GLSLTiledTextureEffect::UniformIds GLSLTiledTextureEffect::initUniform(
     const bool useClamp[2]) const {
   UniformIds ids = {};
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
-    ids.subset = TiledTextureDeclare::Subset(args.irBuilder);
+    ids.subset = args.irBuilder->AddOpUniform("Subset", SLType::Float4, ShaderStage::Fragment);
   }
   if (useClamp[0] || useClamp[1]) {
-    ids.clamp = TiledTextureDeclare::Clamp(args.irBuilder);
+    ids.clamp = args.irBuilder->AddOpUniform("Clamp", SLType::Float4, ShaderStage::Fragment);
   }
   bool unormCoordsRequiredForShaderMode = ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
                                           ShaderModeRequiresUnormCoord(sampling.shaderModeY);
   bool sampleCoordsMustBeNormalized = textureView->getTexture()->type() != TextureType::Rectangle;
   if (unormCoordsRequiredForShaderMode && sampleCoordsMustBeNormalized) {
-    ids.dimensions = TiledTextureDeclare::Dimension(args.irBuilder);
+    ids.dimensions = args.irBuilder->AddOpUniform("Dimension", SLType::Float2, ShaderStage::Fragment);
   }
   return ids;
 }
@@ -526,9 +525,8 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
                              textureView->getTexture()->type() != TextureType::Rectangle;
   if (hasDimensionUniform) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
-    TiledTextureFragmentUniforms uniforms = {};
-    uniforms.Dimension = {dimensions.x, dimensions.y};
-    uniforms.upload_Dimension(fragmentUniformData);
+    fragmentUniformData->setData("Dimension",
+                                 std::array<float, 2>{dimensions.x, dimensions.y});
   }
   auto pushRect = [&](Rect subset, const std::string& uni) {
     float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};

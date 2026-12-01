@@ -20,7 +20,6 @@
 
 #include "GLSLPorterDuffXferProcessor.h"
 #include "gpu/ProgramBuilder.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
@@ -63,8 +62,10 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
         ir->MarkFailed("the porter-duff dst sampler has no IR value");
         return;
       }
-      const auto upperLeft = PorterDuffDeclare::DstTextureUpperLeft(ir);
-      const auto coordScale = PorterDuffDeclare::DstTextureCoordScale(ir);
+      const auto upperLeft =
+          ir->AddOpUniform("DstTextureUpperLeft", SLType::Float2, ShaderStage::Fragment);
+      const auto coordScale =
+          ir->AddOpUniform("DstTextureCoordScale", SLType::Float2, ShaderStage::Fragment);
       const auto fragCoord = ir->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
       const auto fragXY = ir->CreateSwizzle(fragCoord, SLType::Float2, "xy");
       const auto shifted = ir->CreateBinary(IRBinaryOp::Sub, SLType::Float2, fragXY, upperLeft);
@@ -311,8 +312,9 @@ void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
   if (dstTextureView == nullptr) {
     return;
   }
-  PorterDuffFragmentUniforms uniforms = {};
-  uniforms.DstTextureUpperLeft = {dstTextureInfo.offset.x, dstTextureInfo.offset.y};
+  fragmentUniformData->setData(
+      "DstTextureUpperLeft",
+      std::array<float, 2>{dstTextureInfo.offset.x, dstTextureInfo.offset.y});
   int width;
   int height;
   if (dstTextureView->getTexture()->type() == TextureType::Rectangle) {
@@ -322,8 +324,8 @@ void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
     width = dstTextureView->width();
     height = dstTextureView->height();
   }
-  uniforms.DstTextureCoordScale = {1.f / static_cast<float>(width),
-                                   1.f / static_cast<float>(height)};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData(
+      "DstTextureCoordScale",
+      std::array<float, 2>{1.f / static_cast<float>(width), 1.f / static_cast<float>(height)});
 }
 }  // namespace tgfx

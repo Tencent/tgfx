@@ -18,7 +18,6 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLMeshGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "gpu/VertexShaderBuilder.h"
 
 namespace tgfx {
@@ -44,7 +43,8 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID matrixUniform = INVALID_VALUE_ID;
   {
 
-    matrixUniform = MeshDeclare::Matrix(args.irBuilder);
+    matrixUniform =
+        args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
   }
 
   const std::string positionName = "position";
@@ -65,7 +65,8 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   if (hasColors) {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   } else {
-    colorUniformValue = MeshDeclare::Color(args.irBuilder);
+    colorUniformValue =
+        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   }
 
   // Handle coverage for anti-aliasing
@@ -107,9 +108,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
 void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
                                         UniformData* fragmentUniformData,
                                         FPCoordTransformIter* transformIter) const {
-  MeshVertexUniforms matrixUniforms = {};
-  matrixUniforms.Matrix = viewMatrix;
-  matrixUniforms.upload(vertexUniformData);
+  vertexUniformData->setData("Matrix", viewMatrix);
 
   // For mesh, position is already in local coordinate space (not pre-transformed like shape).
   // Both hasTexCoords and !hasTexCoords cases use identity since coordinates don't need
@@ -117,10 +116,9 @@ void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
 
   if (!hasColors) {
-    MeshFragmentUniforms colorUniforms = {};
-    colorUniforms.Color = {commonColor.red, commonColor.green, commonColor.blue,
-                           commonColor.alpha};
-    colorUniforms.upload(fragmentUniformData);
+    fragmentUniformData->setData(
+        "Color", std::array<float, 4>{commonColor.red, commonColor.green, commonColor.blue,
+                                      commonColor.alpha});
   }
 }
 

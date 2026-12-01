@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLNonAARRectGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
 namespace tgfx {
@@ -43,7 +42,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVarying = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        NonAARRectDeclare::Color(args.irBuilder);
+        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -124,10 +123,9 @@ void GLSLNonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,
                                               FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    NonAARRectFragmentUniforms uniforms = {};
-      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
-                        commonColor->alpha};
-      uniforms.upload(fragmentUniformData);
+    fragmentUniformData->setData(
+        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+                                      commonColor->alpha});
   }
 }
 }  // namespace tgfx

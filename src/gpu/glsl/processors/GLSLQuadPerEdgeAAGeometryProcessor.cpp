@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLQuadPerEdgeAAGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
@@ -50,7 +49,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
 
   if (commonColor.has_value()) {
     colorUniformValue =
-        QuadPerEdgeAADeclare::Color(args.irBuilder);
+        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -94,10 +93,9 @@ void GLSLQuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
                                                  FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(uvMatrix.value_or(Matrix::I()), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    QuadPerEdgeAAFragmentUniforms uniforms = {};
-      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
-                        commonColor->alpha};
-      uniforms.upload(fragmentUniformData);
+    fragmentUniformData->setData(
+        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+                                      commonColor->alpha});
   }
 }
 
@@ -106,9 +104,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniform
                                                             int index) const {
   if (index == 0 && !subset.empty() && uvCoord.empty()) {
     // Subset only applies to the first image in ProgramInfo.
-    QuadPerEdgeAAVertexUniforms uniforms = {};
-    uniforms.texSubsetMatrix = coordTransform->getTotalMatrix();
-    uniforms.upload_texSubsetMatrix(uniformData);
+    uniformData->setData("texSubsetMatrix", coordTransform->getTotalMatrix());
   }
 }
 
@@ -135,7 +131,8 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     // The fallback is the transform matrix itself; only the uv-less case registers its own.
     ValueID subsetMatrixValue = transformUniform;
     if (uvCoord.empty()) {
-      subsetMatrixValue = QuadPerEdgeAADeclare::texSubsetMatrix(args.irBuilder);
+      subsetMatrixValue =
+          args.irBuilder->AddOpUniform("texSubsetMatrix", SLType::Float3x3, ShaderStage::Vertex);
     }
     {
 

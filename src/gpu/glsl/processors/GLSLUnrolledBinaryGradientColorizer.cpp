@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLUnrolledBinaryGradientColorizer.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include <cstdarg>
 #include <cstdio>
@@ -116,8 +115,8 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
     }
     return value;
   };
-  const auto thresholds1_7 = UnrolledBinaryDeclare::thresholds1_7(ir);
-  const auto thresholds9_13 = UnrolledBinaryDeclare::thresholds9_13(ir);
+  const auto thresholds1_7 = ir->AddOpUniform("thresholds1_7", SLType::Float4, ShaderStage::Fragment);
+  const auto thresholds9_13 = ir->AddOpUniform("thresholds9_13", SLType::Float4, ShaderStage::Fragment);
   ValueID scale0_1 = INVALID_VALUE_ID;
   ValueID scale2_3 = INVALID_VALUE_ID;
   ValueID scale4_5 = INVALID_VALUE_ID;
@@ -135,52 +134,52 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
   ValueID bias12_13 = INVALID_VALUE_ID;
   ValueID bias14_15 = INVALID_VALUE_ID;
   if (intervalCount > 0) {
-    scale0_1 = UnrolledBinaryDeclare::scale0_1(ir);
+    scale0_1 = ir->AddOpUniform("scale0_1", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 1) {
-    scale2_3 = UnrolledBinaryDeclare::scale2_3(ir);
+    scale2_3 = ir->AddOpUniform("scale2_3", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 2) {
-    scale4_5 = UnrolledBinaryDeclare::scale4_5(ir);
+    scale4_5 = ir->AddOpUniform("scale4_5", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 3) {
-    scale6_7 = UnrolledBinaryDeclare::scale6_7(ir);
+    scale6_7 = ir->AddOpUniform("scale6_7", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 4) {
-    scale8_9 = UnrolledBinaryDeclare::scale8_9(ir);
+    scale8_9 = ir->AddOpUniform("scale8_9", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 5) {
-    scale10_11 = UnrolledBinaryDeclare::scale10_11(ir);
+    scale10_11 = ir->AddOpUniform("scale10_11", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 6) {
-    scale12_13 = UnrolledBinaryDeclare::scale12_13(ir);
+    scale12_13 = ir->AddOpUniform("scale12_13", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 7) {
-    scale14_15 = UnrolledBinaryDeclare::scale14_15(ir);
+    scale14_15 = ir->AddOpUniform("scale14_15", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 0) {
-    bias0_1 = UnrolledBinaryDeclare::bias0_1(ir);
+    bias0_1 = ir->AddOpUniform("bias0_1", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 1) {
-    bias2_3 = UnrolledBinaryDeclare::bias2_3(ir);
+    bias2_3 = ir->AddOpUniform("bias2_3", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 2) {
-    bias4_5 = UnrolledBinaryDeclare::bias4_5(ir);
+    bias4_5 = ir->AddOpUniform("bias4_5", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 3) {
-    bias6_7 = UnrolledBinaryDeclare::bias6_7(ir);
+    bias6_7 = ir->AddOpUniform("bias6_7", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 4) {
-    bias8_9 = UnrolledBinaryDeclare::bias8_9(ir);
+    bias8_9 = ir->AddOpUniform("bias8_9", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 5) {
-    bias10_11 = UnrolledBinaryDeclare::bias10_11(ir);
+    bias10_11 = ir->AddOpUniform("bias10_11", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 6) {
-    bias12_13 = UnrolledBinaryDeclare::bias12_13(ir);
+    bias12_13 = ir->AddOpUniform("bias12_13", SLType::Float4, ShaderStage::Fragment);
   }
   if (intervalCount > 7) {
-    bias14_15 = UnrolledBinaryDeclare::bias14_15(ir);
+    bias14_15 = ir->AddOpUniform("bias14_15", SLType::Float4, ShaderStage::Fragment);
   }
   const auto result = UnrolledBinaryGradientOp::Emit(
       ir, args.inputValue, ir->CreateIntConstant(intervalCount),
@@ -206,74 +205,75 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
 
 void GLSLUnrolledBinaryGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  UnrolledBinaryFragmentUniforms uniforms = {};
   if (intervalCount > 0) {
-    uniforms.scale0_1 = {scale0_1.red, scale0_1.green, scale0_1.blue, scale0_1.alpha};
-    uniforms.upload_scale0_1(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale0_1", std::array<float, 4>{scale0_1.red, scale0_1.green, scale0_1.blue, scale0_1.alpha});
   }
   if (intervalCount > 1) {
-    uniforms.scale2_3 = {scale2_3.red, scale2_3.green, scale2_3.blue, scale2_3.alpha};
-    uniforms.upload_scale2_3(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale2_3", std::array<float, 4>{scale2_3.red, scale2_3.green, scale2_3.blue, scale2_3.alpha});
   }
   if (intervalCount > 2) {
-    uniforms.scale4_5 = {scale4_5.red, scale4_5.green, scale4_5.blue, scale4_5.alpha};
-    uniforms.upload_scale4_5(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale4_5", std::array<float, 4>{scale4_5.red, scale4_5.green, scale4_5.blue, scale4_5.alpha});
   }
   if (intervalCount > 3) {
-    uniforms.scale6_7 = {scale6_7.red, scale6_7.green, scale6_7.blue, scale6_7.alpha};
-    uniforms.upload_scale6_7(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale6_7", std::array<float, 4>{scale6_7.red, scale6_7.green, scale6_7.blue, scale6_7.alpha});
   }
   if (intervalCount > 4) {
-    uniforms.scale8_9 = {scale8_9.red, scale8_9.green, scale8_9.blue, scale8_9.alpha};
-    uniforms.upload_scale8_9(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale8_9", std::array<float, 4>{scale8_9.red, scale8_9.green, scale8_9.blue, scale8_9.alpha});
   }
   if (intervalCount > 5) {
-    uniforms.scale10_11 = {scale10_11.red, scale10_11.green, scale10_11.blue, scale10_11.alpha};
-    uniforms.upload_scale10_11(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale10_11", std::array<float, 4>{scale10_11.red, scale10_11.green, scale10_11.blue, scale10_11.alpha});
   }
   if (intervalCount > 6) {
-    uniforms.scale12_13 = {scale12_13.red, scale12_13.green, scale12_13.blue, scale12_13.alpha};
-    uniforms.upload_scale12_13(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale12_13", std::array<float, 4>{scale12_13.red, scale12_13.green, scale12_13.blue, scale12_13.alpha});
   }
   if (intervalCount > 7) {
-    uniforms.scale14_15 = {scale14_15.red, scale14_15.green, scale14_15.blue, scale14_15.alpha};
-    uniforms.upload_scale14_15(fragmentUniformData);
+    fragmentUniformData->setData(
+        "scale14_15", std::array<float, 4>{scale14_15.red, scale14_15.green, scale14_15.blue, scale14_15.alpha});
   }
   if (intervalCount > 0) {
-    uniforms.bias0_1 = {bias0_1.red, bias0_1.green, bias0_1.blue, bias0_1.alpha};
-    uniforms.upload_bias0_1(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias0_1", std::array<float, 4>{bias0_1.red, bias0_1.green, bias0_1.blue, bias0_1.alpha});
   }
   if (intervalCount > 1) {
-    uniforms.bias2_3 = {bias2_3.red, bias2_3.green, bias2_3.blue, bias2_3.alpha};
-    uniforms.upload_bias2_3(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias2_3", std::array<float, 4>{bias2_3.red, bias2_3.green, bias2_3.blue, bias2_3.alpha});
   }
   if (intervalCount > 2) {
-    uniforms.bias4_5 = {bias4_5.red, bias4_5.green, bias4_5.blue, bias4_5.alpha};
-    uniforms.upload_bias4_5(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias4_5", std::array<float, 4>{bias4_5.red, bias4_5.green, bias4_5.blue, bias4_5.alpha});
   }
   if (intervalCount > 3) {
-    uniforms.bias6_7 = {bias6_7.red, bias6_7.green, bias6_7.blue, bias6_7.alpha};
-    uniforms.upload_bias6_7(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias6_7", std::array<float, 4>{bias6_7.red, bias6_7.green, bias6_7.blue, bias6_7.alpha});
   }
   if (intervalCount > 4) {
-    uniforms.bias8_9 = {bias8_9.red, bias8_9.green, bias8_9.blue, bias8_9.alpha};
-    uniforms.upload_bias8_9(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias8_9", std::array<float, 4>{bias8_9.red, bias8_9.green, bias8_9.blue, bias8_9.alpha});
   }
   if (intervalCount > 5) {
-    uniforms.bias10_11 = {bias10_11.red, bias10_11.green, bias10_11.blue, bias10_11.alpha};
-    uniforms.upload_bias10_11(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias10_11", std::array<float, 4>{bias10_11.red, bias10_11.green, bias10_11.blue, bias10_11.alpha});
   }
   if (intervalCount > 6) {
-    uniforms.bias12_13 = {bias12_13.red, bias12_13.green, bias12_13.blue, bias12_13.alpha};
-    uniforms.upload_bias12_13(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias12_13", std::array<float, 4>{bias12_13.red, bias12_13.green, bias12_13.blue, bias12_13.alpha});
   }
   if (intervalCount > 7) {
-    uniforms.bias14_15 = {bias14_15.red, bias14_15.green, bias14_15.blue, bias14_15.alpha};
-    uniforms.upload_bias14_15(fragmentUniformData);
+    fragmentUniformData->setData(
+        "bias14_15", std::array<float, 4>{bias14_15.red, bias14_15.green, bias14_15.blue, bias14_15.alpha});
   }
-  uniforms.thresholds1_7 = {thresholds1_7.left, thresholds1_7.top, thresholds1_7.right, thresholds1_7.bottom};
-  uniforms.thresholds9_13 = {thresholds9_13.left, thresholds9_13.top, thresholds9_13.right, thresholds9_13.bottom};
-  uniforms.upload_thresholds1_7(fragmentUniformData);
-  uniforms.upload_thresholds9_13(fragmentUniformData);
+  fragmentUniformData->setData(
+      "thresholds1_7", std::array<float, 4>{thresholds1_7.left, thresholds1_7.top,
+                                            thresholds1_7.right, thresholds1_7.bottom});
+  fragmentUniformData->setData(
+      "thresholds9_13", std::array<float, 4>{thresholds9_13.left, thresholds9_13.top,
+                                             thresholds9_13.right, thresholds9_13.bottom});
 }
 }  // namespace tgfx

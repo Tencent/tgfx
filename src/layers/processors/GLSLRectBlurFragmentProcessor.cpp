@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectBlurFragmentProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "core/utils/Log.h"
 
@@ -39,11 +38,12 @@ GLSLRectBlurFragmentProcessor::GLSLRectBlurFragmentProcessor(const Point& halfSi
 
 void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  RectBlurUniformIds uniformIds = {};
-  {
-
-    uniformIds = RectBlurDeclare::All(args.irBuilder);
-  }
+  // The effect's own per-draw constants register here, in the block order the hand-written
+  // registration used.
+  const auto halfSizeOverSigmaValue =
+      args.irBuilder->AddOpUniform("HalfSizeOverSigma", SLType::Float2, ShaderStage::Fragment);
+  const auto colorValue =
+      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
@@ -54,10 +54,10 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   auto ir = args.irBuilder;
   const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
-  const auto halfSize = uniformIds.HalfSizeOverSigma;
+  const auto halfSize = halfSizeOverSigmaValue;
   const auto coverage =
       ShapeBlurRectCoverageOp::Emit(ir,  coord, halfSize);
-  const auto color = uniformIds.Color;
+  const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
   ValueID inputValue = args.inputValue;
@@ -75,9 +75,7 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRectBlurFragmentProcessor::onSetData(UniformData*,
                                               UniformData* fragmentUniformData) const {
-  RectBlurFragmentUniforms uniforms = {};
-  uniforms.HalfSizeOverSigma = {halfSizeOverSigma.x, halfSizeOverSigma.y};
-  uniforms.Color = {color.red, color.green, color.blue, color.alpha};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("HalfSizeOverSigma", std::array<float, 2>{halfSizeOverSigma.x, halfSizeOverSigma.y});
+  fragmentUniformData->setData("Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRoundStrokeRectGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
 namespace tgfx {
@@ -52,7 +51,7 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVar = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        RoundStrokeRectDeclare::Color(args.irBuilder);
+        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -113,10 +112,9 @@ void GLSLRoundStrokeRectGeometryProcessor::setData(UniformData* vertexUniformDat
                                                    FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(uvMatrix.value_or(Matrix::I()), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    RoundStrokeRectFragmentUniforms uniforms = {};
-      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
-                        commonColor->alpha};
-      uniforms.upload(fragmentUniformData);
+    fragmentUniformData->setData(
+        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+                                      commonColor->alpha});
   }
 }
 

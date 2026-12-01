@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLStencilCoverStencilPassGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
@@ -58,7 +57,8 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
   ValueID matrixUniform = INVALID_VALUE_ID;
   {
 
-    matrixUniform = StencilCoverStencilPassDeclare::Matrix(args.irBuilder);
+    matrixUniform =
+        args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
   }
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
@@ -71,8 +71,6 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
 void GLSLStencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData,
                                                            UniformData*,
                                                            FPCoordTransformIter*) const {
-  StencilCoverStencilPassVertexUniforms matrixUniforms = {};
-  matrixUniforms.Matrix = viewMatrix;
-  matrixUniforms.upload(vertexUniformData);
+  vertexUniformData->setData("Matrix", viewMatrix);
 }
 }  // namespace tgfx

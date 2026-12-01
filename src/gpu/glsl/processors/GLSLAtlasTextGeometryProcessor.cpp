@@ -18,7 +18,6 @@
 
 #include "GLSLAtlasTextGeometryProcessor.h"
 #include "gpu/ProgramBuilder.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 
 namespace tgfx {
@@ -43,7 +42,8 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID atlasUniform = INVALID_VALUE_ID;
   {
 
-    atlasUniform = AtlasTextDeclare::atlasSizeInv(args.irBuilder);
+    atlasUniform =
+        args.irBuilder->AddOpUniform("atlasSizeInv", SLType::Float2, ShaderStage::Vertex);
   }
 
   auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
@@ -58,7 +58,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVar = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        AtlasTextDeclare::Color(args.irBuilder);
+        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -129,15 +129,13 @@ void GLSLAtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
                                              UniformData* fragmentUniformData,
                                              FPCoordTransformIter* transformIter) const {
   auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
-  AtlasTextVertexUniforms atlasUniforms = {};
-  atlasUniforms.atlasSizeInv = {atlasSizeInv.x, atlasSizeInv.y};
-  atlasUniforms.upload(vertexUniformData);
+  vertexUniformData->setData("atlasSizeInv",
+                             std::array<float, 2>{atlasSizeInv.x, atlasSizeInv.y});
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    AtlasTextFragmentUniforms uniforms = {};
-      uniforms.Color = {commonColor->red, commonColor->green, commonColor->blue,
-                        commonColor->alpha};
-      uniforms.upload(fragmentUniformData);
+    fragmentUniformData->setData(
+        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+                                      commonColor->alpha});
   }
 }
 }  // namespace tgfx

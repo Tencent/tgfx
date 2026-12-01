@@ -18,7 +18,6 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLHairlineLineGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "gpu/AAType.h"
 #include "gpu/VertexShaderBuilder.h"
@@ -43,14 +42,10 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
-  ValueID matrixUniform = INVALID_VALUE_ID;
-  ValueID colorUniform = INVALID_VALUE_ID;
-  {
-
-    const auto uniformIds = HairlineLineDeclare::All(args.irBuilder);
-    matrixUniform = uniformIds.Matrix;
-    colorUniform = uniformIds.Color;
-  }
+  const auto matrixUniform =
+      args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
+  const auto colorUniform =
+      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   // The position's transform lives in the IR block below; the text path is gone.
   auto edgeVarying = varyingHandler->addVarying("EdgeDistance", SLType::Float);
   // The coverage scale registers before the transform walk, the same position the retired
@@ -84,12 +79,9 @@ void GLSLHairlineLineGeometryProcessor::setData(UniformData* vertexUniformData,
   if (uvMatrix.has_value()) {
     setTransformDataHelper(*uvMatrix, vertexUniformData, transformIter);
   }
-  HairlineLineFragmentUniforms colorUniforms = {};
-  colorUniforms.Color = {color.red, color.green, color.blue, color.alpha};
-  colorUniforms.upload(fragmentUniformData);
-  HairlineLineVertexUniforms matrixUniforms = {};
-  matrixUniforms.Matrix = viewMatrix;
-  matrixUniforms.upload(vertexUniformData);
+  fragmentUniformData->setData(
+      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  vertexUniformData->setData("Matrix", viewMatrix);
   fragmentUniformData->setData("coverageScale", coverage);
 }
 

@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectInnerShadowFragmentProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "GeneratedOperators.h"
 #include "core/utils/Log.h"
 
@@ -42,11 +41,14 @@ GLSLRectInnerShadowFragmentProcessor::GLSLRectInnerShadowFragmentProcessor(
 void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
 
-  RectInnerShadowUniformIds uniformIds = {};
-  {
-
-    uniformIds = RectInnerShadowDeclare::All(args.irBuilder);
-  }
+  // The effect's own per-draw constants register here, in the block order the hand-written
+  // registration used.
+  const auto maskHalfOverSigmaValue =
+      args.irBuilder->AddOpUniform("MaskHalfOverSigma", SLType::Float2, ShaderStage::Fragment);
+  const auto shadowHalfSizeValue =
+      args.irBuilder->AddOpUniform("ShadowHalfSize", SLType::Float2, ShaderStage::Fragment);
+  const auto colorValue =
+      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
 
   const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
   const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]).value;
@@ -58,8 +60,8 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto maskHalf = uniformIds.MaskHalfOverSigma;
-  const auto shadowHalf = uniformIds.ShadowHalfSize;
+  const auto maskHalf = maskHalfOverSigmaValue;
+  const auto shadowHalf = shadowHalfSizeValue;
   const auto blur = ShapeBlurRectCoverageOp::Emit(ir,  maskCoord,
                                                   maskHalf);
   const auto one = ir->CreateConstant(1.0f);
@@ -72,7 +74,7 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto maskCoverageVec =
       ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
   const auto coverage = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, inverted, maskCoverageVec);
-  const auto color = uniformIds.Color;
+  const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
   ValueID inputValue = args.inputValue;
@@ -88,10 +90,8 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRectInnerShadowFragmentProcessor::onSetData(UniformData*,
                                                      UniformData* fragmentUniformData) const {
-  RectInnerShadowFragmentUniforms uniforms = {};
-  uniforms.MaskHalfOverSigma = {maskHalfOverSigma.x, maskHalfOverSigma.y};
-  uniforms.ShadowHalfSize = {shadowHalfSize.x, shadowHalfSize.y};
-  uniforms.Color = {color.red, color.green, color.blue, color.alpha};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("MaskHalfOverSigma", std::array<float, 2>{maskHalfOverSigma.x, maskHalfOverSigma.y});
+  fragmentUniformData->setData("ShadowHalfSize", std::array<float, 2>{shadowHalfSize.x, shadowHalfSize.y});
+  fragmentUniformData->setData("Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

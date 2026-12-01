@@ -18,7 +18,6 @@
 
 #include "gpu/ir/ProgramIREmit.h"
 #include "GLSLStencilCoverCoverPassGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "gpu/VertexShaderBuilder.h"
 
 namespace tgfx {
@@ -44,7 +43,8 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   ValueID matrixUniform = INVALID_VALUE_ID;
   {
 
-    matrixUniform = StencilCoverCoverPassDeclare::Matrix(args.irBuilder);
+    matrixUniform =
+        args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
   }
 
   emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
@@ -54,7 +54,8 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   ValueID colorUniform = INVALID_VALUE_ID;
   {
 
-    colorUniform = StencilCoverCoverPassDeclare::Color(args.irBuilder);
+    colorUniform =
+        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
   }
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
@@ -74,11 +75,8 @@ void GLSLStencilCoverCoverPassGeometryProcessor::setData(
     UniformData* vertexUniformData, UniformData* fragmentUniformData,
     FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
-  StencilCoverCoverPassVertexUniforms matrixUniforms = {};
-  matrixUniforms.Matrix = viewMatrix;
-  matrixUniforms.upload(vertexUniformData);
-  StencilCoverCoverPassFragmentUniforms colorUniforms = {};
-  colorUniforms.Color = {color.red, color.green, color.blue, color.alpha};
-  colorUniforms.upload(fragmentUniformData);
+  vertexUniformData->setData("Matrix", viewMatrix);
+  fragmentUniformData->setData(
+      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

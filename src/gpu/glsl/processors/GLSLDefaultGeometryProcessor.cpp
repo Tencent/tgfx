@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLDefaultGeometryProcessor.h"
-#include "GeneratedProcessorUniforms.h"
 #include "gpu/ir/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
@@ -41,14 +40,13 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
-  DefaultGeometryUniformIds uniformIds = {};
-  {
-
-    // The declaration order (Matrix, then Color below) matches the addUniform calls this replaces,
-    // so the std140 offsets the program prints stay byte-identical.
-    uniformIds = DefaultGeometryDeclare::All(args.irBuilder);
-    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, uniformIds.Matrix);
-  }
+  // The declaration order (Matrix, then Color) keeps the uniform block layout the hand-written
+  // registration produced.
+  const auto matrixValue =
+      args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
+  const auto colorValue =
+      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
 
   emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
 
@@ -88,7 +86,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->SetStage(ShaderStage::Fragment);
     const auto colorOutput = args.outputColorValue = args.irBuilder->InternValue(args.outputColor, SLType::Float4,
                                                          Precision::High, IRValueKind::Local);
-    args.irBuilder->StoreOutput(colorOutput, uniformIds.Color);
+    args.irBuilder->StoreOutput(colorOutput, colorValue);
   }
 
 }
@@ -97,11 +95,8 @@ void GLSLDefaultGeometryProcessor::setData(UniformData* vertexUniformData,
                                            UniformData* fragmentUniformData,
                                            FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(uvMatrix, vertexUniformData, transformIter);
-  DefaultGeometryFragmentUniforms fragmentUniforms = {};
-  fragmentUniforms.Color = {color.red, color.green, color.blue, color.alpha};
-  fragmentUniforms.upload(fragmentUniformData);
-  DefaultGeometryVertexUniforms vertexUniforms = {};
-  vertexUniforms.Matrix = viewMatrix;
-  vertexUniforms.upload(vertexUniformData);
+  fragmentUniformData->setData(
+      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  vertexUniformData->setData("Matrix", viewMatrix);
 }
 }  // namespace tgfx
