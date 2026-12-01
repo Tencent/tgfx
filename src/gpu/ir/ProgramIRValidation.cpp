@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <unordered_set>
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/ir/OperatorManifest.h"
 
@@ -369,9 +370,17 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   // A fragment statement may read the interface values it declares and any value a fragment
   // emitter created, but never a vertex-stage local or expression: the stages compile separately,
   // so the printed body would reference a name the fragment shader never declares.
+  // The walk follows expression arguments: a statement source that names an expression is only the
+  // first hop, and the vertex-stage local it reads may sit several arguments deep.
+  std::vector<ValueID> pending = {};
   for (const auto& statement : program.statements) {
-    const auto id = statement.src;
-    if (id == INVALID_VALUE_ID || id >= program.values.size()) {
+    pending.push_back(statement.src);
+  }
+  std::unordered_set<ValueID> visited = {};
+  while (!pending.empty()) {
+    const auto id = pending.back();
+    pending.pop_back();
+    if (id == INVALID_VALUE_ID || id >= program.values.size() || !visited.insert(id).second) {
       continue;
     }
     const auto& value = program.values[id];
@@ -379,6 +388,11 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
         (value.kind == IRValueKind::Local || value.kind == IRValueKind::Expr)) {
       *error = "a fragment statement reads the vertex-stage value '" + value.debugName + "'";
       return false;
+    }
+    if (value.definingExpr != INVALID_EXPR_ID && value.definingExpr < program.exprs.size()) {
+      for (const auto arg : program.exprs[value.definingExpr].args) {
+        pending.push_back(arg);
+      }
     }
   }
   return ValidateInterface(program.interface, error);

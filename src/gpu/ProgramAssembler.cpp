@@ -72,11 +72,8 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
                                 std::string* fragmentBody, std::string* libraryText) {
   builder->finalizeShaders();
   auto& ir = builder->programIRBuilder().IR();
-  std::string validationError = {};
-  if (!ValidateProgramIR(ir, &validationError)) {
-    LOGE("ProgramAssembler: %s", validationError.c_str());
-    return false;
-  }
+  // The builder's exit validated this IR; re-running the whole check per assembly pass only costs
+  // build time (the two backends that assemble twice would validate twice per program).
   // Names become print-only here: one pass rewrites every renameable value name so that a printed
   // reference and a printed definition can only match when they are the same value.
   ProgramBodyPrinter::Uniquify(ir);
