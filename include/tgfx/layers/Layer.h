@@ -40,6 +40,7 @@ class RegionTransformer;
 class RootLayer;
 class OpaqueContext;
 class GeometryInputSource;
+class ContourInputSource;
 struct LayerStyleSource;
 struct MaskData;
 class BackgroundSource;
@@ -700,9 +701,10 @@ class Layer : public std::enable_shared_from_this<Layer> {
                                           const Matrix3D& relativeMatrix3D);
 
   std::shared_ptr<Image> getContentContourImage(const DrawArgs& args, float contentScale,
-                                                Point* offset, bool* contourMatchesContent,
-                                                bool useTightBounds = false,
-                                                std::optional<Rect>* tightBounds = nullptr);
+                                                Point* offset, bool* contourMatchesContent);
+  std::shared_ptr<ContourInputSource> getContentContourSource(const DrawArgs& args,
+                                                              float contentScale,
+                                                              bool* contourMatchesContent);
 
   // Records the layer's geometry, not what it paints: the contour keeps the geometries no paint
   // captured and the painters with alpha=0. The returned source pairs that one recording's raster

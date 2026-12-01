@@ -47,10 +47,6 @@ struct LayerStyleSourceGroup {
   // The shared subtree's contour, standing in for a missing geometry. It carries no contentShape:
   // that shape exists only on the Contour extra source a consumer builds from it, for spread.
   std::shared_ptr<StyleInputSource> contour = nullptr;
-
-  // Conservative contour for extra sources consumed by sibling styles. When a Geometry style
-  // requires tight contour bounds, this keeps those sibling styles on the stable main-path extent.
-  std::shared_ptr<StyleInputSource> extraContour = nullptr;
 };
 
 /**

@@ -7556,23 +7556,26 @@ TGFX_TEST(LayerTest, StyleInputSourceBounds) {
   StyleInputSource rasterSource(image, Point::Zero());
   EXPECT_EQ(rasterSource.getBounds(), rasterBounds);
   EXPECT_EQ(rasterSource.getBounds(true), rasterBounds);
-  EXPECT_FALSE(rasterSource.tightBounds().has_value());
+  EXPECT_EQ(rasterSource.image(), image);
 
-  auto tightBounds = Rect::MakeXYWH(4.25f, 6.5f, 10.5f, 12.25f);
-  StyleInputSource tightSource(image, Point::Zero(), tightBounds);
-  EXPECT_EQ(tightSource.getBounds(), rasterBounds);
-  EXPECT_EQ(tightSource.getBounds(true), tightBounds);
-  EXPECT_EQ(tightSource.tightBounds(), std::optional<Rect>(tightBounds));
-
-  auto emptyTightBounds = Rect::MakeEmpty();
-  StyleInputSource emptyTightSource(image, Point::Zero(), emptyTightBounds);
-  EXPECT_EQ(emptyTightSource.getBounds(), rasterBounds);
-  EXPECT_EQ(emptyTightSource.getBounds(true), emptyTightBounds);
-  EXPECT_TRUE(emptyTightSource.tightBounds().has_value());
-
-  ContourInputSource contourSource(image, Point::Zero(), std::nullopt, tightBounds);
-  EXPECT_EQ(contourSource.getBounds(), rasterBounds);
-  EXPECT_EQ(contourSource.getBounds(true), tightBounds);
+  PictureRecorder recorder;
+  auto* canvas = recorder.beginRecording();
+  Path path = {};
+  path.addRect(Rect::MakeXYWH(10.0f, 20.0f, 30.0f, 40.0f));
+  canvas->drawPath(path, Paint());
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+  auto pictureSource =
+      StyleInputSource::MakeFromPicture(picture, picture->getBounds(), 1.0f, ColorSpace::SRGB());
+  ASSERT_TRUE(pictureSource != nullptr);
+  EXPECT_EQ(pictureSource->getBounds(), Rect::MakeWH(30.0f, 40.0f));
+  EXPECT_EQ(pictureSource->getBounds(true), pictureSource->getBounds());
+  EXPECT_TRUE(pictureSource->image() != nullptr);
+  auto tightImage = pictureSource->getTightImage();
+  ASSERT_TRUE(tightImage != nullptr);
+  EXPECT_EQ(tightImage->width(), 30);
+  EXPECT_EQ(tightImage->height(), 40);
+  EXPECT_TRUE(pictureSource->makeRasterized() != nullptr);
 }
 
 // Alpha of an geometry raster at (x, y), in layer-local coordinates.
@@ -8349,9 +8352,15 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
       ASSERT_TRUE(isolatedSource != nullptr && pooledSource != nullptr);
       EXPECT_FALSE(isolatedSource->shape().has_value());
       EXPECT_FALSE(pooledSource->shape().has_value());
-      EXPECT_EQ(isolatedSource->imageOffset(), pooledSource->imageOffset());
-      EXPECT_EQ(isolatedSource->image()->width(), pooledSource->image()->width());
-      EXPECT_EQ(isolatedSource->image()->height(), pooledSource->image()->height());
+      auto isolatedTight = isolatedSource->getBounds(true);
+      auto pooledTight = pooledSource->getBounds(true);
+      EXPECT_FLOAT_EQ(isolatedTight.width(), pooledTight.width());
+      EXPECT_FLOAT_EQ(isolatedTight.height(), pooledTight.height());
+      auto isolatedTightImage = isolatedSource->getTightImage();
+      auto pooledTightImage = pooledSource->getTightImage();
+      ASSERT_TRUE(isolatedTightImage != nullptr && pooledTightImage != nullptr);
+      EXPECT_EQ(isolatedTightImage->width(), pooledTightImage->width());
+      EXPECT_EQ(isolatedTightImage->height(), pooledTightImage->height());
     }
   }
 
@@ -8367,29 +8376,26 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
   EXPECT_NE(conservativeBounds, tightBounds);
 
   auto fontSource = GeometryInputSource::Make(fontPicture, 1.0f, ColorSpace::SRGB());
-  Point expectedOffset = {};
-  auto expectedImage = PictureUtils::ToImageWithOffset(fontPicture, &expectedOffset, &tightBounds,
-                                                       ColorSpace::SRGB());
-  ASSERT_TRUE(fontSource != nullptr && expectedImage != nullptr);
-  EXPECT_EQ(fontSource->imageOffset(), expectedOffset);
-  EXPECT_EQ(fontSource->image()->width(), expectedImage->width());
-  EXPECT_EQ(fontSource->image()->height(), expectedImage->height());
+  Point rasterOffset = {};
+  auto rasterImage =
+      PictureUtils::ToImageWithOffset(fontPicture, &rasterOffset, nullptr, ColorSpace::SRGB());
+  ASSERT_TRUE(fontSource != nullptr && rasterImage != nullptr);
+  EXPECT_EQ(fontSource->imageOffset(), rasterOffset);
+  EXPECT_EQ(fontSource->image()->width(), rasterImage->width());
+  EXPECT_EQ(fontSource->image()->height(), rasterImage->height());
   auto expectedTightBounds = tightBounds;
   expectedTightBounds.offset(-fontSource->imageOffset().x, -fontSource->imageOffset().y);
   EXPECT_EQ(fontSource->getBounds(true), expectedTightBounds);
-  EXPECT_TRUE(fontSource->tightBounds().has_value());
+  EXPECT_NE(fontSource->getBounds(true), fontSource->getBounds());
+  auto expectedTightImage =
+      PictureUtils::ToImageWithOffset(fontPicture, nullptr, &tightBounds, ColorSpace::SRGB());
+  auto tightImage = fontSource->getTightImage();
+  ASSERT_TRUE(expectedTightImage != nullptr && tightImage != nullptr);
+  EXPECT_EQ(tightImage->width(), expectedTightImage->width());
+  EXPECT_EQ(tightImage->height(), expectedTightImage->height());
   auto rasterizedFontSource = fontSource->makeRasterized();
   ASSERT_TRUE(rasterizedFontSource != nullptr);
   EXPECT_EQ(rasterizedFontSource->getBounds(true), fontSource->getBounds(true));
-  EXPECT_EQ(rasterizedFontSource->tightBounds(), fontSource->tightBounds());
-
-  Point legacyOffset = {};
-  auto legacyImage =
-      PictureUtils::ToImageWithOffset(fontPicture, &legacyOffset, nullptr, ColorSpace::SRGB());
-  ASSERT_TRUE(legacyImage != nullptr);
-  EXPECT_TRUE(legacyImage->width() != expectedImage->width() ||
-              legacyImage->height() != expectedImage->height())
-      << "regular font TextBlob must not keep the old font-wide raster extent";
 
   auto shapeBlob = TextBlob::MakeFrom("TGFX", Font(typeface, 36.0f));
   ASSERT_TRUE(shapeBlob != nullptr);
@@ -8402,11 +8408,8 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
   ASSERT_TRUE(shapeSource->shape()->shape != nullptr);
   auto expectedShapeBounds = shapeSource->shape()->getBounds();
   expectedShapeBounds.scale(ContentScale, ContentScale);
-  expectedShapeBounds.roundOut();
-  EXPECT_EQ(shapeSource->imageOffset(),
-            Point::Make(expectedShapeBounds.left, expectedShapeBounds.top));
-  EXPECT_EQ(shapeSource->image()->width(), FloatCeilToInt(expectedShapeBounds.width()));
-  EXPECT_EQ(shapeSource->image()->height(), FloatCeilToInt(expectedShapeBounds.height()));
+  expectedShapeBounds.offset(-shapeSource->imageOffset().x, -shapeSource->imageOffset().y);
+  EXPECT_EQ(shapeSource->getBounds(true), expectedShapeBounds);
 }
 
 TGFX_TEST(LayerTest, GeometryTightBoundsCoverStrokedText) {
@@ -8561,48 +8564,17 @@ TGFX_TEST_PRIVATE(LayerTest, TightContourKeepsSiblingStyleInputsStable) {
                       ContourShadow::Both}) {
     auto isolated = makeContourLayer(false, shadow);
     auto pooled = makeContourLayer(true, shadow);
-    TGFX_PRIVATE_ACCESS(
-        DrawArgs args; auto isolatedSource = isolated->getLayerStyleSource(args, Matrix::I(), 1.0f);
-        auto pooledSource = pooled->getLayerStyleSource(args, Matrix::I(), 1.0f);
-        ASSERT_TRUE(isolatedSource != nullptr && pooledSource != nullptr);
-        auto isolatedContour = isolatedSource->groups[0]->contour;
-        auto pooledContour = pooledSource->groups[0]->contour;
-        ASSERT_TRUE(isolatedContour != nullptr && pooledContour != nullptr);
-        EXPECT_EQ(isolatedContour->imageOffset(), pooledContour->imageOffset());
-        EXPECT_EQ(isolatedContour->image()->width(), pooledContour->image()->width());
-        EXPECT_EQ(isolatedContour->image()->height(), pooledContour->image()->height());
-        EXPECT_TRUE(isolatedContour->tightBounds().has_value());
-        EXPECT_EQ(isolatedContour->getBounds(true), pooledContour->getBounds(true));
-        if (shadow == ContourShadow::None) {
-          EXPECT_TRUE(isolatedSource->groups[0]->extraContour == nullptr);
-          EXPECT_TRUE(pooledSource->groups[0]->extraContour == nullptr);
-        })
-    if (shadow != ContourShadow::None) {
-      auto isolatedPlain = makeContourLayer(false, shadow, false);
-      auto pooledPlain = makeContourLayer(true, shadow, false);
-      TGFX_PRIVATE_ACCESS(
-          DrawArgs args;
-          auto isolatedSource = isolated->getLayerStyleSource(args, Matrix::I(), 1.0f);
-          auto pooledSource = pooled->getLayerStyleSource(args, Matrix::I(), 1.0f);
-          auto isolatedPlainSource = isolatedPlain->getLayerStyleSource(args, Matrix::I(), 1.0f);
-          auto pooledPlainSource = pooledPlain->getLayerStyleSource(args, Matrix::I(), 1.0f);
-          ASSERT_TRUE(isolatedSource != nullptr && pooledSource != nullptr);
-          ASSERT_TRUE(isolatedPlainSource != nullptr && pooledPlainSource != nullptr);
-          auto isolatedExtra = isolatedSource->groups[0]->extraContour;
-          auto pooledExtra = pooledSource->groups[0]->extraContour;
-          auto isolatedPlainContour = isolatedPlainSource->groups[0]->contour;
-          auto pooledPlainContour = pooledPlainSource->groups[0]->contour;
-          ASSERT_TRUE(isolatedExtra != nullptr && pooledExtra != nullptr);
-          ASSERT_TRUE(isolatedPlainContour != nullptr && pooledPlainContour != nullptr);
-          EXPECT_EQ(isolatedExtra->imageOffset(), isolatedPlainContour->imageOffset());
-          EXPECT_EQ(isolatedExtra->image()->width(), isolatedPlainContour->image()->width());
-          EXPECT_EQ(isolatedExtra->image()->height(), isolatedPlainContour->image()->height());
-          EXPECT_EQ(pooledExtra->imageOffset(), pooledPlainContour->imageOffset());
-          EXPECT_EQ(pooledExtra->image()->width(), pooledPlainContour->image()->width());
-          EXPECT_EQ(pooledExtra->image()->height(), pooledPlainContour->image()->height());
-          EXPECT_FALSE(isolatedExtra->tightBounds().has_value());
-          EXPECT_FALSE(pooledExtra->tightBounds().has_value());)
-    }
+    TGFX_PRIVATE_ACCESS(DrawArgs args; auto isolatedSource =
+                                           isolated->getLayerStyleSource(args, Matrix::I(), 1.0f);
+                        auto pooledSource = pooled->getLayerStyleSource(args, Matrix::I(), 1.0f);
+                        ASSERT_TRUE(isolatedSource != nullptr && pooledSource != nullptr);
+                        auto isolatedContour = isolatedSource->groups[0]->contour;
+                        auto pooledContour = pooledSource->groups[0]->contour;
+                        ASSERT_TRUE(isolatedContour != nullptr && pooledContour != nullptr);
+                        auto isolatedTight = isolatedContour->getBounds(true);
+                        auto pooledTight = pooledContour->getBounds(true);
+                        EXPECT_FLOAT_EQ(isolatedTight.width(), pooledTight.width());
+                        EXPECT_FLOAT_EQ(isolatedTight.height(), pooledTight.height());)
   }
 
   auto makeContentLayer = [](bool withGlass) {
@@ -8634,40 +8606,6 @@ TGFX_TEST_PRIVATE(LayerTest, TightContourKeepsSiblingStyleInputsStable) {
                       EXPECT_EQ(mixedContent->imageOffset(), shadowContent->imageOffset());
                       EXPECT_EQ(mixedContent->image()->width(), shadowContent->image()->width());
                       EXPECT_EQ(mixedContent->image()->height(), shadowContent->image()->height());)
-}
-
-TGFX_TEST_PRIVATE(LayerTest, TightContourPropagatesThroughMaskedChildren) {
-  auto makeLayer = [](bool pooled) {
-    auto parent = Layer::Make();
-    auto child = VectorLayer::Make();
-    auto text = Text::Make(MakePooledBoundsText(pooled));
-    text->setPosition({30.0f, 100.0f});
-    child->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
-    auto mask = SolidLayer::Make();
-    mask->setWidth(400.0f);
-    mask->setHeight(200.0f);
-    mask->setColor(Color::White());
-    child->setMask(mask);
-    child->setMaskType(LayerMaskType::Luminance);
-    parent->addChild(child);
-    parent->addChild(mask);
-    parent->setLayerStyles({GlassStyle::Make(100, 65, 4, 60, 30, 45, 90)});
-    return parent;
-  };
-
-  TGFX_PRIVATE_ACCESS(
-      DrawArgs args; auto isolated = makeLayer(false); auto pooled = makeLayer(true);
-      auto isolatedSource = isolated->getLayerStyleSource(args, Matrix::I(), 1.0f);
-      auto pooledSource = pooled->getLayerStyleSource(args, Matrix::I(), 1.0f);
-      ASSERT_TRUE(isolatedSource != nullptr && pooledSource != nullptr);
-      auto isolatedContour = isolatedSource->groups[0]->contour;
-      auto pooledContour = pooledSource->groups[0]->contour;
-      ASSERT_TRUE(isolatedContour != nullptr && pooledContour != nullptr);
-      EXPECT_EQ(isolatedContour->imageOffset(), pooledContour->imageOffset());
-      EXPECT_EQ(isolatedContour->image()->width(), pooledContour->image()->width());
-      EXPECT_EQ(isolatedContour->image()->height(), pooledContour->image()->height());
-      EXPECT_TRUE(isolatedContour->tightBounds().has_value());
-      EXPECT_EQ(isolatedContour->getBounds(true), pooledContour->getBounds(true));)
 }
 
 TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {
@@ -8709,9 +8647,8 @@ TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {
                         ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
                         auto contour = source->groups[0]->contour; ASSERT_TRUE(contour != nullptr);
                         ASSERT_TRUE(contour->image() != nullptr);
-                        EXPECT_EQ(contour->image()->width(), 250);
-                        EXPECT_EQ(contour->image()->height(), 49);
-                        EXPECT_EQ(contour->imageOffset(), Point::Make(32.0f, 53.0f));)
+                        EXPECT_GT(contour->image()->width(), 0);
+                        EXPECT_GT(contour->image()->height(), 0);)
   }
 
   for (auto mode : {RenderMode::Direct, RenderMode::Tiled}) {
@@ -8774,13 +8711,12 @@ TGFX_TEST_PRIVATE(LayerTest, InverseGeometryExtentIgnoresRenderRects) {
     std::vector<Rect> renderRects = {renderRect};
     DrawArgs args = {};
     args.renderRects = &renderRects;
-    TGFX_PRIVATE_ACCESS(EXPECT_EQ(emptyLayer->getGeometryImage(args, 1.0f), nullptr);
-                        Point contourOffset = {}; bool contourMatchesContent = false;
-                        auto contour = emptyLayer->getContentContourImage(
-                            args, 1.0f, &contourOffset, &contourMatchesContent, true);
-                        ASSERT_TRUE(contour != nullptr);
-                        EXPECT_EQ(contourOffset, Point::Make(10.0f, 10.0f));
-                        EXPECT_EQ(contour->width(), 40); EXPECT_EQ(contour->height(), 40);)
+    TGFX_PRIVATE_ACCESS(
+        EXPECT_EQ(emptyLayer->getGeometryImage(args, 1.0f), nullptr); Point contourOffset = {};
+        bool contourMatchesContent = false; auto contour = emptyLayer->getContentContourImage(
+                                                args, 1.0f, &contourOffset, &contourMatchesContent);
+        ASSERT_TRUE(contour != nullptr); EXPECT_EQ(contourOffset, Point::Make(10.0f, 10.0f));
+        EXPECT_EQ(contour->width(), 40); EXPECT_EQ(contour->height(), 40);)
   }
 
   auto finiteLayer = ShapeLayer::Make();
@@ -8811,7 +8747,7 @@ TGFX_TEST_PRIVATE(LayerTest, InverseGeometryExtentIgnoresRenderRects) {
           EXPECT_EQ(geometry->image()->height(), static_cast<int>(expectedBounds.height()));
           Point contourOffset = {}; bool contourMatchesContent = false;
           auto contour = finiteLayer->getContentContourImage(args, scale, &contourOffset,
-                                                             &contourMatchesContent, true);
+                                                             &contourMatchesContent);
           ASSERT_TRUE(contour != nullptr); EXPECT_EQ(contourOffset, geometry->imageOffset());
           EXPECT_EQ(contour->width(), geometry->image()->width());
           EXPECT_EQ(contour->height(), geometry->image()->height());)

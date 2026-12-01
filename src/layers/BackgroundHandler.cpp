@@ -420,26 +420,18 @@ const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
       continue;
     }
     if (group->content != nullptr && group->content->image() != nullptr) {
-      group->content = std::make_shared<StyleInputSource>(group->content->image()->makeRasterized(),
-                                                          group->content->imageOffset(),
-                                                          group->content->tightBounds());
+      group->content = group->content->makeRasterized();
     }
     if (group->contour != nullptr && group->contour->image() != nullptr) {
-      group->contour = std::make_shared<ContourInputSource>(
-          group->contour->image()->makeRasterized(), group->contour->imageOffset(), std::nullopt,
-          group->contour->tightBounds());
-    }
-    if (group->extraContour != nullptr && group->extraContour->image() != nullptr) {
-      group->extraContour = std::make_shared<ContourInputSource>(
-          group->extraContour->image()->makeRasterized(), group->extraContour->imageOffset(),
-          std::nullopt, group->extraContour->tightBounds());
+      group->contour = group->contour->makeRasterized();
     }
     if (group->geometry == nullptr || group->geometry->image() == nullptr) {
       continue;
     }
     if (geometryRecording != group->geometry->image()) {
       geometryRecording = group->geometry->image();
-      rasterizedGeometry = group->geometry->makeRasterized();
+      rasterizedGeometry =
+          std::static_pointer_cast<GeometryInputSource>(group->geometry->makeRasterized());
     }
     group->geometry = rasterizedGeometry;
   }
@@ -528,18 +520,15 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   styleInput.extraSources.push_back(
       std::make_shared<StyleInputSource>(std::move(bgImage), backgroundOffset));
   if ((sourceFlags & static_cast<uint32_t>(LayerStyleExtraSourceType::Contour)) != 0) {
-    auto* contourSource =
-        group->extraContour != nullptr ? group->extraContour.get() : group->contour.get();
+    auto* contourSource = group->contour.get();
     std::shared_ptr<Image> contourImage = nullptr;
     Point contourOffset = {};
-    std::optional<Rect> contourBounds = std::nullopt;
     if (contourSource != nullptr) {
       contourImage = contourSource->image();
       contourOffset = contourSource->imageOffset() - contentOffset;
-      contourBounds = contourSource->tightBounds();
     }
     styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-        std::move(contourImage), contourOffset, source->contentShape, contourBounds));
+        std::move(contourImage), contourOffset, source->contentShape));
   }
 
   // On the first pass that needs it, rasterize the style's output once and cache it; every
