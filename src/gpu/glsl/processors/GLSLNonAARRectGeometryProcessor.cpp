@@ -117,10 +117,6 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->StoreOutput(coverageOutput, coverage4);
   }
 
-  // Fragment shader - evaluate round rect shape using the shared SDF. The stroke form rides the
-  // function's runtime flag as a literal, so the driver folds the arm this draw does not use.
-  if (stroke) {
-}
 }
 
 void GLSLNonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,

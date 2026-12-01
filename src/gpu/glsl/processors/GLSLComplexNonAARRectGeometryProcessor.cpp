@@ -120,11 +120,6 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->StoreOutput(coverageOutput, coverage4);
   }
 
-  // Fragment shader - evaluate the per-corner round rect through the shared SDF. The stroke form
-  // rides the function's runtime flag as a literal, so the driver folds the arm this draw does
-  // not use.
-  if (stroke) {
-}
 }
 
 void GLSLComplexNonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,

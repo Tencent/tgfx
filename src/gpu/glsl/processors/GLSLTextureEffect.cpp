@@ -98,8 +98,6 @@ void GLSLTextureEffect::emitCode(EmitArgs& args) const {
   } else {
     emitDefaultTextureCode(args);
   }
-  if (textureProxy->isAlphaOnly()) {
-}
 }
 
 void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
