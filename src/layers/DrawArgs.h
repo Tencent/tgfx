@@ -69,7 +69,9 @@ class DrawArgs {
   OpaqueContext* opaqueContext = nullptr;
 
   // Whether nested contour recordings should use their drawn geometry instead of conservative
-  // bounds. Set only while recording a Geometry-sourced layer style.
+  // bounds. Consumers query the resulting source through StyleInputSource::getBounds(true); this
+  // recording flag is still required for masked/child contours because their tight geometry is lost
+  // once the nested picture is rasterized.
   bool useTightContourBounds = false;
 
   // Active background handler: BackgroundCapturer / BackgroundConsumer / NoOp(). Set to

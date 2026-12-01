@@ -289,8 +289,9 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
       context ? context->gpu()->limits()->maxTextureDimension2D : DefaultMaxTextureSize;
   auto contentWidth = static_cast<float>(contentImage->width());
   auto contentHeight = static_cast<float>(contentImage->height());
-  auto origWidth = contentWidth / input.contentScale;
-  auto origHeight = contentHeight / input.contentScale;
+  auto contentBounds = input.content->getBounds(true);
+  auto origWidth = contentBounds.width() / input.contentScale;
+  auto origHeight = contentBounds.height() / input.contentScale;
   auto origBounds = Rect::MakeWH(origWidth, origHeight);
   if (origBounds.isEmpty()) {
     return;

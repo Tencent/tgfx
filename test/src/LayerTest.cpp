@@ -7548,6 +7548,25 @@ static std::shared_ptr<Rectangle> MakeRectElement(const Rect& bounds) {
   return rect;
 }
 
+TGFX_TEST(LayerTest, StyleInputSourceBounds) {
+  auto image = MakeImage("resources/apitest/checker_128.png");
+  ASSERT_TRUE(image != nullptr);
+  auto rasterBounds =
+      Rect::MakeWH(static_cast<float>(image->width()), static_cast<float>(image->height()));
+  StyleInputSource rasterSource(image, Point::Zero());
+  EXPECT_EQ(rasterSource.getBounds(), rasterBounds);
+  EXPECT_EQ(rasterSource.getBounds(true), rasterBounds);
+
+  auto tightBounds = Rect::MakeXYWH(4.0f, 6.0f, 10.0f, 12.0f);
+  StyleInputSource tightSource(image, Point::Zero(), tightBounds);
+  EXPECT_EQ(tightSource.getBounds(), rasterBounds);
+  EXPECT_EQ(tightSource.getBounds(true), tightBounds);
+
+  ContourInputSource contourSource(image, Point::Zero(), std::nullopt, tightBounds);
+  EXPECT_EQ(contourSource.getBounds(), rasterBounds);
+  EXPECT_EQ(contourSource.getBounds(true), tightBounds);
+}
+
 // Alpha of an geometry raster at (x, y), in layer-local coordinates.
 static int GeometryAlphaAt(const std::vector<int>& raster, int x, int y) {
   if (x < 0 || y < 0 || x >= GeometryProbeSize || y >= GeometryProbeSize ||
@@ -8347,6 +8366,9 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
   EXPECT_EQ(fontSource->imageOffset(), expectedOffset);
   EXPECT_EQ(fontSource->image()->width(), expectedImage->width());
   EXPECT_EQ(fontSource->image()->height(), expectedImage->height());
+  auto rasterizedFontSource = fontSource->makeRasterized();
+  ASSERT_TRUE(rasterizedFontSource != nullptr);
+  EXPECT_EQ(rasterizedFontSource->getBounds(true), fontSource->getBounds(true));
 
   Point legacyOffset = {};
   auto legacyImage =

@@ -64,7 +64,7 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::makeRasterized() const
   }
   // Only the raster changes; the offset and the shape describe the same recording as before.
   return std::shared_ptr<GeometryInputSource>(
-      new GeometryInputSource(image()->makeRasterized(), imageOffset(), shape()));
+      new GeometryInputSource(image()->makeRasterized(), imageOffset(), shape(), getBounds(true)));
 }
 
 }  // namespace tgfx

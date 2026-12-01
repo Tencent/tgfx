@@ -2110,11 +2110,13 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
     // The Contour extra source is the shared contour; its contentShape is the legacy spread outline
     // derived from the shared content side, so it is not this raster's own shape.
     auto contourImage = group->contour != nullptr ? group->contour->image() : nullptr;
+    auto contourBounds =
+        group->contour != nullptr ? group->contour->getBounds(true) : Rect::MakeEmpty();
     auto contourOffset = contourImage
                              ? group->contour->imageOffset() - styleInput.content->imageOffset()
                              : Point::Zero();
     styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-        std::move(contourImage), contourOffset, source->contentShape));
+        std::move(contourImage), contourOffset, source->contentShape, contourBounds));
   }
   layerStyle->draw(canvas, styleInput, alpha);
 }

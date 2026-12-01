@@ -23,6 +23,7 @@
 #include <vector>
 #include "tgfx/core/Image.h"
 #include "tgfx/core/Point.h"
+#include "tgfx/core/Rect.h"
 #include "tgfx/layers/layerstyles/StyledShape.h"
 
 namespace tgfx {
@@ -54,9 +55,11 @@ class StyleInputSource {
    * @param image The source image.
    * @param imageOffset The top-left corner of the source image, in the frame its role implies. See
    *                    imageOffset().
+   * @param tightBounds Optional exact source bounds in image pixels; empty uses the image extent.
    */
-  StyleInputSource(std::shared_ptr<Image> image, Point imageOffset)
-      : _type(Type::Base), _image(std::move(image)), _imageOffset(imageOffset) {
+  StyleInputSource(std::shared_ptr<Image> image, Point imageOffset, Rect tightBounds = {})
+      : _type(Type::Base), _image(std::move(image)), _imageOffset(imageOffset),
+        _tightBounds(tightBounds) {
   }
 
   virtual ~StyleInputSource() = default;
@@ -79,15 +82,32 @@ class StyleInputSource {
     return _imageOffset;
   }
 
+  /**
+   * Returns the source extent in the image's pixel frame. When computeTightBounds is true, a
+   * source that carries exact bounds returns those bounds; otherwise the raster extent is used.
+   */
+  virtual Rect getBounds(bool computeTightBounds = false) const {
+    if (computeTightBounds && !_tightBounds.isEmpty()) {
+      return _tightBounds;
+    }
+    if (_image == nullptr) {
+      return Rect::MakeEmpty();
+    }
+    return Rect::MakeWH(static_cast<float>(_image->width()), static_cast<float>(_image->height()));
+  }
+
  protected:
-  StyleInputSource(Type type, std::shared_ptr<Image> image, Point imageOffset)
-      : _type(type), _image(std::move(image)), _imageOffset(imageOffset) {
+  StyleInputSource(Type type, std::shared_ptr<Image> image, Point imageOffset,
+                   Rect tightBounds = {})
+      : _type(type), _image(std::move(image)), _imageOffset(imageOffset),
+        _tightBounds(tightBounds) {
   }
 
  private:
   Type _type = Type::Base;
   std::shared_ptr<Image> _image;
   Point _imageOffset = {};
+  Rect _tightBounds = {};
 };
 
 /**
@@ -116,8 +136,9 @@ class GeometryInputSource : public StyleInputSource {
 
  private:
   GeometryInputSource(std::shared_ptr<Image> image, Point imageOffset,
-                      std::optional<StyledShape> shape)
-      : StyleInputSource(Type::Geometry, std::move(image), imageOffset), _shape(std::move(shape)) {
+                      std::optional<StyledShape> shape, Rect tightBounds = {})
+      : StyleInputSource(Type::Geometry, std::move(image), imageOffset, tightBounds),
+        _shape(std::move(shape)) {
   }
 
   std::optional<StyledShape> _shape = std::nullopt;
@@ -134,10 +155,11 @@ class ContourInputSource : public StyleInputSource {
    * @param image The rasterized contour image.
    * @param imageOffset The contour image's top-left corner; see imageOffset() for its frame.
    * @param contentShape The content shape this contour's spread fallback was derived from.
+   * @param tightBounds Optional exact contour bounds in image pixels; empty uses the image extent.
    */
   ContourInputSource(std::shared_ptr<Image> image, Point imageOffset,
-                     std::optional<StyledShape> contentShape = std::nullopt)
-      : StyleInputSource(Type::Contour, std::move(image), imageOffset),
+                     std::optional<StyledShape> contentShape = std::nullopt, Rect tightBounds = {})
+      : StyleInputSource(Type::Contour, std::move(image), imageOffset, tightBounds),
         _contentShape(std::move(contentShape)) {
   }
 
