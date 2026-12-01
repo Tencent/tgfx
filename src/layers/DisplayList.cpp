@@ -930,6 +930,7 @@ void DisplayList::invalidateTreeTiles(const std::vector<Rect>& dirtyRegions,
       if (drawRect.intersect(dirtyRect)) {
         DrawTask task(tile, _tileSize, drawRect);
         task.setTreeLevel(key.level);
+        task.setCoversTiles(drawRect == tileRect);
         tileTasks->push_back(std::move(task));
       }
     }
@@ -1025,7 +1026,14 @@ void DisplayList::invalidateCurrentGridTiles(const std::vector<Rect>& dirtyRegio
     auto tiles =
         GetGridTilesUnderRect(tilePool.get(), _zoomScaleInt, _tileSize, dirtyRect, &continuous);
     if (continuous && viewportRect.contains(dirtyRect)) {
-      tileTasks->emplace_back(std::move(tiles), _tileSize, dirtyRect);
+      // A patch that covers whole tiles can be judged blank like a full rasterization, but only
+      // when it covers every tile of the task.
+      auto coversTiles = std::all_of(tiles.begin(), tiles.end(), [&](const auto& tile) {
+        return dirtyRect.contains(tile->getTileRect(_tileSize));
+      });
+      DrawTask task(std::move(tiles), _tileSize, dirtyRect);
+      task.setCoversTiles(coversTiles);
+      tileTasks->push_back(std::move(task));
       continue;
     }
     for (auto& tile : tiles) {
@@ -1044,7 +1052,9 @@ void DisplayList::invalidateCurrentGridTiles(const std::vector<Rect>& dirtyRegio
       // The unclipped dirty rect is used here so that a tile straddling the viewport edge does not
       // keep stale pixels in the part outside the viewport.
       if (drawRect.intersect(dirtyRect)) {
-        tileTasks->emplace_back(tile, _tileSize, drawRect);
+        DrawTask task(tile, _tileSize, drawRect);
+        task.setCoversTiles(drawRect == tileRect);
+        tileTasks->push_back(std::move(task));
       }
     }
   }

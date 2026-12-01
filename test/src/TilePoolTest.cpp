@@ -481,6 +481,36 @@ TGFX_TEST_PRIVATE(TilePoolTest, MaxTileCountCapsTheFallbackLevels) {
                       EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 84u));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, WholeTilePatchRecyclesBlankTiles) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  // One layer fills the right half so the frame keeps a screen task without the left tile, and one
+  // covers the top-left tile exactly.
+  auto right = MakeSolid(256, 512, Color::Blue());
+  right->setMatrix(Matrix::MakeTrans(256, 0));
+  displayList->root()->addChild(right);
+  auto leftTile = MakeSolid(256, 256, Color::Red());
+  displayList->root()->addChild(leftTile);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(auto scaleInt = displayList->_zoomScaleInt; EXPECT_NE(
+                          displayList->tilePool->find(TileKey::MakeGrid(0, 0, scaleInt)), nullptr);
+                      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u));
+
+  // Hiding the left layer dirties exactly the tile it covered, so the patch redraws that tile whole
+  // and the empty result frees the slot instead of leaving it for the eviction.
+  leftTile->setVisible(false);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(
+      auto patchedScaleInt = displayList->_zoomScaleInt;
+      EXPECT_EQ(displayList->tilePool->find(TileKey::MakeGrid(0, 0, patchedScaleInt)), nullptr);
+      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 3u));
+}
+
 TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomHandsTheGridToTheTreeLevel) {
   ContextScope scope;
   auto context = scope.getContext();
