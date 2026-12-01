@@ -290,8 +290,10 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   auto contentWidth = static_cast<float>(contentImage->width());
   auto contentHeight = static_cast<float>(contentImage->height());
   auto contentBounds = input.content->getBounds(true);
-  auto origWidth = contentBounds.width() / input.contentScale;
-  auto origHeight = contentBounds.height() / input.contentScale;
+  // Glass evaluates on a raster pixel grid; keep its physical extent on that same grid while still
+  // deriving it from the exact source bounds.
+  auto origWidth = std::ceil(contentBounds.width()) / input.contentScale;
+  auto origHeight = std::ceil(contentBounds.height()) / input.contentScale;
   auto origBounds = Rect::MakeWH(origWidth, origHeight);
   if (origBounds.isEmpty()) {
     return;
