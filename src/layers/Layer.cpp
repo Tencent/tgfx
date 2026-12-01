@@ -1947,6 +1947,16 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
           needContent[i] = false;
         }
         group->contour = std::move(contourSource);
+        if (bucketNeedsGeometry[i]) {
+          // Geometry consumers use the tight contour above; sibling styles keep the conservative
+          // raster extent so adding Glass cannot change their mask/edge sampling.
+          Point extraOffset = {};
+          auto extraImage =
+              getContentContourImage(drawArgs, contentScale, &extraOffset, nullptr, false);
+          if (extraImage != nullptr) {
+            group->extraContour = std::make_shared<ContourInputSource>(extraImage, extraOffset);
+          }
+        }
       }
     }
 
@@ -2123,13 +2133,15 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
   if (HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour)) {
     // The Contour extra source is the shared contour; its contentShape is the legacy spread outline
     // derived from the shared content side, so it is not this raster's own shape.
-    auto contourImage = group->contour != nullptr ? group->contour->image() : nullptr;
+    auto* contourSource =
+        group->extraContour != nullptr ? group->extraContour.get() : group->contour.get();
+    auto contourImage = contourSource != nullptr ? contourSource->image() : nullptr;
     std::optional<Rect> contourBounds = std::nullopt;
-    if (group->contour != nullptr) {
-      contourBounds = group->contour->tightBounds();
+    if (contourSource != nullptr) {
+      contourBounds = contourSource->tightBounds();
     }
     auto contourOffset = contourImage
-                             ? group->contour->imageOffset() - styleInput.content->imageOffset()
+                             ? contourSource->imageOffset() - styleInput.content->imageOffset()
                              : Point::Zero();
     styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
         std::move(contourImage), contourOffset, source->contentShape, contourBounds));
