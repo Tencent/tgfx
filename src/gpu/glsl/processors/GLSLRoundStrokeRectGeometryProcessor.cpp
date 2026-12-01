@@ -52,15 +52,15 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVar = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        args.irBuilder != nullptr ? RoundStrokeRectDeclare::Color(args.irBuilder)
-                                                : INVALID_VALUE_ID;
+        RoundStrokeRectDeclare::Color(args.irBuilder);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     if (aaType == AAType::Coverage) {
       emitVaryingIR(args, coverageVar, ShaderVar(inCoverage));

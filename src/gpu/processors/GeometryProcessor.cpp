@@ -86,7 +86,8 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
                                                          varying.value());
     // For perspective: pass vec3 directly, division happens in fragment shader.
     // For non-perspective: compute vec2 directly as an optimization.
-    if (args.irBuilder != nullptr) {
+    {
+
       auto sourceKind = IRValueKind::Local;
       for (const auto& attribute : args.irBuilder->IR().interface.attributes) {
         if (attribute.name == uvCoordsVar.name()) {

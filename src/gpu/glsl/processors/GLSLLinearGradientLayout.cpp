@@ -32,7 +32,7 @@ void GLSLLinearGradientLayout::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
-  if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID) {
+  if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
     const auto t = LinearGradientOp::Emit(ir, coord);

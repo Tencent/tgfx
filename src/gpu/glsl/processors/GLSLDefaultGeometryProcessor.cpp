@@ -42,7 +42,8 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   DefaultGeometryUniformIds uniformIds = {};
-  if (args.irBuilder != nullptr) {
+  {
+
     // The declaration order (Matrix, then Color below) matches the addUniform calls this replaces,
     // so the std140 offsets the program prints stay byte-identical.
     uniformIds = DefaultGeometryDeclare::All(args.irBuilder);
@@ -53,7 +54,8 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
 
   if (aa == AAType::Coverage) {
     auto coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
-    if (args.irBuilder != nullptr) {
+    {
+
       const auto coverageVarying =
           args.irBuilder->AddVarying({coverageVar.name(), coverageVar.type(), Precision::High, 0});
       const auto coverageValue = args.irBuilder->InternValue(
@@ -69,7 +71,8 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
       args.irBuilder->Assign({coverageOutput, ""}, coverage4);
     }
   } else {
-    if (args.irBuilder != nullptr) {
+    {
+
       args.irBuilder->SetStage(ShaderStage::Fragment);
       const auto one = args.irBuilder->CreateConstant(1.0f);
       const auto coverage4 = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
@@ -80,7 +83,8 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
     }
   }
 
-  if (args.irBuilder != nullptr) {
+  {
+
     args.irBuilder->SetStage(ShaderStage::Fragment);
     const auto colorOutput = args.outputColorValue = args.irBuilder->InternValue(args.outputColor, SLType::Float4,
                                                          Precision::High, IRValueKind::Local);

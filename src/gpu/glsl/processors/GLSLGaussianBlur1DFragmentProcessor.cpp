@@ -67,7 +67,8 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // uniform slots. The set is declared for every program form (the linked call and the inline
   // loop both read it through tgfxKernelWeight), so EnsureUniforms runs before the path split;
   // it is idempotent, so the Emit call below finds the registration already done.
-  if (args.irBuilder != nullptr) {
+  {
+
     GaussianBlur1DOp::EnsureUniforms(args.irBuilder);
   }
 
@@ -142,7 +143,8 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // The slow path (any child that is not a single tiled read): a runtime loop over one child
   // evaluation, the same shape the text loop had. The child fires once inside the loop body;
   // its coordinate resolves through the tap coordinate local the loop updates each iteration.
-  if (args.irBuilder != nullptr) {
+  {
+
     if (args.transformedCoords != nullptr) {
       auto childCoords = args.transformedCoords->childInputs(0);
       if (childCoords.count() >= 1 && childCoords[0].type() == SLType::Float2) {

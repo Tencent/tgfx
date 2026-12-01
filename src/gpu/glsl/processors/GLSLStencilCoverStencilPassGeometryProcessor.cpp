@@ -56,7 +56,8 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     matrixUniform = StencilCoverStencilPassDeclare::Matrix(args.irBuilder);
   }
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex

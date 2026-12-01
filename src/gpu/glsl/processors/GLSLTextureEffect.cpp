@@ -85,7 +85,7 @@ void GLSLTextureEffect::emitCode(EmitArgs& args) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // emit a transparent color as the output color.
-    if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID) {
+    if (args.outputValue != INVALID_VALUE_ID) {
       const auto transparent = zeroColorIR(args.irBuilder);
       if (transparent != INVALID_VALUE_ID) {
         args.irBuilder->StoreOutput(args.outputValue, transparent);
@@ -132,7 +132,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     const auto read = fragBuilder->readTexture(
         textureSampler, texCoordName, strictSubsetValue, subsetValue, &recorded, args.irBuilder,
         args.samplerValue(textureSampler), (*args.transformedCoords)[0].type());
-    if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID &&
+    if (args.outputValue != INVALID_VALUE_ID &&
         read.value != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
       // IR must record the same call or the printed body skips the modulation entirely.
@@ -258,9 +258,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
     recordSample(1, chromaCoord, "yuv", "ra", "yz", SLType::Float2);
   }
-  ValueID mat3Uniform = args.irBuilder != nullptr
-                            ? TextureEffectDeclare::Mat3ColorConversion(args.irBuilder)
-                            : INVALID_VALUE_ID;
+  const auto mat3Uniform = TextureEffectDeclare::Mat3ColorConversion(args.irBuilder);
   const std::string limitedRange =
       std::to_string(IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
   auto emitYUVCall = [&](bool hasAlpha, std::string* expression) -> bool {
@@ -299,7 +297,8 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     }
   } else {
     std::string alphaVertexColor = "alphaVertexColor";
-    if (args.irBuilder != nullptr) {
+    {
+
       // The text route spells the offset coordinate as an alias; the IR needs the defining
       // binary, or the alpha sample below references a name nothing declares.
       const auto alphaStartValue = TextureEffectDeclare::AlphaStart(args.irBuilder);

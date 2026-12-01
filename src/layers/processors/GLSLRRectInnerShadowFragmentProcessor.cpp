@@ -52,7 +52,8 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
   const bool highQuadrature = quadratureCount >= 8;
   RRectInnerShadowUniformIds uniformIds = {};
-  if (args.irBuilder != nullptr) {
+  {
+
     uniformIds = RRectInnerShadowDeclare::All(args.irBuilder);
   }
 
@@ -62,7 +63,7 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
-  if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID) {
+  if (args.outputValue == INVALID_VALUE_ID) {
     return;
   }
   auto ir = args.irBuilder;

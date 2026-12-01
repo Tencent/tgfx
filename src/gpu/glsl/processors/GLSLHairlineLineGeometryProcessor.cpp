@@ -45,14 +45,16 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
 
   ValueID matrixUniform = INVALID_VALUE_ID;
   ValueID colorUniform = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     const auto uniformIds = HairlineLineDeclare::All(args.irBuilder);
     matrixUniform = uniformIds.Matrix;
     colorUniform = uniformIds.Color;
   }
   // The position's transform lives in the IR block below; the text path is gone.
   auto edgeVarying = varyingHandler->addVarying("EdgeDistance", SLType::Float);
-  if (args.irBuilder != nullptr) {
+  {
+
     HairlineLineCoverageOp::EnsureUniforms(args.irBuilder);
   }
   const std::string positionName = "transformedPosition";
@@ -60,7 +62,8 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
                  ShaderVar(positionName, SLType::Float2));
 
   // The IR route: the transformed position, the edge varying and the coverage call as SSA values.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     emitVaryingIR(args, edgeVarying, ShaderVar(edgeDistance));
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);

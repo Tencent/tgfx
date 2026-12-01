@@ -45,7 +45,7 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the displacement math, the source reads, the edge light and
   // the final assembly live in the shared function, and the compile-time shape/effect flags ride
   // the call as int constants.
-  if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID) {
+  if (args.outputValue == INVALID_VALUE_ID) {
     return;
   }
   auto ir = args.irBuilder;

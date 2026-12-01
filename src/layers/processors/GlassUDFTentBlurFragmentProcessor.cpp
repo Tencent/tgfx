@@ -63,7 +63,7 @@ GlassUDFTentBlurFragmentProcessor::GlassUDFTentBlurFragmentProcessor(
 }
 
 void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID) {
+  if (args.outputValue == INVALID_VALUE_ID) {
     return;
   }
   if (args.textureSamplers == nullptr || args.transformedCoords == nullptr) {

@@ -41,7 +41,7 @@ GLSLPorterDuffXferProcessor::GLSLPorterDuffXferProcessor(BlendMode blend,
 
 void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
   auto programBuilder = args.programBuilder;
-  if (args.irBuilder != nullptr && args.inputColorValue != INVALID_VALUE_ID &&
+  if (args.inputColorValue != INVALID_VALUE_ID &&
       args.inputCoverageValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     // The IR route carries the whole blend: the named chain values, the coefficient-mode primary

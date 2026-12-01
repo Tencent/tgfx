@@ -34,7 +34,7 @@ GLSLTextureGradientColorizer::GLSLTextureGradientColorizer(std::shared_ptr<Textu
 
 void GLSLTextureGradientColorizer::emitCode(EmitArgs& args) const {
   // The IR route: the ramp coordinate from the input's x, a fixed half, one texture read.
-  if (args.irBuilder != nullptr && args.inputValue != INVALID_VALUE_ID &&
+  if (args.inputValue != INVALID_VALUE_ID &&
       args.outputValue != INVALID_VALUE_ID && args.textureSamplers != nullptr &&
       args.textureSamplers->count() > 0) {
     auto ir = args.irBuilder;

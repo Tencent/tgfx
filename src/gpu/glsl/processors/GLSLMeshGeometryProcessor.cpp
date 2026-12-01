@@ -42,7 +42,8 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     matrixUniform = MeshDeclare::Matrix(args.irBuilder);
   }
 
@@ -64,8 +65,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   if (hasColors) {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   } else {
-    colorUniformValue = args.irBuilder != nullptr ? MeshDeclare::Color(args.irBuilder)
-                                                   : INVALID_VALUE_ID;
+    colorUniformValue = MeshDeclare::Color(args.irBuilder);
   }
 
   // Handle coverage for anti-aliasing
@@ -75,7 +75,8 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
 }
 
   // The IR route: the transformed position and every optional varying as SSA values.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     if (hasTexCoords) {
       emitVaryingIR(args, texCoordVar, ShaderVar(texCoord));

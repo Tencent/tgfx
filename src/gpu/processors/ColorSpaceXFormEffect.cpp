@@ -50,7 +50,7 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
 void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
   ColorSpaceXformHelper helper{};
   helper.emitCode(colorSpaceXformSteps.get(), args.irBuilder);
-  const bool recordIR = args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID;
+  const bool recordIR = args.outputValue != INVALID_VALUE_ID;
   if (helper.isNoop()) {
     if (recordIR) {
       const auto source = InputColorIR(args);

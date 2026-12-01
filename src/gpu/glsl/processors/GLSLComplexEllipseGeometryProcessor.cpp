@@ -54,8 +54,7 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVarying = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        args.irBuilder != nullptr ? ComplexEllipseDeclare::Color(args.irBuilder)
-                                                : INVALID_VALUE_ID;
+        ComplexEllipseDeclare::Color(args.irBuilder);
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -66,7 +65,8 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     emitVaryingIR(args, ellipseOffsets, ShaderVar(inEllipseOffset));
     emitVaryingIR(args, ellipseRadii, ShaderVar(inEllipseRadii));

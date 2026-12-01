@@ -42,7 +42,8 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     matrixUniform = StencilCoverCoverPassDeclare::Matrix(args.irBuilder);
   }
 
@@ -51,13 +52,15 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   // Brush colour uniform — matches GLSLDefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.
   ValueID colorUniform = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     colorUniform = StencilCoverCoverPassDeclare::Color(args.irBuilder);
   }
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     const auto one = ir->CreateConstant(1.0f);

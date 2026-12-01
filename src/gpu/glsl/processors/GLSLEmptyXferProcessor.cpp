@@ -26,7 +26,7 @@ const EmptyXferProcessor* EmptyXferProcessor::GetInstance() {
 }
 
 void GLSLEmptyXferProcessor::emitCode(const EmitArgs& args) const {
-  if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID) {
+  if (args.outputValue != INVALID_VALUE_ID) {
     // A draw with no color or coverage processor leaves the corresponding input unset; the text
     // route treats that as white, so the IR names the same constant.
     ValueID inputColor = args.inputColorValue;

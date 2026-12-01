@@ -42,9 +42,6 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the whole shape computation (SDF, edge band, offset
   // distance, corner compensation, direction blend) lives in the two shared functions, and the
   // compile-time shape choice picks the one this draw uses.
-  if (args.irBuilder == nullptr) {
-    return;
-  }
   if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
     return;
   }
@@ -91,7 +88,7 @@ GLSLGlassUDFGeometryFragmentProcessor::GLSLGlassUDFGeometryFragmentProcessor(
 }
 
 void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID ||
+  if (args.outputValue == INVALID_VALUE_ID ||
       args.inputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr) {
     return;
   }

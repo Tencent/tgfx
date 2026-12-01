@@ -40,7 +40,8 @@ GLSLClampedGradientEffect::GLSLClampedGradientEffect(PlacementPtr<FragmentProces
 void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
   ValueID leftBorderUniform = INVALID_VALUE_ID;
   ValueID rightBorderUniform = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     const auto uniformIds = ClampedGradientDeclare::All(args.irBuilder);
     leftBorderUniform = uniformIds.leftBorderColor;
     rightBorderUniform = uniformIds.rightBorderColor;
@@ -54,7 +55,7 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
   const auto tValue = emitChildIR(gradLayoutIndex, &_child1, args, INVALID_VALUE_ID);
   std::string _child0 = "_child0";
   const auto colorizedValue = emitChildIR(colorizerIndex, &_child0, args, tValue);
-  if (args.irBuilder != nullptr && tValue != INVALID_VALUE_ID &&
+  if (tValue != INVALID_VALUE_ID &&
       colorizedValue != INVALID_VALUE_ID && args.inputValue != INVALID_VALUE_ID &&
       args.outputValue != INVALID_VALUE_ID) {
     // The bounds come from this processor's own uniforms: the operator's declared pair would be a

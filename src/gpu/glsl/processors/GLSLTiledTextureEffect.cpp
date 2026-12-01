@@ -419,7 +419,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   };
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
-    if (args.irBuilder != nullptr && args.samplerValue(sampler) != INVALID_VALUE_ID) {
+    if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
       const auto coordValue = makeCoordValue(texCoordName);
       const auto swizzleCode =
           ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(sampler));
@@ -456,7 +456,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     if (axisCoord.empty() || axisClamp.empty()) {
       return;
     }
-    if (args.irBuilder != nullptr && args.samplerValue(sampler) != INVALID_VALUE_ID) {
+    if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
       auto ir = args.irBuilder;
       TiledReadModes modes = {};
       modes.axisX = modeX;
@@ -497,10 +497,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       }
     }
   }
-  if (textureProxy->isAlphaOnly()) {
-}
-  if (textureValue != INVALID_VALUE_ID && args.irBuilder != nullptr &&
-      args.outputValue != INVALID_VALUE_ID) {
+  if (textureValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
     // A top-level emission has no input value: the text route multiplies by the literal
     // vec4(1.0), so the IR falls back to the same constant instead of skipping the output.
     ValueID inputValue = args.inputValue;

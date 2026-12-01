@@ -39,7 +39,8 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   auto programBuilder = args.programBuilder;
   ValueID deviceCoordMatrixValue = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     deviceCoordMatrixValue = DeviceSpaceDeclare::DeviceCoordMatrix(args.irBuilder);
   }
   const auto& sampler = (*args.textureSamplers)[0];

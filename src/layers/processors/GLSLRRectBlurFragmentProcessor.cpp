@@ -49,7 +49,8 @@ GLSLRRectBlurFragmentProcessor::GLSLRRectBlurFragmentProcessor(const Point& half
 void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   RRectBlurUniformIds uniformIds = {};
-  if (args.irBuilder != nullptr) {
+  {
+
     uniformIds = RRectBlurDeclare::All(args.irBuilder);
   }
 
@@ -57,7 +58,7 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
-  if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID) {
+  if (args.outputValue == INVALID_VALUE_ID) {
     return;
   }
   auto ir = args.irBuilder;

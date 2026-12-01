@@ -50,15 +50,15 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
 
   if (commonColor.has_value()) {
     colorUniformValue =
-        args.irBuilder != nullptr ? QuadPerEdgeAADeclare::Color(args.irBuilder)
-                                                : INVALID_VALUE_ID;
+        QuadPerEdgeAADeclare::Color(args.irBuilder);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
 
   // The IR route: the same varyings and outputs as SSA values, so the SPIR-V path serves this
   // geometry without the text emission.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     if (aa == AAType::Coverage) {
       emitVaryingIR(args, coverageVar, ShaderVar(coverage));
@@ -137,7 +137,8 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     if (uvCoord.empty()) {
       subsetMatrixValue = QuadPerEdgeAADeclare::texSubsetMatrix(args.irBuilder);
     }
-    if (args.irBuilder != nullptr) {
+    {
+
       // The same corner transform the text calls spell out, so the subset varying has an IR
       // writer of its own: the IR route links the program by reading the varying back here.
       auto ir = args.irBuilder;

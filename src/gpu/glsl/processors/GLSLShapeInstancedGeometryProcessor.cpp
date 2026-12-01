@@ -41,14 +41,16 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   ShapeInstancedUniformIds uniformIds = {};
-  if (args.irBuilder != nullptr) {
+  {
+
     uniformIds = ShapeInstancedDeclare::All(args.irBuilder);
   }
 
   // UV transforms use the unshifted local coords ('local'): the mask texture and shader patterns
   // are local-space, only the device position takes the offset. The IR route computes the value
   // before the transform walk, so the walk's varying store reads an already-defined value.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     const auto one = ir->CreateConstant(1.0f);
     const auto positionValue = ir->InternValue(position.name(), SLType::Float2, Precision::High,
@@ -81,7 +83,8 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   // The IR route: both matrix steps (local and the offset-shifted device position) and every
   // optional varying as SSA values. The local value feeds the coordinate transforms the same
   // emitTransforms call above already registered; its name is what the transform walk interns.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     const auto one = ir->CreateConstant(1.0f);
     if (aa == AAType::Coverage) {

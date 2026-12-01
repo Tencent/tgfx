@@ -44,8 +44,7 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVarying = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        args.irBuilder != nullptr ? ComplexNonAARRectDeclare::Color(args.irBuilder)
-                                                : INVALID_VALUE_ID;
+        ComplexNonAARRectDeclare::Color(args.irBuilder);
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -74,7 +73,8 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     if (!commonColor.has_value()) {
       emitVaryingIR(args, colorVarying, ShaderVar(inColor));

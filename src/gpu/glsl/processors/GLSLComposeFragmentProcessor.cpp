@@ -36,7 +36,7 @@ void GLSLComposeFragmentProcessor::emitCode(EmitArgs& args) const {
   // The children chain through their predecessors: the first guy's input might be nil, and each
   // later child reads the previous child's output. The text route threads that through an alias
   // name; the IR route threads the child output value itself.
-  if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID) {
+  if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     // A compose at the head of a chain has no input color; the text route treats that as white,
     // so the IR names the same constant.

@@ -47,14 +47,16 @@ GLSLGaussianBlur2DFragmentProcessor::GLSLGaussianBlur2DFragmentProcessor(
 
 void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   GaussianBlur2DUniformIds uniformIds = {};
-  if (args.irBuilder != nullptr) {
+  {
+
     uniformIds = GaussianBlur2DDeclare::All(args.irBuilder);
   }
 
   // The IR route: two nested runtime loops over one child emission, the same shape the text
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The
   // kernel slots are this processor's own uniforms, so the weight calls take them as arguments.
-  if (args.irBuilder != nullptr) {
+  {
+
     auto ir = args.irBuilder;
     const auto radiusXValue = uniformIds.RadiusX;
     const auto radiusYValue = uniformIds.RadiusY;

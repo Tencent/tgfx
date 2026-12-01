@@ -184,11 +184,11 @@ void FragmentProcessor::internalEmitChild(
 
   // The IR route can carry the child's input override directly: the child's IR emission reads
   // EmitArgs.inputValue, which needs no text alias to exist first.
-  if (inputName.empty() && args.irBuilder != nullptr && inputColorValue != INVALID_VALUE_ID) {
+  if (inputName.empty() && inputColorValue != INVALID_VALUE_ID) {
     inputName = "_childInput" + programInfo->getMangledSuffix(childProc);
   }
   ValueID childInputValue = args.inputValue;
-  if (!inputName.empty() && args.irBuilder != nullptr) {
+  if (!inputName.empty()) {
     childInputValue =
         args.irBuilder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, inputName);
     // The child input local must carry the parent-side value: without the assignment the IR
@@ -199,7 +199,8 @@ void FragmentProcessor::internalEmitChild(
     }
   }
   ValueID irChildOutputValue = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     // The interned lookup dedupes by name: when the parent already registered this name (the
     // chain's output value), the child's store lands on that exact value instead of minting a
     // same-named twin the registry never sees.
@@ -228,7 +229,7 @@ ValueID FragmentProcessor::emitChildIR(
                     &childOutput);
   // The IR contract: a child that returns an output value must define it, or the printed body
   // references a value nothing writes and the stage silently draws nothing.
-  if (args.irBuilder != nullptr && childOutput != INVALID_VALUE_ID) {
+  if (childOutput != INVALID_VALUE_ID) {
     const auto& ir = args.irBuilder->IR();
     bool defined = false;
     for (const auto& statement : ir.statements) {

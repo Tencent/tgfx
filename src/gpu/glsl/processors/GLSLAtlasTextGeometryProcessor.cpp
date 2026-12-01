@@ -41,7 +41,8 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   auto programBuilder = args.programBuilder;
 
   ValueID atlasUniform = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
+  {
+
     atlasUniform = AtlasTextDeclare::atlasSizeInv(args.irBuilder);
   }
 
@@ -57,8 +58,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVar = {};
   if (commonColor.has_value()) {
     colorUniformValue =
-        args.irBuilder != nullptr ? AtlasTextDeclare::Color(args.irBuilder)
-                                                : INVALID_VALUE_ID;
+        AtlasTextDeclare::Color(args.irBuilder);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -72,7 +72,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The IR route: the atlas coordinate multiply, the texture read and the two text operators as
   // SSA values. The finalize step pulls the operator function sources the IR references.
-  if (args.irBuilder != nullptr && readSwizzle >= 0) {
+  if (readSwizzle >= 0) {
     auto ir = args.irBuilder;
     // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
     const auto atlasValue = atlasUniform;
