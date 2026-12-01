@@ -299,30 +299,23 @@ bool GLSLTiledTextureEffect::ShaderModeUsesClamp(TiledTextureEffect::ShaderMode 
   return false;
 }
 
-GLSLTiledTextureEffect::UniformNames GLSLTiledTextureEffect::initUniform(
+GLSLTiledTextureEffect::UniformIds GLSLTiledTextureEffect::initUniform(
     EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
     const bool useClamp[2]) const {
-  UniformNames names = {};
+  UniformIds ids = {};
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
-    // The registration stays inside the same gates the addUniform calls had; the text readers
-    // below still take the names, so the mangled spelling comes back from the values.
-    const auto subsetValue = TiledTextureDeclare::Subset(args.irBuilder);
-    names.subsetName = args.irBuilder->ValueName(subsetValue);
+    ids.subset = TiledTextureDeclare::Subset(args.irBuilder);
   }
   if (useClamp[0] || useClamp[1]) {
-    const auto clampValue = TiledTextureDeclare::Clamp(args.irBuilder);
-    names.clampName = args.irBuilder->ValueName(clampValue);
+    ids.clamp = TiledTextureDeclare::Clamp(args.irBuilder);
   }
   bool unormCoordsRequiredForShaderMode = ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
                                           ShaderModeRequiresUnormCoord(sampling.shaderModeY);
   bool sampleCoordsMustBeNormalized = textureView->getTexture()->type() != TextureType::Rectangle;
   if (unormCoordsRequiredForShaderMode && sampleCoordsMustBeNormalized) {
-    // The registration stays inside the same gate the addUniform call had; the text readers below
-    // still take the name, so the mangled spelling comes back from the value itself.
-    const auto dimensionValue = TiledTextureDeclare::Dimension(args.irBuilder);
-    names.dimensionsName = args.irBuilder->ValueName(dimensionValue);
+    ids.dimensions = TiledTextureDeclare::Dimension(args.irBuilder);
   }
-  return names;
+  return ids;
 }
 
 bool GLSLTiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sampler,
@@ -356,24 +349,10 @@ bool GLSLTiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sam
   }
   const bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
                             ShaderModeUsesClamp(sampling.shaderModeY)};
-  auto names = initUniform(args, textureView, sampling, useClamp);
-  description->subsetName = names.subsetName;
-  description->clampName = names.clampName;
-  description->dimensionName = names.dimensionsName;
-  if (args.irBuilder != nullptr) {
-    if (!names.subsetName.empty()) {
-      description->subset = args.irBuilder->InternValue(names.subsetName, SLType::Float4,
-                                                        Precision::High, IRValueKind::Uniform);
-    }
-    if (!names.clampName.empty()) {
-      description->clamp = args.irBuilder->InternValue(names.clampName, SLType::Float4,
-                                                       Precision::High, IRValueKind::Uniform);
-    }
-    if (!names.dimensionsName.empty()) {
-      description->dimensions = args.irBuilder->InternValue(names.dimensionsName, SLType::Float2,
-                                                            Precision::High, IRValueKind::Uniform);
-    }
-  }
+  const auto ids = initUniform(args, textureView, sampling, useClamp);
+  description->subset = ids.subset;
+  description->clamp = ids.clamp;
+  description->dimensions = ids.dimensions;
   // The shared mapping takes the shader-mode enumerators themselves, not the axis-coordinate
   // encoding the emit path uses for its literals.
   description->shaderModeX = static_cast<int>(sampling.shaderModeX);
@@ -451,7 +430,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   } else {
     bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
                         ShaderModeUsesClamp(sampling.shaderModeY)};
-    auto names = initUniform(args, textureView, sampling, useClamp);
+    const auto ids = initUniform(args, textureView, sampling, useClamp);
     const std::string typeSuffix = samplerVar.type() == SLType::Texture2DRectSampler ? "Rect" : "";
     const int modeX = AxisModeOf(sampling.shaderModeX);
     const int modeY = AxisModeOf(sampling.shaderModeY);
@@ -492,12 +471,9 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       modes.borderNearestY = borderNearestY;
       modes.mipmapX = mipmapX;
       modes.mipmapY = mipmapY;
-      const auto subsetValue =
-          internOrReuseIR(ir, names.subsetName, SLType::Float4, IRValueKind::Uniform);
-      const auto clampValue =
-          internOrReuseIR(ir, names.clampName, SLType::Float4, IRValueKind::Uniform);
-      const auto dimensionsValue =
-          internOrReuseIR(ir, names.dimensionsName, SLType::Float2, IRValueKind::Uniform);
+      const auto subsetValue = ids.subset;
+      const auto clampValue = ids.clamp;
+      const auto dimensionsValue = ids.dimensions;
       auto strictSubset = INVALID_VALUE_ID;
       if (constraint == SrcRectConstraint::Strict) {
         strictSubset = internOrReuseIR(ir, args.inputSubset, SLType::Float4, IRValueKind::Uniform);

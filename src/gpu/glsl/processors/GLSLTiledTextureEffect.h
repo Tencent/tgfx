@@ -34,10 +34,10 @@ class GLSLTiledTextureEffect : public TiledTextureEffect {
                          TiledReadDescription* description) const override;
 
  private:
-  struct UniformNames {
-    std::string subsetName;
-    std::string clampName;
-    std::string dimensionsName;
+  struct UniformIds {
+    ValueID subset = INVALID_VALUE_ID;
+    ValueID clamp = INVALID_VALUE_ID;
+    ValueID dimensions = INVALID_VALUE_ID;
   };
 
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
@@ -48,7 +48,7 @@ class GLSLTiledTextureEffect : public TiledTextureEffect {
 
   static bool ShaderModeUsesClamp(TiledTextureEffect::ShaderMode m);
 
-  UniformNames initUniform(EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
+  UniformIds initUniform(EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
                            const bool useClamp[2]) const;
 };
 }  // namespace tgfx

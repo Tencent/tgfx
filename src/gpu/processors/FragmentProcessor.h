@@ -227,9 +227,6 @@ class FragmentProcessor : public Processor {
   /// One shader-tiled texture read described as values: the sampling uniforms it registered and
   /// the axis modes, so a caller that replaces the read with a function call can name them.
   struct TiledReadDescription {
-    std::string subsetName = {};
-    std::string clampName = {};
-    std::string dimensionName = {};
     ValueID subset = INVALID_VALUE_ID;
     ValueID clamp = INVALID_VALUE_ID;
     ValueID dimensions = INVALID_VALUE_ID;

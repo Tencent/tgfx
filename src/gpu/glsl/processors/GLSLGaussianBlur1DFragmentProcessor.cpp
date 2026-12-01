@@ -88,7 +88,8 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
       const bool described = child->describeTiledRead(args, childSamplers[0], &tiled);
       fragBuilder->onAfterChildProcEmitCode();
       const bool tiledRead = described && !tiled.plainRead;
-      if (described && (!tiledRead || (!tiled.subsetName.empty() && !tiled.clampName.empty()))) {
+      if (described &&
+          (!tiledRead || (tiled.subset != INVALID_VALUE_ID && tiled.clamp != INVALID_VALUE_ID))) {
         if (args.outputValue == INVALID_VALUE_ID || childCoords[0].type() != SLType::Float2) {
           args.irBuilder->MarkFailed("the gaussian blur coordinate is not a vec2");
           return;
