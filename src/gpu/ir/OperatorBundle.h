@@ -40,7 +40,10 @@ struct OperatorArtifact {
   OperatorID id = INVALID_OPERATOR_ID;
   OperatorBackend backend = OperatorBackend::GLSL;
   std::string symbol = {};
-  std::vector<uint32_t> spirv = {};
+  /// The precompiled module words, borrowed from the library bundle (process-lifetime read-only);
+  /// copying them per program build would move the whole library on every draw.
+  const uint32_t* spirv = nullptr;
+  size_t spirvCount = 0;
 };
 
 class OperatorBundle {

@@ -27,22 +27,24 @@ TEST(OperatorBundleTest, FindsBackendArtifactsByOperatorAndBackend) {
   glsl.backend = OperatorBackend::GLSL;
   glsl.symbol = "pmApplyLuma";
 
+  static const uint32_t kModuleWords[] = {0x07230203u, 0x00010000u};
   OperatorArtifact spirv = {};
   spirv.id = OperatorID::Luma;
   spirv.backend = OperatorBackend::SPIRV;
   spirv.symbol = "pmApplyLuma";
-  spirv.spirv = {0x07230203u, 0x00010000u};
+  spirv.spirv = kModuleWords;
+  spirv.spirvCount = 2;
 
   OperatorBundle bundle({glsl, spirv});
   const auto* glslArtifact = bundle.Find(OperatorID::Luma, OperatorBackend::GLSL);
   ASSERT_NE(glslArtifact, nullptr);
   EXPECT_EQ(glslArtifact->symbol, "pmApplyLuma");
-  EXPECT_TRUE(glslArtifact->spirv.empty());
+  EXPECT_EQ(glslArtifact->spirvCount, 0u);
 
   const auto* spirvArtifact = bundle.Find(OperatorID::Luma, OperatorBackend::SPIRV);
   ASSERT_NE(spirvArtifact, nullptr);
   EXPECT_EQ(spirvArtifact->symbol, "pmApplyLuma");
-  EXPECT_EQ(spirvArtifact->spirv.size(), 2u);
+  EXPECT_EQ(spirvArtifact->spirvCount, 2u);
 
   EXPECT_EQ(bundle.Find(OperatorID::Luma, OperatorBackend::MSL), nullptr);
   EXPECT_EQ(bundle.Find(OperatorID::ConstColor, OperatorBackend::GLSL), nullptr);

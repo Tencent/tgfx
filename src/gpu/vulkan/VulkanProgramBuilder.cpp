@@ -53,8 +53,9 @@ OperatorBundle BuildOperatorBundle() {
     artifact.id = desc->id;
     artifact.backend = OperatorBackend::SPIRV;
     artifact.symbol = desc->glslSymbol;
-    artifact.spirv.resize(module.size / sizeof(uint32_t));
-    std::memcpy(artifact.spirv.data(), module.data, module.size);
+    // The bundle owns the words for the process lifetime; the artifact borrows them.
+    artifact.spirv = static_cast<const uint32_t*>(module.data);
+    artifact.spirvCount = module.size / sizeof(uint32_t);
     artifacts.push_back(std::move(artifact));
   }
   return OperatorBundle(std::move(artifacts));

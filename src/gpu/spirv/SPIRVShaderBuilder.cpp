@@ -1240,7 +1240,7 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       };
       if (operatorBundle != nullptr) {
         const auto* artifact = operatorBundle->Find(expr.op, OperatorBackend::SPIRV);
-        if (artifact != nullptr && !artifact->spirv.empty()) {
+        if (artifact != nullptr && artifact->spirvCount != 0) {
           const auto functionId = ImportFunction(*desc, *artifact, error);
           if (functionId == 0) {
             return 0;
@@ -1916,8 +1916,8 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
       return existing.id;
     }
   }
-  if (artifact.spirv.size() > 5 && artifact.spirv[0] == 0x07230203u) {
-    importedModules.push_back(artifact.spirv);
+  if (artifact.spirvCount > 5 && artifact.spirv[0] == 0x07230203u) {
+    importedModules.emplace_back(artifact.spirv, artifact.spirv + artifact.spirvCount);
   }
 
   ImportedFunction imported = {};
