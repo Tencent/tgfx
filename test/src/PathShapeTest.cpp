@@ -713,8 +713,9 @@ TGFX_TEST(PathShapeTest, ShapeFillTypeMatchesOutline) {
   EXPECT_EQ(pathA.getFillType(), PathFillType::Winding);
   EXPECT_EQ(pathA.getBounds(), Rect::MakeXYWH(0, 0, 1010, 10));
 
-  // Provider 保留非空的 Shape 指针，使空轮廓在并集两侧都进入 MergeShape，
-  // 而不是通过空指针分支直接返回 rect。正规化结果应使用 EvenOdd。
+  // The provider keeps a non-null Shape pointer, so an empty outline reaches MergeShape on either
+  // side of the union instead of taking the null branch that returns rect directly. The normalized
+  // result should report EvenOdd.
   Path emptyOutline = {};
   auto emptyShape = Shape::MakeFrom(PathProvider::Wrap(emptyOutline));
   ASSERT_TRUE(emptyShape != nullptr);

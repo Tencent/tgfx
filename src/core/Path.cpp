@@ -557,7 +557,7 @@ bool Path::addPath(const Path& src, PathOp op) {
 }
 
 bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
-  // SkPath::isFinite() 会写入共享的惰性边界缓存，只扫描不可变点坐标。
+  // SkPath::isFinite() writes the shared lazy bounds cache, so scan the immutable points instead.
   const auto& sourcePath = ReadAccess(source);
   auto pointCount = sourcePath.countPoints();
   for (int index = 0; index < pointCount; ++index) {
@@ -620,7 +620,8 @@ bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool con
       pathOp = SkPathOp::kUnion_SkPathOp;
       break;
   }
-  // Simplify 可能在失败前写入部分轮廓，因此完整布尔结果生成之前不能分离或失效原路径。
+  // Simplify can write partial contours before it fails, so neither operand may be detached or
+  // invalidated before the complete boolean result exists.
   SkPath result;
   if (!Op(ReadAccess(destination), ReadAccess(source), pathOp, &result)) {
     return false;
