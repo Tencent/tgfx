@@ -4,6 +4,6 @@
 //@function shapeMaskCoverage
 //@op ShapeMaskCoverage
 //@frag
-highp float shapeMaskCoverage(highp float sdf /*@in*/) {
+highp float shapeMaskCoverage(highp float sdf) {
   return clamp(0.5 - sdf, 0.0, 1.0);
 }

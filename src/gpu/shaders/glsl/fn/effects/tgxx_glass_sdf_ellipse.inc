@@ -5,7 +5,7 @@
 //@function tgxxGlassSFDEllipse
 //@op GlassSFDEllipse
 //@frag
-vec4 tgxxGlassSFDEllipse(vec4 inputColor /*@in*/, vec4 GlassShapeP0, vec4 GlassShapeP1,
+vec4 tgxxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
                          vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);

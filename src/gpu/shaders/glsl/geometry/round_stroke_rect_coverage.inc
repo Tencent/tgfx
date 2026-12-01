@@ -10,7 +10,7 @@
 //@op RoundStrokeRectCoverage
 //@frag
 
-float roundStrokeRectCoverage(vec2 offsets /*@in*/, vec2 ellipseRadii /*@in*/, float vertexCoverage /*@in*/, int aa /*@in*/) {
+float roundStrokeRectCoverage(vec2 offsets, vec2 ellipseRadii, float vertexCoverage, int aa) {
   highp vec2 offset = offsets;
   if (aa == 0) {
     highp float test = dot(offset, offset);

@@ -3,6 +3,6 @@
 //@function tgfxTextCoverageFromAlpha
 //@op TextCoverageFromAlpha
 //@frag
-vec4 tgfxTextCoverageFromAlpha(vec4 texel /*@in*/) {
+vec4 tgfxTextCoverageFromAlpha(vec4 texel) {
   return vec4(texel.a);
 }

@@ -5,7 +5,7 @@
 // (identity when no transform), so no second variant exists.
 //@op RRectCoverage
 //@frag
-vec4 pmRRectEffect(vec4 color /*@in*/, vec2 fragCoord /*@in*/, vec4 rect, vec4 radiiX,
+vec4 pmRRectEffect(vec4 color, vec2 fragCoord, vec4 rect, vec4 radiiX,
                    vec4 radiiY, float antiAlias, mat3 deviceToLocal) {
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);
   highp vec2 local = hl.xy / hl.z;

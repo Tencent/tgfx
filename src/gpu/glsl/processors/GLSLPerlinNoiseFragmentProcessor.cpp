@@ -97,27 +97,33 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the perlin noise coordinate has no IR value");
     return;
   }
+  const auto baseFrequencyValue =
+      ir->AddOpUniform("baseFrequency", SLType::Float2, ShaderStage::Fragment);
+  const auto stitchDataValue =
+      ir->AddOpUniform("stitchData", SLType::Float2, ShaderStage::Fragment);
   ir->StoreOutput(args.outputValue,
-                  PerlinNoiseKernelOp::Emit(ir,  permSampler,
-                                            noiseSampler, coord,
-                                            static_cast<int32_t>(numOctaves),
-                                            static_cast<int32_t>(noiseType),
-                                            stitchTiles ? 1 : 0));
+                  PerlinNoiseKernelOp::Emit(
+                      ir, permSampler, noiseSampler, coord, baseFrequencyValue, stitchDataValue,
+                      ir->CreateIntConstant(static_cast<int32_t>(numOctaves)),
+                      ir->CreateIntConstant(static_cast<int32_t>(noiseType)),
+                      ir->CreateIntConstant(stitchTiles ? 1 : 0)));
 }
 
 void GLSLPerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  PerlinNoiseKernelUniforms uniforms = {};
-  uniforms.baseFrequency = {paintingData->baseFrequencyX, paintingData->baseFrequencyY};
+  fragmentUniformData->setData(
+      "baseFrequency",
+      std::array<float, 2>{paintingData->baseFrequencyX, paintingData->baseFrequencyY});
 
   // The kernel always reads the member, and the uniform buffer is pooled and reused, so a skipped
   // write would expose the previous draw's bytes. Zero is the no-stitching value the shader's step
   // term expects.
-  uniforms.stitchData = {0.0f, 0.0f};
   if (stitchTiles) {
-    uniforms.stitchData = {static_cast<float>(paintingData->stitchWidth),
-                           static_cast<float>(paintingData->stitchHeight)};
+    fragmentUniformData->setData(
+        "stitchData", std::array<float, 2>{static_cast<float>(paintingData->stitchWidth),
+                                           static_cast<float>(paintingData->stitchHeight)});
+  } else {
+    fragmentUniformData->setData("stitchData", std::array<float, 2>{0.0f, 0.0f});
   }
-  uniforms.upload(fragmentUniformData);
 }
 }  // namespace tgfx

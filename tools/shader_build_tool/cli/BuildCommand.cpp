@@ -107,7 +107,6 @@ bool DescribeOperator(const std::string& shaderDir, const std::string& opName, s
     std::cout << "  Source: " << sources << "\n";
     std::cout << "  " << signature.returnType << " " << signature.functionName << "(";
     bool firstParam = true;
-    std::string uniforms = {};
     for (const auto& param : signature.params) {
       if (!firstParam) {
         std::cout << ", ";
@@ -117,25 +116,9 @@ bool DescribeOperator(const std::string& shaderDir, const std::string& opName, s
       if (param.arrayCount > 0) {
         std::cout << "[" << param.arrayCount << "]";
       }
-      if (param.role == OperatorParamRole::In || param.role == OperatorParamRole::Sampler) {
-        std::cout << " /*@in*/";
-      }
-      if (param.role == OperatorParamRole::Uniform || param.role == OperatorParamRole::UniformArray) {
-        if (!uniforms.empty()) {
-          uniforms += ", ";
-        }
-        uniforms += param.name;
-        if (param.role == OperatorParamRole::UniformArray) {
-          uniforms += "[" + std::to_string(param.arrayCount) + "]";
-        }
-      }
     }
     std::cout << ")\n";
     std::cout << "  Stage: " << signature.stage << "\n";
-    if (!uniforms.empty()) {
-      std::cout << "  Uniforms: " << uniforms << "  (fill " << signature.opName
-                << "Uniforms in onSetData)\n";
-    }
     return true;
   }
   std::string names = {};

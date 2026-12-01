@@ -2,7 +2,7 @@
 //@function tgfxDualGradientColor
 //@op DualGradientColor
 //@frag
-vec4 tgfxDualGradientColor(float t /*@in*/, vec4 scale01, vec4 bias01, vec4 scale23, vec4 bias23,
+vec4 tgfxDualGradientColor(float t, vec4 scale01, vec4 bias01, vec4 scale23, vec4 bias23,
                            float threshold) {
   vec4 scale;
   vec4 bias;

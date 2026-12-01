@@ -55,11 +55,10 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the glass refraction inputs have no IR values");
     return;
   }
-  GlassRefractionOp::EnsureUniforms(ir);
-  const auto offsets =
-      ir->AddOpUniform("GlassOpticsP2", SLType::Float4, ShaderStage::Fragment);
-  const auto mapping =
-      ir->AddOpUniform("GlassOpticsP3", SLType::Float4, ShaderStage::Fragment);
+  const auto opticsP0 = ir->AddOpUniform("GlassOpticsP0", SLType::Float4, ShaderStage::Fragment);
+  const auto opticsP1 = ir->AddOpUniform("GlassOpticsP1", SLType::Float4, ShaderStage::Fragment);
+  const auto offsets = ir->AddOpUniform("GlassOpticsP2", SLType::Float4, ShaderStage::Fragment);
+  const auto mapping = ir->AddOpUniform("GlassOpticsP3", SLType::Float4, ShaderStage::Fragment);
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, texCoord.value,
                                        ir->CreateSwizzle(offsets, SLType::Float2, "xy"));
   const auto glassUV =
@@ -73,21 +72,22 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the glass geometry child has no IR output");
     return;
   }
-  const int32_t udfShape = params.shapeType == GlassShapeType::AlphaMask ? 1 : 0;
-  const int32_t dispersionOn = params.dispersion >= 0.01f ? 1 : 0;
-  const int32_t lightingOn = params.lightIntensity > 0.0f ? 1 : 0;
-  ir->StoreOutput(args.outputValue,
-                  GlassRefractionOp::Emit(ir, sampler, texCoord.value,
-                                          geometry, udfShape, dispersionOn, lightingOn));
+  ir->StoreOutput(
+      args.outputValue,
+      GlassRefractionOp::Emit(
+          ir, sampler, texCoord.value, geometry, opticsP0, opticsP1, offsets, mapping,
+          ir->CreateIntConstant(params.shapeType == GlassShapeType::AlphaMask ? 1 : 0),
+          ir->CreateIntConstant(params.dispersion >= 0.01f ? 1 : 0),
+          ir->CreateIntConstant(params.lightIntensity > 0.0f ? 1 : 0)));
 }
 
 void GLSLGlassRefractionFragmentProcessor::onSetData(UniformData*,
                                                      UniformData* fragmentUniformData) const {
   float sourceWidth = static_cast<float>(sourceProxy->width());
   float sourceHeight = static_cast<float>(sourceProxy->height());
-  GlassRefractionUniforms uniforms = {};
-  uniforms.GlassOpticsP0 = {1.0f / sourceWidth, 1.0f / sourceHeight, params.dispersion,
-                            params.maxDisplacement};
+  fragmentUniformData->setData("GlassOpticsP0",
+                               std::array<float, 4>{1.0f / sourceWidth, 1.0f / sourceHeight,
+                                                    params.dispersion, params.maxDisplacement});
 
   // The precompiled refraction kernel dropped the directional-light angle term, so the runtime
   // emission matches it with a fixed head-on light instead of reviving the old field.
@@ -100,15 +100,19 @@ void GLSLGlassRefractionFragmentProcessor::onSetData(UniformData*,
   if (layerToSourceY <= 0.0f) {
     layerToSourceY = params.origHeight > 0.0f ? sourceHeight / params.origHeight : 1.0f;
   }
-  uniforms.GlassOpticsP1 = {layerToSourceX / sourceWidth, layerToSourceY / sourceHeight,
-                            std::sin(angle), std::cos(angle)};
+  fragmentUniformData->setData(
+      "GlassOpticsP1", std::array<float, 4>{layerToSourceX / sourceWidth,
+                                            layerToSourceY / sourceHeight, std::sin(angle),
+                                            std::cos(angle)});
 
   float glassUVScaleX = params.glassUVScaleX > 0.0f ? params.glassUVScaleX : 1.0f / sourceWidth;
   float glassUVScaleY = params.glassUVScaleY > 0.0f ? params.glassUVScaleY : 1.0f / sourceHeight;
-  uniforms.GlassOpticsP2 = {glassUVScaleX, glassUVScaleY, params.lightIntensity,
-                            params.frost / 100.0f};
-  uniforms.GlassOpticsP3 = {params.glassUVOffsetX, params.glassUVOffsetY, 0.0f, 0.0f};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("GlassOpticsP2",
+                               std::array<float, 4>{glassUVScaleX, glassUVScaleY,
+                                                    params.lightIntensity, params.frost / 100.0f});
+  fragmentUniformData->setData(
+      "GlassOpticsP3",
+      std::array<float, 4>{params.glassUVOffsetX, params.glassUVOffsetY, 0.0f, 0.0f});
 }
 
 }  // namespace tgfx

@@ -3,9 +3,9 @@
 //@function tgfxTiledRepeatBlend
 //@op TiledRepeatBlend
 //@frag
-vec4 tgfxTiledRepeatBlend(sampler2D tex, highp vec4 color /*@in*/, highp vec2 clampedCoord /*@in*/,
-                          highp vec2 repeatCoord /*@in*/, highp float errX /*@in*/, highp float errY /*@in*/, int repeatX /*@in*/,
-                          int repeatY /*@in*/) {
+vec4 tgfxTiledRepeatBlend(sampler2D tex, highp vec4 color, highp vec2 clampedCoord,
+                          highp vec2 repeatCoord, highp float errX, highp float errY, int repeatX,
+                          int repeatY) {
   vec4 result = color;
   if (repeatX != 0 && repeatY != 0) {
     if (errX != 0.0 && errY != 0.0) {

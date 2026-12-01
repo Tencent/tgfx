@@ -98,7 +98,8 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     const auto coverageResult = RoundStrokeRectCoverageOp::Emit(ir, 
                                                                 offsetsValue, radiiValue,
-                                                                coverageValue, aaFlag);
+                                                                coverageValue,
+                                                                ir->CreateIntConstant(aaFlag));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageResult, coverageResult, coverageResult, coverageResult});
     const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,

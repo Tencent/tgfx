@@ -5,7 +5,7 @@
 //@function tgfxClampedGradient
 //@op ClampedGradient
 //@frag
-vec4 tgfxClampedGradient(vec4 t /*@in*/, vec4 colorized /*@in*/, vec4 inputColor /*@in*/,
+vec4 tgfxClampedGradient(vec4 t, vec4 colorized, vec4 inputColor,
                          vec4 leftBorder, vec4 rightBorder) {
   vec4 c = colorized;
   if (t.y < 0.0) {

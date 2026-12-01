@@ -8,7 +8,7 @@
 //@op HairlineQuadCoverage
 //@frag
 
-float hairlineQuadEdgeCoverage(vec4 hairQuadEdge /*@in*/, float coverageScale, int aaEnabled /*@in*/) {
+float hairlineQuadEdgeCoverage(vec4 hairQuadEdge, float coverageScale, int aaEnabled) {
   highp vec2 duvdx = dFdx(hairQuadEdge.xy);
   highp vec2 duvdy = dFdy(hairQuadEdge.xy);
   highp vec2 gF = vec2(2.0 * hairQuadEdge.x * duvdx.x - duvdx.y,

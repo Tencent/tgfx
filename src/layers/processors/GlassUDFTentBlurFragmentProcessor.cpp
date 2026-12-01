@@ -88,12 +88,16 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->MarkFailed("the UDF tent blur coordinate has no IR value");
     return;
   }
+  const auto radiusValue = ir->AddOpUniform("Radius", SLType::Float, ShaderStage::Fragment);
+  const auto stepValue = ir->AddOpUniform("Step", SLType::Float2, ShaderStage::Fragment);
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
   const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
   const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;
   ir->StoreOutput(args.outputValue,
-                  GlassUDFTentBlurOp::Emit(ir,  samplerValue,
-                                           texCoord, maxRadiusInt, refractionPacked, edgeLight));
+                  GlassUDFTentBlurOp::Emit(ir, samplerValue, texCoord, radiusValue, stepValue,
+                                           ir->CreateIntConstant(maxRadiusInt),
+                                           ir->CreateIntConstant(refractionPacked),
+                                           ir->CreateIntConstant(edgeLight)));
 }
 
 void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
@@ -109,10 +113,9 @@ void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformDa
   auto matrix = transform->getTotalMatrix();
   matrix.mapPoints(stepVectors, 2);
   Point step = stepVectors[1] - stepVectors[0];
-  GlassUDFTentBlurUniforms uniforms = {};
-  uniforms.Radius = field == GlassUDFField::Refraction ? fineRadius : coarseRadius;
-  uniforms.Step = {step.x, step.y};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("Radius",
+                               field == GlassUDFField::Refraction ? fineRadius : coarseRadius);
+  fragmentUniformData->setData("Step", std::array<float, 2>{step.x, step.y});
 }
 
 

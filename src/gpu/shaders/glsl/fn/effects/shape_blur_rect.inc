@@ -11,7 +11,7 @@
 //@function shapeBlurRectCoverage
 //@op ShapeBlurRectCoverage
 //@frag
-highp float shapeBlurRectCoverage(highp vec2 coord /*@in*/, highp vec2 halfSize /*@in*/) {
+highp float shapeBlurRectCoverage(highp vec2 coord, highp vec2 halfSize) {
   highp vec2 lo = coord + halfSize;
   highp vec2 hi = coord - halfSize;
   return (shapeBlurCDF(lo.x) - shapeBlurCDF(hi.x)) * (shapeBlurCDF(lo.y) - shapeBlurCDF(hi.y));

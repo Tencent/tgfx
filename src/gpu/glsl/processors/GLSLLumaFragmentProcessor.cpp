@@ -31,17 +31,18 @@ void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  const auto result = LumaOp::Emit(args.irBuilder,  args.inputValue);
+  const auto krValue = args.irBuilder->AddOpUniform("kr", SLType::Float, ShaderStage::Fragment);
+  const auto kgValue = args.irBuilder->AddOpUniform("kg", SLType::Float, ShaderStage::Fragment);
+  const auto kbValue = args.irBuilder->AddOpUniform("kb", SLType::Float, ShaderStage::Fragment);
+  const auto result = LumaOp::Emit(args.irBuilder, args.inputValue, krValue, kgValue, kbValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLLumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  LumaUniforms uniforms = {};
-  uniforms.kr = _lumaFactor.kr;
-  uniforms.kg = _lumaFactor.kg;
-  uniforms.kb = _lumaFactor.kb;
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("kr", _lumaFactor.kr);
+  fragmentUniformData->setData("kg", _lumaFactor.kg);
+  fragmentUniformData->setData("kb", _lumaFactor.kb);
 }
 
 }  // namespace tgfx

@@ -61,21 +61,24 @@ void GLSLRectEffect::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  const auto fragCoordValue =
-      args.irBuilder->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
-  const auto fragCoordXY =
-      args.irBuilder->CreateSwizzle(fragCoordValue, SLType::Float2, "xy");
-  const auto result = RectCoverageOp::Emit(args.irBuilder, 
-                                           args.inputValue, fragCoordXY);
+  auto ir = args.irBuilder;
+  const auto fragCoordValue = ir->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
+  const auto fragCoordXY = ir->CreateSwizzle(fragCoordValue, SLType::Float2, "xy");
+  const auto stage = ShaderStage::Fragment;
+  const auto rectValue = ir->AddOpUniform("rect", SLType::Float4, stage);
+  const auto antiAliasValue = ir->AddOpUniform("antiAlias", SLType::Float, stage);
+  const auto deviceToLocalValue = ir->AddOpUniform("deviceToLocal", SLType::Float3x3, stage);
+  const auto result = RectCoverageOp::Emit(ir, args.inputValue, fragCoordXY, rectValue,
+                                           antiAliasValue, deviceToLocalValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
-  RectCoverageUniforms uniforms = {};
-  uniforms.rect = {localRect.left, localRect.top, localRect.right, localRect.bottom};
-  uniforms.antiAlias = antiAlias ? 1.0f : 0.0f;
-  uniforms.deviceToLocal = needTransform() ? deviceToLocal() : Matrix::I();
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData(
+      "rect", std::array<float, 4>{localRect.left, localRect.top, localRect.right,
+                                    localRect.bottom});
+  fragmentUniformData->setData("antiAlias", antiAlias ? 1.0f : 0.0f);
+  fragmentUniformData->setData("deviceToLocal", needTransform() ? deviceToLocal() : Matrix::I());
 }
 
 }  // namespace tgfx

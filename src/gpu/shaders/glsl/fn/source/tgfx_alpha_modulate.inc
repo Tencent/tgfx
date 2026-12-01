@@ -3,6 +3,6 @@
 //@function tgfxAlphaModulate
 //@op AlphaModulate
 //@frag
-vec4 tgfxAlphaModulate(vec4 texel /*@in*/, vec4 inputColor /*@in*/) {
+vec4 tgfxAlphaModulate(vec4 texel, vec4 inputColor) {
   return vec4(texel.a) * inputColor;
 }

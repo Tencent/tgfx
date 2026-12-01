@@ -9,8 +9,8 @@
 //@op EllipseCoverage
 //@frag
 
-float ellipseEdgeCoverage(vec2 ellipseOffsets /*@in*/, vec4 ellipseRadii /*@in*/,
-                          int strokeEnabled /*@in*/) {
+float ellipseEdgeCoverage(vec2 ellipseOffsets, vec4 ellipseRadii,
+                          int strokeEnabled) {
   highp vec2 offset = ellipseOffsets;
   if (strokeEnabled != 0) {
     offset *= ellipseRadii.xy;

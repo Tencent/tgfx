@@ -6,10 +6,10 @@
 //@function tgxxGlassRefraction
 //@op GlassRefraction
 //@frag
-vec4 tgxxGlassRefraction(sampler2D sourceSampler, highp vec2 texCoord /*@in*/,
-                         vec4 geometry /*@in*/, vec4 GlassOpticsP0, vec4 GlassOpticsP1,
-                         vec4 GlassOpticsP2, vec4 GlassOpticsP3, int udfShape /*@in*/,
-                         int dispersionOn /*@in*/, int lightingOn /*@in*/) {
+vec4 tgxxGlassRefraction(sampler2D sourceSampler, highp vec2 texCoord,
+                         vec4 geometry, vec4 GlassOpticsP0, vec4 GlassOpticsP1,
+                         vec4 GlassOpticsP2, vec4 GlassOpticsP3, int udfShape,
+                         int dispersionOn, int lightingOn) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
   vec2 refractDir = geometry.xy;
   float edgeWeight = geometry.w;

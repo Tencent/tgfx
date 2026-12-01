@@ -31,16 +31,15 @@ void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  const auto result =
-      AlphaThresholdOp::Emit(args.irBuilder,  args.inputValue);
+  const auto thresholdValue =
+      args.irBuilder->AddOpUniform("threshold", SLType::Float, ShaderStage::Fragment);
+  const auto result = AlphaThresholdOp::Emit(args.irBuilder, args.inputValue, thresholdValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLAlphaThresholdFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
-                                                    UniformData* fragmentUniformData) const {
-  AlphaThresholdUniforms uniforms = {};
-  uniforms.threshold = threshold;
-  uniforms.upload(fragmentUniformData);
+                                                   UniformData* fragmentUniformData) const {
+  fragmentUniformData->setData("threshold", threshold);
 }
 
 }  // namespace tgfx

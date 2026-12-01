@@ -2,8 +2,8 @@
 //@function tgfxTiledAxisClamp
 //@op TiledAxisClamp
 //@frag
-float tgfxTiledAxisClamp(highp float coord /*@in*/, highp float lo /*@in*/, highp float hi /*@in*/,
-                         int on /*@in*/) {
+float tgfxTiledAxisClamp(highp float coord, highp float lo, highp float hi,
+                         int on) {
   if (on != 0) {
     return clamp(coord, lo, hi);
   }

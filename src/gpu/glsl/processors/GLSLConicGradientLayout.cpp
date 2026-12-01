@@ -32,16 +32,13 @@ GLSLConicGradientLayout::GLSLConicGradientLayout(Matrix matrix, float bias, floa
 
 void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  // The generated glue owns the uniforms (the names match on both routes).
-  {
-
-    ConicGradientOp::EnsureUniforms(args.irBuilder);
-  }
   // The IR route: the angle position through the shared function, splatted to vec4.
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).value;
-    const auto t = ConicGradientOp::Emit(ir, coord);
+    const auto biasValue = ir->AddOpUniform("bias", SLType::Float, ShaderStage::Fragment);
+    const auto scaleValue = ir->AddOpUniform("scale", SLType::Float, ShaderStage::Fragment);
+    const auto t = ConicGradientOp::Emit(ir, coord, biasValue, scaleValue);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
     const auto position = ir->CreateConstruct(SLType::Float4, {t, one, zero, zero});
@@ -51,9 +48,7 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
 
 void GLSLConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,
                                         UniformData* fragmentUniformData) const {
-  ConicGradientUniforms uniforms = {};
-  uniforms.bias = bias;
-  uniforms.scale = scale;
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("bias", bias);
+  fragmentUniformData->setData("scale", scale);
 }
 }  // namespace tgfx

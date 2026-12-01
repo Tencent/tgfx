@@ -145,7 +145,7 @@ inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID valu
 // route's for loop.
 inline ValueID emitWeightedTapLoop(
     ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep, ValueID radiusValue,
-    const std::string& baseCoordName,
+    const ValueID* kernelSlots, const std::string& baseCoordName,
     const std::function<ValueID(ValueID tapCoordValue, const std::string& tapCoordName)>&
         childEvaluator) {
   if (ir == nullptr) {
@@ -176,9 +176,13 @@ inline ValueID emitWeightedTapLoop(
   // The child evaluates once, at the tap coordinate (the name bridges into the child's
   // coordinate lookup).
   const auto childValue = childEvaluator(tapCoordValue, tapCoordName);
-  // weight: kernelWeight(i) splatted to vec4. The operator's offset parameter is a float:
-  // the loop counter converts first.
-  const auto weight = KernelWeightOp::Emit(ir, indexFloat);
+  // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
+  // offset parameter is a float, so the loop counter converts first.
+  const auto weight = KernelWeightOp::Emit(
+      ir, kernelSlots[0], kernelSlots[1], kernelSlots[2], kernelSlots[3], kernelSlots[4],
+      kernelSlots[5], kernelSlots[6], kernelSlots[7], kernelSlots[8], kernelSlots[9],
+      kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
+      kernelSlots[15], kernelSlots[16], indexFloat);
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, childValue, weight4);
   const auto newSum = ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, sumVar, weighted);

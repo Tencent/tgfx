@@ -6,10 +6,10 @@
 //@function tgxxGlassUDFGeometry
 //@op GlassUDFGeometry
 //@frag
-vec4 tgxxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor /*@in*/,
+vec4 tgxxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
                           vec4 GlassShapeP0, vec4 GlassShapeP1, vec4 GlassFineMaskUV,
                           vec2 GlassEdgeSpan, vec4 GlassEdgeMaskUV, float GlassGradientRadius,
-                          vec2 GlassLightDir, int edgeOn /*@in*/) {
+                          vec2 GlassLightDir, int edgeOn) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;

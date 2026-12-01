@@ -2,8 +2,8 @@
 //@function tgfxTiledBorderNearest
 //@op TiledBorderNearest
 //@frag
-vec4 tgfxTiledBorderNearest(highp vec4 color /*@in*/, highp vec2 inCoord /*@in*/, highp vec4 subset /*@in*/, int modeX /*@in*/,
-                            int modeY /*@in*/) {
+vec4 tgfxTiledBorderNearest(highp vec4 color, highp vec2 inCoord, highp vec4 subset, int modeX,
+                            int modeY) {
   vec4 result = color;
   if (modeX != 0) {
     highp float snappedX = floor(inCoord.x + 0.001) + 0.5;

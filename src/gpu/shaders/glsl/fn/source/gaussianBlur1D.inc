@@ -8,13 +8,13 @@
 //@function gaussianBlur1D
 //@op GaussianBlur1D
 //@frag
-vec4 gaussianBlur1D(sampler2D sourceSampler, highp vec2 baseCoord /*@in*/, highp vec2 tapStep,
-                    int tapRadius, highp vec4 sourceSubset /*@in*/,
-                    int subsetEnabled /*@in*/, int tiledSource /*@in*/,
-                    int tiledModeX /*@in*/, int tiledModeY /*@in*/,
-                    highp vec4 tiledSubset /*@in*/, highp vec4 tiledClamp /*@in*/,
-                    highp vec2 tiledDimension /*@in*/, int seamBlend /*@in*/,
-                    int borderPass /*@in*/, vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3, vec4 kernelSlot4, vec4 kernelSlot5, vec4 kernelSlot6, vec4 kernelSlot7, vec4 kernelSlot8, vec4 kernelSlot9, vec4 kernelSlot10, vec4 kernelSlot11, vec4 kernelSlot12, vec4 kernelSlot13, vec4 kernelSlot14, vec4 kernelSlot15, vec4 kernelSlot16) {
+vec4 gaussianBlur1D(sampler2D sourceSampler, highp vec2 baseCoord, highp vec2 tapStep,
+                    int tapRadius, highp vec4 sourceSubset,
+                    int subsetEnabled, int tiledSource,
+                    int tiledModeX, int tiledModeY,
+                    highp vec4 tiledSubset, highp vec4 tiledClamp,
+                    highp vec2 tiledDimension, int seamBlend,
+                    int borderPass, vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3, vec4 kernelSlot4, vec4 kernelSlot5, vec4 kernelSlot6, vec4 kernelSlot7, vec4 kernelSlot8, vec4 kernelSlot9, vec4 kernelSlot10, vec4 kernelSlot11, vec4 kernelSlot12, vec4 kernelSlot13, vec4 kernelSlot14, vec4 kernelSlot15, vec4 kernelSlot16) {
   vec4 sum = vec4(0.0);
   for (int step = 0; step <= 40; ++step) {
     int tap = step - tapRadius;

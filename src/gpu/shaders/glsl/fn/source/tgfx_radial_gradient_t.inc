@@ -2,6 +2,6 @@
 //@function tgfxRadialGradientT
 //@op RadialGradient
 //@frag
-highp float tgfxRadialGradientT(highp vec2 coord /*@in*/) {
+highp float tgfxRadialGradientT(highp vec2 coord) {
   return length(coord);
 }

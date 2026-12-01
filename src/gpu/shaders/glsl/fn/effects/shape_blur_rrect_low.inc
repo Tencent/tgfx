@@ -27,8 +27,8 @@
 //@function shapeBlurRRectCoverageLow
 //@op ShapeBlurRRectCoverageLow
 //@frag
-highp float shapeBlurRRectCoverageLow(highp vec2 coord /*@in*/, highp vec2 halfSize /*@in*/,
-                                      highp vec2 corner /*@in*/) {
+highp float shapeBlurRRectCoverageLow(highp vec2 coord, highp vec2 halfSize,
+                                      highp vec2 corner) {
   if (all(lessThan(abs(coord), halfSize - (corner + vec2(2.0))))) {
     return 1.0;
   }

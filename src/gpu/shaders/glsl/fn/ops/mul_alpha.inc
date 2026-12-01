@@ -3,6 +3,6 @@
 //@function tgfxMulAlpha
 //@op MulAlpha
 //@frag
-vec4 tgfxMulAlpha(vec4 color /*@in*/, vec4 alphaSource /*@in*/) {
+vec4 tgfxMulAlpha(vec4 color, vec4 alphaSource) {
   return color * alphaSource.a;
 }

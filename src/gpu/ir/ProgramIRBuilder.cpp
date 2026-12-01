@@ -141,6 +141,14 @@ UniformBlockIR& ProgramIRBuilder::EnsureUniformBlock(ShaderStage stage, uint32_t
 ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   for (const auto& existing : ir.interface.uniforms) {
     if (existing.name == uniform.name && existing.stage == uniform.stage) {
+      // A repeat registration is free only when both sides describe the same member: a type or
+      // count drift means two different values were registered under one name, and returning the
+      // existing value would silently upload the wrong bytes.
+      if (existing.type != uniform.type || existing.count != uniform.count) {
+        MarkFailed("the uniform '" + uniform.name +
+                   "' is registered twice with different types or counts");
+        return INVALID_VALUE_ID;
+      }
       return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Uniform);
     }
   }

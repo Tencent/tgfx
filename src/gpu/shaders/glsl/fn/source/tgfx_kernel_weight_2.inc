@@ -6,7 +6,7 @@
 //@function tgtxKernelWeight2
 //@op KernelWeight2
 //@frag
-float tgtxKernelWeight2(vec4 kernelSlot0, vec4 kernelSlot1, float offset /*@in*/) {
+float tgtxKernelWeight2(vec4 kernelSlot0, vec4 kernelSlot1, float offset) {
   int kernelOffset = abs(int(offset));
   int kernelSlot = kernelOffset / 4;
   vec4 kernelValues = kernelSlot0;

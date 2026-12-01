@@ -52,10 +52,10 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     colorUniform = uniformIds.Color;
   }
   auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", SLType::Float4);
-  {
-
-    HairlineQuadCoverageOp::EnsureUniforms(args.irBuilder);
-  }
+  // The coverage scale registers before the transform walk, the same position the retired
+  // EnsureUniforms call held, so the uniform block order stays put.
+  const auto coverageScaleValue =
+      args.irBuilder->AddOpUniform("coverageScale", SLType::Float, ShaderStage::Fragment);
   const std::string positionName = "transformedPosition";
   emitTransforms(args, vertBuilder, varyingHandler,
                  ShaderVar(positionName, SLType::Float2));
@@ -71,7 +71,8 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto edgeValue =
         edgeVarying.value();
     const auto coverageResult = HairlineQuadCoverageOp::Emit(
-        ir,  edgeValue, aaType == AAType::Coverage ? 1 : 0);
+        ir, edgeValue, coverageScaleValue,
+        ir->CreateIntConstant(aaType == AAType::Coverage ? 1 : 0));
     emitOutputCoverageIR(args, coverageResult, false);
   }
 }
@@ -88,9 +89,7 @@ void GLSLHairlineQuadGeometryProcessor::setData(UniformData* vertexUniformData,
   HairlineQuadVertexUniforms matrixUniforms = {};
   matrixUniforms.Matrix = viewMatrix;
   matrixUniforms.upload(vertexUniformData);
-  HairlineQuadCoverageUniforms coverageUniforms = {};
-  coverageUniforms.coverageScale = coverage;
-  coverageUniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("coverageScale", coverage);
 }
 
 }  // namespace tgfx

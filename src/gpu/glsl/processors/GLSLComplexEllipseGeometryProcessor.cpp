@@ -102,7 +102,7 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     const auto coverageValue = ComplexEllipseCoverageOp::Emit(
         ir,  offsetsIn, radiiIn, edgeDistIn, strokeWidthIn,
-        stroke ? 1 : 0);
+        ir->CreateIntConstant(stroke ? 1 : 0));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
     const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,

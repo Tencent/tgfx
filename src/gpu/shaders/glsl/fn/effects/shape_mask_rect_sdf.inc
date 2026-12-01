@@ -8,7 +8,7 @@
 //@function shapeMaskRectSDF
 //@op ShapeMaskRectSDF
 //@frag
-highp float shapeMaskRectSDF(highp vec2 p /*@in*/, highp vec2 halfSize /*@in*/) {
+highp float shapeMaskRectSDF(highp vec2 p, highp vec2 halfSize) {
   highp vec2 d = abs(p) - halfSize;
   return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
 }

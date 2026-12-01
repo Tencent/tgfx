@@ -46,24 +46,29 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
+  const auto shapeP0 = ir->AddOpUniform("GlassShapeP0", SLType::Float4, ShaderStage::Fragment);
+  const auto shapeP1 = ir->AddOpUniform("GlassShapeP1", SLType::Float4, ShaderStage::Fragment);
+  const auto lightDir = ir->AddOpUniform("GlassLightDir", SLType::Float2, ShaderStage::Fragment);
   if (shapeType == GlassShapeType::RoundedRect) {
     ir->StoreOutput(args.outputValue,
-                    GlassSDFRoundedOp::Emit(ir,  args.inputValue));
+                    GlassSDFRoundedOp::Emit(ir, args.inputValue, shapeP0, shapeP1, lightDir));
   } else {
     ir->StoreOutput(args.outputValue,
-                    GlassSFDEllipseOp::Emit(ir,  args.inputValue));
+                    GlassSFDEllipseOp::Emit(ir, args.inputValue, shapeP0, shapeP1, lightDir));
   }
 }
 
 void GLSLGlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
                                                       UniformData* fragmentUniformData) const {
-  GlassSDFRoundedUniforms uniforms = {};
-  uniforms.GlassShapeP0 = {params.halfW, params.halfH, params.cornerRadius, params.glassThickness};
-  uniforms.GlassShapeP1 = {params.refractionFactor, params.splay, params.glassThickness,
-                           params.edgeBandLayerPixels};
+  fragmentUniformData->setData(
+      "GlassShapeP0", std::array<float, 4>{params.halfW, params.halfH, params.cornerRadius,
+                                           params.glassThickness});
+  fragmentUniformData->setData(
+      "GlassShapeP1", std::array<float, 4>{params.refractionFactor, params.splay,
+                                           params.glassThickness, params.edgeBandLayerPixels});
   float angle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
-  uniforms.GlassLightDir = {std::sin(angle), std::cos(angle)};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("GlassLightDir",
+                               std::array<float, 2>{std::sin(angle), std::cos(angle)});
 }
 
 PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcessor::Make(
@@ -106,31 +111,48 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the UDF geometry edge sampler has no IR value");
     return;
   }
-  const int32_t edgeOn = enableEdgeLighting ? 1 : 0;
+  const auto shapeP0 = ir->AddOpUniform("GlassShapeP0", SLType::Float4, ShaderStage::Fragment);
+  const auto shapeP1 = ir->AddOpUniform("GlassShapeP1", SLType::Float4, ShaderStage::Fragment);
+  const auto fineMaskUV =
+      ir->AddOpUniform("GlassFineMaskUV", SLType::Float4, ShaderStage::Fragment);
+  const auto edgeSpan = ir->AddOpUniform("GlassEdgeSpan", SLType::Float2, ShaderStage::Fragment);
+  const auto edgeMaskUV =
+      ir->AddOpUniform("GlassEdgeMaskUV", SLType::Float4, ShaderStage::Fragment);
+  const auto gradientRadius =
+      ir->AddOpUniform("GlassGradientRadius", SLType::Float, ShaderStage::Fragment);
+  const auto lightDir = ir->AddOpUniform("GlassLightDir", SLType::Float2, ShaderStage::Fragment);
   ir->StoreOutput(args.outputValue,
-                  GlassUDFGeometryOp::Emit(ir,  maskSampler,
-                                           edgeSampler, args.inputValue, edgeOn));
+                  GlassUDFGeometryOp::Emit(
+                      ir, maskSampler, edgeSampler, args.inputValue, shapeP0, shapeP1, fineMaskUV,
+                      edgeSpan, edgeMaskUV, gradientRadius, lightDir,
+                      ir->CreateIntConstant(enableEdgeLighting ? 1 : 0)));
 }
 
 void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
                                                       UniformData* fragmentUniformData) const {
-  GlassUDFGeometryUniforms uniforms = {};
-  uniforms.GlassShapeP0 = {params.halfW, params.halfH, params.udfPixelToLayerPixelX,
-                           params.udfPixelToLayerPixelY};
-  uniforms.GlassShapeP1 = {params.refractionFactor, params.splay, params.glassThickness,
-                           params.edgeBandLayerPixels};
-  uniforms.GlassGradientRadius = params.gradientSampleRadiusLayerPixels;
-  uniforms.GlassEdgeSpan = {params.edgeSpanX, params.edgeSpanY};
+  fragmentUniformData->setData(
+      "GlassShapeP0", std::array<float, 4>{params.halfW, params.halfH,
+                                           params.udfPixelToLayerPixelX,
+                                           params.udfPixelToLayerPixelY});
+  fragmentUniformData->setData(
+      "GlassShapeP1", std::array<float, 4>{params.refractionFactor, params.splay,
+                                           params.glassThickness, params.edgeBandLayerPixels});
+  fragmentUniformData->setData("GlassGradientRadius", params.gradientSampleRadiusLayerPixels);
+  fragmentUniformData->setData("GlassEdgeSpan",
+                               std::array<float, 2>{params.edgeSpanX, params.edgeSpanY});
   float lightAngle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
-  uniforms.GlassLightDir = {std::sin(lightAngle), std::cos(lightAngle)};
+  fragmentUniformData->setData("GlassLightDir",
+                               std::array<float, 2>{std::sin(lightAngle), std::cos(lightAngle)});
   float textureWidth = static_cast<float>(maskProxy->width());
   float textureHeight = static_cast<float>(maskProxy->height());
   float coreWidth = std::round(params.halfW * 2.0f / params.udfPixelToLayerPixelX);
   float coreHeight = std::round(params.halfH * 2.0f / params.udfPixelToLayerPixelY);
   float scaleX = coreWidth / textureWidth;
   float scaleY = coreHeight / textureHeight;
-  uniforms.GlassFineMaskUV = {scaleX, scaleY, -params.textureOriginX / textureWidth,
-                              -params.textureOriginY / textureHeight};
+  fragmentUniformData->setData("GlassFineMaskUV",
+                               std::array<float, 4>{scaleX, scaleY,
+                                                    -params.textureOriginX / textureWidth,
+                                                    -params.textureOriginY / textureHeight});
   float edgeScaleX = 1.0f;
   float edgeScaleY = 1.0f;
   float edgeOriginX = params.edgeTextureOriginX;
@@ -145,8 +167,9 @@ void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
     edgeOriginX = -params.edgeTextureOriginX / edgeTextureWidth;
     edgeOriginY = -params.edgeTextureOriginY / edgeTextureHeight;
   }
-  uniforms.GlassEdgeMaskUV = {edgeScaleX, edgeScaleY, edgeOriginX, edgeOriginY};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData(
+      "GlassEdgeMaskUV",
+      std::array<float, 4>{edgeScaleX, edgeScaleY, edgeOriginX, edgeOriginY});
 }
 
 }  // namespace tgfx

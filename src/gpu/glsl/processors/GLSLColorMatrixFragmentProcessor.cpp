@@ -36,24 +36,26 @@ void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }
+  const auto matrixValue =
+      args.irBuilder->AddOpUniform("matrix", SLType::Float4x4, ShaderStage::Fragment);
+  const auto vectorValue =
+      args.irBuilder->AddOpUniform("vector", SLType::Float4, ShaderStage::Fragment);
   const auto result =
-      ColorMatrixOp::Emit(args.irBuilder,  args.inputValue);
+      ColorMatrixOp::Emit(args.irBuilder, args.inputValue, matrixValue, vectorValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  ColorMatrixUniforms uniforms = {};
-  uniforms.matrix = {
-      matrix[0], matrix[5], matrix[10], matrix[15], matrix[1], matrix[6], matrix[11], matrix[16],
-      matrix[2], matrix[7], matrix[12], matrix[17], matrix[3], matrix[8], matrix[13], matrix[18],
-  };
-  uniforms.vector = {
-      matrix[4],
-      matrix[9],
-      matrix[14],
-      matrix[19],
-  };
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData("matrix",
+                               std::array<float, 16>{
+                                   matrix[0], matrix[5], matrix[10], matrix[15], matrix[1],
+                                   matrix[6], matrix[11], matrix[16], matrix[2], matrix[7],
+                                   matrix[12], matrix[17], matrix[3], matrix[8], matrix[13],
+                                   matrix[18],
+                               });
+  fragmentUniformData->setData("vector",
+                               std::array<float, 4>{matrix[4], matrix[9], matrix[14],
+                                                    matrix[19]});
 }
 }  // namespace tgfx

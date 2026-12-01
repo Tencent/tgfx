@@ -3,6 +3,6 @@
 //@function tgfxDeviceCoord
 //@op DeviceCoord
 //@frag
-vec2 tgfxDeviceCoord(mat3 matrix /*@in*/, highp vec2 fragCoord /*@in*/) {
+vec2 tgfxDeviceCoord(mat3 matrix, highp vec2 fragCoord) {
   return (matrix * vec3(fragCoord, 1.0)).xy;
 }

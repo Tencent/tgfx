@@ -82,7 +82,7 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto offsetsIn = ellipseOffsets.value();
     const auto radiiIn = ellipseRadii.value();
     const auto coverageValue =
-        EllipseCoverageOp::Emit(ir,  offsetsIn, radiiIn, stroke ? 1 : 0);
+        EllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, ir->CreateIntConstant(stroke ? 1 : 0));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
     const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,

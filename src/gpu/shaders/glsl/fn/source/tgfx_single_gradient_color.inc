@@ -2,6 +2,6 @@
 //@function tgfxSingleGradientColor
 //@op SingleGradientColor
 //@frag
-vec4 tgfxSingleGradientColor(float t /*@in*/, vec4 start, vec4 end) {
+vec4 tgfxSingleGradientColor(float t, vec4 start, vec4 end) {
   return (1.0 - t) * start + t * end;
 }

@@ -16,11 +16,11 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-// The //@op pipeline at the unit level: the annotation parses, the parameter roles derive from
-// the signature, every ambiguous form fails closed with the function named, and the generated
-// glue carries the enum, the description table and the typed Uniforms structs. The generated
-// sources are only asserted for content here; the runtime links them once the migration's first
-// processor batch adopts the glue.
+// The //@op pipeline at the unit level: the annotation parses, every parameter is an ordinary
+// function argument, every ambiguous form fails closed with the function named, and the
+// generated glue is a thin value-only Emit wrapper plus the id and description tables. The
+// generated sources are only asserted for content here; the runtime links them once the
+// migration's first processor batch adopts the glue.
 
 #include <filesystem>
 #include <fstream>
@@ -54,12 +54,12 @@ class OperatorCodegenTest : public testing::Test {
   std::filesystem::path root = {};
 };
 
-TEST_F(OperatorCodegenTest, DerivesTheRolesOfEveryParameterKind) {
+TEST_F(OperatorCodegenTest, ParsesEveryParameterAsAPlainArgument) {
   WriteInc("op_all.inc",
            "//@op AllKinds\n"
            "//@frag\n"
-           "vec4 pmAllKinds(/*@in*/ vec4 color, /*@in*/ int radius, float scale, "
-           "vec4 kernel[4], sampler2D tex /*@in*/) { return color; }\n");
+           "vec4 pmAllKinds(vec4 color, int radius, highp float scale, sampler2D tex) "
+           "{ return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
@@ -68,16 +68,30 @@ TEST_F(OperatorCodegenTest, DerivesTheRolesOfEveryParameterKind) {
   EXPECT_EQ(signature.opName, "AllKinds");
   EXPECT_EQ(signature.functionName, "pmAllKinds");
   EXPECT_EQ(signature.stage, "fragment");
-  ASSERT_EQ(signature.params.size(), 5u);
-  EXPECT_EQ(signature.params[0].role, OperatorParamRole::In);
-  EXPECT_EQ(signature.params[0].intLiteral, false);
-  EXPECT_EQ(signature.params[1].role, OperatorParamRole::In);
-  EXPECT_EQ(signature.params[1].intLiteral, true);
-  EXPECT_EQ(signature.params[2].role, OperatorParamRole::Uniform);
-  EXPECT_EQ(signature.params[3].role, OperatorParamRole::UniformArray);
-  EXPECT_EQ(signature.params[3].arrayCount, 4u);
-  // A marked sampler keeps the sampler role: existing entry functions (yuv.inc) mark theirs.
-  EXPECT_EQ(signature.params[4].role, OperatorParamRole::Sampler);
+  ASSERT_EQ(signature.params.size(), 4u);
+  EXPECT_EQ(signature.params[0].type, "vec4");
+  EXPECT_EQ(signature.params[0].name, "color");
+  EXPECT_EQ(signature.params[1].type, "int");
+  EXPECT_EQ(signature.params[2].type, "float");
+  EXPECT_EQ(signature.params[3].type, "sampler2D");
+  EXPECT_EQ(signature.params[3].name, "tex");
+}
+
+TEST_F(OperatorCodegenTest, DropsAStrayRoleAnnotation) {
+  // A leftover marker from the retired role model is dropped, not read: the call site decides
+  // every parameter's source, so the annotation cannot change the parsed parameter.
+  WriteInc("op_stray.inc",
+           "//@op Stray\n"
+           "//@frag\n"
+           "vec4 pmStray(vec4 color /*@in*/, float scale) { return color; }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_EQ(signatures.size(), 1u);
+  ASSERT_EQ(signatures[0].params.size(), 2u);
+  EXPECT_EQ(signatures[0].params[0].type, "vec4");
+  EXPECT_EQ(signatures[0].params[0].name, "color");
+  EXPECT_EQ(signatures[0].params[1].name, "scale");
 }
 
 TEST_F(OperatorCodegenTest, ReadsTheStageLineAndSkipsUnannotatedFunctions) {
@@ -152,17 +166,16 @@ TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
   EXPECT_FALSE(error.empty());
 }
 
-TEST_F(OperatorCodegenTest, GeneratesEnumTableAndUniforms) {
+TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheValueEmit) {
   WriteInc("op_luma.inc",
            "//@op Luma\n"
            "//@frag\n"
-           "vec4 pmApplyLuma(/*@in*/ vec4 color, float kr, float kg, float kb) "
-           "{ return color; }\n");
+           "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   WriteInc("op_const_color.inc",
            "//@op ConstColor\n"
            "//@frag\n"
-           "vec4 pmApplyConstColor(vec4 constColor, /*@in*/ vec4 inputColor, "
-           "/*@in*/ int inputMode) { return constColor; }\n");
+           "vec4 pmApplyConstColor(vec4 constColor, vec4 inputColor, int inputMode) "
+           "{ return constColor; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
@@ -178,22 +191,16 @@ TEST_F(OperatorCodegenTest, GeneratesEnumTableAndUniforms) {
   std::ifstream headerFile(headerPath);
   std::string header((std::istreambuf_iterator<char>(headerFile)),
                      std::istreambuf_iterator<char>());
-  EXPECT_NE(header.find("struct ConstColorUniforms {"), std::string::npos);
-  EXPECT_NE(header.find("std::array<float, 4> constColor = {};"), std::string::npos);
-  EXPECT_NE(header.find("struct LumaUniforms {"), std::string::npos);
-  EXPECT_NE(header.find("float kr = {};"), std::string::npos);
-  EXPECT_NE(header.find("void upload(UniformData* uniformData) const;"), std::string::npos);
   EXPECT_NE(header.find("struct ConstColorOp {"), std::string::npos);
-  EXPECT_NE(header.find("static void EnsureUniforms(ProgramIRBuilder* ir);"),
+  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID constColor, "
+                        "ValueID inputColor, ValueID inputMode);"),
             std::string::npos);
-  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID inputColor, "
-                        "int32_t inputMode);"),
+  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID color, ValueID kr, "
+                        "ValueID kg, ValueID kb);"),
             std::string::npos);
-  EXPECT_NE(header.find("key must encode: every int literal argument below (inputMode)."),
-            std::string::npos);
-  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID color);"),
-            std::string::npos);
-  EXPECT_EQ(header.find("UniformNames"), std::string::npos);
+  // The uniform side of the glue is gone: no structs, no registration, no upload.
+  EXPECT_EQ(header.find("Uniforms"), std::string::npos);
+  EXPECT_EQ(header.find("EnsureUniforms"), std::string::npos);
 
   std::ifstream sourceFile(sourcePath);
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
@@ -204,30 +211,22 @@ TEST_F(OperatorCodegenTest, GeneratesEnumTableAndUniforms) {
   EXPECT_NE(source.find("\"pmApplyLuma\""), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyConstColor\""), std::string::npos);
   EXPECT_NE(source.find("kLumaParams[]"), std::string::npos);
-  EXPECT_NE(source.find("uniformData->setData(\"kr\", kr);"), std::string::npos);
-  EXPECT_NE(source.find("uniformData->setData(\"constColor\", constColor);"), std::string::npos);
   EXPECT_NE(source.find("const uint32_t kGeneratedOperatorCount = 2;"), std::string::npos);
-  EXPECT_NE(source.find("ir->AddOpUniform(\"kr\", SLType::Float, ShaderStage::Fragment);"),
-            std::string::npos);
-  EXPECT_NE(source.find("const auto inputModeValue = ir->CreateIntConstant(inputMode);"),
-            std::string::npos);
-  EXPECT_NE(source.find("const auto krValue = ir->AddOpUniform(\"kr\", SLType::Float, "
-                        "ShaderStage::Fragment);"),
-            std::string::npos);
   EXPECT_NE(source.find("return ir->CreateCall(OperatorID::Luma, SLType::Float4, "
-                        "{color, krValue, kgValue, kbValue});"),
+                        "{color, kr, kg, kb});"),
             std::string::npos);
   EXPECT_NE(source.find("return ir->CreateCall(OperatorID::ConstColor, SLType::Float4, "
-                        "{constColorValue, inputColor, inputModeValue});"),
+                        "{constColor, inputColor, inputMode});"),
             std::string::npos);
+  EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
+  EXPECT_EQ(source.find("setData"), std::string::npos);
 }
 
 TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {
   WriteInc("op_luma.inc",
            "//@op Luma\n"
            "//@frag\n"
-           "vec4 pmApplyLuma(/*@in*/ vec4 color, float kr, float kg, float kb) "
-           "{ return color; }\n");
+           "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
@@ -244,36 +243,12 @@ TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {
   std::string header((std::istreambuf_iterator<char>(headerFile)),
                      std::istreambuf_iterator<char>());
   EXPECT_NE(header.find("/// Source: fn/op_luma.inc"), std::string::npos);
-  EXPECT_NE(header.find("///   vec4 pmApplyLuma(vec4 color /*@in*/, float kr, float kg, float kb)"),
+  EXPECT_NE(header.find("///   vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb)"),
             std::string::npos);
   EXPECT_NE(header.find("/// Stage: fragment"), std::string::npos);
-  EXPECT_NE(header.find("/// Uniforms: kr, kg, kb (fill LumaUniforms in onSetData)"),
-            std::string::npos);
+  EXPECT_EQ(header.find("/*@in*/"), std::string::npos);
+  EXPECT_EQ(header.find("/// Uniforms"), std::string::npos);
   EXPECT_NE(header.find("all emit through these operators"), std::string::npos);
-}
-
-TEST_F(OperatorCodegenTest, OmitsTheUniformsLineWithoutUniformMembers) {
-  WriteInc("op_blend.inc",
-           "//@op MyBlend\n"
-           "//@frag\n"
-           "vec4 pmBlend(/*@in*/ vec4 S, /*@in*/ vec4 D) { return S; }\n");
-  std::vector<OperatorSignature> signatures = {};
-  std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
-  ASSERT_EQ(signatures.size(), 1u);
-
-  const auto headerPath = root / "GeneratedOperators.h";
-  const auto sourcePath = root / "GeneratedOperators.cpp";
-  const auto idsPath = root / "GeneratedOperatorIDs.h";
-  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), &error))
-      << error;
-
-  std::ifstream headerFile(headerPath);
-  std::string header((std::istreambuf_iterator<char>(headerFile)),
-                     std::istreambuf_iterator<char>());
-  EXPECT_EQ(header.find("/// Uniforms:"), std::string::npos);
-  EXPECT_NE(header.find("///   vec4 pmBlend(vec4 S /*@in*/, vec4 D /*@in*/)"), std::string::npos);
 }
 
 TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {

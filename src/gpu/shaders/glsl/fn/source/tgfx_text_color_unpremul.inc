@@ -3,6 +3,6 @@
 //@function tgfxTextColorUnpremul
 //@op TextColorUnpremul
 //@frag
-vec4 tgfxTextColorUnpremul(vec4 texel /*@in*/) {
+vec4 tgfxTextColorUnpremul(vec4 texel) {
   return clamp(vec4(texel.rgb / texel.a, 1.0), 0.0, 1.0);
 }

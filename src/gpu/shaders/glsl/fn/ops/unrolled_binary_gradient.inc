@@ -5,16 +5,16 @@
 //@function tgfxUnrolledBinaryGradient
 //@op UnrolledBinaryGradient
 //@frag
-vec4 tgfxUnrolledBinaryGradient(vec4 color /*@in*/, int intervalCount /*@in*/,
-                                vec4 scale0_1 /*@in*/, vec4 scale2_3 /*@in*/,
-                                vec4 scale4_5 /*@in*/, vec4 scale6_7 /*@in*/,
-                                vec4 scale8_9 /*@in*/, vec4 scale10_11 /*@in*/,
-                                vec4 scale12_13 /*@in*/, vec4 scale14_15 /*@in*/,
-                                vec4 bias0_1 /*@in*/, vec4 bias2_3 /*@in*/,
-                                vec4 bias4_5 /*@in*/, vec4 bias6_7 /*@in*/,
-                                vec4 bias8_9 /*@in*/, vec4 bias10_11 /*@in*/,
-                                vec4 bias12_13 /*@in*/, vec4 bias14_15 /*@in*/,
-                                vec4 thresholds1_7 /*@in*/, vec4 thresholds9_13 /*@in*/) {
+vec4 tgfxUnrolledBinaryGradient(vec4 color, int intervalCount,
+                                vec4 scale0_1, vec4 scale2_3,
+                                vec4 scale4_5, vec4 scale6_7,
+                                vec4 scale8_9, vec4 scale10_11,
+                                vec4 scale12_13, vec4 scale14_15,
+                                vec4 bias0_1, vec4 bias2_3,
+                                vec4 bias4_5, vec4 bias6_7,
+                                vec4 bias8_9, vec4 bias10_11,
+                                vec4 bias12_13, vec4 bias14_15,
+                                vec4 thresholds1_7, vec4 thresholds9_13) {
   float t = color.x;
   int index = 0;
   if (t >= thresholds1_7.x) {

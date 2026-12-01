@@ -5,8 +5,8 @@
 //@function tgfxTiledAxisCoord
 //@op TiledAxisCoord
 //@frag
-vec4 tgfxTiledAxisCoord(highp float coord /*@in*/, highp float lo /*@in*/, highp float hi /*@in*/,
-                        int mode /*@in*/) {
+vec4 tgfxTiledAxisCoord(highp float coord, highp float lo, highp float hi,
+                        int mode) {
   if (mode == 0) {
     return vec4(coord, 0.0, 0.0, 0.0);
   }

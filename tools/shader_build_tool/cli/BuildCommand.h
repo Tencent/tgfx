@@ -51,29 +51,15 @@ struct BuildOptions {
   std::string describeOperator;
 };
 
-/// The role one operator parameter plays when the generated glue emits a call.
-enum class OperatorParamRole : uint8_t {
-  /// An IR value the caller passes to Emit (a `/*@in*/` parameter).
-  In,
-  /// A uniform member of the fragment (or vertex) block; the typed Uniforms struct owns its value.
-  Uniform,
-  /// A fixed-length uniform array (`T name[N]`).
-  UniformArray,
-  /// A texture sampler the caller registers before Emit.
-  Sampler,
-};
-
-/// One parameter of a declared operator, derived from the .inc signature.
+/// One parameter of a declared operator, derived from the .inc signature. Every parameter is an
+/// ordinary function argument: the caller decides at the call site whether the value comes from
+/// an IR value, a registered uniform or a baked constant.
 struct OperatorParamInfo {
-  /// The GLSL base type spelled in the signature ("float", "vec4", "mat3", "sampler2D", ...).
+  /// The GLSL type spelled in the signature ("float", "vec4", "mat3", "sampler2D", ...).
   std::string type;
   std::string name;
   /// The array length, zero when the parameter is not an array.
   uint32_t arrayCount = 0;
-  OperatorParamRole role = OperatorParamRole::Uniform;
-  /// True only for an `/*@in*/ int` parameter: the generated Emit takes a literal, the printers
-  /// fold it into the text, and the processor key must encode it.
-  bool intLiteral = false;
 };
 
 /// One `//@op`-annotated catalog function: the operator the runtime may call directly.

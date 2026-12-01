@@ -31,35 +31,14 @@
 namespace tgfx {
 namespace {
 
-/// One self-describing line per operator the program calls: which .inc the body came from and
-/// which uniforms the upload side feeds it, so a dumped shader reads without the manifest at
-/// hand. The uniform names come from the generated operator glue, the only place that carries
-/// them next to the role.
+/// One self-describing line per operator the program calls: which .inc the body came from, so a
+/// dumped shader reads without the manifest at hand.
 std::string DescribeOperatorLine(const OperatorDesc* desc) {
   std::string line = std::string(desc->debugName) + " -> " + desc->glslSymbol + " (";
   if (!desc->includes.empty() && desc->includes.front() != nullptr) {
     line += desc->includes.front();
   }
   line += ")";
-  std::string uniforms = {};
-  const auto* generated = FindGeneratedOperator(desc->debugName);
-  if (generated != nullptr) {
-    for (uint32_t index = 0; index < generated->paramCount; ++index) {
-      const auto& param = generated->params[index];
-      const bool uniformRole = param.role == GeneratedParamRole::Uniform ||
-                               param.role == GeneratedParamRole::UniformArray;
-      if (!uniformRole) {
-        continue;
-      }
-      if (!uniforms.empty()) {
-        uniforms += ", ";
-      }
-      uniforms += param.name;
-    }
-  }
-  if (!uniforms.empty()) {
-    line += " | uniforms: " + uniforms;
-  }
   return line;
 }
 

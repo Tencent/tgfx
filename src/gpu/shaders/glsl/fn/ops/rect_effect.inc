@@ -4,7 +4,7 @@
 // signature and the driver folds the identity multiply.
 //@op RectCoverage
 //@frag
-vec4 pmRectEffect(vec4 color /*@in*/, vec2 fragCoord /*@in*/, vec4 rect, float antiAlias,
+vec4 pmRectEffect(vec4 color, vec2 fragCoord, vec4 rect, float antiAlias,
                   mat3 deviceToLocal) {
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);
   highp vec2 local = hl.xy / hl.z;

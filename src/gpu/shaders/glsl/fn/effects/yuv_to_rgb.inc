@@ -4,7 +4,7 @@
 //@function tgfxYUVToRGB
 //@op YUVToRGB
 //@frag
-vec4 tgfxYUVToRGB(highp vec3 yuv /*@in*/, highp mat3 colorXform /*@in*/, int limitedRange /*@in*/, int hasAlpha /*@in*/, highp float rawAlpha /*@in*/) {
+vec4 tgfxYUVToRGB(highp vec3 yuv, highp mat3 colorXform, int limitedRange, int hasAlpha, highp float rawAlpha) {
   if (limitedRange != 0) {
     yuv.x -= (16.0 / 255.0);
   }

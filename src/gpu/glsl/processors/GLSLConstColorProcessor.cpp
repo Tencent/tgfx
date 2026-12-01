@@ -41,15 +41,17 @@ void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
     const auto one = args.irBuilder->CreateConstant(1.0f);
     inputValue = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
   }
-  const auto result = ConstColorOp::Emit(args.irBuilder,  inputValue,
-                                         static_cast<int32_t>(inputMode));
+  const auto constColorValue =
+      args.irBuilder->AddOpUniform("constColor", SLType::Float4, ShaderStage::Fragment);
+  const auto inputModeValue = args.irBuilder->CreateIntConstant(static_cast<int32_t>(inputMode));
+  const auto result =
+      ConstColorOp::Emit(args.irBuilder, constColorValue, inputValue, inputModeValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLConstColorProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                         UniformData* fragmentUniformData) const {
-  ConstColorUniforms uniforms = {};
-  uniforms.constColor = {color.red, color.green, color.blue, color.alpha};
-  uniforms.upload(fragmentUniformData);
+  fragmentUniformData->setData(
+      "constColor", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

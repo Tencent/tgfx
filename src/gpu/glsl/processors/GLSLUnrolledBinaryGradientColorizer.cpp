@@ -183,7 +183,7 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
     bias14_15 = UnrolledBinaryDeclare::bias14_15(ir);
   }
   const auto result = UnrolledBinaryGradientOp::Emit(
-      ir,  args.inputValue, intervalCount,
+      ir, args.inputValue, ir->CreateIntConstant(intervalCount),
       uniformValue(scale0_1),
       uniformValue(scale2_3),
       uniformValue(scale4_5),

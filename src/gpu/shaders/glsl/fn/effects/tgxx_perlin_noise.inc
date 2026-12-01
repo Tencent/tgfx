@@ -6,9 +6,9 @@
 //@function tgxxPerlinNoise
 //@op PerlinNoiseKernel
 //@frag
-vec4 tgxxPerlinNoise(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord /*@in*/,
-                     vec2 baseFrequency, vec2 stitchData, int numOctaves /*@in*/,
-                     int noiseType /*@in*/, int stitchTiles /*@in*/) {
+vec4 tgxxPerlinNoise(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
+                     vec2 baseFrequency, vec2 stitchData, int numOctaves,
+                     int noiseType, int stitchTiles) {
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);
   vec4 color = vec4(0.0);
   float ratio = 1.0;

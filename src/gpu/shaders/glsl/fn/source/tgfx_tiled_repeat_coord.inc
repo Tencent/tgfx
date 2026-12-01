@@ -3,6 +3,6 @@
 //@function tgfxTiledRepeatCoord
 //@op TiledRepeatCoord
 //@frag
-float tgfxTiledRepeatCoord(highp float err /*@in*/, highp float lo /*@in*/, highp float hi /*@in*/) {
+float tgfxTiledRepeatCoord(highp float err, highp float lo, highp float hi) {
   return err > 0.0 ? lo : hi;
 }

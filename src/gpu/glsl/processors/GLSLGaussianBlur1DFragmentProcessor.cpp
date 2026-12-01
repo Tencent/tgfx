@@ -62,14 +62,19 @@ GLSLGaussianBlur1DFragmentProcessor::GLSLGaussianBlur1DFragmentProcessor(
 
 void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
+  auto irForUniforms = args.irBuilder;
 
-  // The normalized half-kernel weights are precomputed on the CPU and uploaded as generated
-  // uniform slots. The set is declared for every program form (the linked call and the inline
-  // loop both read it through tgfxKernelWeight), so EnsureUniforms runs before the path split;
-  // it is idempotent, so the Emit call below finds the registration already done.
-  {
-
-    GaussianBlur1DOp::EnsureUniforms(args.irBuilder);
+  // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
+  // processor's own uniform slots. The set registers for every program form (the linked call and
+  // the inline loop both read it through tgfxKernelWeight), so it runs before the path split.
+  const auto tapStepValue =
+      irForUniforms->AddOpUniform("tapStep", SLType::Float2, ShaderStage::Fragment);
+  const auto tapRadiusValue =
+      irForUniforms->AddOpUniform("tapRadius", SLType::Int, ShaderStage::Fragment);
+  ValueID kernelSlots[KERNEL_VEC4_COUNT] = {};
+  for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
+    kernelSlots[index] = irForUniforms->AddOpUniform("kernelSlot" + std::to_string(index),
+                                                     SLType::Float4, ShaderStage::Fragment);
   }
 
   // The tap loop expresses itself as one call when the child's whole composition is a single
@@ -127,9 +132,17 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
         const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
         const auto result = GaussianBlur1DOp::Emit(
-            args.irBuilder,  samplerValue, coordValue, subsetValue,
-            0 /*subsetEnabled*/, tiledSource, modeX, modeY, subsetValue, clampValue, dimensionValue,
-            seamBlend, borderPass);
+            args.irBuilder, samplerValue, coordValue, tapStepValue, tapRadiusValue, subsetValue,
+            args.irBuilder->CreateIntConstant(0) /*subsetEnabled*/,
+            args.irBuilder->CreateIntConstant(tiledSource),
+            args.irBuilder->CreateIntConstant(modeX),
+            args.irBuilder->CreateIntConstant(modeY), subsetValue, clampValue, dimensionValue,
+            args.irBuilder->CreateIntConstant(seamBlend),
+            args.irBuilder->CreateIntConstant(borderPass),
+            kernelSlots[0], kernelSlots[1], kernelSlots[2], kernelSlots[3], kernelSlots[4],
+            kernelSlots[5], kernelSlots[6], kernelSlots[7], kernelSlots[8], kernelSlots[9],
+            kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
+            kernelSlots[15], kernelSlots[16]);
         if (result == INVALID_VALUE_ID) {
           args.irBuilder->MarkFailed("the gaussian blur call could not be recorded");
           return;
@@ -149,18 +162,13 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
       auto childCoords = args.transformedCoords->childInputs(0);
       if (childCoords.count() >= 1 && childCoords[0].type() == SLType::Float2) {
         auto ir = args.irBuilder;
-        // The slow path reads the same uniforms the pre-split EnsureUniforms declared; the
-        // name-keyed dedup returns their value ids (tapRadius keeps its declared Int type, the
-        // loop's Convert to Int is then the no-op it always was).
-        const auto stepValue =
-            ir->AddOpUniform("tapStep", SLType::Float2, ShaderStage::Fragment);
-        const auto radiusValue =
-            ir->AddOpUniform("tapRadius", SLType::Int, ShaderStage::Fragment);
+        // The slow path reads the same uniforms the pre-split registration declared: the
+        // step and radius values flow in as arguments.
         const auto baseCoord = ir->InternValue(childCoords[0].name(), SLType::Float2,
                                                Precision::High, IRValueKind::Varying);
         const std::string baseCoordName = childCoords[0].name();
         const auto sumValue = emitWeightedTapLoop(
-            ir, baseCoord, stepValue, radiusValue, baseCoordName,
+            ir, baseCoord, tapStepValue, tapRadiusValue, kernelSlots, baseCoordName,
             [&](ValueID /*tapCoordValue*/, const std::string& tapCoordName) -> ValueID {
               std::string childName = "blurTapChild";
               return emitChildIR(
@@ -194,27 +202,15 @@ void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniform
 
   // One uniform set serves both program forms: the kernel slots the shared weight function reads,
   // plus the step and radius.
-  GaussianBlur1DUniforms uniforms = {};
   const auto packed = packedKernel();
-  uniforms.kernelSlot0 = {packed[0], packed[1], packed[2], packed[3]};
-  uniforms.kernelSlot1 = {packed[4], packed[5], packed[6], packed[7]};
-  uniforms.kernelSlot2 = {packed[8], packed[9], packed[10], packed[11]};
-  uniforms.kernelSlot3 = {packed[12], packed[13], packed[14], packed[15]};
-  uniforms.kernelSlot4 = {packed[16], packed[17], packed[18], packed[19]};
-  uniforms.kernelSlot5 = {packed[20], packed[21], packed[22], packed[23]};
-  uniforms.kernelSlot6 = {packed[24], packed[25], packed[26], packed[27]};
-  uniforms.kernelSlot7 = {packed[28], packed[29], packed[30], packed[31]};
-  uniforms.kernelSlot8 = {packed[32], packed[33], packed[34], packed[35]};
-  uniforms.kernelSlot9 = {packed[36], packed[37], packed[38], packed[39]};
-  uniforms.kernelSlot10 = {packed[40], packed[41], packed[42], packed[43]};
-  uniforms.kernelSlot11 = {packed[44], packed[45], packed[46], packed[47]};
-  uniforms.kernelSlot12 = {packed[48], packed[49], packed[50], packed[51]};
-  uniforms.kernelSlot13 = {packed[52], packed[53], packed[54], packed[55]};
-  uniforms.kernelSlot14 = {packed[56], packed[57], packed[58], packed[59]};
-  uniforms.kernelSlot15 = {packed[60], packed[61], packed[62], packed[63]};
-  uniforms.kernelSlot16 = {packed[64], packed[65], packed[66], packed[67]};
-  uniforms.tapStep = {step.x, step.y};
-  uniforms.tapRadius = getKernelRadius();
-  uniforms.upload(fragmentUniformData);
+  for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
+    const size_t offset = static_cast<size_t>(index) * 4;
+    fragmentUniformData->setData(
+        "kernelSlot" + std::to_string(index),
+        std::array<float, 4>{packed[offset], packed[offset + 1], packed[offset + 2],
+                             packed[offset + 3]});
+  }
+  fragmentUniformData->setData("tapStep", std::array<float, 2>{step.x, step.y});
+  fragmentUniformData->setData("tapRadius", getKernelRadius());
 }
 }  // namespace tgfx

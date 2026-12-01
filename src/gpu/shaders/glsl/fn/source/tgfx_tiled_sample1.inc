@@ -2,6 +2,6 @@
 //@function tgfxTiledSample1
 //@op TiledSample1
 //@frag
-vec4 tgfxTiledSample1(sampler2D tex, highp vec2 coord /*@in*/) {
+vec4 tgfxTiledSample1(sampler2D tex, highp vec2 coord) {
   return texture(tex, coord);
 }

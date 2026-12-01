@@ -6,9 +6,9 @@
 //@function tgxxGlassUDFTentBlur
 //@op GlassUDFTentBlur
 //@frag
-vec4 tgxxGlassUDFTentBlur(sampler2D sourceSampler, highp vec2 texCoord /*@in*/, float Radius,
-                          vec2 Step, int maxRadius /*@in*/, int refractionPacked /*@in*/,
-                          int edgeLight /*@in*/) {
+vec4 tgxxGlassUDFTentBlur(sampler2D sourceSampler, highp vec2 texCoord, float Radius,
+                          vec2 Step, int maxRadius, int refractionPacked,
+                          int edgeLight) {
   vec2 offset = Step;
   float radius = Radius;
   float sum = 0.0;

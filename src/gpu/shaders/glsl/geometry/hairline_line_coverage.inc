@@ -8,7 +8,7 @@
 //@op HairlineLineCoverage
 //@frag
 
-float hairlineLineEdgeCoverage(float edgeDistance /*@in*/, float coverageScale, int aaEnabled /*@in*/) {
+float hairlineLineEdgeCoverage(float edgeDistance, float coverageScale, int aaEnabled) {
   highp float edgeAlpha = abs(edgeDistance);
   edgeAlpha = clamp(edgeAlpha, 0.0, 1.0);
   if (aaEnabled == 0) {

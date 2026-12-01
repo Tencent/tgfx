@@ -396,33 +396,6 @@ std::vector<std::pair<std::string, std::string>> SignatureParams(const std::stri
   return params;
 }
 
-const char* FragmentTypeOf(const std::string& glslType) {
-  const auto bracket = glslType.find('[');
-  const std::string base = bracket == std::string::npos ? glslType : glslType.substr(0, bracket);
-  if (base == "int") {
-    return "Int";
-  }
-  if (base == "float") {
-    return "Float";
-  }
-  if (base == "vec2") {
-    return "Float2";
-  }
-  if (base == "vec3") {
-    return "Float3";
-  }
-  if (base == "vec4") {
-    return "Float4";
-  }
-  if (base == "ivec4") {
-    return "Int4";
-  }
-  if (base == "mat3") {
-    return "Matrix3";
-  }
-  return nullptr;
-}
-
 }  // namespace
 
 namespace {
@@ -1693,10 +1666,10 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
     }
     std::string item = list.substr(start, end - start);
     start = end + 1;
-    bool isIn = false;
+    // A stray parameter annotation from the retired role model is dropped rather than read: the
+    // signature carries no roles, the call site decides every parameter's source.
     size_t markerAt = item.find("/*@in*/");
     while (markerAt != std::string::npos) {
-      isIn = true;
       item.erase(markerAt, 7);
       markerAt = item.find("/*@in*/");
     }
@@ -1754,39 +1727,22 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
         break;
       }
     }
+    if (arrayCount > 0) {
+      // Every parameter is passed as one value; a fixed-length array argument needs the
+      // per-element lowering that lands with the blur batch.
+      *error = entry.name + ": the array parameter '" + name + "' is not supported";
+      return false;
+    }
+    // Every parameter travels as one value argument later, so the type set is checked here and
+    // fails closed with the function named.
+    if (SLTypeFromName(type) == SLType::Void) {
+      *error = entry.name + ": the parameter '" + name + "' has an unknown type '" + type + "'";
+      return false;
+    }
     OperatorParamInfo param = {};
     param.type = type;
     param.name = name;
     param.arrayCount = arrayCount;
-    if (type == "sampler2D" || type == "sampler2DRect") {
-      // A sampler is always a call-side argument: the caller registers the texture and passes
-      // its value id. Existing entry functions mark the samplers /*@in*/ (yuv.inc) and the
-      // reader functions leave them unmarked; both spell the same role.
-      param.role = OperatorParamRole::Sampler;
-    } else if (isIn) {
-      if (arrayCount > 0) {
-        *error = entry.name + ": the array '" + name + "' cannot be marked /*@in*/";
-        return false;
-      }
-      param.role = OperatorParamRole::In;
-      param.intLiteral = type == "int";
-    } else if (arrayCount > 0) {
-      // std140 keeps every array element on a 16-byte stride, so only the 16-byte element types
-      // are representable as a uniform array.
-      if (type != "vec4" && type != "ivec4") {
-        *error = entry.name + ": the array '" + name + "' must have a vec4 or ivec4 element type";
-        return false;
-      }
-      param.role = OperatorParamRole::UniformArray;
-    } else {
-      // mat4 joins the registry table's set here: the color-matrix operator carries one, and
-      // the registry itself never sees it (the entry carries no op prefix).
-      if (FragmentTypeOf(type) == nullptr && type != "mat4") {
-        *error = entry.name + ": the parameter '" + name + "' has an unknown type '" + type + "'";
-        return false;
-      }
-      param.role = OperatorParamRole::Uniform;
-    }
     params->push_back(std::move(param));
     if (end == list.size()) {
       break;
