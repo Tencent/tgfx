@@ -19,7 +19,9 @@
 #include "tgfx/core/ImageEncoder.h"
 #include <utility>
 #include "core/codecs/ScanlineEncoder.h"
+#include "core/utils/USE.h"
 #include "tgfx/core/ColorSpace.h"
+#include "tgfx/core/Data.h"
 #include "tgfx/core/Pixmap.h"
 #include "tgfx/core/WriteStream.h"
 
@@ -29,8 +31,41 @@
 #ifdef TGFX_USE_JPEG_ENCODE
 #include "core/codecs/jpeg/JpegCodec.h"
 #endif
+#ifdef TGFX_USE_WEBP_ENCODE
+#include "core/codecs/webp/WebpCodec.h"
+#endif
 
 namespace tgfx {
+
+std::shared_ptr<Data> ImageEncoder::Encode(const Pixmap& pixmap, EncodedFormat format,
+                                           int quality) {
+  if (pixmap.isEmpty()) {
+    return nullptr;
+  }
+  USE(format);
+  if (quality > 100) {
+    quality = 100;
+  }
+  if (quality < 0) {
+    quality = 0;
+  }
+#ifdef TGFX_USE_JPEG_ENCODE
+  if (format == EncodedFormat::JPEG) {
+    return JpegCodec::Encode(pixmap, quality);
+  }
+#endif
+#ifdef TGFX_USE_WEBP_ENCODE
+  if (format == EncodedFormat::WEBP) {
+    return WebpCodec::Encode(pixmap, quality);
+  }
+#endif
+#ifdef TGFX_USE_PNG_ENCODE
+  if (format == EncodedFormat::PNG) {
+    return PngCodec::Encode(pixmap, quality);
+  }
+#endif
+  return nullptr;
+}
 
 std::unique_ptr<ScanlineEncoder> ScanlineEncoder::Make(WriteStream* stream, const ImageInfo& info,
                                                        EncodedFormat format, int quality) {

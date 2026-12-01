@@ -27,6 +27,7 @@
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Data.h"
 #include "tgfx/core/ImageCodec.h"
+#include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Pixmap.h"
 #include "tgfx/gpu/GPUBuffer.h"
@@ -261,7 +262,7 @@ std::shared_ptr<Data> AsDataUri(const Pixmap& pixmap) {
     return nullptr;
   }
 
-  auto imageData = ImageCodec::Encode(pixmap, EncodedFormat::PNG, 100);
+  auto imageData = ImageEncoder::Encode(pixmap, EncodedFormat::PNG, 100);
   if (!imageData) {
     return nullptr;
   }

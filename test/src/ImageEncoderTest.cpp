@@ -165,31 +165,51 @@ TEST(ImageEncoderTest, FailsOnIncompleteInputOrWriteError) {
   EXPECT_FALSE(encoder->finish());
 }
 
-TEST(ImageEncoderTest, WholeImageKeepsAlphaAndGrayFormats) {
-  constexpr int width = 17;
-  constexpr int height = 9;
-  std::array<uint8_t, width* height> source = {};
-  for (size_t index = 0; index < source.size(); ++index) {
-    source[index] = static_cast<uint8_t>(index);
+TEST(ImageEncoderTest, WholeImageEntriesAgree) {
+  constexpr int width = 13;
+  constexpr int height = 11;
+  constexpr size_t rowBytes = 60;
+  std::array<uint8_t, rowBytes* height> pixels = {};
+  for (size_t index = 0; index < pixels.size(); ++index) {
+    pixels[index] = static_cast<uint8_t>(index * 37 + 11);
   }
 
-  auto alphaInfo = ImageInfo::Make(width, height, ColorType::ALPHA_8, AlphaType::Premultiplied);
-  auto png = ImageCodec::MakeFrom(
-      ImageCodec::Encode(Pixmap(alphaInfo, source.data()), EncodedFormat::PNG, 100));
-  ASSERT_NE(png, nullptr);
-  EXPECT_TRUE(png->isAlphaOnly());
-  std::array<uint8_t, width* height> output = {};
-  ASSERT_TRUE(png->readPixels(alphaInfo, output.data()));
-  EXPECT_EQ(output, source);
+  auto rgba = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied,
+                              rowBytes, ColorSpace::SRGB());
+  auto bgra = ImageInfo::Make(width, height, ColorType::BGRA_8888, AlphaType::Opaque, rowBytes,
+                              ColorSpace::SRGB());
+  auto alpha =
+      ImageInfo::Make(width, height, ColorType::ALPHA_8, AlphaType::Premultiplied, rowBytes);
+  auto gray = ImageInfo::Make(width, height, ColorType::Gray_8, AlphaType::Opaque, rowBytes);
 
-  auto grayInfo = ImageInfo::Make(width, height, ColorType::Gray_8, AlphaType::Opaque);
-  auto jpeg = ImageCodec::MakeFrom(
-      ImageCodec::Encode(Pixmap(grayInfo, source.data()), EncodedFormat::JPEG, 100));
-  ASSERT_NE(jpeg, nullptr);
-  ASSERT_TRUE(jpeg->readPixels(grayInfo, output.data()));
-  for (size_t index = 0; index < source.size(); ++index) {
-    EXPECT_NEAR(output[index], source[index], 1);
+  struct Sample {
+    ImageInfo info;
+    EncodedFormat format;
+    int quality;
+  };
+  const Sample samples[] = {
+      {rgba, EncodedFormat::PNG, 100},  {rgba, EncodedFormat::JPEG, 80},
+      {rgba, EncodedFormat::WEBP, 90},  {bgra, EncodedFormat::PNG, 100},
+      {bgra, EncodedFormat::JPEG, 80},  {alpha, EncodedFormat::PNG, 100},
+      {gray, EncodedFormat::JPEG, 100}, {rgba, EncodedFormat::PNG, 150},
+      {rgba, EncodedFormat::PNG, -5},
+  };
+
+  for (const auto& sample : samples) {
+    Pixmap pixmap(sample.info, pixels.data());
+    auto preferred = ImageEncoder::Encode(pixmap, sample.format, sample.quality);
+    auto compatible = ImageCodec::Encode(pixmap, sample.format, sample.quality);
+    ASSERT_EQ(preferred == nullptr, compatible == nullptr);
+    if (preferred != nullptr) {
+      ASSERT_EQ(preferred->size(), compatible->size());
+      EXPECT_TRUE(std::equal(preferred->bytes(), preferred->bytes() + preferred->size(),
+                             compatible->bytes()));
+    }
   }
+
+  Pixmap emptyPixmap;
+  EXPECT_EQ(ImageEncoder::Encode(emptyPixmap, EncodedFormat::PNG, 100), nullptr);
+  EXPECT_EQ(ImageCodec::Encode(emptyPixmap, EncodedFormat::PNG, 100), nullptr);
 }
 
 }  // namespace tgfx

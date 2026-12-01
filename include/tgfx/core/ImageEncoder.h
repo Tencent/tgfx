@@ -24,6 +24,7 @@
 
 namespace tgfx {
 
+class Data;
 class Pixmap;
 class WriteStream;
 
@@ -33,6 +34,21 @@ class WriteStream;
  */
 class ImageEncoder {
  public:
+  /**
+   * Encodes an entire Pixmap into a binary image format using the format-specific whole-image
+   * encoder. This is the preferred entry for encoding a complete image; use Make() for streaming
+   * large images band by band. Returns nullptr if the pixmap is empty, the format is unsupported
+   * or disabled in the current build, or encoding fails.
+   * @param pixmap The pixels to encode. Supported color and alpha types and row strides are
+   * determined by the format-specific encoder.
+   * @param format One of: EncodedFormat::JPEG, EncodedFormat::PNG, EncodedFormat::WEBP.
+   * @param quality A platform and format specific metric trading off size and encoding error.
+   * Values outside 0-100 are clamped. When used, quality equaling 100 encodes with the least
+   * error. quality may be ignored by the encoder.
+   * @return The encoded data, or nullptr if encoding fails.
+   */
+  static std::shared_ptr<Data> Encode(const Pixmap& pixmap, EncodedFormat format, int quality);
+
   /**
    * Accepts RGBA_8888 or BGRA_8888. JPEG requires opaque input; composite transparency
    * before encoding. A failed encode can leave partial data in the destination.
