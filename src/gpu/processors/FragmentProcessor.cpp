@@ -209,7 +209,7 @@ void FragmentProcessor::internalEmitChild(
                                                      Precision::High, IRValueKind::Local);
   }
   EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor,
-                     inputName.empty() ? "vec4(1.0)" : inputName, args.inputSubset, &coordVars,
+                     inputName.empty() ? "vec4(1.0)" : inputName, args.inputSubsetValue, &coordVars,
                      &textureSamplers, std::move(coordFunc), args.irBuilder, childInputValue,
                      irChildOutputValue, args.samplerValues);
   childProcessor(childIndex)->emitCode(childArgs);

@@ -476,7 +476,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       const auto dimensionsValue = ids.dimensions;
       auto strictSubset = INVALID_VALUE_ID;
       if (constraint == SrcRectConstraint::Strict) {
-        strictSubset = internOrReuseIR(ir, args.inputSubset, SLType::Float4, IRValueKind::Uniform);
+        strictSubset = args.inputSubsetValue;
         if (strictSubset != INVALID_VALUE_ID && dimensionsValue != INVALID_VALUE_ID) {
           const auto low = ir->CreateBinary(IRBinaryOp::Div, SLType::Float2,
                                             ir->CreateSwizzle(strictSubset, SLType::Float2, "xy"),

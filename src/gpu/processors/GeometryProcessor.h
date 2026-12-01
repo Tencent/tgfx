@@ -73,12 +73,12 @@ class GeometryProcessor : public Processor {
     EmitArgs(VertexShaderBuilder* vertBuilder, FragmentShaderBuilder* fragBuilder,
              VaryingHandler* varyingHandler, ProgramBuilder* programBuilder, const ShaderCaps* caps,
              std::string outputColor, std::string outputCoverage,
-             FPCoordTransformHandler* transformHandler, std::string* outputSubset,
+             FPCoordTransformHandler* transformHandler, ValueID* outputSubsetValue,
              ProgramIRBuilder* irBuilder = nullptr)
         : vertBuilder(vertBuilder), fragBuilder(fragBuilder), varyingHandler(varyingHandler),
           programBuilder(programBuilder), caps(caps), outputColor(std::move(outputColor)),
           outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
-          outputSubset(outputSubset), irBuilder(irBuilder) {
+          outputSubsetValue(outputSubsetValue), irBuilder(irBuilder) {
     }
     VertexShaderBuilder* vertBuilder;
     FragmentShaderBuilder* fragBuilder;
@@ -92,7 +92,7 @@ class GeometryProcessor : public Processor {
     ValueID outputColorValue = INVALID_VALUE_ID;
     ValueID outputCoverageValue = INVALID_VALUE_ID;
     FPCoordTransformHandler* fpCoordTransformHandler;
-    std::string* outputSubset = nullptr;
+    ValueID* outputSubsetValue = nullptr;
     ProgramIRBuilder* irBuilder = nullptr;
   };
 

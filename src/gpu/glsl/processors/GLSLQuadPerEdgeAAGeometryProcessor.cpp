@@ -161,7 +161,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
       ir->StoreVarying({varyingValue, ""}, normalized);
     }
     (void)vertexBuilder;
-    *args.outputSubset = varying.fsIn();
+    *args.outputSubsetValue = varying.value();
   }
 }
 

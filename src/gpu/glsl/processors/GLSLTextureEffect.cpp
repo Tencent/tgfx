@@ -121,29 +121,17 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    // The registration stays inside the same gate the addUniform call had; the text readers below
-    // still take the name, so the mangled spelling comes back from the value itself.
     subsetValue = TextureEffectDeclare::Subset(args.irBuilder);
   }
-  const std::string subsetName = args.irBuilder->ValueName(subsetValue);
-  std::string extraSubsetName = "";
-  if (SrcRectConstraint::Strict == constraint) {
-    extraSubsetName = args.inputSubset;
-  }
-  ValueID strictSubsetValue = INVALID_VALUE_ID;
-  if (!extraSubsetName.empty()) {
-    strictSubsetValue = args.irBuilder->InternValue(extraSubsetName, SLType::Float4,
-                                                    Precision::High, IRValueKind::Uniform);
-  }
-  const ValueID drawSubsetValue = subsetValue;
+  const ValueID strictSubsetValue =
+      SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
   // The read keeps the clamp the call site already composed: a clamped coordinate is a local the
   // plan cannot name, so those draws stay on their fallback.
   if (alphaStart == Point::Zero()) {
     bool recorded = false;
     const auto read = fragBuilder->readTexture(
-        textureSampler, texCoordName, extraSubsetName, subsetName, &recorded, args.irBuilder,
-        args.samplerValue(textureSampler), (*args.transformedCoords)[0].type(), strictSubsetValue,
-        drawSubsetValue);
+        textureSampler, texCoordName, strictSubsetValue, subsetValue, &recorded, args.irBuilder,
+        args.samplerValue(textureSampler), (*args.transformedCoords)[0].type());
     if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID &&
         read.value != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
@@ -163,12 +151,12 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     return;
   }
   const auto finalCoordName =
-      fragBuilder->clampToSubsets(texCoordName, extraSubsetName, subsetName);
+      fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
   bool recorded = false;
-  const auto read = fragBuilder->readTexture(textureSampler, finalCoordName, "", "", &recorded,
-                                             args.irBuilder, args.samplerValue(textureSampler),
-                                             (*args.transformedCoords)[0].type(), INVALID_VALUE_ID,
-                                             INVALID_VALUE_ID);
+  const auto read = fragBuilder->readTexture(textureSampler, finalCoordName, INVALID_VALUE_ID,
+                                             INVALID_VALUE_ID, &recorded, args.irBuilder,
+                                             args.samplerValue(textureSampler),
+                                             (*args.transformedCoords)[0].type());
   if (alphaStart != Point::Zero()) {
     if (args.outputValue == INVALID_VALUE_ID ||
         read.value == INVALID_VALUE_ID) {
@@ -236,12 +224,9 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   if (needSubset()) {
     subsetValue = TextureEffectDeclare::Subset(args.irBuilder);
   }
-  const std::string subsetName = args.irBuilder->ValueName(subsetValue);
-  std::string extraSubsetName = "";
-  if (SrcRectConstraint::Strict == constraint) {
-    extraSubsetName = args.inputSubset;
-  }
-  auto finalCoordName = fragBuilder->clampToSubsets(texCoordName, extraSubsetName, subsetName);
+  const ValueID strictSubsetValue =
+      SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
+  auto finalCoordName = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
   auto recordSample = [&](size_t samplerIndex, const std::string& coordName,
                           const std::string& baseName, const std::string& swizzle,
                           const std::string& field, SLType type) {
@@ -265,12 +250,12 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   };
   recordSample(0, finalCoordName, "yuv", "r", "x", SLType::Float);
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, extraSubsetName, subsetName);
+    auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
     recordSample(1, chromaCoord, "yuv", "r", "y", SLType::Float);
-    chromaCoord = fragBuilder->clampToSubsets(texCoordName, extraSubsetName, subsetName);
+    chromaCoord = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
     recordSample(2, chromaCoord, "yuv", "r", "z", SLType::Float);
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, extraSubsetName, subsetName);
+    auto chromaCoord = fragBuilder->clampToSubsets(texCoordName, strictSubsetValue, subsetValue);
     recordSample(1, chromaCoord, "yuv", "ra", "yz", SLType::Float2);
   }
   ValueID mat3Uniform = args.irBuilder != nullptr

@@ -243,7 +243,7 @@ class FragmentProcessor : public Processor {
 
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
-             std::string outputColor, std::string inputColor, std::string inputSubset,
+             std::string outputColor, std::string inputColor, ValueID inputSubsetValue,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
              std::function<std::string(std::string_view)> coordFunc = {},
              ProgramIRBuilder* irBuilder = nullptr, ValueID inputValue = INVALID_VALUE_ID,
@@ -252,7 +252,7 @@ class FragmentProcessor : public Processor {
         : fragBuilder(fragBuilder), programBuilder(programBuilder),
           outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
           transformedCoords(transformedCoords), textureSamplers(textureSamplers),
-          coordFunc(std::move(coordFunc)), inputSubset(std::move(inputSubset)),
+          coordFunc(std::move(coordFunc)), inputSubsetValue(inputSubsetValue),
           irBuilder(irBuilder), inputValue(inputValue), outputValue(outputValue),
           samplerValues(samplerValues), isCoverage(isCoverage) {
     }
@@ -281,7 +281,7 @@ class FragmentProcessor : public Processor {
      */
     const TextureSamplers* textureSamplers;
     const std::function<std::string(std::string_view)> coordFunc;
-    const std::string inputSubset;
+    ValueID inputSubsetValue = INVALID_VALUE_ID;
     ProgramIRBuilder* irBuilder = nullptr;
     ValueID inputValue = INVALID_VALUE_ID;
     ValueID outputValue = INVALID_VALUE_ID;

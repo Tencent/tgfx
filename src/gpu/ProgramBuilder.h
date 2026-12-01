@@ -152,7 +152,7 @@ class ProgramBuilder {
  private:
   std::vector<const Processor*> currentProcessors = {};
   std::vector<CoordValue> transformedCoordVars = {};
-  std::string subsetVarName = {};
+  ValueID subsetValue = INVALID_VALUE_ID;
   ProgramIRBuilder programIR = {};
   std::vector<Uniform> samplerList = {};
   std::vector<Swizzle> samplerSwizzles = {};

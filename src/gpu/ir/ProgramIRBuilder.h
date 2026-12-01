@@ -38,10 +38,6 @@ class ProgramIRBuilder {
 
   const IRValue* FindValue(const std::string& name) const;
 
-  /// The spelling a value prints under (the mangled name for uniforms), for the few call sites the
-  /// text-era signatures still take a name; empty for an unknown id.
-  std::string ValueName(ValueID value) const;
-
   ValueID AddAttribute(AttributeIR attribute);
 
   ValueID AddVarying(VaryingIR varying);

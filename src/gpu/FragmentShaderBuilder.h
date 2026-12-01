@@ -56,12 +56,10 @@ class FragmentShaderBuilder : public ShaderBuilder {
    * itself, so no clamp statement is emitted here.
    */
   TextureReadResult readTexture(SamplerHandle handle, const std::string& coordName,
-                                const std::string& strictSubset, const std::string& drawSubset,
+                                ValueID strictSubsetValue, ValueID drawSubsetValue,
                                 bool* recorded, ProgramIRBuilder* irBuilder = nullptr,
                                 ValueID samplerValue = INVALID_VALUE_ID,
-                                SLType coordType = SLType::Void,
-                                ValueID strictSubsetValue = INVALID_VALUE_ID,
-                                ValueID drawSubsetValue = INVALID_VALUE_ID);
+                                SLType coordType = SLType::Void);
 
   void onBeforeChildProcEmitCode(const FragmentProcessor* child) const;
 
@@ -82,8 +80,8 @@ class FragmentShaderBuilder : public ShaderBuilder {
    * Returns the name of the variable holding the clamped coordinate (coordName itself when no
    * clamp applies).
    */
-  std::string clampToSubsets(const std::string& coordName, const std::string& extraSubset,
-                             const std::string& subset);
+  std::string clampToSubsets(const std::string& coordName, ValueID strictSubset,
+                             ValueID drawSubset);
 
  protected:
   virtual std::string colorOutputName() = 0;

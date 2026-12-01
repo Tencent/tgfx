@@ -41,27 +41,27 @@ void FragmentShaderBuilder::declareCustomOutputColor() {
 }
 
 std::string FragmentShaderBuilder::clampToSubsets(const std::string& coordName,
-                                                  const std::string& extraSubset,
-                                                  const std::string& subset) {
-  if (extraSubset.empty() && subset.empty()) {
+                                                  ValueID strictSubset, ValueID drawSubset) {
+  if (strictSubset == INVALID_VALUE_ID && drawSubset == INVALID_VALUE_ID) {
     return coordName;
   }
   const std::string out = "clampedCoord" + std::to_string(clampedCoordIndex++);
-  recordClampSubsetsIR(coordName, extraSubset, subset, out);
+  recordClampSubsetsIR(coordName, strictSubset, drawSubset, out);
   return out;
 }
 
 TextureReadResult FragmentShaderBuilder::readTexture(
-    SamplerHandle handle, const std::string& coordName, const std::string& strictSubset,
-    const std::string& drawSubset, bool* recorded, ProgramIRBuilder* irBuilder,
-    ValueID samplerValue, SLType coordType, ValueID strictSubsetValue, ValueID drawSubsetValue) {
+    SamplerHandle handle, const std::string& coordName, ValueID strictSubsetValue,
+    ValueID drawSubsetValue, bool* recorded, ProgramIRBuilder* irBuilder, ValueID samplerValue,
+    SLType coordType) {
   if (recorded != nullptr) {
     *recorded = false;
   }
   auto sampler = programBuilder->samplerVariable(handle);
   const int swizzleCode = ReadSwizzleCode(programBuilder->samplerSwizzle(handle));
   const std::string temp = "tgfxRead" + std::to_string(tempCallIndex++);
-  const bool clampInside = !strictSubset.empty() || !drawSubset.empty();
+  const bool clampInside =
+      strictSubsetValue != INVALID_VALUE_ID || drawSubsetValue != INVALID_VALUE_ID;
   TextureReadResult result = {temp, INVALID_VALUE_ID};
   if (irBuilder == nullptr || samplerValue == INVALID_VALUE_ID || coordType == SLType::Void) {
     return result;
@@ -70,7 +70,7 @@ TextureReadResult FragmentShaderBuilder::readTexture(
   // as a coordinate clamp, so the clamped value has to exist in the IR before the sample reads it.
   const bool carriesSubset = sampler.type() == SLType::Texture2DSampler;
   const std::string sampleCoord =
-      carriesSubset ? coordName : clampToSubsets(coordName, strictSubset, drawSubset);
+      carriesSubset ? coordName : clampToSubsets(coordName, strictSubsetValue, drawSubsetValue);
   auto coordKind = IRValueKind::Local;
   for (const auto& varying : irBuilder->IR().interface.varyings) {
     if (varying.name == sampleCoord) {

@@ -61,9 +61,8 @@ std::string ShaderBuilder::appendFunction(const char* name) {
   return name;
 }
 
-void ShaderBuilder::recordClampSubsetsIR(const std::string& coordName,
-                                         const std::string& extraSubset, const std::string& subset,
-                                         const std::string& out) {
+void ShaderBuilder::recordClampSubsetsIR(const std::string& coordName, ValueID strictSubset,
+                                         ValueID drawSubset, const std::string& out) {
   auto& ir = programBuilder->programIRBuilder();
   auto coordKind = IRValueKind::Local;
   for (const auto& varying : ir.IR().interface.varyings) {
@@ -81,15 +80,11 @@ void ShaderBuilder::recordClampSubsetsIR(const std::string& coordName,
     return;
   }
   ValueID current = sourceValue;
-  if (!extraSubset.empty()) {
-    const auto subsetValue =
-        ir.InternValue(extraSubset, SLType::Float4, Precision::High, IRValueKind::Uniform);
-    current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, subsetValue}, out);
+  if (strictSubset != INVALID_VALUE_ID) {
+    current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, strictSubset}, out);
   }
-  if (!subset.empty()) {
-    const auto subsetValue =
-        ir.InternValue(subset, SLType::Float4, Precision::High, IRValueKind::Uniform);
-    current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, subsetValue}, out);
+  if (drawSubset != INVALID_VALUE_ID) {
+    current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, drawSubset}, out);
   }
   ir.Assign({outValue, ""}, current);
 }

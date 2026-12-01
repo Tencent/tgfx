@@ -197,7 +197,7 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
 
   GeometryProcessor::EmitArgs args(vertexShaderBuilder(), fragmentShaderBuilder(), varyingHandler(),
                                    this, getContext()->shaderCaps(), *outputColor,
-                                   *outputCoverage, &transformHandler, &subsetVarName,
+                                   *outputCoverage, &transformHandler, &subsetValue,
                                    &programIRBuilder());
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.
@@ -281,7 +281,7 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   const auto outputValue =
       programIR.InternValue(output, SLType::Float4, Precision::High, IRValueKind::Local);
   FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), this, output, input,
-                                   subsetVarName, &coords, &textureSamplers, {}, &programIR,
+                                   subsetValue, &coords, &textureSamplers, {}, &programIR,
                                    inputValue, outputValue, &samplerValues, isCoverage);
 
   processor->emitCode(args);

@@ -24,6 +24,7 @@
 #include <vector>
 #include "gpu/SamplerHandle.h"
 #include "gpu/SLType.h"
+#include "gpu/ir/ProgramIR.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
@@ -151,8 +152,8 @@ class ShaderBuilder {
    * Defines the clamped coordinate in the IR, statement for statement with the clamps the text
    * emits. Without it a sampler that consumes the clamped name resolves nothing.
    */
-  void recordClampSubsetsIR(const std::string& coordName, const std::string& extraSubset,
-                            const std::string& subset, const std::string& out);
+  void recordClampSubsetsIR(const std::string& coordName, ValueID strictSubset, ValueID drawSubset,
+                            const std::string& out);
 
   std::vector<std::string> shaderStrings;
   std::set<std::string> emittedFunctions = {};
