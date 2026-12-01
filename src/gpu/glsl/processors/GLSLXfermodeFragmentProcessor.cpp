@@ -50,9 +50,6 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the blend mode is a processor key constant, so it is
   // resolved at program build time — the emitted call names the one mode function this draw
   // uses, and the shader carries no runtime mode dispatch at all.
-  if (args.irBuilder == nullptr) {
-    return;
-  }
   auto ir = args.irBuilder;
   auto inputOrWhite = [&]() -> ValueID {
     if (args.inputValue != INVALID_VALUE_ID) {

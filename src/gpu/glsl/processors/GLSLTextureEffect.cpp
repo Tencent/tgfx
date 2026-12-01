@@ -172,7 +172,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
                                              (*args.transformedCoords)[0].type(), INVALID_VALUE_ID,
                                              INVALID_VALUE_ID, args.isCoverage);
   if (alphaStart != Point::Zero()) {
-    if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID ||
+    if (args.outputValue == INVALID_VALUE_ID ||
         read.value == INVALID_VALUE_ID) {
       return;
     }
@@ -246,9 +246,6 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto recordSample = [&](size_t samplerIndex, const std::string& coordName,
                           const std::string& baseName, const std::string& swizzle,
                           const std::string& field, SLType type) {
-    if (args.irBuilder == nullptr) {
-      return;
-    }
     const auto sampler = args.samplerValue(textureSamplers[samplerIndex]);
     const auto coordinate =
         args.irBuilder->InternValue(coordName, SLType::Float2, Precision::High, IRValueKind::Local);
@@ -283,7 +280,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   const std::string limitedRange =
       std::to_string(IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
   auto emitYUVCall = [&](bool hasAlpha, std::string* expression) -> bool {
-    if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID) {
+    if (args.outputValue == INVALID_VALUE_ID) {
       return false;
     }
     const auto yuvValue =

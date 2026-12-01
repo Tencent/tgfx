@@ -422,9 +422,6 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   const auto samplerName = samplerVar.name();
   ValueID textureValue = INVALID_VALUE_ID;
   auto makeCoordValue = [&](const std::string& name) -> ValueID {
-    if (args.irBuilder == nullptr) {
-      return INVALID_VALUE_ID;
-    }
     const auto* existing = args.irBuilder->FindValue(name);
     if (existing != nullptr) {
       if (existing->type == SLType::Float2) {

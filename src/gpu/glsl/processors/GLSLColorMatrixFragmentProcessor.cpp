@@ -32,7 +32,7 @@ GLSLColorMatrixFragmentProcessor::GLSLColorMatrixFragmentProcessor(
 }
 
 void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.irBuilder == nullptr || args.inputValue == INVALID_VALUE_ID ||
+  if (args.inputValue == INVALID_VALUE_ID ||
       args.outputValue == INVALID_VALUE_ID) {
     return;
   }

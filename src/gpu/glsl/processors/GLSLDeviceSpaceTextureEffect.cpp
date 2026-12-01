@@ -48,9 +48,6 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   auto readEntry = fragBuilder->appendFunction("tgfxTextureSample");
   auto mulEntry = fragBuilder->appendFunction(textureProxy->isAlphaOnly() ? "tgfxAlphaModulate"
                                                                           : "tgfxMulAlpha");
-  if (args.irBuilder == nullptr) {
-    return;
-  }
   if (coordEntry.empty() || readEntry.empty() || mulEntry.empty() || swizzleCode < 0) {
     args.irBuilder->MarkFailed("the device-space functions are missing from the bundle");
     return;

@@ -216,6 +216,9 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
                                    uniformHandler(), getContext()->shaderCaps(), *outputColor,
                                    *outputCoverage, &transformHandler, &subsetVarName,
                                    &programIRBuilder());
+  // The IR builder is always present: the emit code below assumes it, and a null would crash at
+  // the first use instead of silently skipping the emission the way the retired guards did.
+  DEBUG_ASSERT(args.irBuilder != nullptr);
   programIRBuilder().SetStage(ShaderStage::Vertex);
   geometryProcessor->emitCode(args);
   programIRBuilder().SetStage(ShaderStage::Fragment);
@@ -338,6 +341,7 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
                                fragmentShaderBuilder()->colorOutputName(), dstTextureSamplerHandle,
                                &programIRBuilder(), inputColorValue, inputCoverageValue,
                                outputValue);
+  DEBUG_ASSERT(args.irBuilder != nullptr);
   args.samplerValues = &samplerValues;
   xferProcessor->emitCode(args);
   bool hasOutput = false;

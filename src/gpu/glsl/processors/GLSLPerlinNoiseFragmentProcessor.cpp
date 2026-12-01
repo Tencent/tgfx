@@ -79,7 +79,7 @@ GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
 }
 
 void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID ||
+  if (args.outputValue == INVALID_VALUE_ID ||
       args.textureSamplers == nullptr || args.transformedCoords == nullptr ||
       args.textureSamplers->count() < 2 || args.transformedCoords->count() < 1) {
     return;

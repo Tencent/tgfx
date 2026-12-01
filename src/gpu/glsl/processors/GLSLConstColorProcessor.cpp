@@ -31,7 +31,7 @@ GLSLConstColorProcessor::GLSLConstColorProcessor(PMColor color, InputMode mode)
 }
 
 void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
-  if (args.irBuilder == nullptr || args.outputValue == INVALID_VALUE_ID) {
+  if (args.outputValue == INVALID_VALUE_ID) {
     return;
   }
   // The xfer's input is the stage's geometry color, which a draw that never set one leaves
