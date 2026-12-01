@@ -89,41 +89,6 @@ std::unique_ptr<ScanlineEncoder> ScanlineEncoder::Make(WriteStream* stream, cons
   return nullptr;
 }
 
-class ImageEncoder::Impl {
- public:
-  Impl(std::shared_ptr<WriteStream> destination, const ImageInfo& info,
-       std::unique_ptr<ScanlineEncoder> encoder)
-      : stream(std::move(destination)), info(info), encoder(std::move(encoder)) {
-  }
-
-  bool appendRows(const Pixmap& band) {
-    if (!encoder) {
-      return false;
-    }
-    const auto& bandInfo = band.info();
-    if (band.isEmpty() || band.width() != info.width() || band.height() > info.height() - rows ||
-        bandInfo.colorType() != info.colorType() || bandInfo.alphaType() != info.alphaType() ||
-        !ColorSpace::Equals(bandInfo.colorSpace().get(), info.colorSpace().get()) ||
-        !encoder->appendRows(band)) {
-      encoder.reset();
-      return false;
-    }
-    rows += band.height();
-    return true;
-  }
-
-  bool finish() {
-    auto activeEncoder = std::move(encoder);
-    return activeEncoder && rows == info.height() && activeEncoder->finish();
-  }
-
- private:
-  std::shared_ptr<WriteStream> stream;
-  ImageInfo info;
-  std::unique_ptr<ScanlineEncoder> encoder;
-  int rows = 0;
-};
-
 std::unique_ptr<ImageEncoder> ImageEncoder::Make(std::shared_ptr<WriteStream> destination,
                                                  const ImageInfo& imageInfo, EncodedFormat format,
                                                  int quality) {
@@ -137,21 +102,36 @@ std::unique_ptr<ImageEncoder> ImageEncoder::Make(std::shared_ptr<WriteStream> de
   if (!encoder) {
     return nullptr;
   }
-  auto impl = std::make_unique<Impl>(std::move(destination), imageInfo, std::move(encoder));
-  return std::unique_ptr<ImageEncoder>(new ImageEncoder(std::move(impl)));
+  return std::unique_ptr<ImageEncoder>(
+      new ImageEncoder(std::move(destination), imageInfo, std::move(encoder)));
 }
 
-ImageEncoder::ImageEncoder(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {
+ImageEncoder::ImageEncoder(std::shared_ptr<WriteStream> destination, const ImageInfo& info,
+                           std::unique_ptr<ScanlineEncoder> encoder)
+    : stream(std::move(destination)), info(info), encoder(std::move(encoder)) {
 }
 
 ImageEncoder::~ImageEncoder() = default;
 
 bool ImageEncoder::appendRows(const Pixmap& band) {
-  return impl->appendRows(band);
+  if (!encoder) {
+    return false;
+  }
+  const auto& bandInfo = band.info();
+  if (band.isEmpty() || band.width() != info.width() || band.height() > info.height() - rows ||
+      bandInfo.colorType() != info.colorType() || bandInfo.alphaType() != info.alphaType() ||
+      !ColorSpace::Equals(bandInfo.colorSpace().get(), info.colorSpace().get()) ||
+      !encoder->appendRows(band)) {
+    encoder.reset();
+    return false;
+  }
+  rows += band.height();
+  return true;
 }
 
 bool ImageEncoder::finish() {
-  return impl->finish();
+  auto activeEncoder = std::move(encoder);
+  return activeEncoder && rows == info.height() && activeEncoder->finish();
 }
 
 }  // namespace tgfx

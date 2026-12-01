@@ -26,11 +26,13 @@ namespace tgfx {
 
 class Data;
 class Pixmap;
+class ScanlineEncoder;
 class WriteStream;
 
 /**
- * Encodes a single PNG or JPEG from consecutive, full-width bands in top-to-bottom order.
- * The encoder does not retain the supplied pixels. Calls must be serialized.
+ * Encodes complete images or streams a file from consecutive, full-width bands in top-to-bottom
+ * order. The streaming encoder does not retain the supplied pixels. Serialize calls on each
+ * streaming encoder instance.
  */
 class ImageEncoder {
  public:
@@ -50,8 +52,15 @@ class ImageEncoder {
   static std::shared_ptr<Data> Encode(const Pixmap& pixmap, EncodedFormat format, int quality);
 
   /**
-   * Accepts RGBA_8888 or BGRA_8888. JPEG requires opaque input; composite transparency
-   * before encoding. A failed encode can leave partial data in the destination.
+   * Creates a streaming encoder for the specified image. Returns nullptr for invalid input, a
+   * format unsupported by the current build, or initialization failure. A failed encode can leave
+   * partial data in the destination.
+   * @param destination The stream that receives the encoded file.
+   * @param imageInfo The dimensions and pixel format of the complete image. Accepts RGBA_8888 or
+   * BGRA_8888. Composite transparent pixels before supplying opaque input for JPEG.
+   * @param format The output format. Streaming support is available for PNG and JPEG when enabled
+   * in the current build.
+   * @param quality JPEG quality, clamped to the range 0–100. PNG ignores this parameter.
    */
   static std::unique_ptr<ImageEncoder> Make(std::shared_ptr<WriteStream> destination,
                                             const ImageInfo& imageInfo, EncodedFormat format,
@@ -63,19 +72,27 @@ class ImageEncoder {
 
   /**
    * Appends rows with the same width, color type, alpha type and color space as imageInfo.
-   * A band can have a different row stride from imageInfo.
+   * A band can have a different row stride from imageInfo. Returns false for an empty or
+   * mismatched band, an excess of rows, or an encoding or write failure. After any failure, all
+   * subsequent calls return false.
    */
   bool appendRows(const Pixmap& band);
 
   /**
-   * Finalizes the file. All rows must have been appended. Does not flush the destination.
+   * Finalizes the file. Returns false if input is incomplete, the encoder has already ended, or
+   * finalization fails. This call ends encoding regardless of the result. Does not flush the
+   * destination.
    */
   bool finish();
 
  private:
-  class Impl;
-  explicit ImageEncoder(std::unique_ptr<Impl> impl);
-  std::unique_ptr<Impl> impl = nullptr;
+  ImageEncoder(std::shared_ptr<WriteStream> destination, const ImageInfo& info,
+               std::unique_ptr<ScanlineEncoder> encoder);
+
+  std::shared_ptr<WriteStream> stream;
+  ImageInfo info;
+  std::unique_ptr<ScanlineEncoder> encoder;
+  int rows = 0;
 };
 
 }  // namespace tgfx

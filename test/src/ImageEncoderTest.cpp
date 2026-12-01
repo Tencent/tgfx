@@ -42,6 +42,25 @@ class RejectingStream final : public WriteStream {
   void flush() override {
   }
 };
+
+bool SupportsWholeImageEncoding(EncodedFormat format) {
+  switch (format) {
+#ifdef TGFX_USE_PNG_ENCODE
+    case EncodedFormat::PNG:
+      return true;
+#endif
+#ifdef TGFX_USE_JPEG_ENCODE
+    case EncodedFormat::JPEG:
+      return true;
+#endif
+#ifdef TGFX_USE_WEBP_ENCODE
+    case EncodedFormat::WEBP:
+      return true;
+#endif
+    default:
+      return false;
+  }
+}
 }  // namespace
 
 TEST(ImageEncoderTest, StreamingAndWholeImageAgree) {
@@ -191,25 +210,57 @@ TEST(ImageEncoderTest, WholeImageEntriesAgree) {
       {rgba, EncodedFormat::PNG, 100},  {rgba, EncodedFormat::JPEG, 80},
       {rgba, EncodedFormat::WEBP, 90},  {bgra, EncodedFormat::PNG, 100},
       {bgra, EncodedFormat::JPEG, 80},  {alpha, EncodedFormat::PNG, 100},
-      {gray, EncodedFormat::JPEG, 100}, {rgba, EncodedFormat::PNG, 150},
-      {rgba, EncodedFormat::PNG, -5},
+      {gray, EncodedFormat::JPEG, 100},
   };
 
   for (const auto& sample : samples) {
+    SCOPED_TRACE(testing::Message()
+                 << "Format " << static_cast<int>(sample.format) << ", color type "
+                 << static_cast<int>(sample.info.colorType()));
     Pixmap pixmap(sample.info, pixels.data());
     auto preferred = ImageEncoder::Encode(pixmap, sample.format, sample.quality);
     auto compatible = ImageCodec::Encode(pixmap, sample.format, sample.quality);
-    ASSERT_EQ(preferred == nullptr, compatible == nullptr);
-    if (preferred != nullptr) {
-      ASSERT_EQ(preferred->size(), compatible->size());
-      EXPECT_TRUE(std::equal(preferred->bytes(), preferred->bytes() + preferred->size(),
-                             compatible->bytes()));
+    if (!SupportsWholeImageEncoding(sample.format)) {
+      EXPECT_EQ(preferred, nullptr);
+      EXPECT_EQ(compatible, nullptr);
+      continue;
     }
+    ASSERT_NE(preferred, nullptr);
+    ASSERT_NE(compatible, nullptr);
+    EXPECT_GT(preferred->size(), 0u);
+    EXPECT_TRUE(std::equal(preferred->bytes(), preferred->bytes() + preferred->size(),
+                           compatible->bytes(), compatible->bytes() + compatible->size()));
   }
 
   Pixmap emptyPixmap;
   EXPECT_EQ(ImageEncoder::Encode(emptyPixmap, EncodedFormat::PNG, 100), nullptr);
   EXPECT_EQ(ImageCodec::Encode(emptyPixmap, EncodedFormat::PNG, 100), nullptr);
+}
+
+TEST(ImageEncoderTest, WholeImageClampsQuality) {
+  if (!SupportsWholeImageEncoding(EncodedFormat::WEBP)) {
+    GTEST_SKIP() << "WebP encoding is disabled";
+  }
+  const std::array<uint8_t, 16> pixels = {
+      255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+  };
+  auto info = ImageInfo::Make(2, 2, ColorType::RGBA_8888, AlphaType::Opaque);
+  Pixmap pixmap(info, pixels.data());
+  struct QualityPair {
+    int outOfRange;
+    int boundary;
+  };
+  constexpr QualityPair qualities[] = {{-5, 0}, {150, 100}};
+  for (auto quality : qualities) {
+    SCOPED_TRACE(quality.outOfRange);
+    auto clamped = ImageEncoder::Encode(pixmap, EncodedFormat::WEBP, quality.outOfRange);
+    auto boundary = ImageEncoder::Encode(pixmap, EncodedFormat::WEBP, quality.boundary);
+    ASSERT_NE(clamped, nullptr);
+    ASSERT_NE(boundary, nullptr);
+    EXPECT_GT(boundary->size(), 0u);
+    EXPECT_TRUE(std::equal(clamped->bytes(), clamped->bytes() + clamped->size(), boundary->bytes(),
+                           boundary->bytes() + boundary->size()));
+  }
 }
 
 }  // namespace tgfx

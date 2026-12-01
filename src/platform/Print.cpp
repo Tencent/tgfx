@@ -16,13 +16,32 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#if !defined(__ANDROID__) && !defined(ANDROID) && !defined(__OHOS__)
-
-#include "tgfx/platform/Print.h"
+#include "platform/PrintMessage.h"
+#ifdef __EMSCRIPTEN_PTHREADS__
+#include <emscripten/console.h>
+#include <emscripten/threading.h>
+#endif
 #include <cstdarg>
 #include <cstdio>
+#include "tgfx/platform/Print.h"
 
 namespace tgfx {
+void PrintMessage(LogLevel level, const char* source, const char* message) {
+#ifdef __EMSCRIPTEN_PTHREADS__
+  if (!emscripten_is_main_runtime_thread()) {
+    // Worker stdio is synchronously proxied. The console consumes the message on this worker.
+    if (level == LogLevel::Warning) {
+      emscripten_console_warn(message);
+    } else {
+      emscripten_console_error(message);
+    }
+    return;
+  }
+#endif
+  PrintError("%s %s: %s", source, level == LogLevel::Warning ? "warning" : "error", message);
+}
+
+#if !defined(__ANDROID__) && !defined(ANDROID) && !defined(__OHOS__)
 void PrintLog(const char format[], ...) {
   va_list args;
   va_start(args, format);
@@ -38,6 +57,5 @@ void PrintError(const char format[], ...) {
   va_end(args);
   fprintf(stderr, "\n");
 }
-}  // namespace tgfx
-
 #endif
+}  // namespace tgfx

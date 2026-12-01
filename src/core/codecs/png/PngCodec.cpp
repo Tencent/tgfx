@@ -17,12 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/codecs/png/PngCodec.h"
-#ifdef __EMSCRIPTEN_PTHREADS__
-#include <emscripten/console.h>
-#include <emscripten/threading.h>
-#endif
 #include "core/codecs/ScanlineEncoder.h"
 #include "core/utils/ColorSpaceHelper.h"
+#include "platform/PrintMessage.h"
 #include "png.h"
 #include "skcms.h"
 #include "tgfx/core/Buffer.h"
@@ -461,24 +458,11 @@ std::shared_ptr<Data> PngCodec::Encode(const Pixmap& pixmap, int) {
 
 namespace {
 static void PngWarning(png_structp, png_const_charp message) {
-#ifdef __EMSCRIPTEN_PTHREADS__
-  if (!emscripten_is_main_runtime_thread()) {
-    // Worker stdio is synchronously proxied. Log directly from the worker.
-    emscripten_console_warn(message);
-    return;
-  }
-#endif
-  fprintf(stderr, "libpng warning: %s\n", message);
+  PrintMessage(LogLevel::Warning, "libpng", message);
 }
 
 static void PngError(png_structp png, png_const_charp message) {
-#ifdef __EMSCRIPTEN_PTHREADS__
-  if (!emscripten_is_main_runtime_thread()) {
-    emscripten_console_error(message);
-    png_longjmp(png, 1);
-  }
-#endif
-  fprintf(stderr, "libpng error: %s\n", message);
+  PrintMessage(LogLevel::Error, "libpng", message);
   png_longjmp(png, 1);
 }
 
