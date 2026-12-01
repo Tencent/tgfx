@@ -98,7 +98,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
                             &offsetName);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
-    emitOutputColorIR(args, colorVar.fsIn(), true);
+    emitOutputColorIR(args, colorVar.value());
     } else {
       const auto color4 = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
       const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,

@@ -91,7 +91,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto one = ir->CreateConstant(1.0f);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
-    emitOutputColorIR(args, colorVar.fsIn(), true);
+    emitOutputColorIR(args, colorVar.value());
     } else {
     emitOutputColorIR(args, colorUniformValue);
     }

@@ -110,23 +110,6 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   ir->StoreOutput(output, position4);
 }
 
-/// The name-based entry the callers that still register the matrix through the uniform handler
-/// use; it resolves the name to its IR value and forwards. Batches migrating to
-/// Declare<Processor>Uniforms pass the ValueID directly.
-inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& positionName,
-                                    SLType positionType, const std::string& matrixUniformName,
-                                    const std::string* offsetName = nullptr,
-                                    SLType offsetType = SLType::Float2) {
-  if (ir == nullptr || matrixUniformName.empty()) {
-    emitPositionTransformIR(ir, positionName, positionType, INVALID_VALUE_ID, offsetName,
-                            offsetType);
-    return;
-  }
-  const auto matrixValue =
-      ir->InternValue(matrixUniformName, SLType::Float3x3, Precision::High, IRValueKind::Uniform);
-  emitPositionTransformIR(ir, positionName, positionType, matrixValue, offsetName, offsetType);
-}
-
 /// Emits the fragment color output: the source (a uniform or a varying name) becomes the stage's
 /// output color. The caller selects the source kind; the shape is identical either way.
 inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceValue) {
@@ -139,18 +122,6 @@ inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceV
   ir->StoreOutput(args.outputColorValue, sourceValue);
 }
 
-/// The name-based entry the callers that still register the source through the uniform handler
-/// use; it resolves the name to its IR value and forwards.
-inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, const std::string& sourceName,
-                              bool isVarying) {
-  auto ir = args.irBuilder;
-  if (ir == nullptr) {
-    return;
-  }
-  const auto sourceValue = ir->InternValue(sourceName, SLType::Float4, Precision::High,
-                                           isVarying ? IRValueKind::Varying : IRValueKind::Uniform);
-  emitOutputColorIR(args, sourceValue);
-}
 
 /// Emits the fragment coverage output as vec4: a scalar source is splatted, a vec4 passes through.
 inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID value,

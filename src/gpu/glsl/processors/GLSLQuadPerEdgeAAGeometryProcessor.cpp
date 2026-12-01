@@ -85,7 +85,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
               ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
       ir->StoreOutput(colorOutput, colorValue);
     } else {
-      emitOutputColorIR(args, colorVar.fsIn(), true);
+      emitOutputColorIR(args, colorVar.value());
     }
   }
 }
