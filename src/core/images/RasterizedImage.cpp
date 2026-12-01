@@ -126,7 +126,13 @@ std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool try
   if (newSource == nullptr) {
     return nullptr;
   }
-  return newSource->makeRasterized();
+  if (newSource->width() != width() || newSource->height() != height()) {
+    return newSource->makeRasterized();
+  }
+  // Keep the prepared texture accessible through the original image's cache key.
+  auto image = std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource));
+  image->weakThis = image;
+  return image;
 }
 
 std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
