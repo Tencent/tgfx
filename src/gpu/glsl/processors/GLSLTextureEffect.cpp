@@ -145,7 +145,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     const auto read = fragBuilder->readTexture(
         textureSampler, texCoordName, extraSubsetName, subsetName, &recorded, args.irBuilder,
         args.samplerValue(textureSampler), (*args.transformedCoords)[0].type(), strictSubsetValue,
-        drawSubsetValue, args.isCoverage);
+        drawSubsetValue);
     if (args.irBuilder != nullptr && args.outputValue != INVALID_VALUE_ID &&
         read.value != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
@@ -170,7 +170,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   const auto read = fragBuilder->readTexture(textureSampler, finalCoordName, "", "", &recorded,
                                              args.irBuilder, args.samplerValue(textureSampler),
                                              (*args.transformedCoords)[0].type(), INVALID_VALUE_ID,
-                                             INVALID_VALUE_ID, args.isCoverage);
+                                             INVALID_VALUE_ID);
   if (alphaStart != Point::Zero()) {
     if (args.outputValue == INVALID_VALUE_ID ||
         read.value == INVALID_VALUE_ID) {

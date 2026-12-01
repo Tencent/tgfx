@@ -61,8 +61,7 @@ class FragmentShaderBuilder : public ShaderBuilder {
                                 ValueID samplerValue = INVALID_VALUE_ID,
                                 SLType coordType = SLType::Void,
                                 ValueID strictSubsetValue = INVALID_VALUE_ID,
-                                ValueID drawSubsetValue = INVALID_VALUE_ID,
-                                bool coverageSample = false);
+                                ValueID drawSubsetValue = INVALID_VALUE_ID);
 
   void onBeforeChildProcEmitCode(const FragmentProcessor* child) const;
 
