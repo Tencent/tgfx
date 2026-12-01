@@ -107,7 +107,9 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniform
                                                             int index) const {
   if (index == 0 && !subset.empty() && uvCoord.empty()) {
     // Subset only applies to the first image in ProgramInfo.
-    uniformData->setData("texSubsetMatrix", coordTransform->getTotalMatrix());
+    QuadPerEdgeAAVertexUniforms uniforms = {};
+    uniforms.texSubsetMatrix = coordTransform->getTotalMatrix();
+    uniforms.upload_texSubsetMatrix(uniformData);
   }
 }
 
@@ -127,15 +129,17 @@ static ValueID TransformSubsetCorner(ProgramIRBuilder* ir, ValueID corner, Value
 void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
                                                          VertexShaderBuilder* vertexBuilder,
                                                          VaryingHandler* varyingHandler,
-                                                         UniformHandler* uniformHandler,
+                                                         UniformHandler* /*uniformHandler*/,
                                                          const std::string& transformUniformName,
                                                          bool hasPerspective, int index) const {
   if (index == 0 && !subset.empty()) {
     auto varying = varyingHandler->addVarying("vTexSubset", SLType::Float4, true);
     std::string subsetMatrixName = transformUniformName;
     if (uvCoord.empty()) {
-      subsetMatrixName = uniformHandler->addUniform("texSubsetMatrix", UniformFormat::Float3x3,
-                                                    ShaderStage::Vertex);
+      // The registration stays inside the same gate the addUniform call had; the IR read below
+      // still takes the name, so the mangled spelling comes back from the value itself.
+      const auto subsetMatrixValue = QuadPerEdgeAADeclare::texSubsetMatrix(args.irBuilder);
+      subsetMatrixName = args.irBuilder->ValueName(subsetMatrixValue);
     }
     if (args.irBuilder != nullptr) {
       // The same corner transform the text calls spell out, so the subset varying has an IR

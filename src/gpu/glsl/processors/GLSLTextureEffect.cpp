@@ -118,26 +118,23 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   if (args.coordFunc) {
     texCoordName = args.coordFunc(texCoordName);
   }
-  std::string subsetName = "";
+  ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
+    // The registration stays inside the same gate the addUniform call had; the text readers below
+    // still take the name, so the mangled spelling comes back from the value itself.
+    subsetValue = TextureEffectDeclare::Subset(args.irBuilder);
   }
+  const std::string subsetName = args.irBuilder->ValueName(subsetValue);
   std::string extraSubsetName = "";
   if (SrcRectConstraint::Strict == constraint) {
     extraSubsetName = args.inputSubset;
   }
   ValueID strictSubsetValue = INVALID_VALUE_ID;
-  ValueID drawSubsetValue = INVALID_VALUE_ID;
-  if (args.irBuilder != nullptr) {
-    if (!extraSubsetName.empty()) {
-      strictSubsetValue = args.irBuilder->InternValue(extraSubsetName, SLType::Float4,
-                                                      Precision::High, IRValueKind::Uniform);
-    }
-    if (!subsetName.empty()) {
-      drawSubsetValue = args.irBuilder->InternValue(subsetName, SLType::Float4, Precision::High,
-                                                    IRValueKind::Uniform);
-    }
+  if (!extraSubsetName.empty()) {
+    strictSubsetValue = args.irBuilder->InternValue(extraSubsetName, SLType::Float4,
+                                                    Precision::High, IRValueKind::Uniform);
   }
+  const ValueID drawSubsetValue = subsetValue;
   // The read keeps the clamp the call site already composed: a clamped coordinate is a local the
   // plan cannot name, so those draws stay on their fallback.
   if (alphaStart == Point::Zero()) {
@@ -234,10 +231,11 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
   const auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]).name;
-  std::string subsetName = "";
+  ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
+    subsetValue = TextureEffectDeclare::Subset(args.irBuilder);
   }
+  const std::string subsetName = args.irBuilder->ValueName(subsetValue);
   std::string extraSubsetName = "";
   if (SrcRectConstraint::Strict == constraint) {
     extraSubsetName = args.inputSubset;
@@ -413,7 +411,9 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
       rect[2] = rb.x;
       rect[3] = rb.y;
     }
-    fragmentUniformData->setData("Subset", rect);
+    TextureEffectFragmentUniforms uniforms = {};
+    uniforms.Subset = {rect[0], rect[1], rect[2], rect[3]};
+    uniforms.upload_Subset(fragmentUniformData);
   }
 }
 }  // namespace tgfx

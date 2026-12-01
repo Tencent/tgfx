@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLTiledTextureEffect.h"
+#include "GeneratedProcessorUniforms.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ir/ProgramIREmit.h"
@@ -314,8 +315,10 @@ GLSLTiledTextureEffect::UniformNames GLSLTiledTextureEffect::initUniform(
                                           ShaderModeRequiresUnormCoord(sampling.shaderModeY);
   bool sampleCoordsMustBeNormalized = textureView->getTexture()->type() != TextureType::Rectangle;
   if (unormCoordsRequiredForShaderMode && sampleCoordsMustBeNormalized) {
-    names.dimensionsName =
-        uniformHandler->addUniform("Dimension", UniformFormat::Float2, ShaderStage::Fragment);
+    // The registration stays inside the same gate the addUniform call had; the text readers below
+    // still take the name, so the mangled spelling comes back from the value itself.
+    const auto dimensionValue = TiledTextureDeclare::Dimension(args.irBuilder);
+    names.dimensionsName = args.irBuilder->ValueName(dimensionValue);
   }
   return names;
 }
@@ -548,7 +551,9 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
                              textureView->getTexture()->type() != TextureType::Rectangle;
   if (hasDimensionUniform) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
-    fragmentUniformData->setData("Dimension", dimensions);
+    TiledTextureFragmentUniforms uniforms = {};
+    uniforms.Dimension = {dimensions.x, dimensions.y};
+    uniforms.upload_Dimension(fragmentUniformData);
   }
   auto pushRect = [&](Rect subset, const std::string& uni) {
     float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};

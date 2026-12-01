@@ -73,6 +73,13 @@ const IRValue* ProgramIRBuilder::FindValue(const std::string& name) const {
   return &ir.values[found->second];
 }
 
+std::string ProgramIRBuilder::ValueName(ValueID value) const {
+  if (value == INVALID_VALUE_ID || value >= ir.values.size()) {
+    return {};
+  }
+  return ir.values[value].debugName;
+}
+
 ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   for (const auto& existing : ir.interface.attributes) {
     if (existing.name == attribute.name) {
