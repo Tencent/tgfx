@@ -520,21 +520,21 @@ bool FTScalerContext::generatePath(GlyphID glyphID, bool fauxBold, bool fauxItal
   }
 
   const bool pathFauxBold = fauxBold && !FT_HAS_COLOR(face);
-  if (!loadOutlineGlyph(face, glyphID, fauxBold && !pathFauxBold, fauxItalic, pathFauxBold)) {
+  // Synthetic bold thickens the unhinted outline instead of stroking and unioning it. Both moves
+  // offset the contour by half the desired width, but emboldening avoids a boolean path op per
+  // glyph. The strength is the stroke width used by the other backends, so no empirical factor is
+  // involved.
+  if (!loadOutlineGlyph(face, glyphID, false, fauxItalic, pathFauxBold)) {
+    path->reset();
+    return false;
+  }
+  if (pathFauxBold && !EmboldenOutline(face, textSize * FauxBoldScale(textSize))) {
     path->reset();
     return false;
   }
   if (!GenerateGlyphPath(face, path)) {
     path->reset();
     return false;
-  }
-  if (pathFauxBold && !path->isEmpty()) {
-    auto strokePath = *path;
-    Stroke stroke(textSize * FauxBoldScale(textSize));
-    if (!stroke.applyToPath(&strokePath) || !path->addPath(strokePath, PathOp::Union)) {
-      path->reset();
-      return false;
-    }
   }
   return true;
 }
@@ -613,14 +613,26 @@ void FTScalerContext::getBBoxForCurrentGlyph(FT_BBox* bbox) const {
 }
 
 Rect FTScalerContext::getBounds(tgfx::GlyphID glyphID, bool fauxBold, bool fauxItalic) const {
-  // Use the rendered outline for exact bounds; expanding regular glyph bounds does not account
-  // for the unhinted geometry and miter joins used by synthetic bold.
+  // Measure the same thickened outline that generatePath() produces, so bounds stay exact without
+  // paying for a full path decomposition and boolean op on every query.
   if (fauxBold && !hasColor() && hasOutlines()) {
-    Path path;
-    if (!generatePath(glyphID, true, fauxItalic, &path)) {
+    std::lock_guard<std::mutex> autoLock(ftTypeface()->locker);
+    auto face = ftTypeface()->face;
+    if (!loadOutlineGlyph(face, glyphID, false, fauxItalic, true) ||
+        !EmboldenOutline(face, textSize * FauxBoldScale(textSize))) {
       return {};
     }
-    auto bounds = path.getBounds();
+    if (face->glyph->outline.n_contours <= 0) {
+      return {};
+    }
+    FT_BBox bbox = {};
+    FT_Outline_Get_CBox(&face->glyph->outline, &bbox);
+    if (bbox.xMin == bbox.xMax && bbox.yMin == bbox.yMax) {
+      return {};
+    }
+    Rect bounds =
+        Rect::MakeXYWH(FDot6ToFloat(bbox.xMin), -FDot6ToFloat(bbox.yMax),
+                       FDot6ToFloat(bbox.xMax - bbox.xMin), FDot6ToFloat(bbox.yMax - bbox.yMin));
     bounds.roundOut();
     return bounds;
   }
@@ -952,6 +964,16 @@ Matrix FTScalerContext::getExtraMatrix(bool fauxItalic) const {
 
 FTTypeface* FTScalerContext::ftTypeface() const {
   return static_cast<FTTypeface*>(typeface.get());
+}
+
+bool FTScalerContext::EmboldenOutline(FT_Face face, float strength) const {
+  if (strength <= 0.0f || face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) {
+    return true;
+  }
+  // FT_Outline_Embolden takes a 26.6 distance and moves every contour outwards by half of it, so
+  // passing the stroke width keeps the same total thickness as the stroked path used elsewhere.
+  auto distance = static_cast<FT_Pos>(strength * 64.0f + 0.5f);
+  return FT_Outline_Embolden(&face->glyph->outline, distance) == FT_Err_Ok;
 }
 
 bool FTScalerContext::loadOutlineGlyph(FT_Face face, GlyphID glyphID, bool fauxBold,
