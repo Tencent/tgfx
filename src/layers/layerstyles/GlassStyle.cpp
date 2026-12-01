@@ -295,7 +295,8 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
     return;
   }
   auto tightOrigin = Point::Make(tightContentBounds.left, tightContentBounds.top);
-  auto effectImage = input.content->getTightImage();
+  auto usesTightFrame = tightContentBounds != fullContentBounds;
+  auto effectImage = usesTightFrame ? input.content->getTightImage() : contentImage;
   if (effectImage == nullptr) {
     return;
   }
@@ -304,24 +305,26 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   auto origWidth = contentWidth / input.contentScale;
   auto origHeight = contentHeight / input.contentScale;
   auto origBounds = Rect::MakeWH(origWidth, origHeight);
-  // Glass works in the tight raster's coordinate frame. The content raster remains conservative so
-  // sibling styles share one recording. Crop before filtering so convolution and shader phases
-  // cannot retain the conservative raster's dimensions.
-  bgOffset -= tightOrigin;
-  auto normalizedBgRect = Rect::MakeWH(contentWidth, contentHeight);
-  auto normalizedBgSubset = normalizedBgRect;
-  normalizedBgSubset.offset(-bgOffset.x, -bgOffset.y);
-  normalizedBgSubset.roundOut();
-  if (!normalizedBgSubset.intersect(Rect::MakeWH(static_cast<float>(bgImage->width()),
-                                                 static_cast<float>(bgImage->height())))) {
-    return;
+  if (usesTightFrame) {
+    // Glass works in the tight raster's coordinate frame. The content raster remains conservative
+    // so sibling styles share one recording. Crop before filtering so convolution and shader
+    // phases cannot retain the conservative raster's dimensions.
+    bgOffset -= tightOrigin;
+    auto normalizedBgRect = Rect::MakeWH(contentWidth, contentHeight);
+    auto normalizedBgSubset = normalizedBgRect;
+    normalizedBgSubset.offset(-bgOffset.x, -bgOffset.y);
+    normalizedBgSubset.roundOut();
+    if (!normalizedBgSubset.intersect(Rect::MakeWH(static_cast<float>(bgImage->width()),
+                                                   static_cast<float>(bgImage->height())))) {
+      return;
+    }
+    auto normalizedBgImage = bgImage->makeSubset(normalizedBgSubset);
+    if (normalizedBgImage == nullptr) {
+      return;
+    }
+    bgImage = std::move(normalizedBgImage);
+    bgOffset += Point::Make(normalizedBgSubset.left, normalizedBgSubset.top);
   }
-  auto normalizedBgImage = bgImage->makeSubset(normalizedBgSubset);
-  if (normalizedBgImage == nullptr) {
-    return;
-  }
-  bgImage = std::move(normalizedBgImage);
-  bgOffset += Point::Make(normalizedBgSubset.left, normalizedBgSubset.top);
   auto shapeInfo = DetectGlassShape(input);
   bool edgeLightEnabled = input.contentScale > EdgeLightMinContentScale;
 

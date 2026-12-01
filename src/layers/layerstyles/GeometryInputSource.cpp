@@ -33,6 +33,10 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
   }
   auto shape = GeometryShapeContext::Extract(picture, contentScale);
   auto rasterBounds = picture->getBounds();
+  if (shape.has_value() && shape->shape != nullptr) {
+    rasterBounds = shape->getBounds();
+    rasterBounds.scale(contentScale, contentScale);
+  }
   if (rasterBounds.isEmpty()) {
     return nullptr;
   }
