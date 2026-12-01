@@ -630,6 +630,33 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
                       EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
 }
 
+TGFX_TEST(ImageRenderTest, RasterizedTextureBackedMipmap) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  // A texture backed image cannot generate mipmaps, so makeMipmapped(true) on it returns nullptr.
+  // The rasterized wrapper must propagate that failure instead of wrapping the nullptr in a
+  // non-null image whose empty source crashes on the next width() or hasMipmaps() call.
+  auto image = MakeImage("resources/apitest/imageReplacement.png");
+  ASSERT_TRUE(image != nullptr);
+  auto textureImage = image->makeTextureImage(context);
+  ASSERT_TRUE(textureImage != nullptr);
+  ASSERT_TRUE(textureImage->isTextureBacked());
+  auto subset = textureImage->makeSubset(Rect::MakeXYWH(15, 15, 80, 90));
+  ASSERT_TRUE(subset != nullptr);
+  EXPECT_TRUE(subset->makeMipmapped(true) == nullptr);
+  auto rasterized = subset->makeRasterized();
+  ASSERT_TRUE(rasterized != nullptr);
+  EXPECT_FALSE(rasterized->hasMipmaps());
+  EXPECT_EQ(rasterized->makeMipmapped(false), rasterized);
+  EXPECT_TRUE(rasterized->makeMipmapped(true) == nullptr);
+  // Disabling mipmaps leaves the image untouched, so the rasterized wrapper is still drawable.
+  auto surface = Surface::Make(context, rasterized->width(), rasterized->height());
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->drawImage(rasterized, 0, 0);
+  context->flushAndSubmit();
+}
+
 namespace {
 class VariantOnlyProvider : public ImageProvider {
  public:
