@@ -411,6 +411,8 @@ class DisplayList {
 
   void recycleGridTiles();
 
+  void handOverGridTiles();
+
   void recycleBlankTiles(const DrawTask& task);
 
   std::vector<DrawTask> collectScreenTasks(const Surface* surface, std::vector<DrawTask>* tileTasks,

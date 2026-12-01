@@ -187,6 +187,9 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   displayList->setMaxTilesRefinedPerFrame(0);
   displayList->setBackgroundColor(Color::White());
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  // Start at a zoom that is not a tree level' scale, so the next zoom recycles the grid instead of
+  // keeping it as a fallback.
+  displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
 
   displayList->setZoomScale(0.7f);
@@ -403,6 +406,9 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   displayList->setTileUpdateMode(TileUpdateMode::Smooth);
   displayList->setMaxTilesRefinedPerFrame(0);
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  // Start at a zoom that is not a tree level's scale, so the next zoom recycles the grid instead of
+  // keeping it as a fallback and no cell is covered.
+  displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
@@ -473,6 +479,36 @@ TGFX_TEST_PRIVATE(TilePoolTest, MaxTileCountCapsTheFallbackLevels) {
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 0u);
                       EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 84u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomHandsTheGridToTheTreeLevel) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  // At 1.0 the grid is rasterized at exactly the raster scale of level 0, so level 0 adds nothing
+  // the grid does not already show and the chain leaves it out.
+  displayList->setZoomScale(1.0f);
+  for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+  }
+  EXPECT_FALSE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find(TileKey::MakeTree(0, 0, 0)), nullptr);
+                      EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, 1)), nullptr);
+                      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u));
+
+  // The next zoom keeps level 0, so the grid tiles move into it instead of being rasterized again.
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, 0)), nullptr);
+                      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 0u));
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, CapacityFollowsViewport) {
@@ -587,6 +623,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankTreeTilesCoverViewport) {
   auto far = MakeSolid(100, 4096, Color::Red());
   far->setMatrix(Matrix::MakeTrans(8000, 0));
   displayList->root()->addChild(far);
+  // Start at a zoom that is not a tree level's scale, so the next zoom recycles the grid instead of
+  // keeping it as a fallback.
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
   displayList->render(surface.get());
 
   // At 0.7 the coarsest level 3 rasterizes at 1/8, so its tile x = 2 covers 4096..6144 in layer

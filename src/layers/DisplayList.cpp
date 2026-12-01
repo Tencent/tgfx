@@ -954,10 +954,50 @@ void DisplayList::recycleCurrentTileTasks(const std::vector<DrawTask>& tileTasks
   }
 }
 
+// Returns the tree level a zoom scale rasterizes at exactly, or EXACT_LEVEL when the zoom sits
+// between two levels. The comparison runs on the quantized scale, so it does not depend on float
+// equality.
+static int CoincidentTreeLevel(int64_t zoomScaleInt, int64_t precision) {
+  auto level = GetTileLevel(ToZoomScaleFloat(zoomScaleInt, precision));
+  return ToZoomScaleInt(GetTileRasterScale(level), precision) == zoomScaleInt ? level : EXACT_LEVEL;
+}
+
 void DisplayList::recycleGridTiles() {
+  handOverGridTiles();
   auto tiles = tilePool->clear(TileType::Grid);
   emptyTiles.insert(emptyTiles.end(), tiles.begin(), tiles.end());
   blankTiles->clearGrid();
+}
+
+void DisplayList::handOverGridTiles() {
+  // Every grid tile carries the scale it was selected at, so one check covers the whole set. Only
+  // tiles whose own scale is exactly a tree level's raster scale, at a level the new zoom keeps, can
+  // serve as that level's fallback: they already show what the level would. Re-keying keeps one
+  // tile and one slot.
+  const auto& gridKeys = tilePool->keysOf(TileType::Grid);
+  if (gridKeys.empty() || gridKeys.front().scaleInt != lastZoomScaleInt) {
+    return;
+  }
+  auto level = CoincidentTreeLevel(lastZoomScaleInt, _zoomScalePrecision);
+  auto newLevel = GetTileLevel(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
+  if (level < newLevel || level >= newLevel + treeLevelCount) {
+    return;
+  }
+  auto keys = std::vector<TileKey>(gridKeys.begin(), gridKeys.end());
+  for (const auto& key : keys) {
+    auto tile = tilePool->erase(key);
+    if (tile == nullptr) {
+      continue;
+    }
+    auto treeKey = TileKey::MakeTree(key.tileX, key.tileY, level);
+    // A tile of that level already covers the cell when the viewport moved within the old zoom. Both
+    // copies hold the same content, so the grid one takes the key.
+    auto covered = tilePool->erase(treeKey);
+    if (covered != nullptr) {
+      emptyTiles.push_back(std::move(covered));
+    }
+    tilePool->insert(treeKey, std::move(tile));
+  }
 }
 
 void DisplayList::recycleBlankTiles(const DrawTask& task) {
@@ -1199,12 +1239,17 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       const bool mayRefine = tileTasks->empty();
       const bool gridComplete = missingGrids.empty();
       // Once the grid is complete, the budget tops up the retained levels from the second coarsest
-      // down to L. The coarsest level itself is left to pass 1.
+      // down to L. The coarsest level itself is left to pass 1, and L is left out when the grid is
+      // rasterized at exactly its scale: those cells are already on screen, and recycling the grid
+      // hands them to L for the next zoom.
       auto chainBudget = gridComplete ? std::max(_maxTilesRefinedPerFrame, 0) : 0;
+      const bool gridIsLevelL =
+          CoincidentTreeLevel(_zoomScaleInt, _zoomScalePrecision) != EXACT_LEVEL;
+      const int finestIndex = gridIsLevelL ? 1 : 0;
       size_t chainRefined = 0;
       if (mayRefine) {
         // coverages[0] is L and the last entry is the coarsest retained level.
-        for (int index = treeLevelCount - 2; index >= 0 && chainBudget > 0; --index) {
+        for (int index = treeLevelCount - 2; index >= finestIndex && chainBudget > 0; --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           auto cells = CollectMissingTreeTiles(coverage, {renderRect}, _tileSize);
           if (cells.empty()) {
@@ -1223,7 +1268,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // loop alive, so only a complete one needs the scan.
       bool chainPending = false;
       if (gridComplete) {
-        for (int index = treeLevelCount - 2; index >= 0; --index) {
+        for (int index = treeLevelCount - 2; index >= finestIndex; --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           if (!CollectMissingTreeTiles(coverage, {renderRect}, _tileSize).empty()) {
             chainPending = true;
