@@ -45,8 +45,8 @@ EAGLWindow::~EAGLWindow() {
   auto context = device->lockContext();
   if (context) {
     if (layerTexture != nullptr) {
-        layerTexture->release(context->gpu());
-     }
+      layerTexture->release(context->gpu());
+    }
     device->unlock();
   }
 }
@@ -65,6 +65,10 @@ std::shared_ptr<Surface> EAGLWindow::onCreateSurface(Context* context) {
 }
 
 void EAGLWindow::onPresent(Context* context, int64_t) {
+  // A present queued before a surface recreation failure can outlive the layer texture; skip it.
+  if (layerTexture == nullptr) {
+    return;
+  }
   auto gl = GLFunctions::Get(context);
   gl->bindRenderbuffer(GL_RENDERBUFFER, layerTexture->colorBufferID());
   auto eaglContext = static_cast<EAGLDevice*>(context->device())->eaglContext();
