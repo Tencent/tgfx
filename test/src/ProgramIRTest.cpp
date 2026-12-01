@@ -389,6 +389,7 @@ TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {
   builder.EndForLoop();
   const auto output =
       builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
   builder.StoreOutput(output, sum);
 
   const auto body =
@@ -409,6 +410,7 @@ TEST(ProgramIRTest, PrintsAStepOfOneAsTheShorthand) {
   builder.EndForLoop();
   const auto output =
       builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
   builder.StoreOutput(output, sum);
 
   const auto body =

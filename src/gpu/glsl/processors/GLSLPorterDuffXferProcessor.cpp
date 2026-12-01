@@ -47,23 +47,9 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
     // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
     // destination. The text tail below stays for the dual-source coefficient modes.
-    auto resolveName = [&](const std::string& name) -> ValueID {
-      if (name.empty() || name == "vec4(1.0)" || name == "1.0") {
-        const auto one = ir->CreateConstant(1.0f);
-        return ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-      }
-      if (name == "vec4(0.0)" || name == "0.0") {
-        const auto zero = ir->CreateConstant(0.0f);
-        return ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-      }
-      return ir->InternValue(name, SLType::Float4, Precision::High, IRValueKind::Local);
-    };
-    const auto srcValue = resolveName(args.inputColor);
-    const auto covValue = resolveName(args.inputCoverage);
-    if (srcValue == INVALID_VALUE_ID || covValue == INVALID_VALUE_ID) {
-      ir->MarkFailed("the porter-duff chain values have no IR form");
-      return;
-    }
+    // The chain values arrive as ids; the guard above already rejected the invalid ones.
+    const auto srcValue = args.inputColorValue;
+    const auto covValue = args.inputCoverageValue;
     // The text route's zero-coverage early-out: the discard tests the coverage chain, never the
     // color chain, so a premultiplied transparent source still blends against the destination.
     ir->CreateDiscard(covValue);

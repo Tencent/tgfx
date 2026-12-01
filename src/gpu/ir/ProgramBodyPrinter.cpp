@@ -308,8 +308,9 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
     for (const auto& statement : program.statements) {
       if (statement.kind == IRStatementKind::StoreOutput &&
           statement.dst.base < program.values.size()) {
-        const auto& name = program.values[statement.dst.base].debugName;
-        if (name == "fragmentOutput" || name == CUSTOM_COLOR_OUTPUT_NAME) {
+        // The same role check the statement printing uses to name the target; the debug name is
+        // only a printing aid.
+        if (program.values[statement.dst.base].role == IRStageRole::FragmentOutput) {
           storesColor = true;
           break;
         }

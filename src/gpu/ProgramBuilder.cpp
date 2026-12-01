@@ -352,20 +352,8 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
     }
   }
   if (!hasOutput) {
-    ValueID source = INVALID_VALUE_ID;
-    for (const auto& value : programIRBuilder().IR().values) {
-      if (value.debugName == inputColor) {
-        source = value.id;
-        break;
-      }
-    }
-    if (source == INVALID_VALUE_ID && (inputColor == "vec4(1.0)" || inputColor == "1.0")) {
-      const auto white = programIRBuilder().CreateConstant(1.0f);
-      source = programIRBuilder().CreateConstruct(SLType::Float4, {white, white, white, white});
-    } else if (source == INVALID_VALUE_ID && (inputColor == "vec4(0.0)" || inputColor == "0.0")) {
-      const auto black = programIRBuilder().CreateConstant(0.0f);
-      source = programIRBuilder().CreateConstruct(SLType::Float4, {black, black, black, black});
-    }
+    // The chain value the caller already resolved; nothing is re-found by name.
+    const auto source = inputColorValue;
     if (source != INVALID_VALUE_ID) {
       const auto output = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                          IRValueKind::Local, "fragmentOutput");
