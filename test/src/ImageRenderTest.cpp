@@ -16,6 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <chrono>
+#include <future>
+#include <thread>
 #include "core/images/CodecImage.h"
 #include "core/images/RasterizedImage.h"
 #include "core/images/SubsetImage.h"
@@ -41,6 +44,57 @@
 #include "utils/TestUtils.h"
 
 namespace tgfx {
+
+#ifdef TGFX_USE_THREADS
+namespace {
+class DecodeStatusGenerator final : public ImageGenerator {
+ public:
+  DecodeStatusGenerator(std::shared_future<void> ready, bool succeed)
+      : ImageGenerator(4, 4), ready(std::move(ready)), succeed(succeed) {
+  }
+
+  bool isAlphaOnly() const override {
+    return false;
+  }
+
+ protected:
+  std::shared_ptr<ImageBuffer> onMakeBuffer(bool) const override {
+    if (ready.wait_for(std::chrono::seconds(3)) != std::future_status::ready || !succeed) {
+      return nullptr;
+    }
+    return Bitmap(4, 4, false, false).makeBuffer();
+  }
+
+ private:
+  std::shared_future<void> ready;
+  bool succeed;
+};
+}  // namespace
+
+TEST(ImageDecodeStatusTest, TracksExistingTaskThroughImageWrappers) {
+  using Status = Image::DecodeStatus;
+  for (bool succeed : {true, false}) {
+    std::promise<void> ready;
+    auto generator = std::make_shared<DecodeStatusGenerator>(ready.get_future().share(), succeed);
+    auto image = Image::MakeFrom(std::move(generator))->makeSubset(Rect::MakeWH(2, 2));
+    ASSERT_NE(image, nullptr);
+    EXPECT_EQ(image->decodeStatus(), Status::NotStarted);
+
+    auto decoded = image->makeDecoded();
+    ASSERT_NE(decoded, nullptr);
+    EXPECT_EQ(decoded->decodeStatus(), Status::Decoding);
+    ready.set_value();
+
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    auto status = decoded->decodeStatus();
+    while (status == Status::Decoding && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      status = decoded->decodeStatus();
+    }
+    EXPECT_EQ(status, succeed ? Status::Completed : Status::Failed);
+  }
+}
+#endif
 
 TGFX_TEST(ImageRenderTest, TileMode) {
   ContextScope scope;

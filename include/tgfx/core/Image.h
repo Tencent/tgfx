@@ -259,6 +259,16 @@ class Image {
    */
   std::shared_ptr<Image> makeDecoded(Context* context = nullptr) const;
 
+  enum class DecodeStatus { NotStarted, Decoding, Completed, Failed };
+
+  /**
+   * Queries CPU decode readiness without starting or waiting for work. Query the image returned by
+   * makeDecoded() to track its decode task. NotStarted means no asynchronous result is available,
+   * including when the pixels are deferred in a build without worker threads. Completed does not
+   * imply a GPU texture has been uploaded.
+   */
+  DecodeStatus decodeStatus() const;
+
   /**
    * Returns an Image with mipmaps enabled or disabled. If mipmaps are already enabled or disabled,
    * the original Image is returned. If enabling or disabling mipmaps fails, nullptr is returned.

@@ -34,6 +34,8 @@ class AsyncDataSource;
 template <typename T>
 class DataSource {
  public:
+  enum class Status { Deferred, Loading, Ready, Failed };
+
   /**
    * Wraps the existing data into a DataSource.
    */
@@ -65,6 +67,10 @@ class DataSource {
    * generate a new data.
    */
   virtual std::shared_ptr<T> getData() const = 0;
+
+  virtual Status status() const {
+    return Status::Deferred;
+  }
 };
 
 /**
@@ -78,6 +84,10 @@ class DataWrapper : public DataSource<T> {
 
   std::shared_ptr<T> getData() const override {
     return data;
+  }
+
+  typename DataSource<T>::Status status() const override {
+    return DataSource<T>::Status::Ready;
   }
 
  private:
@@ -132,6 +142,20 @@ class AsyncDataSource : public DataSource<T> {
   std::shared_ptr<T> getData() const override {
     task->wait();
     return task->getData();
+  }
+
+  typename DataSource<T>::Status status() const override {
+    using Status = typename DataSource<T>::Status;
+    switch (task->status()) {
+      case TaskStatus::Finished:
+        return task->getData() != nullptr ? Status::Ready : Status::Failed;
+      case TaskStatus::Canceled:
+        return Status::Failed;
+      case TaskStatus::Queueing:
+      case TaskStatus::Executing:
+        return Status::Loading;
+    }
+    return Status::Failed;
   }
 
  private:

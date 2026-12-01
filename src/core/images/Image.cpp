@@ -19,6 +19,7 @@
 #include "tgfx/core/Image.h"
 #include <memory>
 #include "core/images/CodecImage.h"
+#include "core/images/DecodedImage.h"
 #include "core/images/FilterImage.h"
 #include "core/images/OrientImage.h"
 #include "core/images/ProviderImage.h"
@@ -172,6 +173,39 @@ std::shared_ptr<Image> Image::makeDecoded(Context* context) const {
 
 std::shared_ptr<Image> Image::onMakeDecoded(Context*, bool) const {
   return nullptr;
+}
+
+Image::DecodeStatus Image::decodeStatus() const {
+  switch (type()) {
+    case Type::Decoded: {
+      const auto& source = static_cast<const DecodedImage*>(this)->source;
+      if (source == nullptr) {
+        return DecodeStatus::Failed;
+      }
+      using Status = DataSource<ImageBuffer>::Status;
+      switch (source->status()) {
+        case Status::Deferred:
+          return DecodeStatus::NotStarted;
+        case Status::Loading:
+          return DecodeStatus::Decoding;
+        case Status::Ready:
+          return DecodeStatus::Completed;
+        case Status::Failed:
+          return DecodeStatus::Failed;
+      }
+      return DecodeStatus::Failed;
+    }
+    case Type::Rasterized:
+      return static_cast<const RasterizedImage*>(this)->source->decodeStatus();
+    case Type::Filter:
+    case Type::Orient:
+    case Type::RGBAAA:
+    case Type::Subset:
+    case Type::Scaled:
+      return static_cast<const TransformImage*>(this)->source->decodeStatus();
+    default:
+      return isFullyDecoded() ? DecodeStatus::Completed : DecodeStatus::NotStarted;
+  }
 }
 
 std::shared_ptr<Image> Image::makeMipmapped(bool enabled) const {
