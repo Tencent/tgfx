@@ -40,14 +40,13 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   // wiring — when there are no FPs, the brush colour is the final colour.
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
   if (args.irBuilder != nullptr) {
     matrixUniform = StencilCoverCoverPassDeclare::Matrix(args.irBuilder);
   }
 
-  emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(position));
+  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
 
   // Brush colour uniform — matches GLSLDefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.

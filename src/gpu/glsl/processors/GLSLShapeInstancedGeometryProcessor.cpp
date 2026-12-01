@@ -39,7 +39,6 @@ GLSLShapeInstancedGeometryProcessor::GLSLShapeInstancedGeometryProcessor(int wid
 void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
 
   ShapeInstancedUniformIds uniformIds = {};
   if (args.irBuilder != nullptr) {
@@ -66,7 +65,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->Assign({local, ""}, localXY);
   }
   ShaderVar localVar("local", SLType::Float2);
-  emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, localVar);
+  emitTransforms(args, vertBuilder, varyingHandler, localVar);
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {

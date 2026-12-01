@@ -69,15 +69,12 @@ void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformDa
 
 void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vertexBuilder,
                                        VaryingHandler* varyingHandler,
-                                       UniformHandler* uniformHandler,
                                        const ShaderVar& uvCoordsVar) const {
   (void)vertexBuilder;
   int i = 0;
   auto transformHandler = args.fpCoordTransformHandler;
   while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
-    auto uniName =
-        uniformHandler->addUniform(CoordinateBinder::MatrixUniformName(static_cast<size_t>(i)),
-                                   UniformFormat::Float3x3, ShaderStage::Vertex);
+    const auto uniValue = CoordinateBinder::MatrixUniform(args.irBuilder, static_cast<size_t>(i));
     // The final UV transform combines GP's uvMatrix and FP's coordTransform->getTotalMatrix().
     // We use coordTransform->matrix here because getTotalMatrix() preserves its perspective property.
     const bool hasPerspective =
@@ -99,8 +96,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
       }
       const auto source = args.irBuilder->InternValue(uvCoordsVar.name(), uvCoordsVar.type(),
                                                       Precision::High, sourceKind);
-      const auto matrix = args.irBuilder->InternValue(uniName, SLType::Float3x3, Precision::High,
-                                                      IRValueKind::Uniform);
+      const auto matrix = uniValue;
       const auto one = args.irBuilder->CreateConstant(1.0f);
       const auto position = args.irBuilder->CreateConstruct(SLType::Float3, {source, one});
       const auto transformed =
@@ -110,7 +106,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
                              : args.irBuilder->CreateSwizzle(transformed, SLType::Float2, "xy");
       args.irBuilder->StoreVarying({varying.value(), ""}, coord);
     }
-    onEmitTransform(args, vertexBuilder, varyingHandler, uniformHandler, uniName, hasPerspective,
+    onEmitTransform(args, vertexBuilder, varyingHandler, uniValue, hasPerspective,
                     i);
     ++i;
   }

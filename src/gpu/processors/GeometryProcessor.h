@@ -143,8 +143,7 @@ class GeometryProcessor : public Processor {
    * coord-transform. uvCoordsVar must be a 2-component vector.
    */
   void emitTransforms(EmitArgs& args, VertexShaderBuilder* vertexBuilder,
-                      VaryingHandler* varyingHandler, UniformHandler* uniformHandler,
-                      const ShaderVar& uvCoordsVar) const;
+                      VaryingHandler* varyingHandler, const ShaderVar& uvCoordsVar) const;
 
   /**
    * The IR side of storePosition(): gl_Position = vec4(position.xy * rtAdjust.xz + rtAdjust.yw,
@@ -175,8 +174,8 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual void onEmitTransform(EmitArgs&, VertexShaderBuilder*, VaryingHandler*, UniformHandler*,
-                               const std::string&, bool, int) const {
+  virtual void onEmitTransform(EmitArgs&, VertexShaderBuilder*, VaryingHandler*, ValueID, bool,
+                               int) const {
   }
 
   virtual void onSetTransformData(UniformData*, const CoordTransform*, int) const {

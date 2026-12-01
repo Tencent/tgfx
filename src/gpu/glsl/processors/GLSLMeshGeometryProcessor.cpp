@@ -40,7 +40,6 @@ GLSLMeshGeometryProcessor::GLSLMeshGeometryProcessor(bool hasTexCoords, bool has
 void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
   if (args.irBuilder != nullptr) {
@@ -54,10 +53,10 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   if (hasTexCoords) {
     // User provided texCoords, pass them through
     texCoordVar = varyingHandler->addVarying("TexCoord", SLType::Float2);
-    emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(texCoord));
+    emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(texCoord));
   } else {
     // No user texCoords, use position with uvMatrix (like DefaultGeometryProcessor)
-    emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(position));
+    emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
   }
 
   ValueID colorUniformValue = INVALID_VALUE_ID;

@@ -37,10 +37,9 @@ GLSLQuadPerEdgeAAGeometryProcessor::GLSLQuadPerEdgeAAGeometryProcessor(
 void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
 
   auto& uvCoordsVar = uvCoord.empty() ? position : uvCoord;
-  emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(uvCoordsVar));
+  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(uvCoordsVar));
 
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
@@ -129,17 +128,14 @@ static ValueID TransformSubsetCorner(ProgramIRBuilder* ir, ValueID corner, Value
 void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
                                                          VertexShaderBuilder* vertexBuilder,
                                                          VaryingHandler* varyingHandler,
-                                                         UniformHandler* /*uniformHandler*/,
-                                                         const std::string& transformUniformName,
+                                                         ValueID transformUniform,
                                                          bool hasPerspective, int index) const {
   if (index == 0 && !subset.empty()) {
     auto varying = varyingHandler->addVarying("vTexSubset", SLType::Float4, true);
-    std::string subsetMatrixName = transformUniformName;
+    // The fallback is the transform matrix itself; only the uv-less case registers its own.
+    ValueID subsetMatrixValue = transformUniform;
     if (uvCoord.empty()) {
-      // The registration stays inside the same gate the addUniform call had; the IR read below
-      // still takes the name, so the mangled spelling comes back from the value itself.
-      const auto subsetMatrixValue = QuadPerEdgeAADeclare::texSubsetMatrix(args.irBuilder);
-      subsetMatrixName = args.irBuilder->ValueName(subsetMatrixValue);
+      subsetMatrixValue = QuadPerEdgeAADeclare::texSubsetMatrix(args.irBuilder);
     }
     if (args.irBuilder != nullptr) {
       // The same corner transform the text calls spell out, so the subset varying has an IR
@@ -147,8 +143,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
       auto ir = args.irBuilder;
       const auto subsetValue =
           ir->InternValue(subset.name(), SLType::Float4, Precision::High, IRValueKind::Attribute);
-      const auto matrix = ir->InternValue(subsetMatrixName, SLType::Float3x3, Precision::High,
-                                          IRValueKind::Uniform);
+      const auto matrix = subsetMatrixValue;
       const auto leftTop = TransformSubsetCorner(
           ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "xy"), matrix, hasPerspective);
       const auto rightBottom = TransformSubsetCorner(

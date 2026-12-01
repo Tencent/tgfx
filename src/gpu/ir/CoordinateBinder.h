@@ -22,6 +22,7 @@
 #include <string>
 #include "gpu/CoordTransform.h"
 #include "gpu/SLType.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 #include "tgfx/core/Matrix.h"
 
 namespace tgfx {
@@ -41,6 +42,10 @@ class CoordinateBinder {
   static SLType VaryingType(bool hasPerspective);
 
   static std::string MatrixUniformName(size_t index);
+
+  /// The matrix uniform's IR value; the registration is the same AddOpUniform the hand-written
+  /// addUniform call made, so the printed name and std140 offset are unchanged.
+  static ValueID MatrixUniform(ProgramIRBuilder* ir, size_t index);
 
   static std::string VaryingName(size_t index);
 };

@@ -40,7 +40,6 @@ GLSLDefaultGeometryProcessor::GLSLDefaultGeometryProcessor(PMColor color, int wi
 void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
 
   DefaultGeometryUniformIds uniformIds = {};
   if (args.irBuilder != nullptr) {
@@ -50,7 +49,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, uniformIds.Matrix);
   }
 
-  emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(position));
+  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
 
   if (aa == AAType::Coverage) {
     auto coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);

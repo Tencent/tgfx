@@ -35,7 +35,6 @@ GLSLNonAARRectGeometryProcessor::GLSLNonAARRectGeometryProcessor(int width, int 
 void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
 
   // Emit attributes
 
@@ -68,7 +67,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   // Emit transforms using position as UV coordinates.
-  emitTransforms(args, vertBuilder, varyingHandler, uniformHandler,
+  emitTransforms(args, vertBuilder, varyingHandler,
                  ShaderVar(inPosition.name(), SLType::Float2));
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path

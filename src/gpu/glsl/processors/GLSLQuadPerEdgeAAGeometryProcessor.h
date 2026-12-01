@@ -37,9 +37,8 @@ class GLSLQuadPerEdgeAAGeometryProcessor : public QuadPerEdgeAAGeometryProcessor
                           int index) const override;
 
   void onEmitTransform(EmitArgs& args, VertexShaderBuilder* vertexBuilder,
-                       VaryingHandler* varyingHandler, UniformHandler* uniformHandler,
-                       const std::string& transformUniformName, bool hasPerspective,
-                       int index) const override;
+                       VaryingHandler* varyingHandler, ValueID transformUniform,
+                       bool hasPerspective, int index) const override;
 
  private:
   std::optional<std::string> subsetVaryingName = std::nullopt;

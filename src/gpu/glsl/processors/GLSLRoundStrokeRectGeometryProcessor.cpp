@@ -35,10 +35,9 @@ GLSLRoundStrokeRectGeometryProcessor::GLSLRoundStrokeRectGeometryProcessor(
 void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
-  auto uniformHandler = args.uniformHandler;
 
   auto& uvCoordsVar = inUVCoord.empty() ? inPosition : inUVCoord;
-  emitTransforms(args, vertBuilder, varyingHandler, uniformHandler, ShaderVar(uvCoordsVar));
+  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(uvCoordsVar));
 
   Varying ellipseRadii;
   Varying coverageVar;
