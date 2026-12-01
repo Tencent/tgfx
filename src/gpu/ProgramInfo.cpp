@@ -332,19 +332,11 @@ void ProgramInfo::writePipelineStateKey(BytesKey* key) const {
 }
 
 #if DEBUG
-static bool AuditEnvironmentDisabled() {
-  const char* value = std::getenv("TGFX_AUDIT_PROGRAM_KEYS");
-  return value != nullptr && value[0] == '0' && value[1] == '\0';
-}
-
 /// The program-key audit: on a cache hit, rebuild the program and compare the emitted source.
 /// A key that maps two different shaders onto one entry is otherwise invisible, because the
-/// second draw never reaches the builder. Debug builds run it by default; set
-/// TGFX_AUDIT_PROGRAM_KEYS=0 to disable it (the audit rebuilds every hit program, so it costs
-/// build time on top of each cache hit).
+/// second draw never reaches the builder. Debug builds always run it.
 static bool ProgramKeyAuditEnabled() {
-  static const bool enabled = !AuditEnvironmentDisabled();
-  return enabled;
+  return true;
 }
 #endif
 

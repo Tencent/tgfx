@@ -120,16 +120,6 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
     uploadError = true;
     return;
   }
-  static const bool dumpUniforms = std::getenv("TGFX_DUMP_UNIFORMS") != nullptr;
-  if (dumpUniforms) {
-    auto count = size / sizeof(float);
-    std::string text = {};
-    for (size_t index = 0; index < count && index < 16; ++index) {
-      text += std::to_string(static_cast<const float*>(data)[index]);
-      text += " ";
-    }
-    LOGE("UNIDATA %s n=%zu [%s]", baseName.c_str(), count, text.c_str());
-  }
   memcpy(_buffer + field->offset, data, size);
   field->written = true;
 }

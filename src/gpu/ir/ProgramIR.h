@@ -70,7 +70,6 @@ enum class IRValueKind : uint8_t {
   Sampler,
   Local,
   Expr,
-  Field,
 };
 
 /// One SSA value. The debug name is only a printing aid; the ID and type are the semantics.
@@ -119,7 +118,6 @@ enum class IRBuiltin : uint8_t {
 enum class IRExprKind : uint8_t {
   ConstantFloat,
   ConstantInt,
-  Load,
   Swizzle,
   Construct,
   Binary,
@@ -189,13 +187,11 @@ struct LValue {
 
 enum class IRStatementKind : uint8_t {
   Assign,
-  Call,
   StoreOutput,
   /// Discard: src holds the premultiplied source; a fully transparent one (rgb all <= 0) kills
   /// the pixel, matching the text route's zero-coverage early-out.
   Discard,
   StoreVarying,
-  Return,
   ForLoopBegin,
   ForLoopEnd,
 };
@@ -204,7 +200,6 @@ struct IRStatement {
   IRStatementKind kind = IRStatementKind::Assign;
   LValue dst = {};
   ValueID src = INVALID_EXPR_ID;
-  ExprID expr = INVALID_EXPR_ID;
   /// ForLoopBegin: the loop counter's name, init, bound (i <= bound) and step. The counter
   /// registers as an IR value so the body's expressions reference it by name.
   std::string loopVarName;

@@ -76,9 +76,6 @@ std::shared_ptr<Program> MetalProgramBuilder::finalize() {
   const bool readsDestinationColor = ReadsDestinationColor(programIRBuilder().IR());
 
   MslCallSite callSite = {};
-  for (const auto& sampler : programIRBuilder().IR().interface.samplers) {
-    callSite.samplerNames.insert(sampler.name);
-  }
   std::set<std::string> listEmitted = {};
   std::string samplerList = {};
   ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::MSL, "__msl_samplers__",

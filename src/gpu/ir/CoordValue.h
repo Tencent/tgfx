@@ -34,7 +34,6 @@ constexpr VaryingID INVALID_VARYING = static_cast<VaryingID>(-1);
 struct CoordValue {
   std::string coordName = {};
   SLType coordType = SLType::Void;
-  VaryingID varying = INVALID_VARYING;
   /// The IR value the fragment stage reads: the transform varying itself, so the printers and
   /// the processors cannot drift onto different values for the same coordinate.
   ValueID fsValue = INVALID_VALUE_ID;

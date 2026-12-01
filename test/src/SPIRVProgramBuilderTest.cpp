@@ -41,10 +41,9 @@ TEST(SPIRVProgramBuilderTest, BuildsVertexAndFragmentModules) {
   ProgramIRBuilder vertex = {};
   const auto attribute = vertex.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
   const auto varying = vertex.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
-  const auto position = vertex.CreateLoad(attribute, SLType::Float2);
   const auto zero = vertex.CreateConstant(0.0f);
   const auto one = vertex.CreateConstant(1.0f);
-  const auto clipPosition = vertex.CreateConstruct(SLType::Float4, {position, zero, one});
+  const auto clipPosition = vertex.CreateConstruct(SLType::Float4, {attribute, zero, one});
   const auto red = vertex.CreateConstruct(SLType::Float4, {one, zero, zero, one});
   const auto positionOutput =
       vertex.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
@@ -74,10 +73,9 @@ TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
   program.SetStage(ShaderStage::Vertex);
   const auto attribute = program.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
   const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
-  const auto position = program.CreateLoad(attribute, SLType::Float2);
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto clipPosition = program.CreateConstruct(SLType::Float4, {position, zero, one});
+  const auto clipPosition = program.CreateConstruct(SLType::Float4, {attribute, zero, one});
   const auto red = program.CreateConstruct(SLType::Float4, {one, zero, zero, one});
   const auto positionOutput =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");

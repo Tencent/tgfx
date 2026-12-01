@@ -85,8 +85,7 @@ void AppendVaryingField(std::string* out, const VaryingIR& varying, size_t index
 }  // namespace
 
 std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::string& functions,
-                                     const std::string& body, const WgslCallSite& callSite) {
-  (void)callSite;
+                                     const std::string& body) {
   const auto declarations = CollectStageDeclarations(interface, ShaderStage::Vertex);
   std::string out = {};
   if (!functions.empty()) {
@@ -143,8 +142,7 @@ std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::st
 }
 
 std::string WGSLPrinter::PrintFragment(const InterfaceIR& interface, const std::string& functions,
-                                       const std::string& body, const WgslCallSite& callSite) {
-  (void)callSite;
+                                       const std::string& body) {
   const auto declarations = CollectStageDeclarations(interface, ShaderStage::Fragment);
   std::string out = {};
   if (!functions.empty()) {

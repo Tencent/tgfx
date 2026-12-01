@@ -146,12 +146,6 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, s
         return false;
       }
       break;
-    case IRStatementKind::Call:
-      if (statement.expr == INVALID_EXPR_ID || statement.expr >= program.exprs.size()) {
-        *error = "a call statement references an unknown expression";
-        return false;
-      }
-      break;
     case IRStatementKind::ForLoopBegin:
       if (statement.loopInit == INVALID_VALUE_ID || !HasValue(program, statement.loopInit) ||
           statement.loopBound == INVALID_VALUE_ID || !HasValue(program, statement.loopBound)) {
@@ -183,8 +177,6 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, s
         *error = "a varying store references an unknown value";
         return false;
       }
-      break;
-    case IRStatementKind::Return:
       break;
   }
   return true;

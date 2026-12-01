@@ -67,7 +67,6 @@ class ProgramIRBuilder {
   /// Creates an int constant (the loop counters and index math need them).
   ValueID CreateIntConstant(int32_t value);
 
-  ValueID CreateLoad(ValueID source, SLType type, Precision precision = Precision::Default);
 
   ValueID CreateSwizzle(ValueID source, SLType type, std::string swizzle);
 

@@ -97,7 +97,7 @@ bool ValueName(const ProgramIR& program, ValueID id, std::string* name, std::str
     *name = value.debugName;
     return true;
   }
-  if (value.kind == IRValueKind::Expr || value.kind == IRValueKind::Field) {
+  if (value.kind == IRValueKind::Expr) {
     return EmitExpression(program, id, name, error, language);
   }
   if (error != nullptr) {
@@ -363,7 +363,7 @@ bool GLSLOperatorEmitter::EmitValue(const ProgramIR& program, ValueID value,
     return Fail(error, "the value has an invalid id");
   }
   const auto kind = program.values[value].kind;
-  if (kind == IRValueKind::Expr || kind == IRValueKind::Field) {
+  if (kind == IRValueKind::Expr) {
     return EmitExpression(program, value, expression, error, language);
   }
   return ValueName(program, value, expression, error, language);

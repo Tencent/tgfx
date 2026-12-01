@@ -141,17 +141,16 @@ TEST(SPIRVShaderBuilderTest, EmitsLocalLoadAndAssign) {
   const auto color = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   const auto local =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
-  const auto load = program.CreateLoad(local, SLType::Float4);
   const auto output =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.StoreOutput(output, load);
+  program.StoreOutput(output, local);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
   ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
   ASSERT_TRUE(builder.Assign(program.IR(), {local, ""}, color, &error)) << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), load, &error)) << error;
+  ASSERT_TRUE(builder.StoreOutput(program.IR(), local, &error)) << error;
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
@@ -188,17 +187,16 @@ TEST(SPIRVShaderBuilderTest, EmitsUniformBlockLoad) {
   ProgramIRBuilder program = {};
   const auto uniform =
       program.AddUniform({"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
-  const auto load = program.CreateLoad(uniform, SLType::Float4);
   const auto output =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.StoreOutput(output, load);
+  program.StoreOutput(output, uniform);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
   uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), load, &valueId, &error)) << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), load, &error)) << error;
+  ASSERT_TRUE(builder.EmitValue(program.IR(), uniform, &valueId, &error)) << error;
+  ASSERT_TRUE(builder.StoreOutput(program.IR(), uniform, &error)) << error;
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
@@ -301,10 +299,9 @@ std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* e
   ProgramIRBuilder program = {};
   const auto positionAttr = program.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
   const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
-  const auto position = program.CreateLoad(positionAttr, SLType::Float2);
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto clipPosition = program.CreateConstruct(SLType::Float4, {position, zero, one});
+  const auto clipPosition = program.CreateConstruct(SLType::Float4, {positionAttr, zero, one});
   const auto red = program.CreateConstruct(SLType::Float4, {one, zero, zero, one});
   const auto output =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");

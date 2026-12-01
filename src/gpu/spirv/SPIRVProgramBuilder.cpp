@@ -76,9 +76,6 @@ bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statem
           return false;
         }
         break;
-      case IRStatementKind::Call:
-      case IRStatementKind::Return:
-        break;
     }
   }
   *words = builder->Finish(error);

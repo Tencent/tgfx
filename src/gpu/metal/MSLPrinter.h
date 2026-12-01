@@ -38,7 +38,6 @@ class ShaderBuilder;
 /// splits into the texture/sampler pair) and the catalog functions the translator split that way
 /// (their call site names the Impl form).
 struct MslCallSite {
-  std::set<std::string> samplerNames = {};
   std::set<std::string> samplerFunctions = {};
 };
 

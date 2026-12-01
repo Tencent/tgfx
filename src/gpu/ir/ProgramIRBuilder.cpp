@@ -256,18 +256,6 @@ ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
   return result;
 }
 
-ValueID ProgramIRBuilder::CreateLoad(ValueID source, SLType type, Precision precision) {
-  IRExpr expr = {};
-  expr.kind = IRExprKind::Load;
-  expr.type = type;
-  expr.args = {source};
-  const auto result = AddExpr(std::move(expr));
-  if (result != INVALID_VALUE_ID) {
-    ir.values[result].precision = precision;
-  }
-  return result;
-}
-
 static uint8_t SwizzleComponent(char character) {
   switch (character) {
     case 'x':

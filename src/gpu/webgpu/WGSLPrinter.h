@@ -24,12 +24,6 @@
 
 namespace tgfx {
 
-/// The call-site facts the printer needs: the names declared as combined samplers, which the WGSL
-/// path has to address as separate texture and sampler resources.
-struct WgslCallSite {
-  std::set<std::string> samplerNames = {};
-};
-
 /**
  * Turns one stage's ProgramIR body into the complete WGSL module the browser compiles. The body
  * arrives already printed by ProgramBodyPrinter with the WGSL traits; this class owns the stage
@@ -38,10 +32,10 @@ struct WgslCallSite {
 class WGSLPrinter {
  public:
   static std::string PrintVertex(const InterfaceIR& interface, const std::string& functions,
-                                 const std::string& body, const WgslCallSite& callSite);
+                                 const std::string& body);
 
   static std::string PrintFragment(const InterfaceIR& interface, const std::string& functions,
-                                   const std::string& body, const WgslCallSite& callSite);
+                                   const std::string& body);
 };
 
 }  // namespace tgfx

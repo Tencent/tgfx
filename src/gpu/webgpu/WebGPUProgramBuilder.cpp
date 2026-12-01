@@ -69,14 +69,10 @@ std::shared_ptr<Program> WebGPUProgramBuilder::finalize() {
     return nullptr;
   }
 
-  WgslCallSite callSite = {};
-  for (const auto& sampler : programIRBuilder().IR().interface.samplers) {
-    callSite.samplerNames.insert(sampler.name);
-  }
   auto vertexText = WGSLPrinter::PrintVertex(programIRBuilder().IR().interface, libraryText,
-                                             vertexBody, callSite);
+                                             vertexBody);
   auto fragmentText = WGSLPrinter::PrintFragment(programIRBuilder().IR().interface, libraryText,
-                                                 fragmentBody, callSite);
+                                                 fragmentBody);
   DumpShaderStage("webgpu", ShaderStage::Vertex, "wgsl", vertexText);
   DumpShaderStage("webgpu", ShaderStage::Fragment, "wgsl", fragmentText);
 

@@ -1155,29 +1155,6 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       writer.Inst(opcode, {targetType, id, source});
       return id;
     }
-    case IRExprKind::Load: {
-      if (expr.args.size() != 1) {
-        Fail(error, "a load needs one source");
-        return 0;
-      }
-      const auto sourceKind = program.values[expr.args[0]].kind;
-      if (sourceKind == IRValueKind::Uniform || sourceKind == IRValueKind::Attribute) {
-        uint32_t loaded = 0;
-        return EmitValue(program, expr.args[0], &loaded, error) ? loaded : 0;
-      }
-      uint32_t source = 0;
-      if (!EmitValue(program, expr.args[0], &source, error)) {
-        return 0;
-      }
-      const auto type = TypeId(expr.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      writer.Inst(spirv::kOpLoad, {type, id, source});
-      return id;
-    }
     case IRExprKind::Builtin: {
       if (stage != ShaderStage::Fragment || expr.builtin != IRBuiltin::FragCoord) {
         Fail(error, "the builtin read is not supported by the SPIR-V builder yet");

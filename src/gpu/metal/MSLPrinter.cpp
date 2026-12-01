@@ -66,23 +66,6 @@ bool IsWordChar(char character) {
   return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
 }
 
-void ReplaceWord(std::string* text, const char* from, const char* to) {
-  const std::string needle(from);
-  const std::string replacement(to);
-  size_t offset = 0;
-  while ((offset = text->find(needle, offset)) != std::string::npos) {
-    const bool leftOk = offset == 0 || !IsWordChar((*text)[offset - 1]);
-    const size_t end = offset + needle.size();
-    const bool rightOk = end >= text->size() || !IsWordChar((*text)[end]);
-    if (leftOk && rightOk) {
-      text->replace(offset, needle.size(), replacement);
-      offset += replacement.size();
-    } else {
-      offset = end;
-    }
-  }
-}
-
 // A call site names the function directly before its parenthesis; the parenthesis is the only
 // right boundary the name has, so the word check applies to the left side alone.
 void ReplaceCallNameWith(std::string* text, const std::string& name,
@@ -104,45 +87,6 @@ void ReplaceCallName(std::string* text, const std::string& name) {
   ReplaceCallNameWith(text, name, name + "Impl");
 }
 
-// texture(NAME, coord) reads through the combined GLSL sampler; MSL splits the sampler into the
-// texture and the sampler state, so every call site names both.
-void RewriteTextureCalls(std::string* text) {
-  const std::string call = "texture(";
-  size_t offset = 0;
-  while ((offset = text->find(call, offset)) != std::string::npos) {
-    const bool leftOk = offset == 0 || !IsWordChar((*text)[offset - 1]);
-    if (!leftOk) {
-      offset += call.size();
-      continue;
-    }
-    size_t nameBegin = offset + call.size();
-    while (nameBegin < text->size() &&
-           std::isspace(static_cast<unsigned char>((*text)[nameBegin]))) {
-      ++nameBegin;
-    }
-    size_t nameEnd = nameBegin;
-    while (nameEnd < text->size() && IsWordChar((*text)[nameEnd])) {
-      ++nameEnd;
-    }
-    const std::string name = text->substr(nameBegin, nameEnd - nameBegin);
-    if (name.empty()) {
-      offset = nameEnd;
-      continue;
-    }
-    size_t comma = nameEnd;
-    while (comma < text->size() && std::isspace(static_cast<unsigned char>((*text)[comma]))) {
-      ++comma;
-    }
-    if (comma >= text->size() || (*text)[comma] != ',') {
-      offset = nameEnd;
-      continue;
-    }
-    const std::string replacement = name + "_t.sample(" + name + "_s, ";
-    text->replace(offset, comma + 1 - offset, replacement);
-    offset += replacement.size();
-  }
-}
-
 // The statement text the printers emitted, spelled as MSL. The body printers and the library
 // section already spell the types, the declarations, the discard statement and the builtin call
 // names in MSL form, so the rewrite only carries what the printed text cannot know: the sampler
@@ -151,12 +95,6 @@ std::string RewriteBody(const std::string& text, const MslCallSite& callSite) {
   std::string out = text;
   for (const auto& name : callSite.samplerFunctions) {
     ReplaceCallName(&out, name);
-  }
-  RewriteTextureCalls(&out);
-  // After the read rewrite: a bare sampler name is a call argument, and the MSL function takes the
-  // texture and the sampler state as two parameters. The derived names (X_t/X_s) no longer match.
-  for (const auto& name : callSite.samplerNames) {
-    ReplaceWord(&out, name.c_str(), (name + "_t, " + name + "_s").c_str());
   }
   return out;
 }
