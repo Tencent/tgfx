@@ -76,8 +76,7 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
       ir->MarkFailed("the gaussian blur 2D coordinate is not a vec2");
       return;
     }
-    const auto childCoord = ir->InternValue(childCoords[0].name(), SLType::Float2, Precision::High,
-                                            IRValueKind::Varying);
+    const auto childCoord = childCoords[0].value();
     const auto baseCoord =
         ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, childCoord, originValue);
     const auto sumValue = emitWeightedTapLoop2D(

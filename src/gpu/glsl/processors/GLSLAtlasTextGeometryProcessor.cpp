@@ -76,8 +76,12 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
     const auto atlasValue = atlasUniform;
-    const auto maskCoordValue = ir->InternValue(maskCoord.name(), SLType::Float2, Precision::High,
-                                               IRValueKind::Attribute);
+    const auto* maskCoordEntry = ir->FindValue(maskCoord.name());
+    if (maskCoordEntry == nullptr) {
+      ir->MarkFailed("the atlas text mask coordinate has no attribute value");
+      return;
+    }
+    const auto maskCoordValue = maskCoordEntry->id;
     const auto atlasCoord =
         ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, maskCoordValue, atlasValue);
     const auto textureCoordsVarying =
@@ -101,8 +105,9 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
       ir->StoreOutput(colorOutput, colorValue);
     }
     const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
-    const auto samplerValue = ir->InternValue(samplerVariableName, SLType::Texture2DSampler,
-                                              Precision::Default, IRValueKind::Sampler);
+    const auto* samplerEntry = ir->FindValue(samplerVariableName);
+    const auto samplerValue =
+        samplerEntry != nullptr ? samplerEntry->id : INVALID_VALUE_ID;
     if (samplerValue != INVALID_VALUE_ID) {
       const auto textureCoordsIn = samplerVarying.value();
       const auto textTexel = ir->CreateTextureSample(samplerValue, textureCoordsIn,

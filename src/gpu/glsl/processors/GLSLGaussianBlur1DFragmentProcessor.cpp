@@ -110,10 +110,9 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         const auto zero4 =
             args.irBuilder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
         const auto one2 = args.irBuilder->CreateConstruct(SLType::Float2, {one, one});
-        // The child coordinate is the fragment input the coord transform declared, so its IR kind
-        // is Varying (identified by the same mangled name the varying handler registered).
-        const auto coordValue = args.irBuilder->InternValue(childCoords[0].name(), SLType::Float2,
-                                                            Precision::High, IRValueKind::Varying);
+        // The child coordinate is the fragment input the coord transform declared; the value
+        // travels with it.
+        const auto coordValue = childCoords[0].value();
         const auto subsetValue =
             tiledRead && tiled.subset != INVALID_VALUE_ID ? tiled.subset : zero4;
         const auto clampValue = tiledRead && tiled.clamp != INVALID_VALUE_ID ? tiled.clamp : zero4;
@@ -164,8 +163,7 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         auto ir = args.irBuilder;
         // The slow path reads the same uniforms the pre-split registration declared: the
         // step and radius values flow in as arguments.
-        const auto baseCoord = ir->InternValue(childCoords[0].name(), SLType::Float2,
-                                               Precision::High, IRValueKind::Varying);
+        const auto baseCoord = childCoords[0].value();
         const std::string baseCoordName = childCoords[0].name();
         const auto sumValue = emitWeightedTapLoop(
             ir, baseCoord, tapStepValue, tapRadiusValue, kernelSlots, baseCoordName,

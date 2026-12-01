@@ -203,7 +203,8 @@ void FragmentProcessor::internalEmitChild(
 
     // The interned lookup dedupes by name: when the parent already registered this name (the
     // chain's output value), the child's store lands on that exact value instead of minting a
-    // same-named twin the registry never sees.
+    // same-named twin the registry never sees. The children-as-functions project replaces this
+    // name handoff with an explicit output value passed down.
     irChildOutputValue = args.irBuilder->InternValue(outputColor, SLType::Float4,
                                                      Precision::High, IRValueKind::Local);
   }

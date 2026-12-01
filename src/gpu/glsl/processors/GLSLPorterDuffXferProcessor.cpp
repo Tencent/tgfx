@@ -79,7 +79,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       const auto dstSample = ir->CreateTextureSample(dstSampler, dstCoord, SLType::Float4, {},
                                                      dstSamplerType, swizzleCode);
       const auto dstLocal =
-          ir->InternValue("dstRead", SLType::Float4, Precision::High, IRValueKind::Local);
+          ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "dstRead");
       if (dstSample == INVALID_VALUE_ID || dstLocal == INVALID_VALUE_ID) {
         ir->MarkFailed("the porter-duff dst read could not be recorded");
         return;
@@ -88,8 +88,8 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       dstValue = dstLocal;
     } else if (args.fragBuilder->getProgramInfo()->getContext()->shaderCaps()
                    ->frameBufferFetchSupport) {
-      dstValue = ir->InternValue(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, Precision::High,
-                                 IRValueKind::Local);
+      dstValue = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
+                                 CUSTOM_COLOR_OUTPUT_NAME);
       ir->MarkStageRole(dstValue, IRStageRole::DestinationColor);
     } else {
       const auto one = ir->CreateConstant(1.0f);

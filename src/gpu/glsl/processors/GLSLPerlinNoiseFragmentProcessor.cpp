@@ -91,8 +91,7 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the perlin noise samplers have no IR values");
     return;
   }
-  const auto coord = ir->InternValue((*args.transformedCoords)[0].name(), SLType::Float2,
-                                     Precision::High, IRValueKind::Varying);
+  const auto coord = (*args.transformedCoords)[0].value();
   if (coord == INVALID_VALUE_ID) {
     ir->MarkFailed("the perlin noise coordinate has no IR value");
     return;

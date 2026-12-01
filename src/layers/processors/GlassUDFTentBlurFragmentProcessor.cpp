@@ -82,8 +82,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->MarkFailed("the UDF tent blur sampler has no IR value");
     return;
   }
-  const auto texCoord =
-      ir->InternValue(childCoords[0].name(), SLType::Float2, Precision::High, IRValueKind::Varying);
+  const auto texCoord = childCoords[0].value();
   if (texCoord == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the UDF tent blur coordinate has no IR value");
     return;

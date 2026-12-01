@@ -134,8 +134,12 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
       // The same corner transform the text calls spell out, so the subset varying has an IR
       // writer of its own: the IR route links the program by reading the varying back here.
       auto ir = args.irBuilder;
-      const auto subsetValue =
-          ir->InternValue(subset.name(), SLType::Float4, Precision::High, IRValueKind::Attribute);
+      const auto* subsetEntry = ir->FindValue(subset.name());
+      if (subsetEntry == nullptr) {
+        ir->MarkFailed("the quad subset has no attribute value");
+        return;
+      }
+      const auto subsetValue = subsetEntry->id;
       const auto matrix = subsetMatrixValue;
       const auto leftTop = TransformSubsetCorner(
           ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "xy"), matrix, hasPerspective);

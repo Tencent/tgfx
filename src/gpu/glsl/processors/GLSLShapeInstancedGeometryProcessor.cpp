@@ -52,15 +52,20 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
     auto ir = args.irBuilder;
     const auto one = ir->CreateConstant(1.0f);
-    const auto positionValue = ir->InternValue(position.name(), SLType::Float2, Precision::High,
-                                               IRValueKind::Attribute);
+    const auto* positionEntry = ir->FindValue(position.name());
+    if (positionEntry == nullptr) {
+      ir->MarkFailed("the instanced position has no attribute value");
+      return;
+    }
+    const auto positionValue = positionEntry->id;
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
     const auto uvMatrixValue = uvMatrixUniform;
     const auto localTrans =
         ir->CreateBinary(IRBinaryOp::Mul, SLType::Float3, uvMatrixValue, position3);
     const auto localXY = ir->CreateSwizzle(localTrans, SLType::Float2, "xy");
     // The transform walk interns 'local' by name; minting a fresh value would split the name into
-    // two ids the printer must rename apart, and the transform would read the empty one.
+    // two ids the printer must rename apart, and the transform would read the empty one. The
+    // coordinate binder's value handoff retires this name coupling with the binder rewrite.
     const auto local = ir->InternValue("local", SLType::Float2, Precision::High,
                                        IRValueKind::Local);
     ir->Assign({local, ""}, localXY);

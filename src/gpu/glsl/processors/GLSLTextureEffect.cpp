@@ -178,14 +178,14 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
                                            alphaStartValue, "alphaVertexColor")
             : INVALID_VALUE_ID;
     const auto colorValue =
-        args.irBuilder->InternValue("color", SLType::Float4, Precision::High, IRValueKind::Local);
+        args.irBuilder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
     if (alphaSampler == INVALID_VALUE_ID || coordValue == INVALID_VALUE_ID) {
       args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
       return;
     }
     args.irBuilder->Assign({colorValue, ""}, readValue);
     const auto alphaValue =
-        args.irBuilder->InternValue("alpha", SLType::Float4, Precision::High, IRValueKind::Local);
+        args.irBuilder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "alpha");
     const auto zero = args.irBuilder->CreateConstant(0.0f);
     const auto one = args.irBuilder->CreateConstant(1.0f);
     const auto clampedColor =
@@ -234,7 +234,14 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
   const auto finalCoordValue =
       fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-  auto recordSample = [&](size_t samplerIndex, ValueID coordinate, const std::string& baseName,
+  // The plane samples accumulate into two shared locals created here: the three-channel yuv and
+  // the alpha plane. Every plane write and the operator read share these values, so the names
+  // stay printing labels only.
+  const auto yuvBase =
+      args.irBuilder->CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
+  const auto yuvAlpha =
+      args.irBuilder->CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "yuv_a");
+  auto recordSample = [&](size_t samplerIndex, ValueID coordinate, ValueID base,
                           const std::string& swizzle, const std::string& field, SLType type) {
     const auto sampler = args.samplerValue(textureSamplers[samplerIndex]);
     if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
@@ -247,20 +254,17 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     const auto sample =
         args.irBuilder->CreateTextureSample(sampler, coordinate, SLType::Float4, {}, samplerType);
     const auto channel = args.irBuilder->CreateSwizzle(sample, type, swizzle);
-    const auto base =
-        args.irBuilder->InternValue(baseName, baseName == "yuv" ? SLType::Float3 : SLType::Float,
-                                    Precision::High, IRValueKind::Local);
     args.irBuilder->Assign({base, field}, channel);
   };
-  recordSample(0, finalCoordValue, "yuv", "r", "x", SLType::Float);
+  recordSample(0, finalCoordValue, yuvBase, "r", "x", SLType::Float);
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(1, chromaCoord, "yuv", "r", "y", SLType::Float);
+    recordSample(1, chromaCoord, yuvBase, "r", "y", SLType::Float);
     chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(2, chromaCoord, "yuv", "r", "z", SLType::Float);
+    recordSample(2, chromaCoord, yuvBase, "r", "z", SLType::Float);
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(1, chromaCoord, "yuv", "ra", "yz", SLType::Float2);
+    recordSample(1, chromaCoord, yuvBase, "ra", "yz", SLType::Float2);
   }
   const auto mat3Uniform = args.irBuilder->AddOpUniform("Mat3ColorConversion", SLType::Float3x3, ShaderStage::Fragment);
   const std::string limitedRange =
@@ -269,16 +273,12 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     if (args.outputValue == INVALID_VALUE_ID) {
       return false;
     }
-    const auto yuvValue =
-        args.irBuilder->InternValue("yuv", SLType::Float3, Precision::High, IRValueKind::Local);
+    const auto yuvValue = yuvBase;
     const auto matrixValue = mat3Uniform;
     const auto limitedRangeValue = args.irBuilder->CreateIntConstant(
         IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
     const auto hasAlphaValue = args.irBuilder->CreateIntConstant(hasAlpha ? 1 : 0);
-    const auto alphaValue = hasAlpha
-                                ? args.irBuilder->InternValue("yuv_a", SLType::Float,
-                                                              Precision::High, IRValueKind::Local)
-                                : args.irBuilder->CreateConstant(1.0f);
+    const auto alphaValue = hasAlpha ? yuvAlpha : args.irBuilder->CreateConstant(1.0f);
     const auto result = args.irBuilder->CreateCall(
         OperatorID::YUVToRGB, SLType::Float4,
         {yuvValue, matrixValue, limitedRangeValue, hasAlphaValue, alphaValue});
@@ -314,7 +314,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
       const auto alphaCoordValue =
           args.irBuilder->CreateBinary(IRBinaryOp::Add, SLType::Float2, finalCoordValue,
                                        alphaStartValue, alphaVertexColor);
-      recordSample(0, alphaCoordValue, "yuv_a", "r", "", SLType::Float);
+      recordSample(0, alphaCoordValue, yuvAlpha, "r", "", SLType::Float);
     }
     std::string expression = {};
     if (!emitYUVCall(true, &expression)) {
