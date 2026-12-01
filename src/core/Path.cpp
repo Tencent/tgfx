@@ -566,18 +566,21 @@ bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
       return false;
     }
   }
-  if (source.isEmpty() && !source.isInverseFillType()) {
+  auto sourceBounds = source.getBounds();
+  if (!source.isInverseFillType() && sourceBounds.isEmpty()) {
     return true;
   }
   // An empty destination adds no area, so taking the source outline as the base keeps its rule.
   // Running the boolean pass here instead would write an even-odd result, and every later Winding
   // operand would take the boolean path even when the two bounds are disjoint.
-  if (destination.isEmpty() && !destination.isInverseFillType()) {
-    return AddPath(destination, source, PathOp::Union, true);
+  auto destinationBounds = destination.getBounds();
+  if (!destination.isInverseFillType() && destinationBounds.isEmpty()) {
+    destination = source;
+    return true;
   }
   return AddPath(destination, source, PathOp::Union,
-                 UnionsByConcatenation(destination.getFillType(), destination.getBounds(),
-                                       source.getFillType(), source.getBounds()));
+                 UnionsByConcatenation(destination.getFillType(), destinationBounds,
+                                       source.getFillType(), sourceBounds));
 }
 
 bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool concatenate) {

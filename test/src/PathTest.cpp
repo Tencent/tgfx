@@ -998,6 +998,126 @@ TGFX_TEST(PathTest, AccumulatedUnionSkipsEmptyOperands) {
   EXPECT_TRUE(plane.isInverseFillType()) << "an empty inverse operand fills the whole plane";
 }
 
+TGFX_TEST(PathTest, AccumulatedUnionSkipsZeroAreaSources) {
+  std::vector<Path> sources(5);
+  sources[0].moveTo(40, 40);
+  sources[1].moveTo(40, 40);
+  sources[1].lineTo(60, 40);
+  sources[2].moveTo(40, 40);
+  sources[2].lineTo(40, 60);
+  sources[3].addRect(Rect::MakeXYWH(40, 40, 0, 20));
+  sources[4].addRect(Rect::MakeXYWH(40, 40, 20, 0));
+  for (auto fillType : {PathFillType::Winding, PathFillType::EvenOdd}) {
+    for (auto& source : sources) {
+      source.setFillType(fillType);
+      ASSERT_FALSE(source.isEmpty());
+      ASSERT_TRUE(source.getBounds().isEmpty());
+      auto sourceBefore = source;
+      Path path = {};
+      auto emptyBefore = path;
+      ASSERT_TRUE(PathRef::AccumulateUnion(path, source));
+      EXPECT_TRUE(path.isSame(emptyBefore));
+      for (int index = 0; index < 4; ++index) {
+        Path rect = {};
+        rect.addRect(Rect::MakeXYWH(index * 100, 0, 10, 10));
+        ASSERT_TRUE(PathRef::AccumulateUnion(path, rect));
+        auto before = path;
+        auto bounds = path.getBounds();
+        auto key = PathRef::GetUniqueKey(path);
+        ASSERT_TRUE(PathRef::AccumulateUnion(path, source));
+        EXPECT_TRUE(path.isSame(before));
+        EXPECT_EQ(path.getBounds(), bounds);
+        EXPECT_EQ(PathRef::GetUniqueKey(path), key);
+        EXPECT_EQ(path.getFillType(), PathFillType::Winding);
+        EXPECT_EQ(CountMoveVerbs(path), index + 1);
+        EXPECT_TRUE(path.contains(index * 100 + 5, 5));
+      }
+      EXPECT_TRUE(source.isSame(sourceBefore));
+      EXPECT_EQ(source, sourceBefore);
+    }
+  }
+}
+
+TGFX_TEST(PathTest, AccumulatedUnionReplacesZeroAreaDestinations) {
+  std::vector<Path> destinations(5);
+  destinations[0].moveTo(40, 40);
+  destinations[1].moveTo(40, 40);
+  destinations[1].lineTo(60, 40);
+  destinations[2].moveTo(40, 40);
+  destinations[2].lineTo(40, 60);
+  destinations[3].addRect(Rect::MakeXYWH(40, 40, 0, 20));
+  destinations[4].addRect(Rect::MakeXYWH(40, 40, 20, 0));
+  for (auto destinationFillType : {PathFillType::Winding, PathFillType::EvenOdd}) {
+    for (auto sourceFillType : {PathFillType::Winding, PathFillType::EvenOdd}) {
+      for (const auto& destination : destinations) {
+        auto path = destination;
+        path.setFillType(destinationFillType);
+        ASSERT_FALSE(path.isEmpty());
+        ASSERT_TRUE(path.getBounds().isEmpty());
+        auto before = path;
+        auto key = PathRef::GetUniqueKey(path);
+        Path source = {};
+        source.addRect(Rect::MakeWH(10, 10));
+        source.setFillType(sourceFillType);
+        auto sourceBefore = source;
+        ASSERT_TRUE(PathRef::AccumulateUnion(path, source));
+        EXPECT_EQ(path, source);
+        EXPECT_EQ(path.getBounds(), Rect::MakeWH(10, 10));
+        EXPECT_EQ(path.getFillType(), sourceFillType);
+        EXPECT_NE(PathRef::GetUniqueKey(path), key);
+        EXPECT_EQ(before.getBounds(), destination.getBounds());
+        EXPECT_EQ(CountMoveVerbs(before), CountMoveVerbs(destination));
+        EXPECT_EQ(before.getFillType(), destinationFillType);
+        for (int index = 1; index < 4; ++index) {
+          Path rect = {};
+          rect.addRect(Rect::MakeXYWH(index * 100, 0, 10, 10));
+          rect.setFillType(sourceFillType);
+          ASSERT_TRUE(PathRef::AccumulateUnion(path, rect));
+          EXPECT_EQ(path.getFillType(), sourceFillType);
+          EXPECT_EQ(CountMoveVerbs(path), index + 1);
+          EXPECT_TRUE(path.contains(index * 100 + 5, 5));
+        }
+        EXPECT_TRUE(source.isSame(sourceBefore));
+        EXPECT_EQ(source, sourceBefore);
+        EXPECT_EQ(path.getBounds(), Rect::MakeLTRB(0, 0, 310, 10));
+      }
+    }
+  }
+}
+
+TGFX_TEST(PathTest, AccumulatedUnionPreservesZeroAreaInverseFills) {
+  for (auto fillType : {PathFillType::InverseWinding, PathFillType::InverseEvenOdd}) {
+    Path inverse = {};
+    inverse.moveTo(40, 40);
+    inverse.lineTo(60, 40);
+    inverse.setFillType(fillType);
+    ASSERT_FALSE(inverse.isEmpty());
+    ASSERT_TRUE(inverse.getBounds().isEmpty());
+    auto inverseBefore = inverse;
+    Path rect = {};
+    rect.addRect(Rect::MakeWH(10, 10));
+    auto destination = rect;
+    ASSERT_TRUE(PathRef::AccumulateUnion(destination, inverse));
+    EXPECT_TRUE(destination.isInverseFillType());
+    EXPECT_TRUE(destination.contains(-100, -100));
+    EXPECT_TRUE(destination.contains(100, 100));
+    destination = inverse;
+    ASSERT_TRUE(PathRef::AccumulateUnion(destination, rect));
+    EXPECT_TRUE(destination.isInverseFillType());
+    EXPECT_TRUE(destination.contains(-100, -100));
+    EXPECT_TRUE(destination.contains(100, 100));
+    destination = {};
+    destination.moveTo(0, 20);
+    destination.lineTo(20, 20);
+    destination.setFillType(PathFillType::EvenOdd);
+    ASSERT_TRUE(PathRef::AccumulateUnion(destination, inverse));
+    EXPECT_EQ(destination, inverse);
+    EXPECT_TRUE(destination.contains(-100, -100));
+    EXPECT_TRUE(inverse.isSame(inverseBefore));
+    EXPECT_EQ(inverse, inverseBefore);
+  }
+}
+
 TGFX_TEST(PathTest, AccumulatedUnionDoesNotComputeSharedSourceBounds) {
   Path source = {};
   source.moveTo(0, 0);

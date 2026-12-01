@@ -52,10 +52,10 @@ class PathRef {
   static bool AddPath(Path& destination, const Path& source, PathOp op, bool concatenate);
 
   /**
-   * Unions source into destination for callers that only need the combined filled area. An empty
-   * destination takes the source outline as is, so the first operand keeps its rule and later
-   * operands with disjoint bounds still concatenate. Returns false on failure without changing
-   * destination.
+   * Unions source into destination for callers that only need the combined filled area. Non-inverse
+   * sources with empty bounds are skipped, and a non-inverse destination with empty bounds takes
+   * the source outline and fill rule as is, so later operands with disjoint bounds can concatenate.
+   * Returns false on failure without changing destination.
    */
   static bool AccumulateUnion(Path& destination, const Path& source);
 

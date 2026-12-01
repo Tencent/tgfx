@@ -89,7 +89,8 @@ class Path {
    * start.
    *
    * The contours must not cross each other or themselves; otherwise the filled area may change.
-   * Contours produced by addPath() with a boolean operation do not cross.
+   * Paths produced by addPath() with Difference, Intersect or XOR, or by a Union where either path
+   * is empty, meet this requirement.
    * @return true if the conversion succeeded. On failure the path is left unchanged, so callers
    * must check the result.
    */
@@ -382,8 +383,9 @@ class Path {
    * Adds a src to this Path.
    * @param src the Path to combine with this one.
    * @param op how to combine them. Append and Extend concatenate the outlines; the rest combine the
-   * filled areas the two paths describe. A Union with an empty path still normalizes the remaining
-   * outline, so overlapping contours are merged even when one operand has no area.
+   * filled areas the two paths describe, and the result may use a different fill type. A Union
+   * where either path is empty merges overlapping contours in the other path; other Unions may
+   * keep the contours of each path as they are.
    * @return false if the combination failed, in which case this Path is unchanged. Append and
    * Extend always succeed, and a true result can still drop contours that could not be resolved.
    */
