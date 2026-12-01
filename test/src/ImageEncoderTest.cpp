@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <vector>
 #include "gtest/gtest.h"
 #include "tgfx/core/ColorSpace.h"
@@ -109,6 +110,73 @@ TEST(ImageEncoderTest, StreamingAndWholeImageAgree) {
     EXPECT_EQ(streamedPixels, wholePixels);
   }
 }
+
+#if defined(TGFX_USE_PNG_ENCODE) && defined(TGFX_USE_PNG_DECODE)
+TEST(ImageEncoderTest, PremultipliedRGBAStreamingMatchesUnpremultipliedReference) {
+  constexpr int width = 256;
+  constexpr int height = 256;
+  constexpr int firstRows = 200;
+  constexpr int secondRows = height - firstRows;
+  constexpr size_t padding = 16;
+  // Cover every channel/alpha pair, including values that clamp after unpremultiplication.
+  std::vector<uint8_t> source(static_cast<size_t>(width) * height * 4);
+  for (int row = 0; row < height; ++row) {
+    for (int column = 0; column < width; ++column) {
+      auto* pixel =
+          source.data() + (static_cast<size_t>(row) * width + static_cast<size_t>(column)) * 4;
+      pixel[0] = static_cast<uint8_t>(row);
+      pixel[1] = static_cast<uint8_t>(column);
+      pixel[2] = static_cast<uint8_t>(255 - row);
+      pixel[3] = static_cast<uint8_t>(column);
+    }
+  }
+
+  const std::vector<std::shared_ptr<ColorSpace>> colorSpaces = {nullptr, ColorSpace::SRGB(),
+                                                                ColorSpace::DisplayP3()};
+  for (const auto& colorSpace : colorSpaces) {
+    auto sourceInfo = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied,
+                                      0, colorSpace);
+    auto unpremulInfo = ImageInfo::Make(width, height, ColorType::RGBA_8888,
+                                        AlphaType::Unpremultiplied, 0, colorSpace);
+    std::vector<uint8_t> reference(unpremulInfo.byteSize());
+    ASSERT_TRUE(Pixmap(sourceInfo, source.data()).readPixels(unpremulInfo, reference.data()));
+
+    auto encode = [&](const ImageInfo& info, const uint8_t* pixels) {
+      auto stream = MemoryWriteStream::Make();
+      auto encoder = ImageEncoder::Make(stream, info, EncodedFormat::PNG);
+      EXPECT_NE(encoder, nullptr);
+      if (encoder == nullptr) return std::shared_ptr<Data>{};
+      EXPECT_TRUE(encoder->appendRows(Pixmap(info.makeWH(width, firstRows), pixels)));
+      const size_t rowBytes = static_cast<size_t>(width) * 4 + padding;
+      std::vector<uint8_t> tail(rowBytes * secondRows, 0xEE);
+      const auto* second = pixels + static_cast<size_t>(firstRows) * width * 4;
+      for (int row = 0; row < secondRows; ++row) {
+        std::memcpy(tail.data() + static_cast<size_t>(row) * rowBytes,
+                    second + static_cast<size_t>(row) * width * 4, static_cast<size_t>(width) * 4);
+      }
+      auto tailInfo = ImageInfo::Make(width, secondRows, info.colorType(), info.alphaType(),
+                                      rowBytes, info.colorSpace());
+      EXPECT_TRUE(encoder->appendRows(Pixmap(tailInfo, tail.data())));
+      EXPECT_TRUE(encoder->finish());
+      return stream->readData();
+    };
+
+    auto premultiplied = encode(sourceInfo, source.data());
+    auto unpremultiplied = encode(unpremulInfo, reference.data());
+    ASSERT_NE(premultiplied, nullptr);
+    ASSERT_NE(unpremultiplied, nullptr);
+    ASSERT_EQ(premultiplied->size(), unpremultiplied->size());
+    EXPECT_EQ(std::memcmp(premultiplied->data(), unpremultiplied->data(), premultiplied->size()),
+              0);
+
+    auto codec = ImageCodec::MakeFrom(premultiplied);
+    ASSERT_NE(codec, nullptr);
+    std::vector<uint8_t> decoded(unpremulInfo.byteSize());
+    ASSERT_TRUE(codec->readPixels(unpremulInfo, decoded.data()));
+    EXPECT_EQ(decoded, reference);
+  }
+}
+#endif
 
 TEST(ImageEncoderTest, Accepts32768OnEitherAxis) {
   for (auto format : {EncodedFormat::PNG, EncodedFormat::JPEG}) {

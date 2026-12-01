@@ -466,6 +466,49 @@ static void PngError(png_structp png, png_const_charp message) {
   png_longjmp(png, 1);
 }
 
+static constexpr size_t ChannelValues = 256;
+static constexpr size_t UnpremultiplyTableSize = ChannelValues * ChannelValues;
+
+static void BuildUnpremultiplyTable(Buffer& table, std::shared_ptr<ColorSpace> colorSpace) {
+  Buffer samples;
+  if (!samples.alloc(UnpremultiplyTableSize * 4)) {
+    return;
+  }
+  for (size_t index = 0; index < UnpremultiplyTableSize; ++index) {
+    auto pixel = samples.bytes() + index * 4;
+    pixel[0] = pixel[1] = pixel[2] = static_cast<uint8_t>(index % ChannelValues);
+    pixel[3] = static_cast<uint8_t>(index / ChannelValues);
+  }
+  // Use the same source and destination profiles as CopyPixels. Passing separate profiles
+  // preserves the transfer-function rounding of the existing conversion.
+  auto srcProfile = ToSkcmsICCProfile(colorSpace ? colorSpace : ColorSpace::SRGB());
+  auto dstProfile = srcProfile;
+  if (!gfx::skcms_Transform(samples.bytes(), gfx::skcms_PixelFormat_RGBA_8888,
+                            gfx::skcms_AlphaFormat_PremulAsEncoded, &srcProfile, samples.bytes(),
+                            gfx::skcms_PixelFormat_RGBA_8888, gfx::skcms_AlphaFormat_Unpremul,
+                            &dstProfile, UnpremultiplyTableSize) ||
+      !table.alloc(UnpremultiplyTableSize)) {
+    return;
+  }
+  for (size_t index = 0; index < UnpremultiplyTableSize; ++index) {
+    table.bytes()[index] = samples.bytes()[index * 4];
+  }
+}
+
+static void UnpremultiplyRow(const uint8_t* source, uint8_t* target, int width,
+                             const uint8_t* table) {
+  for (int column = 0; column < width; ++column) {
+    auto alpha = source[3];
+    auto values = table + static_cast<size_t>(alpha) * ChannelValues;
+    target[0] = values[source[0]];
+    target[1] = values[source[1]];
+    target[2] = values[source[2]];
+    target[3] = alpha;
+    source += 4;
+    target += 4;
+  }
+}
+
 class PngScanlineEncoder final : public ScanlineEncoder {
  public:
   explicit PngScanlineEncoder(WriteStream* destination) : stream(destination) {
@@ -478,6 +521,10 @@ class PngScanlineEncoder final : public ScanlineEncoder {
   }
 
   bool initialize(const ImageInfo& info) {
+    buildUnpremultiplyTable =
+        info.colorType() == ColorType::RGBA_8888 && info.alphaType() == AlphaType::Premultiplied &&
+        static_cast<uint64_t>(info.width()) * static_cast<uint64_t>(info.height()) >=
+            UnpremultiplyTableSize;
     if (info.colorType() != ColorType::RGBA_8888 ||
         info.alphaType() != AlphaType::Unpremultiplied) {
       rowInfo = ImageInfo::Make(info.width(), 1, ColorType::RGBA_8888, AlphaType::Unpremultiplied,
@@ -515,13 +562,20 @@ class PngScanlineEncoder final : public ScanlineEncoder {
   }
 
   bool appendRows(const Pixmap& band) override {
+    if (buildUnpremultiplyTable) {
+      buildUnpremultiplyTable = false;
+      BuildUnpremultiplyTable(unpremultiplyTable, rowInfo.colorSpace());
+    }
     if (setjmp(png_jmpbuf(png))) {
       return false;
     }
     auto pixels = static_cast<const uint8_t*>(band.pixels());
     for (int row = 0; row < band.height(); ++row) {
       auto* source = pixels + static_cast<size_t>(row) * band.rowBytes();
-      if (!scratch.isEmpty()) {
+      if (!unpremultiplyTable.isEmpty()) {
+        UnpremultiplyRow(source, scratch.bytes(), band.width(), unpremultiplyTable.bytes());
+        source = scratch.bytes();
+      } else if (!scratch.isEmpty()) {
         if (!band.readPixels(rowInfo, scratch.data(), 0, row)) {
           return false;
         }
@@ -553,6 +607,8 @@ class PngScanlineEncoder final : public ScanlineEncoder {
   png_infop pngInfo = nullptr;
   ImageInfo rowInfo = {};
   Buffer scratch;
+  Buffer unpremultiplyTable;
+  bool buildUnpremultiplyTable = false;
 };
 }  // namespace
 
