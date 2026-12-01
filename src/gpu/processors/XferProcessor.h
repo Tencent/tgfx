@@ -22,7 +22,7 @@
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/UniformData.h"
 #include "gpu/ir/ProgramIR.h"
-#include "gpu/ir/XferFacts.h"
+#include "XferFacts.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
 
