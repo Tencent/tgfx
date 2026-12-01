@@ -45,4 +45,31 @@ enum class SLType {
   TextureExternalSampler,
   Texture2DRectSampler,
 };
+
+/// The component count of a scalar/vector type; 0 for the types the shader stages never index
+/// component-wise (matrices, samplers, void). The single table the validators and the backends
+/// read instead of each spelling the same switch.
+constexpr size_t SLTypeComponentCount(SLType type) {
+  switch (type) {
+    case SLType::Float:
+    case SLType::Half:
+    case SLType::Int:
+      return 1;
+    case SLType::Float2:
+    case SLType::Half2:
+    case SLType::Int2:
+      return 2;
+    case SLType::Float3:
+    case SLType::Half3:
+    case SLType::Int3:
+      return 3;
+    case SLType::Float4:
+    case SLType::Half4:
+    case SLType::Int4:
+      return 4;
+    default:
+      // Matrices and samplers never take part in the component-wise checks.
+      return 0;
+  }
+}
 }  // namespace tgfx

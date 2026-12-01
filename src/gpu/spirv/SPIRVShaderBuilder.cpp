@@ -81,18 +81,7 @@ SLType MatrixColumnType(SLType type) {
 }
 
 size_t FloatComponentCount(SLType type) {
-  switch (type) {
-    case SLType::Float:
-      return 1;
-    case SLType::Float2:
-      return 2;
-    case SLType::Float3:
-      return 3;
-    case SLType::Float4:
-      return 4;
-    default:
-      return 0;
-  }
+  return SLTypeComponentCount(type);
 }
 
 /// Maps the spelling of one component ("xyzw" or "rgba") to its index.

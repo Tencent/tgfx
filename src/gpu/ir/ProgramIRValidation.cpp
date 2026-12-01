@@ -67,24 +67,7 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, std::string* err
     // A swizzle names components of its operand; a letter past the operand's width would print an
     // invalid expression and lose the draw at driver compile time, so it is a construction error.
     const auto& source = program.values[expr.args[0]];
-    uint32_t components = 1;
-    switch (source.type) {
-      case SLType::Float2:
-      case SLType::Int2:
-        components = 2;
-        break;
-      case SLType::Float3:
-      case SLType::Int3:
-        components = 3;
-        break;
-      case SLType::Float4:
-      case SLType::Int4:
-        components = 4;
-        break;
-      default:
-        components = 1;
-        break;
-    }
+    const auto components = static_cast<uint32_t>(SLTypeComponentCount(source.type));
     for (size_t index = 0; index < expr.mask.count; ++index) {
       const auto component = expr.mask.components[index];
       if (component >= components) {
