@@ -3251,7 +3251,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CaptureSkipsStyleOutsideItsSurface) {
     displayList.root()->addChild(card);
     displayList.render(surface.get());
 
-    auto map = displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)});
+    auto map = displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
+                                              displayList.getViewMatrix());
     ASSERT_TRUE(map != nullptr);
     auto entries = map->snapshots.find(BackgroundSnapshotKey{card.get(), blur.get()});
     ASSERT_TRUE(entries != map->snapshots.end());
