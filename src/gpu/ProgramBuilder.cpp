@@ -199,6 +199,15 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
                                    this, getContext()->shaderCaps(), *outputColor,
                                    *outputCoverage, &transformHandler, &subsetValue,
                                    &programIRBuilder());
+  // The fragment outputs exist before the geometry emits: the emission stores into these values
+  // instead of minting the same names again, and the chain link reads them back by id.
+  {
+    programIRBuilder().SetStage(ShaderStage::Fragment);
+    args.colorOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
+                                                      IRValueKind::Local, *outputColor);
+    args.coverageOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
+                                                         IRValueKind::Local, *outputCoverage);
+  }
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.
   DEBUG_ASSERT(args.irBuilder != nullptr);
@@ -208,8 +217,8 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   programIRBuilder().SetOutputSwizzle(programInfo->getOutputSwizzle().c_str());
   // The id protocol: the geometry's emission reported the values it stored through the args, so
   // the chain link reads them back without searching values by name.
-  geoColorValue = args.outputColorValue;
-  geoCoverageValue = args.outputCoverageValue;
+  geoColorValue = args.colorOutput;
+  geoCoverageValue = args.coverageOutput;
 }
 
 void ProgramBuilder::emitAndInstallFragProcessors(std::string* color, std::string* coverage) {

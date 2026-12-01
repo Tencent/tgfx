@@ -89,13 +89,11 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->SetStage(ShaderStage::Fragment);
     if (commonColor.has_value()) {
       const auto colorValue = colorUniformValue;
-      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorOutput = args.colorOutput;
       ir->StoreOutput(colorOutput, colorValue);
     } else {
       const auto colorValue = colorVarying.value();
-      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorOutput = args.colorOutput;
       ir->StoreOutput(colorOutput, colorValue);
     }
     const auto localCoordIn = localCoordVarying.value();
@@ -114,8 +112,7 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
                                       yRadiiIn, strokeWidthIn, ir->CreateIntConstant(stroke ? 1 : 0));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,
-                                                Precision::High, IRValueKind::Local);
+    const auto coverageOutput = args.coverageOutput;
     ir->StoreOutput(coverageOutput, coverage4);
   }
 

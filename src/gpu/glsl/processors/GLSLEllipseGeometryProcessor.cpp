@@ -69,13 +69,11 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->SetStage(ShaderStage::Fragment);
     if (commonColor.has_value()) {
       const auto colorValue = colorUniformValue;
-      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorOutput = args.colorOutput;
       ir->StoreOutput(colorOutput, colorValue);
     } else {
       const auto colorValue = colorVarying.value();
-      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorOutput = args.colorOutput;
       ir->StoreOutput(colorOutput, colorValue);
     }
     const auto offsetsIn = ellipseOffsets.value();
@@ -84,8 +82,7 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
         EllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, ir->CreateIntConstant(stroke ? 1 : 0));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,
-                                                Precision::High, IRValueKind::Local);
+    const auto coverageOutput = args.coverageOutput;
     ir->StoreOutput(coverageOutput, coverage4);
   }
   // For stroked ellipses, we use the full ellipse equation (x^2/a^2 + y^2/b^2 = 1)

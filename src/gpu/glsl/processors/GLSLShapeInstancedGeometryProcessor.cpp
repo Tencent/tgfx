@@ -102,8 +102,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     emitOutputColorIR(args, colorVar.value());
     } else {
       const auto color4 = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorOutput = args.colorOutput;
       ir->StoreOutput(colorOutput, color4);
     }
     if (aa == AAType::Coverage) {

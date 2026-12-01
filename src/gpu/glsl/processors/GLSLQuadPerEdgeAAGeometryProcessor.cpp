@@ -76,12 +76,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
       emitOutputCoverageIR(args, one, false);
     }
     if (commonColor.has_value()) {
-      const auto colorValue =
-          colorUniformValue;
-      const auto colorOutput =
-          args.outputColorValue =
-              ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
-      ir->StoreOutput(colorOutput, colorValue);
+      ir->StoreOutput(args.colorOutput, colorUniformValue);
     } else {
       emitOutputColorIR(args, colorVar.value());
     }

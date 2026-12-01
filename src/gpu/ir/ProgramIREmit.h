@@ -117,9 +117,7 @@ inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceV
   if (ir == nullptr || sourceValue == INVALID_VALUE_ID) {
     return;
   }
-  args.outputColorValue =
-      ir->InternValue(args.outputColor, SLType::Float4, Precision::High, IRValueKind::Local);
-  ir->StoreOutput(args.outputColorValue, sourceValue);
+  ir->StoreOutput(args.colorOutput, sourceValue);
 }
 
 
@@ -134,9 +132,7 @@ inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID valu
   if (!valueIsFloat4) {
     coverage4 = ir->CreateConstruct(SLType::Float4, {value, value, value, value});
   }
-  args.outputCoverageValue =
-      ir->InternValue(args.outputCoverage, SLType::Float4, Precision::High, IRValueKind::Local);
-  ir->StoreOutput(args.outputCoverageValue, coverage4);
+  ir->StoreOutput(args.coverageOutput, coverage4);
 }
 
 // The weighted tap loop: the gaussian blur family's slow path, expressed as a runtime loop over

@@ -93,13 +93,11 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->SetStage(ShaderStage::Fragment);
     if (commonColor.has_value()) {
       const auto colorValue = colorUniformValue;
-      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorOutput = args.colorOutput;
       ir->StoreOutput(colorOutput, colorValue);
     } else {
       const auto colorValue = colorVar.value();
-      const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4, Precision::High,
-                                               IRValueKind::Local);
+      const auto colorOutput = args.colorOutput;
       ir->StoreOutput(colorOutput, colorValue);
     }
     const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
@@ -112,13 +110,11 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
                                                      SLType::Texture2DSampler, readSwizzle);
       const auto textCoverage = TextCoverageFromAlphaOp::Emit(ir, 
                                                               textTexel);
-      const auto coverageOutput = args.outputCoverageValue = ir->InternValue(args.outputCoverage, SLType::Float4,
-                                                   Precision::High, IRValueKind::Local);
+      const auto coverageOutput = args.coverageOutput;
       ir->StoreOutput(coverageOutput, textCoverage);
       if (!textureView->isAlphaOnly()) {
         const auto textColor = TextColorUnpremulOp::Emit(ir,  textTexel);
-        const auto colorOutput = args.outputColorValue = ir->InternValue(args.outputColor, SLType::Float4,
-                                                 Precision::High, IRValueKind::Local);
+        const auto colorOutput = args.colorOutput;
         ir->StoreOutput(colorOutput, textColor);
       }
     }

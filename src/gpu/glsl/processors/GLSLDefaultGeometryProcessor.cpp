@@ -63,10 +63,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
       const auto coverageInput = coverageVar.value();
       const auto coverage4 = args.irBuilder->CreateConstruct(
           SLType::Float4, {coverageInput, coverageInput, coverageInput, coverageInput});
-      const auto coverageOutput = args.irBuilder->CreateValue(
-          SLType::Float4, Precision::High, IRValueKind::Local, args.outputCoverage);
-      args.outputCoverageValue = coverageOutput;
-      args.irBuilder->Assign({coverageOutput, ""}, coverage4);
+      args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
     }
   } else {
     {
@@ -74,19 +71,14 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
       args.irBuilder->SetStage(ShaderStage::Fragment);
       const auto one = args.irBuilder->CreateConstant(1.0f);
       const auto coverage4 = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
-      const auto coverageOutput = args.irBuilder->CreateValue(
-          SLType::Float4, Precision::High, IRValueKind::Local, args.outputCoverage);
-      args.outputCoverageValue = coverageOutput;
-      args.irBuilder->Assign({coverageOutput, ""}, coverage4);
+      args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
     }
   }
 
   {
 
     args.irBuilder->SetStage(ShaderStage::Fragment);
-    const auto colorOutput = args.outputColorValue = args.irBuilder->InternValue(args.outputColor, SLType::Float4,
-                                                         Precision::High, IRValueKind::Local);
-    args.irBuilder->StoreOutput(colorOutput, colorValue);
+    args.irBuilder->StoreOutput(args.colorOutput, colorValue);
   }
 
 }
