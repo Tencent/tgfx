@@ -302,14 +302,15 @@ GLSLTiledTextureEffect::UniformNames GLSLTiledTextureEffect::initUniform(
     EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
     const bool useClamp[2]) const {
   UniformNames names = {};
-  auto uniformHandler = args.uniformHandler;
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
-    names.subsetName =
-        uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
+    // The registration stays inside the same gates the addUniform calls had; the text readers
+    // below still take the names, so the mangled spelling comes back from the values.
+    const auto subsetValue = TiledTextureDeclare::Subset(args.irBuilder);
+    names.subsetName = args.irBuilder->ValueName(subsetValue);
   }
   if (useClamp[0] || useClamp[1]) {
-    names.clampName =
-        uniformHandler->addUniform("Clamp", UniformFormat::Float4, ShaderStage::Fragment);
+    const auto clampValue = TiledTextureDeclare::Clamp(args.irBuilder);
+    names.clampName = args.irBuilder->ValueName(clampValue);
   }
   bool unormCoordsRequiredForShaderMode = ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
                                           ShaderModeRequiresUnormCoord(sampling.shaderModeY);

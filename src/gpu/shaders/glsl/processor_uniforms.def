@@ -47,6 +47,8 @@ StencilCoverCoverPass    Color               vec4    fragment
 StencilCoverStencilPass  Matrix              mat3    vertex
 TextureEffect      Subset                    vec4    fragment
 TextureEffect      AlphaStart                vec2    fragment
+TiledTexture       Subset                    vec4    fragment
+TiledTexture       Clamp                     vec4    fragment
 TiledTexture       Dimension                 vec2    fragment
 RRectBlur          HalfSizeOverSigma         vec2    fragment
 RRectBlur          CornerOverSigma           vec2    fragment
