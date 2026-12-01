@@ -1815,23 +1815,47 @@ TGFX_TEST(LayerTest, PartialDrawLayer) {
   layerInvisible->setMatrix(Matrix::MakeTrans(100, 100));
   rootLayer->addChild(layerInvisible);
   auto canvas = surface->getCanvas();
-  canvas->clear();
-  canvas->save();
-  canvas->rotate(30, 45, 45);
-  canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
-  canvas->scale(2.0f, 1.0f);
-  canvas->translate(20, 20);
-  rootLayer->draw(canvas);
-  EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer"));
-  canvas->restore();
 
-  canvas->clear();
-  canvas->rotate(30, 45, 45);
-  canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
-  canvas->scale(2.0f, 1.0f);
-  canvas->translate(20, 20);
-  shapeLayer->draw(canvas);
-  EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_shapeLayer"));
+  {
+    canvas->clear();
+    canvas->save();
+    canvas->rotate(30, 45, 45);
+    canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
+    canvas->scale(2.0f, 1.0f);
+    canvas->translate(20, 20);
+    rootLayer->draw(canvas);
+    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer"));
+    canvas->restore();
+  }
+
+  {
+    canvas->clear();
+    canvas->save();
+    canvas->rotate(30, 45, 45);
+    canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
+    canvas->scale(2.0f, 1.0f);
+    canvas->translate(20, 20);
+    shapeLayer->draw(canvas);
+    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_shapeLayer"));
+    canvas->restore();
+  }
+
+  {
+    // A directly drawn preserve3D layer must not apply its own matrix.
+    canvas->clear();
+    auto frame = Layer::Make();
+    frame->setPreserve3D(true);
+    frame->setMatrix3D(Matrix3D::MakeTranslate(50, 50, 0));
+    auto shape = ShapeLayer::Make();
+    Path redPath;
+    redPath.addRect(Rect::MakeXYWH(0, 0, 100, 100));
+    shape->setPath(redPath);
+    shape->setFillStyle(ShapeStyle::Make(Color::Red()));
+    frame->addChild(shape);
+    canvas->setMatrix(Matrix::MakeTrans(50, 50));
+    frame->draw(canvas);
+    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_preserve3D"));
+  }
 }
 
 TGFX_TEST_PRIVATE(LayerTest, ContourTest) {

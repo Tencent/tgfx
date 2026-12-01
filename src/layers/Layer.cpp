@@ -976,7 +976,7 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
   // Check if the current layer needs to start a 3D context. Since Layer::draw is called directly
   // without going through a parent layer's drawChildren, 3D context handling must be done here.
   if (canPreserve3D()) {
-    drawByStarting3DContext(drawArgs, canvas, getMatrixWithScrollRect(), &Layer::drawLayer, alpha);
+    drawByStarting3DContext(drawArgs, canvas, Matrix3D::I(), &Layer::drawLayer, alpha);
   } else {
     drawLayer(drawArgs, canvas, alpha, blendMode);
   }
