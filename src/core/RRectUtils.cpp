@@ -405,8 +405,8 @@ static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool is
   // Axis scales that map the local geometry into the space where the shader evaluates distances.
   auto evalScales = scales;
   // Farthest distance from the contour, measured in the space where the shader evaluates distances.
-  // It includes the half stroke width and the AA band. A NonAA fill only tests which side of the
-  // contour a fragment lies on, so its maxDist is 0.
+  // It includes the half stroke width and, with antialiasing, the AA band. A NonAA fill only
+  // tests which side of the contour a fragment lies on, so its maxDist is 0.
   auto maxDist = 0.0f;
   if (stroke != nullptr) {
     // Under non-uniform scaling, a stroke's width differs between the two axes in the scaled
@@ -421,10 +421,13 @@ static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool is
       if (minScale <= 0.0f) {
         return true;
       }
-      maxDist = stroke->width * 0.5f + 0.5f / minScale;
+      maxDist = stroke->width * 0.5f;
+      if (antiAlias) {
+        maxDist += 0.5f / minScale;
+      }
     } else {
       const auto halfStroke = stroke->width > 0.0f ? stroke->width * scales.x * 0.5f : 0.5f;
-      maxDist = halfStroke + 0.5f;
+      maxDist = antiAlias ? halfStroke + 0.5f : halfStroke;
     }
     // The distance solver's error grows with the distance from the contour; cap maxDist to
     // keep the measured error subpixel.
@@ -539,11 +542,9 @@ bool RRectUtils::UseDrawPath(const RRect& rRect, const Stroke* stroke, const Mat
                              bool antiAlias) {
   // Under perspective, a fixed-width AA ramp in device space maps back to a ramp of varying width
   // in local space, which the rrect shaders cannot express when evaluating the contour locally.
-  // NonAA could be supported by interpolating the local coordinates with perspective correction,
-  // but the use case is rare, so perspective falls back for now.
   // A skew is accepted as a known visual flaw: it changes the width of the AA ramp measured along
   // the normals of the transformed edges.
-  if (viewMatrix.hasPerspective()) {
+  if (antiAlias && viewMatrix.hasPerspective()) {
     return true;
   }
   // For general rrects:

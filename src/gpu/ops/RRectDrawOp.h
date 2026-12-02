@@ -75,7 +75,7 @@ class RRectDrawOp : public StandardDrawOp {
  private:
   size_t rectCount = 0;
   bool hasStroke = false;
-  bool unscaledGeometry = false;
+  bool hasUnscaledGeometry = false;
   bool hasComplex = false;
   bool isSmooth = false;
   size_t indicesPerRRect = 0;

@@ -296,21 +296,6 @@ void Canvas::drawRRect(const RRect& rRect, const Paint& paint) {
     drawRect(rRect.rect(), paint);
     return;
   }
-  switch (RRectUtils::GetDrawType(rRect, paint.getStroke(), _matrix, paint.getBrush().antiAlias)) {
-    case RRectDrawType::None:
-      return;
-    case RRectDrawType::Rect:
-      drawRect(rRect.rect(), paint);
-      return;
-    case RRectDrawType::Path: {
-      Path path = {};
-      path.addRRect(rRect);
-      drawPath(path, paint);
-      return;
-    }
-    case RRectDrawType::RRect:
-      break;
-  }
   SaveLayerForImageFilter(paint.getImageFilter());
   drawContext->drawRRect(rRect, _matrix, *clipStack, paint.getBrush(), paint.getStroke());
 }
@@ -357,9 +342,7 @@ void Canvas::drawPath(const Path& path, const Matrix& matrix, const ClipStack& c
   } else if (path.isRRect(&rRect) && !rRect.rect().isEmpty()) {
     hasRRect = true;
   }
-  // UseDrawPath forces complex stroke/radius combinations through the generic stroker, matching
-  // the drawRRect entry point.
-  if (hasRRect && !RRectUtils::UseDrawPath(rRect, stroke, matrix, brush.antiAlias)) {
+  if (hasRRect) {
     drawContext->drawRRect(rRect, matrix, clip, brush, stroke);
     return;
   }

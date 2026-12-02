@@ -24,6 +24,7 @@
 #include "core/GlyphTransform.h"
 #include "core/PathRasterizer.h"
 #include "core/PathRef.h"
+#include "core/RRectUtils.h"
 #include "core/ScalerContext.h"
 #include "core/UserTypeface.h"
 #include "core/shapes/GlyphShape.h"
@@ -305,8 +306,31 @@ void RenderContext::drawRect(const Rect& rect, const Matrix& matrix, const ClipS
 
 void RenderContext::drawRRect(const RRect& rRect, const Matrix& matrix, const ClipStack& clip,
                               const Brush& brush, const Stroke* stroke) {
-  if (auto compositor = getOpsCompositor()) {
-    compositor->drawRRect(rRect, matrix, clip, brush, stroke);
+  const auto antiAlias = brush.antiAlias || renderTarget->sampleCount() > 1;
+  switch (RRectUtils::GetDrawType(rRect, stroke, matrix, antiAlias)) {
+    case RRectDrawType::None:
+      break;
+    case RRectDrawType::Rect:
+      drawRect(rRect.rect(), matrix, clip, brush, stroke);
+      break;
+    case RRectDrawType::Path: {
+      Path path = {};
+      path.addRRect(rRect);
+      if (stroke == nullptr) {
+        drawPath(path, matrix, clip, brush);
+        break;
+      }
+      auto shape = Shape::MakeFrom(std::move(path));
+      if (shape != nullptr) {
+        drawShape(std::move(shape), matrix, clip, brush, stroke);
+      }
+      break;
+    }
+    case RRectDrawType::RRect:
+      if (auto compositor = getOpsCompositor()) {
+        compositor->drawRRect(rRect, matrix, clip, brush, stroke);
+      }
+      break;
   }
 }
 

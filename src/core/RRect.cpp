@@ -145,7 +145,7 @@ void RRect::setRectRadii(const Rect& rect, const std::array<Point, 4>& radii, fl
   _radii = radii;
   _smoothness = smoothness;
   for (auto& rad : _radii) {
-    if (rad.x < 0 || rad.y < 0) {
+    if (rad.x <= 0 || rad.y <= 0) {
       rad = {0, 0};
     }
   }

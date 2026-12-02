@@ -1629,7 +1629,7 @@ TGFX_TEST(CanvasTest, NonAARRectOpStroke) {
     EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
     EXPECT_TRUE(op->isSmooth);
     EXPECT_TRUE(op->hasStroke);
-    EXPECT_FALSE(op->unscaledGeometry);
+    EXPECT_FALSE(op->hasUnscaledGeometry);
   });
 
   // Case 14: Stroked smoothed RRect with a sharp corner under a non-uniform scale.
@@ -1650,7 +1650,7 @@ TGFX_TEST(CanvasTest, NonAARRectOpStroke) {
     EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
     EXPECT_TRUE(op->isSmooth);
     EXPECT_TRUE(op->hasStroke);
-    EXPECT_TRUE(op->unscaledGeometry);
+    EXPECT_TRUE(op->hasUnscaledGeometry);
   });
 
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/NonAARRectOpStroke"));
@@ -2227,7 +2227,7 @@ TGFX_TEST(CanvasTest, AARRectOp) {
       EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
       EXPECT_TRUE(op->isSmooth);
       EXPECT_TRUE(op->hasStroke);
-      EXPECT_FALSE(op->unscaledGeometry);
+      EXPECT_FALSE(op->hasUnscaledGeometry);
     });
   }
 
@@ -2250,7 +2250,7 @@ TGFX_TEST(CanvasTest, AARRectOp) {
       EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
       EXPECT_TRUE(op->isSmooth);
       EXPECT_TRUE(op->hasStroke);
-      EXPECT_TRUE(op->unscaledGeometry);
+      EXPECT_TRUE(op->hasUnscaledGeometry);
     });
   }
 
@@ -2275,7 +2275,7 @@ TGFX_TEST(CanvasTest, AARRectOp) {
       EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
       EXPECT_TRUE(op->isSmooth);
       EXPECT_TRUE(op->hasStroke);
-      EXPECT_FALSE(op->unscaledGeometry);
+      EXPECT_FALSE(op->hasUnscaledGeometry);
     });
   }
 
@@ -2482,7 +2482,7 @@ TGFX_TEST(CanvasTest, RRectOpBatch) {
       EXPECT_EQ(op->isSmooth, expectSmooth[i]);
       EXPECT_EQ(op->hasStroke, expectStroke[i]);
       EXPECT_EQ(op->aaType != AAType::None, expectAntiAlias[i]);
-      EXPECT_EQ(op->unscaledGeometry, expectUnscaledGeometry[i]);
+      EXPECT_EQ(op->hasUnscaledGeometry, expectUnscaledGeometry[i]);
     }
   });
 }
@@ -3281,6 +3281,26 @@ TGFX_TEST(CanvasTest, EmptyRectStroke) {
   }
 
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/EmptyRectStroke"));
+
+  // AA round-cap lines use the RRect op normally and fall back to drawPath under perspective.
+  auto lineSurface = Surface::Make(context, 100, 100);
+  ASSERT_TRUE(lineSurface != nullptr);
+  auto lineCanvas = lineSurface->getCanvas();
+  Paint linePaint = {};
+  linePaint.setStrokeWidth(16);
+  linePaint.setLineCap(LineCap::Round);
+  linePaint.setAntiAlias(true);
+  lineCanvas->drawLine(20, 50, 80, 50, linePaint);
+  TGFX_PRIVATE_ACCESS({
+    auto* task = FlushAndGetLastRenderTask(lineSurface);
+    EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::RRectDrawOp);
+  });
+  lineCanvas->setMatrix(Matrix::MakeAll(1, 0, 0, 0, 1, 0, 0, 0.004f, 1));
+  lineCanvas->drawLine(20, 50, 80, 50, linePaint);
+  TGFX_PRIVATE_ACCESS({
+    auto* task = FlushAndGetLastRenderTask(lineSurface);
+    EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::ShapeDrawOp);
+  });
 }
 
 TGFX_TEST(CanvasTest, GlyphBaselineTear) {

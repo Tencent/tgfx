@@ -126,7 +126,12 @@ TGFX_TEST(RRectTest, Smoothness) {
   EXPECT_EQ(rRect.type(), RRect::Type::Complex);
   EXPECT_FLOAT_EQ(rRect.smoothness(), 0.f);
 
-  // Case 4: Zero radii produce a plain rect, and the smoothness is normalized to 0 as well.
+  // Case 4: A corner with a zero component takes no room on its edges.
+  rRect =
+      RRect::MakeRectRadii(Rect::MakeWH(100, 30), {{{0, 20}, {10, 10}, {10, 10}, {10, 10}}}, 1.0f);
+  EXPECT_NEAR(rRect.smoothness(), 0.5f, 1e-6f);
+
+  // Case 5: Zero radii on all corners produce a plain rect, and smoothness is normalized to 0.
   rRect = RRect::MakeRectXY(Rect::MakeWH(100, 80), 0, 0, 0.6f);
   EXPECT_EQ(rRect.type(), RRect::Type::Rect);
   EXPECT_FLOAT_EQ(rRect.smoothness(), 0.f);

@@ -39,7 +39,7 @@ PlacementPtr<RRectDrawOp> RRectDrawOp::Make(Context* context,
   auto allocator = context->drawingAllocator();
   auto drawOp = allocator->make<RRectDrawOp>(allocator, provider.get());
   drawOp->indexBufferProxy = context->globalCache()->getRRectIndexBuffer(
-      provider->hasStroke(), provider->aaType(), provider->hasSmoothness());
+      provider->hasStroke(), provider->aaType(), provider->isSmooth());
   if (provider->rectCount() <= 1) {
     // If we only have one rect, it is not worth the async task overhead.
     renderFlags |= RenderFlags::DisableAsyncTask;
@@ -56,10 +56,10 @@ RRectDrawOp::RRectDrawOp(BlockAllocator* allocator, RRectsVertexProvider* provid
   }
   hasStroke = provider->hasStroke();
   hasComplex = provider->hasComplex();
-  isSmooth = provider->hasSmoothness();
-  unscaledGeometry = provider->hasUnscaledGeometry();
+  isSmooth = provider->isSmooth();
+  hasUnscaledGeometry = provider->hasUnscaledGeometry();
   // The elliptical-corner processors only accept geometry with the axis scales baked in.
-  DEBUG_ASSERT(isSmooth || !unscaledGeometry);
+  DEBUG_ASSERT(isSmooth || !hasUnscaledGeometry);
   // MSAA shares the AA-coverage vertex layout: the quad covers more than the rounded shape,
   // so the arc boundary is evaluated inside the shader and hardware MSAA cannot provide
   // edge coverage on its own.
@@ -74,7 +74,7 @@ PlacementPtr<GeometryProcessor> RRectDrawOp::onMakeGeometryProcessor(RenderTarge
   if (isSmooth) {
     return SmoothRRectGeometryProcessor::Make(allocator, renderTarget->width(),
                                               renderTarget->height(), aaType != AAType::None,
-                                              commonColor, hasStroke, unscaledGeometry);
+                                              commonColor, hasStroke, hasUnscaledGeometry);
   }
   if (aaType == AAType::None) {
     if (hasComplex) {

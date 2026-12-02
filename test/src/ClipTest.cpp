@@ -198,7 +198,23 @@ TGFX_TEST_PRIVATE(ClipTest, SmoothRRectEffect) {
         EXPECT_NE(fp, nullptr);
       }
 
-      // Case 5: A diagonal corner pair whose smoothed extents overlap returns nullptr.
+      // Case 5: With AA, a circular corner too small to keep the AA ramp within its safe distance
+      // returns nullptr.
+      {
+        const auto rRect = RRect::MakeRectXY(Rect::MakeWH(100, 80), 0.8f, 0.8f, 1.0f);
+        EXPECT_FLOAT_EQ(rRect.smoothness(), 1.0f);
+        auto fp = SmoothRRectEffect::Make(&allocator, rRect, Matrix::I(), true);
+        EXPECT_EQ(fp, nullptr);
+      }
+
+      // Case 6: The same corner as case 5 without AA produces an effect.
+      {
+        const auto rRect = RRect::MakeRectXY(Rect::MakeWH(100, 80), 0.8f, 0.8f, 1.0f);
+        auto fp = SmoothRRectEffect::Make(&allocator, rRect, Matrix::I(), false);
+        EXPECT_NE(fp, nullptr);
+      }
+
+      // Case 7: A diagonal corner pair whose smoothed extents overlap returns nullptr.
       {
         const std::array<Point, 4> radii = {{{30, 30}, {0, 0}, {30, 20}, {20, 15}}};
         const auto rRect = RRect::MakeRectRadii(Rect::MakeWH(100, 100), radii, 1.0f);
@@ -207,7 +223,7 @@ TGFX_TEST_PRIVATE(ClipTest, SmoothRRectEffect) {
         EXPECT_EQ(fp, nullptr);
       }
 
-      // Case 6: Zero-scale matrix returns nullptr.
+      // Case 8: Zero-scale matrix returns nullptr.
       {
         const auto rRect = RRect::MakeRectXY(Rect::MakeWH(100, 80), 10, 12, 1.0f);
         auto fp = SmoothRRectEffect::Make(&allocator, rRect, Matrix::MakeScale(0, 1), true);
