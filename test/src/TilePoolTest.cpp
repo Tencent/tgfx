@@ -462,6 +462,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
   }
+  displayList->render(surface.get());
+  printf("FullPool: initial=%u\n", ReadPixel(surface, 300, 300));
   // Zoom through scales that are not a level's raster scale until the pool is full. Each scale
   // keeps its grid, and the fallback levels around 1.0 stay because the eviction takes the earlier
   // scales first.
@@ -478,7 +480,15 @@ TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
   // Render the settled state once more so the pixels read below come from this frame rather than
   // from whichever frame the loops happened to end on.
   displayList->render(surface.get());
-  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+  auto reusedPixel = ReadPixel(surface, 300, 300);
+  auto freshSurface = Surface::Make(context, 512, 512);
+  ASSERT_NE(freshSurface, nullptr);
+  displayList->render(freshSurface.get());
+  auto freshPixel = ReadPixel(freshSurface, 300, 300);
+  printf("FullPool: reused=%u fresh=%u freshTL=%u freshBR=%u\n", reusedPixel, freshPixel,
+         ReadPixel(freshSurface, 10, 10), ReadPixel(freshSurface, 500, 500));
+  EXPECT_EQ(freshPixel, OPAQUE_RED);
+  EXPECT_EQ(reusedPixel, OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_EQ(pool->size(), static_cast<size_t>(displayList->totalTileCount));
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 4u);
