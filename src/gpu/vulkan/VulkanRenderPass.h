@@ -117,6 +117,9 @@ class VulkanRenderPass : public RenderPass {
     int scissorWidth = -1;
     int scissorHeight = -1;
     bool descriptorDirty = false;
+    /// Set once when a declared sampler binding has no texture, so the skip is reported once per
+    /// pass instead of once per draw.
+    bool missingTextureReported = false;
     // Tracks the actual VkPipeline currently bound to the command buffer.
     // When extendedDynamicState is unavailable, draw()/drawIndexed() compares this
     // against the topology-specific variant returned by vulkanPipeline(type) to

@@ -388,12 +388,17 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   // lastBound.textureBindings, which the descriptor-write loop below reads. The intra-pass dedup
   // (skip retainResource when the same view/sampler is already bound at that unit) is preserved
   // here, at the flush site, since setTexture no longer has a physical unit to key it against.
+  // The pipeline decides how many sampler bindings exist; the table must cover all of them rather
+  // than a fixed ceiling, or a wider pipeline writes past the end.
+  const auto declaredCount = lastBound.pipeline->getTextureBindingOrder().size();
+  if (lastBound.textureBindings.size() < declaredCount) {
+    lastBound.textureBindings.resize(declaredCount);
+  }
   for (auto& [binding, pending] : lastBound.pendingTextures) {
     // The generic layer numbers the samplers sequentially (0..N-1) and the pipeline's
     // declaration order assigns unit i to the i-th declared binding, so the sequence number
     // is the unit directly. A number past the declaration is a bug to report, not a slot to
     // guess at: the old undeclared-binding fallback silently masked numbering mismatches.
-    const auto declaredCount = lastBound.pipeline->getTextureBindingOrder().size();
     if (binding >= declaredCount) {
       LOGE("VulkanRenderPass: texture binding %u exceeds the %zu samplers the pipeline declared",
            binding, declaredCount);
@@ -484,27 +489,14 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
       samp = tb.sampler;
     }
     if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
-      // One rule for every declared binding: an unfilled slot still writes a descriptor (the
-      // first bound texture) instead of leaving the binding uninitialized. SwiftShader reads
-      // a null device pointer from an unwritten descriptor and crashes; a real driver reports
-      // a validation error. The LOGE keeps the bug visible while the draw survives.
-      LOGE("VulkanRenderPass: sampler binding %zu has no texture; reusing the first bound one",
-           unit);
-      bool found = false;
-      for (const auto& candidate : lastBound.textureBindings) {
-        if (candidate.imageView != VK_NULL_HANDLE && candidate.sampler != VK_NULL_HANDLE) {
-          view = candidate.imageView;
-          samp = candidate.sampler;
-          found = true;
-          break;
-        }
+      // A declared binding without a texture is a caller bug: drawing anyway would sample some
+      // other image (the old fallback reused the first bound texture) and hide the mistake in the
+      // output. Skip the draw instead, and report it once per pass so repeated draws stay quiet.
+      if (!lastBound.missingTextureReported) {
+        LOGE("VulkanRenderPass: sampler binding %zu has no texture; skipping the draw", unit);
+        lastBound.missingTextureReported = true;
       }
-      if (!found) {
-        // Every slot is empty: the pipeline declares samplers nobody bound at all.
-        LOGE("VulkanRenderPass: the pipeline declares %zu samplers but none was bound",
-             declarationOrder.size());
-        continue;
-      }
+      return false;
     }
     // All sampled textures use GENERAL layout, consistent with the layout set by writeTexture().
     imageInfos.push_back({samp, view, VK_IMAGE_LAYOUT_GENERAL});

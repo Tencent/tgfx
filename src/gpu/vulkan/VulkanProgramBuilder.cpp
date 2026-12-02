@@ -34,31 +34,51 @@
 namespace tgfx {
 namespace {
 
-/// Collects the linkable operator modules from the library bundle's SPIR-V section. The section is
-/// the single source the Vulkan route links against; a missing module is a build-contract
-/// violation, and the caller logs it instead of silently shrinking the operator set.
-OperatorBundle BuildOperatorBundle() {
-  std::vector<OperatorArtifact> artifacts = {};
-  const auto& bundle = ShaderLibraryBundle::Get();
-  for (size_t index = 0; index < OperatorCount(); ++index) {
-    const auto* desc = OperatorAt(index);
-    if (desc == nullptr || desc->glslSymbol == nullptr) {
-      continue;
+/// The linkable operator modules, decoded once per process into aligned word storage. The bundle
+/// packs the modules into one byte pool with no alignment promise, and the SPIR-V linker reads
+/// them as uint32_t words, so borrowing the pool directly is not well defined. Copying once keeps
+/// every program build on the same immutable words instead of moving the library per draw.
+struct OperatorModuleStore {
+  std::vector<std::vector<uint32_t>> words = {};
+  OperatorBundle bundle = OperatorBundle({});
+};
+
+const OperatorModuleStore& OperatorModules() {
+  static const OperatorModuleStore store = []() {
+    OperatorModuleStore result = {};
+    std::vector<OperatorArtifact> artifacts = {};
+    const auto& bundle = ShaderLibraryBundle::Get();
+    for (size_t index = 0; index < OperatorCount(); ++index) {
+      const auto* desc = OperatorAt(index);
+      if (desc == nullptr || desc->glslSymbol == nullptr) {
+        continue;
+      }
+      const auto module = bundle.findOperatorModule(desc->id);
+      if (module.data == nullptr || module.size % sizeof(uint32_t) != 0) {
+        continue;
+      }
+      std::vector<uint32_t> words(module.size / sizeof(uint32_t));
+      std::memcpy(words.data(), module.data, module.size);
+      result.words.push_back(std::move(words));
+      OperatorArtifact artifact = {};
+      artifact.id = desc->id;
+      artifact.backend = OperatorBackend::SPIRV;
+      artifact.symbol = desc->glslSymbol;
+      artifact.spirv = result.words.back().data();
+      artifact.spirvCount = result.words.back().size();
+      artifacts.push_back(std::move(artifact));
     }
-    const auto module = bundle.findOperatorModule(desc->id);
-    if (module.data == nullptr || module.size % sizeof(uint32_t) != 0) {
-      continue;
-    }
-    OperatorArtifact artifact = {};
-    artifact.id = desc->id;
-    artifact.backend = OperatorBackend::SPIRV;
-    artifact.symbol = desc->glslSymbol;
-    // The bundle owns the words for the process lifetime; the artifact borrows them.
-    artifact.spirv = static_cast<const uint32_t*>(module.data);
-    artifact.spirvCount = module.size / sizeof(uint32_t);
-    artifacts.push_back(std::move(artifact));
-  }
-  return OperatorBundle(std::move(artifacts));
+    result.bundle = OperatorBundle(std::move(artifacts));
+    return result;
+  }();
+  return store;
+}
+
+/// The immutable bundle every Vulkan program build links against. The section is the single source
+/// the route links against; a missing module is a build-contract violation, and the call site logs
+/// it instead of silently shrinking the operator set.
+const OperatorBundle& BuildOperatorBundle() {
+  return OperatorModules().bundle;
 }
 
 }  // namespace
@@ -100,7 +120,7 @@ std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
   }
   SPIRVProgramModules modules = {};
   std::string error = {};
-  const auto operatorBundle = BuildOperatorBundle();
+  const auto& operatorBundle = BuildOperatorBundle();
   if (!SPIRVProgramBuilder::Build(programIRBuilder().IR(), &modules, &error, &operatorBundle)) {
     LOGE("VulkanProgramBuilder: the SPIR-V IR route failed: %s", error.c_str());
     return nullptr;
