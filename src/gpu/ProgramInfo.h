@@ -105,11 +105,13 @@ class ProgramInfo {
   void writePipelineStateKey(BytesKey* key) const;
 
   /**
-   * Whether coverage processors follow the color ones. The pipeline's blend formula reads it, so
-   * the program key carries it: two draws that differ only here need different pipelines.
+   * Acquires the backing store for one draw's uniforms and hands it back through outBuffer.
+   * Returns false when the program needs a uniform block but the allocation or map failed, so the
+   * caller must not upload or draw. A program that needs no uniform block succeeds with an empty
+   * outBuffer.
    */
-  std::shared_ptr<GPUBuffer> getUniformBuffer(const Program* program, size_t* vertexOffset,
-                                              size_t* fragmentOffset) const;
+  bool getUniformBuffer(const Program* program, size_t* vertexOffset, size_t* fragmentOffset,
+                        std::shared_ptr<GPUBuffer>* outBuffer) const;
 
   void bindUniformBufferAndUnloadToGPU(const Program* program,
                                        std::shared_ptr<GPUBuffer> uniformBuffer,

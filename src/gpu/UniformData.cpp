@@ -96,7 +96,13 @@ std::vector<UniformData::UnwrittenMember> UniformData::unwrittenMembers() const 
 }
 
 void UniformData::onSetData(const std::string& baseName, const void* data, size_t size) const {
-  DEBUG_ASSERT(_buffer != nullptr);
+  if (_buffer == nullptr) {
+    // No mapped backing store: record the failure instead of writing through a null pointer. The
+    // caller checks hasUploadError() and skips the draw.
+    LOGE("UniformData::onSetData() uniform '%s' has no backing store", baseName.c_str());
+    uploadError = true;
+    return;
+  }
 
   const auto* field = findField(baseName);
   if (field == nullptr) {

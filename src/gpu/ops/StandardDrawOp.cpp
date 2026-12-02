@@ -64,7 +64,10 @@ bool StandardDrawOp::bindStandardPipeline(RenderPass* renderPass, RenderTarget* 
     return false;
   }
   renderPass->setPipeline(program->getPipeline());
-  programInfo.setUniformsAndSamplers(renderPass, program.get());
+  if (!programInfo.setUniformsAndSamplers(renderPass, program.get())) {
+    LOGE("StandardDrawOp::bindStandardPipeline() Failed to upload the uniforms!");
+    return false;
+  }
   applyScissor(renderPass, renderTarget);
   return true;
 }

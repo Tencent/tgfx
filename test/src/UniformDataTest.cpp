@@ -67,6 +67,21 @@ TEST(UniformDataTest, CopiesTheIROffsetsAndSizes) {
   EXPECT_EQ(std::memcmp(buffer.data() + 48, kernel.data(), sizeof(float) * 8), 0);
 }
 
+// A block that was never mapped has no writable backing store: the write must be recorded as an
+// upload error instead of going through a null pointer, and the caller skips the draw.
+TEST(UniformDataTest, WritingWithoutABackingStoreIsAnUploadError) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"scalar", SLType::Float, Precision::Default, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  auto data = UniformData::Make(builder.IR().interface, ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  EXPECT_FALSE(data->hasUploadError());
+  const float value = 1.0f;
+  data->setData("scalar", value);
+  EXPECT_TRUE(data->hasUploadError());
+}
+
 TEST(UniformDataTest, ResolvesTheMemberByOwner) {
   InterfaceIR interface = {};
   interface.uniformBlocks.push_back({ShaderStage::Fragment, 0, 32, "FragmentUniformBlock"});

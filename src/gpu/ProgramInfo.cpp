@@ -385,9 +385,9 @@ std::shared_ptr<Program> ProgramInfo::getProgram() {
   return nullptr;
 }
 
-std::shared_ptr<GPUBuffer> ProgramInfo::getUniformBuffer(const Program* program,
-                                                         size_t* vertexOffset,
-                                                         size_t* fragmentOffset) const {
+bool ProgramInfo::getUniformBuffer(const Program* program, size_t* vertexOffset,
+                                   size_t* fragmentOffset,
+                                   std::shared_ptr<GPUBuffer>* outBuffer) const {
   DEBUG_ASSERT(renderTarget != nullptr);
 
   auto globalCache = renderTarget->getContext()->globalCache();
@@ -407,31 +407,34 @@ std::shared_ptr<GPUBuffer> ProgramInfo::getUniformBuffer(const Program* program,
   }
 
   size_t totalUniformBufferSize = vertexUniformBufferSize + fragmentUniformBufferSize;
-  std::shared_ptr<GPUBuffer> uniformBuffer = nullptr;
-  if (totalUniformBufferSize > 0) {
-    size_t lastUniformBufferOffset = 0;
-    uniformBuffer =
-        globalCache->findOrCreateUniformBuffer(totalUniformBufferSize, &lastUniformBufferOffset);
-    if (uniformBuffer != nullptr) {
-      auto buffer = static_cast<uint8_t*>(
-          uniformBuffer->map(lastUniformBufferOffset, totalUniformBufferSize));
-      if (buffer == nullptr) {
-        // A failed map leaves no writable backing store: hand back no buffer so the caller
-        // aborts the draw instead of the uploads writing through a null pointer.
-        return nullptr;
-      }
-      if (vertexUniformData != nullptr) {
-        vertexUniformData->setBuffer(buffer);
-        *vertexOffset = lastUniformBufferOffset;
-      }
-      if (fragmentUniformData != nullptr) {
-        fragmentUniformData->setBuffer(buffer + vertexUniformBufferSize);
-        *fragmentOffset = lastUniformBufferOffset + vertexUniformBufferSize;
-      }
-    }
+  if (totalUniformBufferSize == 0) {
+    // The program needs no uniform block: there is nothing to allocate and nothing can fail.
+    *outBuffer = nullptr;
+    return true;
   }
-
-  return uniformBuffer;
+  size_t lastUniformBufferOffset = 0;
+  auto uniformBuffer =
+      globalCache->findOrCreateUniformBuffer(totalUniformBufferSize, &lastUniformBufferOffset);
+  if (uniformBuffer == nullptr) {
+    return false;
+  }
+  auto buffer =
+      static_cast<uint8_t*>(uniformBuffer->map(lastUniformBufferOffset, totalUniformBufferSize));
+  if (buffer == nullptr) {
+    // A failed map leaves no writable backing store: report it so the caller aborts the draw
+    // instead of the uploads writing through a null pointer.
+    return false;
+  }
+  if (vertexUniformData != nullptr) {
+    vertexUniformData->setBuffer(buffer);
+    *vertexOffset = lastUniformBufferOffset;
+  }
+  if (fragmentUniformData != nullptr) {
+    fragmentUniformData->setBuffer(buffer + vertexUniformBufferSize);
+    *fragmentOffset = lastUniformBufferOffset + vertexUniformBufferSize;
+  }
+  *outBuffer = std::move(uniformBuffer);
+  return true;
 }
 
 void ProgramInfo::bindUniformBufferAndUnloadToGPU(const Program* program,
@@ -468,7 +471,11 @@ bool ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* progra
     // pre-order.
     size_t vertexOffset = 0;
     size_t fragmentOffset = 0;
-    auto uniformBuffer = getUniformBuffer(program, &vertexOffset, &fragmentOffset);
+    std::shared_ptr<GPUBuffer> uniformBuffer = nullptr;
+    if (!getUniformBuffer(program, &vertexOffset, &fragmentOffset, &uniformBuffer)) {
+      LOGE("ProgramInfo::setUniformsAndSamplers() no writable uniform buffer; skipping the draw");
+      return false;
+    }
 
     auto vertexUniformData = program->getUniformData(ShaderStage::Vertex);
     auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
