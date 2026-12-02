@@ -82,7 +82,5 @@ class RasterizedImage : public Image {
   UniqueKey uniqueKey;
 
   std::shared_ptr<Image> source = nullptr;
-
-  friend class Image;
 };
 }  // namespace tgfx

@@ -17,8 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "CodecImage.h"
-#include <algorithm>
-#include "DecodedImage.h"
+#include "RasterizedImage.h"
 #include "core/ScaledImageGenerator.h"
 #include "core/utils/NextCacheScaleLevel.h"
 #include "gpu/ProxyProvider.h"
@@ -57,33 +56,19 @@ ISize CodecImage::getRasterizedSize(float scale) const {
   auto codec = getCodec();
   auto codecScale = static_cast<float>(width()) * scale / static_cast<float>(codec->width());
   auto [scaleWidth, scaleHeight] = codec->getScaledDimensions(codecScale);
-  // Rounding at a small scale can reduce a nonempty image's shorter edge to zero.
-  scaleWidth = std::max(1, scaleWidth);
-  scaleHeight = std::max(1, scaleHeight);
   if (scaleWidth < generator->width() && scaleHeight < generator->height()) {
     return ISize::Make(scaleWidth, scaleHeight);
   }
   return ISize::Make(generator->width(), generator->height());
 }
 
-std::shared_ptr<ImageGenerator> CodecImage::getGeneratorForScale(float scale) const {
-  auto size = getRasterizedSize(scale);
-  if (size.width == generator->width() && size.height == generator->height()) {
-    return generator;
-  }
-  return ScaledImageGenerator::MakeFrom(getCodec(), size.width, size.height);
-}
-
-std::shared_ptr<Image> CodecImage::onMakeDecoded(Context*, bool tryHardware) const {
-  auto decodeGenerator = getGeneratorForScale(1.0f);
-  // Native codecs can wrap an image immediately, but their scaled pixel reads stay deferred.
-  auto asyncDecoding = decodeGenerator == generator || generator->asyncSupport();
-  return DecodedImage::MakeFrom(std::move(decodeGenerator), tryHardware, asyncDecoding, mipmapped,
-                                ISize::Make(width(), height()));
-}
-
 std::shared_ptr<TextureProxy> CodecImage::lockTextureProxy(const TPArgs& args) const {
-  return args.context->proxyProvider()->createTextureProxy(getGeneratorForScale(args.drawScale),
-                                                           args.mipmapped, args.renderFlags);
+  auto tempGenerator = generator;
+  auto size = getRasterizedSize(args.drawScale);
+  if (size.width < generator->width() && size.height < generator->height()) {
+    tempGenerator = ScaledImageGenerator::MakeFrom(getCodec(), size.width, size.height);
+  }
+  return args.context->proxyProvider()->createTextureProxy(tempGenerator, args.mipmapped,
+                                                           args.renderFlags);
 }
 }  // namespace tgfx
