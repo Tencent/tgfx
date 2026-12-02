@@ -46,12 +46,9 @@ static std::array<float, 4> GetRTAdjustArray(const RenderTarget* renderTarget) {
     result[2] = -result[2];
     result[3] = -result[3];
   }
-  // WebGPU's viewport maps NDC y=+1 to the framebuffer top; a top-left target needs the negate.
-  if (renderTarget->getContext()->backend() == Backend::WebGPU &&
-      renderTarget->origin() == ImageOrigin::TopLeft) {
-    result[2] = -result[2];
-    result[3] = -result[3];
-  }
+  // The clip-space y direction belongs to the shader language, not here: the body printers flip
+  // the stored position for the languages whose viewport maps y top-down (MSL, HLSL, WGSL). A
+  // second negate here would mirror every draw on those backends.
   return result;
 }
 

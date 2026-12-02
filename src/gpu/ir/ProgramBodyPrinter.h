@@ -53,8 +53,9 @@ class ProgramBodyPrinter {
     return {ShaderLibraryLanguage::MSL, "out.position", "discard_fragment();", true};
   }
 
-  /// The WGSL spellings: WebGPU's clip space points the same way MSL's does, and the discard is
-  /// the WGSL statement.
+  /// The WGSL spellings: WebGPU's viewport maps clip-space y to the framebuffer top-down, the same
+  /// way MSL's does, so the stored position flips y. The render-target adjust encodes only the
+  /// framebuffer origin, so this is the single place the clip-space direction lives.
   static BodyPrintTraits WGSLTraits() {
     return {ShaderLibraryLanguage::WGSL, "out.position", "discard;", true};
   }
