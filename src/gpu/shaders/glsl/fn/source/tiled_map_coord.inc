@@ -1,10 +1,17 @@
 //@function tiledMapCoord
 // The tiling coordinate map, parameterized for the assembled text: the interpreter's globals
 // (ShaderModeX/Y, Subset, Clamp, Dimension) ride the call instead of a shared block, so one
-// assembly serves every draw's own recipe.
-vec2 tiledMapCoord(vec3 texCoord, bool strict, int modeX, int modeY, vec4 subsetRect,
-                   vec4 clampRect, vec2 dimension, out vec2 inCoordOut, out vec2 subsetCoordOut,
-                   out vec2 clampedCoordOut) {
+// assembly serves every draw's own recipe. The four results travel as one returned struct: WGSL
+// has no out parameters, so a multi-result function has to return its values.
+struct TiledCoord {
+  vec2 mapped;
+  vec2 inCoord;
+  vec2 subsetCoord;
+  vec2 clampedCoord;
+};
+
+TiledCoord tiledMapCoord(vec3 texCoord, bool strict, int modeX, int modeY, vec4 subsetRect,
+                         vec4 clampRect, vec2 dimension) {
   bool unormX = modeX == 3 || modeX == 4 || modeX == 5 || modeX == 7 || modeX == 8;
   bool unormY = modeY == 3 || modeY == 4 || modeY == 5 || modeY == 7 || modeY == 8;
   vec2 inCoord = texCoord.xy / texCoord.z;
@@ -40,8 +47,6 @@ vec2 tiledMapCoord(vec3 texCoord, bool strict, int modeX, int modeY, vec4 subset
   if (strict) {
     clampedCoord = clamp(clampedCoord, clampRect.xy, clampRect.zw);
   }
-  inCoordOut = inCoord;
-  subsetCoordOut = subsetCoord;
-  clampedCoordOut = clampedCoord;
-  return (unormX || unormY) ? clampedCoord * dimension : clampedCoord;
+  return TiledCoord((unormX || unormY) ? clampedCoord * dimension : clampedCoord, inCoord,
+                    subsetCoord, clampedCoord);
 }

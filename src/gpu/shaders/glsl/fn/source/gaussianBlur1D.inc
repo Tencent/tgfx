@@ -31,20 +31,17 @@ vec4 gaussianBlur1D(sampler2D sourceSampler, highp vec2 baseCoord, highp vec2 ta
     vec2 sampleCoord = baseCoord + tapStep * float(tap);
     vec4 tapColor = vec4(0.0);
     if (tiledSource != 0) {
-      vec2 tapIn;
-      vec2 tapSubset;
-      vec2 tapClamped;
-      vec2 mappedCoord = tiledMapCoord(vec3(sampleCoord, 1.0), false, tiledModeX, tiledModeY,
-                                       tiledSubset, tiledClamp, tiledDimension, tapIn, tapSubset,
-                                       tapClamped);
-      tapColor = texture(sourceSampler, mappedCoord);
+      TiledCoord tiled = tiledMapCoord(vec3(sampleCoord, 1.0), false, tiledModeX, tiledModeY,
+                                       tiledSubset, tiledClamp, tiledDimension);
+      tapColor = texture(sourceSampler, tiled.mapped);
       if (seamBlend != 0) {
         tapColor = tiledSeamBlend(sourceSampler, tapColor, tiledModeX, tiledModeY, tiledClamp,
-                                  tiledDimension, tapIn, tapSubset, tapClamped, 0);
+                                  tiledDimension, tiled.inCoord, tiled.subsetCoord,
+                                  tiled.clampedCoord, 0);
       }
       if (borderPass != 0) {
-        tapColor = tiledApplyBorder(tapColor, tiledModeX, tiledModeY, tiledSubset, tapIn, tapSubset,
-                                    tapClamped);
+        tapColor = tiledApplyBorder(tapColor, tiledModeX, tiledModeY, tiledSubset, tiled.inCoord,
+                                    tiled.subsetCoord, tiled.clampedCoord);
       }
     } else {
       if (subsetEnabled != 0) {

@@ -735,6 +735,10 @@ std::string BuildMslModuleGLSL(const CatalogEntry& entry,
   const std::string returnType = ReturnTypeOf(entry.source, entry.name);
   std::string prefix;
   std::string suffix;
+  // A struct-returning operator (the multi-result form WGSL needs) has no vec4 spelling, so the
+  // wrapper calls it for its side effect on the module and ignores the value. The call keeps the
+  // function reachable for the translator; the dummy output stays independent of it.
+  bool discardResult = false;
   if (returnType == "float") {
     prefix = "vec4(";
     suffix = ")";
@@ -748,14 +752,18 @@ std::string BuildMslModuleGLSL(const CatalogEntry& entry,
     prefix = "vec4(";
     suffix = ")";
   } else {
-    *error = entry.name + ": unsupported return type \"" + returnType + "\"";
-    return "";
+    discardResult = true;
   }
   text += "\nlayout(location = 0) out vec4 tgfxDummyOut;\nvoid main() {\n";
   for (const auto& local : locals) {
     text += "  " + local + "\n";
   }
-  text += "  tgfxDummyOut = " + prefix + entry.name + "(" + arguments + ")" + suffix + ";\n}\n";
+  if (discardResult) {
+    text += "  " + entry.name + "(" + arguments + ");\n";
+    text += "  tgfxDummyOut = vec4(0.0);\n}\n";
+  } else {
+    text += "  tgfxDummyOut = " + prefix + entry.name + "(" + arguments + ")" + suffix + ";\n}\n";
+  }
   return text;
 }
 
@@ -1223,7 +1231,9 @@ static void RenameWgslWords(std::string* text,
 
 // Tint spells every non-entry parameter as a function pointer. The runtime call sites pass values
 // (the GLSL sources declare plain `in` parameters), so the pointer wrapper is removed together
-// with its dereference and address-of forms.
+// with its dereference and address-of forms. A function with real `out` parameters cannot be
+// repaired this way: the writes would land on the removed copies, so shaders that need more than
+// one result return a struct instead.
 static void StripWgslPointers(std::string* text) {
   static const std::regex parameterRegex(R"((\w+)\s*:\s*ptr<function,\s*([^>]+)>)");
   *text = std::regex_replace(*text, parameterRegex, "$1 : $2");
