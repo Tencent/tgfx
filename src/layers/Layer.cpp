@@ -1354,12 +1354,10 @@ std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArg
   if (picture == nullptr) {
     return nullptr;
   }
-  auto rasterBounds = picture->getBounds();
   if (contourMatchesContent) {
     *contourMatchesContent = allMatch;
   }
-  return ContourInputSource::MakeFromPicture(std::move(picture), rasterBounds, contentScale,
-                                             args.dstColorSpace);
+  return ContourInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
 }
 
 std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float contentScale,
@@ -1940,9 +1938,7 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       if (picture == nullptr) {
         bucketUsable = false;
       } else {
-        auto rasterBounds = picture->getBounds();
-        group->content = StyleInputSource::MakeFromPicture(std::move(picture), rasterBounds,
-                                                           contentScale, args.dstColorSpace);
+        group->content = StyleInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
       }
     }
 

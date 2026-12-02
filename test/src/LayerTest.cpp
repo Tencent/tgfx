@@ -7565,16 +7565,13 @@ TGFX_TEST(LayerTest, StyleInputSourceBounds) {
   canvas->drawPath(path, Paint());
   auto picture = recorder.finishRecordingAsPicture();
   ASSERT_TRUE(picture != nullptr);
-  auto pictureSource =
-      StyleInputSource::MakeFromPicture(picture, picture->getBounds(), 1.0f, ColorSpace::SRGB());
+  auto pictureSource = StyleInputSource::MakeFromPicture(picture, ColorSpace::SRGB());
   ASSERT_TRUE(pictureSource != nullptr);
   EXPECT_EQ(pictureSource->getBounds(), Rect::MakeWH(30.0f, 40.0f));
   EXPECT_EQ(pictureSource->getBounds(true), pictureSource->getBounds());
   EXPECT_TRUE(pictureSource->image() != nullptr);
-  auto tightImage = pictureSource->getTightImage();
-  ASSERT_TRUE(tightImage != nullptr);
-  EXPECT_EQ(tightImage->width(), 30);
-  EXPECT_EQ(tightImage->height(), 40);
+  EXPECT_EQ(pictureSource->image()->width(), 30);
+  EXPECT_EQ(pictureSource->image()->height(), 40);
   EXPECT_TRUE(pictureSource->makeRasterized() != nullptr);
 }
 
@@ -8356,11 +8353,6 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
       auto pooledTight = pooledSource->getBounds(true);
       EXPECT_FLOAT_EQ(isolatedTight.width(), pooledTight.width());
       EXPECT_FLOAT_EQ(isolatedTight.height(), pooledTight.height());
-      auto isolatedTightImage = isolatedSource->getTightImage();
-      auto pooledTightImage = pooledSource->getTightImage();
-      ASSERT_TRUE(isolatedTightImage != nullptr && pooledTightImage != nullptr);
-      EXPECT_EQ(isolatedTightImage->width(), pooledTightImage->width());
-      EXPECT_EQ(isolatedTightImage->height(), pooledTightImage->height());
     }
   }
 
@@ -8387,12 +8379,6 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
   expectedTightBounds.offset(-fontSource->imageOffset().x, -fontSource->imageOffset().y);
   EXPECT_EQ(fontSource->getBounds(true), expectedTightBounds);
   EXPECT_NE(fontSource->getBounds(true), fontSource->getBounds());
-  auto expectedTightImage =
-      PictureUtils::ToImageWithOffset(fontPicture, nullptr, &tightBounds, ColorSpace::SRGB());
-  auto tightImage = fontSource->getTightImage();
-  ASSERT_TRUE(expectedTightImage != nullptr && tightImage != nullptr);
-  EXPECT_EQ(tightImage->width(), expectedTightImage->width());
-  EXPECT_EQ(tightImage->height(), expectedTightImage->height());
   auto rasterizedFontSource = fontSource->makeRasterized();
   ASSERT_TRUE(rasterizedFontSource != nullptr);
   EXPECT_EQ(rasterizedFontSource->getBounds(true), fontSource->getBounds(true));

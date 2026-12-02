@@ -296,7 +296,7 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   }
   auto tightOrigin = Point::Make(tightContentBounds.left, tightContentBounds.top);
   auto usesTightFrame = tightContentBounds != fullContentBounds;
-  auto effectImage = usesTightFrame ? input.content->getTightImage() : contentImage;
+  auto effectImage = usesTightFrame ? contentImage->makeSubset(tightContentBounds) : contentImage;
   if (effectImage == nullptr) {
     return;
   }
