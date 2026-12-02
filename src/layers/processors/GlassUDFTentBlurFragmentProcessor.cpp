@@ -102,8 +102,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const bool described = child->describeTiledRead(args, childSamplers[0], &tiled);
   args.fragBuilder->onAfterChildProcEmitCode();
   const bool plainRead = described && tiled.plainRead;
-  const bool tiledRead = described && !tiled.plainRead && tiled.subset != INVALID_VALUE_ID &&
-                         tiled.clamp != INVALID_VALUE_ID;
+  const bool tiledRead = described && !tiled.plainRead;
   if (!plainRead && !tiledRead) {
     LOGE("GlassUDF: the tent blur source has a sampling the kernel cannot read per tap");
     args.irBuilder->MarkFailed("the UDF tent blur source sampling is not a plain or tiled read");
@@ -113,10 +112,12 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto one2 = ir->CreateConstruct(SLType::Float2, {one, one});
   const auto zero = ir->CreateConstant(0.0f);
   const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  // A plain read registers no tiling uniforms; the kernel ignores the slots when tiledSource is
-  // off, so they carry zeros.
-  const auto subsetValue = plainRead ? zero4 : tiled.subset;
-  const auto clampValue = plainRead ? zero4 : tiled.clamp;
+  // Only the uniforms the sampling mode uses are registered (a clamp-to-border read registers no
+  // subset, a repeat read no clamp); the kernel leaves the unused slots alone, so they carry
+  // zeros. A plain read registers none of them.
+  const auto subsetValue =
+      tiled.subset != INVALID_VALUE_ID ? tiled.subset : zero4;
+  const auto clampValue = tiled.clamp != INVALID_VALUE_ID ? tiled.clamp : zero4;
   const auto dimensionValue = tiled.dimensions != INVALID_VALUE_ID ? tiled.dimensions : one2;
   // The flags mirror TiledReadDescription's own derivation (GLSLTiledTextureEffect.cpp): seam
   // blend for the repeat modes, border pass for the linear border modes only.
