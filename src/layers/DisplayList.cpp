@@ -899,18 +899,10 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   if (tilePool->size() == 0) {
     return;
   }
-  // Every other scale is a fallback level or a leftover of an earlier zoom. Only the coarsest
-  // retained level is patched, because the finer fallbacks are not drawn while the current scale
-  // covers every cell: patching them would replay the whole scene for pixels nobody sees. They are
-  // dropped here instead and rebuilt by the chain top-up once the current scale is settled, and a
-  // leftover is dropped because nothing shows it until the zoom returns to its scale.
-  auto coarsestScale =
-      treeLevelCount > 0 ? GetTileRasterScale(GetTileLevel(zoomScale) + treeLevelCount - 1) : 0.0f;
-  struct ScaleDirtyRects {
-    std::vector<Rect> dirtyRects = {};
-    Rect viewportRect = {};
-  };
-  std::unordered_map<float, ScaleDirtyRects> rectsByScale = {};
+  // Every other scale is a fallback level or a leftover of an earlier zoom, and none of them is
+  // shown while the current scale covers every cell. They are dropped rather than patched: the
+  // finer levels are rebuilt by the chain top-up, and the coarsest one is rasterized on demand.
+  std::unordered_map<float, std::vector<Rect>> rectsByScale = {};
   std::vector<TileKey> dirtyKeys = {};
   for (auto& key : tilePool->keys()) {
     if (key.rasterScale == zoomScale) {
@@ -918,32 +910,15 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     }
     auto result = rectsByScale.find(key.rasterScale);
     if (result == rectsByScale.end()) {
-      ScaleDirtyRects rects = {};
-      rects.dirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(key.rasterScale));
-      rects.viewportRect = viewportRect;
-      rects.viewportRect.scale(key.rasterScale / zoomScale, key.rasterScale / zoomScale);
-      result = rectsByScale.emplace(key.rasterScale, std::move(rects)).first;
+      auto scaleDirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(key.rasterScale));
+      result = rectsByScale.emplace(key.rasterScale, std::move(scaleDirtyRects)).first;
     }
     auto tileRect =
         Rect::MakeXYWH(key.tileX * _tileSize, key.tileY * _tileSize, _tileSize, _tileSize);
-    auto& rects = result->second;
-    if (std::none_of(
-            rects.dirtyRects.begin(), rects.dirtyRects.end(),
-            [&tileRect](const Rect& dirtyRect) { return Rect::Intersects(tileRect, dirtyRect); })) {
-      continue;
-    }
-    if (key.rasterScale != coarsestScale || !Rect::Intersects(tileRect, rects.viewportRect)) {
-      dirtyKeys.push_back(key);
-      continue;
-    }
-    auto tile = tilePool->find(key);
-    for (auto& dirtyRect : rects.dirtyRects) {
-      auto drawRect = tileRect;
-      if (drawRect.intersect(dirtyRect)) {
-        DrawTask task(tile, _tileSize, drawRect);
-        task.setRasterScale(key.rasterScale);
-        task.setCoversTiles(drawRect == tileRect);
-        tileTasks->push_back(std::move(task));
+    for (auto& dirtyRect : result->second) {
+      if (Rect::Intersects(tileRect, dirtyRect)) {
+        dirtyKeys.push_back(key);
+        break;
       }
     }
   }

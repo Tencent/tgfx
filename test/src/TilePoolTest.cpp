@@ -502,7 +502,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionInvalidatesTreeTiles) {
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_BLUE);
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionPatchesFallbackTileInPlace) {
+TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -514,22 +514,44 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionPatchesFallbackTileInPlace) {
   displayList->setMaxTilesRefinedPerFrame(0);
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
   displayList->render(surface.get());
-  // At 0.7 the viewport level is 0, so the only fallback tile drawn is level 3 at (0, 0).
+  // At 0.7 the viewport level is 0, so the zoom frame rasterizes the coarsest level 3 at (0, 0).
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
-  TileKey key = {0, 0, GetTileRasterScale(3)};
-  std::shared_ptr<Tile> tile = nullptr;
-  TGFX_PRIVATE_ACCESS(tile = displayList->tilePool->find(key));
-  ASSERT_NE(tile, nullptr);
+  TileKey coarsestKey = {0, 0, GetTileRasterScale(3)};
+  TileKey finerKey = {0, 0, GetTileRasterScale(2)};
+  TGFX_PRIVATE_ACCESS(EXPECT_NE(displayList->tilePool->find(coarsestKey), nullptr));
+  // Settle the grid and the finer levels, which never include the coarsest one.
+  displayList->setMaxTilesRefinedPerFrame(2);
+  displayList->render(surface.get());
+  for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+  }
+  ASSERT_FALSE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(EXPECT_NE(displayList->tilePool->find(finerKey), nullptr));
 
+  // The edit only patches what is on screen. The coarsest level is dropped rather than patched,
+  // and the idle frames that rebuild the finer levels leave it out.
   auto blue = MakeSolid(100, 100, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(200, 200));
   displayList->root()->addChild(blue);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 175, 175), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find(coarsestKey), nullptr);
+                      EXPECT_EQ(displayList->tilePool->find(finerKey), nullptr));
+  for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+  }
+  EXPECT_FALSE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find(coarsestKey), nullptr);
+                      EXPECT_NE(displayList->tilePool->find(finerKey), nullptr));
+
+  // A zoom that needs the coarsest level rasterizes it again, with the edit in it.
+  displayList->setMaxTilesRefinedPerFrame(0);
+  displayList->setZoomScale(0.65f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 162, 162), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find(key), tile));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
@@ -565,11 +587,13 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   displayList->root()->addChild(blue);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 80, 80), OPAQUE_BLUE);
-  // The level outside the window and the tile left over from 0.6 are dropped rather than patched,
-  // while the coarsest retained level is patched in place.
+  // Every tile the edit reaches outside the current scale is dropped rather than patched: the
+  // level outside the window, the tile left over from 0.6, and the coarsest retained level alike.
+  // The zero budget leaves the grid empty, so the coarsest level is what the screen shows and the
+  // same frame rasterizes it again, with the edit in it.
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
                       EXPECT_EQ(pool->find({0, 0, leftoverScale}), nullptr);
-                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(1)}), coarseTile));
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, ImmediateReservesOnlyTheGrid) {
