@@ -22,9 +22,7 @@
 #include "core/utils/Log.h"
 
 namespace tgfx {
-#if defined(TGFX_EMBED_SHADER_LIBRARY)
 extern const uint8_t* GetEmbeddedShaderLibraryBundle(size_t* size);
-#endif
 
 namespace {
 
@@ -90,13 +88,9 @@ const char* FindString(const uint8_t* data, size_t poolBegin, size_t poolSize, u
 }  // namespace
 
 ShaderLibraryBundle ShaderLibraryBundle::CreateEmbedded() {
-#if defined(TGFX_EMBED_SHADER_LIBRARY)
   size_t size = 0;
   const uint8_t* data = GetEmbeddedShaderLibraryBundle(&size);
   return ShaderLibraryBundle(data, size);
-#else
-  return ShaderLibraryBundle(nullptr, 0);
-#endif
 }
 
 ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {

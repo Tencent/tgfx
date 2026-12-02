@@ -35,10 +35,12 @@
 #include <cerrno>
 extern char** environ;
 #endif
+#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 #include <shaderc/shaderc.hpp>
 #include <spirv_hlsl.hpp>
 #include <spirv_msl.hpp>
 #include <spirv_parser.hpp>
+#endif
 #ifdef TGFX_SHADER_TOOL_HAS_D3DCOMPILER
 #include <d3dcompiler.h>
 #endif
@@ -71,6 +73,7 @@ std::string PrependDefines(const std::string& source, const std::vector<std::str
   return prefix + source;
 }
 
+#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std::string* error) {
   shaderc::Compiler compiler;
   shaderc::CompileOptions options;
@@ -245,6 +248,43 @@ std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType 
   }
   return {};
 }
+#else
+// A build that packs the GLSL section alone links no translator. The entry points still exist so
+// the rest of the tool compiles; they fail loudly if an invocation asks for a translated section.
+std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std::string* error) {
+  (void)source;
+  (void)stage;
+  *error = "GLSL preprocessing is unavailable: this build links no shader translator";
+  return {};
+}
+
+std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
+                                  const std::string& shaderName, uint32_t variantIndex,
+                                  bool optimize, std::string* error) {
+  (void)source;
+  (void)stage;
+  (void)optimize;
+  *error = "[" + shaderName + " variant " + std::to_string(variantIndex) +
+           "] GLSL compilation is unavailable: this build links no shader translator";
+  return {};
+}
+
+std::string TranslateToMSL(const std::vector<uint32_t>& spirv, ShaderStageType stage,
+                           std::string* error) {
+  (void)spirv;
+  (void)stage;
+  *error = "MSL translation is unavailable: this build links no shader translator";
+  return {};
+}
+
+std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType stage,
+                            std::string* error) {
+  (void)spirv;
+  (void)stage;
+  *error = "HLSL translation is unavailable: this build links no shader translator";
+  return {};
+}
+#endif
 
 #ifdef TGFX_SHADER_TOOL_HAS_TINT
 static std::vector<uint32_t> compileSPIRVForWGSL(const std::string& source, ShaderStageType stage,
