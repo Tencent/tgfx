@@ -2115,20 +2115,17 @@ TGFX_TEST_PRIVATE(LayerTest, GetContourImage) {
   // Get contour image.
   DrawArgs drawArgs = DrawArgs(context);
   bool contourMatchesContent = false;
-  TGFX_PRIVATE_ACCESS(auto contourSource = shapeLayer->getContentContourSource(
-                          drawArgs, 1.0f, &contourMatchesContent);
-                      ASSERT_TRUE(contourSource != nullptr);
-                      auto contourImage = contourSource->image();
-                      ASSERT_TRUE(contourImage != nullptr);
-                      EXPECT_EQ(contourSource->imageOffset().x, 10.0f);
-                      EXPECT_EQ(contourSource->imageOffset().y, 10.0f);
-                      EXPECT_EQ(contourImage->width(), 80); EXPECT_EQ(contourImage->height(), 80);
-                      EXPECT_TRUE(contourMatchesContent);
-                      // Draw the contour image to verify.
-                      auto canvas = surface->getCanvas();
-                      canvas->clear();
-                      canvas->drawImage(contourImage, contourSource->imageOffset().x,
-                                        contourSource->imageOffset().y));
+  TGFX_PRIVATE_ACCESS(
+      auto contourSource =
+          shapeLayer->getContentContourSource(drawArgs, 1.0f, &contourMatchesContent);
+      ASSERT_TRUE(contourSource != nullptr); auto contourImage = contourSource->image();
+      ASSERT_TRUE(contourImage != nullptr); EXPECT_EQ(contourSource->imageOffset().x, 10.0f);
+      EXPECT_EQ(contourSource->imageOffset().y, 10.0f); EXPECT_EQ(contourImage->width(), 80);
+      EXPECT_EQ(contourImage->height(), 80); EXPECT_TRUE(contourMatchesContent);
+      // Draw the contour image to verify.
+      auto canvas = surface->getCanvas();
+      canvas->clear(); canvas->drawImage(contourImage, contourSource->imageOffset().x,
+                                         contourSource->imageOffset().y));
   EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/GetContourImage"));
 }
 
@@ -7624,7 +7621,7 @@ class GeometryShapeProbeStyle : public LayerStyle {
   bool sawContentImage = false;
   StyleInputSource::Type contentType = StyleInputSource::Type::Base;
   std::shared_ptr<StyleInputSource> content = nullptr;
-  std::shared_ptr<StyleInputSource> contour = nullptr;
+  std::shared_ptr<ContourInputSource> contour = nullptr;
 
  protected:
   void onDraw(Canvas* /*canvas*/, const LayerStyleInput& input, float /*alpha*/,
@@ -7633,7 +7630,7 @@ class GeometryShapeProbeStyle : public LayerStyle {
     content = input.content;
     for (const auto& source : input.extraSources) {
       if (source != nullptr && source->type() == StyleInputSource::Type::Contour) {
-        contour = source;
+        contour = std::static_pointer_cast<ContourInputSource>(source);
         break;
       }
     }
@@ -8697,23 +8694,19 @@ TGFX_TEST_PRIVATE(LayerTest, ContourExtraSourcePreservesPictureBounds) {
   layer->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
   layer->setLayerStyles({probe});
 
-  TGFX_PRIVATE_ACCESS(DrawArgs args;
-                      auto source = layer->getLayerStyleSource(args, Matrix::I(), 1.0f);
-                      ASSERT_TRUE(source != nullptr && source->groups[0] != nullptr);
-                      auto* contourSource = source->groups[0]->contour.get();
-                      ASSERT_TRUE(contourSource != nullptr);
-                      EXPECT_NE(contourSource->getBounds(true), contourSource->getBounds())
-                      << "control: the contour must have picture-backed tight bounds";
-                      auto* contentSource = source->groups[0]->content.get();
-                      ASSERT_TRUE(contentSource != nullptr);
-                      auto rebased = contourSource->makeWithOffset(
-                          contourSource->imageOffset() - contentSource->imageOffset(),
-                          source->contentShape);
-                      auto expectedBounds = contourSource->getBounds(true);
-                      expectedBounds.offset(contentSource->imageOffset().x,
-                                            contentSource->imageOffset().y);
-                      EXPECT_EQ(rebased->getBounds(true), expectedBounds);
-                      EXPECT_EQ(rebased->image(), contourSource->image());)
+  TGFX_PRIVATE_ACCESS(
+      DrawArgs args; auto source = layer->getLayerStyleSource(args, Matrix::I(), 1.0f);
+      ASSERT_TRUE(source != nullptr && source->groups[0] != nullptr);
+      auto* contourSource = source->groups[0]->contour.get(); ASSERT_TRUE(contourSource != nullptr);
+      EXPECT_NE(contourSource->getBounds(true), contourSource->getBounds())
+      << "control: the contour must have picture-backed tight bounds";
+      auto* contentSource = source->groups[0]->content.get(); ASSERT_TRUE(contentSource != nullptr);
+      auto rebased = contourSource->makeWithOffset(
+          contourSource->imageOffset() - contentSource->imageOffset(), source->contentShape);
+      auto expectedBounds = contourSource->getBounds(true);
+      expectedBounds.offset(contentSource->imageOffset().x, contentSource->imageOffset().y);
+      EXPECT_EQ(rebased->getBounds(true), expectedBounds);
+      EXPECT_EQ(rebased->image(), contourSource->image());)
 
   auto surface = Surface::Make(context, 200, 200);
   ASSERT_TRUE(surface != nullptr);
@@ -8723,9 +8716,7 @@ TGFX_TEST_PRIVATE(LayerTest, ContourExtraSourcePreservesPictureBounds) {
 
   ASSERT_TRUE(probe->drawn);
   ASSERT_TRUE(probe->contour != nullptr);
-  auto contour = std::dynamic_pointer_cast<ContourInputSource>(probe->contour);
-  ASSERT_TRUE(contour != nullptr);
-  EXPECT_NE(contour->getBounds(true), contour->getBounds())
+  EXPECT_NE(probe->contour->getBounds(true), probe->contour->getBounds())
       << "rebasing the extra source must keep its picture-backed tight bounds";
 }
 
@@ -8832,14 +8823,13 @@ TGFX_TEST_PRIVATE(LayerTest, InverseGeometryExtentIgnoresRenderRects) {
     std::vector<Rect> renderRects = {renderRect};
     DrawArgs args = {};
     args.renderRects = &renderRects;
-    TGFX_PRIVATE_ACCESS(
-        EXPECT_EQ(emptyLayer->getGeometrySource(args, 1.0f), nullptr);
-        auto contourSource = emptyLayer->getContentContourSource(args, 1.0f, nullptr);
-        ASSERT_TRUE(contourSource != nullptr);
-        auto contour = contourSource->image();
-        ASSERT_TRUE(contour != nullptr);
-        EXPECT_EQ(contourSource->imageOffset(), Point::Make(10.0f, 10.0f));
-        EXPECT_EQ(contour->width(), 40); EXPECT_EQ(contour->height(), 40);)
+    TGFX_PRIVATE_ACCESS(EXPECT_EQ(emptyLayer->getGeometrySource(args, 1.0f), nullptr);
+                        auto contourSource =
+                            emptyLayer->getContentContourSource(args, 1.0f, nullptr);
+                        ASSERT_TRUE(contourSource != nullptr);
+                        auto contour = contourSource->image(); ASSERT_TRUE(contour != nullptr);
+                        EXPECT_EQ(contourSource->imageOffset(), Point::Make(10.0f, 10.0f));
+                        EXPECT_EQ(contour->width(), 40); EXPECT_EQ(contour->height(), 40);)
   }
 
   auto finiteLayer = ShapeLayer::Make();
@@ -8869,8 +8859,7 @@ TGFX_TEST_PRIVATE(LayerTest, InverseGeometryExtentIgnoresRenderRects) {
           EXPECT_EQ(geometry->image()->width(), static_cast<int>(expectedBounds.width()));
           EXPECT_EQ(geometry->image()->height(), static_cast<int>(expectedBounds.height()));
           auto contourSource = finiteLayer->getContentContourSource(args, scale, nullptr);
-          ASSERT_TRUE(contourSource != nullptr);
-          auto contour = contourSource->image();
+          ASSERT_TRUE(contourSource != nullptr); auto contour = contourSource->image();
           ASSERT_TRUE(contour != nullptr);
           EXPECT_EQ(contourSource->imageOffset(), geometry->imageOffset());
           EXPECT_EQ(contour->width(), geometry->image()->width());

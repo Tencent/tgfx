@@ -189,8 +189,8 @@ class ContourInputSource : public StyleInputSource {
   std::shared_ptr<StyleInputSource> makeRasterized() const override;
 
   /** Returns the same recording and raster rebased to a new image offset. */
-  std::shared_ptr<ContourInputSource> makeWithOffset(
-      Point imageOffset, std::optional<StyledShape> contentShape) const;
+  std::shared_ptr<ContourInputSource> makeWithOffset(Point imageOffset,
+                                                     std::optional<StyledShape> contentShape) const;
 
   /** Returns the content shape of the shared content, not the shape of this contour raster. */
   const std::optional<StyledShape>& contentShape() const {

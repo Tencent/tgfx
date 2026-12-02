@@ -107,8 +107,8 @@ std::shared_ptr<StyleInputSource> ContourInputSource::makeRasterized() const {
 
 std::shared_ptr<ContourInputSource> ContourInputSource::makeWithOffset(
     Point imageOffset, std::optional<StyledShape> contentShape) const {
-  return std::shared_ptr<ContourInputSource>(new ContourInputSource(
-      picture(), image(), imageOffset, std::move(contentShape)));
+  return std::shared_ptr<ContourInputSource>(
+      new ContourInputSource(picture(), image(), imageOffset, std::move(contentShape)));
 }
 
 }  // namespace tgfx

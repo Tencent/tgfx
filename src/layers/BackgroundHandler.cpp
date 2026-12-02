@@ -538,8 +538,8 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
       styleInput.extraSources.push_back(
           contourSource->makeWithOffset(contourOffset, source->contentShape));
     } else {
-      styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-          nullptr, Point::Zero(), source->contentShape));
+      styleInput.extraSources.push_back(
+          std::make_shared<ContourInputSource>(nullptr, Point::Zero(), source->contentShape));
     }
   }
 

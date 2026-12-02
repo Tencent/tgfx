@@ -2088,8 +2088,8 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
       styleInput.extraSources.push_back(
           contourSource->makeWithOffset(contourOffset, source->contentShape));
     } else {
-      styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-          nullptr, Point::Zero(), source->contentShape));
+      styleInput.extraSources.push_back(
+          std::make_shared<ContourInputSource>(nullptr, Point::Zero(), source->contentShape));
     }
   }
   layerStyle->draw(canvas, styleInput, alpha);
