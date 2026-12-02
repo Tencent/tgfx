@@ -40,11 +40,10 @@ class FragmentShaderBuilder : public ShaderBuilder {
 
   /**
    * Reads one sampler at the coordinate value. The read becomes a typed TextureSample value in the
-   * IR and its id is returned. The subsets travel into the sample itself, so no clamp statement is
-   * emitted here.
+   * IR and its id is returned. The coordinate must already be clamped to the draw and strict
+   * subsets; this call does not compose any clamp of its own.
    */
-  ValueID readTexture(SamplerHandle handle, ValueID coordValue, ValueID strictSubsetValue,
-                      ValueID drawSubsetValue, bool* recorded,
+  ValueID readTexture(SamplerHandle handle, ValueID coordValue, bool* recorded,
                       ProgramIRBuilder* irBuilder = nullptr,
                       ValueID samplerValue = INVALID_VALUE_ID);
 

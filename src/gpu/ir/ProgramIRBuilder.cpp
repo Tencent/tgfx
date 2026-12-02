@@ -349,14 +349,11 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin, SLType type) {
 
 ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate, SLType type,
                                               std::string debugName, SLType samplerType,
-                                              int32_t samplerSwizzleCode, bool subsetClamped,
-                                              ValueID strictSubset, ValueID drawSubset) {
+                                              int32_t samplerSwizzleCode) {
   IRExpr expr = {};
   expr.kind = IRExprKind::TextureSample;
   expr.type = type;
-  expr.data = SampleData{
-      {sampler, coordinate}, samplerType, samplerSwizzleCode, subsetClamped, strictSubset,
-      drawSubset};
+  expr.data = SampleData{{sampler, coordinate}, samplerType, samplerSwizzleCode};
   return AddExpr(std::move(expr), debugName);
 }
 

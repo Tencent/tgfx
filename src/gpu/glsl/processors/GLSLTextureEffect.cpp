@@ -135,12 +135,14 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
-  // The read keeps the clamp the call site already composed: a clamped coordinate is a local the
-  // plan cannot name, so those draws stay on their fallback.
   if (alphaStart == Point::Zero()) {
+    // The clamps are composed before the read, strict first and then the draw subset, the order the
+    // text route applied them. The sample itself only ever sees the final coordinate.
+    const auto finalCoordValue =
+        fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
     bool recorded = false;
     const auto readValue = fragBuilder->readTexture(
-        textureSampler, texCoordValue, strictSubsetValue, subsetValue, &recorded, args.irBuilder,
+        textureSampler, finalCoordValue, &recorded, args.irBuilder,
         args.samplerValue(textureSampler));
     if (args.outputValue != INVALID_VALUE_ID && readValue != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
@@ -162,10 +164,9 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   const auto finalCoordValue =
       fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
   bool recorded = false;
-  const auto readValue =
-      fragBuilder->readTexture(textureSampler, finalCoordValue, INVALID_VALUE_ID,
-                               INVALID_VALUE_ID, &recorded, args.irBuilder,
-                               args.samplerValue(textureSampler));
+  const auto readValue = fragBuilder->readTexture(textureSampler, finalCoordValue, &recorded,
+                                                 args.irBuilder,
+                                                 args.samplerValue(textureSampler));
   if (alphaStart != Point::Zero()) {
     if (args.outputValue == INVALID_VALUE_ID || readValue == INVALID_VALUE_ID) {
       return;
@@ -214,9 +215,19 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       args.irBuilder->MarkFailed("the alpha modulation could not be recorded");
       return;
     }
-    // Only the store: assigning the result back into 'color' first would make the stored
-    // expression read the already-premultiplied rgb and multiply by the alpha plane twice.
-    args.irBuilder->StoreOutput(args.outputValue, result);
+    // The paint's input modulation applies once, after the alpha plane has premultiplied the color.
+    // Only the store: assigning the result back into 'color' first would make the stored expression
+    // read the already-premultiplied rgb and multiply by the alpha plane twice.
+    auto output = result;
+    if (args.inputValue != INVALID_VALUE_ID) {
+      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, SLType::Float4,
+                                          {result, args.inputValue});
+      if (output == INVALID_VALUE_ID) {
+        args.irBuilder->MarkFailed("the input modulation of the RGBAAA color could not be recorded");
+        return;
+      }
+    }
+    args.irBuilder->StoreOutput(args.outputValue, output);
   }
 }
 
@@ -247,12 +258,17 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
       return;
     }
-    // The plane readers follow the sampler the install walk registered; the channel selection is
-    // spelled by the swizzle below, so the read carries no code of its own.
+    // The plane readers follow the sampler the install walk registered and carry its read swizzle
+    // like every other lookup: the RG_88 chroma plane needs it for the following .ra to mean (U, V).
     const auto samplerType =
         programBuilder->samplerVariable(textureSamplers[samplerIndex]).type();
-    const auto sample =
-        args.irBuilder->CreateTextureSample(sampler, coordinate, SLType::Float4, {}, samplerType);
+    const auto swizzleCode =
+        samplerType == SLType::Texture2DSampler
+            ? ShaderBuilder::ReadSwizzleCode(
+                  programBuilder->samplerSwizzle(textureSamplers[samplerIndex]))
+            : -1;
+    const auto sample = args.irBuilder->CreateTextureSample(sampler, coordinate, SLType::Float4, {},
+                                                           samplerType, swizzleCode);
     const auto channel = args.irBuilder->CreateSwizzle(sample, type, swizzle);
     args.irBuilder->Assign({base, field}, channel);
   };
@@ -286,7 +302,17 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
       args.irBuilder->MarkFailed("the YUV operator could not be recorded");
       return false;
     }
-    args.irBuilder->StoreOutput(args.outputValue, result);
+    // The paint's input modulation applies once, after the conversion has produced its color.
+    auto output = result;
+    if (args.inputValue != INVALID_VALUE_ID) {
+      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, SLType::Float4,
+                                          {result, args.inputValue});
+      if (output == INVALID_VALUE_ID) {
+        args.irBuilder->MarkFailed("the input modulation of the YUV color could not be recorded");
+        return false;
+      }
+    }
+    args.irBuilder->StoreOutput(args.outputValue, output);
     std::string error = {};
     if (!GLSLOperatorEmitter::EmitCall(args.irBuilder->IR(), result, expression, &error)) {
       args.irBuilder->MarkFailed(error);

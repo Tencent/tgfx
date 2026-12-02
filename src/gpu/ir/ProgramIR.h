@@ -198,9 +198,6 @@ struct SampleData {
   std::vector<ValueID> args = {};
   SLType samplerType = SLType::Void;
   int32_t swizzleCode = -1;
-  bool subsetClamped = false;
-  ValueID strictSubset = INVALID_VALUE_ID;
-  ValueID drawSubset = INVALID_VALUE_ID;
 };
 
 /// The built-in a built-in expression names.

@@ -82,9 +82,7 @@ class ProgramIRBuilder {
 
   ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, SLType type,
                               std::string debugName = {}, SLType samplerType = SLType::Void,
-                              int32_t samplerSwizzleCode = -1, bool subsetClamped = false,
-                              ValueID strictSubset = INVALID_VALUE_ID,
-                              ValueID drawSubset = INVALID_VALUE_ID);
+                              int32_t samplerSwizzleCode = -1);
 
   /// One element of an array uniform: the element's printed spelling is "arrayName[index]", so
   /// the value interns under that name while the array itself stays one declared uniform. The

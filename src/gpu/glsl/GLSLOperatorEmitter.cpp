@@ -262,30 +262,16 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
         return true;
       }
       // A plain sample (no swizzle code recorded) reads the sampler's own channels, which the
-      // shared reader expresses with the identity swizzle code. A clamped sample carries the
-      // subset uniform (the stricter of the strict/draw pair rides the call) with clamp on.
-      const int32_t swizzleCode = ExprData<SampleData>(expr)->swizzleCode < 0 ? 0 : ExprData<SampleData>(expr)->swizzleCode;
-      // HLSL has no single-argument splat constructor, so the absent subset is spelled in full.
-      std::string subset = language == ShaderLibraryLanguage::HLSL
-                               ? std::string("float4(0.0, 0.0, 0.0, 0.0)")
-                               : std::string(ValueTypeName(language, SLType::Float4)) + "(0.0)";
-      std::string clampOn = "0";
-      if (ExprData<SampleData>(expr)->subsetClamped) {
-        const ValueID subsetValue =
-            ExprData<SampleData>(expr)->strictSubset != INVALID_VALUE_ID ? ExprData<SampleData>(expr)->strictSubset : ExprData<SampleData>(expr)->drawSubset;
-        if (subsetValue != INVALID_VALUE_ID && subsetValue < program.values.size()) {
-          std::string subsetName = {};
-          if (ValueName(program, subsetValue, &subsetName, error, language)) {
-            subset = subsetName;
-            clampOn = "1";
-          }
-        }
-      }
+      // shared reader expresses with the identity swizzle code. The caller has already clamped the
+      // coordinate to the draw and strict subsets, so the read itself carries no subset.
+      const int32_t swizzleCode = ExprData<SampleData>(expr)->swizzleCode < 0
+                                      ? 0
+                                      : ExprData<SampleData>(expr)->swizzleCode;
       // The languages that address the texture and the sampler state as two separate resources
       // take the pair; a combined-sampler language keeps the single name.
       const std::string samplerArguments = SamplerCallArguments(language, sampler);
-      *expression = "tgfxTextureSample(" + samplerArguments + ", " + coord + ", " + subset + ", " +
-                    clampOn + ", " + std::to_string(swizzleCode) + ")";
+      *expression = "tgfxTextureSample(" + samplerArguments + ", " + coord + ", " +
+                    std::to_string(swizzleCode) + ")";
       return true;
     }
     case IRExprKind::Builtin:

@@ -16,6 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
 #include "core/images/CodecImage.h"
 #include "core/images/RasterizedImage.h"
 #include "core/images/SubsetImage.h"
@@ -859,6 +863,118 @@ TGFX_TEST(ImageRenderTest, SubsetImageCropDownscale) {
   auto srcRect = Rect::MakeXYWH(12, 8, 116, 116);
   canvas->drawImageRect(subset, srcRect, Rect::MakeXYWH(10, 10, 54, 56));
   EXPECT_TRUE(Baseline::Compare(surface, "ImageRenderTest/subset_crop_downscale"));
+}
+
+// NV12 keeps its chroma in one RG plane whose read swizzle is rgrg. A reader that drops the swizzle
+// returns a constant V for every frame, so both chroma settings below would flatten to one color.
+TGFX_TEST(ImageRenderTest, NV12ChromaReadsBothChannels) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int size = 8;
+  auto renderNV12 = [&](uint8_t u, uint8_t v, std::array<uint8_t, 4>* pixel) -> bool {
+    std::vector<uint8_t> yPlane(static_cast<size_t>(size) * size, 128);
+    std::vector<uint8_t> uvPlane(static_cast<size_t>(size) * size / 2);
+    for (size_t index = 0; index + 1 < uvPlane.size(); index += 2) {
+      uvPlane[index] = u;
+      uvPlane[index + 1] = v;
+    }
+    const void* addresses[3] = {yPlane.data(), uvPlane.data(), uvPlane.data()};
+    // The NV12 chroma plane holds two bytes per chroma sample, so its row spans the whole width.
+    const size_t rowBytes[3] = {size, size, size};
+    auto yuvData = YUVData::MakeFrom(size, size, addresses, rowBytes, YUVData::NV12_PLANE_COUNT);
+    if (yuvData == nullptr) {
+      return false;
+    }
+    auto image = Image::MakeNV12(std::move(yuvData), YUVColorSpace::BT601_LIMITED);
+    if (image == nullptr) {
+      return false;
+    }
+    auto surface = Surface::Make(context, size, size);
+    if (surface == nullptr) {
+      return false;
+    }
+    surface->getCanvas()->drawImage(image);
+    context->flushAndSubmit();
+    auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    return surface->readPixels(info, pixel->data(), size / 2, size / 2);
+  };
+  std::array<uint8_t, 4> first = {};
+  std::array<uint8_t, 4> second = {};
+  // U stays fixed so only the V channel can explain a difference: a reader that drops V returns
+  // the same color for both frames.
+  ASSERT_TRUE(renderNV12(128, 60, &first));
+  ASSERT_TRUE(renderNV12(128, 200, &second));
+  EXPECT_EQ(first[3], 255);
+  EXPECT_EQ(second[3], 255);
+  const int difference = std::abs(static_cast<int>(first[0]) - static_cast<int>(second[0])) +
+                         std::abs(static_cast<int>(first[1]) - static_cast<int>(second[1])) +
+                         std::abs(static_cast<int>(first[2]) - static_cast<int>(second[2]));
+  EXPECT_GT(difference, 24);
+}
+
+// The paint alpha modulates a YUV read exactly like any other texture read.
+TGFX_TEST(ImageRenderTest, YUVImageAppliesPaintAlpha) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int size = 8;
+  std::vector<uint8_t> yPlane(static_cast<size_t>(size) * size, 128);
+  std::vector<uint8_t> uPlane(static_cast<size_t>(size) * size / 4, 128);
+  std::vector<uint8_t> vPlane(static_cast<size_t>(size) * size / 4, 128);
+  const void* addresses[3] = {yPlane.data(), uPlane.data(), vPlane.data()};
+  const size_t rowBytes[3] = {size, size / 2, size / 2};
+  auto yuvData = YUVData::MakeFrom(size, size, addresses, rowBytes, YUVData::I420_PLANE_COUNT);
+  ASSERT_TRUE(yuvData != nullptr);
+  auto image = Image::MakeI420(std::move(yuvData), YUVColorSpace::BT601_LIMITED);
+  ASSERT_TRUE(image != nullptr);
+  auto surface = Surface::Make(context, size, size);
+  ASSERT_TRUE(surface != nullptr);
+  Paint paint = {};
+  paint.setAlpha(0.5f);
+  surface->getCanvas()->drawImage(image, &paint);
+  context->flushAndSubmit();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), size / 2, size / 2));
+  EXPECT_GT(pixel[3], 100);
+  EXPECT_LT(pixel[3], 160);
+}
+
+// The alpha plane premultiplies the RGBAAA read, and the paint alpha still modulates the result
+// exactly once.
+TGFX_TEST(ImageRenderTest, RGBAAAImageAppliesPaintAlpha) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int width = 8;
+  constexpr int height = 4;
+  constexpr uint32_t red = 0xFF0000FFu;
+  constexpr uint32_t white = 0xFFFFFFFFu;
+  std::vector<uint32_t> pixels(static_cast<size_t>(width) * height);
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      pixels[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] =
+          x < width / 2 ? red : white;
+    }
+  }
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  auto data = Data::MakeWithCopy(pixels.data(), pixels.size() * sizeof(uint32_t));
+  auto image = Image::MakeFrom(info, std::move(data));
+  ASSERT_TRUE(image != nullptr);
+  auto rgbaa = image->makeRGBAAA(width / 2, height, width / 2, 0);
+  ASSERT_TRUE(rgbaa != nullptr);
+  auto surface = Surface::Make(context, width / 2, height);
+  ASSERT_TRUE(surface != nullptr);
+  Paint paint = {};
+  paint.setAlpha(0.5f);
+  surface->getCanvas()->drawImage(rgbaa, &paint);
+  context->flushAndSubmit();
+  auto pixelInfo = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  ASSERT_TRUE(surface->readPixels(pixelInfo, pixel.data(), width / 4, height / 2));
+  EXPECT_GT(pixel[3], 100);
+  EXPECT_LT(pixel[3], 160);
 }
 
 }  // namespace tgfx

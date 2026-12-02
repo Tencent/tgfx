@@ -50,7 +50,6 @@ ValueID FragmentShaderBuilder::clampToSubsets(ValueID coordValue, ValueID strict
 }
 
 ValueID FragmentShaderBuilder::readTexture(SamplerHandle handle, ValueID coordValue,
-                                           ValueID strictSubsetValue, ValueID drawSubsetValue,
                                            bool* recorded, ProgramIRBuilder* irBuilder,
                                            ValueID samplerValue) {
   if (recorded != nullptr) {
@@ -59,21 +58,12 @@ ValueID FragmentShaderBuilder::readTexture(SamplerHandle handle, ValueID coordVa
   auto sampler = programBuilder->samplerVariable(handle);
   const int swizzleCode = ReadSwizzleCode(programBuilder->samplerSwizzle(handle));
   const std::string temp = "tgfxRead" + std::to_string(tempCallIndex++);
-  const bool clampInside =
-      strictSubsetValue != INVALID_VALUE_ID || drawSubsetValue != INVALID_VALUE_ID;
   if (irBuilder == nullptr || samplerValue == INVALID_VALUE_ID ||
       coordValue == INVALID_VALUE_ID) {
     return INVALID_VALUE_ID;
   }
-  // Only the 2D reader carries the subsets as arguments; the rect and external readers apply them
-  // as a coordinate clamp, so the clamped value has to exist in the IR before the sample reads it.
-  const bool carriesSubset = sampler.type() == SLType::Texture2DSampler;
-  const auto sampleCoord = carriesSubset
-                               ? coordValue
-                               : clampToSubsets(coordValue, strictSubsetValue, drawSubsetValue);
-  const auto value = irBuilder->CreateTextureSample(
-      samplerValue, sampleCoord, SLType::Float4, temp, sampler.type(), swizzleCode, clampInside,
-      strictSubsetValue, drawSubsetValue);
+  const auto value = irBuilder->CreateTextureSample(samplerValue, coordValue, SLType::Float4, temp,
+                                                   sampler.type(), swizzleCode);
   if (recorded != nullptr) {
     *recorded = value != INVALID_VALUE_ID;
   }
