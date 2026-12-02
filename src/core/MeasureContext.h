@@ -27,10 +27,6 @@ class MeasureContext : public DrawContext {
   explicit MeasureContext(bool useTightBounds = false) : useTightBounds(useTightBounds) {
   }
 
-  // Measures the drawn glyphs and paths instead of font-wide conservative bounds. Used when
-  // recording extents define an effect's geometry, rather than just a culling rectangle.
-  static Rect GetTightBounds(const std::shared_ptr<Picture>& picture);
-
   Rect getBounds() const {
     return bounds;
   }

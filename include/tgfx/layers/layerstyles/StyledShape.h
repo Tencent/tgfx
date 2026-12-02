@@ -61,6 +61,13 @@ struct StyledShape {
   Rect getBounds() const;
 
   /**
+   * Returns the tight bounding box of the shape in its local coordinate space. Curve extrema are
+   * computed from the path instead of its control-point bounds. For Stroke and FillStroke types,
+   * the bounds include the outward expansion caused by the stroke width and alignment.
+   */
+  Rect getTightBounds() const;
+
+  /**
    * The exact outline of the content this shape describes, or null when that content has no single
    * precise outline. Treat it as an optimization hint: the main rendering path must not depend on
    * it.

@@ -27,7 +27,6 @@
 #include "compositing3d/Context3DCompositor.h"
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
-#include "core/MeasureContext.h"
 #include "core/images/TextureImage.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -1360,20 +1359,8 @@ std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArg
   return ContourInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
 }
 
-std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float contentScale,
-                                                     Point* offset, bool* contourMatchesContent) {
-  auto source = getContentContourSource(args, contentScale, contourMatchesContent);
-  if (source == nullptr) {
-    return nullptr;
-  }
-  if (offset) {
-    *offset = source->imageOffset();
-  }
-  return source->image();
-}
-
-std::shared_ptr<GeometryInputSource> Layer::getGeometryImage(const DrawArgs& args,
-                                                             float contentScale) {
+std::shared_ptr<GeometryInputSource> Layer::getGeometrySource(const DrawArgs& args,
+                                                              float contentScale) {
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1713,12 +1700,13 @@ bool Layer::drawContourInternal(const DrawArgs& args, Canvas* canvas, bool conte
   // Handle offscreen rendering for mask filter
   if (maskFilter) {
     auto contentScale = canvas->getMatrix().getMaxScale();
-    auto offset = Point::Zero();
     bool contourMatchesContent = true;
-    auto image = getContentContourImage(args, contentScale, &offset, &contourMatchesContent);
-    if (image == nullptr) {
+    auto contourSource = getContentContourSource(args, contentScale, &contourMatchesContent);
+    if (contourSource == nullptr) {
       return allMatch;
     }
+    auto image = contourSource->image();
+    auto offset = contourSource->imageOffset();
     if (!contourMatchesContent) {
       allMatch = false;
     }
@@ -1901,10 +1889,10 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
-  // way: making getGeometryImage() depend on the bucket would silently change both.
+  // way: making getGeometrySource() depend on the bucket would silently change both.
   std::shared_ptr<GeometryInputSource> geometrySource = nullptr;
   if (layerUsesGeometry) {
-    geometrySource = getGeometryImage(drawArgs, contentScale);
+    geometrySource = getGeometrySource(drawArgs, contentScale);
   }
 
   for (int i = 0; i < 2; i++) {
@@ -2095,12 +2083,14 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
     // The Contour extra source is the shared contour; its contentShape is the legacy spread outline
     // derived from the shared content side, so it is not this raster's own shape.
     auto* contourSource = group->contour.get();
-    auto contourImage = contourSource != nullptr ? contourSource->image() : nullptr;
-    auto contourOffset = contourImage
-                             ? contourSource->imageOffset() - styleInput.content->imageOffset()
-                             : Point::Zero();
-    styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-        std::move(contourImage), contourOffset, source->contentShape));
+    if (contourSource != nullptr) {
+      auto contourOffset = contourSource->imageOffset() - styleInput.content->imageOffset();
+      styleInput.extraSources.push_back(
+          contourSource->makeWithOffset(contourOffset, source->contentShape));
+    } else {
+      styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
+          nullptr, Point::Zero(), source->contentShape));
+    }
   }
   layerStyle->draw(canvas, styleInput, alpha);
 }

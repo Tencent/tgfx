@@ -93,15 +93,6 @@ static Rect MeasureFallbackTextStrokeBounds(const TextBlob& textBlob, const Matr
   return result;
 }
 
-Rect MeasureContext::GetTightBounds(const std::shared_ptr<Picture>& picture) {
-  if (picture == nullptr) {
-    return Rect::MakeEmpty();
-  }
-  MeasureContext context(true);
-  picture->playback(&context, Matrix::I(), ClipStack());
-  return context.getBounds();
-}
-
 void MeasureContext::drawFill(const Brush&) {
 }
 
@@ -127,7 +118,7 @@ void MeasureContext::drawRRect(const RRect& rRect, const Matrix& matrix, const C
 
 void MeasureContext::drawPath(const Path& path, const Matrix& matrix, const ClipStack& clip,
                               const Brush&) {
-  auto localBounds = path.getBounds();
+  auto localBounds = useTightBounds ? path.computeTightBounds() : path.getBounds();
   addLocalBounds(matrix, clip, localBounds, path.isInverseFillType());
 }
 
@@ -147,10 +138,15 @@ static bool HasNoMiterReach(const Shape& shape) {
 void MeasureContext::drawShape(std::shared_ptr<Shape> shape, const Matrix& matrix,
                                const ClipStack& clip, const Brush&, const Stroke* stroke) {
   DEBUG_ASSERT(shape != nullptr);
-  auto localBounds = useTightBounds ? shape->getPath().getBounds() : shape->getBounds();
-  if (useTightBounds && localBounds.isEmpty()) {
-    // Deferred shapes can fail to produce a path, for example a TextBlob with a missing glyph.
-    // Keep their conservative bounds rather than dropping the fill extent entirely.
+  Rect localBounds = {};
+  if (useTightBounds) {
+    localBounds = shape->getPath().computeTightBounds();
+    if (localBounds.isEmpty()) {
+      // Deferred shapes can fail to produce a path, for example a TextBlob with a missing glyph.
+      // Keep their conservative bounds rather than dropping the fill extent entirely.
+      localBounds = shape->getBounds();
+    }
+  } else {
     localBounds = shape->getBounds();
   }
   if (stroke) {
@@ -223,7 +219,7 @@ void MeasureContext::drawLayer(std::shared_ptr<Picture> picture,
                                std::shared_ptr<ImageFilter> imageFilter, const Matrix& matrix,
                                const ClipStack& clip, const Brush&) {
   DEBUG_ASSERT(picture != nullptr);
-  auto localBounds = useTightBounds ? GetTightBounds(picture) : picture->getBounds();
+  auto localBounds = picture->getBounds(useTightBounds);
   if (imageFilter) {
     localBounds = imageFilter->filterBounds(localBounds);
   }

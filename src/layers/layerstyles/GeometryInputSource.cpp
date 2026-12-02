@@ -48,20 +48,14 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
 }
 
 std::shared_ptr<StyleInputSource> GeometryInputSource::makeRasterized() const {
-  if (image() == nullptr) {
-    return nullptr;
-  }
   auto rasterizedImage = image()->makeRasterized();
-  if (rasterizedImage == nullptr) {
-    return nullptr;
-  }
   return std::shared_ptr<StyleInputSource>(new GeometryInputSource(
       picture(), std::move(rasterizedImage), imageOffset(), _contentScale, shape()));
 }
 
 Rect GeometryInputSource::computeTightBounds() const {
-  if (shape().has_value() && shape()->shape != nullptr) {
-    auto bounds = shape()->getBounds();
+  if (shape().has_value()) {
+    auto bounds = shape()->getTightBounds();
     bounds.scale(_contentScale, _contentScale);
     bounds.offset(-imageOffset().x, -imageOffset().y);
     return bounds;

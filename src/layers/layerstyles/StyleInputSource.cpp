@@ -16,8 +16,6 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "core/MeasureContext.h"
-#include "core/utils/AtomicCache.h"
 #include "core/utils/Log.h"
 #include "core/utils/PictureUtils.h"
 #include "tgfx/core/ColorSpace.h"
@@ -44,10 +42,6 @@ std::shared_ptr<Image> CreatePictureImage(std::shared_ptr<Picture> picture,
 
 }  // namespace
 
-StyleInputSource::~StyleInputSource() {
-  AtomicCacheReset(_tightBounds);
-}
-
 std::shared_ptr<StyleInputSource> StyleInputSource::MakeFromPicture(
     std::shared_ptr<Picture> picture, std::shared_ptr<ColorSpace> colorSpace) {
   Point imageOffset = {};
@@ -61,12 +55,10 @@ std::shared_ptr<StyleInputSource> StyleInputSource::MakeFromPicture(
 
 Rect StyleInputSource::getBounds(bool requestTightBounds) const {
   if (requestTightBounds && _picture != nullptr) {
-    if (auto cachedBounds = AtomicCacheGet(_tightBounds)) {
-      return *cachedBounds;
+    if (!_tightBounds.has_value()) {
+      _tightBounds = computeTightBounds();
     }
-    auto tightBounds = computeTightBounds();
-    AtomicCacheSet(_tightBounds, &tightBounds);
-    return tightBounds;
+    return *_tightBounds;
   }
   return _image != nullptr ? Rect::MakeWH(static_cast<float>(_image->width()),
                                           static_cast<float>(_image->height()))
@@ -75,7 +67,7 @@ Rect StyleInputSource::getBounds(bool requestTightBounds) const {
 
 Rect StyleInputSource::computeTightBounds() const {
   DEBUG_ASSERT(_picture != nullptr);
-  auto bounds = MeasureContext::GetTightBounds(_picture);
+  auto bounds = _picture->getBounds(true);
   bounds.offset(-_imageOffset.x, -_imageOffset.y);
   return bounds;
 }
@@ -85,9 +77,6 @@ std::shared_ptr<StyleInputSource> StyleInputSource::makeRasterized() const {
     return nullptr;
   }
   auto rasterizedImage = _image->makeRasterized();
-  if (rasterizedImage == nullptr) {
-    return nullptr;
-  }
   if (_picture != nullptr) {
     return std::shared_ptr<StyleInputSource>(
         new StyleInputSource(_type, _picture, std::move(rasterizedImage), _imageOffset));
@@ -112,11 +101,14 @@ std::shared_ptr<StyleInputSource> ContourInputSource::makeRasterized() const {
     return nullptr;
   }
   auto rasterizedImage = image()->makeRasterized();
-  if (rasterizedImage == nullptr) {
-    return nullptr;
-  }
   return std::shared_ptr<StyleInputSource>(
       new ContourInputSource(picture(), std::move(rasterizedImage), imageOffset(), contentShape()));
+}
+
+std::shared_ptr<ContourInputSource> ContourInputSource::makeWithOffset(
+    Point imageOffset, std::optional<StyledShape> contentShape) const {
+  return std::shared_ptr<ContourInputSource>(new ContourInputSource(
+      picture(), image(), imageOffset, std::move(contentShape)));
 }
 
 }  // namespace tgfx

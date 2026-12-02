@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <atomic>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -68,7 +67,7 @@ class StyleInputSource {
   static std::shared_ptr<StyleInputSource> MakeFromPicture(std::shared_ptr<Picture> picture,
                                                            std::shared_ptr<ColorSpace> colorSpace);
 
-  virtual ~StyleInputSource();
+  virtual ~StyleInputSource() = default;
 
   /** Returns the source kind. */
   Type type() const {
@@ -97,7 +96,10 @@ class StyleInputSource {
    */
   Rect getBounds(bool requestTightBounds = false) const;
 
-  /** Returns a source sharing the recording with a rasterized GPU image cache. */
+  /**
+   * Returns a source sharing the recording with a rasterized GPU image cache, or nullptr when the
+   * source has no image.
+   */
   virtual std::shared_ptr<StyleInputSource> makeRasterized() const;
 
  protected:
@@ -122,7 +124,7 @@ class StyleInputSource {
   std::shared_ptr<Image> _image;
   Point _imageOffset = {};
   std::shared_ptr<Picture> _picture = nullptr;
-  mutable std::atomic<Rect*> _tightBounds = {nullptr};
+  mutable std::optional<Rect> _tightBounds;
 };
 
 /**
@@ -185,6 +187,10 @@ class ContourInputSource : public StyleInputSource {
       std::optional<StyledShape> contentShape = std::nullopt);
 
   std::shared_ptr<StyleInputSource> makeRasterized() const override;
+
+  /** Returns the same recording and raster rebased to a new image offset. */
+  std::shared_ptr<ContourInputSource> makeWithOffset(
+      Point imageOffset, std::optional<StyledShape> contentShape) const;
 
   /** Returns the content shape of the shared content, not the shape of this contour raster. */
   const std::optional<StyledShape>& contentShape() const {

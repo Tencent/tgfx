@@ -700,8 +700,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
   std::shared_ptr<Picture> getMaskPicture(const DrawArgs& args, bool isContourMode, float scale,
                                           const Matrix3D& relativeMatrix3D);
 
-  std::shared_ptr<Image> getContentContourImage(const DrawArgs& args, float contentScale,
-                                                Point* offset, bool* contourMatchesContent);
   std::shared_ptr<ContourInputSource> getContentContourSource(const DrawArgs& args,
                                                               float contentScale,
                                                               bool* contourMatchesContent);
@@ -709,7 +707,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
   // Records the layer's geometry, not what it paints: the contour keeps the geometries no paint
   // captured and the painters with alpha=0. The returned source pairs that one recording's raster
   // with its outline, read back from the same picture.
-  std::shared_ptr<GeometryInputSource> getGeometryImage(const DrawArgs& args, float contentScale);
+  std::shared_ptr<GeometryInputSource> getGeometrySource(const DrawArgs& args, float contentScale);
 
   bool hasValidMask() const;
 
