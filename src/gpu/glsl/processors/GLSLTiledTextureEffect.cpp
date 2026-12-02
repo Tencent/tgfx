@@ -299,7 +299,10 @@ bool GLSLTiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sam
   }
   Sampling sampling(textureView, samplerState, subset);
   if (sampling.shaderModeX == ShaderMode::None && sampling.shaderModeY == ShaderMode::None) {
-    return false;  // the plain reader serves it: no tiling to describe
+    // No tiling to describe: the read is plain, and a caller that samples on this processor's
+    // behalf may read the texture directly.
+    description->plainRead = true;
+    return true;
   }
   // The mipmap and clamp-to-border-linear modes sample with an explicit level of detail the blur
   // function does not carry, so those reads keep their own path.
