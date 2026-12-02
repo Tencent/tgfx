@@ -12,14 +12,16 @@ vec4 chainApplyColorSpaceXform(vec4 color, int flags, vec4 srcTF0, vec4 srcTF1, 
   }
   if ((flags & 32) != 0) {
     float csSrcY = dot(outColor.rgb, srcOOTF.rgb);
-    outColor.rgb *= sign(csSrcY) * pow(abs(csSrcY), srcOOTF.a);
+    // The same association the runtime text spelled, (color * sign) * pow: grouping the two
+    // factors first rounds differently by one step.
+    outColor.rgb = outColor.rgb * sign(csSrcY) * pow(abs(csSrcY), srcOOTF.a);
   }
   if ((flags & 4) != 0) {
     outColor.rgb = colorXform * outColor.rgb;
   }
   if ((flags & 64) != 0) {
     float csDstY = dot(outColor.rgb, dstOOTF.rgb);
-    outColor.rgb *= sign(csDstY) * pow(abs(csDstY), dstOOTF.a);
+    outColor.rgb = outColor.rgb * sign(csDstY) * pow(abs(csDstY), dstOOTF.a);
   }
   if ((flags & 8) != 0) {
     outColor.rgb = transferTF(outColor.rgb, dstTF0, dstTF1, dstTFType);
