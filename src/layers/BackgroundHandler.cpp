@@ -419,10 +419,19 @@ const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     if (group == nullptr) {
       continue;
     }
-    if (group->content != nullptr && group->content->image() != nullptr) {
+    // A matching contour may also stand in as content. Wrap that one source once so both roles
+    // sample the same GPU image instead of creating two caches for one recording.
+    if (group->content != nullptr && group->content == group->contour &&
+        group->content->image() != nullptr) {
+      auto rasterizedSource = group->content->makeRasterized();
+      group->content = rasterizedSource;
+      group->contour = std::move(rasterizedSource);
+    } else if (group->content != nullptr && group->content->image() != nullptr) {
       group->content = group->content->makeRasterized();
-    }
-    if (group->contour != nullptr && group->contour->image() != nullptr) {
+      if (group->contour != nullptr && group->contour->image() != nullptr) {
+        group->contour = group->contour->makeRasterized();
+      }
+    } else if (group->contour != nullptr && group->contour->image() != nullptr) {
       group->contour = group->contour->makeRasterized();
     }
     if (group->geometry == nullptr || group->geometry->image() == nullptr) {

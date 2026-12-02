@@ -7588,7 +7588,8 @@ static int GeometryAlphaAt(const std::vector<int>& raster, int x, int y) {
 // shape travelling with it can be asserted without a style that consumes them.
 class GeometryShapeProbeStyle : public LayerStyle {
  public:
-  explicit GeometryShapeProbeStyle(LayerStyleContentSource source) : _contentSource(source) {
+  explicit GeometryShapeProbeStyle(LayerStyleContentSource source, uint32_t extraSources = 0)
+      : _contentSource(source), _extraSources(extraSources) {
   }
 
   LayerStylePosition position() const override {
@@ -7601,6 +7602,10 @@ class GeometryShapeProbeStyle : public LayerStyle {
 
   LayerStyleContentSource contentSource() const override {
     return _contentSource;
+  }
+
+  uint32_t extraSourceType() const override {
+    return _extraSources;
   }
 
   // Filled in by onDraw, so a passing assertion also proves the style was drawn at all. content is
@@ -7630,6 +7635,7 @@ class GeometryShapeProbeStyle : public LayerStyle {
 
  private:
   LayerStyleContentSource _contentSource = LayerStyleContentSource::All;
+  uint32_t _extraSources = 0;
 };
 
 // Only the geometry recording carries an exact shape, and only a style that declares that
@@ -7906,6 +7912,41 @@ TGFX_TEST_PRIVATE(LayerTest, LayerStyleSourceSwapSharesOneRasterizedGeometry) {
       << "the cached source must wrap the rasterized image, not the picture";
       EXPECT_TRUE(cached->groups[1]->geometry->shape().has_value())
       << "the rebuilt sources must keep carrying the shape read back before the swap";)
+}
+
+// A matching contour can also stand in as the same bucket's content. Both fields then hold one
+// source, so the background cache must keep that identity instead of wrapping the picture twice.
+TGFX_TEST_PRIVATE(LayerTest, LayerStyleSourceSwapSharesRasterizedContentContour) {
+  auto style = std::make_shared<GeometryShapeProbeStyle>(
+      LayerStyleContentSource::All, static_cast<uint32_t>(LayerStyleExtraSourceType::Contour));
+  auto layer = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(100.0f, 80.0f));
+  layer->setPath(std::move(path));
+  layer->addFillStyle(ShapeStyle::Make(Color::White()));
+  layer->setLayerStyles({style});
+
+  TGFX_PRIVATE_ACCESS(
+      DrawArgs drawArgs; auto source = layer->getLayerStyleSource(drawArgs, Matrix::I(), 1.0f);
+      ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
+      auto* group = source->groups[0].get(); ASSERT_TRUE(group->content != nullptr);
+      ASSERT_TRUE(group->contour != nullptr);
+      EXPECT_TRUE(group->content == group->contour)
+      << "control: matching contour and content start from one source";
+      auto recording = group->content->image(); ASSERT_TRUE(recording != nullptr);
+      BackgroundSnapshotMap snapshots = {};
+      BackgroundCapturer capturer(&snapshots, nullptr, nullptr);
+      auto* cached = capturer.cacheLayerStyleSource(layer.get(), std::move(source));
+      ASSERT_TRUE(cached != nullptr); ASSERT_TRUE(cached->groups[0] != nullptr);
+      auto* cachedGroup = cached->groups[0].get(); ASSERT_TRUE(cachedGroup->content != nullptr);
+      ASSERT_TRUE(cachedGroup->contour != nullptr);
+      EXPECT_TRUE(cachedGroup->content == cachedGroup->contour)
+      << "rasterizing one shared source must not split it into two wrappers";
+      EXPECT_TRUE(cachedGroup->content->image() == cachedGroup->contour->image())
+      << "content and contour must keep sharing one rasterized image";
+      EXPECT_TRUE(cachedGroup->content->image()->type() == Image::Type::Rasterized)
+      << "the cached source must wrap the rasterized image, not replay the picture";
+      EXPECT_TRUE(cachedGroup->content->image() != recording);)
 }
 
 // A bare geometry next to a painter has no single exact outline, so the style is handed no geometry shape
