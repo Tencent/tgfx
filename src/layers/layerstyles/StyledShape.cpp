@@ -23,10 +23,10 @@
 namespace tgfx {
 namespace {
 
-Rect ComputeStyledShapeBounds(const StyledShape& styledShape, bool tight) {
+Rect ComputeStyledShapeBounds(const StyledShape& styledShape, bool computeTightBounds) {
   auto [innerShape, matrix] = ShapeUtils::UnwrapMatrixShape(styledShape.shape);
   auto path = innerShape->getPath();
-  auto bounds = tight ? path.computeTightBounds() : path.getBounds();
+  auto bounds = computeTightBounds ? path.computeTightBounds() : path.getBounds();
   if (styledShape.type == StyledShapeType::Stroke ||
       styledShape.type == StyledShapeType::FillStroke) {
     const auto outset = SpreadUtils::StrokeOutset(styledShape.strokeWidth, styledShape.strokeAlign);
@@ -54,12 +54,8 @@ StyledShape StyledShape::Make(std::shared_ptr<Shape> shape, StyledShapeType type
   return result;
 }
 
-Rect StyledShape::getBounds() const {
-  return ComputeStyledShapeBounds(*this, false);
-}
-
-Rect StyledShape::getTightBounds() const {
-  return ComputeStyledShapeBounds(*this, true);
+Rect StyledShape::getBounds(bool computeTightBounds) const {
+  return ComputeStyledShapeBounds(*this, computeTightBounds);
 }
 
 }  // namespace tgfx

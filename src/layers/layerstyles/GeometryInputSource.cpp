@@ -55,7 +55,7 @@ std::shared_ptr<StyleInputSource> GeometryInputSource::makeRasterized() const {
 
 Rect GeometryInputSource::computeTightBounds() const {
   if (shape().has_value()) {
-    auto bounds = shape()->getTightBounds();
+    auto bounds = shape()->getBounds(true);
     bounds.scale(_contentScale, _contentScale);
     bounds.offset(-imageOffset().x, -imageOffset().y);
     return bounds;

@@ -57,15 +57,11 @@ struct StyledShape {
   /**
    * Returns the bounding box of the shape in its local coordinate space. For Stroke and FillStroke
    * types, the bounds include the outward expansion caused by the stroke width and alignment.
+   * @param computeTightBounds When true, computes curve extrema from the path instead of its
+   *                           control-point bounds. The result is more expensive and may be smaller
+   *                           than the control-point bounds.
    */
-  Rect getBounds() const;
-
-  /**
-   * Returns the tight bounding box of the shape in its local coordinate space. Curve extrema are
-   * computed from the path instead of its control-point bounds. For Stroke and FillStroke types,
-   * the bounds include the outward expansion caused by the stroke width and alignment.
-   */
-  Rect getTightBounds() const;
+  Rect getBounds(bool computeTightBounds = false) const;
 
   /**
    * The exact outline of the content this shape describes, or null when that content has no single

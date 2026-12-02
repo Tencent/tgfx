@@ -8445,7 +8445,7 @@ TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
   ASSERT_TRUE(shapeSource != nullptr);
   ASSERT_TRUE(shapeSource->shape().has_value());
   ASSERT_TRUE(shapeSource->shape()->shape != nullptr);
-  auto expectedShapeBounds = shapeSource->shape()->getTightBounds();
+  auto expectedShapeBounds = shapeSource->shape()->getBounds(true);
   expectedShapeBounds.scale(ContentScale, ContentScale);
   expectedShapeBounds.offset(-shapeSource->imageOffset().x, -shapeSource->imageOffset().y);
   EXPECT_EQ(shapeSource->getBounds(true), expectedShapeBounds);
@@ -8479,7 +8479,7 @@ TGFX_TEST(LayerTest, GeometryTightBoundsUseCurvedPathExtrema) {
   auto source = GeometryInputSource::Make(shapePicture, 1.0f, ColorSpace::SRGB());
   ASSERT_TRUE(source != nullptr);
   ASSERT_TRUE(source->shape().has_value());
-  auto expectedSourceBounds = source->shape()->getTightBounds();
+  auto expectedSourceBounds = source->shape()->getBounds(true);
   expectedSourceBounds.offset(-source->imageOffset().x, -source->imageOffset().y);
   EXPECT_EQ(source->getBounds(true), expectedSourceBounds);
   EXPECT_NE(source->getBounds(true), source->getBounds());
