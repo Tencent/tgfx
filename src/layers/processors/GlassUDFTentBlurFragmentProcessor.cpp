@@ -82,7 +82,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->MarkFailed("the UDF tent blur sampler or coordinate has no IR value");
     return;
   }
-  // Both program forms read the radius and the step, so they register before the path split.
+  // The kernel reads the radius and the step.
   const auto radiusValue = ir->AddOpUniform("Radius", SLType::Float, ShaderStage::Fragment);
   const auto stepValue = ir->AddOpUniform("Step", SLType::Float2, ShaderStage::Fragment);
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
@@ -91,102 +91,48 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto packedValue = ir->CreateIntConstant(refractionPacked);
   const auto edgeLightValue = ir->CreateIntConstant(edgeLight);
 
-  // The fast path: the child is one shader-tiled texture read, and the kernel reproduces that
-  // read tap by tap through the shared tiling functions, so nothing of the child's semantics is
-  // dropped. Every other child (clamp-to-border, mipmaps, a plain read) keeps the per-tap child
-  // evaluation below, the shape the text route had: a bare texture() here would drop that
-  // sampling's border handling.
+  // The source is one texture read, and the kernel reads it tap by tap the way its own texture
+  // effect would: a plain read samples directly, and a tiled read (repeat, mirror,
+  // clamp-to-border) goes through the shared tiling functions, so the border handling and the
+  // seam blend are applied at every merged tap. That is the only form the kernel takes. A source
+  // whose sampling those functions cannot describe (mipmaps, a nearest border, a strict or
+  // alpha-only read) is refused: reading it as a bare texture would silently drop its sampling.
   args.fragBuilder->onBeforeChildProcEmitCode(child);
   FragmentProcessor::TiledReadDescription tiled = {};
   const bool described = child->describeTiledRead(args, childSamplers[0], &tiled);
   args.fragBuilder->onAfterChildProcEmitCode();
-  const bool tiledRead = described && !tiled.plainRead;
-  // A plain read (no tiling on either axis, or hardware clamp on both) is the bare texture read
-  // the kernel has always made; nothing of the child's semantics is dropped by it.
   const bool plainRead = described && tiled.plainRead;
-  if ((plainRead || (tiledRead && tiled.subset != INVALID_VALUE_ID &&
-                     tiled.clamp != INVALID_VALUE_ID))) {
-    const auto one = ir->CreateConstant(1.0f);
-    const auto one2 = ir->CreateConstruct(SLType::Float2, {one, one});
-    const auto zero = ir->CreateConstant(0.0f);
-    const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-    // A plain read registers no tiling uniforms; the kernel ignores the slots when tiledSource is
-    // off, so they carry zeros.
-    const auto subsetValue = plainRead ? zero4 : tiled.subset;
-    const auto clampValue = plainRead ? zero4 : tiled.clamp;
-    const auto dimensionValue =
-        tiled.dimensions != INVALID_VALUE_ID ? tiled.dimensions : one2;
-    // The flags mirror TiledReadDescription's own derivation (GLSLTiledTextureEffect.cpp): seam
-    // blend for the repeat modes, border pass for the linear border modes only.
-    const auto seamFlags =
-        TiledFlags(TiledReadFlag::RepeatX) | TiledFlags(TiledReadFlag::RepeatY);
-    const auto borderFlags =
-        TiledFlags(TiledReadFlag::BorderLinearX) | TiledFlags(TiledReadFlag::BorderLinearY);
-    const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
-    const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
-    const auto result = GlassUDFTentBlurOp::Emit(
-        ir, samplerValue, texCoord, radiusValue, stepValue, ir->CreateIntConstant(maxRadiusInt),
-        packedValue, edgeLightValue, ir->CreateIntConstant(plainRead ? 0 : 1),
-        ir->CreateIntConstant(static_cast<int32_t>(tiled.shaderModeX)),
-        ir->CreateIntConstant(static_cast<int32_t>(tiled.shaderModeY)), subsetValue, clampValue,
-        dimensionValue, ir->CreateIntConstant(seamBlend), ir->CreateIntConstant(borderPass));
-    if (result != INVALID_VALUE_ID) {
-      ir->StoreOutput(args.outputValue, result);
-      return;
-    }
-    args.irBuilder->MarkFailed("the UDF tent blur call could not be recorded");
+  const bool tiledRead = described && !tiled.plainRead && tiled.subset != INVALID_VALUE_ID &&
+                         tiled.clamp != INVALID_VALUE_ID;
+  if (!plainRead && !tiledRead) {
+    LOGE("GlassUDF: the tent blur source has a sampling the kernel cannot read per tap");
+    args.irBuilder->MarkFailed("the UDF tent blur source sampling is not a plain or tiled read");
     return;
   }
-
-  // The slow path: every integer tap of the tent kernel, the child evaluated at each one. The
-  // kernel is symmetric and zero past the radius, so the pairwise merge of the fast path is not
-  // needed for the value: the taps outside the radius add nothing.
-  const auto sumVar = ir->CreateValue(SLType::Float, Precision::High, IRValueKind::Local,
-                                      "udfTentSum");
-  const auto totalVar = ir->CreateValue(SLType::Float, Precision::High, IRValueKind::Local,
-                                        "udfTentTotal");
+  const auto one = ir->CreateConstant(1.0f);
+  const auto one2 = ir->CreateConstruct(SLType::Float2, {one, one});
   const auto zero = ir->CreateConstant(0.0f);
-  ir->Assign({sumVar, ""}, zero);
-  ir->Assign({totalVar, ""}, zero);
-  const auto intZero = ir->CreateIntConstant(0);
-  const auto intOne = ir->CreateIntConstant(1);
-  const auto radiusInt = ir->CreateConvert(radiusValue, SLType::Int);
-  const auto lastTap = ir->CreateBinary(IRBinaryOp::Add, SLType::Int, radiusInt, intOne);
-  const auto firstTap = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, lastTap);
-  const auto baseCoordName = childCoords[0].name();
-  {
-    ProgramIRBuilder::ForScope tapLoop(ir, "udfTentIndex", firstTap, lastTap, intOne);
-    const auto indexValue =
-        ir->InternValue("udfTentIndex", SLType::Int, Precision::High, IRValueKind::Local);
-    const auto indexFloat = ir->CreateConvert(indexValue, SLType::Float);
-    const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, stepValue, indexFloat);
-    const auto tapCoordValue =
-        ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, texCoord, scaled);
-    const std::string tapCoordName = baseCoordName + "Tap";
-    const auto tapCoordVar =
-        ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, tapCoordName);
-    ir->Assign({tapCoordVar, ""}, tapCoordValue);
-    // The child evaluates once, at the tap coordinate (the name bridges into the child's
-    // coordinate lookup).
-    std::string childName = "udfTentTapChild";
-    const auto childValue =
-        emitChildIR(0, &childName, args, INVALID_VALUE_ID,
-                    [&tapCoordName](std::string_view) -> std::string { return tapCoordName; });
-    if (childValue == INVALID_VALUE_ID) {
-      args.irBuilder->MarkFailed("the UDF tent blur child could not be evaluated per tap");
-      return;
-    }
-    const auto weight = GlassUDFTapWeightOp::Emit(ir, radiusValue, indexFloat);
-    const auto decoded = GlassUDFDecodeOp::Emit(ir, childValue, packedValue);
-    const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float, decoded, weight);
-    ir->Assign({sumVar, ""},
-               ir->CreateBinary(IRBinaryOp::Add, SLType::Float, sumVar, weighted));
-    ir->Assign({totalVar, ""},
-               ir->CreateBinary(IRBinaryOp::Add, SLType::Float, totalVar, weight));
-  }
-  const auto result = GlassUDFResultOp::Emit(ir, sumVar, totalVar, edgeLightValue);
+  const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  // A plain read registers no tiling uniforms; the kernel ignores the slots when tiledSource is
+  // off, so they carry zeros.
+  const auto subsetValue = plainRead ? zero4 : tiled.subset;
+  const auto clampValue = plainRead ? zero4 : tiled.clamp;
+  const auto dimensionValue = tiled.dimensions != INVALID_VALUE_ID ? tiled.dimensions : one2;
+  // The flags mirror TiledReadDescription's own derivation (GLSLTiledTextureEffect.cpp): seam
+  // blend for the repeat modes, border pass for the linear border modes only.
+  const auto seamFlags = TiledFlags(TiledReadFlag::RepeatX) | TiledFlags(TiledReadFlag::RepeatY);
+  const auto borderFlags =
+      TiledFlags(TiledReadFlag::BorderLinearX) | TiledFlags(TiledReadFlag::BorderLinearY);
+  const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
+  const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
+  const auto result = GlassUDFTentBlurOp::Emit(
+      ir, samplerValue, texCoord, radiusValue, stepValue, ir->CreateIntConstant(maxRadiusInt),
+      packedValue, edgeLightValue, ir->CreateIntConstant(plainRead ? 0 : 1),
+      ir->CreateIntConstant(static_cast<int32_t>(tiled.shaderModeX)),
+      ir->CreateIntConstant(static_cast<int32_t>(tiled.shaderModeY)), subsetValue, clampValue,
+      dimensionValue, ir->CreateIntConstant(seamBlend), ir->CreateIntConstant(borderPass));
   if (result == INVALID_VALUE_ID) {
-    args.irBuilder->MarkFailed("the UDF tent blur result could not be recorded");
+    args.irBuilder->MarkFailed("the UDF tent blur call could not be recorded");
     return;
   }
   ir->StoreOutput(args.outputValue, result);

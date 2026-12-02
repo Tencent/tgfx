@@ -304,12 +304,12 @@ bool GLSLTiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sam
     description->plainRead = true;
     return true;
   }
-  // The mipmap and clamp-to-border-linear modes sample with an explicit level of detail the blur
-  // function does not carry, so those reads keep their own path.
+  // The mipmap and clamp-to-border-nearest modes sample in ways the blur functions do not carry,
+  // so those reads keep their own path. The linear border mode is described like the repeat modes:
+  // its border pass is one of the shared tiling functions.
   const auto axisModeX = AxisModeOf(sampling.shaderModeX);
   const auto axisModeY = AxisModeOf(sampling.shaderModeY);
-  if (axisModeX == 2 || axisModeY == 2 || sampling.shaderModeX == ShaderMode::ClampToBorderLinear ||
-      sampling.shaderModeY == ShaderMode::ClampToBorderLinear ||
+  if (axisModeX == 2 || axisModeY == 2 ||
       sampling.shaderModeX == ShaderMode::ClampToBorderNearest ||
       sampling.shaderModeY == ShaderMode::ClampToBorderNearest) {
     return false;

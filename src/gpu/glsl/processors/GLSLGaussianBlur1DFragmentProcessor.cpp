@@ -91,7 +91,10 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         childCoords.count() >= 1) {
       fragBuilder->onBeforeChildProcEmitCode(child);
       FragmentProcessor::TiledReadDescription tiled = {};
-      const bool described = child->describeTiledRead(args, childSamplers[0], &tiled);
+      // The gaussian kernel keeps a clamp-to-border child on its per-tap path: that is the route
+      // it has always taken, and changing it would move pixels on every backend.
+      const bool described =
+          child->describeTiledRead(args, childSamplers[0], &tiled) && !tiled.borderPass;
       fragBuilder->onAfterChildProcEmitCode();
       const bool tiledRead = described && !tiled.plainRead;
       if (described &&

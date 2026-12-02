@@ -4,11 +4,12 @@
 // for the edge-light one). The compile-time variant flags arrive as int constants so the branches
 // fold in the driver.
 //
-// This is the fast path: it serves a child that is one shader-tiled texture read, whose whole
-// composition the shared tiling functions reproduce tap by tap (the same mapping gaussianBlur1D
-// applies). A child with any other sampling (clamp-to-border, mipmaps) keeps the per-tap child
-// evaluation the processor emits instead; reading it with a bare texture() would drop that
-// sampling's border handling.
+// Every tap is read the way the source's own texture effect would read it. The source's sampling
+// travels with the call: a plain read samples directly, and a tiled read (repeat, mirror,
+// clamp-to-border) goes through the same shared tiling functions, so the border handling and the
+// seam blend are applied at every tap. This is the one form the kernel takes; a source whose
+// sampling those functions cannot describe is refused by the processor instead of being read as
+// a bare texture.
 //@function tgxxGlassUDFTentBlur
 //@op GlassUDFTentBlur
 //@frag
@@ -71,5 +72,17 @@ vec4 tgxxGlassUDFTentBlur(sampler2D sourceSampler, highp vec2 texCoord, float Ra
       s = -s;
     }
   }
-  return tgxxGlassUDFResult(sum, total, edgeLight);
+  float result = sum / total;
+  if (edgeLight != 0) {
+    // The coarse field carries one 8-bit value in alpha.
+    return vec4(0.0, 0.0, 0.0, clamp(result, 0.0, 1.0));
+  }
+  // Encode the fine field into RGB with true 24-bit precision; the fract chain pre-compensates
+  // the 8-bit rounding of the following channel. The upper clamp is required because fract(1.0)
+  // == 0.0 and interior UDF samples are exactly 1.0.
+  float fineValue = clamp(result, 0.0, 1.0 - 1.0 / 16581375.0);
+  vec3 enc = fract(vec3(1.0, 255.0, 65025.0) * fineValue);
+  enc.x -= enc.y / 255.0;
+  enc.y -= enc.z / 255.0;
+  return vec4(enc, 0.0);
 }
