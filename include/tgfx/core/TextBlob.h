@@ -92,10 +92,11 @@ class TextBlob {
   Rect getBounds() const;
 
   /**
-   * Returns the tight bounding box of the TextBlob when drawn with the given Matrix. Because text
-   * outlines can vary with different scale factors, it's best to use the final drawing matrix for
-   * accurate bounds. This method is more accurate than getBounds, but also more computationally
-   * expensive.
+   * Returns bounds for the glyphs actually used by the TextBlob when drawn with the given Matrix.
+   * Unlike getBounds, this queries each glyph at the final drawing resolution. Outline, bitmap and
+   * color glyph backends may round or outset their bounds for rasterization, so the result can
+   * differ slightly from the conservative font-level bounds and is not guaranteed to be contained
+   * by them. Use the final drawing matrix for scale-aware measurement.
    */
   Rect getTightBounds(const Matrix* matrix = nullptr) const;
 

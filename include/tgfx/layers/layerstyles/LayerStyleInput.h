@@ -90,9 +90,10 @@ class StyleInputSource {
 
   /**
    * Returns the source extent in the image's pixel frame, whose origin is imageOffset(). When
-   * requestTightBounds is true, a picture-backed source measures and caches the exact drawn bounds.
-   * Antialiasing can place those bounds slightly outside the raster extent, so consumers that need
-   * clipped bounds should intersect after rounding.
+   * requestTightBounds is true, a picture-backed source lazily measures and caches the drawn
+   * bounds. Glyph measurement can use raster-ready backend bounds that are rounded or outset, so
+   * the result may slightly exceed the conservative raster extent. Consumers that need clipped
+   * bounds should intersect after rounding.
    */
   Rect getBounds(bool requestTightBounds = false) const;
 
