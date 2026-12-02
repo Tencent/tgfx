@@ -18,6 +18,7 @@
 
 #include "TilePool.h"
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include "core/utils/Log.h"
 
@@ -30,6 +31,21 @@ int GetTileLevel(float zoomScale) {
 float GetTileRasterScale(int level) {
   // The level can be negative, which rules out a bit shift.
   return std::ldexp(1.0f, -level);
+}
+
+bool IsTileLevelScale(float rasterScale, int* level) {
+  if (!(rasterScale > 0.0f)) {
+    return false;
+  }
+  int exponent = 0;
+  // A power of two 2^-L is 0.5 * 2^(1-L), and no other value has a mantissa of exactly 0.5.
+  if (std::frexp(rasterScale, &exponent) != 0.5f) {
+    return false;
+  }
+  if (level != nullptr) {
+    *level = 1 - exponent;
+  }
+  return true;
 }
 
 float TreeLevelCoverageFactor(int levelCount) {
@@ -55,14 +71,20 @@ int ComputeTreeLevelCount(size_t totalTileCount, size_t gridDemand, size_t treeT
   return 0;
 }
 
+static bool IsStaleScale(float rasterScale, float currentScale) {
+  return rasterScale != currentScale && !IsTileLevelScale(rasterScale);
+}
+
+static size_t CombineHash(size_t seed, size_t value) {
+  return seed ^ (value + static_cast<size_t>(0x9e3779b9u) + (seed << 6) + (seed >> 2));
+}
+
 size_t TileKeyHash::operator()(const TileKey& key) const {
-  auto combine = [](size_t seed, size_t value) -> size_t {
-    return seed ^ (value + static_cast<size_t>(0x9e3779b9u) + (seed << 6) + (seed >> 2));
-  };
+  uint32_t scaleBits = 0;
+  std::memcpy(&scaleBits, &key.rasterScale, sizeof(scaleBits));
   size_t hash = std::hash<int32_t>()(key.tileX);
-  hash = combine(hash, std::hash<int32_t>()(key.tileY));
-  hash = combine(hash, std::hash<int32_t>()(key.level));
-  return combine(hash, std::hash<int64_t>()(key.scaleInt));
+  hash = CombineHash(hash, std::hash<int32_t>()(key.tileY));
+  return CombineHash(hash, std::hash<uint32_t>()(scaleBits));
 }
 
 std::shared_ptr<Tile> TilePool::find(const TileKey& key) const {
@@ -72,7 +94,6 @@ std::shared_ptr<Tile> TilePool::find(const TileKey& key) const {
 
 void TilePool::insert(const TileKey& key, std::shared_ptr<Tile> tile) {
   DEBUG_ASSERT(entries.find(key) == entries.end());
-  auto& lru = lruOf(key.type());
   lru.push_front(key);
   entries[key] = {std::move(tile), lru.begin()};
 }
@@ -82,7 +103,6 @@ void TilePool::touch(const TileKey& key) {
   if (result == entries.end()) {
     return;
   }
-  auto& lru = lruOf(key.type());
   lru.splice(lru.begin(), lru, result->second.lruIterator);
 }
 
@@ -91,40 +111,45 @@ std::shared_ptr<Tile> TilePool::erase(const TileKey& key) {
   if (result == entries.end()) {
     return nullptr;
   }
-  lruOf(key.type()).erase(result->second.lruIterator);
+  lru.erase(result->second.lruIterator);
   auto tile = std::move(result->second.tile);
   entries.erase(result);
   return tile;
 }
 
-std::vector<std::shared_ptr<Tile>> TilePool::evict(TileType type, size_t count) {
+std::vector<std::shared_ptr<Tile>> TilePool::evict(size_t count, float currentScale) {
   std::vector<std::shared_ptr<Tile>> tiles = {};
-  auto& lru = lruOf(type);
+  evictFromTail(count, currentScale, true, &tiles);
+  evictFromTail(count, currentScale, false, &tiles);
+  return tiles;
+}
+
+void TilePool::evictFromTail(size_t count, float currentScale, bool staleOnly,
+                             std::vector<std::shared_ptr<Tile>>* tiles) {
   auto iterator = lru.end();
-  while (iterator != lru.begin() && tiles.size() < count) {
+  while (iterator != lru.begin() && tiles->size() < count) {
     --iterator;
+    if (staleOnly && !IsStaleScale(iterator->rasterScale, currentScale)) {
+      continue;
+    }
     auto result = entries.find(*iterator);
     DEBUG_ASSERT(result != entries.end());
     if (result->second.tile.use_count() > 1) {
       continue;
     }
-    tiles.push_back(std::move(result->second.tile));
+    tiles->push_back(std::move(result->second.tile));
     entries.erase(result);
     iterator = lru.erase(iterator);
   }
-  return tiles;
 }
 
-std::vector<std::shared_ptr<Tile>> TilePool::clear(TileType type) {
+std::vector<std::shared_ptr<Tile>> TilePool::clear() {
   std::vector<std::shared_ptr<Tile>> tiles = {};
-  auto& lru = lruOf(type);
-  tiles.reserve(lru.size());
-  for (auto& key : lru) {
-    auto result = entries.find(key);
-    DEBUG_ASSERT(result != entries.end());
-    tiles.push_back(std::move(result->second.tile));
-    entries.erase(result);
+  tiles.reserve(entries.size());
+  for (auto& item : entries) {
+    tiles.push_back(std::move(item.second.tile));
   }
+  entries.clear();
   lru.clear();
   return tiles;
 }
@@ -135,75 +160,67 @@ static int64_t PackCell(int32_t tileX, int32_t tileY) {
 }
 
 bool BlankTileSet::contains(const TileKey& key) const {
-  auto cell = PackCell(key.tileX, key.tileY);
-  if (key.type() == TileType::Grid) {
-    return key.scaleInt == gridScaleInt && gridCells.count(cell) > 0;
-  }
-  auto result = treeCells.find(key.level);
-  return result != treeCells.end() && result->second.count(cell) > 0;
+  auto result = cellsByScale.find(key.rasterScale);
+  return result != cellsByScale.end() && result->second.count(PackCell(key.tileX, key.tileY)) > 0;
 }
 
-void BlankTileSet::insert(const TileKey& key) {
-  if (key.type() == TileType::Grid && key.scaleInt != gridScaleInt) {
-    clearGrid();
-    gridScaleInt = key.scaleInt;
-  }
+void BlankTileSet::insert(const TileKey& key, float currentScale) {
   if (count >= maxCount) {
-    dropGroupForSpace();
+    dropScaleForSpace(currentScale);
   }
-  auto& cells = key.type() == TileType::Grid ? gridCells : treeCells[key.level];
-  if (cells.insert(PackCell(key.tileX, key.tileY)).second) {
+  if (cellsByScale[key.rasterScale].insert(PackCell(key.tileX, key.tileY)).second) {
     count++;
   }
 }
 
-void BlankTileSet::dropGroupForSpace() {
-  if (!gridCells.empty()) {
-    clearGrid();
-    return;
-  }
-  auto largest = treeCells.end();
-  for (auto iter = treeCells.begin(); iter != treeCells.end(); ++iter) {
-    if (largest == treeCells.end() || iter->second.size() > largest->second.size()) {
-      largest = iter;
+void BlankTileSet::dropScaleForSpace(float currentScale) {
+  auto dropped = cellsByScale.end();
+  for (auto iter = cellsByScale.begin(); iter != cellsByScale.end(); ++iter) {
+    if (iter->first == currentScale) {
+      continue;
+    }
+    if (dropped == cellsByScale.end() || iter->second.size() > dropped->second.size()) {
+      dropped = iter;
     }
   }
-  if (largest != treeCells.end()) {
-    count -= largest->second.size();
-    treeCells.erase(largest);
+  if (dropped == cellsByScale.end()) {
+    dropped = cellsByScale.find(currentScale);
+  }
+  if (dropped != cellsByScale.end()) {
+    count -= dropped->second.size();
+    cellsByScale.erase(dropped);
   }
 }
 
-void BlankTileSet::eraseUnderRect(const TileKey& group, const Rect& rect, int tileSize) {
-  CellSet* cells = nullptr;
-  auto treeGroup = treeCells.end();
-  if (group.type() == TileType::Grid) {
-    if (group.scaleInt != gridScaleInt) {
-      return;
+void BlankTileSet::dropStaleScales(float currentScale) {
+  for (auto iter = cellsByScale.begin(); iter != cellsByScale.end();) {
+    if (IsStaleScale(iter->first, currentScale)) {
+      count -= iter->second.size();
+      iter = cellsByScale.erase(iter);
+    } else {
+      ++iter;
     }
-    cells = &gridCells;
-  } else {
-    treeGroup = treeCells.find(group.level);
-    if (treeGroup == treeCells.end()) {
-      return;
-    }
-    cells = &treeGroup->second;
   }
-  if (cells->empty() || rect.isEmpty()) {
+}
+
+void BlankTileSet::eraseUnderRect(float rasterScale, const Rect& rect, int tileSize) {
+  auto group = cellsByScale.find(rasterScale);
+  if (group == cellsByScale.end() || rect.isEmpty()) {
     return;
   }
+  auto& cells = group->second;
   auto tileSizeFloat = static_cast<float>(tileSize);
   auto startX = static_cast<int64_t>(std::floor(rect.left / tileSizeFloat));
   auto startY = static_cast<int64_t>(std::floor(rect.top / tileSizeFloat));
   auto endX = static_cast<int64_t>(std::ceil(rect.right / tileSizeFloat));
   auto endY = static_cast<int64_t>(std::ceil(rect.bottom / tileSizeFloat));
-  auto before = cells->size();
+  auto before = cells.size();
   if (static_cast<uint64_t>((endX - startX) * (endY - startY)) > before) {
-    for (auto iter = cells->begin(); iter != cells->end();) {
+    for (auto iter = cells.begin(); iter != cells.end();) {
       auto tileX = static_cast<int32_t>(static_cast<uint64_t>(*iter) >> 32);
       auto tileY = static_cast<int32_t>(static_cast<uint32_t>(*iter));
       if (tileX >= startX && tileX < endX && tileY >= startY && tileY < endY) {
-        iter = cells->erase(iter);
+        iter = cells.erase(iter);
       } else {
         ++iter;
       }
@@ -211,22 +228,22 @@ void BlankTileSet::eraseUnderRect(const TileKey& group, const Rect& rect, int ti
   } else {
     for (auto tileY = startY; tileY < endY; ++tileY) {
       for (auto tileX = startX; tileX < endX; ++tileX) {
-        cells->erase(PackCell(static_cast<int32_t>(tileX), static_cast<int32_t>(tileY)));
+        cells.erase(PackCell(static_cast<int32_t>(tileX), static_cast<int32_t>(tileY)));
       }
     }
   }
-  count -= before - cells->size();
-  if (treeGroup != treeCells.end() && cells->empty()) {
-    treeCells.erase(treeGroup);
+  count -= before - cells.size();
+  if (cells.empty()) {
+    cellsByScale.erase(group);
   }
 }
 
-std::vector<int> BlankTileSet::treeLevels() const {
-  std::vector<int> levels = {};
-  levels.reserve(treeCells.size());
-  for (auto& item : treeCells) {
-    levels.push_back(item.first);
+std::vector<float> BlankTileSet::scales() const {
+  std::vector<float> result = {};
+  result.reserve(cellsByScale.size());
+  for (auto& item : cellsByScale) {
+    result.push_back(item.first);
   }
-  return levels;
+  return result;
 }
 }  // namespace tgfx

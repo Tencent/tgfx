@@ -74,18 +74,6 @@ class Tile {
 };
 
 /**
- * Grid tiles are rasterized 1:1 at the current zoom scale and become invalid once it changes. Tree
- * tiles are rasterized at a power-of-two scale and stay valid across zoom scales.
- */
-enum class TileType { Grid, Tree };
-
-/**
- * The level stored in the keys of grid tiles. Real levels can be negative, so the sentinel has to
- * be a value that no zoom scale can produce.
- */
-static constexpr int32_t EXACT_LEVEL = std::numeric_limits<int32_t>::min();
-
-/**
  * Returns the tree level whose tiles cover (tileSize / 2, tileSize] screen pixels at the given
  * zoom scale. The zoom scale must be greater than zero.
  */
@@ -95,6 +83,12 @@ int GetTileLevel(float zoomScale);
  * Returns the scale from layer space to the rasterization grid of the given tree level.
  */
 float GetTileRasterScale(int level);
+
+/**
+ * Returns true if the raster scale is exactly the raster scale of a tree level, i.e. a power of
+ * two, and stores that level in level if it is not nullptr.
+ */
+bool IsTileLevelScale(float rasterScale, int* level = nullptr);
 
 /**
  * The maximum number of fallback levels the pool keeps above the current zoom scale. Each level
@@ -124,30 +118,19 @@ size_t TreeLevelTileCount(int levelCount, size_t treeTileCount);
 int ComputeTreeLevelCount(size_t totalTileCount, size_t gridDemand, size_t treeTileCount);
 
 /**
- * TileKey identifies a tile in the pool. Grid tiles use scaleInt, which is never zero for a
- * rendered zoom scale, while tree tiles use level with scaleInt fixed at zero.
+ * TileKey identifies a tile in the pool by its cell and the scale it was rasterized at. Tiles of
+ * the current zoom scale use the quantized zoom scale the display list renders with, and tiles of a
+ * tree level use GetTileRasterScale(). When the zoom scale is exactly a level's raster scale, both
+ * produce the same float, so the two roles share one key and one tile. The scale must come from
+ * one of those two sources: any other float risks a key that matches nothing.
  */
 struct TileKey {
   int32_t tileX = 0;
   int32_t tileY = 0;
-  int32_t level = 0;
-  int64_t scaleInt = 0;
-
-  static TileKey MakeGrid(int tileX, int tileY, int64_t scaleInt) {
-    return {tileX, tileY, EXACT_LEVEL, scaleInt};
-  }
-
-  static TileKey MakeTree(int tileX, int tileY, int level) {
-    return {tileX, tileY, level, 0};
-  }
-
-  TileType type() const {
-    return scaleInt != 0 ? TileType::Grid : TileType::Tree;
-  }
+  float rasterScale = 0.0f;
 
   bool operator==(const TileKey& other) const {
-    return tileX == other.tileX && tileY == other.tileY && level == other.level &&
-           scaleInt == other.scaleInt;
+    return tileX == other.tileX && tileY == other.tileY && rasterScale == other.rasterScale;
   }
 };
 
@@ -156,8 +139,9 @@ struct TileKeyHash {
 };
 
 /**
- * TilePool indexes every cached tile in one flat table and keeps a separate LRU list per tile type,
- * so that the two types never evict each other implicitly.
+ * TilePool indexes every cached tile in one table with one LRU list, whatever role the tile plays
+ * for the current frame. A frame looks up and touches the tiles it needs before it asks the pool
+ * for free slots, and holds them until it is drawn, so eviction never reaches them.
  */
 class TilePool {
  public:
@@ -171,12 +155,12 @@ class TilePool {
   std::shared_ptr<Tile> find(const TileKey& key) const;
 
   /**
-   * Adds a tile as the most recently used one of its type. The key must not be in the pool yet.
+   * Adds a tile as the most recently used one. The key must not be in the pool yet.
    */
   void insert(const TileKey& key, std::shared_ptr<Tile> tile);
 
   /**
-   * Marks the tile as the most recently used one of its type. Does nothing if the key is missing.
+   * Marks the tile as the most recently used one. Does nothing if the key is missing.
    */
   void touch(const TileKey& key);
 
@@ -186,33 +170,27 @@ class TilePool {
   std::shared_ptr<Tile> erase(const TileKey& key);
 
   /**
-   * Removes up to count least recently used tiles of the given type and returns them. Tiles that
-   * are referenced outside the pool are in use by the current frame and stay in the pool.
+   * Removes up to count tiles and returns them. Tiles at a scale that is neither currentScale nor a
+   * tree level's raster scale go first, because only a return to that exact zoom scale can show
+   * them again; the rest follow in least recently used order. Tiles that are referenced outside
+   * the pool are in use by the current frame and stay in the pool.
    */
-  std::vector<std::shared_ptr<Tile>> evict(TileType type, size_t count);
+  std::vector<std::shared_ptr<Tile>> evict(size_t count, float currentScale);
 
   /**
-   * Removes every tile of the given type and returns them.
+   * Removes every tile and returns them.
    */
-  std::vector<std::shared_ptr<Tile>> clear(TileType type);
+  std::vector<std::shared_ptr<Tile>> clear();
 
-  size_t size(TileType type) const {
-    return lruOf(type).size();
+  size_t size() const {
+    return lru.size();
   }
 
   /**
-   * Returns the keys of the given type, ordered from the most to the least recently used.
+   * Returns the keys ordered from the most to the least recently used.
    */
-  const std::list<TileKey>& keysOf(TileType type) const {
-    return lruOf(type);
-  }
-
-  size_t quota(TileType type) const {
-    return type == TileType::Grid ? gridQuota : treeQuota;
-  }
-
-  void setQuota(TileType type, size_t quota) {
-    (type == TileType::Grid ? gridQuota : treeQuota) = quota;
+  const std::list<TileKey>& keys() const {
+    return lru;
   }
 
  private:
@@ -222,59 +200,47 @@ class TilePool {
   };
 
   std::unordered_map<TileKey, Entry, TileKeyHash> entries = {};
-  std::list<TileKey> gridLru = {};
-  std::list<TileKey> treeLru = {};
-  size_t gridQuota = 0;
-  size_t treeQuota = 0;
+  std::list<TileKey> lru = {};
 
-  const std::list<TileKey>& lruOf(TileType type) const {
-    return type == TileType::Grid ? gridLru : treeLru;
-  }
-
-  std::list<TileKey>& lruOf(TileType type) {
-    return type == TileType::Grid ? gridLru : treeLru;
-  }
+  void evictFromTail(size_t count, float currentScale, bool staleOnly,
+                     std::vector<std::shared_ptr<Tile>>* tiles);
 };
 
 /**
  * BlankTileSet remembers the cells whose rasterization produced no draw call, so they can be
- * filled with the background color instead of taking an atlas slot. Grid marks only exist for one
- * zoom scale at a time, while tree marks are grouped by level and stay valid across zoom scales.
- * Marks must be erased whenever the content under them may have changed.
+ * filled with the background color instead of taking an atlas slot. Marks are grouped by the
+ * raster scale of their tiles and must be erased whenever the content under them may have changed.
  */
 class BlankTileSet {
  public:
   bool contains(const TileKey& key) const;
 
   /**
-   * Adds a mark. A grid key with a different zoom scale drops all existing grid marks first. Once
-   * the set is full, the grid marks are dropped first, then the largest tree level.
+   * Adds a mark. Once the set is full, the largest scale other than currentScale is dropped first,
+   * because the current frame looks up the marks of currentScale.
    */
-  void insert(const TileKey& key);
+  void insert(const TileKey& key, float currentScale);
 
   /**
-   * Erases the marks of one grid scale or tree level whose cells intersect the rectangle, given
-   * in the rasterization grid of that scale or level.
+   * Erases the marks of one raster scale whose cells intersect the rectangle, given in the
+   * rasterization grid of that scale.
    */
-  void eraseUnderRect(const TileKey& group, const Rect& rect, int tileSize);
+  void eraseUnderRect(float rasterScale, const Rect& rect, int tileSize);
 
   /**
-   * Returns the tree levels that hold marks.
+   * Drops the marks of every scale that is neither currentScale nor a tree level's raster scale.
+   * Only a return to that exact zoom scale would read them again, and a zoom gesture passes through
+   * many such scales.
    */
-  std::vector<int> treeLevels() const;
+  void dropStaleScales(float currentScale);
 
-  int64_t gridScale() const {
-    return gridCells.empty() ? 0 : gridScaleInt;
-  }
-
-  void clearGrid() {
-    count -= gridCells.size();
-    gridCells.clear();
-  }
+  /**
+   * Returns the raster scales that hold marks.
+   */
+  std::vector<float> scales() const;
 
   void clear() {
-    gridCells.clear();
-    treeCells.clear();
+    cellsByScale.clear();
     count = 0;
   }
 
@@ -289,12 +255,10 @@ class BlankTileSet {
  private:
   using CellSet = std::unordered_set<int64_t>;
 
-  int64_t gridScaleInt = 0;
-  CellSet gridCells = {};
-  std::unordered_map<int32_t, CellSet> treeCells = {};
+  std::unordered_map<float, CellSet> cellsByScale = {};
   size_t count = 0;
   size_t maxCount = std::numeric_limits<size_t>::max();
 
-  void dropGroupForSpace();
+  void dropScaleForSpace(float currentScale);
 };
 }  // namespace tgfx

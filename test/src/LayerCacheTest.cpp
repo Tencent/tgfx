@@ -789,12 +789,12 @@ TGFX_TEST_PRIVATE(LayerCacheTest, TileClearWhenAllLayersRemoved) {
   rootLayer->addChild(blueRect);
   displayList->render(surface.get());
 
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 4u));
 
   blueRect->removeFromParent();
   displayList->render(surface.get());
 
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 0u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 0u));
 
   // Test 1: Add a layer that only covers part of tile(0,0)
   // Red rectangle at (20,20) with size 60x60, only covers (20,20)-(80,80) in tile(0,0)
@@ -901,14 +901,14 @@ TGFX_TEST_PRIVATE(LayerCacheTest, OverlappingDirtyRegions) {
   rootLayer->addChild(blueRect);
 
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->tilePool->size(TileType::Grid), 0u));
+  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->tilePool->size(), 0u));
 
   redRect->removeFromParent();
   blueRect->removeFromParent();
 
   displayList->render(surface.get());
 
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 0u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 0u));
 
   // Every atlas slot is back in the free list exactly once, so no tile was recycled twice.
   TGFX_PRIVATE_ACCESS(size_t slotCount = 0; for (auto& atlas

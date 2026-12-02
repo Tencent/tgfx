@@ -84,11 +84,8 @@ class DrawTask {
   }
 
   /**
-   * Returns the area this task covers in the grid its scale applies to. A rasterization task keeps
-   * its tiles' raster grid, which is the zoom grid for a grid task and the raster grid of treeLevel()
-   * for a tree task, so drawTileTasks() scales the latter by zoomScale / GetTileRasterScale(level).
-   * A screen task is built with the inverse of that ratio and therefore reports zoom grid
-   * coordinates, which is what drawScreenTasks() expects.
+   * Returns the rectangle of the tile in the grid of rasterScale(). Screen tasks use the zoomed
+   * display list grid.
    */
   const Rect& tileRect() const {
     return _tileRect;
@@ -107,15 +104,15 @@ class DrawTask {
   }
 
   /**
-   * Returns the level of the tree tiles this task rasterizes, or EXACT_LEVEL if it rasterizes grid
-   * tiles at the current zoom scale.
+   * Returns the scale from layer space to the raster grid of the tiles this task rasterizes. Only
+   * rasterization tasks set it.
    */
-  int treeLevel() const {
-    return _treeLevel;
+  float rasterScale() const {
+    return _rasterScale;
   }
 
-  void setTreeLevel(int level) {
-    _treeLevel = level;
+  void setRasterScale(float rasterScale) {
+    _rasterScale = rasterScale;
   }
 
   /**
@@ -138,7 +135,7 @@ class DrawTask {
   Rect _strictRect = {};
   bool _identityScale = true;
   bool _coversTiles = false;
-  int _treeLevel = EXACT_LEVEL;
+  float _rasterScale = 0.0f;
 
   void calculateRects(int tileSize, const Rect& drawRect, float scale) {
     DEBUG_ASSERT(!tiles.empty());
@@ -229,6 +226,7 @@ static std::vector<std::pair<int, int>> GetSortedTiles(int startX, int endX, int
  */
 struct TreeLevelCoverage {
   int level = 0;
+  float rasterScale = 1.0f;
   float zoomToRaster = 1.0f;
   int startX = 0;
   int startY = 0;
@@ -278,9 +276,9 @@ static void ForEachTileUnderRect(const Rect& rect, int tileSize,
   }
 }
 
-// Looks up every tile of the retained fallback levels, L and up to three levels above it, inside the
-// viewport. Hits are touched regardless of whether the frame displays them, which is what keeps the
-// coarse levels from being evicted.
+// Looks up every tile of the retained fallback levels inside the viewport, levelCount levels in all
+// starting from L. Hits are touched regardless of whether the frame displays them, which is what
+// keeps the coarse levels from being evicted.
 static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
                                                            const BlankTileSet* blankTiles,
                                                            float zoomScale, const Rect& renderRect,
@@ -292,7 +290,8 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
   for (int i = 0; i < levelCount; ++i) {
     TreeLevelCoverage coverage = {};
     coverage.level = baseLevel + i;
-    coverage.zoomToRaster = GetTileRasterScale(coverage.level) / zoomScale;
+    coverage.rasterScale = GetTileRasterScale(coverage.level);
+    coverage.zoomToRaster = coverage.rasterScale / zoomScale;
     auto rasterRect = coverage.toRaster(renderRect);
     coverage.startX = FloatFloorToInt(rasterRect.left / tileSizeFloat);
     coverage.startY = FloatFloorToInt(rasterRect.top / tileSizeFloat);
@@ -303,7 +302,7 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
     coverage.blanks.resize(cellCount, false);
     for (auto tileY = coverage.startY; tileY < coverage.startY + coverage.countY; ++tileY) {
       for (auto tileX = coverage.startX; tileX < coverage.startX + coverage.countX; ++tileX) {
-        auto key = TileKey::MakeTree(tileX, tileY, coverage.level);
+        TileKey key = {tileX, tileY, coverage.rasterScale};
         auto tile = tilePool->find(key);
         if (tile != nullptr) {
           tilePool->touch(key);
@@ -373,10 +372,9 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
   });
 }
 
-static std::vector<std::shared_ptr<Tile>> GetGridTilesUnderRect(const TilePool* tilePool,
-                                                                int64_t scaleInt, int tileSize,
-                                                                const Rect& rect,
-                                                                bool* continuous) {
+static std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tilePool,
+                                                            float rasterScale, int tileSize,
+                                                            const Rect& rect, bool* continuous) {
   *continuous = false;
   if (rect.isEmpty()) {
     return {};
@@ -388,19 +386,19 @@ static std::vector<std::shared_ptr<Tile>> GetGridTilesUnderRect(const TilePool* 
   auto endY = FloatCeilToInt(rect.bottom / tileSizeFloat);
   auto requestCount = static_cast<size_t>(endX - startX) * static_cast<size_t>(endY - startY);
   std::vector<std::shared_ptr<Tile>> tiles = {};
-  if (requestCount < tilePool->size(TileType::Grid)) {
+  if (requestCount < tilePool->size()) {
     tiles.reserve(requestCount);
     for (auto tileY = startY; tileY < endY; ++tileY) {
       for (auto tileX = startX; tileX < endX; ++tileX) {
-        auto tile = tilePool->find(TileKey::MakeGrid(tileX, tileY, scaleInt));
+        auto tile = tilePool->find({tileX, tileY, rasterScale});
         if (tile != nullptr) {
           tiles.push_back(std::move(tile));
         }
       }
     }
   } else {
-    for (auto& key : tilePool->keysOf(TileType::Grid)) {
-      if (key.scaleInt == scaleInt && key.tileX >= startX && key.tileX < endX &&
+    for (auto& key : tilePool->keys()) {
+      if (key.rasterScale == rasterScale && key.tileX >= startX && key.tileX < endX &&
           key.tileY >= startY && key.tileY < endY) {
         tiles.push_back(tilePool->find(key));
       }
@@ -460,7 +458,6 @@ void DisplayList::setZoomScalePrecision(int precision) {
   _zoomScalePrecision = precision;
   _zoomScaleInt = ChangeZoomScalePrecision(_zoomScaleInt, oldPrecision, precision);
   lastZoomScaleInt = ChangeZoomScalePrecision(lastZoomScaleInt, oldPrecision, precision);
-  recycleGridTiles();
 }
 
 void DisplayList::setContentOffset(float offsetX, float offsetY) {
@@ -688,10 +685,8 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     resetCaches();
   }
   checkTileCount(surface);
-  const auto zoomChanged = lastZoomScaleInt != _zoomScaleInt;
-  // No draw task outlives a frame, so nothing references the grid tiles of the previous zoom scale.
-  if (zoomChanged) {
-    recycleGridTiles();
+  if (lastZoomScaleInt != _zoomScaleInt) {
+    blankTiles->dropStaleScales(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
   }
   auto tileTasks = invalidateTiles(dirtyRegions, GetViewportRect(surface, _contentOffset));
   std::vector<Rect> skippedRects = {};
@@ -702,56 +697,54 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     return renderDirect(surface, autoClear);
   }
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  std::vector<std::unique_ptr<BackgroundSnapshotMap>> levelSnapshots = {};
+  std::vector<std::unique_ptr<BackgroundSnapshotMap>> scaleSnapshots = {};
   std::vector<int> taskSnapshotIndex = {};
-  captureBackgroundsByLevel(surface, tileTasks, zoomScale, &levelSnapshots, &taskSnapshotIndex);
-  auto dirtyRects = drawTileTasks(tileTasks, levelSnapshots, taskSnapshotIndex, surface, zoomScale);
+  captureBackgroundsByScale(surface, tileTasks, &scaleSnapshots, &taskSnapshotIndex);
+  auto dirtyRects = drawTileTasks(tileTasks, scaleSnapshots, taskSnapshotIndex, surface, zoomScale);
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
   return dirtyRects;
 }
 
-void DisplayList::captureBackgroundsByLevel(
-    Surface* surface, const std::vector<DrawTask>& tileTasks, float zoomScale,
-    std::vector<std::unique_ptr<BackgroundSnapshotMap>>* levelSnapshots,
+void DisplayList::captureBackgroundsByScale(
+    Surface* surface, const std::vector<DrawTask>& tileTasks,
+    std::vector<std::unique_ptr<BackgroundSnapshotMap>>* scaleSnapshots,
     std::vector<int>* taskSnapshotIndex) const {
   // Each capture serves all tiles of one raster scale, so a tile is captured with the density it
-  // is drawn with. That is what lets tree tiles take part: their scale is 2^-level, not the
-  // current zoom.
-  levelSnapshots->clear();
+  // is drawn with.
+  scaleSnapshots->clear();
   taskSnapshotIndex->assign(tileTasks.size(), -1);
   if (_root->hasBackgroundStyle(1.0f)) {
-    // Group by level first: one capture transform cannot serve two raster scales.
-    std::vector<std::pair<int, std::vector<size_t>>> levels = {};
+    // Group by scale first: one capture transform cannot serve two raster scales.
+    std::vector<std::pair<float, std::vector<size_t>>> groups = {};
     for (size_t i = 0; i < tileTasks.size(); ++i) {
-      auto level = tileTasks[i].treeLevel();
-      auto it = std::find_if(levels.begin(), levels.end(),
-                             [level](const std::pair<int, std::vector<size_t>>& entry) {
-                               return entry.first == level;
+      auto rasterScale = tileTasks[i].rasterScale();
+      auto it = std::find_if(groups.begin(), groups.end(),
+                             [rasterScale](const std::pair<float, std::vector<size_t>>& entry) {
+                               return entry.first == rasterScale;
                              });
-      if (it == levels.end()) {
-        levels.push_back({level, {i}});
+      if (it == groups.end()) {
+        groups.push_back({rasterScale, {i}});
       } else {
         it->second.push_back(i);
       }
     }
-    for (const auto& levelEntry : levels) {
-      auto level = levelEntry.first;
-      auto rasterScale = level == EXACT_LEVEL ? zoomScale : GetTileRasterScale(level);
+    for (const auto& group : groups) {
+      auto rasterScale = group.first;
       if (FloatNearlyZero(rasterScale)) {
         continue;
       }
-      std::vector<Rect> levelRects = {};
-      levelRects.reserve(levelEntry.second.size());
-      for (auto index : levelEntry.second) {
-        levelRects.push_back(tileTasks[index].tileRect());
+      std::vector<Rect> groupRects = {};
+      groupRects.reserve(group.second.size());
+      for (auto index : group.second) {
+        groupRects.push_back(tileTasks[index].tileRect());
       }
-      // One capture serves every tile of this level: the capturer culls the layers no background
+      // One capture serves every tile of this scale: the capturer culls the layers no background
       // style samples inside the rects it covers, so a capture spanning more than the tiles that
       // need it costs the surface, not the drawing.
-      auto map = captureBackgrounds(surface, levelRects, Matrix::MakeScale(rasterScale));
-      auto snapshotIndex = static_cast<int>(levelSnapshots->size());
-      levelSnapshots->push_back(std::move(map));
-      for (auto index : levelEntry.second) {
+      auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale));
+      auto snapshotIndex = static_cast<int>(scaleSnapshots->size());
+      scaleSnapshots->push_back(std::move(map));
+      for (auto index : group.second) {
         (*taskSnapshotIndex)[index] = snapshotIndex;
       }
     }
@@ -760,26 +753,25 @@ void DisplayList::captureBackgroundsByLevel(
 
 std::vector<Rect> DisplayList::drawTileTasks(
     const std::vector<DrawTask>& tileTasks,
-    const std::vector<std::unique_ptr<BackgroundSnapshotMap>>& levelSnapshots,
+    const std::vector<std::unique_ptr<BackgroundSnapshotMap>>& scaleSnapshots,
     const std::vector<int>& taskSnapshotIndex, Surface* surface, float zoomScale) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   for (size_t taskIndex = 0; taskIndex < tileTasks.size(); ++taskIndex) {
     const auto& task = tileTasks[taskIndex];
-    auto isTreeTask = task.treeLevel() != EXACT_LEVEL;
     auto snapshotIndex = taskSnapshotIndex[taskIndex];
     auto* snapshots =
-        snapshotIndex >= 0 ? levelSnapshots[static_cast<size_t>(snapshotIndex)].get() : nullptr;
+        snapshotIndex >= 0 ? scaleSnapshots[static_cast<size_t>(snapshotIndex)].get() : nullptr;
     auto hasContent = drawTileTask(task, snapshots);
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
     }
-    // A grid task reports its tileRect in the zoom grid, while a tree task reports it in the raster
-    // grid of its own level. Scale the tree rect to the zoom grid first, then shift both by the
-    // content offset to reach surface pixels, which is where this frame reports its dirty rects.
+    // A task reports its tileRect in the raster grid of its own scale. Scale it to the zoom grid
+    // first, then shift it by the content offset to reach surface pixels, which is where this frame
+    // reports its dirty rects.
     auto dirtyRect = task.tileRect();
-    if (isTreeTask) {
-      auto displayScale = zoomScale / GetTileRasterScale(task.treeLevel());
+    auto displayScale = zoomScale / task.rasterScale();
+    if (displayScale != 1.0f) {
       dirtyRect.scale(displayScale, displayScale);
     }
     dirtyRect.offset(_contentOffset.x, _contentOffset.y);
@@ -825,29 +817,17 @@ void DisplayList::checkTileCount(Surface* renderSurface) {
   }
   totalTileCount = static_cast<int>(total);
   // The grid is what draws this frame, so the fallback levels only get the slots it does not need.
-  minGridTileCount = std::min(gridTiles, total);
-  treeLevelCount = ComputeTreeLevelCount(total, minGridTileCount, treeTiles);
-  minTreeTileCount = TreeLevelTileCount(treeLevelCount, treeTiles);
-  // Splitting by demand gives both types the same safety factor at any aspect ratio.
-  auto treeRatio = static_cast<double>(treeTiles) / static_cast<double>(treeTiles + gridTiles);
-  auto treeQuota = static_cast<size_t>(std::lround(static_cast<double>(total) * treeRatio));
-  if (treeLevelCount == 0) {
-    // Not even the finest level fits next to the grid, so the pool keeps nothing for fallbacks.
-    treeQuota = 0;
-  } else {
-    // The fallback levels keep their floor and leave the grid its demand. ComputeTreeLevelCount()
-    // picked the level count so that the floor fits in what the grid does not need.
-    treeQuota = std::clamp(treeQuota, minTreeTileCount, total - minGridTileCount);
-  }
-  tilePool->setQuota(TileType::Tree, treeQuota);
-  tilePool->setQuota(TileType::Grid, total - treeQuota);
+  // The pool does not split the slots any further: whatever the current frame needs is touched and
+  // held before it allocates, so eviction only reaches the tiles it does not need.
+  auto gridDemand = std::min(gridTiles, total);
+  treeLevelCount = keepsFallbacks ? ComputeTreeLevelCount(total, gridDemand, treeTiles) : 0;
   // Immediate keeps no fallback level by design, so only the modes that want them report a pool
   // too small to hold them.
   if (keepsFallbacks && (gridTiles > total || treeLevelCount < MAX_TREE_LEVEL_COUNT)) {
     LOGI(
         "DisplayList::checkTileCount() %dx%d limits the pool to %zu tiles, %zu for the grid and "
         "%d fallback level(s).",
-        width, height, total, minGridTileCount, treeLevelCount);
+        width, height, total, gridDemand, treeLevelCount);
   }
   blankTiles->setMaxCount(BLANK_MARKS_PER_TILE * total);
 }
@@ -858,8 +838,7 @@ std::vector<DrawTask> DisplayList::invalidateTiles(const std::vector<Rect>& dirt
     return {};
   }
   std::vector<DrawTask> tileTasks = {};
-  invalidateCurrentGridTiles(dirtyRegions, viewportRect, &tileTasks);
-  invalidateTreeTiles(dirtyRegions, viewportRect, &tileTasks);
+  invalidateCachedTiles(dirtyRegions, viewportRect, &tileTasks);
   invalidateBlankTiles(dirtyRegions);
   return tileTasks;
 }
@@ -868,45 +847,82 @@ void DisplayList::invalidateBlankTiles(const std::vector<Rect>& dirtyRegions) {
   if (blankTiles->size() == 0) {
     return;
   }
-  auto gridScale = blankTiles->gridScale();
-  if (gridScale != 0) {
-    auto group = TileKey::MakeGrid(0, 0, gridScale);
-    auto zoomMatrix = Matrix::MakeScale(ToZoomScaleFloat(gridScale, _zoomScalePrecision));
-    for (auto& dirtyRect : MapDirtyRegions(dirtyRegions, zoomMatrix)) {
-      blankTiles->eraseUnderRect(group, dirtyRect, _tileSize);
-    }
-  }
-  for (auto level : blankTiles->treeLevels()) {
-    auto group = TileKey::MakeTree(0, 0, level);
-    auto rasterMatrix = Matrix::MakeScale(GetTileRasterScale(level));
-    for (auto& dirtyRect : MapDirtyRegions(dirtyRegions, rasterMatrix)) {
-      blankTiles->eraseUnderRect(group, dirtyRect, _tileSize);
+  for (auto rasterScale : blankTiles->scales()) {
+    for (auto& dirtyRect : MapDirtyRegions(dirtyRegions, Matrix::MakeScale(rasterScale))) {
+      blankTiles->eraseUnderRect(rasterScale, dirtyRect, _tileSize);
     }
   }
 }
 
-void DisplayList::invalidateTreeTiles(const std::vector<Rect>& dirtyRegions,
-                                      const Rect& viewportRect, std::vector<DrawTask>* tileTasks) {
-  if (tilePool->size(TileType::Tree) == 0) {
+void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
+                                        const Rect& viewportRect,
+                                        std::vector<DrawTask>* tileTasks) {
+  auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
+  auto dirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(zoomScale), true);
+  for (auto& dirtyRect : dirtyRects) {
+    bool continuous = false;
+    auto tiles = GetTilesUnderRect(tilePool.get(), zoomScale, _tileSize, dirtyRect, &continuous);
+    if (continuous && viewportRect.contains(dirtyRect)) {
+      // A patch that covers whole tiles can be judged blank like a full rasterization, but only
+      // when it covers every tile of the task.
+      auto coversTiles = std::all_of(tiles.begin(), tiles.end(), [&](const auto& tile) {
+        return dirtyRect.contains(tile->getTileRect(_tileSize));
+      });
+      DrawTask task(std::move(tiles), _tileSize, dirtyRect);
+      task.setRasterScale(zoomScale);
+      task.setCoversTiles(coversTiles);
+      tileTasks->push_back(std::move(task));
+      continue;
+    }
+    for (auto& tile : tiles) {
+      auto tileRect = tile->getTileRect(_tileSize);
+      if (!Rect::Intersects(tileRect, viewportRect)) {
+        // Dirty content outside the viewport only invalidates the tile: rasterizing it now would
+        // touch pixels nobody sees, while keeping it would leave stale content behind for the next
+        // time it scrolls back into view.
+        if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, zoomScale})) {
+          emptyTiles.push_back(std::move(recycled));
+        }
+        continue;
+      }
+      auto drawRect = tileRect;
+      // The unclipped dirty rect is used here so that a tile straddling the viewport edge does not
+      // keep stale pixels in the part outside the viewport.
+      if (drawRect.intersect(dirtyRect)) {
+        DrawTask task(tile, _tileSize, drawRect);
+        task.setRasterScale(zoomScale);
+        task.setCoversTiles(drawRect == tileRect);
+        tileTasks->push_back(std::move(task));
+      }
+    }
+  }
+  if (tilePool->size() == 0) {
     return;
   }
-  auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  auto baseLevel = GetTileLevel(zoomScale);
-  struct LevelDirtyRects {
+  // Every other scale is a fallback level or a leftover of an earlier zoom. Only the coarsest
+  // retained level is patched, because the finer fallbacks are not drawn while the current scale
+  // covers every cell: patching them would replay the whole scene for pixels nobody sees. They are
+  // dropped here instead and rebuilt by the chain top-up once the current scale is settled, and a
+  // leftover is dropped because nothing shows it until the zoom returns to its scale.
+  auto coarsestScale =
+      treeLevelCount > 0 ? GetTileRasterScale(GetTileLevel(zoomScale) + treeLevelCount - 1) : 0.0f;
+  struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
     Rect viewportRect = {};
   };
-  std::unordered_map<int, LevelDirtyRects> rectsByLevel = {};
+  std::unordered_map<float, ScaleDirtyRects> rectsByScale = {};
   std::vector<TileKey> dirtyKeys = {};
-  for (auto& key : tilePool->keysOf(TileType::Tree)) {
-    auto result = rectsByLevel.find(key.level);
-    if (result == rectsByLevel.end()) {
-      auto rasterScale = GetTileRasterScale(key.level);
-      LevelDirtyRects rects = {};
-      rects.dirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(rasterScale));
+  for (auto& key : tilePool->keys()) {
+    if (key.rasterScale == zoomScale) {
+      continue;
+    }
+    auto result = rectsByScale.find(key.rasterScale);
+    if (result == rectsByScale.end()) {
+      ScaleDirtyRects rects = {};
+      rects.dirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(key.rasterScale));
       rects.viewportRect = viewportRect;
-      rects.viewportRect.scale(rasterScale / zoomScale, rasterScale / zoomScale);
-      result = rectsByLevel.emplace(key.level, std::move(rects)).first;
+      rects.viewportRect.scale(key.rasterScale / zoomScale, key.rasterScale / zoomScale);
+      result = rectsByScale.emplace(key.rasterScale, std::move(rects)).first;
     }
     auto tileRect =
         Rect::MakeXYWH(key.tileX * _tileSize, key.tileY * _tileSize, _tileSize, _tileSize);
@@ -916,11 +932,7 @@ void DisplayList::invalidateTreeTiles(const std::vector<Rect>& dirtyRegions,
             [&tileRect](const Rect& dirtyRect) { return Rect::Intersects(tileRect, dirtyRect); })) {
       continue;
     }
-    // Only the coarsest level is patched, because the finer fallbacks are not drawn while the
-    // grid covers every cell: patching them would replay the whole scene for pixels nobody sees.
-    // They are dropped here instead and rebuilt by the chain top-up once the grid is settled.
-    const auto coarsestLevel = baseLevel + treeLevelCount - 1;
-    if (key.level != coarsestLevel || !Rect::Intersects(tileRect, rects.viewportRect)) {
+    if (key.rasterScale != coarsestScale || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
       continue;
     }
@@ -929,7 +941,7 @@ void DisplayList::invalidateTreeTiles(const std::vector<Rect>& dirtyRegions,
       auto drawRect = tileRect;
       if (drawRect.intersect(dirtyRect)) {
         DrawTask task(tile, _tileSize, drawRect);
-        task.setTreeLevel(key.level);
+        task.setRasterScale(key.rasterScale);
         task.setCoversTiles(drawRect == tileRect);
         tileTasks->push_back(std::move(task));
       }
@@ -945,118 +957,24 @@ void DisplayList::invalidateTreeTiles(const std::vector<Rect>& dirtyRegions,
 void DisplayList::recycleCurrentTileTasks(const std::vector<DrawTask>& tileTasks) {
   for (auto& task : tileTasks) {
     for (auto& tile : task.getTiles()) {
-      auto key = task.treeLevel() == EXACT_LEVEL
-                     ? TileKey::MakeGrid(tile->tileX, tile->tileY, _zoomScaleInt)
-                     : TileKey::MakeTree(tile->tileX, tile->tileY, task.treeLevel());
-      if (auto recycled = tilePool->erase(key)) {
+      if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, task.rasterScale()})) {
         emptyTiles.push_back(std::move(recycled));
       }
     }
   }
 }
 
-// Returns the tree level a zoom scale rasterizes at exactly, or EXACT_LEVEL when the zoom sits
-// between two levels. The comparison runs on the quantized scale, so it does not depend on float
-// equality.
-static int CoincidentTreeLevel(int64_t zoomScaleInt, int64_t precision) {
-  auto level = GetTileLevel(ToZoomScaleFloat(zoomScaleInt, precision));
-  return ToZoomScaleInt(GetTileRasterScale(level), precision) == zoomScaleInt ? level : EXACT_LEVEL;
-}
-
-void DisplayList::recycleGridTiles() {
-  handOverGridTiles();
-  auto tiles = tilePool->clear(TileType::Grid);
-  emptyTiles.insert(emptyTiles.end(), tiles.begin(), tiles.end());
-  blankTiles->clearGrid();
-}
-
-void DisplayList::handOverGridTiles() {
-  // Every grid tile carries the scale it was selected at, so one check covers the whole set. Only
-  // tiles whose own scale is exactly a tree level's raster scale, at a level the new zoom keeps, can
-  // serve as that level's fallback: they already show what the level would. Re-keying keeps one
-  // tile and one slot.
-  const auto& gridKeys = tilePool->keysOf(TileType::Grid);
-  if (gridKeys.empty() || gridKeys.front().scaleInt != lastZoomScaleInt) {
-    return;
-  }
-  auto level = CoincidentTreeLevel(lastZoomScaleInt, _zoomScalePrecision);
-  auto newLevel = GetTileLevel(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
-  if (level < newLevel || level >= newLevel + treeLevelCount) {
-    return;
-  }
-  auto keys = std::vector<TileKey>(gridKeys.begin(), gridKeys.end());
-  for (const auto& key : keys) {
-    auto tile = tilePool->erase(key);
-    if (tile == nullptr) {
-      continue;
-    }
-    auto treeKey = TileKey::MakeTree(key.tileX, key.tileY, level);
-    // A tile of that level already covers the cell when the viewport moved within the old zoom. Both
-    // copies hold the same content, so the grid one takes the key.
-    auto covered = tilePool->erase(treeKey);
-    if (covered != nullptr) {
-      emptyTiles.push_back(std::move(covered));
-    }
-    tilePool->insert(treeKey, std::move(tile));
-  }
-}
-
 void DisplayList::recycleBlankTiles(const DrawTask& task) {
+  auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
   for (auto& tile : task.getTiles()) {
-    auto key = task.treeLevel() == EXACT_LEVEL
-                   ? TileKey::MakeGrid(tile->tileX, tile->tileY, _zoomScaleInt)
-                   : TileKey::MakeTree(tile->tileX, tile->tileY, task.treeLevel());
+    TileKey key = {tile->tileX, tile->tileY, task.rasterScale()};
     if (tilePool->erase(key) == nullptr) {
       continue;
     }
     // The slot stays valid for the rest of this frame: it is only rewritten when a later frame
     // takes it from the free list.
     emptyTiles.push_back(tile);
-    blankTiles->insert(key);
-  }
-}
-
-void DisplayList::invalidateCurrentGridTiles(const std::vector<Rect>& dirtyRegions,
-                                             const Rect& viewportRect,
-                                             std::vector<DrawTask>* tileTasks) {
-  auto zoomMatrix = Matrix::MakeScale(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
-  auto dirtyRects = MapDirtyRegions(dirtyRegions, zoomMatrix, true);
-  for (auto& dirtyRect : dirtyRects) {
-    bool continuous = false;
-    auto tiles =
-        GetGridTilesUnderRect(tilePool.get(), _zoomScaleInt, _tileSize, dirtyRect, &continuous);
-    if (continuous && viewportRect.contains(dirtyRect)) {
-      // A patch that covers whole tiles can be judged blank like a full rasterization, but only
-      // when it covers every tile of the task.
-      auto coversTiles = std::all_of(tiles.begin(), tiles.end(), [&](const auto& tile) {
-        return dirtyRect.contains(tile->getTileRect(_tileSize));
-      });
-      DrawTask task(std::move(tiles), _tileSize, dirtyRect);
-      task.setCoversTiles(coversTiles);
-      tileTasks->push_back(std::move(task));
-      continue;
-    }
-    for (auto& tile : tiles) {
-      auto tileRect = tile->getTileRect(_tileSize);
-      if (!Rect::Intersects(tileRect, viewportRect)) {
-        // Dirty content outside the viewport only invalidates the tile: rasterizing it now would
-        // touch pixels nobody sees, while keeping it would leave stale content behind for the next
-        // time it scrolls back into view.
-        auto key = TileKey::MakeGrid(tile->tileX, tile->tileY, _zoomScaleInt);
-        if (auto recycled = tilePool->erase(key)) {
-          emptyTiles.push_back(std::move(recycled));
-        }
-        continue;
-      }
-      auto drawRect = tileRect;
-      // The unclipped dirty rect is used here so that a tile straddling the viewport edge does not
-      // keep stale pixels in the part outside the viewport.
-      if (drawRect.intersect(dirtyRect)) {
-        DrawTask task(tile, _tileSize, drawRect);
-        task.setCoversTiles(drawRect == tileRect);
-        tileTasks->push_back(std::move(task));
-      }
-    }
+    blankTiles->insert(key, zoomScale);
   }
 }
 
@@ -1099,6 +1017,10 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   std::vector<DrawTask> screenTasks = {};
   auto tileCount = static_cast<size_t>(endX - startX) * static_cast<size_t>(endY - startY);
   screenTasks.reserve(tileCount);
+  // Every tile this frame needs is looked up, touched and held before the frame asks the pool for a
+  // free slot. The pool evicts neither held tiles nor, as long as the capacity covers the demand,
+  // the recently touched ones, which is what keeps the viewport safe without per-role quotas. A new
+  // allocation must not be added above this point.
   std::vector<TreeLevelCoverage> coverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
@@ -1114,7 +1036,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   missingGrids.reserve(tileCount);
   auto sortedTiles = GetSortedTiles(startX, endX, startY, endY, _tileSize, mousePosition);
   for (const auto& grid : sortedTiles) {
-    auto key = TileKey::MakeGrid(grid.first, grid.second, _zoomScaleInt);
+    TileKey key = {grid.first, grid.second, zoomScale};
     auto tile = tilePool->find(key);
     if (tile != nullptr) {
       tilePool->touch(key);
@@ -1249,17 +1171,12 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       const bool mayRefine = tileTasks->empty();
       const bool gridComplete = missingGrids.empty();
       // Once the grid is complete, the budget tops up the retained levels from the second coarsest
-      // down to L. The coarsest level itself is left to pass 1, and L is left out when the grid is
-      // rasterized at exactly its scale: those cells are already on screen, and recycling the grid
-      // hands them to L for the next zoom.
+      // down to L. The coarsest level itself is left to pass 1.
       auto chainBudget = gridComplete ? std::max(_maxTilesRefinedPerFrame, 0) : 0;
-      const bool gridIsLevelL =
-          CoincidentTreeLevel(_zoomScaleInt, _zoomScalePrecision) != EXACT_LEVEL;
-      const int finestIndex = gridIsLevelL ? 1 : 0;
       size_t chainRefined = 0;
       if (mayRefine) {
         // coverages[0] is L and the last entry is the coarsest retained level.
-        for (int index = treeLevelCount - 2; index >= finestIndex && chainBudget > 0; --index) {
+        for (int index = treeLevelCount - 2; index >= 0 && chainBudget > 0; --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           auto cells = CollectMissingTreeTiles(coverage, {renderRect}, _tileSize);
           if (cells.empty()) {
@@ -1278,7 +1195,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // loop alive, so only a complete one needs the scan.
       bool chainPending = false;
       if (gridComplete) {
-        for (int index = treeLevelCount - 2; index >= finestIndex; --index) {
+        for (int index = treeLevelCount - 2; index >= 0; --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           if (!CollectMissingTreeTiles(coverage, {renderRect}, _tileSize).empty()) {
             chainPending = true;
@@ -1294,7 +1211,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         hasZoomBlurTiles = true;
       }
     }
-    freeTiles = getFreeTiles(surface, TileType::Grid, dirtyGrids.size());
+    freeTiles = getFreeTiles(surface, dirtyGrids.size());
     if (freeTiles.size() < dirtyGrids.size()) {
       if (!useFallback) {
         emptyTiles.insert(emptyTiles.end(), freeTiles.begin(), freeTiles.end());
@@ -1328,18 +1245,20 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     taskTiles.push_back(tile);
     auto tileRect = tile->getTileRect(_tileSize, &renderRect);
     screenTasks.emplace_back(tile, _tileSize, tileRect);
-    tilePool->insert(TileKey::MakeGrid(tile->tileX, tile->tileY, _zoomScaleInt), tile);
+    tilePool->insert({tile->tileX, tile->tileY, zoomScale}, tile);
   }
   if (continuous) {
     // If we have continuous tiles, we can draw a single rectangle for the entire area.
     auto drawRect = Rect::MakeXYWH(startX * _tileSize, startY * _tileSize,
                                    (endX - startX) * _tileSize, (endY - startY) * _tileSize);
     DrawTask task(std::move(freeTiles), _tileSize, drawRect);
+    task.setRasterScale(zoomScale);
     task.setCoversTiles(true);
     tileTasks->push_back(std::move(task));
   } else {
     for (auto& tile : taskTiles) {
       DrawTask task(tile, _tileSize);
+      task.setRasterScale(zoomScale);
       task.setCoversTiles(true);
       tileTasks->push_back(std::move(task));
     }
@@ -1354,15 +1273,15 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
   if (cells.empty()) {
     return 0;
   }
-  auto treeTiles = getFreeTiles(surface, TileType::Tree, cells.size());
+  auto treeTiles = getFreeTiles(surface, cells.size());
   for (size_t i = 0; i < treeTiles.size(); ++i) {
     auto& tile = treeTiles[i];
     tile->tileX = cells[i].first;
     tile->tileY = cells[i].second;
-    tilePool->insert(TileKey::MakeTree(tile->tileX, tile->tileY, coverage->level), tile);
+    tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
     coverage->tileAt(tile->tileX, tile->tileY) = tile;
     DrawTask task(tile, _tileSize);
-    task.setTreeLevel(coverage->level);
+    task.setRasterScale(coverage->rasterScale);
     task.setCoversTiles(true);
     tileTasks->push_back(std::move(task));
   }
@@ -1370,7 +1289,7 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
 }
 
 std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* renderSurface,
-                                                             TileType type, size_t tileCount) {
+                                                             size_t tileCount) {
   std::vector<std::shared_ptr<Tile>> tiles = {};
   tiles.reserve(tileCount);
   while (emptyTiles.size() < tileCount && createEmptyTiles(renderSurface)) {
@@ -1379,40 +1298,13 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
   tiles.insert(tiles.end(), emptyTiles.end() - static_cast<std::ptrdiff_t>(emptyCount),
                emptyTiles.end());
   emptyTiles.resize(emptyTiles.size() - emptyCount);
-  auto evictInto = [&](TileType evictType, size_t count) {
-    auto evicted = tilePool->evict(evictType, std::min(count, tileCount - tiles.size()));
+  if (tiles.size() < tileCount) {
+    // The pool only evicts once no free slot is left and the capacity is reached, so the tiles of
+    // an earlier zoom scale stay as long as there is room for them. The tiles this frame needs are
+    // held by its tasks and coverages, so they are never handed out here.
+    auto evicted = tilePool->evict(tileCount - tiles.size(),
+                                   ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
-  };
-  const auto otherType = type == TileType::Grid ? TileType::Tree : TileType::Grid;
-  if (tilePool->size(otherType) > tilePool->quota(otherType)) {
-    evictInto(otherType, tilePool->size(otherType) - tilePool->quota(otherType));
-  }
-  evictInto(type, tileCount);
-  if (tiles.size() == tileCount) {
-    return tiles;
-  }
-  if (type == TileType::Tree) {
-    // A tree tile outranks the grid because it cannot be recovered retroactively: a missing grid
-    // tile is rasterized again on demand, or shown through a fallback, while a fallback that was
-    // never prepared makes the next zoom rasterize a coarser level on the spot, which is the frame
-    // drop this pool exists to avoid. The grid still keeps the slots this frame needs to cover the
-    // viewport, so preparing a fallback can never leave a hole on screen; eviction only reaches
-    // tiles nothing references. The grid can borrow back down to the fallback coverage through the
-    // branch below.
-    auto gridCount = tilePool->size(TileType::Grid);
-    auto gridFloor = std::min(minGridTileCount, gridCount);
-    if (gridCount > gridFloor) {
-      evictInto(TileType::Grid, std::min(tileCount, gridCount - gridFloor));
-    }
-    return tiles;
-  }
-  // Grid tiles may borrow from the tree tiles as long as the grid stays within its quota and the
-  // tree levels can still cover the viewport.
-  auto gridCount = tilePool->size(TileType::Grid) + tiles.size();
-  auto gridQuota = tilePool->quota(TileType::Grid);
-  auto treeCount = tilePool->size(TileType::Tree);
-  if (gridCount < gridQuota && treeCount > minTreeTileCount) {
-    evictInto(TileType::Tree, std::min(gridQuota - gridCount, treeCount - minTreeTileCount));
   }
   return tiles;
 }
@@ -1528,9 +1420,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snap
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   AutoCanvasRestore autoRestore(canvas);
-  auto rasterScale = task.treeLevel() == EXACT_LEVEL
-                         ? ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision)
-                         : GetTileRasterScale(task.treeLevel());
+  auto rasterScale = task.rasterScale();
   DEBUG_ASSERT(rasterScale != 0.0f);
   auto viewMatrix = Matrix::MakeScale(rasterScale);
   auto& tileRect = task.tileRect();
@@ -1624,8 +1514,7 @@ Matrix DisplayList::getViewMatrix() const {
 }
 
 void DisplayList::resetCaches() {
-  tilePool->clear(TileType::Grid);
-  tilePool->clear(TileType::Tree);
+  tilePool->clear();
   blankTiles->clear();
   surfaceCaches = {};
   totalTileCount = 0;

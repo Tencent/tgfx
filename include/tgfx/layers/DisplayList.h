@@ -28,7 +28,6 @@ class Tile;
 class TilePool;
 class BlankTileSet;
 class DrawTask;
-enum class TileType;
 struct BackgroundSnapshotMap;
 struct TreeLevelCoverage;
 
@@ -219,7 +218,7 @@ class DisplayList {
    * A smaller tile needs more slots for the same viewport and a larger one needs fewer, so the
    * reserved amount changes with this value: 128 pixels reserves about 128 MB for a phone-sized
    * surface and 512 pixels about 256 MB. Changing this value or the surface size recomputes the
-   * quotas, so set it before rendering rather than per frame.
+   * capacity, so set it before rendering rather than per frame.
    *
    * TileUpdateMode::Immediate keeps no fallback level, so it reserves about a third of the amounts
    * in the table; setMaxTileCount() lowers them further.
@@ -377,8 +376,6 @@ class DisplayList {
   int totalTileCount = 0;
   int lastSurfaceWidth = 0;
   int lastSurfaceHeight = 0;
-  size_t minTreeTileCount = 0;
-  size_t minGridTileCount = 0;
   int treeLevelCount = 0;
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
@@ -399,19 +396,12 @@ class DisplayList {
   std::vector<DrawTask> invalidateTiles(const std::vector<Rect>& dirtyRegions,
                                         const Rect& viewportRect);
 
-  void invalidateCurrentGridTiles(const std::vector<Rect>& dirtyRegions, const Rect& viewportRect,
-                                  std::vector<DrawTask>* tileTasks);
-
-  void invalidateTreeTiles(const std::vector<Rect>& dirtyRegions, const Rect& viewportRect,
-                           std::vector<DrawTask>* tileTasks);
+  void invalidateCachedTiles(const std::vector<Rect>& dirtyRegions, const Rect& viewportRect,
+                             std::vector<DrawTask>* tileTasks);
 
   void invalidateBlankTiles(const std::vector<Rect>& dirtyRegions);
 
   void recycleCurrentTileTasks(const std::vector<DrawTask>& tileTasks);
-
-  void recycleGridTiles();
-
-  void handOverGridTiles();
 
   void recycleBlankTiles(const DrawTask& task);
 
@@ -421,8 +411,7 @@ class DisplayList {
   size_t rasterizeTreeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
                             TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks);
 
-  std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, TileType type,
-                                                  size_t tileCount);
+  std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
 
   std::vector<std::shared_ptr<Tile>> createContinuousTiles(const Surface* renderSurface,
                                                            int requestCountX, int requestCountY);
@@ -435,14 +424,14 @@ class DisplayList {
 
   bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const;
 
-  void captureBackgroundsByLevel(
-      Surface* surface, const std::vector<DrawTask>& tileTasks, float zoomScale,
-      std::vector<std::unique_ptr<BackgroundSnapshotMap>>* levelSnapshots,
+  void captureBackgroundsByScale(
+      Surface* surface, const std::vector<DrawTask>& tileTasks,
+      std::vector<std::unique_ptr<BackgroundSnapshotMap>>* scaleSnapshots,
       std::vector<int>* taskSnapshotIndex) const;
 
   std::vector<Rect> drawTileTasks(
       const std::vector<DrawTask>& tileTasks,
-      const std::vector<std::unique_ptr<BackgroundSnapshotMap>>& levelSnapshots,
+      const std::vector<std::unique_ptr<BackgroundSnapshotMap>>& scaleSnapshots,
       const std::vector<int>& taskSnapshotIndex, Surface* surface, float zoomScale);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,

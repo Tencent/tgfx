@@ -25,12 +25,30 @@
 #include "utils/TestUtils.h"
 
 namespace tgfx {
-static TileKey GridKey(int tileX) {
-  return TileKey::MakeGrid(tileX, 0, 1000);
+static TileKey Key(int tileX, float rasterScale = 1.0f) {
+  return {tileX, 0, rasterScale};
 }
 
-static TileKey TreeKey(int tileX, int level = 0) {
-  return TileKey::MakeTree(tileX, 0, level);
+static size_t CountTilesAtScale(const TilePool* pool, float rasterScale) {
+  size_t count = 0;
+  for (auto& key : pool->keys()) {
+    if (key.rasterScale == rasterScale) {
+      count++;
+    }
+  }
+  return count;
+}
+
+// Counts the tiles of the tree levels, leaving out those of the current zoom scale when it is a
+// level's raster scale itself.
+static size_t CountLevelTiles(const TilePool* pool, float currentScale) {
+  size_t count = 0;
+  for (auto& key : pool->keys()) {
+    if (key.rasterScale != currentScale && IsTileLevelScale(key.rasterScale)) {
+      count++;
+    }
+  }
+  return count;
 }
 
 TGFX_TEST(TilePoolTest, LevelForZoomScale) {
@@ -50,59 +68,99 @@ TGFX_TEST(TilePoolTest, LevelForZoomScale) {
   EXPECT_EQ(GetTileRasterScale(3), 0.125f);
 }
 
-TGFX_TEST(TilePoolTest, KeysKeepLevelsAndTypesApart) {
-  TilePool pool = {};
-  auto gridTile = std::make_shared<Tile>();
-  auto treeTile = std::make_shared<Tile>();
-  auto negativeTile = std::make_shared<Tile>();
-  pool.insert(GridKey(1), gridTile);
-  pool.insert(TreeKey(1), treeTile);
-  pool.insert(TileKey::MakeTree(-3, -5, -2), negativeTile);
-  EXPECT_EQ(pool.find(GridKey(1)), gridTile);
-  EXPECT_EQ(pool.find(TreeKey(1)), treeTile);
-  EXPECT_EQ(pool.find(TileKey::MakeTree(-3, -5, -2)), negativeTile);
-  EXPECT_EQ(pool.find(TreeKey(1, 1)), nullptr);
-  EXPECT_EQ(pool.size(TileType::Grid), 1u);
-  EXPECT_EQ(pool.size(TileType::Tree), 2u);
+TGFX_TEST(TilePoolTest, LevelScalesAreExactPowersOfTwo) {
+  for (int level = -12; level <= 12; ++level) {
+    int result = 0;
+    EXPECT_TRUE(IsTileLevelScale(GetTileRasterScale(level), &result)) << level;
+    EXPECT_EQ(result, level);
+  }
+  for (auto scale : {0.7f, 0.75f, 0.999f, 1.001f, 3.0f, 0.0f, -0.5f}) {
+    EXPECT_FALSE(IsTileLevelScale(scale)) << scale;
+  }
 }
 
-TGFX_TEST(TilePoolTest, EvictsLeastRecentlyUsedOfSameType) {
-  TilePool pool = {};
-  for (int i = 0; i < 3; ++i) {
-    pool.insert(GridKey(i), std::make_shared<Tile>());
-    pool.insert(TreeKey(i), std::make_shared<Tile>());
+// The current zoom scale and a tree level share one key only if the quantized zoom scale is the
+// level's raster scale bit for bit, whatever precision the display list uses.
+TGFX_TEST(TilePoolTest, QuantizedZoomScaleMatchesLevelScale) {
+  DisplayList displayList = {};
+  for (int precision : {1, 3, 7, 10, 100, 999, 1000, 1001, 1024, 3000, 100000}) {
+    displayList.setZoomScalePrecision(precision);
+    for (int level = -6; level <= 6; ++level) {
+      auto levelScale = GetTileRasterScale(level);
+      displayList.setZoomScale(levelScale);
+      EXPECT_EQ(displayList.zoomScale(), levelScale) << precision << " " << level;
+      EXPECT_EQ(TileKeyHash()(Key(0, displayList.zoomScale())), TileKeyHash()(Key(0, levelScale)));
+    }
   }
-  pool.touch(GridKey(0));
-  auto evicted = pool.evict(TileType::Grid, 1);
+}
+
+TGFX_TEST(TilePoolTest, KeysKeepScalesApart) {
+  TilePool pool = {};
+  auto exactTile = std::make_shared<Tile>();
+  auto levelTile = std::make_shared<Tile>();
+  auto negativeTile = std::make_shared<Tile>();
+  pool.insert(Key(1, 0.7f), exactTile);
+  pool.insert(Key(1, 1.0f), levelTile);
+  pool.insert({-3, -5, GetTileRasterScale(-2)}, negativeTile);
+  EXPECT_EQ(pool.find(Key(1, 0.7f)), exactTile);
+  EXPECT_EQ(pool.find(Key(1, 1.0f)), levelTile);
+  EXPECT_EQ(pool.find({-3, -5, 4.0f}), negativeTile);
+  EXPECT_EQ(pool.find(Key(1, 0.5f)), nullptr);
+  EXPECT_EQ(pool.size(), 3u);
+}
+
+TGFX_TEST(TilePoolTest, EvictsLeftoverScalesBeforeTheLeastRecentlyUsed) {
+  TilePool pool = {};
+  pool.insert(Key(0, 0.5f), std::make_shared<Tile>());
+  pool.insert(Key(1, 0.9f), std::make_shared<Tile>());
+  pool.insert(Key(2, 0.7f), std::make_shared<Tile>());
+  pool.insert(Key(3, 0.5f), std::make_shared<Tile>());
+  pool.touch(Key(0, 0.5f));
+  // From the least recently used: 1 at the current scale, 2 left over from an earlier zoom, then the
+  // level tiles 3 and 0. The leftover goes first although it is more recent.
+  auto evicted = pool.evict(1, 0.9f);
   EXPECT_EQ(evicted.size(), 1u);
-  EXPECT_EQ(pool.find(GridKey(1)), nullptr);
-  EXPECT_NE(pool.find(GridKey(0)), nullptr);
-  EXPECT_NE(pool.find(GridKey(2)), nullptr);
-  EXPECT_EQ(pool.size(TileType::Tree), 3u);
+  EXPECT_EQ(pool.find(Key(2, 0.7f)), nullptr);
+  // Everything else follows the LRU order, whatever role the tile plays.
+  pool.evict(1, 0.9f);
+  EXPECT_EQ(pool.find(Key(1, 0.9f)), nullptr);
+  pool.evict(1, 0.9f);
+  EXPECT_EQ(pool.find(Key(3, 0.5f)), nullptr);
+  EXPECT_NE(pool.find(Key(0, 0.5f)), nullptr);
+  EXPECT_EQ(pool.size(), 1u);
+
+  // The same scale is not a leftover while it is the current one.
+  pool.insert(Key(4, 0.7f), std::make_shared<Tile>());
+  pool.evict(1, 0.7f);
+  EXPECT_EQ(pool.find(Key(0, 0.5f)), nullptr);
+  EXPECT_NE(pool.find(Key(4, 0.7f)), nullptr);
 }
 
 TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
   TilePool pool = {};
   auto inUse = std::make_shared<Tile>();
-  pool.insert(TreeKey(0), inUse);
-  pool.insert(TreeKey(1), std::make_shared<Tile>());
-  auto evicted = pool.evict(TileType::Tree, 2);
+  auto leftoverInUse = std::make_shared<Tile>();
+  pool.insert(Key(0), inUse);
+  pool.insert(Key(1), std::make_shared<Tile>());
+  pool.insert(Key(2, 0.7f), leftoverInUse);
+  auto evicted = pool.evict(3, 1.0f);
   EXPECT_EQ(evicted.size(), 1u);
-  EXPECT_EQ(pool.find(TreeKey(0)), inUse);
-  EXPECT_EQ(pool.find(TreeKey(1)), nullptr);
+  EXPECT_EQ(pool.find(Key(0)), inUse);
+  EXPECT_EQ(pool.find(Key(1)), nullptr);
+  EXPECT_EQ(pool.find(Key(2, 0.7f)), leftoverInUse);
 }
 
 TGFX_TEST(TilePoolTest, EraseAndClearReturnTiles) {
   TilePool pool = {};
   auto tile = std::make_shared<Tile>();
-  pool.insert(GridKey(0), tile);
-  pool.insert(GridKey(1), std::make_shared<Tile>());
-  pool.insert(TreeKey(0), std::make_shared<Tile>());
-  EXPECT_EQ(pool.erase(GridKey(0)), tile);
-  EXPECT_EQ(pool.erase(GridKey(0)), nullptr);
-  EXPECT_EQ(pool.clear(TileType::Grid).size(), 1u);
-  EXPECT_EQ(pool.size(TileType::Grid), 0u);
-  EXPECT_EQ(pool.size(TileType::Tree), 1u);
+  pool.insert(Key(0), tile);
+  pool.insert(Key(1), std::make_shared<Tile>());
+  pool.insert(Key(0, 0.5f), std::make_shared<Tile>());
+  EXPECT_EQ(pool.erase(Key(0)), tile);
+  EXPECT_EQ(pool.erase(Key(0)), nullptr);
+  EXPECT_EQ(pool.clear().size(), 2u);
+  EXPECT_EQ(pool.size(), 0u);
+  EXPECT_TRUE(pool.keys().empty());
 }
 
 static std::shared_ptr<SolidLayer> MakeSolid(float width, float height, Color color) {
@@ -144,12 +202,13 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomWithoutBudgetFillsViewportFromTreeLevels) {
   // A zero budget never rasterizes the exact tiles while the viewport is still, so nothing pending
   // can progress and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 0u);
-                      auto treeCount = displayList->tilePool->size(TileType::Tree);
-                      EXPECT_GT(treeCount, 0u);
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 0u);
+                      auto levelCount = CountLevelTiles(pool, displayList->zoomScale());
+                      EXPECT_GT(levelCount, 0u);
                       // The second zoom reuses the absolute level 3 tiles rather than adding more.
                       displayList->setZoomScale(0.75f); displayList->render(surface.get());
-                      EXPECT_EQ(displayList->tilePool->size(TileType::Tree), treeCount));
+                      EXPECT_EQ(CountLevelTiles(pool, displayList->zoomScale()), levelCount));
 }
 
 TGFX_TEST(TilePoolTest, LeavingTiledModeDropsPendingFallbackWork) {
@@ -187,8 +246,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   displayList->setMaxTilesRefinedPerFrame(0);
   displayList->setBackgroundColor(Color::White());
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-  // Start at a zoom that is not a tree level' scale, so the next zoom recycles the grid instead of
-  // keeping it as a fallback.
+  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind cannot serve as
+  // a fallback.
   displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
 
@@ -202,8 +261,11 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   // Fast mode leaves those cells to the background and the zero budget leaves the grid empty, so no
   // frame would ever change them and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 0u);
-                      EXPECT_EQ(displayList->tilePool->size(TileType::Tree), 0u));
+  // The tiles of 0.6 stay in the pool while it has room, in case the zoom returns to it.
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 0u);
+                      EXPECT_EQ(CountLevelTiles(pool, displayList->zoomScale()), 0u);
+                      EXPECT_EQ(pool->size(), 4u));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
@@ -226,7 +288,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
     EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
   }
   EXPECT_FALSE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u));
+  TGFX_PRIVATE_ACCESS(
+      EXPECT_EQ(CountTilesAtScale(displayList->tilePool.get(), displayList->zoomScale()), 4u));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsFillAfterTheExactTiles) {
@@ -243,26 +306,27 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsFillAfterTheExactTiles) {
   displayList->render(surface.get());
 
   displayList->setZoomScale(0.7f);
-  size_t treeTiles = 0;
+  size_t levelTiles = 0;
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
     EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
     // Once the grid is complete the remaining frames only top up the fallback levels, two tiles at
     // a time.
-    TGFX_PRIVATE_ACCESS(auto count = displayList->tilePool->size(TileType::Tree);
-                        EXPECT_GE(count, treeTiles);
-                        if (displayList->tilePool->size(TileType::Grid) == 4u) {
-                          EXPECT_LE(count - treeTiles, 2u);
-                        } treeTiles = count);
+    TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                        auto zoomScale = displayList->zoomScale();
+                        auto count = CountLevelTiles(pool, zoomScale); EXPECT_GE(count, levelTiles);
+                        if (CountTilesAtScale(pool, zoomScale) == 4u) {
+                          EXPECT_LE(count - levelTiles, 2u);
+                        } levelTiles = count);
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   auto level = GetTileLevel(0.7f);
   // L+2 and L+1 are what the next zoom-in uses as its own L+3 and L+2, and they are filled whether
   // or not the idle fill goes all the way down to L.
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u);
-      EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, level + 1)), nullptr);
-      EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, level + 2)), nullptr));
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 4u);
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(level + 1)}), nullptr);
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(level + 2)}), nullptr));
 }
 
 // The first frame fills the grid in one go. A platform that only renders while the content changes
@@ -285,8 +349,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, FirstFramePreparesFallbackLevels) {
   EXPECT_FALSE(displayList->hasContentChanged());
   auto level = GetTileLevel(1.0f);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, level + 1)), nullptr);
-      EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, level + 2)), nullptr));
+      EXPECT_NE(displayList->tilePool->find({0, 0, GetTileRasterScale(level + 1)}), nullptr);
+      EXPECT_NE(displayList->tilePool->find({0, 0, GetTileRasterScale(level + 2)}), nullptr));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
@@ -307,7 +371,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
   // Stop as soon as the grid is complete, with the fallback levels half filled.
   for (int i = 0; i < 20 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
-    TGFX_PRIVATE_ACCESS(if (displayList->tilePool->size(TileType::Grid) == 4u) { break; });
+    TGFX_PRIVATE_ACCESS(if (CountTilesAtScale(displayList->tilePool.get(),
+                                              displayList->zoomScale()) == 4u) { break; });
   }
   EXPECT_TRUE(displayList->hasContentChanged());
 
@@ -322,7 +387,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
   EXPECT_FALSE(displayList->hasContentChanged());
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, ZoomChangeRecyclesGridTiles) {
+TGFX_TEST_PRIVATE(TilePoolTest, ZoomChangeKeepsEarlierScalesWhileThereIsRoom) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -333,14 +398,86 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomChangeRecyclesGridTiles) {
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(auto atlasCount = displayList->surfaceCaches.size();
-                      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u));
+                      EXPECT_EQ(displayList->tilePool->size(), 4u));
   for (auto zoomScale : {0.9f, 0.8f, 1.1f, 1.2f}) {
     displayList->setZoomScale(zoomScale);
     displayList->render(surface.get());
     EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
   }
-  // Slots from the previous zoom scale are reused, so zooming never allocates another atlas.
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->surfaceCaches.size(), atlasCount));
+  // The atlas still has free slots, so the tiles of every zoom scale stay, and zooming never
+  // allocates another atlas.
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 20u);
+                      EXPECT_EQ(displayList->surfaceCaches.size(), atlasCount));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, ZoomingBackReusesTheEarlierTiles) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  auto solid = MakeSolid(4096, 4096, Color::Red());
+  displayList->root()->addChild(solid);
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  auto scale = displayList->zoomScale();
+  std::shared_ptr<Tile> tile = nullptr;
+  TGFX_PRIVATE_ACCESS(tile = displayList->tilePool->find({0, 0, scale}));
+  ASSERT_NE(tile, nullptr);
+
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  // A gesture that comes back to the earlier zoom finds its tiles where it left them.
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  EXPECT_EQ(displayList->zoomScale(), scale);
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find({0, 0, scale}), tile));
+
+  // Content that changed while the zoom was elsewhere must not come back stale.
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  solid->setColor(Color::Blue());
+  displayList->render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find({0, 0, scale}), nullptr));
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_BLUE);
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(64);
+  displayList->root()->addChild(MakeSolid(20000, 20000, Color::Red()));
+  for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+  }
+  // Zoom through scales that are not a level's raster scale until the pool is full. Each scale
+  // keeps its grid, and the fallback levels around 1.0 stay because the eviction takes the earlier
+  // scales first.
+  float zoomScale = 1.0f;
+  for (int step = 0; step < 80; ++step) {
+    zoomScale += 0.003f;
+    displayList->setZoomScale(zoomScale);
+    for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
+      displayList->render(surface.get());
+    }
+  }
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      EXPECT_EQ(pool->size(), static_cast<size_t>(displayList->totalTileCount));
+                      EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 4u);
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(1)}), nullptr);
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(2)}), nullptr));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionInvalidatesTreeTiles) {
@@ -380,7 +517,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionPatchesFallbackTileInPlace) {
   // At 0.7 the viewport level is 0, so the only fallback tile drawn is level 3 at (0, 0).
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
-  auto key = TileKey::MakeTree(0, 0, 3);
+  TileKey key = {0, 0, GetTileRasterScale(3)};
   std::shared_ptr<Tile> tile = nullptr;
   TGFX_PRIVATE_ACCESS(tile = displayList->tilePool->find(key));
   ASSERT_NE(tile, nullptr);
@@ -406,18 +543,21 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   displayList->setTileUpdateMode(TileUpdateMode::Smooth);
   displayList->setMaxTilesRefinedPerFrame(0);
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-  // Start at a zoom that is not a tree level's scale, so the next zoom recycles the grid instead of
-  // keeping it as a fallback and no cell is covered.
+  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind are no fallback
+  // and no cell is covered.
   displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
+  auto leftoverScale = displayList->zoomScale();
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
   // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is cached but out of range.
   displayList->setZoomScale(4.0f);
   displayList->render(surface.get());
   std::shared_ptr<Tile> coarseTile = nullptr;
-  TGFX_PRIVATE_ACCESS(EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, 3)), nullptr);
-                      coarseTile = displayList->tilePool->find(TileKey::MakeTree(0, 0, 1)));
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
+                      EXPECT_NE(pool->find({0, 0, leftoverScale}), nullptr);
+                      coarseTile = pool->find({0, 0, GetTileRasterScale(1)}));
   ASSERT_NE(coarseTile, nullptr);
 
   auto blue = MakeSolid(20, 20, Color::Blue());
@@ -425,9 +565,11 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   displayList->root()->addChild(blue);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 80, 80), OPAQUE_BLUE);
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(displayList->tilePool->find(TileKey::MakeTree(0, 0, 3)), nullptr);
-      EXPECT_EQ(displayList->tilePool->find(TileKey::MakeTree(0, 0, 1)), coarseTile));
+  // The level outside the window and the tile left over from 0.6 are dropped rather than patched,
+  // while the coarsest retained level is patched in place.
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
+                      EXPECT_EQ(pool->find({0, 0, leftoverScale}), nullptr);
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(1)}), coarseTile));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, ImmediateReservesOnlyTheGrid) {
@@ -441,15 +583,15 @@ TGFX_TEST_PRIVATE(TilePoolTest, ImmediateReservesOnlyTheGrid) {
   auto surface = Surface::Make(context, 1080, 2400);
   ASSERT_NE(surface, nullptr);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->tilePool->quota(TileType::Tree), 0u);
+  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->treeLevelCount, 0);
                       EXPECT_GT(displayList->totalTileCount, 546));
 
   // Immediate keeps no fallback level, so the pool only has to hold the viewport at the current
   // zoom scale, which is one atlas for this surface.
   displayList->setTileUpdateMode(TileUpdateMode::Immediate);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 0u);
-                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 256u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->treeLevelCount, 0);
+                      EXPECT_EQ(displayList->totalTileCount, 256));
   EXPECT_EQ(ReadPixel(surface, 500, 1200), OPAQUE_RED);
 }
 
@@ -464,21 +606,21 @@ TGFX_TEST_PRIVATE(TilePoolTest, MaxTileCountCapsTheFallbackLevels) {
   auto surface = Surface::Make(context, 1080, 2400);
   ASSERT_NE(surface, nullptr);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->tilePool->quota(TileType::Tree), 0u));
+  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->treeLevelCount, 0));
 
   // One atlas leaves the viewport its tiles and no fallback level, so the pool keeps the grid only.
   displayList->setMaxTileCount(256);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 0u);
-                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 256u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->treeLevelCount, 0);
+                      EXPECT_EQ(displayList->totalTileCount, 256));
   EXPECT_EQ(ReadPixel(surface, 500, 1200), OPAQUE_RED);
 
   // A limit below one atlas cannot cover the viewport either, so the viewport wins: the pool keeps
   // the tiles the viewport needs, which still fit in that single atlas.
   displayList->setMaxTileCount(1);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 0u);
-                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 84u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->treeLevelCount, 0);
+                      EXPECT_EQ(displayList->totalTileCount, 84));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, WholeTilePatchRecyclesBlankTiles) {
@@ -497,21 +639,19 @@ TGFX_TEST_PRIVATE(TilePoolTest, WholeTilePatchRecyclesBlankTiles) {
   auto leftTile = MakeSolid(256, 256, Color::Red());
   displayList->root()->addChild(leftTile);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(auto scaleInt = displayList->_zoomScaleInt; EXPECT_NE(
-                          displayList->tilePool->find(TileKey::MakeGrid(0, 0, scaleInt)), nullptr);
-                      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u));
+  TGFX_PRIVATE_ACCESS(
+      auto pool = displayList->tilePool.get(); auto scale = displayList->zoomScale();
+      EXPECT_NE(pool->find({0, 0, scale}), nullptr); EXPECT_EQ(CountTilesAtScale(pool, scale), 4u));
 
   // Hiding the left layer dirties exactly the tile it covered, so the patch redraws that tile whole
   // and the empty result frees the slot instead of leaving it for the eviction.
   leftTile->setVisible(false);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(
-      auto patchedScaleInt = displayList->_zoomScaleInt;
-      EXPECT_EQ(displayList->tilePool->find(TileKey::MakeGrid(0, 0, patchedScaleInt)), nullptr);
-      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 3u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(pool->find({0, 0, scale}), nullptr);
+                      EXPECT_EQ(CountTilesAtScale(pool, scale), 3u));
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomHandsTheGridToTheTreeLevel) {
+TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomSharesTilesWithTheTreeLevel) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -522,22 +662,32 @@ TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomHandsTheGridToTheTreeLevel) {
   displayList->setTileUpdateMode(TileUpdateMode::Smooth);
   displayList->setMaxTilesRefinedPerFrame(4);
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-  // At 1.0 the grid is rasterized at exactly the raster scale of level 0, so level 0 adds nothing
-  // the grid does not already show and the chain leaves it out.
+  // At 1.0 the grid is rasterized at exactly the raster scale of level 0, so its tiles are the tiles
+  // of level 0: the chain finds the level complete and never draws it a second time.
   displayList->setZoomScale(1.0f);
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
   }
   EXPECT_FALSE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find(TileKey::MakeTree(0, 0, 0)), nullptr);
-                      EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, 1)), nullptr);
-                      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 4u));
+  std::shared_ptr<Tile> tile = nullptr;
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get(); tile = pool->find({0, 0, 1.0f});
+                      EXPECT_EQ(CountTilesAtScale(pool, 1.0f), 4u);
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
+  ASSERT_NE(tile, nullptr);
 
-  // The next zoom keeps level 0, so the grid tiles move into it instead of being rasterized again.
+  // A dirty region over the shared tiles patches them in place like any tile on screen, rather than
+  // dropping them as a fine fallback level.
+  auto blue = MakeSolid(20, 20, Color::Blue());
+  blue->setMatrix(Matrix::MakeTrans(10, 10));
+  displayList->root()->addChild(blue);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 20, 20), OPAQUE_BLUE);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find({0, 0, 1.0f}), tile));
+
+  // The next zoom keeps level 0 as a fallback, which shows the same tiles without moving them.
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_NE(displayList->tilePool->find(TileKey::MakeTree(0, 0, 0)), nullptr);
-                      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 0u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find({0, 0, 1.0f}), tile));
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
 }
 
@@ -554,54 +704,60 @@ TGFX_TEST_PRIVATE(TilePoolTest, CapacityFollowsViewport) {
   auto surface = Surface::Make(context, 1600, 900);
   ASSERT_NE(surface, nullptr);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 376u);
-                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 136u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->totalTileCount, 512);
+                      EXPECT_EQ(displayList->treeLevelCount, MAX_TREE_LEVEL_COUNT));
 
   auto largeSurface = Surface::Make(context, 2560, 1440);
   ASSERT_NE(largeSurface, nullptr);
   displayList->render(largeSurface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 586u);
-                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 182u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->totalTileCount, 768);
+                      EXPECT_EQ(displayList->treeLevelCount, MAX_TREE_LEVEL_COUNT));
   EXPECT_EQ(ReadPixel(largeSurface, 2000, 1000), OPAQUE_RED);
 
   auto smallSurface = Surface::Make(context, 1600, 900);
   ASSERT_NE(smallSurface, nullptr);
   displayList->render(smallSurface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->quota(TileType::Tree), 376u);
-                      EXPECT_EQ(displayList->tilePool->quota(TileType::Grid), 136u);
-                      EXPECT_LE(displayList->tilePool->size(TileType::Grid),
-                                displayList->tilePool->quota(TileType::Grid)));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->totalTileCount, 512);
+                      EXPECT_EQ(displayList->treeLevelCount, MAX_TREE_LEVEL_COUNT));
 }
 
 TGFX_TEST(TilePoolTest, BlankTileSetGroupsAndRanges) {
   BlankTileSet blanks = {};
-  blanks.insert(TileKey::MakeGrid(1, 1, 1000));
-  blanks.insert(TileKey::MakeGrid(-2, 3, 1000));
-  blanks.insert(TileKey::MakeTree(-1, -1, 2));
-  blanks.insert(TileKey::MakeTree(5, 5, 2));
+  blanks.insert({1, 1, 0.9f}, 0.9f);
+  blanks.insert({-2, 3, 0.9f}, 0.9f);
+  blanks.insert({-1, -1, 0.25f}, 0.9f);
+  blanks.insert({5, 5, 0.25f}, 0.9f);
   EXPECT_EQ(blanks.size(), 4u);
-  EXPECT_TRUE(blanks.contains(TileKey::MakeGrid(-2, 3, 1000)));
-  EXPECT_FALSE(blanks.contains(TileKey::MakeGrid(-2, 3, 1100)));
-  EXPECT_FALSE(blanks.contains(TileKey::MakeTree(-1, -1, 3)));
+  EXPECT_TRUE(blanks.contains({-2, 3, 0.9f}));
+  EXPECT_FALSE(blanks.contains({-2, 3, 1.1f}));
+  EXPECT_FALSE(blanks.contains({-1, -1, 0.125f}));
 
-  blanks.eraseUnderRect(TileKey::MakeTree(0, 0, 2), Rect::MakeXYWH(-10, -10, 20, 20), 256);
-  EXPECT_FALSE(blanks.contains(TileKey::MakeTree(-1, -1, 2)));
-  EXPECT_TRUE(blanks.contains(TileKey::MakeTree(5, 5, 2)));
+  blanks.eraseUnderRect(0.25f, Rect::MakeXYWH(-10, -10, 20, 20), 256);
+  EXPECT_FALSE(blanks.contains({-1, -1, 0.25f}));
+  EXPECT_TRUE(blanks.contains({5, 5, 0.25f}));
   // A range larger than the group is resolved by scanning the group instead.
-  blanks.eraseUnderRect(TileKey::MakeGrid(0, 0, 1000), Rect::MakeXYWH(-1e6f, -1e6f, 2e6f, 2e6f),
-                        256);
+  blanks.eraseUnderRect(0.9f, Rect::MakeXYWH(-1e6f, -1e6f, 2e6f, 2e6f), 256);
   EXPECT_EQ(blanks.size(), 1u);
 
-  blanks.insert(TileKey::MakeGrid(0, 0, 1000));
-  blanks.insert(TileKey::MakeGrid(0, 0, 1100));
-  EXPECT_FALSE(blanks.contains(TileKey::MakeGrid(0, 0, 1000)));
+  // Marks of several scales coexist, and a zoom change only drops the scales that are neither the
+  // current one nor a level's.
+  blanks.insert({0, 0, 0.7f}, 0.7f);
+  blanks.insert({0, 0, 0.9f}, 0.9f);
+  EXPECT_EQ(blanks.size(), 3u);
+  blanks.dropStaleScales(0.9f);
+  EXPECT_FALSE(blanks.contains({0, 0, 0.7f}));
+  EXPECT_TRUE(blanks.contains({0, 0, 0.9f}));
+  EXPECT_TRUE(blanks.contains({5, 5, 0.25f}));
   EXPECT_EQ(blanks.size(), 2u);
 
+  // A full set drops a scale other than the current one first.
   blanks.setMaxCount(2);
-  blanks.insert(TileKey::MakeTree(9, 9, 4));
-  EXPECT_EQ(blanks.gridScale(), 0);
-  EXPECT_TRUE(blanks.contains(TileKey::MakeTree(5, 5, 2)));
+  blanks.insert({9, 9, 0.0625f}, 0.9f);
+  EXPECT_FALSE(blanks.contains({5, 5, 0.25f}));
+  EXPECT_TRUE(blanks.contains({0, 0, 0.9f}));
+  EXPECT_TRUE(blanks.contains({9, 9, 0.0625f}));
   EXPECT_EQ(blanks.size(), 2u);
+  EXPECT_EQ(blanks.scales().size(), 2u);
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, BlankGridTilesTakeNoSlot) {
@@ -625,7 +781,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankGridTilesTakeNoSlot) {
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
   EXPECT_EQ(ReadPixel(surface, 400, 100), OPAQUE_WHITE);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(displayList->tilePool->size(TileType::Grid), 2u);
+      EXPECT_EQ(CountTilesAtScale(displayList->tilePool.get(), displayList->zoomScale()), 2u);
       EXPECT_EQ(displayList->blankTiles->size(), 2u);
 
       displayList->render(surface.get()); EXPECT_EQ(ReadPixel(surface, 400, 100), OPAQUE_WHITE);
@@ -653,8 +809,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankTreeTilesCoverViewport) {
   auto far = MakeSolid(100, 4096, Color::Red());
   far->setMatrix(Matrix::MakeTrans(8000, 0));
   displayList->root()->addChild(far);
-  // Start at a zoom that is not a tree level's scale, so the next zoom recycles the grid instead of
-  // keeping it as a fallback.
+  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind cannot serve as
+  // a fallback.
   displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
   displayList->render(surface.get());
@@ -665,10 +821,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankTreeTilesCoverViewport) {
   displayList->setContentOffset(-4200 * 0.7f, 0);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(TileType::Tree), 0u);
+  TGFX_PRIVATE_ACCESS(
+      EXPECT_EQ(CountLevelTiles(displayList->tilePool.get(), displayList->zoomScale()), 0u);
 
-                      displayList->render(surface.get());
-                      EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);)
+      displayList->render(surface.get()); EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);)
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, MovingViewportRefinesCoarseLevelsFirst) {
