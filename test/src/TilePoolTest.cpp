@@ -457,7 +457,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
   displayList->setRenderMode(RenderMode::Tiled);
   displayList->setTileUpdateMode(TileUpdateMode::Smooth);
   displayList->setMaxTilesRefinedPerFrame(64);
-  displayList->root()->addChild(MakeSolid(20000, 20000, Color::Red()));
+  // The viewport is all that is drawn, so the content only has to cover it at every step.
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
   }
@@ -471,7 +472,12 @@ TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
     for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
       displayList->render(surface.get());
     }
+    // Every step has to settle within the frame cap, or the pool never converges.
+    ASSERT_FALSE(displayList->hasContentChanged()) << step;
   }
+  // Render the settled state once more so the pixels read below come from this frame rather than
+  // from whichever frame the loops happened to end on.
+  displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_EQ(pool->size(), static_cast<size_t>(displayList->totalTileCount));
