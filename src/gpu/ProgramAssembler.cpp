@@ -112,10 +112,13 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
     } else {
       // Operators and texture readers belong to the fragment stage: their bodies may read
       // fragment-only builtins, so pulling them into the vertex shader would fail to compile.
+      // The body comes from the section of the target language: a Metal or Direct3D shader must
+      // never carry the GLSL text the bundle also stores.
       std::string fragmentText = {};
-      if (!ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::GLSL, symbol,
-                                                    &fragmentEmitted, &fragmentText)) {
-        LOGE("ProgramAssembler: the fragment function section is missing '%s'", symbol);
+      if (!ShaderLibraryBundle::Get().appendFunction(traits.language, symbol, &fragmentEmitted,
+                                                     &fragmentText)) {
+        LOGE("ProgramAssembler: the %u section is missing '%s'",
+             static_cast<unsigned>(traits.language), symbol);
         return false;
       }
       if (!fragmentText.empty()) {

@@ -1000,6 +1000,17 @@ endif ()
   # links. Packaging may keep only the sections its platform needs; every stage the runtime
   # builds is assembled from this file.
   set(TGFX_SHADER_LIBRARY_BUNDLE "${TGFX_SHADER_BUNDLE_DIR}/shader_library.bundle")
+  # The MSL section is tied to the platform it is compiled for, so the pack step names the target
+  # explicitly instead of relying on the tool default: a macOS default would produce an MSL section
+  # an iOS device cannot load.
+  set(TGFX_SHADER_TOOL_TARGET_ARGS "")
+  if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "msl" AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
+      if (CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+          list(APPEND TGFX_SHADER_TOOL_TARGET_ARGS --metal-sdk iphonesimulator)
+      else ()
+          list(APPEND TGFX_SHADER_TOOL_TARGET_ARGS --metal-sdk iphoneos)
+      endif ()
+  endif ()
   add_custom_command(
           OUTPUT ${TGFX_SHADER_LIBRARY_BUNDLE}
           BYPRODUCTS ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
@@ -1009,6 +1020,7 @@ endif ()
                   --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}
                   --library-languages ${TGFX_SHADER_LIBRARY_LANGUAGES}
+                  ${TGFX_SHADER_TOOL_TARGET_ARGS}
           DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES}
           COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})")
   add_custom_target(shader_library_bundle DEPENDS ${TGFX_SHADER_LIBRARY_BUNDLE})

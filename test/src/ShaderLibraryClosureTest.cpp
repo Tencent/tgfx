@@ -62,6 +62,22 @@ TEST(ShaderLibraryClosureTest, EveryOperatorSymbolResolvesInEveryPresentSection)
   ExpectSectionResolvesSymbols(ShaderLibraryLanguage::WGSL);
 }
 
+// The precheck reports what the bundle carries and never terminates the process: a backend whose
+// section is absent skips its draws, and the process keeps running so the failure can be observed.
+TEST(ShaderLibraryClosureTest, BackendValidationReportsWhatTheBundleCarries) {
+  const auto& bundle = ShaderLibraryBundle::Get();
+  ASSERT_TRUE(bundle.valid());
+  EXPECT_TRUE(ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage::GLSL, "OpenGL"));
+  const ShaderLibraryLanguage languages[] = {ShaderLibraryLanguage::MSL,
+                                             ShaderLibraryLanguage::WGSL,
+                                             ShaderLibraryLanguage::HLSL,
+                                             ShaderLibraryLanguage::SPIRV};
+  for (const auto language : languages) {
+    EXPECT_EQ(ShaderLibraryBundle::ValidateForBackend(language, "test"),
+              bundle.hasLanguage(language));
+  }
+}
+
 TEST(ShaderLibraryClosureTest, EveryOperatorCarriesASpirvModule) {
   const auto& bundle = ShaderLibraryBundle::Get();
   if (!bundle.hasLanguage(ShaderLibraryLanguage::SPIRV)) {

@@ -1245,6 +1245,13 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
           }
           return EmitFunctionCall(resultId, expr.type, arguments, functionId, error);
         }
+        if (!desc->includes.empty()) {
+          // An operator with source dependencies must come from its linked module: the hand-written
+          // lowering below only covers the builtins, and the missing definition would otherwise
+          // surface as an undefined function at pipeline creation.
+          return Fail(error, "the bundle carries no SPIR-V module for operator " +
+                                 std::string(desc->debugName));
+        }
       }
       auto arg = [&](size_t index, uint32_t* id) {
         return index < ExprArgs(expr).size() && loadArgument(ExprArgs(expr)[index], id);

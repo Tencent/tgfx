@@ -209,23 +209,15 @@ ShaderLibraryBundle::OperatorModule ShaderLibraryBundle::findOperatorModule(Oper
   return {reinterpret_cast<const uint8_t*>(function.source.data()), function.source.size()};
 }
 
-void ShaderLibraryBundle::ValidateForBackendOrDie(ShaderLibraryLanguage required,
-                                                  bool requireOperatorModules,
-                                                  const char* backendName) {
-  // One validation per process: a process hosts one backend, and re-running the manifest walk on
-  // every program build would waste the draw path.
-  static bool validated = false;
-  if (validated) {
-    return;
-  }
-  validated = true;
+bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
+                                             const char* backendName) {
   const auto& bundle = Get();
   if (!bundle.valid()) {
     LOGE("ShaderLibraryBundle: the embedded shader library is missing or unreadable, so backend %s "
          "has no shaders. It is generated at build time — rebuild tgfx (target "
          "shader_library_bundle).",
          backendName);
-    abort();
+    return false;
   }
   if (!bundle.hasLanguage(required)) {
     std::string carried = {};
@@ -239,24 +231,9 @@ void ShaderLibraryBundle::ValidateForBackendOrDie(ShaderLibraryLanguage required
          "bundle does not carry (it carries: %s). Rebuild tgfx with the backend enabled (target "
          "shader_library_bundle).",
          backendName, LanguageName(required), carried.c_str());
-    abort();
+    return false;
   }
-  if (requireOperatorModules) {
-    for (size_t index = 0; index < OperatorCount(); ++index) {
-      const auto* desc = OperatorAt(index);
-      if (desc == nullptr) {
-        continue;
-      }
-      const auto module = bundle.findOperatorModule(desc->id);
-      if (module.data == nullptr) {
-        LOGE("ShaderLibraryBundle: the SPIR-V section carries no module for operator %s, which "
-             "backend %s links. Rebuild tgfx with Vulkan enabled (target "
-             "shader_library_bundle).",
-             desc->debugName, backendName);
-        abort();
-      }
-    }
-  }
+  return true;
 }
 
 bool ShaderLibraryBundle::appendFunction(ShaderLibraryLanguage language, const char* name,
