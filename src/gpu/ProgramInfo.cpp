@@ -418,6 +418,14 @@ bool ProgramInfo::getUniformBuffer(const Program* program, size_t* vertexOffset,
   if (uniformBuffer == nullptr) {
     return false;
   }
+#if DEBUG
+  // Test seam: forces the "no writable store" path without a real allocation or mapping failure,
+  // so the draw-skip behavior can be exercised. Debug builds only, and it adds no API. The value
+  // is read per call so one process can cover the first draw, a cache hit, and the recovery.
+  if (std::getenv("TGFX_INJECT_UNIFORM_MAP_FAILURE") != nullptr) {
+    return false;
+  }
+#endif
   auto buffer =
       static_cast<uint8_t*>(uniformBuffer->map(lastUniformBufferOffset, totalUniformBufferSize));
   if (buffer == nullptr) {

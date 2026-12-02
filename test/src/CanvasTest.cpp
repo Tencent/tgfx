@@ -18,7 +18,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
+#if defined(_WIN32)
+#include <stdlib.h>
+#endif
 #include "core/Matrix3DUtils.h"
 #include "core/PictureRecords.h"
 #include "core/images/SubsetImage.h"
@@ -3226,4 +3230,69 @@ struct RectInkStats {
  * Version-keyed baselines skip local comparison after acceptance, so these assertions are the
  * only guard against regressing the coverage fix.
  */
+#if DEBUG
+namespace {
+void SetUniformMapFailure(bool fail) {
+#if defined(_WIN32)
+  _putenv_s("TGFX_INJECT_UNIFORM_MAP_FAILURE", fail ? "1" : "");
+#else
+  if (fail) {
+    setenv("TGFX_INJECT_UNIFORM_MAP_FAILURE", "1", 1);
+  } else {
+    unsetenv("TGFX_INJECT_UNIFORM_MAP_FAILURE");
+  }
+#endif
+}
+}  // namespace
+
+/**
+ * A failed uniform store must skip the draw instead of submitting it with unwritten uniforms.
+ * The injection is a Debug-only environment variable read per store, so one process covers the
+ * first program build, a cache hit, and the recovery without any API for tests to call.
+ */
+TGFX_TEST(CanvasTest, UniformStoreFailureSkipsTheDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  Paint paint = {};
+  paint.setColor(Color::Red());
+
+  SetUniformMapFailure(false);
+  canvas->clear(Color::Transparent());
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  ASSERT_EQ(pixel[3], 0);
+
+  // The first draw of this program with the store failing must paint nothing.
+  SetUniformMapFailure(true);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 0);
+
+  // Clearing the injection lets the next draw paint normally.
+  SetUniformMapFailure(false);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 255);
+  EXPECT_GT(pixel[0], 200);
+
+  // A cached program with the store failing again must leave the surface untouched.
+  SetUniformMapFailure(true);
+  Paint blue = {};
+  blue.setColor(Color::Blue());
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), blue);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_GT(pixel[0], 200);
+  EXPECT_LT(pixel[2], 50);
+  SetUniformMapFailure(false);
+}
+#endif
 }  // namespace tgfx
