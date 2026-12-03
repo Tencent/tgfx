@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRoundStrokeRectGeometryProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/RoundStrokeRectCoverageOp.h"
 
 namespace tgfx {
 PlacementPtr<RoundStrokeRectGeometryProcessor> RoundStrokeRectGeometryProcessor::Make(
@@ -93,8 +93,11 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
       radiiValue = ir->CreateConstruct(SLType::Float2, {zero, zero});
       coverageValue = ir->CreateConstant(1.0f);
     }
-    const auto coverageResult = RoundStrokeRectCoverageOp::Emit(
-        ir, offsetsValue, radiiValue, coverageValue, ir->CreateIntConstant(aaFlag));
+    const auto coverageResult =
+        RoundStrokeRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, offsetsValue),
+                                        Value<Float2>::Make(ir, radiiValue),
+                                        Value<Float1>::Make(ir, coverageValue), aaFlag)
+            .id();
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageResult, coverageResult, coverageResult, coverageResult});
     const auto coverageOutput = args.coverageOutput;

@@ -17,9 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLAtlasTextGeometryProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/TextColorUnpremulOp.h"
+#include "gpu/ops/TextCoverageFromAlphaOp.h"
 
 namespace tgfx {
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
@@ -110,11 +111,13 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
       const auto textureCoordsIn = samplerVarying.value();
       const auto textTexel =
           ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel", readSwizzle);
-      const auto textCoverage = TextCoverageFromAlphaOp::Emit(ir, textTexel);
+      const auto textCoverage =
+          TextCoverageFromAlphaOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
       const auto coverageOutput = args.coverageOutput;
       ir->StoreOutput(coverageOutput, textCoverage);
       if (!textureView->isAlphaOnly()) {
-        const auto textColor = TextColorUnpremulOp::Emit(ir, textTexel);
+        const auto textColor =
+            TextColorUnpremulOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
         const auto colorOutput = args.colorOutput;
         ir->StoreOutput(colorOutput, textColor);
       }

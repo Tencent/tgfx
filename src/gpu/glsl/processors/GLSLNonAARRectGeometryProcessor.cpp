@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLNonAARRectGeometryProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/NonAARRectCoverageOp.h"
 
 namespace tgfx {
 PlacementPtr<NonAARRectGeometryProcessor> NonAARRectGeometryProcessor::Make(
@@ -102,8 +102,12 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
       const auto zero = ir->CreateConstant(0.0f);
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
     }
-    const auto coverageValue = NonAARRectCoverageOp::Emit(
-        ir, localCoordIn, boundsIn, radiiIn, strokeWidthIn, ir->CreateIntConstant(stroke ? 1 : 0));
+    const auto coverageValue =
+        NonAARRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, localCoordIn),
+                                   Value<Float4>::Make(ir, boundsIn),
+                                   Value<Float2>::Make(ir, radiiIn),
+                                   Value<Float2>::Make(ir, strokeWidthIn), stroke ? 1 : 0)
+            .id();
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
     const auto coverageOutput = args.coverageOutput;

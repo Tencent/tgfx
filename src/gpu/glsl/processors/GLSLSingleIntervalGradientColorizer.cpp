@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLSingleIntervalGradientColorizer.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/SingleGradientColorOp.h"
 
 namespace tgfx {
 PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::Make(
@@ -36,12 +36,13 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
     args.irBuilder->ReportMissing("input or output value");
     return;
   }
-  const auto t = args.irBuilder->CreateSwizzle(args.inputValue, "x");
-  const auto startValue = FragmentUniform(args.irBuilder, "start", SLType::Float4);
-  const auto endValue = FragmentUniform(args.irBuilder, "end", SLType::Float4);
-  const auto result = SingleGradientColorOp::Emit(args.irBuilder, t, startValue, endValue);
-  args.irBuilder->StoreOutput(args.outputValue, result);
-  if (result == INVALID_VALUE_ID) {
+  const auto t =
+      Value<Float1>::Make(args.irBuilder, args.irBuilder->CreateSwizzle(args.inputValue, "x"));
+  const auto result = SingleGradientColorOp::Emit(
+      args.irBuilder, t, FragmentUniform<Float4>(args.irBuilder, SingleGradientColorOp::start),
+      FragmentUniform<Float4>(args.irBuilder, SingleGradientColorOp::end));
+  args.irBuilder->StoreOutput(args.outputValue, result.id());
+  if (result.id() == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the single-interval colorizer could not be emitted");
     return;
   }
@@ -50,8 +51,9 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
 void GLSLSingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
   fragmentUniformData->setData(
-      "start", std::array<float, 4>{start.red, start.green, start.blue, start.alpha});
-  fragmentUniformData->setData("end",
+      SingleGradientColorOp::start,
+      std::array<float, 4>{start.red, start.green, start.blue, start.alpha});
+  fragmentUniformData->setData(SingleGradientColorOp::end,
                                std::array<float, 4>{end.red, end.green, end.blue, end.alpha});
 }
 }  // namespace tgfx

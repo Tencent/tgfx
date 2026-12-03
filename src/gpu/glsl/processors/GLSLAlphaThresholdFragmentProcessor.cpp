@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLAlphaThresholdFragmentProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/AlphaThresholdOp.h"
 
 namespace tgfx {
 PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::Make(
@@ -32,14 +32,15 @@ void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->ReportMissing("input or output value");
     return;
   }
-  const auto thresholdValue = FragmentUniform(args.irBuilder, "threshold", SLType::Float);
-  const auto result = AlphaThresholdOp::Emit(args.irBuilder, args.inputValue, thresholdValue);
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  const auto result =
+      AlphaThresholdOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, args.inputValue),
+                             FragmentUniform<Float1>(args.irBuilder, AlphaThresholdOp::threshold));
+  args.irBuilder->StoreOutput(args.outputValue, result.id());
 }
 
 void GLSLAlphaThresholdFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("threshold", threshold);
+  fragmentUniformData->setData(AlphaThresholdOp::threshold, threshold);
 }
 
 }  // namespace tgfx

@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLHairlineQuadGeometryProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/HairlineQuadCoverageOp.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {
@@ -62,8 +62,10 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     emitOutputColorIR(args, colorUniform);
     const auto edgeValue = edgeVarying.value();
     const auto coverageResult =
-        HairlineQuadCoverageOp::Emit(ir, edgeValue, coverageScaleValue,
-                                     ir->CreateIntConstant(aaType == AAType::Coverage ? 1 : 0));
+        HairlineQuadCoverageOp::Emit(ir, Value<Float4>::Make(ir, edgeValue),
+                                     Value<Float1>::Make(ir, coverageScaleValue),
+                                     aaType == AAType::Coverage ? 1 : 0)
+            .id();
     emitOutputCoverageIR(args, coverageResult, false);
   }
 }

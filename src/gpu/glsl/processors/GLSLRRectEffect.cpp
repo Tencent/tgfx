@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRRectEffect.h"
-#include "GeneratedOperators.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/RRectCoverageOp.h"
 
 namespace tgfx {
 
@@ -66,29 +66,33 @@ void GLSLRRectEffect::emitCode(EmitArgs& args) const {
   }
   auto ir = args.irBuilder;
   const auto fragCoordXY = FragCoordXY(ir);
-  const auto stage = ShaderStage::Fragment;
-  const auto rectValue = ir->AddOpUniform("rect", SLType::Float4, stage);
-  const auto radiiXValue = ir->AddOpUniform("radiiX", SLType::Float4, stage);
-  const auto radiiYValue = ir->AddOpUniform("radiiY", SLType::Float4, stage);
-  const auto antiAliasValue = ir->AddOpUniform("antiAlias", SLType::Float, stage);
-  const auto deviceToLocalValue = ir->AddOpUniform("deviceToLocal", SLType::Float3x3, stage);
   const auto result =
-      RRectCoverageOp::Emit(ir, args.inputValue, fragCoordXY, rectValue, radiiXValue, radiiYValue,
-                            antiAliasValue, deviceToLocalValue);
+      RRectCoverageOp::Emit(ir, Value<Float4>::Make(ir, args.inputValue),
+                            Value<Float2>::Make(ir, fragCoordXY),
+                            FragmentUniform<Float4>(ir, RRectCoverageOp::rect),
+                            FragmentUniform<Float4>(ir, RRectCoverageOp::radiiX),
+                            FragmentUniform<Float4>(ir, RRectCoverageOp::radiiY),
+                            FragmentUniform<Float1>(ir, RRectCoverageOp::antiAlias),
+                            FragmentUniform<Float3x3>(ir, RRectCoverageOp::deviceToLocal))
+          .id();
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLRRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("rect", std::array<float, 4>{localRect.left, localRect.top,
-                                                            localRect.right, localRect.bottom});
+  fragmentUniformData->setData(
+      RRectCoverageOp::rect,
+      std::array<float, 4>{localRect.left, localRect.top, localRect.right, localRect.bottom});
   // Pack the per-corner radii into two vec4 members in [TL, TR, BR, BL] order to match the
   // shader.
   fragmentUniformData->setData(
-      "radiiX", std::array<float, 4>{radii[0].x, radii[1].x, radii[2].x, radii[3].x});
+      RRectCoverageOp::radiiX,
+      std::array<float, 4>{radii[0].x, radii[1].x, radii[2].x, radii[3].x});
   fragmentUniformData->setData(
-      "radiiY", std::array<float, 4>{radii[0].y, radii[1].y, radii[2].y, radii[3].y});
-  fragmentUniformData->setData("antiAlias", antiAlias ? 1.0f : 0.0f);
-  fragmentUniformData->setData("deviceToLocal", needTransform() ? deviceToLocal() : Matrix::I());
+      RRectCoverageOp::radiiY,
+      std::array<float, 4>{radii[0].y, radii[1].y, radii[2].y, radii[3].y});
+  fragmentUniformData->setData(RRectCoverageOp::antiAlias, antiAlias ? 1.0f : 0.0f);
+  fragmentUniformData->setData(RRectCoverageOp::deviceToLocal,
+                               needTransform() ? deviceToLocal() : Matrix::I());
 }
 
 }  // namespace tgfx

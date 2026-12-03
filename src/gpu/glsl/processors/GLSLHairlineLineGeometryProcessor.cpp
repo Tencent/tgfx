@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLHairlineLineGeometryProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/AAType.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/HairlineLineCoverageOp.h"
 
 namespace tgfx {
 
@@ -63,8 +63,10 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
     emitOutputColorIR(args, colorUniform);
     const auto edgeValue = edgeVarying.value();
     const auto coverageResult =
-        HairlineLineCoverageOp::Emit(ir, edgeValue, coverageScaleValue,
-                                     ir->CreateIntConstant(aaType == AAType::Coverage ? 1 : 0));
+        HairlineLineCoverageOp::Emit(ir, Value<Float1>::Make(ir, edgeValue),
+                                     Value<Float1>::Make(ir, coverageScaleValue),
+                                     aaType == AAType::Coverage ? 1 : 0)
+            .id();
     emitOutputCoverageIR(args, coverageResult, false);
   }
 }

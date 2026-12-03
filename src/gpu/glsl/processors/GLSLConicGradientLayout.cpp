@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLConicGradientLayout.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/ConicGradientOp.h"
 
 namespace tgfx {
 PlacementPtr<ConicGradientLayout> ConicGradientLayout::Make(BlockAllocator* allocator,
@@ -36,20 +36,21 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   // The IR route: the angle position through the shared function, splatted to vec4.
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
-    const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-    const auto biasValue = FragmentUniform(ir, "bias", SLType::Float);
-    const auto scaleValue = FragmentUniform(ir, "scale", SLType::Float);
-    const auto t = ConicGradientOp::Emit(ir, coord, biasValue, scaleValue);
+    const auto coord =
+        Value<HighpFloat2>::Make(ir, fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]));
+    const auto t =
+        ConicGradientOp::Emit(ir, coord, FragmentUniform<Float1>(ir, ConicGradientOp::bias),
+                              FragmentUniform<Float1>(ir, ConicGradientOp::scale));
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
-    const auto position = ir->CreateConstruct(SLType::Float4, {t, one, zero, zero});
+    const auto position = ir->CreateConstruct(SLType::Float4, {t.id(), one, zero, zero});
     ir->StoreOutput(args.outputValue, position);
   }
 }
 
 void GLSLConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,
                                         UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("bias", bias);
-  fragmentUniformData->setData("scale", scale);
+  fragmentUniformData->setData(ConicGradientOp::bias, bias);
+  fragmentUniformData->setData(ConicGradientOp::scale, scale);
 }
 }  // namespace tgfx

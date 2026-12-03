@@ -26,6 +26,7 @@
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ops/blend/XpBlendOps.h"
 
 namespace tgfx {
 PlacementPtr<PorterDuffXferProcessor> PorterDuffXferProcessor::Make(BlockAllocator* allocator,
@@ -225,9 +226,13 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       const auto sepDstAlpha = ir->CreateSwizzle(dstValue, "aaaa");
       const auto sepDstSrcAlpha = Mul(ir, dstValue, sepSrcAlpha);
       const auto sepSrcDstAlpha = Mul(ir, srcValue, sepDstAlpha);
-#define EMIT_SEP_CASE(name)                                                                    \
-  case BlendMode::name:                                                                        \
-    blended = XpBlend##name##Op::Emit(ir, srcValue, dstValue, sepDstSrcAlpha, sepSrcDstAlpha); \
+#define EMIT_SEP_CASE(name)                                                    \
+  case BlendMode::name:                                                        \
+    blended = XpBlend##name##Op::Emit(ir, Value<Float4>::Make(ir, srcValue),   \
+                                      Value<Float4>::Make(ir, dstValue),       \
+                                      Value<Float4>::Make(ir, sepDstSrcAlpha), \
+                                      Value<Float4>::Make(ir, sepSrcDstAlpha)) \
+                  .id();                                                       \
     break;
       switch (blendMode) {
         EMIT_SEP_CASE(Overlay)

@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLEllipseGeometryProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/EllipseCoverageOp.h"
 
 namespace tgfx {
 PlacementPtr<EllipseGeometryProcessor> EllipseGeometryProcessor::Make(
@@ -79,7 +79,9 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto offsetsIn = ellipseOffsets.value();
     const auto radiiIn = ellipseRadii.value();
     const auto coverageValue =
-        EllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, ir->CreateIntConstant(stroke ? 1 : 0));
+        EllipseCoverageOp::Emit(ir, Value<Float2>::Make(ir, offsetsIn),
+                                Value<Float4>::Make(ir, radiiIn), stroke ? 1 : 0)
+            .id();
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
     const auto coverageOutput = args.coverageOutput;

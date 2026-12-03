@@ -17,7 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLDiamondGradientLayout.h"
-#include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/DiamondGradientOp.h"
 
 namespace tgfx {
 PlacementPtr<DiamondGradientLayout> DiamondGradientLayout::Make(BlockAllocator* allocator,
@@ -36,10 +37,10 @@ void GLSLDiamondGradientLayout::emitCode(EmitArgs& args) const {
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-    const auto t = DiamondGradientOp::Emit(ir, coord);
+    const auto t = DiamondGradientOp::Emit(ir, Value<HighpFloat2>::Make(ir, coord));
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
-    const auto position = ir->CreateConstruct(SLType::Float4, {t, one, zero, zero});
+    const auto position = ir->CreateConstruct(SLType::Float4, {t.id(), one, zero, zero});
     ir->StoreOutput(args.outputValue, position);
   }
 }

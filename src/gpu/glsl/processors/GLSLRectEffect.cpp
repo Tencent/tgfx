@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectEffect.h"
-#include "GeneratedOperators.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/RectCoverageOp.h"
 
 namespace tgfx {
 
@@ -64,20 +64,23 @@ void GLSLRectEffect::emitCode(EmitArgs& args) const {
   }
   auto ir = args.irBuilder;
   const auto fragCoordXY = FragCoordXY(ir);
-  const auto stage = ShaderStage::Fragment;
-  const auto rectValue = ir->AddOpUniform("rect", SLType::Float4, stage);
-  const auto antiAliasValue = ir->AddOpUniform("antiAlias", SLType::Float, stage);
-  const auto deviceToLocalValue = ir->AddOpUniform("deviceToLocal", SLType::Float3x3, stage);
-  const auto result = RectCoverageOp::Emit(ir, args.inputValue, fragCoordXY, rectValue,
-                                           antiAliasValue, deviceToLocalValue);
+  const auto result =
+      RectCoverageOp::Emit(ir, Value<Float4>::Make(ir, args.inputValue),
+                           Value<Float2>::Make(ir, fragCoordXY),
+                           FragmentUniform<Float4>(ir, RectCoverageOp::rect),
+                           FragmentUniform<Float1>(ir, RectCoverageOp::antiAlias),
+                           FragmentUniform<Float3x3>(ir, RectCoverageOp::deviceToLocal))
+          .id();
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("rect", std::array<float, 4>{localRect.left, localRect.top,
-                                                            localRect.right, localRect.bottom});
-  fragmentUniformData->setData("antiAlias", antiAlias ? 1.0f : 0.0f);
-  fragmentUniformData->setData("deviceToLocal", needTransform() ? deviceToLocal() : Matrix::I());
+  fragmentUniformData->setData(
+      RectCoverageOp::rect,
+      std::array<float, 4>{localRect.left, localRect.top, localRect.right, localRect.bottom});
+  fragmentUniformData->setData(RectCoverageOp::antiAlias, antiAlias ? 1.0f : 0.0f);
+  fragmentUniformData->setData(RectCoverageOp::deviceToLocal,
+                               needTransform() ? deviceToLocal() : Matrix::I());
 }
 
 }  // namespace tgfx

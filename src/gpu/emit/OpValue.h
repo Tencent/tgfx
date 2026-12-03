@@ -30,6 +30,8 @@ struct Float2 {};
 struct HighpFloat2 {};  // SLType::Float2 at Precision::High; distinct from Float2 on purpose
 struct Float3 {};
 struct Float4 {};
+struct Float3x3 {};
+struct Float4x4 {};
 struct Int1 {};  // bakes into a shader constant at the call site, so its C++ slot is an int
 struct Texture2D {};
 
@@ -55,6 +57,14 @@ struct TagTraits<Float3> {
 template <>
 struct TagTraits<Float4> {
   static constexpr SLType kType = SLType::Float4;
+};
+template <>
+struct TagTraits<Float3x3> {
+  static constexpr SLType kType = SLType::Float3x3;
+};
+template <>
+struct TagTraits<Float4x4> {
+  static constexpr SLType kType = SLType::Float4x4;
 };
 template <>
 struct TagTraits<Int1> {

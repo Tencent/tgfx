@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLComplexNonAARRectGeometryProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/ComplexRRectCoverageOp.h"
 
 namespace tgfx {
 PlacementPtr<ComplexNonAARRectGeometryProcessor> ComplexNonAARRectGeometryProcessor::Make(
@@ -107,8 +107,11 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
     }
     const auto coverageValue =
-        ComplexRRectCoverageOp::Emit(ir, localCoordIn, boundsIn, xRadiiIn, yRadiiIn, strokeWidthIn,
-                                     ir->CreateIntConstant(stroke ? 1 : 0));
+        ComplexRRectCoverageOp::Emit(
+            ir, Value<Float2>::Make(ir, localCoordIn), Value<Float4>::Make(ir, boundsIn),
+            Value<Float4>::Make(ir, xRadiiIn), Value<Float4>::Make(ir, yRadiiIn),
+            Value<Float2>::Make(ir, strokeWidthIn), stroke ? 1 : 0)
+            .id();
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
     const auto coverageOutput = args.coverageOutput;
