@@ -62,10 +62,10 @@ ValueID ShaderBuilder::recordClampSubsetsIR(ValueID coordValue, ValueID strictSu
   }
   ValueID current = coordValue;
   if (strictSubset != INVALID_VALUE_ID) {
-    current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, strictSubset}, out);
+    current = ir.CreateCall(OperatorID::ClampSubset, {current, strictSubset}, out);
   }
   if (drawSubset != INVALID_VALUE_ID) {
-    current = ir.CreateCall(OperatorID::ClampSubset, SLType::Float2, {current, drawSubset}, out);
+    current = ir.CreateCall(OperatorID::ClampSubset, {current, drawSubset}, out);
   }
   ir.Assign({outValue, ""}, current);
   return outValue;

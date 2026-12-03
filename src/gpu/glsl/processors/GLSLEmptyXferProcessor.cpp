@@ -39,8 +39,7 @@ void GLSLEmptyXferProcessor::emitCode(const EmitArgs& args) const {
       const auto one = args.irBuilder->CreateConstant(1.0f);
       inputCoverage = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
     }
-    const auto result =
-        args.irBuilder->CreateBinary(IRBinaryOp::Mul, SLType::Float4, inputColor, inputCoverage);
+    const auto result = args.irBuilder->CreateBinary(IRBinaryOp::Mul, inputColor, inputCoverage);
     args.irBuilder->StoreOutput(args.outputValue, result);
   }
 }

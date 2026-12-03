@@ -68,8 +68,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionIR(args, ShaderVar(position));
     ir->SetStage(ShaderStage::Fragment);
     if (aa == AAType::Coverage) {
-      const auto coverageIn =
-          coverageVar.value();
+      const auto coverageIn = coverageVar.value();
       emitOutputCoverageIR(args, coverageIn, false);
     } else {
       const auto one = ir->CreateConstant(1.0f);
@@ -107,13 +106,13 @@ static ValueID TransformSubsetCorner(ProgramIRBuilder* ir, ValueID corner, Value
                                      bool hasPerspective) {
   const auto one = ir->CreateConstant(1.0f);
   const auto point = ir->CreateConstruct(SLType::Float3, {corner, one});
-  const auto transformed = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float3, matrix, point);
-  const auto xy = ir->CreateSwizzle(transformed, SLType::Float2, "xy");
+  const auto transformed = ir->CreateBinary(IRBinaryOp::Mul, matrix, point);
+  const auto xy = ir->CreateSwizzle(transformed, "xy");
   if (!hasPerspective) {
     return xy;
   }
-  const auto z = ir->CreateSwizzle(transformed, SLType::Float, "z");
-  return ir->CreateBinary(IRBinaryOp::Div, SLType::Float2, xy, z);
+  const auto z = ir->CreateSwizzle(transformed, "z");
+  return ir->CreateBinary(IRBinaryOp::Div, xy, z);
 }
 
 void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
@@ -141,17 +140,15 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
       }
       const auto subsetValue = subsetEntry->id;
       const auto matrix = subsetMatrixValue;
-      const auto leftTop = TransformSubsetCorner(
-          ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "xy"), matrix, hasPerspective);
-      const auto rightBottom = TransformSubsetCorner(
-          ir, ir->CreateSwizzle(subsetValue, SLType::Float2, "zw"), matrix, hasPerspective);
+      const auto leftTop =
+          TransformSubsetCorner(ir, ir->CreateSwizzle(subsetValue, "xy"), matrix, hasPerspective);
+      const auto rightBottom =
+          TransformSubsetCorner(ir, ir->CreateSwizzle(subsetValue, "zw"), matrix, hasPerspective);
       const auto corners = ir->CreateConstruct(SLType::Float4, {leftTop, rightBottom});
-      const auto low = ir->CreateBinary(IRBinaryOp::Min, SLType::Float2,
-                                        ir->CreateSwizzle(corners, SLType::Float2, "xy"),
-                                        ir->CreateSwizzle(corners, SLType::Float2, "zw"));
-      const auto high = ir->CreateBinary(IRBinaryOp::Max, SLType::Float2,
-                                         ir->CreateSwizzle(corners, SLType::Float2, "xy"),
-                                         ir->CreateSwizzle(corners, SLType::Float2, "zw"));
+      const auto low = ir->CreateBinary(IRBinaryOp::Min, ir->CreateSwizzle(corners, "xy"),
+                                        ir->CreateSwizzle(corners, "zw"));
+      const auto high = ir->CreateBinary(IRBinaryOp::Max, ir->CreateSwizzle(corners, "xy"),
+                                         ir->CreateSwizzle(corners, "zw"));
       const auto normalized = ir->CreateConstruct(SLType::Float4, {low, high});
       const auto varyingValue =
           ir->AddVarying({varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});

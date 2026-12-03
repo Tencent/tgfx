@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLAtlasTextGeometryProcessor.h"
-#include "gpu/ProgramBuilder.h"
 #include "GeneratedOperators.h"
+#include "gpu/ProgramBuilder.h"
 
 namespace tgfx {
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
@@ -82,8 +82,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
       return;
     }
     const auto maskCoordValue = maskCoordEntry->id;
-    const auto atlasCoord =
-        ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, maskCoordValue, atlasValue);
+    const auto atlasCoord = ir->CreateBinary(IRBinaryOp::Mul, maskCoordValue, atlasValue);
     const auto textureCoordsVarying =
         ir->AddVarying({samplerVarying.name(), SLType::Float2, Precision::High, 0, false});
     ir->StoreVarying({textureCoordsVarying, ""}, atlasCoord);
@@ -106,19 +105,16 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
     const auto* samplerEntry = ir->FindValue(samplerVariableName);
-    const auto samplerValue =
-        samplerEntry != nullptr ? samplerEntry->id : INVALID_VALUE_ID;
+    const auto samplerValue = samplerEntry != nullptr ? samplerEntry->id : INVALID_VALUE_ID;
     if (samplerValue != INVALID_VALUE_ID) {
       const auto textureCoordsIn = samplerVarying.value();
-      const auto textTexel = ir->CreateTextureSample(samplerValue, textureCoordsIn,
-                                                     SLType::Float4, "textTexel",
-                                                     SLType::Texture2DSampler, readSwizzle);
-      const auto textCoverage = TextCoverageFromAlphaOp::Emit(ir, 
-                                                              textTexel);
+      const auto textTexel =
+          ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel", readSwizzle);
+      const auto textCoverage = TextCoverageFromAlphaOp::Emit(ir, textTexel);
       const auto coverageOutput = args.coverageOutput;
       ir->StoreOutput(coverageOutput, textCoverage);
       if (!textureView->isAlphaOnly()) {
-        const auto textColor = TextColorUnpremulOp::Emit(ir,  textTexel);
+        const auto textColor = TextColorUnpremulOp::Emit(ir, textTexel);
         const auto colorOutput = args.colorOutput;
         ir->StoreOutput(colorOutput, textColor);
       }
@@ -130,8 +126,7 @@ void GLSLAtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
                                              UniformData* fragmentUniformData,
                                              FPCoordTransformIter* transformIter) const {
   auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
-  vertexUniformData->setData("atlasSizeInv",
-                             std::array<float, 2>{atlasSizeInv.x, atlasSizeInv.y});
+  vertexUniformData->setData("atlasSizeInv", std::array<float, 2>{atlasSizeInv.x, atlasSizeInv.y});
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
     fragmentUniformData->setData(

@@ -40,12 +40,10 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   {
 
     deviceCoordMatrixValue =
-        args.irBuilder->AddOpUniform("DeviceCoordMatrix", SLType::Float3x3,
-                                     ShaderStage::Fragment);
+        args.irBuilder->AddOpUniform("DeviceCoordMatrix", SLType::Float3x3, ShaderStage::Fragment);
   }
   const auto& sampler = (*args.textureSamplers)[0];
-  const int swizzleCode =
-      ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(sampler));
+  const int swizzleCode = ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(sampler));
   if (swizzleCode < 0) {
     args.irBuilder->MarkFailed("the device-space sampler swizzle has no read code");
     return;
@@ -60,17 +58,15 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
       return;
     }
     const auto matrixValue = deviceCoordMatrixValue;
-    const auto fragCoordValue = args.irBuilder->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
-    const auto xyValue = args.irBuilder->CreateSwizzle(fragCoordValue, SLType::Float2, "xy");
-    const auto deviceCoordValue = args.irBuilder->CreateCall(
-        OperatorID::DeviceCoord, SLType::Float2, {matrixValue, xyValue}, "deviceCoord");
-    const auto deviceReadValue = args.irBuilder->CreateTextureSample(
-        samplerValue, deviceCoordValue, SLType::Float4, "deviceRead",
-        programBuilder->samplerVariable(sampler).type(), swizzleCode);
+    const auto fragCoordValue = args.irBuilder->CreateBuiltin(IRBuiltin::FragCoord);
+    const auto xyValue = args.irBuilder->CreateSwizzle(fragCoordValue, "xy");
+    const auto deviceCoordValue =
+        args.irBuilder->CreateCall(OperatorID::DeviceCoord, {matrixValue, xyValue}, "deviceCoord");
+    const auto deviceReadValue = args.irBuilder->CreateTextureSample(samplerValue, deviceCoordValue,
+                                                                     "deviceRead", swizzleCode);
     const auto op = textureProxy->isAlphaOnly() ? OperatorID::AlphaModulate : OperatorID::MulAlpha;
-    const auto result =
-        args.irBuilder->CreateCall(static_cast<OperatorID>(op), SLType::Float4,
-                                   {deviceReadValue, args.inputValue}, args.outputColor);
+    const auto result = args.irBuilder->CreateCall(
+        static_cast<OperatorID>(op), {deviceReadValue, args.inputValue}, args.outputColor);
     args.irBuilder->StoreOutput(args.outputValue, result);
   }
 }

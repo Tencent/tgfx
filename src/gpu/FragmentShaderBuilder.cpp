@@ -49,21 +49,18 @@ ValueID FragmentShaderBuilder::clampToSubsets(ValueID coordValue, ValueID strict
   return recordClampSubsetsIR(coordValue, strictSubset, drawSubset, out);
 }
 
-ValueID FragmentShaderBuilder::readTexture(SamplerHandle handle, ValueID coordValue,
-                                           bool* recorded, ProgramIRBuilder* irBuilder,
-                                           ValueID samplerValue) {
+ValueID FragmentShaderBuilder::readTexture(SamplerHandle handle, ValueID coordValue, bool* recorded,
+                                           ProgramIRBuilder* irBuilder, ValueID samplerValue) {
   if (recorded != nullptr) {
     *recorded = false;
   }
   auto sampler = programBuilder->samplerVariable(handle);
   const int swizzleCode = ReadSwizzleCode(programBuilder->samplerSwizzle(handle));
   const std::string temp = "tgfxRead" + std::to_string(tempCallIndex++);
-  if (irBuilder == nullptr || samplerValue == INVALID_VALUE_ID ||
-      coordValue == INVALID_VALUE_ID) {
+  if (irBuilder == nullptr || samplerValue == INVALID_VALUE_ID || coordValue == INVALID_VALUE_ID) {
     return INVALID_VALUE_ID;
   }
-  const auto value = irBuilder->CreateTextureSample(samplerValue, coordValue, SLType::Float4, temp,
-                                                   sampler.type(), swizzleCode);
+  const auto value = irBuilder->CreateTextureSample(samplerValue, coordValue, temp, swizzleCode);
   if (recorded != nullptr) {
     *recorded = value != INVALID_VALUE_ID;
   }
@@ -91,9 +88,9 @@ ValueID FragmentShaderBuilder::emitPerspTextCoord(const CoordValue& coordVar) {
       return INVALID_VALUE_ID;
     }
     auto& ir = programBuilder->programIRBuilder();
-    const auto xy = ir.CreateSwizzle(sourceValue, SLType::Float2, "xy");
-    const auto z = ir.CreateSwizzle(sourceValue, SLType::Float, "z");
-    const auto projected = ir.CreateBinary(IRBinaryOp::Div, SLType::Float2, xy, z);
+    const auto xy = ir.CreateSwizzle(sourceValue, "xy");
+    const auto z = ir.CreateSwizzle(sourceValue, "z");
+    const auto projected = ir.CreateBinary(IRBinaryOp::Div, xy, z);
     const auto perspValue =
         ir.InternValue(perspCoordName, SLType::Float2, Precision::High, IRValueKind::Local);
     if (perspValue == INVALID_VALUE_ID) {

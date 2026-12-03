@@ -179,6 +179,19 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       *expression = std::string(typeName) + "(" + source + ")";
       return true;
     }
+    case IRExprKind::Index: {
+      if (ExprArgs(expr).size() != 2) {
+        return Fail(error, "an array element needs an array and an index");
+      }
+      std::string base = {};
+      std::string element = {};
+      if (!ValueName(program, ExprArgs(expr)[0], &base, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[1], &element, error, language)) {
+        return false;
+      }
+      *expression = base + "[" + element + "]";
+      return true;
+    }
     case IRExprKind::Binary: {
       std::string left = {};
       std::string right = {};
@@ -186,16 +199,19 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
           !GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[1], &right, error, language)) {
         return false;
       }
-      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min || ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
-        *expression = std::string(ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ? "min(" : "max(") + left +
-                      ", " + right + ")";
+      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ||
+          ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
+        *expression =
+            std::string(ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ? "min(" : "max(") +
+            left + ", " + right + ")";
         return true;
       }
       // HLSL has no matrix-vector operator: `mat * vec` is a type error and the product is spelled
       // mul(). The operand order matches the SPIRV-Cross spelling (row-major matrix, vector
       // first): the two forms are mathematically equal but compile to different FMA groupings, so
       // only the same order reproduces the reference route's pixels bit for bit.
-      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL) {
+      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul &&
+          language == ShaderLibraryLanguage::HLSL) {
         const auto leftType = ExprArgs(expr)[0] < program.values.size()
                                   ? program.values[ExprArgs(expr)[0]].type
                                   : SLType::Void;
@@ -264,9 +280,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       // A plain sample (no swizzle code recorded) reads the sampler's own channels, which the
       // shared reader expresses with the identity swizzle code. The caller has already clamped the
       // coordinate to the draw and strict subsets, so the read itself carries no subset.
-      const int32_t swizzleCode = ExprData<SampleData>(expr)->swizzleCode < 0
-                                      ? 0
-                                      : ExprData<SampleData>(expr)->swizzleCode;
+      const int32_t swizzleCode =
+          ExprData<SampleData>(expr)->swizzleCode < 0 ? 0 : ExprData<SampleData>(expr)->swizzleCode;
       // The languages that address the texture and the sampler state as two separate resources
       // take the pair; a combined-sampler language keeps the single name.
       const std::string samplerArguments = SamplerCallArguments(language, sampler);

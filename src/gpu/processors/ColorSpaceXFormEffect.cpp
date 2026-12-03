@@ -45,8 +45,6 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
   return allocator->make<ColorSpaceXformEffect>(std::move(colorXform));
 }
 
-
-
 void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
   ColorSpaceXformHelper helper{};
   helper.emitCode(colorSpaceXformSteps.get(), args.irBuilder);
@@ -91,7 +89,7 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
       helper.applyDstTF() ? helper.dstTFUniform0() : zeroColorIR(ir),
       helper.applyDstTF() ? helper.dstTFUniform1() : zeroColorIR(ir),
       ir->CreateIntConstant(static_cast<int32_t>(dstTFType))};
-  const auto result = ir->CreateCall(OperatorID::ColorSpaceXform, SLType::Float4, operands);
+  const auto result = ir->CreateCall(OperatorID::ColorSpaceXform, operands);
   if (result == INVALID_VALUE_ID) {
     ir->MarkFailed("the color-space transform could not be recorded");
     return;

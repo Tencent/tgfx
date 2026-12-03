@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/ProgramIRBuilder.h"
+#include <limits>
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/UniformLayout.h"
+#include "gpu/ir/IRTypeRules.h"
 
 namespace tgfx {
 namespace {
@@ -82,6 +84,7 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   const auto precision = Precision::High;
   attribute.location = nextAttributeLocation++;
   const auto id = InternValue(attribute.name, attribute.type, precision, IRValueKind::Attribute);
+  attribute.value = id;
   ResourceBinding binding = {};
   binding.kind = BindingKind::Attribute;
   binding.location = attribute.location;
@@ -102,6 +105,7 @@ ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
   const auto precision = Precision::High;
   varying.location = nextVaryingLocation++;
   const auto id = InternValue(varying.name, varying.type, precision, IRValueKind::Varying);
+  varying.value = id;
   for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
     ResourceBinding binding = {};
     binding.kind = BindingKind::Varying;
@@ -152,20 +156,41 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
       return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Uniform);
     }
   }
+  if (uniform.count == 0) {
+    MarkFailed("the uniform '" + uniform.name + "' declares a zero element count");
+    return INVALID_VALUE_ID;
+  }
+  const auto layout = Std140LayoutOf(uniform.type);
+  if (layout.size == 0) {
+    MarkFailed("the uniform '" + uniform.name + "' has a type that cannot be a block member");
+    return INVALID_VALUE_ID;
+  }
   if (uniform.baseName.empty()) {
     uniform.baseName = uniform.name;
   }
   uniform.binding =
       uniform.stage == ShaderStage::Vertex ? VERTEX_UBO_BINDING_POINT : FRAGMENT_UBO_BINDING_POINT;
-  const auto layout = Std140LayoutOf(uniform.type);
   auto& cursor = uniform.stage == ShaderStage::Vertex ? vertexUniformCursor : fragmentUniformCursor;
-  if (layout.size != 0) {
-    uniform.offset = Std140AlignUp(cursor, layout.alignment);
-    uniform.arrayStride = layout.arrayStride;
-    uniform.size = uniform.count > 1 ? layout.arrayStride * uniform.count : layout.size;
-    cursor = uniform.offset + uniform.size;
+  const auto limit = std::numeric_limits<uint32_t>::max();
+  const auto alignment = layout.alignment == 0 ? 1u : layout.alignment;
+  if (uniform.count > 1 && layout.arrayStride > limit / uniform.count) {
+    MarkFailed("the uniform array '" + uniform.name + "' is larger than a block can hold");
+    return INVALID_VALUE_ID;
   }
+  if (cursor > limit - (alignment - 1)) {
+    MarkFailed("the uniform block of one stage grows beyond four gigabytes");
+    return INVALID_VALUE_ID;
+  }
+  uniform.offset = Std140AlignUp(cursor, alignment);
+  uniform.arrayStride = layout.arrayStride;
+  uniform.size = uniform.count > 1 ? layout.arrayStride * uniform.count : layout.size;
+  if (uniform.size > limit - uniform.offset) {
+    MarkFailed("the uniform '" + uniform.name + "' does not fit before the block wraps");
+    return INVALID_VALUE_ID;
+  }
+  cursor = uniform.offset + uniform.size;
   const auto id = InternValue(uniform.name, uniform.type, uniform.precision, IRValueKind::Uniform);
+  uniform.value = id;
   if (!HasUniformBinding(uniform.stage)) {
     ResourceBinding binding = {};
     binding.kind = BindingKind::UniformBuffer;
@@ -191,8 +216,8 @@ void ProgramIRBuilder::LeaveProcessor() {
   processorSuffix.clear();
 }
 
-ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type,
-                                       ShaderStage stage, uint32_t count) {
+ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage,
+                                       uint32_t count) {
   UniformIR uniform = {};
   uniform.name = baseName + processorSuffix;
   uniform.type = type;
@@ -212,6 +237,7 @@ ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
   }
   sampler.binding = nextSamplerBinding++;
   const auto id = InternValue(sampler.name, sampler.type, Precision::Default, IRValueKind::Sampler);
+  sampler.value = id;
   ResourceBinding binding = {};
   binding.kind = BindingKind::Sampler;
   binding.binding = sampler.binding;
@@ -263,42 +289,28 @@ ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
   return result;
 }
 
-static uint8_t SwizzleComponent(char character) {
-  switch (character) {
-    case 'x':
-    case 'r':
-      return 0;
-    case 'y':
-    case 'g':
-      return 1;
-    case 'z':
-    case 'b':
-      return 2;
-    case 'w':
-    case 'a':
-      return 3;
-    default:
-      return 4;
+ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
+                                        std::string debugName) {
+  if (source == INVALID_VALUE_ID || source >= ir.values.size()) {
+    MarkFailed("a swizzle was asked for an unknown value");
+    return INVALID_VALUE_ID;
   }
-}
-
-static SwizzleMask MakeSwizzleMask(const std::string& swizzle) {
   SwizzleMask mask = {};
-  for (const char character : swizzle) {
-    if (mask.count >= 4) {
-      break;
-    }
-    mask.components[mask.count++] = SwizzleComponent(character);
+  if (!ParseSwizzleMask(swizzle, &mask)) {
+    MarkFailed("a swizzle spelling must select one to four components");
+    return INVALID_VALUE_ID;
   }
-  return mask;
-}
-
-ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, SLType type, std::string swizzle) {
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckSwizzle(ir.values[source].type, mask, &type, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
   IRExpr expr = {};
   expr.kind = IRExprKind::Swizzle;
   expr.type = type;
-  expr.data = SwizzleData{{source}, MakeSwizzleMask(swizzle)};
-  return AddExpr(std::move(expr));
+  expr.data = SwizzleData{{source}, mask};
+  return AddExpr(std::move(expr), debugName);
 }
 
 ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID>& args) {
@@ -309,8 +321,22 @@ ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID
   return AddExpr(std::move(expr));
 }
 
-ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, SLType type, ValueID left, ValueID right,
+ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID right,
                                        std::string debugName) {
+  if (left == INVALID_VALUE_ID || left >= ir.values.size()) {
+    MarkFailed("a binary operation was asked for an unknown left operand");
+    return INVALID_VALUE_ID;
+  }
+  if (right == INVALID_VALUE_ID || right >= ir.values.size()) {
+    MarkFailed("a binary operation was asked for an unknown right operand");
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckBinary(op, ir.values[left].type, ir.values[right].type, &type, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
   IRExpr expr = {};
   expr.kind = IRExprKind::Binary;
   expr.type = type;
@@ -318,11 +344,34 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, SLType type, ValueID left,
   return AddExpr(std::move(expr), debugName);
 }
 
-ValueID ProgramIRBuilder::CreateCall(OperatorID op, SLType type, const std::vector<ValueID>& args,
+ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& args,
                                      std::string debugName) {
+  const auto* desc = FindOperator(op);
+  if (desc == nullptr) {
+    MarkFailed("a call names an operator the manifest does not carry");
+    return INVALID_VALUE_ID;
+  }
+  const std::string name = desc->debugName != nullptr ? desc->debugName : "?";
+  if (args.size() != desc->params.size()) {
+    MarkFailed("the operator '" + name + "' takes " + std::to_string(desc->params.size()) +
+               " arguments but the call passes " + std::to_string(args.size()));
+    return INVALID_VALUE_ID;
+  }
+  for (size_t index = 0; index < args.size(); ++index) {
+    if (args[index] == INVALID_VALUE_ID || args[index] >= ir.values.size()) {
+      MarkFailed("an argument of '" + name + "' was asked for an unknown value");
+      return INVALID_VALUE_ID;
+    }
+    if (ir.values[args[index]].type != desc->params[index].type) {
+      MarkFailed("argument " + std::to_string(index) + " of '" + name + "' is " +
+                 std::to_string(static_cast<int>(ir.values[args[index]].type)) + ", expected " +
+                 std::to_string(static_cast<int>(desc->params[index].type)));
+      return INVALID_VALUE_ID;
+    }
+  }
   IRExpr expr = {};
   expr.kind = IRExprKind::Call;
-  expr.type = type;
+  expr.type = desc->returnType;
   expr.data = CallData{op, args};
   return AddExpr(std::move(expr), debugName);
 }
@@ -339,34 +388,77 @@ const char* BuiltinSpelling(IRBuiltin builtin) {
 }
 }  // namespace
 
-ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin, SLType type) {
+ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
+  if (builtin != IRBuiltin::FragCoord) {
+    MarkFailed("a builtin read names a builtin the IR does not carry");
+    return INVALID_VALUE_ID;
+  }
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("a builtin read belongs to the fragment stage");
+    return INVALID_VALUE_ID;
+  }
   IRExpr expr = {};
   expr.kind = IRExprKind::Builtin;
-  expr.type = type;
+  expr.type = SLType::Float4;
   expr.data = BuiltinData{builtin};
   return AddExpr(std::move(expr), BuiltinSpelling(builtin));
 }
 
-ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate, SLType type,
-                                              std::string debugName, SLType samplerType,
-                                              int32_t samplerSwizzleCode) {
+ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
+                                              std::string debugName, int32_t samplerSwizzleCode) {
+  if (sampler == INVALID_VALUE_ID || sampler >= ir.values.size()) {
+    MarkFailed("a texture read was asked for an unknown sampler");
+    return INVALID_VALUE_ID;
+  }
+  if (coordinate == INVALID_VALUE_ID || coordinate >= ir.values.size()) {
+    MarkFailed("a texture read was asked for an unknown coordinate");
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckSample(ir.values[sampler].type, ir.values[coordinate].type, &type, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
   IRExpr expr = {};
   expr.kind = IRExprKind::TextureSample;
   expr.type = type;
-  expr.data = SampleData{{sampler, coordinate}, samplerType, samplerSwizzleCode};
+  expr.data = SampleData{{sampler, coordinate}, ir.values[sampler].type, samplerSwizzleCode};
   return AddExpr(std::move(expr), debugName);
 }
 
-ValueID ProgramIRBuilder::ArrayElementValue(ValueID array, uint32_t index, SLType elementType) {
+const UniformIR* ProgramIRBuilder::FindUniformByValue(ValueID id) const {
+  for (const auto& uniform : ir.interface.uniforms) {
+    if (uniform.value == id) {
+      return &uniform;
+    }
+  }
+  return nullptr;
+}
+
+ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
   if (array == INVALID_VALUE_ID || array >= ir.values.size()) {
+    MarkFailed("an array element was asked for an unknown array");
     return INVALID_VALUE_ID;
   }
-  const auto& value = ir.values[array];
-  if (value.debugName.empty()) {
+  if (index == INVALID_VALUE_ID || index >= ir.values.size()) {
+    MarkFailed("an array element was asked for an unknown index");
     return INVALID_VALUE_ID;
   }
-  const std::string name = value.debugName + "[" + std::to_string(index) + "]";
-  return InternValue(name, elementType, value.precision, value.kind);
+  const auto* uniform = FindUniformByValue(array);
+  if (uniform == nullptr || uniform->count < 2) {
+    MarkFailed("an array element reads a value that is not a uniform array");
+    return INVALID_VALUE_ID;
+  }
+  if (ir.values[index].type != SLType::Int) {
+    MarkFailed("an array index must be an int value");
+    return INVALID_VALUE_ID;
+  }
+  IRExpr expr = {};
+  expr.kind = IRExprKind::Index;
+  expr.type = uniform->type;
+  expr.data = IndexData{{array, index}};
+  return AddExpr(std::move(expr), {});
 }
 
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
@@ -443,7 +535,7 @@ void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
 void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   if (currentStage == ShaderStage::Fragment && !outputSwizzle.empty() && dst < ir.values.size() &&
       ir.values[dst].role == IRStageRole::FragmentOutput) {
-    src = CreateSwizzle(src, SLType::Float4, outputSwizzle);
+    src = CreateSwizzle(src, outputSwizzle);
     if (src == INVALID_VALUE_ID) {
       return;
     }

@@ -48,7 +48,7 @@ int AxisModeOf(TiledTextureEffect::ShaderMode mode) {
 }
 
 ValueID ScalarOf(ProgramIRBuilder* ir, ValueID value, const char* component) {
-  return ir->CreateSwizzle(value, SLType::Float, component);
+  return ir->CreateSwizzle(value, component);
 }
 
 ValueID PairOf(ProgramIRBuilder* ir, ValueID first, ValueID second) {
@@ -59,12 +59,12 @@ ValueID ScaleCoordIR(ProgramIRBuilder* ir, ValueID coord, ValueID dimensions) {
   if (dimensions == INVALID_VALUE_ID) {
     return coord;
   }
-  return ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, coord, dimensions);
+  return ir->CreateBinary(IRBinaryOp::Mul, coord, dimensions);
 }
 
 ValueID AxisClampIR(ProgramIRBuilder* ir, ValueID coord, ValueID clampRect, const char* low,
                     const char* high, bool on) {
-  return ir->CreateCall(OperatorID::TiledAxisClamp, SLType::Float,
+  return ir->CreateCall(OperatorID::TiledAxisClamp,
                         {coord, ScalarOf(ir, clampRect, low), ScalarOf(ir, clampRect, high),
                          ir->CreateIntConstant(on ? 1 : 0)});
 }
@@ -95,16 +95,15 @@ ValueID EmitTiledReadIR(ProgramIRBuilder* ir, ValueID samplerValue, ValueID texC
   const auto zero = ir->CreateConstant(0.0f);
   const auto subsetValue = subset == INVALID_VALUE_ID ? zeroColorIR(ir) : subset;
   const auto clampValue = clampRect == INVALID_VALUE_ID ? zeroColorIR(ir) : clampRect;
-  const auto inCoord =
-      dimensions == INVALID_VALUE_ID
-          ? texCoord
-          : ir->CreateBinary(IRBinaryOp::Div, SLType::Float2, texCoord, dimensions);
+  const auto inCoord = dimensions == INVALID_VALUE_ID
+                           ? texCoord
+                           : ir->CreateBinary(IRBinaryOp::Div, texCoord, dimensions);
   const auto axisX =
-      ir->CreateCall(OperatorID::TiledAxisCoord, SLType::Float4,
+      ir->CreateCall(OperatorID::TiledAxisCoord,
                      {ScalarOf(ir, inCoord, "x"), ScalarOf(ir, subsetValue, "x"),
                       ScalarOf(ir, subsetValue, "z"), ir->CreateIntConstant(modes.axisX)});
   const auto axisY =
-      ir->CreateCall(OperatorID::TiledAxisCoord, SLType::Float4,
+      ir->CreateCall(OperatorID::TiledAxisCoord,
                      {ScalarOf(ir, inCoord, "y"), ScalarOf(ir, subsetValue, "y"),
                       ScalarOf(ir, subsetValue, "w"), ir->CreateIntConstant(modes.axisY)});
   const auto subsetCoord = PairOf(ir, ScalarOf(ir, axisX, "x"), ScalarOf(ir, axisY, "x"));
@@ -112,7 +111,7 @@ ValueID EmitTiledReadIR(ProgramIRBuilder* ir, ValueID samplerValue, ValueID texC
       ir, AxisClampIR(ir, ScalarOf(ir, subsetCoord, "x"), clampValue, "x", "z", modes.clampX),
       AxisClampIR(ir, ScalarOf(ir, subsetCoord, "y"), clampValue, "y", "w", modes.clampY));
   if (strictSubset != INVALID_VALUE_ID) {
-    clamped = ir->CreateCall(OperatorID::ClampSubset, SLType::Float2, {clamped, strictSubset});
+    clamped = ir->CreateCall(OperatorID::ClampSubset, {clamped, strictSubset});
   }
   const auto scaled = ScaleCoordIR(ir, clamped, dimensions);
   auto extraX = ScalarOf(ir, axisX, "y");
@@ -132,56 +131,52 @@ ValueID EmitTiledReadIR(ProgramIRBuilder* ir, ValueID samplerValue, ValueID texC
     const auto tapX = ScaleCoordIR(ir, PairOf(ir, extraX, clampedY), dimensions);
     const auto tapY = ScaleCoordIR(ir, PairOf(ir, clampedX, extraY), dimensions);
     const auto tapXY = ScaleCoordIR(ir, PairOf(ir, extraX, extraY), dimensions);
-    color =
-        ir->CreateCall(rectSampler ? OperatorID::TiledSample4Rect : OperatorID::TiledSample4,
-                       SLType::Float4, {samplerValue, scaled, tapX, tapY, tapXY, weightX, weightY});
+    color = ir->CreateCall(rectSampler ? OperatorID::TiledSample4Rect : OperatorID::TiledSample4,
+                           {samplerValue, scaled, tapX, tapY, tapXY, weightX, weightY});
   } else if (modes.mipmapX) {
     const auto tapX = ScaleCoordIR(ir, PairOf(ir, extraX, clampedY), dimensions);
     color = ir->CreateCall(rectSampler ? OperatorID::TiledSample2Rect : OperatorID::TiledSample2,
-                           SLType::Float4, {samplerValue, scaled, tapX, weightX});
+                           {samplerValue, scaled, tapX, weightX});
   } else if (modes.mipmapY) {
     const auto tapY = ScaleCoordIR(ir, PairOf(ir, clampedX, extraY), dimensions);
     color = ir->CreateCall(rectSampler ? OperatorID::TiledSample2Rect : OperatorID::TiledSample2,
-                           SLType::Float4, {samplerValue, scaled, tapY, weightY});
+                           {samplerValue, scaled, tapY, weightY});
   } else {
     color = ir->CreateCall(rectSampler ? OperatorID::TiledSample1Rect : OperatorID::TiledSample1,
-                           SLType::Float4, {samplerValue, scaled});
+                           {samplerValue, scaled});
   }
   const bool needErrX = modes.repeatX || modes.borderLinearX;
   const bool needErrY = modes.repeatY || modes.borderLinearY;
-  const auto errX = needErrX ? ir->CreateBinary(IRBinaryOp::Sub, SLType::Float,
-                                                ScalarOf(ir, subsetCoord, "x"), clampedX)
-                             : zero;
-  const auto errY = needErrY ? ir->CreateBinary(IRBinaryOp::Sub, SLType::Float,
-                                                ScalarOf(ir, subsetCoord, "y"), clampedY)
-                             : zero;
+  const auto errX =
+      needErrX ? ir->CreateBinary(IRBinaryOp::Sub, ScalarOf(ir, subsetCoord, "x"), clampedX) : zero;
+  const auto errY =
+      needErrY ? ir->CreateBinary(IRBinaryOp::Sub, ScalarOf(ir, subsetCoord, "y"), clampedY) : zero;
   if (modes.repeatX || modes.repeatY) {
     const auto repeatX =
         modes.repeatX
-            ? ir->CreateCall(OperatorID::TiledRepeatCoord, SLType::Float,
+            ? ir->CreateCall(OperatorID::TiledRepeatCoord,
                              {errX, ScalarOf(ir, clampValue, "x"), ScalarOf(ir, clampValue, "z")})
             : zero;
     const auto repeatY =
         modes.repeatY
-            ? ir->CreateCall(OperatorID::TiledRepeatCoord, SLType::Float,
+            ? ir->CreateCall(OperatorID::TiledRepeatCoord,
                              {errY, ScalarOf(ir, clampValue, "y"), ScalarOf(ir, clampValue, "w")})
             : zero;
     const auto repeatCoord = ScaleCoordIR(ir, PairOf(ir, repeatX, repeatY), dimensions);
     color = ir->CreateCall(
         rectSampler ? OperatorID::TiledRepeatBlendRect : OperatorID::TiledRepeatBlend,
-        SLType::Float4,
         {samplerValue, color, scaled, repeatCoord, errX, errY,
          ir->CreateIntConstant(modes.repeatX ? 1 : 0),
          ir->CreateIntConstant(modes.repeatY ? 1 : 0)});
   }
   if (modes.borderLinearX || modes.borderLinearY) {
-    color = ir->CreateCall(OperatorID::TiledBorderLinear, SLType::Float4,
+    color = ir->CreateCall(OperatorID::TiledBorderLinear,
                            {color, errX, errY, ir->CreateIntConstant(modes.borderLinearX ? 1 : 0),
                             ir->CreateIntConstant(modes.borderLinearY ? 1 : 0)});
   }
   if (modes.borderNearestX || modes.borderNearestY) {
     color = ir->CreateCall(
-        OperatorID::TiledBorderNearest, SLType::Float4,
+        OperatorID::TiledBorderNearest,
         {color, inCoord, subsetValue, ir->CreateIntConstant(modes.borderNearestX ? 1 : 0),
          ir->CreateIntConstant(modes.borderNearestY ? 1 : 0)});
   }
@@ -282,7 +277,8 @@ GLSLTiledTextureEffect::UniformIds GLSLTiledTextureEffect::initUniform(
                                           ShaderModeRequiresUnormCoord(sampling.shaderModeY);
   bool sampleCoordsMustBeNormalized = textureView->getTexture()->type() != TextureType::Rectangle;
   if (unormCoordsRequiredForShaderMode && sampleCoordsMustBeNormalized) {
-    ids.dimensions = args.irBuilder->AddOpUniform("Dimension", SLType::Float2, ShaderStage::Fragment);
+    ids.dimensions =
+        args.irBuilder->AddOpUniform("Dimension", SLType::Float2, ShaderStage::Fragment);
   }
   return ids;
 }
@@ -389,8 +385,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       const auto swizzleCode =
           ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(sampler));
       textureValue = args.irBuilder->CreateTextureSample(args.samplerValue(sampler), coordValue,
-                                                         SLType::Float4, args.outputColor,
-                                                         samplerVar.type(), swizzleCode);
+                                                         args.outputColor, swizzleCode);
     }
   } else {
     bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
@@ -438,11 +433,9 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       if (constraint == SrcRectConstraint::Strict) {
         strictSubset = args.inputSubsetValue;
         if (strictSubset != INVALID_VALUE_ID && dimensionsValue != INVALID_VALUE_ID) {
-          const auto low = ir->CreateBinary(IRBinaryOp::Div, SLType::Float2,
-                                            ir->CreateSwizzle(strictSubset, SLType::Float2, "xy"),
+          const auto low = ir->CreateBinary(IRBinaryOp::Div, ir->CreateSwizzle(strictSubset, "xy"),
                                             dimensionsValue);
-          const auto high = ir->CreateBinary(IRBinaryOp::Div, SLType::Float2,
-                                             ir->CreateSwizzle(strictSubset, SLType::Float2, "zw"),
+          const auto high = ir->CreateBinary(IRBinaryOp::Div, ir->CreateSwizzle(strictSubset, "zw"),
                                              dimensionsValue);
           strictSubset = ir->CreateConstruct(SLType::Float4, {low, high});
         }
@@ -453,7 +446,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
                           dimensionsValue, strictSubset, modes, typeSuffix == "Rect");
       const auto swizzle = args.programBuilder->samplerSwizzle(sampler);
       if (textureValue != INVALID_VALUE_ID && swizzle != Swizzle::RGBA()) {
-        textureValue = ir->CreateSwizzle(textureValue, SLType::Float4, swizzle.c_str());
+        textureValue = ir->CreateSwizzle(textureValue, swizzle.c_str());
       }
     }
   }
@@ -466,10 +459,9 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       inputValue = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
     }
     const auto op = textureProxy->isAlphaOnly() ? OperatorID::AlphaModulate : OperatorID::MulAlpha;
-    const auto result = args.irBuilder->CreateCall(op, SLType::Float4, {textureValue, inputValue},
-                                                   args.outputColor);
-    const auto value =
-        args.isCoverage ? args.irBuilder->CreateSwizzle(result, SLType::Float4, "aaaa") : result;
+    const auto result =
+        args.irBuilder->CreateCall(op, {textureValue, inputValue}, args.outputColor);
+    const auto value = args.isCoverage ? args.irBuilder->CreateSwizzle(result, "aaaa") : result;
     args.irBuilder->StoreOutput(args.outputValue, value);
   }
 }
@@ -486,8 +478,7 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
                              textureView->getTexture()->type() != TextureType::Rectangle;
   if (hasDimensionUniform) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
-    fragmentUniformData->setData("Dimension",
-                                 std::array<float, 2>{dimensions.x, dimensions.y});
+    fragmentUniformData->setData("Dimension", std::array<float, 2>{dimensions.x, dimensions.y});
   }
   auto pushRect = [&](Rect subset, const std::string& uni) {
     float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};

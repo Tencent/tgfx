@@ -62,18 +62,16 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   const auto maskHalf = maskHalfOverSigmaValue;
   const auto shadowHalf = shadowHalfSizeValue;
-  const auto blur = ShapeBlurRectCoverageOp::Emit(ir,  maskCoord,
-                                                  maskHalf);
+  const auto blur = ShapeBlurRectCoverageOp::Emit(ir, maskCoord, maskHalf);
   const auto one = ir->CreateConstant(1.0f);
   const auto oneVec = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
   const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
-  const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec, blurVec);
-  const auto sdf =
-      ShapeMaskRectSDFOp::Emit(ir,  shadowCoord, shadowHalf);
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir,  sdf);
+  const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, oneVec, blurVec);
+  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, shadowCoord, shadowHalf);
+  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf);
   const auto maskCoverageVec =
       ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
-  const auto coverage = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, inverted, maskCoverageVec);
+  const auto coverage = ir->CreateBinary(IRBinaryOp::Mul, inverted, maskCoverageVec);
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
@@ -82,16 +80,19 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
     const auto white = ir->CreateConstant(1.0f);
     inputValue = ir->CreateConstruct(SLType::Float4, {white, white, white, white});
   }
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, color, coverage);
-  const auto inputAlpha = ir->CreateSwizzle(inputValue, SLType::Float4, "aaaa");
-  const auto result = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, scaled, inputAlpha);
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, color, coverage);
+  const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");
+  const auto result = ir->CreateBinary(IRBinaryOp::Mul, scaled, inputAlpha);
   ir->StoreOutput(args.outputValue, result);
 }
 
 void GLSLRectInnerShadowFragmentProcessor::onSetData(UniformData*,
                                                      UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("MaskHalfOverSigma", std::array<float, 2>{maskHalfOverSigma.x, maskHalfOverSigma.y});
-  fragmentUniformData->setData("ShadowHalfSize", std::array<float, 2>{shadowHalfSize.x, shadowHalfSize.y});
-  fragmentUniformData->setData("Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  fragmentUniformData->setData("MaskHalfOverSigma",
+                               std::array<float, 2>{maskHalfOverSigma.x, maskHalfOverSigma.y});
+  fragmentUniformData->setData("ShadowHalfSize",
+                               std::array<float, 2>{shadowHalfSize.x, shadowHalfSize.y});
+  fragmentUniformData->setData(
+      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

@@ -81,28 +81,27 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   ValueID positionValue =
       ir->InternValue(positionName, positionType, Precision::High, IRValueKind::Attribute);
   if (positionType != SLType::Float2) {
-    positionValue = ir->CreateSwizzle(positionValue, SLType::Float2, "xy");
+    positionValue = ir->CreateSwizzle(positionValue, "xy");
   }
   ValueID ndc = INVALID_VALUE_ID;
   if (matrixValue != INVALID_VALUE_ID) {
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
-    const auto transformed =
-        ir->CreateBinary(IRBinaryOp::Mul, SLType::Float3, matrixValue, position3);
-    ndc = ir->CreateSwizzle(transformed, SLType::Float2, "xy");
+    const auto transformed = ir->CreateBinary(IRBinaryOp::Mul, matrixValue, position3);
+    ndc = ir->CreateSwizzle(transformed, "xy");
   } else {
     ndc = positionValue;
   }
   if (offsetName != nullptr) {
     const auto offsetValue =
         ir->InternValue(*offsetName, offsetType, Precision::High, IRValueKind::Attribute);
-    ndc = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, ndc, offsetValue);
+    ndc = ir->CreateBinary(IRBinaryOp::Add, ndc, offsetValue);
   }
   const auto rtAdjust =
       ir->InternValue(RTAdjustName, SLType::Float4, Precision::High, IRValueKind::Uniform);
-  const auto adjustXZ = ir->CreateSwizzle(rtAdjust, SLType::Float2, "xz");
-  const auto adjustYW = ir->CreateSwizzle(rtAdjust, SLType::Float2, "yw");
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, ndc, adjustXZ);
-  const auto shifted = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, scaled, adjustYW);
+  const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
+  const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, ndc, adjustXZ);
+  const auto shifted = ir->CreateBinary(IRBinaryOp::Add, scaled, adjustYW);
   const auto position4 = ir->CreateConstruct(SLType::Float4, {shifted, zero, one});
   const auto output =
       ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
@@ -119,7 +118,6 @@ inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceV
   }
   ir->StoreOutput(args.colorOutput, sourceValue);
 }
-
 
 /// Emits the fragment coverage output as vec4: a scalar source is splatted, a vec4 passes through.
 inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID value,
@@ -157,14 +155,14 @@ inline ValueID emitWeightedTapLoop(
   const auto radiusInt = ir->CreateConvert(radiusValue, SLType::Int);
   const auto intZero = ir->CreateIntConstant(0);
   const auto intOne = ir->CreateIntConstant(1);
-  const auto initValue = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusInt);
+  const auto initValue = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusInt);
   ProgramIRBuilder::ForScope tapLoop(ir, "blurTapIndex", initValue, radiusInt, intOne);
   const auto indexValue =
       ir->InternValue("blurTapIndex", SLType::Int, Precision::High, IRValueKind::Local);
   // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
   const auto indexFloat = ir->CreateConvert(indexValue, SLType::Float);
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, tapStep, indexFloat);
-  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, baseCoord, scaled);
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, tapStep, indexFloat);
+  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, baseCoord, scaled);
   const std::string tapCoordName = baseCoordName + "Tap";
   const auto tapCoordVar =
       ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, tapCoordName);
@@ -180,8 +178,8 @@ inline ValueID emitWeightedTapLoop(
       kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
       kernelSlots[15], kernelSlots[16], indexFloat);
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
-  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, childValue, weight4);
-  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, sumVar, weighted);
+  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
+  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);
   ir->Assign({sumVar, ""}, newSum);
   return sumVar;
 }
@@ -208,33 +206,30 @@ inline ValueID emitWeightedTapLoop2D(
   const auto intOne = ir->CreateIntConstant(1);
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
-  const auto initY = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusYValue);
+  const auto initY = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusYValue);
   ProgramIRBuilder::ForScope yLoop(ir, "blur2DY", initY, radiusYValue, intOne);
   const auto yIndex = ir->InternValue("blur2DY", SLType::Int, Precision::High, IRValueKind::Local);
   const auto yFloat = ir->CreateConvert(yIndex, SLType::Float);
-  const auto weightY =
-      ir->CreateCall(OperatorID::KernelWeight2, SLType::Float, {kernelY0, kernelY1, yFloat});
-  const auto initX = ir->CreateBinary(IRBinaryOp::Sub, SLType::Int, intZero, radiusXValue);
+  const auto weightY = ir->CreateCall(OperatorID::KernelWeight2, {kernelY0, kernelY1, yFloat});
+  const auto initX = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusXValue);
   ProgramIRBuilder::ForScope xLoop(ir, "blur2DX", initX, radiusXValue, intOne);
   const auto xIndex = ir->InternValue("blur2DX", SLType::Int, Precision::High, IRValueKind::Local);
   const auto xFloat = ir->CreateConvert(xIndex, SLType::Float);
-  const auto weightX =
-      ir->CreateCall(OperatorID::KernelWeight2, SLType::Float, {kernelX0, kernelX1, xFloat});
+  const auto weightX = ir->CreateCall(OperatorID::KernelWeight2, {kernelX0, kernelX1, xFloat});
   // tapCoord = origin + stepX * float(x) + stepY * float(y) — updated each iteration.
-  const auto xStep = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, stepXValue, xFloat);
-  const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, stepYValue, yFloat);
-  const auto stepped = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, xStep, yStep);
-  const auto tapCoordValue =
-      ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, originValue, stepped);
+  const auto xStep = ir->CreateBinary(IRBinaryOp::Mul, stepXValue, xFloat);
+  const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, stepYValue, yFloat);
+  const auto stepped = ir->CreateBinary(IRBinaryOp::Add, xStep, yStep);
+  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, originValue, stepped);
   const std::string tapCoordName = "blur2DTapCoord";
   const auto tapCoordVar =
       ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, tapCoordName);
   ir->Assign({tapCoordVar, ""}, tapCoordValue);
   const auto childValue = childEvaluator(tapCoordValue, tapCoordName);
-  const auto weight = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float, weightX, weightY);
+  const auto weight = ir->CreateBinary(IRBinaryOp::Mul, weightX, weightY);
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
-  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, childValue, weight4);
-  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, sumVar, weighted);
+  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
+  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);
   ir->Assign({sumVar, ""}, newSum);
   return sumVar;
 }

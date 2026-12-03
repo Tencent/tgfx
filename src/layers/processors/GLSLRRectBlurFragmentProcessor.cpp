@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRRectBlurFragmentProcessor.h"
-#include "GeneratedOperators.h"
 #include "GLSLShapeBlurFunctions.h"
+#include "GeneratedOperators.h"
 #include "core/utils/Log.h"
 
 namespace tgfx {
@@ -68,12 +68,9 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto halfSize = halfSizeOverSigmaValue;
   const auto corner = cornerOverSigmaValue;
   const bool highQuadrature = quadratureCount >= 8;
-  const auto coverage =
-      highQuadrature
-          ? ShapeBlurRRectCoverageHighOp::Emit(ir,  coord, halfSize,
-                                               corner)
-          : ShapeBlurRRectCoverageLowOp::Emit(ir,  coord, halfSize,
-                                              corner);
+  const auto coverage = highQuadrature
+                            ? ShapeBlurRRectCoverageHighOp::Emit(ir, coord, halfSize, corner)
+                            : ShapeBlurRRectCoverageLowOp::Emit(ir, coord, halfSize, corner);
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
@@ -84,16 +81,19 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   const auto coverageVec =
       ir->CreateConstruct(SLType::Float4, {coverage, coverage, coverage, coverage});
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, color, coverageVec);
-  const auto inputAlpha = ir->CreateSwizzle(inputValue, SLType::Float4, "aaaa");
-  const auto result = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, scaled, inputAlpha);
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, color, coverageVec);
+  const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");
+  const auto result = ir->CreateBinary(IRBinaryOp::Mul, scaled, inputAlpha);
   ir->StoreOutput(args.outputValue, result);
 }
 
 void GLSLRRectBlurFragmentProcessor::onSetData(UniformData*,
                                                UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("HalfSizeOverSigma", std::array<float, 2>{halfSizeOverSigma.x, halfSizeOverSigma.y});
-  fragmentUniformData->setData("CornerOverSigma", std::array<float, 2>{cornerOverSigma.x, cornerOverSigma.y});
-  fragmentUniformData->setData("Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  fragmentUniformData->setData("HalfSizeOverSigma",
+                               std::array<float, 2>{halfSizeOverSigma.x, halfSizeOverSigma.y});
+  fragmentUniformData->setData("CornerOverSigma",
+                               std::array<float, 2>{cornerOverSigma.x, cornerOverSigma.y});
+  fragmentUniformData->setData(
+      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

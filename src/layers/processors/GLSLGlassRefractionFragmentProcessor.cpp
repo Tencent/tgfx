@@ -59,11 +59,9 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto opticsP1 = ir->AddOpUniform("GlassOpticsP1", SLType::Float4, ShaderStage::Fragment);
   const auto offsets = ir->AddOpUniform("GlassOpticsP2", SLType::Float4, ShaderStage::Fragment);
   const auto mapping = ir->AddOpUniform("GlassOpticsP3", SLType::Float4, ShaderStage::Fragment);
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, texCoordValue,
-                                       ir->CreateSwizzle(offsets, SLType::Float2, "xy"));
-  const auto glassUV =
-      ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, scaled,
-                       ir->CreateSwizzle(mapping, SLType::Float2, "xy"));
+  const auto scaled =
+      ir->CreateBinary(IRBinaryOp::Mul, texCoordValue, ir->CreateSwizzle(offsets, "xy"));
+  const auto glassUV = ir->CreateBinary(IRBinaryOp::Add, scaled, ir->CreateSwizzle(mapping, "xy"));
   const auto zero = ir->CreateConstant(0.0f);
   const auto geometryInput = ir->CreateConstruct(SLType::Float4, {glassUV, zero, zero});
   std::string geometryName = "glassGeometry";
@@ -72,13 +70,12 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the glass geometry child has no IR output");
     return;
   }
-  ir->StoreOutput(
-      args.outputValue,
-      GlassRefractionOp::Emit(
-          ir, sampler, texCoordValue, geometry, opticsP0, opticsP1, offsets, mapping,
-          ir->CreateIntConstant(params.shapeType == GlassShapeType::AlphaMask ? 1 : 0),
-          ir->CreateIntConstant(params.dispersion >= 0.01f ? 1 : 0),
-          ir->CreateIntConstant(params.lightIntensity > 0.0f ? 1 : 0)));
+  ir->StoreOutput(args.outputValue,
+                  GlassRefractionOp::Emit(
+                      ir, sampler, texCoordValue, geometry, opticsP0, opticsP1, offsets, mapping,
+                      ir->CreateIntConstant(params.shapeType == GlassShapeType::AlphaMask ? 1 : 0),
+                      ir->CreateIntConstant(params.dispersion >= 0.01f ? 1 : 0),
+                      ir->CreateIntConstant(params.lightIntensity > 0.0f ? 1 : 0)));
 }
 
 void GLSLGlassRefractionFragmentProcessor::onSetData(UniformData*,
@@ -101,15 +98,15 @@ void GLSLGlassRefractionFragmentProcessor::onSetData(UniformData*,
     layerToSourceY = params.origHeight > 0.0f ? sourceHeight / params.origHeight : 1.0f;
   }
   fragmentUniformData->setData(
-      "GlassOpticsP1", std::array<float, 4>{layerToSourceX / sourceWidth,
-                                            layerToSourceY / sourceHeight, std::sin(angle),
-                                            std::cos(angle)});
+      "GlassOpticsP1",
+      std::array<float, 4>{layerToSourceX / sourceWidth, layerToSourceY / sourceHeight,
+                           std::sin(angle), std::cos(angle)});
 
   float glassUVScaleX = params.glassUVScaleX > 0.0f ? params.glassUVScaleX : 1.0f / sourceWidth;
   float glassUVScaleY = params.glassUVScaleY > 0.0f ? params.glassUVScaleY : 1.0f / sourceHeight;
-  fragmentUniformData->setData("GlassOpticsP2",
-                               std::array<float, 4>{glassUVScaleX, glassUVScaleY,
-                                                    params.lightIntensity, params.frost / 100.0f});
+  fragmentUniformData->setData(
+      "GlassOpticsP2", std::array<float, 4>{glassUVScaleX, glassUVScaleY, params.lightIntensity,
+                                            params.frost / 100.0f});
   fragmentUniformData->setData(
       "GlassOpticsP3",
       std::array<float, 4>{params.glassUVOffsetX, params.glassUVOffsetY, 0.0f, 0.0f});

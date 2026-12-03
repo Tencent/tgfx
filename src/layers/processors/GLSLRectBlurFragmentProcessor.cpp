@@ -55,8 +55,7 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   const auto halfSize = halfSizeOverSigmaValue;
-  const auto coverage =
-      ShapeBlurRectCoverageOp::Emit(ir,  coord, halfSize);
+  const auto coverage = ShapeBlurRectCoverageOp::Emit(ir, coord, halfSize);
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
@@ -67,15 +66,17 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   const auto coverageVec =
       ir->CreateConstruct(SLType::Float4, {coverage, coverage, coverage, coverage});
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, color, coverageVec);
-  const auto inputAlpha = ir->CreateSwizzle(inputValue, SLType::Float4, "aaaa");
-  const auto result = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, scaled, inputAlpha);
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, color, coverageVec);
+  const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");
+  const auto result = ir->CreateBinary(IRBinaryOp::Mul, scaled, inputAlpha);
   ir->StoreOutput(args.outputValue, result);
 }
 
 void GLSLRectBlurFragmentProcessor::onSetData(UniformData*,
                                               UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("HalfSizeOverSigma", std::array<float, 2>{halfSizeOverSigma.x, halfSizeOverSigma.y});
-  fragmentUniformData->setData("Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  fragmentUniformData->setData("HalfSizeOverSigma",
+                               std::array<float, 2>{halfSizeOverSigma.x, halfSizeOverSigma.y});
+  fragmentUniformData->setData(
+      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

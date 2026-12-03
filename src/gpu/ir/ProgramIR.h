@@ -19,13 +19,11 @@
 #pragma once
 
 #include <cstdint>
-#include <variant>
 #include <string>
+#include <variant>
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/ir/OperatorManifest.h"
-#include <cstdint>
-#include <variant>
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
@@ -127,6 +125,7 @@ enum class IRExprKind : uint8_t {
   TextureSample,
   Builtin,
   Convert,
+  Index,
 };
 
 /// A component selection: up to four component indices (0 = x/r … 3 = w/a) and their count. A
@@ -210,6 +209,13 @@ struct ConvertData {
   std::vector<ValueID> args = {};
 };
 
+/// One element of an array: the array value and the element index, in that order. The index is a
+/// value so a loop counter can address an element, and the element type comes from the array
+/// declaration instead of a spelling such as "arrayName[3]".
+struct IndexData {
+  std::vector<ValueID> args = {};
+};
+
 struct IRExpr {
   ExprID id = INVALID_EXPR_ID;
   IRExprKind kind = IRExprKind::Call;
@@ -218,7 +224,7 @@ struct IRExpr {
   /// The single carrier of the expression: its operands live in the payload, so no fact is kept
   /// twice and the kind cannot disagree with the argument list.
   std::variant<std::monostate, ConstantData, SwizzleData, ConstructData, BinaryData, CallData,
-               SampleData, BuiltinData, ConvertData>
+               SampleData, BuiltinData, ConvertData, IndexData>
       data = {};
 };
 
@@ -247,6 +253,9 @@ inline const std::vector<ValueID>& ExprArgs(const IRExpr& expr) {
     return *args;
   }
   if (const auto* args = ArgsOf<ConvertData>(expr)) {
+    return *args;
+  }
+  if (const auto* args = ArgsOf<IndexData>(expr)) {
     return *args;
   }
   static const std::vector<ValueID> kNoOperands = {};
@@ -322,6 +331,9 @@ struct AttributeIR {
   SLType type = SLType::Void;
   Precision precision = Precision::Default;
   uint32_t location = 0;
+  /// The IR value this declaration owns. Readers resolve a declaration by this id; the name is
+  /// only the spelling the shader prints.
+  ValueID value = INVALID_VALUE_ID;
 };
 
 struct VaryingIR {
@@ -330,6 +342,8 @@ struct VaryingIR {
   Precision precision = Precision::Default;
   uint32_t location = 0;
   bool flat = false;
+  /// The IR value both stages read and write; see AttributeIR::value.
+  ValueID value = INVALID_VALUE_ID;
 };
 
 struct UniformIR {
@@ -347,6 +361,8 @@ struct UniformIR {
   /// index that owns it; NO_UNIFORM_OWNER for program-level uniforms such as RTAdjust.
   std::string baseName = {};
   uint32_t owner = NO_UNIFORM_OWNER;
+  /// The IR value this declaration owns; see AttributeIR::value.
+  ValueID value = INVALID_VALUE_ID;
 };
 
 struct UniformBlockIR {
@@ -360,6 +376,8 @@ struct SamplerIR {
   std::string name = {};
   SLType type = SLType::Void;
   uint32_t binding = 0;
+  /// The IR value this declaration owns; see AttributeIR::value.
+  ValueID value = INVALID_VALUE_ID;
 };
 
 struct InterfaceIR {

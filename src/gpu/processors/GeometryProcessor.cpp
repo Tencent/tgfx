@@ -100,15 +100,12 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
       const auto matrix = uniValue;
       const auto one = args.irBuilder->CreateConstant(1.0f);
       const auto position = args.irBuilder->CreateConstruct(SLType::Float3, {source, one});
-      const auto transformed =
-          args.irBuilder->CreateBinary(IRBinaryOp::Mul, SLType::Float3, matrix, position);
-      const auto coord = hasPerspective
-                             ? transformed
-                             : args.irBuilder->CreateSwizzle(transformed, SLType::Float2, "xy");
+      const auto transformed = args.irBuilder->CreateBinary(IRBinaryOp::Mul, matrix, position);
+      const auto coord =
+          hasPerspective ? transformed : args.irBuilder->CreateSwizzle(transformed, "xy");
       args.irBuilder->StoreVarying({varying.value(), ""}, coord);
     }
-    onEmitTransform(args, vertexBuilder, varyingHandler, uniValue, hasPerspective,
-                    i);
+    onEmitTransform(args, vertexBuilder, varyingHandler, uniValue, hasPerspective, i);
     ++i;
   }
 }
@@ -121,14 +118,14 @@ void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position
   auto positionValue =
       ir->InternValue(position.name(), position.type(), Precision::High, IRValueKind::Attribute);
   if (position.type() != SLType::Float2) {
-    positionValue = ir->CreateSwizzle(positionValue, SLType::Float2, "xy");
+    positionValue = ir->CreateSwizzle(positionValue, "xy");
   }
   const auto rtAdjust =
       ir->InternValue(RTAdjustName, SLType::Float4, Precision::High, IRValueKind::Uniform);
-  const auto adjustXZ = ir->CreateSwizzle(rtAdjust, SLType::Float2, "xz");
-  const auto adjustYW = ir->CreateSwizzle(rtAdjust, SLType::Float2, "yw");
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, positionValue, adjustXZ);
-  const auto shifted = ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, scaled, adjustYW);
+  const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
+  const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, positionValue, adjustXZ);
+  const auto shifted = ir->CreateBinary(IRBinaryOp::Add, scaled, adjustYW);
   const auto zero = ir->CreateConstant(0.0f);
   const auto one = ir->CreateConstant(1.0f);
   const auto position4 = ir->CreateConstruct(SLType::Float4, {shifted, zero, one});

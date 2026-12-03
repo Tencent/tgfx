@@ -97,8 +97,8 @@ TEST(SPIRVShaderBuilderTest, EmitsSwizzleAndBinary) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
   const auto color = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  const auto rgb = program.CreateSwizzle(color, SLType::Float3, "rgb");
-  const auto doubled = program.CreateBinary(IRBinaryOp::Mul, SLType::Float3, rgb, rgb);
+  const auto rgb = program.CreateSwizzle(color, "rgb");
+  const auto doubled = program.CreateBinary(IRBinaryOp::Mul, rgb, rgb);
   const auto output = program.CreateConstruct(SLType::Float4, {doubled, zero});
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -115,8 +115,8 @@ TEST(SPIRVShaderBuilderTest, EmitsSwizzleAndBinary) {
 
 TEST(SPIRVShaderBuilderTest, EmitsBuiltinFragCoord) {
   ProgramIRBuilder program = {};
-  const auto fragCoord = program.CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
-  const auto xy = program.CreateSwizzle(fragCoord, SLType::Float2, "xy");
+  const auto fragCoord = program.CreateBuiltin(IRBuiltin::FragCoord);
+  const auto xy = program.CreateSwizzle(fragCoord, "xy");
   const auto zero = program.CreateConstant(0.0f);
   const auto output = program.CreateConstruct(SLType::Float4, {xy, zero, zero});
 
@@ -165,8 +165,7 @@ TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
   const auto sampler = program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
   const auto zero = program.CreateConstant(0.0f);
   const auto coord = program.CreateConstruct(SLType::Float2, {zero, zero});
-  const auto sample = program.CreateTextureSample(sampler, coord, SLType::Float4, "textureColor",
-                                                  SLType::Texture2DSampler);
+  const auto sample = program.CreateTextureSample(sampler, coord, "textureColor");
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
@@ -209,8 +208,8 @@ TEST(SPIRVShaderBuilderTest, EmitsUniformBlockLoad) {
 
 TEST(SPIRVShaderBuilderTest, EmitsUniformArrayLoad) {
   ProgramIRBuilder program = {};
-  const auto kernel = program.AddUniform(
-      {"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
+  const auto kernel =
+      program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
@@ -222,6 +221,26 @@ TEST(SPIRVShaderBuilderTest, EmitsUniformArrayLoad) {
   WriteIfRequested(words);
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpTypeArray));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpAccessChain));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
+}
+
+TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
+  ProgramIRBuilder program = {};
+  const auto kernel =
+      program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
+  const auto element = program.Index(kernel, program.CreateIntConstant(2));
+  ASSERT_NE(element, INVALID_VALUE_ID);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  uint32_t valueId = 0;
+  ASSERT_TRUE(builder.EmitValue(program.IR(), element, &valueId, &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+  WriteIfRequested(words);
+
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpAccessChain));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
 }
@@ -275,8 +294,7 @@ TEST(SPIRVShaderBuilderTest, RejectsUnsupportedExpressions) {
   ProgramIRBuilder program = {};
   const auto input =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "inputColor");
-  const auto result =
-      program.CreateCall(OperatorID::Luma, SLType::Float4, {input, input, input, input});
+  const auto result = program.CreateCall(OperatorID::Luma, {input, input, input, input});
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
@@ -429,9 +447,8 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
       fragmentProgram.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
   const auto fragmentZero = fragmentProgram.CreateConstant(0.0f);
   const auto coord = fragmentProgram.CreateConstruct(SLType::Float2, {fragmentZero, fragmentZero});
-  const auto sample = fragmentProgram.CreateTextureSample(sampler, coord, SLType::Float4,
-                                                          "textureColor", SLType::Texture2DSampler);
-  const auto color = fragmentProgram.CreateBinary(IRBinaryOp::Mul, SLType::Float4, sample, tint);
+  const auto sample = fragmentProgram.CreateTextureSample(sampler, coord, "textureColor");
+  const auto color = fragmentProgram.CreateBinary(IRBinaryOp::Mul, sample, tint);
   const auto output = fragmentProgram.CreateValue(SLType::Float4, Precision::High,
                                                   IRValueKind::Local, "outputColor");
   fragmentProgram.StoreOutput(output, color);

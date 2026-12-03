@@ -29,7 +29,7 @@ TEST(GLSLOperatorEmitterTest, EmitsLumaCall) {
   const auto kr = builder.InternValue("kr", SLType::Float, Precision::High, IRValueKind::Uniform);
   const auto kg = builder.InternValue("kg", SLType::Float, Precision::High, IRValueKind::Uniform);
   const auto kb = builder.InternValue("kb", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto result = builder.CreateCall(OperatorID::Luma, SLType::Float4, {input, kr, kg, kb});
+  const auto result = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
 
   std::string expression = {};
   std::string error = {};
@@ -42,7 +42,7 @@ TEST(GLSLOperatorEmitterTest, FormatsFloatConstants) {
   const auto input =
       builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
   const auto zero = builder.CreateConstant(0.0f);
-  const auto result = builder.CreateCall(OperatorID::AlphaThreshold, SLType::Float4, {input, zero});
+  const auto result = builder.CreateCall(OperatorID::AlphaThreshold, {input, zero});
 
   std::string expression = {};
   std::string error = {};
@@ -76,11 +76,22 @@ TEST(GLSLOperatorEmitterTest, EmitsTheKernelSlotsAsNamedArguments) {
   const auto modeY = builder.CreateIntConstant(0);
   const auto seam = builder.CreateIntConstant(0);
   const auto border = builder.CreateIntConstant(0);
-  std::vector<ValueID> args = {sampler, coord, texel, radius, subset, builder.CreateIntConstant(0),
-                               builder.CreateIntConstant(1), modeX, modeY, subset, clamp,
-                               dimension, seam, border};
+  std::vector<ValueID> args = {sampler,
+                               coord,
+                               texel,
+                               radius,
+                               subset,
+                               builder.CreateIntConstant(0),
+                               builder.CreateIntConstant(1),
+                               modeX,
+                               modeY,
+                               subset,
+                               clamp,
+                               dimension,
+                               seam,
+                               border};
   args.insert(args.end(), kernelSlotValues.begin(), kernelSlotValues.end());
-  const auto result = builder.CreateCall(OperatorID::GaussianBlur1D, SLType::Float4, args);
+  const auto result = builder.CreateCall(OperatorID::GaussianBlur1D, args);
 
   std::string expression = {};
   std::string error = {};

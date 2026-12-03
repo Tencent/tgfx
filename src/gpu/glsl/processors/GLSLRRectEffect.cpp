@@ -59,29 +59,27 @@ GLSLRRectEffect::GLSLRRectEffect(const Rect& localRect, const std::array<Point, 
 }
 
 void GLSLRRectEffect::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID ||
-      args.outputValue == INVALID_VALUE_ID) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
     return;
   }
   auto ir = args.irBuilder;
-  const auto fragCoordValue = ir->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
-  const auto fragCoordXY = ir->CreateSwizzle(fragCoordValue, SLType::Float2, "xy");
+  const auto fragCoordValue = ir->CreateBuiltin(IRBuiltin::FragCoord);
+  const auto fragCoordXY = ir->CreateSwizzle(fragCoordValue, "xy");
   const auto stage = ShaderStage::Fragment;
   const auto rectValue = ir->AddOpUniform("rect", SLType::Float4, stage);
   const auto radiiXValue = ir->AddOpUniform("radiiX", SLType::Float4, stage);
   const auto radiiYValue = ir->AddOpUniform("radiiY", SLType::Float4, stage);
   const auto antiAliasValue = ir->AddOpUniform("antiAlias", SLType::Float, stage);
   const auto deviceToLocalValue = ir->AddOpUniform("deviceToLocal", SLType::Float3x3, stage);
-  const auto result = RRectCoverageOp::Emit(ir, args.inputValue, fragCoordXY, rectValue,
-                                            radiiXValue, radiiYValue, antiAliasValue,
-                                            deviceToLocalValue);
+  const auto result =
+      RRectCoverageOp::Emit(ir, args.inputValue, fragCoordXY, rectValue, radiiXValue, radiiYValue,
+                            antiAliasValue, deviceToLocalValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLRRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      "rect", std::array<float, 4>{localRect.left, localRect.top, localRect.right,
-                                    localRect.bottom});
+  fragmentUniformData->setData("rect", std::array<float, 4>{localRect.left, localRect.top,
+                                                            localRect.right, localRect.bottom});
   // Pack the per-corner radii into two vec4 members in [TL, TR, BR, BL] order to match the
   // shader.
   fragmentUniformData->setData(

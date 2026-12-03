@@ -47,6 +47,8 @@ const char* ExprKindName(IRExprKind kind) {
       return "builtin";
     case IRExprKind::Convert:
       return "conversion";
+    case IRExprKind::Index:
+      return "array element";
   }
   return "expression";
 }
@@ -306,6 +308,50 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
         return false;
       }
       return TypeCheckConvert(program.values[data->args[0]].type, expr.type, error);
+    }
+    case IRExprKind::Index: {
+      const auto* data = ExprData<IndexData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (data->args.size() != 2) {
+        *error = "an array element needs an array and an index";
+        return false;
+      }
+      if (!HasValue(program, data->args[0]) || !HasValue(program, data->args[1])) {
+        *error = "an array element references an unknown value";
+        return false;
+      }
+      const auto base = data->args[0];
+      const UniformIR* uniform = nullptr;
+      for (const auto& candidate : program.interface.uniforms) {
+        if (candidate.value == base) {
+          uniform = &candidate;
+          break;
+        }
+      }
+      if (uniform == nullptr || uniform->count < 2) {
+        *error = "an array element reads a value that is not a uniform array";
+        return false;
+      }
+      if (program.values[data->args[1]].type != SLType::Int) {
+        *error = "an array index must be an int value";
+        return false;
+      }
+      if (expr.type != uniform->type) {
+        *error = "an array element type does not match its uniform";
+        return false;
+      }
+      const auto& indexValue = program.values[data->args[1]];
+      if (indexValue.kind == IRValueKind::Constant &&
+          indexValue.definingExpr < program.exprs.size()) {
+        const auto* constant = ExprData<ConstantData>(program.exprs[indexValue.definingExpr]);
+        if (constant != nullptr && constant->bits >= uniform->count) {
+          *error = "an array element index is outside the uniform array";
+          return false;
+        }
+      }
+      return true;
     }
   }
   return true;

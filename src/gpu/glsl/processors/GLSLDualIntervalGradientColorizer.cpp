@@ -52,11 +52,10 @@ GLSLDualIntervalGradientColorizer::GLSLDualIntervalGradientColorizer(Color scale
 }
 
 void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID ||
-      args.outputValue == INVALID_VALUE_ID) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  const auto t = args.irBuilder->CreateSwizzle(args.inputValue, SLType::Float, "x");
+  const auto t = args.irBuilder->CreateSwizzle(args.inputValue, "x");
   const auto stage = ShaderStage::Fragment;
   const auto scale01Value = args.irBuilder->AddOpUniform("scale01", SLType::Float4, stage);
   const auto bias01Value = args.irBuilder->AddOpUniform("bias01", SLType::Float4, stage);

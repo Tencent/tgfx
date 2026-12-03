@@ -50,17 +50,16 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
   const auto tValue = emitChildIR(gradLayoutIndex, &_child1, args, INVALID_VALUE_ID);
   std::string _child0 = "_child0";
   const auto colorizedValue = emitChildIR(colorizerIndex, &_child0, args, tValue);
-  if (tValue != INVALID_VALUE_ID &&
-      colorizedValue != INVALID_VALUE_ID && args.inputValue != INVALID_VALUE_ID &&
-      args.outputValue != INVALID_VALUE_ID) {
+  if (tValue != INVALID_VALUE_ID && colorizedValue != INVALID_VALUE_ID &&
+      args.inputValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
     // The bounds come from this processor's own uniforms: the operator's declared pair would be a
     // second set nothing uploads, and the call would read zeros.
     auto ir = args.irBuilder;
     const auto leftBorderValue = leftBorderUniform;
     const auto rightBorderValue = rightBorderUniform;
-    const auto result =
-        ir->CreateCall(OperatorID::ClampedGradient, SLType::Float4,
-                       {tValue, colorizedValue, args.inputValue, leftBorderValue, rightBorderValue});
+    const auto result = ir->CreateCall(
+        OperatorID::ClampedGradient,
+        {tValue, colorizedValue, args.inputValue, leftBorderValue, rightBorderValue});
     if (result == INVALID_VALUE_ID) {
       ir->MarkFailed("the clamped gradient could not be recorded");
       return;
@@ -71,11 +70,11 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
 
 void GLSLClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      "leftBorderColor", std::array<float, 4>{leftBorderColor.red, leftBorderColor.green,
-                                              leftBorderColor.blue, leftBorderColor.alpha});
-  fragmentUniformData->setData(
-      "rightBorderColor", std::array<float, 4>{rightBorderColor.red, rightBorderColor.green,
-                                               rightBorderColor.blue, rightBorderColor.alpha});
+  fragmentUniformData->setData("leftBorderColor",
+                               std::array<float, 4>{leftBorderColor.red, leftBorderColor.green,
+                                                    leftBorderColor.blue, leftBorderColor.alpha});
+  fragmentUniformData->setData("rightBorderColor",
+                               std::array<float, 4>{rightBorderColor.red, rightBorderColor.green,
+                                                    rightBorderColor.blue, rightBorderColor.alpha});
 }
 }  // namespace tgfx

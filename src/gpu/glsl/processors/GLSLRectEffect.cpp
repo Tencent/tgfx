@@ -57,13 +57,12 @@ GLSLRectEffect::GLSLRectEffect(const Rect& localRect, const Matrix& deviceToLoca
 }
 
 void GLSLRectEffect::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID ||
-      args.outputValue == INVALID_VALUE_ID) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
     return;
   }
   auto ir = args.irBuilder;
-  const auto fragCoordValue = ir->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
-  const auto fragCoordXY = ir->CreateSwizzle(fragCoordValue, SLType::Float2, "xy");
+  const auto fragCoordValue = ir->CreateBuiltin(IRBuiltin::FragCoord);
+  const auto fragCoordXY = ir->CreateSwizzle(fragCoordValue, "xy");
   const auto stage = ShaderStage::Fragment;
   const auto rectValue = ir->AddOpUniform("rect", SLType::Float4, stage);
   const auto antiAliasValue = ir->AddOpUniform("antiAlias", SLType::Float, stage);
@@ -74,9 +73,8 @@ void GLSLRectEffect::emitCode(EmitArgs& args) const {
 }
 
 void GLSLRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      "rect", std::array<float, 4>{localRect.left, localRect.top, localRect.right,
-                                    localRect.bottom});
+  fragmentUniformData->setData("rect", std::array<float, 4>{localRect.left, localRect.top,
+                                                            localRect.right, localRect.bottom});
   fragmentUniformData->setData("antiAlias", antiAlias ? 1.0f : 0.0f);
   fragmentUniformData->setData("deviceToLocal", needTransform() ? deviceToLocal() : Matrix::I());
 }

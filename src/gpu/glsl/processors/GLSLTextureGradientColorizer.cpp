@@ -34,17 +34,15 @@ GLSLTextureGradientColorizer::GLSLTextureGradientColorizer(std::shared_ptr<Textu
 
 void GLSLTextureGradientColorizer::emitCode(EmitArgs& args) const {
   // The IR route: the ramp coordinate from the input's x, a fixed half, one texture read.
-  if (args.inputValue != INVALID_VALUE_ID &&
-      args.outputValue != INVALID_VALUE_ID && args.textureSamplers != nullptr &&
-      args.textureSamplers->count() > 0) {
+  if (args.inputValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID &&
+      args.textureSamplers != nullptr && args.textureSamplers->count() > 0) {
     auto ir = args.irBuilder;
     const auto samplerValue = args.samplerValue((*args.textureSamplers)[0]);
     if (samplerValue != INVALID_VALUE_ID) {
-      const auto t = ir->CreateSwizzle(args.inputValue, SLType::Float, "x");
+      const auto t = ir->CreateSwizzle(args.inputValue, "x");
       const auto half = ir->CreateConstant(0.5f);
       const auto coord = ir->CreateConstruct(SLType::Float2, {t, half});
-      const auto result = ir->CreateTextureSample(samplerValue, coord, SLType::Float4,
-                                                  "gradientColor", SLType::Texture2DSampler);
+      const auto result = ir->CreateTextureSample(samplerValue, coord, "gradientColor");
       ir->StoreOutput(args.outputValue, result);
     }
   }

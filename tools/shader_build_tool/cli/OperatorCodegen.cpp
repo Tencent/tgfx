@@ -361,8 +361,6 @@ void AppendEmitImpl(const OperatorSignature& signature, std::string* text) {
   *text += ") {\n";
   *text += "  return ir->CreateCall(OperatorID::";
   *text += signature.opName;
-  *text += ", SLType::";
-  *text += SLTypeNameOf(signature.returnType);
   *text += ", {";
   bool first = true;
   for (const auto& param : signature.params) {

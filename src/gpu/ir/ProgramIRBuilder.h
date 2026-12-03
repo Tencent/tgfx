@@ -67,26 +67,33 @@ class ProgramIRBuilder {
   /// Creates an int constant (the loop counters and index math need them).
   ValueID CreateIntConstant(int32_t value);
 
-  ValueID CreateSwizzle(ValueID source, SLType type, std::string swizzle);
+  /// Creates a component selection. The result type follows the source width and the mask, so a
+  /// mask the source cannot cover fails here instead of printing an expression that never compiles.
+  ValueID CreateSwizzle(ValueID source, std::string swizzle, std::string debugName = {});
 
+  /// Creates a vector or matrix whose target type is the caller's intent; the operand widths must
+  /// supply exactly that many components.
   ValueID CreateConstruct(SLType type, const std::vector<ValueID>& args);
 
-  ValueID CreateBinary(IRBinaryOp op, SLType type, ValueID left, ValueID right,
-                       std::string debugName = {});
+  /// Creates a binary operation. The result type follows the operator and both operands; a pair
+  /// the type rules reject leaves no node and records the reason.
+  ValueID CreateBinary(IRBinaryOp op, ValueID left, ValueID right, std::string debugName = {});
 
-  ValueID CreateCall(OperatorID op, SLType type, const std::vector<ValueID>& args,
-                     std::string debugName = {});
+  /// Creates an operator call. The result type comes from the operator manifest, which also
+  /// rejects a wrong argument count or type at the call site instead of at validation time.
+  ValueID CreateCall(OperatorID op, const std::vector<ValueID>& args, std::string debugName = {});
 
-  ValueID CreateBuiltin(IRBuiltin builtin, SLType type);
+  /// Creates a builtin read. The type and the stage come from the builtin itself.
+  ValueID CreateBuiltin(IRBuiltin builtin);
 
-  ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, SLType type,
-                              std::string debugName = {}, SLType samplerType = SLType::Void,
+  /// Creates a texture read. The sampler type comes from the sampler value, and the coordinate
+  /// must be a float2.
+  ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, std::string debugName = {},
                               int32_t samplerSwizzleCode = -1);
 
-  /// One element of an array uniform: the element's printed spelling is "arrayName[index]", so
-  /// the value interns under that name while the array itself stays one declared uniform. The
-  /// element type must match the array's element type.
-  ValueID ArrayElementValue(ValueID array, uint32_t index, SLType elementType);
+  /// One element of a uniform array: the element type comes from the declaration and the index is
+  /// a value, so a loop counter can address an element.
+  ValueID Index(ValueID array, ValueID index);
 
   void SetStage(ShaderStage stage);
 
@@ -161,6 +168,9 @@ class ProgramIRBuilder {
   ValueID AddExpr(IRExpr expr, const std::string& debugName = {});
 
   bool HasUniformBinding(ShaderStage stage) const;
+
+  /// The uniform declaration that owns the value, or null when the value is not a uniform.
+  const UniformIR* FindUniformByValue(ValueID id) const;
 
   UniformBlockIR& EnsureUniformBlock(ShaderStage stage, uint32_t binding);
 

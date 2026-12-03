@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIREmit.h"
 #include "GLSLShapeInstancedGeometryProcessor.h"
 #include "gpu/VertexShaderBuilder.h"
+#include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<ShapeInstancedGeometryProcessor> ShapeInstancedGeometryProcessor::Make(
@@ -60,14 +60,13 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto positionValue = positionEntry->id;
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
     const auto uvMatrixValue = uvMatrixUniform;
-    const auto localTrans =
-        ir->CreateBinary(IRBinaryOp::Mul, SLType::Float3, uvMatrixValue, position3);
-    const auto localXY = ir->CreateSwizzle(localTrans, SLType::Float2, "xy");
+    const auto localTrans = ir->CreateBinary(IRBinaryOp::Mul, uvMatrixValue, position3);
+    const auto localXY = ir->CreateSwizzle(localTrans, "xy");
     // The transform walk interns 'local' by name; minting a fresh value would split the name into
     // two ids the printer must rename apart, and the transform would read the empty one. The
     // coordinate binder's value handoff retires this name coupling with the binder rewrite.
-    const auto local = ir->InternValue("local", SLType::Float2, Precision::High,
-                                       IRValueKind::Local);
+    const auto local =
+        ir->InternValue("local", SLType::Float2, Precision::High, IRValueKind::Local);
     ir->Assign({local, ""}, localXY);
   }
   ShaderVar localVar("local", SLType::Float2);
@@ -99,12 +98,11 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     // device position = viewMatrix * position + offset (the shared template).
     const std::string offsetName = offset.name();
-    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2,
-                            viewMatrixUniform,
+    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, viewMatrixUniform,
                             &offsetName);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
-    emitOutputColorIR(args, colorVar.value());
+      emitOutputColorIR(args, colorVar.value());
     } else {
       const auto color4 = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
       const auto colorOutput = args.colorOutput;
@@ -112,9 +110,9 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     if (aa == AAType::Coverage) {
       const auto coverageIn = coverageVar.value();
-    emitOutputCoverageIR(args, coverageIn, false);
+      emitOutputCoverageIR(args, coverageIn, false);
     } else {
-    emitOutputCoverageIR(args, one, false);
+      emitOutputCoverageIR(args, one, false);
     }
   }
 }

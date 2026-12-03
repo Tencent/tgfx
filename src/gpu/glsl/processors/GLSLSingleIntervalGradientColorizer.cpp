@@ -31,15 +31,13 @@ GLSLSingleIntervalGradientColorizer::GLSLSingleIntervalGradientColorizer(Color s
 }
 
 void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID ||
-      args.outputValue == INVALID_VALUE_ID) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
     return;
   }
-  const auto t = args.irBuilder->CreateSwizzle(args.inputValue, SLType::Float, "x");
+  const auto t = args.irBuilder->CreateSwizzle(args.inputValue, "x");
   const auto startValue =
       args.irBuilder->AddOpUniform("start", SLType::Float4, ShaderStage::Fragment);
-  const auto endValue =
-      args.irBuilder->AddOpUniform("end", SLType::Float4, ShaderStage::Fragment);
+  const auto endValue = args.irBuilder->AddOpUniform("end", SLType::Float4, ShaderStage::Fragment);
   const auto result = SingleGradientColorOp::Emit(args.irBuilder, t, startValue, endValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
   if (result == INVALID_VALUE_ID) {

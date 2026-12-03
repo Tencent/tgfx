@@ -48,10 +48,8 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; they
   // register here in the block order the hand-written registration used.
-  const auto kernelXValue =
-      ir->AddOpUniform("KernelX", SLType::Float4, ShaderStage::Fragment, 2);
-  const auto kernelYValue =
-      ir->AddOpUniform("KernelY", SLType::Float4, ShaderStage::Fragment, 2);
+  const auto kernelXValue = ir->AddOpUniform("KernelX", SLType::Float4, ShaderStage::Fragment, 2);
+  const auto kernelYValue = ir->AddOpUniform("KernelY", SLType::Float4, ShaderStage::Fragment, 2);
   const auto radiusXValue = ir->AddOpUniform("RadiusX", SLType::Int, ShaderStage::Fragment);
   const auto radiusYValue = ir->AddOpUniform("RadiusY", SLType::Int, ShaderStage::Fragment);
   const auto stepXValue = ir->AddOpUniform("StepX", SLType::Float2, ShaderStage::Fragment);
@@ -63,7 +61,7 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   // kernel slots are this processor's own uniforms, so the weight calls take them as arguments.
   {
     auto slot = [&](ValueID array, int index) {
-      return ir->ArrayElementValue(array, static_cast<uint32_t>(index), SLType::Float4);
+      return ir->Index(array, ir->CreateIntConstant(index));
     };
     // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
     // origin alone is a constant, so a loop based on it would sample one texel everywhere.
@@ -77,12 +75,10 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
       return;
     }
     const auto childCoord = childCoords[0].value();
-    const auto baseCoord =
-        ir->CreateBinary(IRBinaryOp::Add, SLType::Float2, childCoord, originValue);
+    const auto baseCoord = ir->CreateBinary(IRBinaryOp::Add, childCoord, originValue);
     const auto sumValue = emitWeightedTapLoop2D(
-        ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord,
-        slot(kernelXValue, 0), slot(kernelXValue, 1),
-        slot(kernelYValue, 0), slot(kernelYValue, 1),
+        ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord, slot(kernelXValue, 0),
+        slot(kernelXValue, 1), slot(kernelYValue, 0), slot(kernelYValue, 1),
         [&](ValueID /*tapCoordValue*/, const std::string& tapCoordName) -> ValueID {
           std::string childName = "blur2DTapChild";
           return emitChildIR(

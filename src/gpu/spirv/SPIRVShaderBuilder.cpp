@@ -638,23 +638,7 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   if (!EnsureUniformBlock(program, error)) {
     return 0;
   }
-  // An array element reaches the emitter as "name[index]"; the block member is the array itself,
-  // so the element index becomes the access chain's second index.
-  size_t elementIndex = 0;
-  size_t bracket = std::string::npos;
-  bool hasElement = false;
-  if (!value.debugName.empty() && value.debugName.back() == ']') {
-    bracket = value.debugName.rfind('[');
-    if (bracket != std::string::npos) {
-      const auto digits = value.debugName.substr(bracket + 1, value.debugName.size() - bracket - 2);
-      if (!digits.empty() && digits.find_first_not_of("0123456789") == std::string::npos) {
-        elementIndex = static_cast<size_t>(std::strtoul(digits.c_str(), nullptr, 10));
-        hasElement = true;
-      }
-    }
-  }
-  const auto memberName = hasElement ? value.debugName.substr(0, bracket) : value.debugName;
-  const auto member = uniformMemberIndices.find(memberName);
+  const auto member = uniformMemberIndices.find(value.debugName);
   if (member == uniformMemberIndices.end()) {
     Fail(error, "the uniform has no member in the SPIR-V block");
     return 0;
@@ -669,13 +653,6 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
     return 0;
   }
   std::vector<uint32_t> indices = {uniformBlockVariableId, memberId};
-  if (hasElement) {
-    const auto elementId = IntConstantId(static_cast<int32_t>(elementIndex), error);
-    if (elementId == 0) {
-      return 0;
-    }
-    indices.push_back(elementId);
-  }
   writer.Sink(&writer.func);
   const auto accessId = writer.NewId();
   std::vector<uint32_t> access = {pointer, accessId};
@@ -961,8 +938,7 @@ bool SPIRVShaderBuilder::AssignSwizzled(const ProgramIR& program, const LValue& 
   }
   const auto sourceType = program.values[value].type;
   const auto sourceComponents = FloatComponentCount(sourceType);
-  if (sourceComponents == 0 ||
-      (sourceComponents != 1 && sourceComponents != dst.swizzle.size())) {
+  if (sourceComponents == 0 || (sourceComponents != 1 && sourceComponents != dst.swizzle.size())) {
     return Fail(error, "a swizzled assignment needs a scalar or a vector of the swizzle's width");
   }
   writer.Sink(&writer.func);
@@ -985,7 +961,8 @@ bool SPIRVShaderBuilder::AssignSwizzled(const ProgramIR& program, const LValue& 
                   {floatType, component, source, static_cast<uint32_t>(index)});
     }
     const auto updated = writer.NewId();
-    writer.Inst(spirv::kOpCompositeInsert, {baseType, updated, component, composite, componentIndex});
+    writer.Inst(spirv::kOpCompositeInsert,
+                {baseType, updated, component, composite, componentIndex});
     composite = updated;
   }
   writer.Inst(spirv::kOpStore, {target, composite});
@@ -1099,7 +1076,7 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, 
   writer.Sink(&writer.func);
   const auto comparison = writer.NewId();
   writer.Inst(ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ? spirv::kOpFOrdLessThan
-                                               : spirv::kOpFOrdGreaterThan,
+                                                                : spirv::kOpFOrdGreaterThan,
               {conditionType, comparison, left, right});
   const auto id = writer.NewId();
   writer.Inst(spirv::kOpSelect, {type, id, comparison, left, right});
@@ -1107,8 +1084,7 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, 
 }
 
 uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& expr,
-                                     ValueID resultId,
-                                      std::string* error) {
+                                      ValueID resultId, std::string* error) {
   switch (expr.kind) {
     case IRExprKind::ConstantFloat:
     case IRExprKind::ConstantInt:
@@ -1145,8 +1121,41 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       writer.Inst(opcode, {targetType, id, source});
       return id;
     }
+    case IRExprKind::Index: {
+      if (ExprArgs(expr).size() != 2) {
+        Fail(error, "an array element needs an array and an index");
+        return 0;
+      }
+      if (!EnsureUniformBlock(program, error)) {
+        return 0;
+      }
+      const auto& array = program.values[ExprArgs(expr)[0]];
+      const auto member = uniformMemberIndices.find(array.debugName);
+      if (member == uniformMemberIndices.end()) {
+        Fail(error, "the array element reads a value that is not a uniform array");
+        return 0;
+      }
+      const auto memberId = IntConstantId(static_cast<int32_t>(member->second), error);
+      const auto elementType = TypeId(expr.type, error);
+      const auto elementPointer = PointerTypeId(expr.type, spirv::kStorageUniform, error);
+      if (memberId == 0 || elementType == 0 || elementPointer == 0) {
+        return 0;
+      }
+      uint32_t indexId = 0;
+      if (!EmitValue(program, ExprArgs(expr)[1], &indexId, error)) {
+        return 0;
+      }
+      writer.Sink(&writer.func);
+      const auto accessId = writer.NewId();
+      writer.Inst(spirv::kOpAccessChain,
+                  {elementPointer, accessId, uniformBlockVariableId, memberId, indexId});
+      const auto loadId = writer.NewId();
+      writer.Inst(spirv::kOpLoad, {elementType, loadId, accessId});
+      return loadId;
+    }
     case IRExprKind::Builtin: {
-      if (stage != ShaderStage::Fragment || ExprData<BuiltinData>(expr)->builtin != IRBuiltin::FragCoord) {
+      if (stage != ShaderStage::Fragment ||
+          ExprData<BuiltinData>(expr)->builtin != IRBuiltin::FragCoord) {
         Fail(error, "the builtin read is not supported by the SPIR-V builder yet");
         return 0;
       }
@@ -1192,8 +1201,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       writer.Sink(&writer.func);
       const auto id = writer.NewId();
       writer.Inst(spirv::kOpImageSampleImplicitLod, {type, id, sampledImage, coordinate});
-      if (ExprData<SampleData>(expr)->swizzleCode <= 0 || ExprData<SampleData>(expr)->swizzleCode > 5 ||
-          type != TypeId(SLType::Float4, error)) {
+      if (ExprData<SampleData>(expr)->swizzleCode <= 0 ||
+          ExprData<SampleData>(expr)->swizzleCode > 5 || type != TypeId(SLType::Float4, error)) {
         return id;
       }
       static constexpr uint32_t swizzleIndices[6][4] = {
@@ -1229,7 +1238,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         return true;
       };
       if (operatorBundle != nullptr) {
-        const auto* artifact = operatorBundle->Find(ExprData<CallData>(expr)->op, OperatorBackend::SPIRV);
+        const auto* artifact =
+            operatorBundle->Find(ExprData<CallData>(expr)->op, OperatorBackend::SPIRV);
         if (artifact != nullptr && artifact->spirvCount != 0) {
           const auto functionId = ImportFunction(*desc, *artifact, error);
           if (functionId == 0) {
@@ -1547,14 +1557,17 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
         writer.Inst(spirv::kOpVectorShuffle, {float2, result, transformed, transformed, 0, 1});
         return result;
       }
-      if (ExprData<CallData>(expr)->op == OperatorID::MulAlpha || ExprData<CallData>(expr)->op == OperatorID::AlphaModulate) {
+      if (ExprData<CallData>(expr)->op == OperatorID::MulAlpha ||
+          ExprData<CallData>(expr)->op == OperatorID::AlphaModulate) {
         uint32_t first = 0;
         uint32_t second = 0;
         if (!arg(0, &first) || !arg(1, &second)) {
           return 0;
         }
-        const auto alphaSource = ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? second : first;
-        const auto colorSource = ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? first : second;
+        const auto alphaSource =
+            ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? second : first;
+        const auto colorSource =
+            ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? first : second;
         uint32_t alpha = 0;
         uint32_t splatted = 0;
         if (!extractScalar(alphaSource, 3, &alpha) || !splat(alpha, SLType::Float4, &splatted)) {
@@ -1696,7 +1709,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       uint16_t opcode = 0;
       const auto leftType = program.values[ExprArgs(expr)[0]].type;
       const auto rightType = program.values[ExprArgs(expr)[1]].type;
-      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min || ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
+      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ||
+          ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
         if (!IsFloatVector(leftType) || leftType != rightType || leftType != expr.type) {
           Fail(error, "a float min or max needs two operands of the same float type");
           return 0;

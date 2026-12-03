@@ -19,8 +19,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPorterDuffXferProcessor.h"
-#include "gpu/ProgramBuilder.h"
 #include "GeneratedOperators.h"
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
@@ -40,8 +40,8 @@ GLSLPorterDuffXferProcessor::GLSLPorterDuffXferProcessor(BlendMode blend,
 
 void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
   auto programBuilder = args.programBuilder;
-  if (args.inputColorValue != INVALID_VALUE_ID &&
-      args.inputCoverageValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
+  if (args.inputColorValue != INVALID_VALUE_ID && args.inputCoverageValue != INVALID_VALUE_ID &&
+      args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     // The IR route carries the whole blend: the named chain values, the coefficient-mode primary
     // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
@@ -66,18 +66,13 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
           ir->AddOpUniform("DstTextureUpperLeft", SLType::Float2, ShaderStage::Fragment);
       const auto coordScale =
           ir->AddOpUniform("DstTextureCoordScale", SLType::Float2, ShaderStage::Fragment);
-      const auto fragCoord = ir->CreateBuiltin(IRBuiltin::FragCoord, SLType::Float4);
-      const auto fragXY = ir->CreateSwizzle(fragCoord, SLType::Float2, "xy");
-      const auto shifted = ir->CreateBinary(IRBinaryOp::Sub, SLType::Float2, fragXY, upperLeft);
-      const auto dstCoord = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float2, shifted, coordScale);
-      // The dst copy is a rect texture when the render target itself is the source: the read must
-      // name the reader its sampler type selects, or the printed call cannot link.
-      const auto dstSamplerType =
-          programBuilder->samplerVariable(args.dstTextureSamplerHandle).type();
+      const auto fragCoord = ir->CreateBuiltin(IRBuiltin::FragCoord);
+      const auto fragXY = ir->CreateSwizzle(fragCoord, "xy");
+      const auto shifted = ir->CreateBinary(IRBinaryOp::Sub, fragXY, upperLeft);
+      const auto dstCoord = ir->CreateBinary(IRBinaryOp::Mul, shifted, coordScale);
       // The read lands in a named local: every blend form reads the destination more than once,
       // and the text route's single _dstColor sample is what the printed body must reproduce.
-      const auto dstSample = ir->CreateTextureSample(dstSampler, dstCoord, SLType::Float4, {},
-                                                     dstSamplerType, swizzleCode);
+      const auto dstSample = ir->CreateTextureSample(dstSampler, dstCoord, {}, swizzleCode);
       const auto dstLocal =
           ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "dstRead");
       if (dstSample == INVALID_VALUE_ID || dstLocal == INVALID_VALUE_ID) {
@@ -86,7 +81,9 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       }
       ir->Assign({dstLocal, ""}, dstSample);
       dstValue = dstLocal;
-    } else if (args.fragBuilder->getProgramInfo()->getContext()->shaderCaps()
+    } else if (args.fragBuilder->getProgramInfo()
+                   ->getContext()
+                   ->shaderCaps()
                    ->frameBufferFetchSupport) {
       dstValue = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
                                  CUSTOM_COLOR_OUTPUT_NAME);
@@ -116,23 +113,21 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
           primary = covValue;
           break;
         case BlendFormula::OutputType::Modulate:
-          primary = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, srcValue, covValue);
+          primary = ir->CreateBinary(IRBinaryOp::Mul, srcValue, covValue);
           break;
         case BlendFormula::OutputType::SAModulate:
-          primary = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4,
-                                     ir->CreateSwizzle(srcValue, SLType::Float4, "aaaa"), covValue);
+          primary =
+              ir->CreateBinary(IRBinaryOp::Mul, ir->CreateSwizzle(srcValue, "aaaa"), covValue);
           break;
         case BlendFormula::OutputType::ISAModulate:
           primary = ir->CreateBinary(
-              IRBinaryOp::Mul, SLType::Float4,
-              ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec,
-                               ir->CreateSwizzle(srcValue, SLType::Float4, "aaaa")),
+              IRBinaryOp::Mul,
+              ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(srcValue, "aaaa")),
               covValue);
           break;
         case BlendFormula::OutputType::ISCModulate:
-          primary = ir->CreateBinary(
-              IRBinaryOp::Mul, SLType::Float4,
-              ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec, srcValue), covValue);
+          primary = ir->CreateBinary(IRBinaryOp::Mul,
+                                     ir->CreateBinary(IRBinaryOp::Sub, oneVec, srcValue), covValue);
           break;
       }
       // The dual-source coefficient modes read a second stage output; the blend formula names its
@@ -145,24 +140,21 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
           secondary = covValue;
           break;
         case BlendFormula::OutputType::Modulate:
-          secondary = ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, srcValue, covValue);
+          secondary = ir->CreateBinary(IRBinaryOp::Mul, srcValue, covValue);
           break;
         case BlendFormula::OutputType::SAModulate:
           secondary =
-              ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4,
-                               ir->CreateSwizzle(srcValue, SLType::Float4, "aaaa"), covValue);
+              ir->CreateBinary(IRBinaryOp::Mul, ir->CreateSwizzle(srcValue, "aaaa"), covValue);
           break;
         case BlendFormula::OutputType::ISAModulate:
           secondary = ir->CreateBinary(
-              IRBinaryOp::Mul, SLType::Float4,
-              ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec,
-                               ir->CreateSwizzle(srcValue, SLType::Float4, "aaaa")),
+              IRBinaryOp::Mul,
+              ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(srcValue, "aaaa")),
               covValue);
           break;
         case BlendFormula::OutputType::ISCModulate:
           secondary = ir->CreateBinary(
-              IRBinaryOp::Mul, SLType::Float4,
-              ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec, srcValue), covValue);
+              IRBinaryOp::Mul, ir->CreateBinary(IRBinaryOp::Sub, oneVec, srcValue), covValue);
           break;
       }
       const auto applyFactor = [&](ValueID base, BlendFactor factor) -> ValueID {
@@ -172,47 +164,38 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
           case BlendFactor::One:
             return base;
           case BlendFactor::Src:
-            return ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, base, primary);
+            return ir->CreateBinary(IRBinaryOp::Mul, base, primary);
           case BlendFactor::OneMinusSrc:
-            return ir->CreateBinary(
-                IRBinaryOp::Mul, SLType::Float4, base,
-                ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec, primary));
+            return ir->CreateBinary(IRBinaryOp::Mul, base,
+                                    ir->CreateBinary(IRBinaryOp::Sub, oneVec, primary));
           case BlendFactor::Dst:
-            return ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, base, dstValue);
+            return ir->CreateBinary(IRBinaryOp::Mul, base, dstValue);
           case BlendFactor::OneMinusDst:
-            return ir->CreateBinary(
-                IRBinaryOp::Mul, SLType::Float4, base,
-                ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec, dstValue));
+            return ir->CreateBinary(IRBinaryOp::Mul, base,
+                                    ir->CreateBinary(IRBinaryOp::Sub, oneVec, dstValue));
           case BlendFactor::SrcAlpha:
-            return ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, base,
-                                    ir->CreateSwizzle(primary, SLType::Float4, "aaaa"));
+            return ir->CreateBinary(IRBinaryOp::Mul, base, ir->CreateSwizzle(primary, "aaaa"));
           case BlendFactor::OneMinusSrcAlpha:
             return ir->CreateBinary(
-                IRBinaryOp::Mul, SLType::Float4, base,
-                ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec,
-                                 ir->CreateSwizzle(primary, SLType::Float4, "aaaa")));
+                IRBinaryOp::Mul, base,
+                ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(primary, "aaaa")));
           case BlendFactor::DstAlpha:
-            return ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, base,
-                                    ir->CreateSwizzle(dstValue, SLType::Float4, "aaaa"));
+            return ir->CreateBinary(IRBinaryOp::Mul, base, ir->CreateSwizzle(dstValue, "aaaa"));
           case BlendFactor::OneMinusDstAlpha:
             return ir->CreateBinary(
-                IRBinaryOp::Mul, SLType::Float4, base,
-                ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec,
-                                 ir->CreateSwizzle(dstValue, SLType::Float4, "aaaa")));
+                IRBinaryOp::Mul, base,
+                ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(dstValue, "aaaa")));
           case BlendFactor::Src1:
-            return ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, base, secondary);
+            return ir->CreateBinary(IRBinaryOp::Mul, base, secondary);
           case BlendFactor::OneMinusSrc1:
-            return ir->CreateBinary(
-                IRBinaryOp::Mul, SLType::Float4, base,
-                ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec, secondary));
+            return ir->CreateBinary(IRBinaryOp::Mul, base,
+                                    ir->CreateBinary(IRBinaryOp::Sub, oneVec, secondary));
           case BlendFactor::Src1Alpha:
-            return ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, base,
-                                    ir->CreateSwizzle(secondary, SLType::Float4, "aaaa"));
+            return ir->CreateBinary(IRBinaryOp::Mul, base, ir->CreateSwizzle(secondary, "aaaa"));
           case BlendFactor::OneMinusSrc1Alpha:
             return ir->CreateBinary(
-                IRBinaryOp::Mul, SLType::Float4, base,
-                ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, oneVec,
-                                 ir->CreateSwizzle(secondary, SLType::Float4, "aaaa")));
+                IRBinaryOp::Mul, base,
+                ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(secondary, "aaaa")));
         }
         return INVALID_VALUE_ID;
       };
@@ -220,21 +203,19 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
                                BlendOperation operation) -> ValueID {
         switch (operation) {
           case BlendOperation::Min:
-            return ir->CreateBinary(IRBinaryOp::Min, SLType::Float4, srcTerm, dstTerm);
+            return ir->CreateBinary(IRBinaryOp::Min, srcTerm, dstTerm);
           case BlendOperation::Max:
-            return ir->CreateBinary(IRBinaryOp::Max, SLType::Float4, srcTerm, dstTerm);
+            return ir->CreateBinary(IRBinaryOp::Max, srcTerm, dstTerm);
           case BlendOperation::Add:
           case BlendOperation::Subtract:
           case BlendOperation::ReverseSubtract: {
-            const auto sum =
-                operation == BlendOperation::Add
-                    ? ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, srcTerm, dstTerm)
-                : operation == BlendOperation::Subtract
-                    ? ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, srcTerm, dstTerm)
-                    : ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, dstTerm, srcTerm);
-            return ir->CreateBinary(IRBinaryOp::Min, SLType::Float4,
-                                    ir->CreateBinary(IRBinaryOp::Max, SLType::Float4, sum, zeroVec),
-                                    oneVec);
+            const auto sum = operation == BlendOperation::Add
+                                 ? ir->CreateBinary(IRBinaryOp::Add, srcTerm, dstTerm)
+                             : operation == BlendOperation::Subtract
+                                 ? ir->CreateBinary(IRBinaryOp::Sub, srcTerm, dstTerm)
+                                 : ir->CreateBinary(IRBinaryOp::Sub, dstTerm, srcTerm);
+            return ir->CreateBinary(IRBinaryOp::Min,
+                                    ir->CreateBinary(IRBinaryOp::Max, sum, zeroVec), oneVec);
           }
         }
         return INVALID_VALUE_ID;
@@ -249,16 +230,13 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       // The separable modes call their XpBlend operator: the text route's inline generators
       // (Darken's min, HardLight's component branches, ...) now live in fn/xp/xpBlend_*.inc, one
       // function per mode, and the coverage mix below finishes the tail.
-      const auto sepSrcAlpha = ir->CreateSwizzle(srcValue, SLType::Float4, "aaaa");
-      const auto sepDstAlpha = ir->CreateSwizzle(dstValue, SLType::Float4, "aaaa");
-      const auto sepDstSrcAlpha =
-          ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, dstValue, sepSrcAlpha);
-      const auto sepSrcDstAlpha =
-          ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, srcValue, sepDstAlpha);
-#define EMIT_SEP_CASE(name)                                                            \
-  case BlendMode::name:                                                                \
-    blended = XpBlend##name##Op::Emit(ir,  srcValue, dstValue, \
-                                      sepDstSrcAlpha, sepSrcDstAlpha);                 \
+      const auto sepSrcAlpha = ir->CreateSwizzle(srcValue, "aaaa");
+      const auto sepDstAlpha = ir->CreateSwizzle(dstValue, "aaaa");
+      const auto sepDstSrcAlpha = ir->CreateBinary(IRBinaryOp::Mul, dstValue, sepSrcAlpha);
+      const auto sepSrcDstAlpha = ir->CreateBinary(IRBinaryOp::Mul, srcValue, sepDstAlpha);
+#define EMIT_SEP_CASE(name)                                                                    \
+  case BlendMode::name:                                                                        \
+    blended = XpBlend##name##Op::Emit(ir, srcValue, dstValue, sepDstSrcAlpha, sepSrcDstAlpha); \
     break;
       switch (blendMode) {
         EMIT_SEP_CASE(Overlay)
@@ -287,20 +265,17 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     }
     ValueID result = blended;
     if (!BlendModeAsCoeff(blendMode, true)) {
-      const auto covered =
-          ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, blended, args.inputCoverageValue);
+      const auto covered = ir->CreateBinary(IRBinaryOp::Mul, blended, args.inputCoverageValue);
       const auto one = ir->CreateConstant(1.0f);
       const auto white = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
       const auto oneMinusCoverage =
-          ir->CreateBinary(IRBinaryOp::Sub, SLType::Float4, white, args.inputCoverageValue);
-      const auto uncovered =
-          ir->CreateBinary(IRBinaryOp::Mul, SLType::Float4, oneMinusCoverage, dstValue);
-      result = ir->CreateBinary(IRBinaryOp::Add, SLType::Float4, covered, uncovered);
+          ir->CreateBinary(IRBinaryOp::Sub, white, args.inputCoverageValue);
+      const auto uncovered = ir->CreateBinary(IRBinaryOp::Mul, oneMinusCoverage, dstValue);
+      result = ir->CreateBinary(IRBinaryOp::Add, covered, uncovered);
     }
     ir->StoreOutput(args.outputValue, result);
     return;
   }
-
 }
 
 void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,

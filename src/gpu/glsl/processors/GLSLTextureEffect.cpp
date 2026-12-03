@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLTextureEffect.h"
-#include "gpu/ProgramBuilder.h"
 #include <unordered_map>
+#include "gpu/ProgramBuilder.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 #include "gpu/ir/ProgramIREmit.h"
 
@@ -141,20 +141,19 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     const auto finalCoordValue =
         fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
     bool recorded = false;
-    const auto readValue = fragBuilder->readTexture(
-        textureSampler, finalCoordValue, &recorded, args.irBuilder,
-        args.samplerValue(textureSampler));
+    const auto readValue =
+        fragBuilder->readTexture(textureSampler, finalCoordValue, &recorded, args.irBuilder,
+                                 args.samplerValue(textureSampler));
     if (args.outputValue != INVALID_VALUE_ID && readValue != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
       // IR must record the same call or the printed body skips the modulation entirely.
       ValueID result = readValue;
       if (args.inputValue != INVALID_VALUE_ID) {
         if (textureProxy->isAlphaOnly()) {
-          result = args.irBuilder->CreateCall(OperatorID::AlphaModulate, SLType::Float4,
-                                              {readValue, args.inputValue});
+          result =
+              args.irBuilder->CreateCall(OperatorID::AlphaModulate, {readValue, args.inputValue});
         } else {
-          result = args.irBuilder->CreateCall(OperatorID::MulAlpha, SLType::Float4,
-                                              {readValue, args.inputValue});
+          result = args.irBuilder->CreateCall(OperatorID::MulAlpha, {readValue, args.inputValue});
         }
       }
       args.irBuilder->StoreOutput(args.outputValue, result);
@@ -164,19 +163,20 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   const auto finalCoordValue =
       fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
   bool recorded = false;
-  const auto readValue = fragBuilder->readTexture(textureSampler, finalCoordValue, &recorded,
-                                                 args.irBuilder,
-                                                 args.samplerValue(textureSampler));
+  const auto readValue =
+      fragBuilder->readTexture(textureSampler, finalCoordValue, &recorded, args.irBuilder,
+                               args.samplerValue(textureSampler));
   if (alphaStart != Point::Zero()) {
     if (args.outputValue == INVALID_VALUE_ID || readValue == INVALID_VALUE_ID) {
       return;
     }
-    const auto alphaStartValue = args.irBuilder->AddOpUniform("AlphaStart", SLType::Float2, ShaderStage::Fragment);
+    const auto alphaStartValue =
+        args.irBuilder->AddOpUniform("AlphaStart", SLType::Float2, ShaderStage::Fragment);
     const auto alphaSampler = args.samplerValue(textureSampler);
     const auto coordValue =
         finalCoordValue != INVALID_VALUE_ID && alphaStartValue != INVALID_VALUE_ID
-            ? args.irBuilder->CreateBinary(IRBinaryOp::Add, SLType::Float2, finalCoordValue,
-                                           alphaStartValue, "alphaVertexColor")
+            ? args.irBuilder->CreateBinary(IRBinaryOp::Add, finalCoordValue, alphaStartValue,
+                                           "alphaVertexColor")
             : INVALID_VALUE_ID;
     const auto colorValue =
         args.irBuilder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
@@ -190,7 +190,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     const auto zero = args.irBuilder->CreateConstant(0.0f);
     const auto one = args.irBuilder->CreateConstant(1.0f);
     const auto clampedColor =
-        args.irBuilder->CreateCall(OperatorID::Clamp, SLType::Float4, {colorValue, zero, one});
+        args.irBuilder->CreateCall(OperatorID::Clamp, {colorValue, zero, one});
     // The alpha plane lives in the same texture, so the read names the sampler's own reader and
     // carries the same channel selection the color read does.
     const auto samplerVar = programBuilder->samplerVariable(textureSampler);
@@ -198,18 +198,16 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
         samplerVar.type() == SLType::Texture2DSampler
             ? ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(textureSampler))
             : -1;
-    const auto alphaSample =
-        args.irBuilder->CreateTextureSample(alphaSampler, coordValue, SLType::Float4, "alphaRead",
-                                           samplerVar.type(), alphaSwizzleCode);
+    const auto alphaSample = args.irBuilder->CreateTextureSample(alphaSampler, coordValue,
+                                                                 "alphaRead", alphaSwizzleCode);
     args.irBuilder->Assign({alphaValue, ""}, alphaSample);
     const auto clampedAlpha =
-        args.irBuilder->CreateCall(OperatorID::Clamp, SLType::Float4, {alphaValue, zero, one});
+        args.irBuilder->CreateCall(OperatorID::Clamp, {alphaValue, zero, one});
     args.irBuilder->Assign({colorValue, ""}, clampedColor);
     args.irBuilder->Assign({alphaValue, ""}, clampedAlpha);
-    const auto alphaR = args.irBuilder->CreateSwizzle(alphaValue, SLType::Float, "r");
-    const auto colorRgb = args.irBuilder->CreateSwizzle(colorValue, SLType::Float3, "rgb");
-    const auto premultiplied =
-        args.irBuilder->CreateBinary(IRBinaryOp::Mul, SLType::Float3, colorRgb, alphaR);
+    const auto alphaR = args.irBuilder->CreateSwizzle(alphaValue, "r");
+    const auto colorRgb = args.irBuilder->CreateSwizzle(colorValue, "rgb");
+    const auto premultiplied = args.irBuilder->CreateBinary(IRBinaryOp::Mul, colorRgb, alphaR);
     const auto result = args.irBuilder->CreateConstruct(SLType::Float4, {premultiplied, alphaR});
     if (result == INVALID_VALUE_ID) {
       args.irBuilder->MarkFailed("the alpha modulation could not be recorded");
@@ -220,10 +218,10 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     // read the already-premultiplied rgb and multiply by the alpha plane twice.
     auto output = result;
     if (args.inputValue != INVALID_VALUE_ID) {
-      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, SLType::Float4,
-                                          {result, args.inputValue});
+      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, {result, args.inputValue});
       if (output == INVALID_VALUE_ID) {
-        args.irBuilder->MarkFailed("the input modulation of the RGBAAA color could not be recorded");
+        args.irBuilder->MarkFailed(
+            "the input modulation of the RGBAAA color could not be recorded");
         return;
       }
     }
@@ -253,36 +251,34 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   const auto yuvAlpha =
       args.irBuilder->CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "yuv_a");
   auto recordSample = [&](size_t samplerIndex, ValueID coordinate, ValueID base,
-                          const std::string& swizzle, const std::string& field, SLType type) {
+                          const std::string& swizzle, const std::string& field) {
     const auto sampler = args.samplerValue(textureSamplers[samplerIndex]);
     if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
       return;
     }
     // The plane readers follow the sampler the install walk registered and carry its read swizzle
     // like every other lookup: the RG_88 chroma plane needs it for the following .ra to mean (U, V).
-    const auto samplerType =
-        programBuilder->samplerVariable(textureSamplers[samplerIndex]).type();
-    const auto swizzleCode =
-        samplerType == SLType::Texture2DSampler
-            ? ShaderBuilder::ReadSwizzleCode(
-                  programBuilder->samplerSwizzle(textureSamplers[samplerIndex]))
-            : -1;
-    const auto sample = args.irBuilder->CreateTextureSample(sampler, coordinate, SLType::Float4, {},
-                                                           samplerType, swizzleCode);
-    const auto channel = args.irBuilder->CreateSwizzle(sample, type, swizzle);
+    const auto samplerType = programBuilder->samplerVariable(textureSamplers[samplerIndex]).type();
+    const auto swizzleCode = samplerType == SLType::Texture2DSampler
+                                 ? ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(
+                                       textureSamplers[samplerIndex]))
+                                 : -1;
+    const auto sample = args.irBuilder->CreateTextureSample(sampler, coordinate, {}, swizzleCode);
+    const auto channel = args.irBuilder->CreateSwizzle(sample, swizzle);
     args.irBuilder->Assign({base, field}, channel);
   };
-  recordSample(0, finalCoordValue, yuvBase, "r", "x", SLType::Float);
+  recordSample(0, finalCoordValue, yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(1, chromaCoord, yuvBase, "r", "y", SLType::Float);
+    recordSample(1, chromaCoord, yuvBase, "r", "y");
     chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(2, chromaCoord, yuvBase, "r", "z", SLType::Float);
+    recordSample(2, chromaCoord, yuvBase, "r", "z");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(1, chromaCoord, yuvBase, "ra", "yz", SLType::Float2);
+    recordSample(1, chromaCoord, yuvBase, "ra", "yz");
   }
-  const auto mat3Uniform = args.irBuilder->AddOpUniform("Mat3ColorConversion", SLType::Float3x3, ShaderStage::Fragment);
+  const auto mat3Uniform =
+      args.irBuilder->AddOpUniform("Mat3ColorConversion", SLType::Float3x3, ShaderStage::Fragment);
   const std::string limitedRange =
       std::to_string(IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
   auto emitYUVCall = [&](bool hasAlpha, std::string* expression) -> bool {
@@ -296,7 +292,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     const auto hasAlphaValue = args.irBuilder->CreateIntConstant(hasAlpha ? 1 : 0);
     const auto alphaValue = hasAlpha ? yuvAlpha : args.irBuilder->CreateConstant(1.0f);
     const auto result = args.irBuilder->CreateCall(
-        OperatorID::YUVToRGB, SLType::Float4,
+        OperatorID::YUVToRGB,
         {yuvValue, matrixValue, limitedRangeValue, hasAlphaValue, alphaValue});
     if (result == INVALID_VALUE_ID) {
       args.irBuilder->MarkFailed("the YUV operator could not be recorded");
@@ -305,8 +301,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     // The paint's input modulation applies once, after the conversion has produced its color.
     auto output = result;
     if (args.inputValue != INVALID_VALUE_ID) {
-      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, SLType::Float4,
-                                          {result, args.inputValue});
+      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, {result, args.inputValue});
       if (output == INVALID_VALUE_ID) {
         args.irBuilder->MarkFailed("the input modulation of the YUV color could not be recorded");
         return false;
@@ -337,10 +332,9 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
         args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
         return;
       }
-      const auto alphaCoordValue =
-          args.irBuilder->CreateBinary(IRBinaryOp::Add, SLType::Float2, finalCoordValue,
-                                       alphaStartValue, alphaVertexColor);
-      recordSample(0, alphaCoordValue, yuvAlpha, "r", "", SLType::Float);
+      const auto alphaCoordValue = args.irBuilder->CreateBinary(IRBinaryOp::Add, finalCoordValue,
+                                                                alphaStartValue, alphaVertexColor);
+      recordSample(0, alphaCoordValue, yuvAlpha, "r", "");
     }
     std::string expression = {};
     if (!emitYUVCall(true, &expression)) {
@@ -357,31 +351,37 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   }
   if (alphaStart != Point::Zero()) {
     auto alphaStartValue = textureView->getTextureCoord(alphaStart.x, alphaStart.y);
-    fragmentUniformData->setData("AlphaStart", std::array<float, 2>{alphaStartValue.x, alphaStartValue.y});
+    fragmentUniformData->setData("AlphaStart",
+                                 std::array<float, 2>{alphaStartValue.x, alphaStartValue.y});
   }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
     switch (yuvTexture->yuvColorSpace()) {
       case YUVColorSpace::BT601_LIMITED: {
-        fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion601LimitRange));
+        fragmentUniformData->setData("Mat3ColorConversion",
+                                     AlignMat3(ColorConversion601LimitRange));
       } break;
       case YUVColorSpace::BT601_FULL:
         fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion601FullRange));
         break;
       case YUVColorSpace::BT709_LIMITED:
-        fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion709LimitRange));
+        fragmentUniformData->setData("Mat3ColorConversion",
+                                     AlignMat3(ColorConversion709LimitRange));
         break;
       case YUVColorSpace::BT709_FULL:
         fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion709FullRange));
         break;
       case YUVColorSpace::BT2020_LIMITED:
-        fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion2020LimitRange));
+        fragmentUniformData->setData("Mat3ColorConversion",
+                                     AlignMat3(ColorConversion2020LimitRange));
         break;
       case YUVColorSpace::BT2020_FULL:
-        fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion2020FullRange));
+        fragmentUniformData->setData("Mat3ColorConversion",
+                                     AlignMat3(ColorConversion2020FullRange));
         break;
       case YUVColorSpace::JPEG_FULL:
-        fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversionJPEGFullRange));
+        fragmentUniformData->setData("Mat3ColorConversion",
+                                     AlignMat3(ColorConversionJPEGFullRange));
         break;
       default:
         break;
@@ -416,7 +416,8 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
       rect[2] = rb.x;
       rect[3] = rb.y;
     }
-    fragmentUniformData->setData("Subset", std::array<float, 4>{rect[0], rect[1], rect[2], rect[3]});
+    fragmentUniformData->setData("Subset",
+                                 std::array<float, 4>{rect[0], rect[1], rect[2], rect[3]});
   }
 }
 }  // namespace tgfx
