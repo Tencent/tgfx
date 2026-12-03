@@ -73,8 +73,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
     {
 
       args.irBuilder->SetStage(ShaderStage::Fragment);
-      const auto one = args.irBuilder->CreateConstant(1.0f);
-      const auto coverage4 = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
+      const auto coverage4 = ConstantVec4(args.irBuilder, 1.0f);
       args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
     }
   }

@@ -298,7 +298,7 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   const auto outputValue =
       programIR.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, output);
   FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), this, output, subsetValue, &coords,
-                                   &textureSamplers, {}, &programIR, inputValue, outputValue,
+                                   &textureSamplers, &programIR, inputValue, outputValue,
                                    &samplerValues, isCoverage);
 
   processor->emitCode(args);

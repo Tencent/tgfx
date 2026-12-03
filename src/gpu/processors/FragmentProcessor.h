@@ -129,8 +129,6 @@ class FragmentProcessor : public Processor {
 
   void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;
 
-
-
   size_t numChildProcessors() const {
     return childProcessors.size();
   }
@@ -245,14 +243,12 @@ class FragmentProcessor : public Processor {
     EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
              std::string outputColor, ValueID inputSubsetValue,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
-             std::function<std::string(std::string_view)> coordFunc = {},
              ProgramIRBuilder* irBuilder = nullptr, ValueID inputValue = INVALID_VALUE_ID,
              ValueID outputValue = INVALID_VALUE_ID,
              const std::vector<ValueID>* samplerValues = nullptr, bool isCoverage = false)
         : fragBuilder(fragBuilder), programBuilder(programBuilder),
-          outputColor(std::move(outputColor)),
-          transformedCoords(transformedCoords), textureSamplers(textureSamplers),
-          coordFunc(std::move(coordFunc)), inputSubsetValue(inputSubsetValue),
+          outputColor(std::move(outputColor)), transformedCoords(transformedCoords),
+          textureSamplers(textureSamplers), inputSubsetValue(inputSubsetValue),
           irBuilder(irBuilder), inputValue(inputValue), outputValue(outputValue),
           samplerValues(samplerValues), isCoverage(isCoverage) {
     }
@@ -276,11 +272,13 @@ class FragmentProcessor : public Processor {
      * emit texture reads in the generated code.
      */
     const TextureSamplers* textureSamplers;
-    const std::function<std::string(std::string_view)> coordFunc;
     ValueID inputSubsetValue = INVALID_VALUE_ID;
     ProgramIRBuilder* irBuilder = nullptr;
     ValueID inputValue = INVALID_VALUE_ID;
     ValueID outputValue = INVALID_VALUE_ID;
+    /// The coordinate a parent supplies in place of the processor's own first transformed
+    /// coordinate: a blur evaluates its child at each tap of a runtime loop.
+    ValueID coordinateOverride = INVALID_VALUE_ID;
     const std::vector<ValueID>* samplerValues = nullptr;
     bool isCoverage = false;
 
@@ -318,18 +316,16 @@ class FragmentProcessor : public Processor {
    * Emits the child with the parent's output color as its input; the child's output lands in
    * `outputColor` (mangled here).
    */
-  void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs,
-                 std::function<std::string(std::string_view)> coordFunc = {}) const;
+  void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs) const;
 
   /**
    * The IR-aware child emission: same child scoping and mangling as emitChild above, plus the
-   * value wiring. inputColorValue is the parent-side value the child's input resolves to (the
-   * child input local gets an IR assignment from it); INVALID_VALUE_ID uses the parent's input
-   * value. Returns the child's output value id, or INVALID_VALUE_ID when there is no IR route.
+   * value wiring. inputColorValue is the parent-side value the child's input resolves to;
+   * INVALID_VALUE_ID uses the parent's input value. coordinateOverride replaces the child's own
+   * first transformed coordinate; INVALID_VALUE_ID keeps it. Returns the child's output value id.
    */
-  ValueID emitChildIR(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs,
-                      ValueID inputColorValue,
-                      std::function<std::string(std::string_view)> coordFunc = {}) const;
+  ValueID emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
+                      ValueID inputColorValue, ValueID coordinateOverride = INVALID_VALUE_ID) const;
 
   /**
    * Variation that uses the parent's output color variable to hold the child's output.
@@ -388,9 +384,9 @@ class FragmentProcessor : public Processor {
     return {};
   }
 
-  void internalEmitChild(size_t, const std::string&, EmitArgs&,
-                         std::function<std::string(std::string_view)> = {},
+  void internalEmitChild(size_t childIndex, const std::string& outputColor, EmitArgs& args,
                          ValueID inputColorValue = INVALID_VALUE_ID,
+                         ValueID coordinateOverride = INVALID_VALUE_ID,
                          ValueID* childOutputValue = nullptr) const;
 
   std::vector<const CoordTransform*> coordTransforms;

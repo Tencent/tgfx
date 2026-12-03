@@ -107,17 +107,14 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
     const auto rgb = ir->CreateSwizzle(input, "rgb");
     const auto one = ir->CreateConstant(1.0f);
     const auto opaque = ir->CreateConstruct(SLType::Float4, {rgb, one});
-    std::string srcName = "xfer_src";
-    std::string dstName = "xfer_dst";
-    const auto srcValue = emitChildIR(0, &srcName, args, opaque);
-    const auto dstValue = emitChildIR(1, &dstName, args, opaque);
+    const auto srcValue = emitChildIR(0, "xfer_src", args, opaque);
+    const auto dstValue = emitChildIR(1, "xfer_dst", args, opaque);
     const auto blended = emitBlend(mode, srcValue, dstValue);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
     const auto result = ir->CreateCall(OperatorID::MulAlpha, {blended, input}, args.outputColor);
     ir->StoreOutput(args.outputValue, result);
     return;
   }
-  std::string childColor = "child";
   const auto input = inputOrWhite();
   // The single-child form hands the child the opaque input too (the text route's
   // vec4(input.rgb, 1.0)): the child's own epilogue modulates through that input's alpha.
@@ -126,7 +123,7 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
     const auto one = ir->CreateConstant(1.0f);
     return ir->CreateConstruct(SLType::Float4, {rgb, one});
   };
-  const auto childValue = emitChildIR(0, &childColor, args, childInput());
+  const auto childValue = emitChildIR(0, "child", args, childInput());
   // The single-child form blends the child against the input; which side is src depends on the
   // child kind (the text route's argument order).
   const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input : childValue;

@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <variant>
 #include <vector>
 #include "gpu/SLType.h"
@@ -136,6 +137,9 @@ enum class IRBuiltin : uint8_t {
   FragCoord = 0,
 };
 
+/// The kind an expression carries. The kind is derived from the payload through ExprKindOf, so it
+/// cannot disagree with the operands the payload holds; a new payload type fails the compile of
+/// the table that maps it.
 enum class IRExprKind : uint8_t {
   ConstantFloat,
   ConstantInt,
@@ -251,81 +255,56 @@ struct IRExpr {
   SLType type = SLType::Void;
 
   /// The single carrier of the expression: its operands live in the payload, so no fact is kept
-  /// twice. The kind is derived from the payload through ExprTag, so a tag cannot disagree with
-  /// the operands the payload holds.
+  /// twice. An expression without a payload is a construction error the verifier reports.
   std::variant<std::monostate, FloatConstantData, IntConstantData, SwizzleData, ConstructData,
                BinaryData, CallData, SampleData, BuiltinData, ConvertData, IndexData>
       data = {};
 };
 
-/// The kind an expression carries, derived from its payload. A malformed table reports Invalid
-/// instead of a wrong kind.
-inline IRExprKind ExprTag(const IRExpr& expr) {
-  if (std::holds_alternative<FloatConstantData>(expr.data)) {
-    return IRExprKind::ConstantFloat;
-  }
-  if (std::holds_alternative<IntConstantData>(expr.data)) {
-    return IRExprKind::ConstantInt;
-  }
-  if (std::holds_alternative<SwizzleData>(expr.data)) {
-    return IRExprKind::Swizzle;
-  }
-  if (std::holds_alternative<ConstructData>(expr.data)) {
-    return IRExprKind::Construct;
-  }
-  if (std::holds_alternative<BinaryData>(expr.data)) {
-    return IRExprKind::Binary;
-  }
-  if (std::holds_alternative<CallData>(expr.data)) {
-    return IRExprKind::Call;
-  }
-  if (std::holds_alternative<SampleData>(expr.data)) {
-    return IRExprKind::TextureSample;
-  }
-  if (std::holds_alternative<BuiltinData>(expr.data)) {
-    return IRExprKind::Builtin;
-  }
-  if (std::holds_alternative<ConvertData>(expr.data)) {
-    return IRExprKind::Convert;
-  }
-  if (std::holds_alternative<IndexData>(expr.data)) {
-    return IRExprKind::Index;
-  }
-  return IRExprKind::Invalid;
+/// One payload type per expression kind; the monostate is the empty expression.
+using ExprPayload =
+    std::variant<std::monostate, FloatConstantData, IntConstantData, SwizzleData, ConstructData,
+                 BinaryData, CallData, SampleData, BuiltinData, ConvertData, IndexData>;
+
+/// The kind of each payload alternative, in the variant's alternative order.
+inline constexpr IRExprKind kExprKindByAlternative[] = {
+    IRExprKind::Invalid, IRExprKind::ConstantFloat, IRExprKind::ConstantInt,
+    IRExprKind::Swizzle, IRExprKind::Construct,     IRExprKind::Binary,
+    IRExprKind::Call,    IRExprKind::TextureSample, IRExprKind::Builtin,
+    IRExprKind::Convert, IRExprKind::Index,
+};
+static_assert(std::variant_size_v<ExprPayload> ==
+                  sizeof(kExprKindByAlternative) / sizeof(kExprKindByAlternative[0]),
+              "a new expression payload needs a kind row in kExprKindByAlternative");
+
+/// The kind an expression carries, derived from its payload.
+inline IRExprKind ExprKindOf(const IRExpr& expr) {
+  return kExprKindByAlternative[expr.data.index()];
 }
+
+/// Whether a payload type carries an operand list.
+template <typename T, typename = void>
+struct HasOperands : std::false_type {};
+
+template <typename T>
+struct HasOperands<T, std::void_t<decltype(std::declval<const T&>().args)>> : std::true_type {};
 
 /// The operand list of an expression, whichever payload kind carries it. A constant or a builtin
 /// has none.
-template <typename T>
-const std::vector<ValueID>* ArgsOf(const IRExpr& expr) {
-  const auto* payload = std::get_if<T>(&expr.data);
-  return payload != nullptr ? &payload->args : nullptr;
-}
+struct OperandList {
+  template <typename T>
+  const std::vector<ValueID>& operator()(const T& payload) const {
+    if constexpr (HasOperands<T>::value) {
+      return payload.args;
+    } else {
+      static const std::vector<ValueID> kNoOperands = {};
+      return kNoOperands;
+    }
+  }
+};
 
 inline const std::vector<ValueID>& ExprArgs(const IRExpr& expr) {
-  if (const auto* args = ArgsOf<SwizzleData>(expr)) {
-    return *args;
-  }
-  if (const auto* args = ArgsOf<ConstructData>(expr)) {
-    return *args;
-  }
-  if (const auto* args = ArgsOf<BinaryData>(expr)) {
-    return *args;
-  }
-  if (const auto* args = ArgsOf<CallData>(expr)) {
-    return *args;
-  }
-  if (const auto* args = ArgsOf<SampleData>(expr)) {
-    return *args;
-  }
-  if (const auto* args = ArgsOf<ConvertData>(expr)) {
-    return *args;
-  }
-  if (const auto* args = ArgsOf<IndexData>(expr)) {
-    return *args;
-  }
-  static const std::vector<ValueID> kNoOperands = {};
-  return kNoOperands;
+  return std::visit(OperandList{}, expr.data);
 }
 
 /// The kind-specific payload of an expression, or null when the expression is not that kind. The

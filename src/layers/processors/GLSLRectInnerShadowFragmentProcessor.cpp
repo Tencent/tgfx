@@ -19,6 +19,7 @@
 #include "GLSLRectInnerShadowFragmentProcessor.h"
 #include "GeneratedOperators.h"
 #include "core/utils/Log.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -64,8 +65,7 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto maskHalf = maskHalfOverSigmaValue;
   const auto shadowHalf = shadowHalfSizeValue;
   const auto blur = ShapeBlurRectCoverageOp::Emit(ir, maskCoord, maskHalf);
-  const auto one = ir->CreateConstant(1.0f);
-  const auto oneVec = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto oneVec = ConstantVec4(ir, 1.0f);
   const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
   const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, oneVec, blurVec);
   const auto sdf = ShapeMaskRectSDFOp::Emit(ir, shadowCoord, shadowHalf);
@@ -78,8 +78,7 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   // same constant.
   ValueID inputValue = args.inputValue;
   if (inputValue == INVALID_VALUE_ID) {
-    const auto white = ir->CreateConstant(1.0f);
-    inputValue = ir->CreateConstruct(SLType::Float4, {white, white, white, white});
+    inputValue = ConstantVec4(ir, 1.0f);
   }
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, color, coverage);
   const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");

@@ -28,8 +28,7 @@ ValueID InputColorIR(FragmentProcessor::EmitArgs& args) {
   if (args.inputValue != INVALID_VALUE_ID) {
     return args.inputValue;
   }
-  const auto one = args.irBuilder->CreateConstant(1.0f);
-  return args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
+  return ConstantVec4(args.irBuilder, 1.0f);
 }
 
 }  // namespace

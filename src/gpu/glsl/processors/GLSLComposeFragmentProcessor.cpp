@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLComposeFragmentProcessor.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<FragmentProcessor> ComposeFragmentProcessor::Make(
@@ -42,22 +43,18 @@ void GLSLComposeFragmentProcessor::emitCode(EmitArgs& args) const {
     // so the IR names the same constant.
     ValueID chainInput = args.inputValue;
     if (chainInput == INVALID_VALUE_ID) {
-      const auto one = ir->CreateConstant(1.0f);
-      chainInput = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
+      chainInput = ConstantVec4(ir, 1.0f);
     }
     const size_t last = numChildProcessors() - 1;
-    std::string temp = "out0";
-    ValueID inputValue = emitChildIR(0, &temp, args, chainInput);
+    ValueID inputValue = emitChildIR(0, "out0", args, chainInput);
     for (size_t i = 1; i < last; ++i) {
-      temp = "out" + std::to_string(i);
-      inputValue = emitChildIR(i, &temp, args, inputValue);
+      inputValue = emitChildIR(i, "out" + std::to_string(i), args, inputValue);
       if (inputValue == INVALID_VALUE_ID) {
         ir->MarkFailed("a compose child emitted no IR value");
         return;
       }
     }
-    std::string lastOut = "outLast";
-    const auto lastValue = emitChildIR(last, &lastOut, args, inputValue);
+    const auto lastValue = emitChildIR(last, "outLast", args, inputValue);
     if (lastValue == INVALID_VALUE_ID) {
       ir->MarkFailed("the compose tail child emitted no IR value");
       return;

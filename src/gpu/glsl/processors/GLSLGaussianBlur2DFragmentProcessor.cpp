@@ -79,11 +79,8 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
     const auto sumValue = emitWeightedTapLoop2D(
         ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord, slot(kernelXValue, 0),
         slot(kernelXValue, 1), slot(kernelYValue, 0), slot(kernelYValue, 1),
-        [&](ValueID /*tapCoordValue*/, const std::string& tapCoordName) -> ValueID {
-          std::string childName = "blur2DTapChild";
-          return emitChildIR(
-              0, &childName, args, INVALID_VALUE_ID,
-              [&tapCoordName](std::string_view) -> std::string { return tapCoordName; });
+        [&](ValueID tapCoordValue) -> ValueID {
+          return emitChildIR(0, "blur2DTapChild", args, INVALID_VALUE_ID, tapCoordValue);
         });
     if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
       ir->StoreOutput(args.outputValue, sumValue);

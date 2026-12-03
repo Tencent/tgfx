@@ -19,6 +19,7 @@
 #include "GLSLRectBlurFragmentProcessor.h"
 #include "GeneratedOperators.h"
 #include "core/utils/Log.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -62,8 +63,7 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   // same constant.
   ValueID inputValue = args.inputValue;
   if (inputValue == INVALID_VALUE_ID) {
-    const auto one = ir->CreateConstant(1.0f);
-    inputValue = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
+    inputValue = ConstantVec4(ir, 1.0f);
   }
   const auto coverageVec =
       ir->CreateConstruct(SLType::Float4, {coverage, coverage, coverage, coverage});

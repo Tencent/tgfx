@@ -77,11 +77,11 @@ bool ValueName(const ProgramIR& program, const ValueNames& names, ValueID id, st
       return Fail(error, "a constant has no defining expression");
     }
     const auto& constant = program.exprs[value.definingExpr];
-    if (ExprTag(constant) == IRExprKind::ConstantInt) {
+    if (ExprKindOf(constant) == IRExprKind::ConstantInt) {
       *name = std::to_string(static_cast<int32_t>(ExprData<IntConstantData>(constant)->bits));
       return true;
     }
-    if (ExprTag(constant) != IRExprKind::ConstantFloat) {
+    if (ExprKindOf(constant) != IRExprKind::ConstantFloat) {
       return Fail(error, "a constant has an unsupported expression");
     }
     float valueAsFloat = 0.0f;
@@ -121,7 +121,7 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
     return Fail(error, "an operator argument expression has no definition");
   }
   const auto& expr = program.exprs[value.definingExpr];
-  switch (ExprTag(expr)) {
+  switch (ExprKindOf(expr)) {
     case IRExprKind::Swizzle: {
       std::string source = {};
       if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &source, error,
@@ -329,7 +329,7 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, const ValueNames& n
     return Fail(error, "the call result has no defining expression");
   }
   const auto& call = program.exprs[value.definingExpr];
-  if (ExprTag(call) != IRExprKind::Call) {
+  if (ExprKindOf(call) != IRExprKind::Call) {
     return Fail(error, "the value is not defined by an operator call");
   }
   const auto* desc = FindOperator(ExprData<CallData>(call)->op);

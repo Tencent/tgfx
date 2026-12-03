@@ -47,7 +47,7 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   ASSERT_EQ(builder.IR().exprs.size(), 4u);
   ASSERT_EQ(builder.IR().statements.size(), 1u);
   const auto& call = builder.IR().exprs.back();
-  EXPECT_EQ(ExprTag(call), IRExprKind::Call);
+  EXPECT_EQ(ExprKindOf(call), IRExprKind::Call);
   ASSERT_NE(ExprData<CallData>(call), nullptr);
   EXPECT_EQ(ExprData<CallData>(call)->op, OperatorID::Luma);
   EXPECT_EQ(ExprData<CallData>(call)->args, (std::vector<ValueID>{input, kr, kg, kb}));
@@ -215,7 +215,7 @@ TEST(ProgramIRTest, RecordsBuiltinReads) {
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
   ASSERT_NE(fragCoord, INVALID_VALUE_ID);
   ASSERT_EQ(builder.IR().exprs.size(), 1u);
-  EXPECT_EQ(ExprTag(builder.IR().exprs[0]), IRExprKind::Builtin);
+  EXPECT_EQ(ExprKindOf(builder.IR().exprs[0]), IRExprKind::Builtin);
   ASSERT_NE(ExprData<BuiltinData>(builder.IR().exprs[0]), nullptr);
   EXPECT_EQ(ExprData<BuiltinData>(builder.IR().exprs[0])->builtin, IRBuiltin::FragCoord);
   EXPECT_EQ(builder.IR().values[fragCoord].debugName, "gl_FragCoord");
@@ -245,7 +245,7 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   ASSERT_EQ(builder.IR().statements.size(), 1u);
-  EXPECT_EQ(ExprTag(builder.IR().exprs.back()), IRExprKind::Call);
+  EXPECT_EQ(ExprKindOf(builder.IR().exprs.back()), IRExprKind::Call);
   EXPECT_EQ(ExprData<CallData>(builder.IR().exprs.back())->op, OperatorID::MulAlpha);
   EXPECT_EQ(builder.IR().values[coord].debugName, "deviceCoord");
   EXPECT_EQ(builder.IR().values[read].debugName, "deviceRead");

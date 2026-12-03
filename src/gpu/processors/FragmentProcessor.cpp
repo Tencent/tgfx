@@ -145,12 +145,12 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
   onSetData(vertexUniformData, fragmentUniformData);
 }
 
-void FragmentProcessor::emitChild(size_t childIndex, std::string* outputColor, EmitArgs& args,
-                                  std::function<std::string(std::string_view)> coordFunc) const {
+void FragmentProcessor::emitChild(size_t childIndex, std::string* outputColor,
+                                  EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   auto programInfo = fragBuilder->getProgramInfo();
   outputColor->append(programInfo->getMangledSuffix(this));
-  internalEmitChild(childIndex, *outputColor, args, std::move(coordFunc));
+  internalEmitChild(childIndex, *outputColor, args);
 }
 
 void FragmentProcessor::emitChild(size_t childIndex, EmitArgs& parentArgs) const {
@@ -158,9 +158,8 @@ void FragmentProcessor::emitChild(size_t childIndex, EmitArgs& parentArgs) const
 }
 
 void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& outputColor,
-                                          EmitArgs& args,
-                                          std::function<std::string(std::string_view)> coordFunc,
-                                          ValueID inputColorValue,
+                                          EmitArgs& args, ValueID inputColorValue,
+                                          ValueID coordinateOverride,
                                           ValueID* childOutputValue) const {
   auto fragBuilder = args.fragBuilder;
   const auto childProc = childProcessor(childIndex);
@@ -208,8 +207,9 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
                                                      IRValueKind::Local, outputColor);
   }
   EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
-                     &coordVars, &textureSamplers, std::move(coordFunc), args.irBuilder,
-                     childInputValue, irChildOutputValue, args.samplerValues);
+                     &coordVars, &textureSamplers, args.irBuilder, childInputValue,
+                     irChildOutputValue, args.samplerValues);
+  childArgs.coordinateOverride = coordinateOverride;
   childProcessor(childIndex)->emitCode(childArgs);
 
   fragBuilder->onAfterChildProcEmitCode();
@@ -218,17 +218,16 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
   }
 }
 
-ValueID FragmentProcessor::emitChildIR(
-    size_t childIndex, std::string* outputColor, EmitArgs& args, ValueID inputColorValue,
-    std::function<std::string(std::string_view)> coordFunc) const {
+ValueID FragmentProcessor::emitChildIR(size_t childIndex, std::string outputColor, EmitArgs& args,
+                                       ValueID inputColorValue, ValueID coordinateOverride) const {
   auto fragBuilder = args.fragBuilder;
   auto programInfo = fragBuilder->getProgramInfo();
-  outputColor->append(programInfo->getMangledSuffix(this));
+  outputColor.append(programInfo->getMangledSuffix(this));
   ValueID childOutput = INVALID_VALUE_ID;
   // Only the statements this child appended can define its output; scanning the whole program
   // would also match a statement some unrelated processor wrote.
   const auto statementsBefore = args.irBuilder->IR().statements.size();
-  internalEmitChild(childIndex, *outputColor, args, std::move(coordFunc), inputColorValue,
+  internalEmitChild(childIndex, outputColor, args, inputColorValue, coordinateOverride,
                     &childOutput);
   // The IR contract: a child that returns an output value must define it, or the printed body
   // references a value nothing writes and the stage silently draws nothing.

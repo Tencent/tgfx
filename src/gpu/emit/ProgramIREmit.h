@@ -31,13 +31,22 @@ namespace tgfx {
 /// The shared IR emission templates: the statement shapes every processor used to copy by hand.
 /// One place per template, so a change (a new uniform, a type fix) lands once instead of N times.
 
+/// A vec4 with the scalar in every component.
+inline ValueID Splat4(ProgramIRBuilder* ir, ValueID scalar) {
+  return ir->CreateConstruct(SLType::Float4, {scalar, scalar, scalar, scalar});
+}
+
+/// The vec4 every component of which is the float constant.
+inline ValueID ConstantVec4(ProgramIRBuilder* ir, float value) {
+  return Splat4(ir, ir->CreateConstant(value));
+}
+
 /// The zero vec4 an absent optional operator argument takes.
 inline ValueID zeroColorIR(ProgramIRBuilder* ir) {
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }
-  const auto zero = ir->CreateConstant(0.0f);
-  return ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  return ConstantVec4(ir, 0.0f);
 }
 
 /// The identity mat3 an absent gamut transform takes.
@@ -142,17 +151,15 @@ inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID valu
 // route's for loop.
 inline ValueID emitWeightedTapLoop(
     ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep, ValueID radiusValue,
-    const ValueID* kernelSlots, const std::string& baseCoordName,
-    const std::function<ValueID(ValueID tapCoordValue, const std::string& tapCoordName)>&
-        childEvaluator) {
+    const ValueID* kernelSlots,
+    const std::function<ValueID(ValueID tapCoordValue)>& childEvaluator) {
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }
   // sum: the accumulator (a local, Load/Store semantics on both backends).
   const auto sumVar =
       ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "blurTapSum");
-  const auto zero = ir->CreateConstant(0.0f);
-  const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  const auto zero4 = ConstantVec4(ir, 0.0f);
   ir->Assign({sumVar, ""}, zero4);
   // i runs from -radius to +radius; the bound (radius uniform) is a float, the counter is int.
   const auto radiusInt = ir->CreateConvert(radiusValue, SLType::Int);
@@ -165,13 +172,8 @@ inline ValueID emitWeightedTapLoop(
   const auto indexFloat = ir->CreateConvert(indexValue, SLType::Float);
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, tapStep, indexFloat);
   const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, baseCoord, scaled);
-  const std::string tapCoordName = baseCoordName + "Tap";
-  const auto tapCoordVar =
-      ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, tapCoordName);
-  ir->Assign({tapCoordVar, ""}, tapCoordValue);
-  // The child evaluates once, at the tap coordinate (the name bridges into the child's
-  // coordinate lookup).
-  const auto childValue = childEvaluator(tapCoordValue, tapCoordName);
+  // The child evaluates once, at the tap coordinate.
+  const auto childValue = childEvaluator(tapCoordValue);
   // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
   // offset parameter is a float, so the loop counter converts first.
   const auto weight = KernelWeightOp::Emit(
@@ -193,16 +195,13 @@ inline ValueID emitWeightedTapLoop(
 inline ValueID emitWeightedTapLoop2D(
     ProgramIRBuilder* ir, ValueID radiusXValue, ValueID radiusYValue, ValueID stepXValue,
     ValueID stepYValue, ValueID originValue, ValueID kernelX0, ValueID kernelX1, ValueID kernelY0,
-    ValueID kernelY1,
-    const std::function<ValueID(ValueID tapCoordValue, const std::string& tapCoordName)>&
-        childEvaluator) {
+    ValueID kernelY1, const std::function<ValueID(ValueID tapCoordValue)>& childEvaluator) {
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }
   const auto sumVar =
       ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "blur2DTapSum");
-  const auto zero = ir->CreateConstant(0.0f);
-  const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  const auto zero4 = ConstantVec4(ir, 0.0f);
   ir->Assign({sumVar, ""}, zero4);
   const auto intZero = ir->CreateIntConstant(0);
   const auto intOne = ir->CreateIntConstant(1);
@@ -223,11 +222,7 @@ inline ValueID emitWeightedTapLoop2D(
   const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, stepYValue, yFloat);
   const auto stepped = ir->CreateBinary(IRBinaryOp::Add, xStep, yStep);
   const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, originValue, stepped);
-  const std::string tapCoordName = "blur2DTapCoord";
-  const auto tapCoordVar =
-      ir->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, tapCoordName);
-  ir->Assign({tapCoordVar, ""}, tapCoordValue);
-  const auto childValue = childEvaluator(tapCoordValue, tapCoordName);
+  const auto childValue = childEvaluator(tapCoordValue);
   const auto weight = ir->CreateBinary(IRBinaryOp::Mul, weightX, weightY);
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);

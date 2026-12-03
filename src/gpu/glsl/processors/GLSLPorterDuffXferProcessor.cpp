@@ -23,6 +23,7 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
@@ -101,9 +102,8 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     ValueID blended = INVALID_VALUE_ID;
     if (BlendModeAsCoeff(blendMode, true, &formula)) {
       const auto one = ir->CreateConstant(1.0f);
-      const auto zero = ir->CreateConstant(0.0f);
       const auto oneVec = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-      const auto zeroVec = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+      const auto zeroVec = ConstantVec4(ir, 0.0f);
       ValueID primary = srcValue;
       switch (formula.primaryOutputType()) {
         case BlendFormula::OutputType::None:
@@ -267,8 +267,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     ValueID result = blended;
     if (!BlendModeAsCoeff(blendMode, true)) {
       const auto covered = ir->CreateBinary(IRBinaryOp::Mul, blended, args.inputCoverageValue);
-      const auto one = ir->CreateConstant(1.0f);
-      const auto white = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
+      const auto white = ConstantVec4(ir, 1.0f);
       const auto oneMinusCoverage =
           ir->CreateBinary(IRBinaryOp::Sub, white, args.inputCoverageValue);
       const auto uncovered = ir->CreateBinary(IRBinaryOp::Mul, oneMinusCoverage, dstValue);

@@ -23,20 +23,6 @@
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
-
-namespace {
-/// Resolves the coordinate a parent's override names: the IR value the override was recorded
-/// under. The name bridge retires when the children become callable functions.
-ValueID ResolveCoordOverride(FragmentProcessor::EmitArgs& args, ValueID coordinate) {
-  const auto& ir = args.irBuilder->IR();
-  if (coordinate >= ir.values.size()) {
-    return INVALID_VALUE_ID;
-  }
-  const auto& name = ir.values[coordinate].debugName;
-  return args.irBuilder->InternValue(args.coordFunc(name), SLType::Float2, Precision::High,
-                                     IRValueKind::Local);
-}
-}  // namespace
 static std::array<float, 12> AlignMat3(const float* mat3) {
   // clang-format off
   return {
@@ -126,8 +112,8 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   }
   auto& textureSampler = (*args.textureSamplers)[0];
   auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  if (args.coordFunc) {
-    texCoordValue = ResolveCoordOverride(args, texCoordValue);
+  if (args.coordinateOverride != INVALID_VALUE_ID) {
+    texCoordValue = args.coordinateOverride;
   }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {

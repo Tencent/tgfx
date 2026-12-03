@@ -364,14 +364,8 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     return;
   }
   auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  if (args.coordFunc) {
-    // The parent's override still travels as a name; the child-as-function project retires it.
-    const auto& programIR = args.irBuilder->IR();
-    if (texCoordValue < programIR.values.size()) {
-      const auto& overrideName = programIR.values[texCoordValue].debugName;
-      texCoordValue = args.irBuilder->InternValue(args.coordFunc(overrideName), SLType::Float2,
-                                                  Precision::High, IRValueKind::Local);
-    }
+  if (args.coordinateOverride != INVALID_VALUE_ID) {
+    texCoordValue = args.coordinateOverride;
   }
   Sampling sampling(textureView, samplerState, subset);
   const auto& sampler = (*args.textureSamplers)[0];
@@ -455,8 +449,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     // vec4(1.0), so the IR falls back to the same constant instead of skipping the output.
     ValueID inputValue = args.inputValue;
     if (inputValue == INVALID_VALUE_ID) {
-      const auto one = args.irBuilder->CreateConstant(1.0f);
-      inputValue = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
+      inputValue = ConstantVec4(args.irBuilder, 1.0f);
     }
     const auto op = textureProxy->isAlphaOnly() ? OperatorID::AlphaModulate : OperatorID::MulAlpha;
     const auto result =

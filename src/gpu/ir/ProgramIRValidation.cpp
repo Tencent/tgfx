@@ -28,33 +28,6 @@ const char* StageName(ShaderStage stage) {
   return stage == ShaderStage::Vertex ? "vertex" : "fragment";
 }
 
-const char* ExprKindName(IRExprKind kind) {
-  switch (kind) {
-    case IRExprKind::ConstantFloat:
-    case IRExprKind::ConstantInt:
-      return "constant";
-    case IRExprKind::Swizzle:
-      return "swizzle";
-    case IRExprKind::Construct:
-      return "construct";
-    case IRExprKind::Binary:
-      return "binary";
-    case IRExprKind::Call:
-      return "call";
-    case IRExprKind::TextureSample:
-      return "texture read";
-    case IRExprKind::Builtin:
-      return "builtin";
-    case IRExprKind::Convert:
-      return "conversion";
-    case IRExprKind::Index:
-      return "array element";
-    case IRExprKind::Invalid:
-      return "empty";
-  }
-  return "expression";
-}
-
 bool HasValue(const ProgramIR& program, ValueID id) {
   return id != INVALID_VALUE_ID && id < program.values.size();
 }
@@ -99,12 +72,6 @@ bool CheckOperandScope(const ProgramIR& program, ValueID id, size_t statementInd
   }
   *error = std::string("the ") + role + " reads the value '" + value.debugName +
            "' outside the loop that owns it";
-  return false;
-}
-
-bool FailPayload(std::string* error, ExprID exprId, IRExprKind kind) {
-  *error = "expression " + std::to_string(exprId) + " is a " + ExprKindName(kind) +
-           " but carries another payload";
   return false;
 }
 
@@ -188,11 +155,8 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
   }
   SLType derived = SLType::Void;
-  switch (ExprTag(expr)) {
+  switch (ExprKindOf(expr)) {
     case IRExprKind::ConstantFloat: {
-      if (ExprData<FloatConstantData>(expr) == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (expr.type != SLType::Float) {
         *error = "a float constant must have float type";
         return false;
@@ -200,9 +164,6 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
       return true;
     }
     case IRExprKind::ConstantInt: {
-      if (ExprData<IntConstantData>(expr) == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (expr.type != SLType::Int) {
         *error = "an integer constant must have int type";
         return false;
@@ -211,9 +172,6 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
     case IRExprKind::Swizzle: {
       const auto* data = ExprData<SwizzleData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (data->args.size() != 1) {
         *error = "a swizzle needs one operand";
         return false;
@@ -232,9 +190,6 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
     case IRExprKind::Construct: {
       const auto* data = ExprData<ConstructData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       std::vector<SLType> operands = {};
       for (const auto argument : data->args) {
         if (!HasValue(program, argument)) {
@@ -247,9 +202,6 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
     case IRExprKind::Binary: {
       const auto* data = ExprData<BinaryData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (data->args.size() != 2) {
         *error = "a binary expression needs two operands";
         return false;
@@ -269,16 +221,10 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
     case IRExprKind::Call: {
       const auto* data = ExprData<CallData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       return ValidateCall(program, expr, *data, error);
     }
     case IRExprKind::TextureSample: {
       const auto* data = ExprData<SampleData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (data->args.size() != 2) {
         *error = "a texture sample needs a sampler and a coordinate";
         return false;
@@ -302,9 +248,6 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
     case IRExprKind::Builtin: {
       const auto* data = ExprData<BuiltinData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (data->builtin != IRBuiltin::FragCoord) {
         *error = "a builtin read names an unknown builtin";
         return false;
@@ -321,9 +264,6 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
     case IRExprKind::Convert: {
       const auto* data = ExprData<ConvertData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (data->args.size() != 1) {
         *error = "a conversion needs one source value";
         return false;
@@ -336,9 +276,6 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
     case IRExprKind::Index: {
       const auto* data = ExprData<IndexData>(expr);
-      if (data == nullptr) {
-        return FailPayload(error, expr.id, ExprTag(expr));
-      }
       if (data->args.size() != 2) {
         *error = "an array element needs an array and an index";
         return false;

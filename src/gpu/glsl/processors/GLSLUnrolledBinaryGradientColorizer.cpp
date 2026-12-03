@@ -21,6 +21,7 @@
 #include <cstdio>
 #include "GeneratedOperators.h"
 #include "core/utils/MathExtra.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace {
 
@@ -110,8 +111,7 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
   auto* ir = args.irBuilder;
   auto uniformValue = [&](ValueID value) -> ValueID {
     if (value == INVALID_VALUE_ID) {
-      const auto zero = ir->CreateConstant(0.0f);
-      return ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+      return ConstantVec4(ir, 0.0f);
     }
     return value;
   };

@@ -18,6 +18,7 @@
 
 #include "GLSLConstColorProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -39,8 +40,7 @@ void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
   // invalid; the chain head is white.
   ValueID inputValue = args.inputValue;
   if (inputValue == INVALID_VALUE_ID) {
-    const auto one = args.irBuilder->CreateConstant(1.0f);
-    inputValue = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
+    inputValue = ConstantVec4(args.irBuilder, 1.0f);
   }
   const auto constColorValue =
       args.irBuilder->AddOpUniform("constColor", SLType::Float4, ShaderStage::Fragment);

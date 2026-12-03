@@ -46,10 +46,8 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
   // values, not lazily-evaluated branches) — the colorizer's own subset clamp keeps the read in
   // bounds. The WebGPU uniform-control-flow form is a phase-4 concern.
-  std::string _child1 = "_child1";
-  const auto tValue = emitChildIR(gradLayoutIndex, &_child1, args, INVALID_VALUE_ID);
-  std::string _child0 = "_child0";
-  const auto colorizedValue = emitChildIR(colorizerIndex, &_child0, args, tValue);
+  const auto tValue = emitChildIR(gradLayoutIndex, "_child1", args, INVALID_VALUE_ID);
+  const auto colorizedValue = emitChildIR(colorizerIndex, "_child0", args, tValue);
   if (tValue != INVALID_VALUE_ID && colorizedValue != INVALID_VALUE_ID &&
       args.inputValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
     // The bounds come from this processor's own uniforms: the operator's declared pair would be a

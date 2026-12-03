@@ -1046,7 +1046,7 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, 
 
 uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& expr,
                                       ValueID resultId, std::string* error) {
-  switch (ExprTag(expr)) {
+  switch (ExprKindOf(expr)) {
     case IRExprKind::ConstantFloat:
     case IRExprKind::ConstantInt:
       return ConstantId(expr, error);

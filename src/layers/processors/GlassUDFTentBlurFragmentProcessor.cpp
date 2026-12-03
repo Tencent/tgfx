@@ -19,6 +19,7 @@
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "GeneratedOperators.h"
 #include "core/utils/Log.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -111,8 +112,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   const auto one = ir->CreateConstant(1.0f);
   const auto one2 = ir->CreateConstruct(SLType::Float2, {one, one});
-  const auto zero = ir->CreateConstant(0.0f);
-  const auto zero4 = ir->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  const auto zero4 = ConstantVec4(ir, 0.0f);
   // Only the uniforms the sampling mode uses are registered (a clamp-to-border read registers no
   // subset, a repeat read no clamp); the kernel leaves the unused slots alone, so they carry
   // zeros. A plain read registers none of them.
