@@ -253,12 +253,12 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
 
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
-  // The zero budget leaves every cell without a tile, and Fast mode does not rasterize a fallback
-  // for them within the frame, so they show the background instead. The Smooth mode counterpart is
-  // covered by ZoomWithoutBudgetFillsViewportFromTreeLevels.
+  // A zero budget leaves every cell without a tile, and Fast spends that budget on the coarsest
+  // level, so it rasterizes none of them and they show the background instead. The Smooth mode
+  // counterpart is covered by ZoomWithoutBudgetFillsViewportFromTreeLevels.
   EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_WHITE);
   EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_WHITE);
-  // Fast mode leaves those cells to the background and the zero budget leaves the grid empty, so no
+  // Fast leaves those cells to the background and the zero budget leaves the grid empty, so no
   // frame would ever change them and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
   // The tiles of 0.6 stay in the pool while it has room, in case the zoom returns to it.
@@ -285,6 +285,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
   // The grid fills first, then the fallback levels are topped up, so the frame count is open.
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
     EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
   }
   EXPECT_FALSE(displayList->hasContentChanged());
@@ -309,6 +310,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsFillAfterTheExactTiles) {
   size_t levelTiles = 0;
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
     EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
     // Once the grid is complete the remaining frames only top up the fallback levels, two tiles at
     // a time.
@@ -345,6 +347,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FirstFramePreparesFallbackLevels) {
   EXPECT_TRUE(displayList->hasContentChanged());
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   auto level = GetTileLevel(1.0f);
@@ -371,6 +374,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
   // Stop as soon as the grid is complete, with the fallback levels half filled.
   for (int i = 0; i < 20 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
     TGFX_PRIVATE_ACCESS(if (CountTilesAtScale(displayList->tilePool.get(),
                                               displayList->zoomScale()) == 4u) { break; });
   }
@@ -383,6 +387,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
 
   for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   EXPECT_FALSE(displayList->hasContentChanged());
 }
@@ -459,8 +464,11 @@ TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
   displayList->setMaxTilesRefinedPerFrame(64);
   // The viewport is all that is drawn, so the content only has to cover it at every step.
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  // Submit every frame like a renderer that presents, instead of batching hundreds of frames into
+  // one command buffer, which a driver may drop as a whole.
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   // Zoom through scales that are not a level's raster scale until the pool is full. Each scale
   // keeps its grid, and the fallback levels around 1.0 stay because the eviction takes the earlier
@@ -471,13 +479,12 @@ TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
     displayList->setZoomScale(zoomScale);
     for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
       displayList->render(surface.get());
+      context->flushAndSubmit();
     }
     // Every step has to settle within the frame cap, or the pool never converges.
     ASSERT_FALSE(displayList->hasContentChanged()) << step;
   }
-  // What this test claims is the state of the pool, so it checks that state rather than pixels: a
-  // readback after this many frames is not reliable on a virtualized GPU, and drawing correctness
-  // is covered by the screenshot tests.
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_EQ(pool->size(), static_cast<size_t>(displayList->totalTileCount));
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 4u);
@@ -530,6 +537,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   displayList->render(surface.get());
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   ASSERT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(EXPECT_NE(displayList->tilePool->find(finerKey), nullptr));
@@ -546,6 +554,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
                       EXPECT_EQ(displayList->tilePool->find(finerKey), nullptr));
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find(coarsestKey), nullptr);
@@ -577,6 +586,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeKeepsTheCoarsestLevelForEdits) {
   displayList->render(surface.get());
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   // The zoom leaves the grid of 0.7 empty, and the cells show the fallback the Fast mode has.
   displayList->setZoomScale(0.7f);
@@ -762,6 +772,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomSharesTilesWithTheTreeLevel) {
   displayList->setZoomScale(1.0f);
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   std::shared_ptr<Tile> tile = nullptr;
@@ -950,6 +961,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, MovingViewportRefinesCoarseLevelsFirst) {
   displayList->render(surface.get());
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
+    context->flushAndSubmit();
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   EXPECT_EQ(ReadPixel(surface, 10, 1000), OPAQUE_RED);
