@@ -16,10 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/ir/StageDeclarations.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {

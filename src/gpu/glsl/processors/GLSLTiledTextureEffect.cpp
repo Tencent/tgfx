@@ -20,7 +20,7 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/ir/ProgramIREmit.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {

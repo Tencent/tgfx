@@ -23,7 +23,7 @@
 #include <string>
 #include <string_view>
 #include "gpu/UniformData.h"
-#include "gpu/ir/ProgramIREmit.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

@@ -20,7 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include "gpu/ir/ShaderLanguageNaming.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
 
 namespace tgfx {
 namespace {

@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLStencilCoverStencilPassGeometryProcessor.h"
-#include "gpu/ir/ProgramIREmit.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<StencilCoverStencilPassGeometryProcessor>
@@ -55,15 +55,10 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  {
-
-    matrixUniform =
-        args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
-  }
+  { matrixUniform = args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex); }
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
-  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2,
-                            matrixUniform);
+  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixUniform);
   auto klmVarying = varyingHandler->addVarying("KLM", SLType::Float3);
   emitVaryingIR(args, klmVarying, ShaderVar(klm));
 }

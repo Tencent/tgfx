@@ -62,12 +62,7 @@ class ProgramBuilder {
   /// processors that add a sampler directly end up here.
   ValueID registerSampler(const std::string& name, SLType type);
 
-  /// Every sampler the program uses, in registration order.
-  const std::vector<Uniform>& samplers() const {
-    return samplerList;
-  }
-
-  /// Declares one sampler and registers its IR value; the handle indexes samplers()/the parallel
+  /// Declares one sampler and registers its IR value; the handle indexes the sampler list and
   /// swizzle and id vectors.
   SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name);
 

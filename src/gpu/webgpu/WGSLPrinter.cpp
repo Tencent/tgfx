@@ -20,8 +20,8 @@
 #include <string>
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderBindingLayout.h"
-#include "gpu/ir/ShaderLanguageNaming.h"
 #include "gpu/ir/StageDeclarations.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
 
 namespace tgfx {
 namespace {

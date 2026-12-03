@@ -25,7 +25,7 @@
 #include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
-#include "gpu/ir/ShaderLanguageNaming.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
 
 namespace tgfx {
 namespace {

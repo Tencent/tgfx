@@ -19,8 +19,8 @@
 #include "GLSLTextureEffect.h"
 #include <unordered_map>
 #include "gpu/ProgramBuilder.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
-#include "gpu/ir/ProgramIREmit.h"
 
 namespace tgfx {
 

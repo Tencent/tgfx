@@ -663,53 +663,6 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   return loadId;
 }
 
-uint32_t SPIRVShaderBuilder::EmitUniformArrayValue(const ProgramIR& program, const IRValue& value,
-                                                   std::string* error) {
-  if (!EnsureUniformBlock(program, error)) {
-    return 0;
-  }
-  const auto member = uniformMemberIndices.find(value.debugName);
-  if (member == uniformMemberIndices.end()) {
-    Fail(error, "the uniform array has no member in the SPIR-V block");
-    return 0;
-  }
-  const UniformIR* array = nullptr;
-  for (const auto& candidate : program.interface.uniforms) {
-    if (candidate.name == value.debugName && candidate.stage == stage && candidate.count > 1) {
-      array = &candidate;
-      break;
-    }
-  }
-  if (array == nullptr) {
-    Fail(error, "the uniform array is missing from the interface");
-    return 0;
-  }
-  const auto type = uniformArrayTypeIds.find(value.debugName);
-  if (type == uniformArrayTypeIds.end()) {
-    Fail(error, "the uniform array has no SPIR-V type");
-    return 0;
-  }
-  auto pointer = uniformArrayPointerIds.find(value.debugName);
-  if (pointer == uniformArrayPointerIds.end()) {
-    auto* saved = writer.sink;
-    writer.Sink(&writer.decl);
-    const auto pointerId = writer.NewId();
-    writer.Inst(spirv::kOpTypePointer, {pointerId, spirv::kStorageUniform, type->second});
-    writer.Sink(saved);
-    pointer = uniformArrayPointerIds.emplace(value.debugName, pointerId).first;
-  }
-  const auto memberId = IntConstantId(static_cast<int32_t>(member->second), error);
-  if (memberId == 0) {
-    return 0;
-  }
-  writer.Sink(&writer.func);
-  const auto accessId = writer.NewId();
-  writer.Inst(spirv::kOpAccessChain, {pointer->second, accessId, uniformBlockVariableId, memberId});
-  const auto loadId = writer.NewId();
-  writer.Inst(spirv::kOpLoad, {type->second, loadId, accessId});
-  return loadId;
-}
-
 bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatement& statement,
                                       std::string* error) {
   if (!begun) {
@@ -1818,15 +1771,6 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
   const auto& irValue = program.values[value];
   if (irValue.kind == IRValueKind::Uniform) {
     const auto id = EmitUniformValue(program, irValue, error);
-    if (id == 0) {
-      return false;
-    }
-    valueIds.emplace(value, id);
-    *resultId = id;
-    return true;
-  }
-  if (irValue.kind == IRValueKind::UniformArray) {
-    const auto id = EmitUniformArrayValue(program, irValue, error);
     if (id == 0) {
       return false;
     }

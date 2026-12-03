@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIREmit.h"
 #include "GLSLStencilCoverCoverPassGeometryProcessor.h"
 #include "gpu/VertexShaderBuilder.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<StencilCoverCoverPassGeometryProcessor> StencilCoverCoverPassGeometryProcessor::Make(
@@ -41,22 +41,14 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  {
-
-    matrixUniform =
-        args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
-  }
+  { matrixUniform = args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex); }
 
   emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
 
   // Brush colour uniform — matches GLSLDefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.
   ValueID colorUniform = INVALID_VALUE_ID;
-  {
-
-    colorUniform =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
-  }
+  { colorUniform = args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment); }
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.

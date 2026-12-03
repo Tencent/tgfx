@@ -18,7 +18,7 @@
 
 #include "ColorSpaceXFormEffect.h"
 #include "gpu/ColorSpaceXformHelper.h"
-#include "gpu/ir/ProgramIREmit.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

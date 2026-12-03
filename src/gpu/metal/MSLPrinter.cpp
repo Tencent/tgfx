@@ -27,9 +27,9 @@
 #include "gpu/ShaderBuilder.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
-#include "gpu/ir/ProgramBodyPrinter.h"
-#include "gpu/ir/ShaderLanguageNaming.h"
 #include "gpu/ir/StageDeclarations.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {

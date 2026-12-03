@@ -16,13 +16,13 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIREmit.h"
 #include "GLSLGaussianBlur1DFragmentProcessor.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -137,14 +137,12 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
             args.irBuilder, samplerValue, coordValue, tapStepValue, tapRadiusValue, subsetValue,
             args.irBuilder->CreateIntConstant(0) /*subsetEnabled*/,
             args.irBuilder->CreateIntConstant(tiledSource),
-            args.irBuilder->CreateIntConstant(modeX),
-            args.irBuilder->CreateIntConstant(modeY), subsetValue, clampValue, dimensionValue,
-            args.irBuilder->CreateIntConstant(seamBlend),
-            args.irBuilder->CreateIntConstant(borderPass),
-            kernelSlots[0], kernelSlots[1], kernelSlots[2], kernelSlots[3], kernelSlots[4],
-            kernelSlots[5], kernelSlots[6], kernelSlots[7], kernelSlots[8], kernelSlots[9],
-            kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
-            kernelSlots[15], kernelSlots[16]);
+            args.irBuilder->CreateIntConstant(modeX), args.irBuilder->CreateIntConstant(modeY),
+            subsetValue, clampValue, dimensionValue, args.irBuilder->CreateIntConstant(seamBlend),
+            args.irBuilder->CreateIntConstant(borderPass), kernelSlots[0], kernelSlots[1],
+            kernelSlots[2], kernelSlots[3], kernelSlots[4], kernelSlots[5], kernelSlots[6],
+            kernelSlots[7], kernelSlots[8], kernelSlots[9], kernelSlots[10], kernelSlots[11],
+            kernelSlots[12], kernelSlots[13], kernelSlots[14], kernelSlots[15], kernelSlots[16]);
         if (result == INVALID_VALUE_ID) {
           args.irBuilder->MarkFailed("the gaussian blur call could not be recorded");
           return;
@@ -206,10 +204,9 @@ void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   const auto packed = packedKernel();
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
     const size_t offset = static_cast<size_t>(index) * 4;
-    fragmentUniformData->setData(
-        "kernelSlot" + std::to_string(index),
-        std::array<float, 4>{packed[offset], packed[offset + 1], packed[offset + 2],
-                             packed[offset + 3]});
+    fragmentUniformData->setData("kernelSlot" + std::to_string(index),
+                                 std::array<float, 4>{packed[offset], packed[offset + 1],
+                                                      packed[offset + 2], packed[offset + 3]});
   }
   fragmentUniformData->setData("tapStep", std::array<float, 2>{step.x, step.y});
   fragmentUniformData->setData("tapRadius", getKernelRadius());

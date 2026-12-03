@@ -18,7 +18,7 @@
 
 #include "GLSLShapeInstancedGeometryProcessor.h"
 #include "gpu/VertexShaderBuilder.h"
-#include "gpu/ir/ProgramIREmit.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<ShapeInstancedGeometryProcessor> ShapeInstancedGeometryProcessor::Make(

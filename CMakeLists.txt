@@ -214,6 +214,9 @@ file(GLOB_RECURSE SRC_FILES
         src/gpu/precompiled/*.*
         src/gpu/spirv/*.*
         src/gpu/ops/*.*
+        src/gpu/emit/*.*
+        src/gpu/operators/*.*
+        src/gpu/printers/*.*
         src/gpu/processors/*.*
         src/gpu/proxies/*.*
         src/gpu/resources/*.*

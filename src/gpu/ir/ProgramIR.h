@@ -32,14 +32,11 @@ using ValueID = uint32_t;
 constexpr ValueID INVALID_VALUE_ID = static_cast<ValueID>(-1);
 
 using ExprID = uint32_t;
-using BindingID = uint32_t;
 
 constexpr ExprID INVALID_EXPR_ID = static_cast<ExprID>(-1);
-constexpr BindingID INVALID_BINDING_ID = static_cast<BindingID>(-1);
 
 enum class Precision : uint8_t {
   Default,
-  Low,
   Medium,
   High,
 };
@@ -66,7 +63,6 @@ enum class IRValueKind : uint8_t {
   Attribute,
   Varying,
   Uniform,
-  UniformArray,
   Sampler,
   Local,
   Expr,
@@ -115,7 +111,6 @@ inline bool HasNoStorage(const IRValue& value) {
     case IRValueKind::Attribute:
     case IRValueKind::Varying:
     case IRValueKind::Uniform:
-    case IRValueKind::UniformArray:
     case IRValueKind::Sampler:
     case IRValueKind::Constant:
       return true;

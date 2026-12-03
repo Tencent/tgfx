@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIREmit.h"
 #include "GLSLMeshGeometryProcessor.h"
 #include "gpu/VertexShaderBuilder.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -41,11 +41,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  {
-
-    matrixUniform =
-        args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
-  }
+  { matrixUniform = args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex); }
 
   const std::string positionName = "position";
 
@@ -73,7 +69,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying coverageVar = {};
   if (hasCoverage) {
     coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
-}
+  }
 
   // The IR route: the transformed position and every optional varying as SSA values.
   {
@@ -92,15 +88,15 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto one = ir->CreateConstant(1.0f);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
-    emitOutputColorIR(args, colorVar.value());
+      emitOutputColorIR(args, colorVar.value());
     } else {
-    emitOutputColorIR(args, colorUniformValue);
+      emitOutputColorIR(args, colorUniformValue);
     }
     if (hasCoverage) {
       const auto coverageIn = coverageVar.value();
-    emitOutputCoverageIR(args, coverageIn, false);
+      emitOutputCoverageIR(args, coverageIn, false);
     } else {
-    emitOutputCoverageIR(args, one, false);
+      emitOutputCoverageIR(args, one, false);
     }
   }
 }

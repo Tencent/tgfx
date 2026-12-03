@@ -22,8 +22,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include "gpu/ir/OperatorBundle.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/operators/OperatorBundle.h"
 #include "gpu/spirv/SPIRVWriter.h"
 
 namespace tgfx {
@@ -106,8 +106,6 @@ class SPIRVShaderBuilder {
                                  std::string* error);
   bool EnsureUniformBlock(const ProgramIR& program, std::string* error);
   uint32_t EmitUniformValue(const ProgramIR& program, const IRValue& value, std::string* error);
-  uint32_t EmitUniformArrayValue(const ProgramIR& program, const IRValue& value,
-                                 std::string* error);
   uint32_t EmitExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId,
                     std::string* error);
   /// A component assignment ("color.rgb = value") is a read-modify-write: load the value, insert
@@ -161,7 +159,6 @@ class SPIRVShaderBuilder {
   std::unordered_map<uint32_t, uint32_t> varyingVariables = {};
   std::unordered_map<std::string, uint32_t> uniformMemberIndices = {};
   std::unordered_map<std::string, uint32_t> uniformArrayTypeIds = {};
-  std::unordered_map<std::string, uint32_t> uniformArrayPointerIds = {};
   std::vector<ImportedFunction> importedFunctions = {};
   std::vector<std::vector<uint32_t>> importedModules = {};
   const OperatorBundle* operatorBundle = nullptr;

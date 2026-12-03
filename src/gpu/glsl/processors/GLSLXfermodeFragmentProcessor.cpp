@@ -18,7 +18,7 @@
 
 #include "GLSLXfermodeFragmentProcessor.h"
 #include "GeneratedOperators.h"
-#include "gpu/ir/ProgramIREmit.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/ConstColorProcessor.h"
 
 namespace tgfx {

@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLDefaultGeometryProcessor.h"
-#include "gpu/ir/ProgramIREmit.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
@@ -84,7 +84,6 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->SetStage(ShaderStage::Fragment);
     args.irBuilder->StoreOutput(args.colorOutput, colorValue);
   }
-
 }
 
 void GLSLDefaultGeometryProcessor::setData(UniformData* vertexUniformData,

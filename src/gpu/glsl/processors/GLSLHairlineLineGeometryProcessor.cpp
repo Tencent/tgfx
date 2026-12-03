@@ -16,11 +16,11 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIREmit.h"
 #include "GLSLHairlineLineGeometryProcessor.h"
 #include "GeneratedOperators.h"
 #include "gpu/AAType.h"
 #include "gpu/VertexShaderBuilder.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -53,8 +53,7 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   const auto coverageScaleValue =
       args.irBuilder->AddOpUniform("coverageScale", SLType::Float, ShaderStage::Fragment);
   const std::string positionName = "transformedPosition";
-  emitTransforms(args, vertBuilder, varyingHandler,
-                 ShaderVar(positionName, SLType::Float2));
+  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(positionName, SLType::Float2));
 
   // The IR route: the transformed position, the edge varying and the coverage call as SSA values.
   {
@@ -64,11 +63,10 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     ir->SetStage(ShaderStage::Fragment);
     emitOutputColorIR(args, colorUniform);
-    const auto edgeValue =
-        edgeVarying.value();
-    const auto coverageResult = HairlineLineCoverageOp::Emit(
-        ir, edgeValue, coverageScaleValue,
-        ir->CreateIntConstant(aaType == AAType::Coverage ? 1 : 0));
+    const auto edgeValue = edgeVarying.value();
+    const auto coverageResult =
+        HairlineLineCoverageOp::Emit(ir, edgeValue, coverageScaleValue,
+                                     ir->CreateIntConstant(aaType == AAType::Coverage ? 1 : 0));
     emitOutputCoverageIR(args, coverageResult, false);
   }
 }

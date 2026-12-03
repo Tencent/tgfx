@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/CoordinateBinder.h"
+#include "gpu/emit/CoordinateBinder.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {

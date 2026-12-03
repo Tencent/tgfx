@@ -19,13 +19,13 @@
 #include "ProgramAssembler.h"
 #include <set>
 #include <vector>
+#include "GeneratedOperators.h"
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
-#include "GeneratedOperators.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ir/OperatorManifest.h"
-#include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
@@ -115,7 +115,7 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
     }
     if (libraryTraits) {
       if (!ShaderLibraryBundle::Get().appendFunction(traits.language, symbol, &emittedFunctions,
-                                                    libraryText)) {
+                                                     libraryText)) {
         LOGE("ProgramAssembler: the %u section is missing '%s'",
              static_cast<unsigned>(traits.language), symbol);
         return false;

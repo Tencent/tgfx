@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GeometryProcessor.h"
-#include "gpu/ir/CoordinateBinder.h"
+#include "gpu/emit/CoordinateBinder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {

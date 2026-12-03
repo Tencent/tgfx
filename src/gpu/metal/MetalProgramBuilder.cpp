@@ -25,9 +25,9 @@
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/ShaderDump.h"
-#include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/metal/MSLPrinter.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "tgfx/gpu/GPU.h"
 
@@ -43,8 +43,8 @@ std::shared_ptr<Program> MetalProgramBuilder::Create(Context* context,
 }
 
 MetalProgramBuilder::MetalProgramBuilder(Context* context, const ProgramInfo* programInfo)
-    : ProgramBuilder(context, programInfo), _varyingHandler(this),
-      _vertexBuilder(this), _fragBuilder(this) {
+    : ProgramBuilder(context, programInfo), _varyingHandler(this), _vertexBuilder(this),
+      _fragBuilder(this) {
 }
 
 bool MetalProgramBuilder::checkSamplerCounts() {

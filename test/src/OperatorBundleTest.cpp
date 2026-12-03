@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/OperatorBundle.h"
+#include "gpu/operators/OperatorBundle.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
