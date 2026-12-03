@@ -18,6 +18,10 @@
 
 #include "ElementWriter.h"
 #include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
 #include "SVGExportContext.h"
 #include "SVGUtils.h"
 #include "core/codecs/jpeg/JpegCodec.h"
@@ -28,6 +32,7 @@
 #include "core/filters/GaussianBlurImageFilter.h"
 #include "core/filters/LumaColorFilter.h"
 #include "core/filters/ShaderMaskFilter.h"
+#include "core/filters/TextureImageFilter.h"
 #include "core/shaders/ColorFilterShader.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "core/utils/ColorHelper.h"
@@ -35,6 +40,7 @@
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/ShaderUtils.h"
+#include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/ColorFilter.h"
@@ -50,6 +56,83 @@
 #include "tgfx/svg/SVGPathParser.h"
 
 namespace tgfx {
+
+namespace {
+
+std::string FrequencyToString(float value) {
+  auto result = FloatToString(value);
+  std::istringstream roundedStream(result);
+  roundedStream.imbue(std::locale::classic());
+  float rounded = 0.0f;
+  roundedStream >> rounded;
+  // Four decimals can change low noise frequencies substantially, or round them to zero.
+  if (roundedStream && (value == rounded || std::abs(value - rounded) <= std::abs(value) * 0.01f)) {
+    return result;
+  }
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(std::numeric_limits<float>::max_digits10) << value;
+  return out.str();
+}
+
+uint32_t ToSVGTextureSeed(uint32_t seed) {
+  seed ^= seed >> 16;
+  seed *= 0x7feb352dU;
+  seed ^= seed >> 15;
+  seed *= 0x846ca68bU;
+  seed ^= seed >> 16;
+  return 1U + seed % 16777215U;
+}
+
+void WriteTextureImageFilter(XMLWriter* writer, const TextureImageFilter* filter,
+                             const Rect& sourceBounds, float userScale) {
+  const auto& params = filter->getParams();
+  auto totalScale = params.pixelsPerLocalUnit * userScale;
+  auto baseFrequencyX = params.frequencyX / totalScale;
+  auto baseFrequencyY = params.frequencyY / totalScale;
+  auto displacementScale = 2.0f * std::abs(params.radius) * totalScale;
+  if (IsTextureGrainIdentity(params, sourceBounds) || !std::isfinite(totalScale) ||
+      totalScale <= 0.0f || baseFrequencyX <= 0.0f || baseFrequencyY <= 0.0f ||
+      !std::isfinite(baseFrequencyX) || !std::isfinite(baseFrequencyY) ||
+      !std::isfinite(displacementScale)) {
+    ElementWriter identityElement("feOffset", writer);
+    identityElement.addAttribute("in", "SourceGraphic");
+    identityElement.addAttribute("dx", 0);
+    identityElement.addAttribute("dy", 0);
+    return;
+  }
+  {
+    ElementWriter turbulenceElement("feTurbulence", writer);
+    turbulenceElement.addAttribute("type", "fractalNoise");
+    turbulenceElement.addAttribute("baseFrequency", FrequencyToString(baseFrequencyX) + " " +
+                                                        FrequencyToString(baseFrequencyY));
+    turbulenceElement.addAttribute("numOctaves", TextureGrainOctaveCount);
+    turbulenceElement.addAttribute("seed", std::to_string(ToSVGTextureSeed(params.seed)));
+    turbulenceElement.addAttribute("data-pagx-seed", std::to_string(params.seed));
+    turbulenceElement.addAttribute("data-pagx-size-x", FloatToString(1.0f / params.frequencyX));
+    turbulenceElement.addAttribute("data-pagx-size-y", FloatToString(1.0f / params.frequencyY));
+    turbulenceElement.addAttribute("data-pagx-clip-to-shape",
+                                   params.preserveInputAlpha ? "true" : "false");
+    turbulenceElement.addAttribute("result", "textureNoise");
+  }
+  {
+    ElementWriter displacementElement("feDisplacementMap", writer);
+    displacementElement.addAttribute("in", "SourceGraphic");
+    displacementElement.addAttribute("in2", "textureNoise");
+    displacementElement.addAttribute("scale", displacementScale);
+    displacementElement.addAttribute("xChannelSelector", "R");
+    displacementElement.addAttribute("yChannelSelector", "G");
+    displacementElement.addAttribute("result", "textureDisplaced");
+  }
+  if (params.preserveInputAlpha) {
+    ElementWriter clipElement("feComposite", writer);
+    clipElement.addAttribute("in", "textureDisplaced");
+    clipElement.addAttribute("in2", "SourceGraphic");
+    clipElement.addAttribute("operator", "atop");
+  }
+}
+
+}  // namespace
 
 Resources::Resources(const Color& color) {
   colorValue = color;
@@ -330,7 +413,8 @@ bool ElementWriter::writeFilterPrimitives(const std::shared_ptr<ImageFilter>& im
                                           const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                           const std::optional<Rect>& bound, Context* context,
                                           bool preserveSoftAlpha,
-                                          std::vector<PendingImage>* pendings) {
+                                          std::vector<PendingImage>* pendings,
+                                          float textureUserScale) {
   auto type = Types::Get(imageFilter.get());
   switch (type) {
     case Types::ImageFilterType::Blur: {
@@ -356,6 +440,12 @@ bool ElementWriter::writeFilterPrimitives(const std::shared_ptr<ImageFilter>& im
       addColorImageFilter(colorFilter);
       break;
     }
+    case Types::ImageFilterType::Texture: {
+      const auto textureFilter = static_cast<const TextureImageFilter*>(imageFilter.get());
+      WriteTextureImageFilter(writer, textureFilter, bound.value_or(Rect::MakeEmpty()),
+                              textureUserScale);
+      break;
+    }
     case Types::ImageFilterType::Blend: {
       const auto blendFilter = static_cast<const BlendImageFilter*>(imageFilter.get());
       addBlendImageFilter(blendFilter, "", bound ? &*bound : nullptr, context, pendings);
@@ -372,7 +462,8 @@ std::string ElementWriter::emitFilterElement(const std::shared_ptr<ImageFilter>&
                                              const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                              Context* context, bool preserveSoftAlpha,
                                              const std::optional<Rect>& bound,
-                                             std::vector<PendingImage>* pendings) {
+                                             std::vector<PendingImage>* pendings,
+                                             float textureUserScale) {
   std::string filterID = resourceStore->addFilter();
   ElementWriter filterElement("filter", writer);
   filterElement.addAttribute("id", filterID);
@@ -393,7 +484,7 @@ std::string ElementWriter::emitFilterElement(const std::shared_ptr<ImageFilter>&
     filterElement.addAttribute("filterUnits", "userSpaceOnUse");
   }
   if (!writeFilterPrimitives(imageFilter, filterElement, exportWriter, bound, context,
-                             preserveSoftAlpha, pendings)) {
+                             preserveSoftAlpha, pendings, textureUserScale)) {
     return "";
   }
   return filterID;
@@ -457,16 +548,31 @@ static std::shared_ptr<ImageFilter> MapFilterToUserSpace(const std::shared_ptr<I
   }
 }
 
-std::string ElementWriter::addImageFilter(const std::shared_ptr<ImageFilter>& imageFilter,
-                                          const Rect& bound, const Matrix& matrix,
-                                          const std::shared_ptr<SVGCustomWriter>& exportWriter,
-                                          Context* context, std::vector<PendingImage>* pendings) {
+SVGFilterResource ElementWriter::addImageFilter(
+    const std::shared_ptr<ImageFilter>& imageFilter, const Rect& bound, const Matrix& matrix,
+    const std::shared_ptr<SVGCustomWriter>& exportWriter, Context* context,
+    std::vector<PendingImage>* pendings) {
   auto filteredBound = matrix.mapRect(imageFilter->filterBounds(bound));
   auto userSpaceFilter = MapFilterToUserSpace(imageFilter, matrix);
-  return emitFilterElement(userSpaceFilter, exportWriter, context, false, filteredBound, pendings);
+  Point origin = {};
+  if (Types::Get(imageFilter.get()) == Types::ImageFilterType::Texture) {
+    auto params = static_cast<const TextureImageFilter*>(imageFilter.get())->getParams();
+    origin = params.nodeCenter;
+    origin.x = bound.left + origin.x * params.pixelsPerLocalUnit;
+    origin.y = bound.top + origin.y * params.pixelsPerLocalUnit;
+    matrix.mapPoints(&origin, 1);
+    filteredBound.offset(-origin.x, -origin.y);
+    params.nodeCenter = Point::Zero();
+    userSpaceFilter = std::make_shared<TextureImageFilter>(params);
+  }
+  auto textureUserScale =
+      IsUniformPositiveScaleTranslate(matrix) ? GetUniformPositiveScale(matrix) : 1.0f;
+  return {emitFilterElement(userSpaceFilter, exportWriter, context, false, filteredBound, pendings,
+                            textureUserScale),
+          origin};
 }
 
-std::vector<std::string> ElementWriter::addImageFilterChain(
+std::vector<SVGFilterResource> ElementWriter::addImageFilterChain(
     const std::shared_ptr<ImageFilter>& imageFilter, const Rect& bound, const Matrix& matrix,
     const std::shared_ptr<SVGCustomWriter>& exportWriter, Context* context,
     std::vector<PendingImage>* pendings) {
@@ -480,17 +586,30 @@ std::vector<std::string> ElementWriter::addImageFilterChain(
     // In SVG, nested <g filter="..."> achieves exactly this: each layer's SourceGraphic/SourceAlpha
     // is the output of the inner layer's filter. This matches the GPU's serial FilterImage chain.
     auto composeBound = matrix.mapRect(imageFilter->filterBounds(bound));
-    std::vector<std::string> filterIDs;
+    auto textureUserScale =
+        IsUniformPositiveScaleTranslate(matrix) ? GetUniformPositiveScale(matrix) : 1.0f;
+    std::vector<SVGFilterResource> filterIDs;
+    auto inputBound = bound;
+    auto inputMatrix = matrix;
     for (const auto& filterItem : composeFilter->filters) {
-      auto userSpaceFilter = MapFilterToUserSpace(filterItem, matrix);
-      filterIDs.push_back(
-          emitFilterElement(userSpaceFilter, exportWriter, context, true, composeBound, pendings));
+      if (Types::Get(filterItem.get()) == Types::ImageFilterType::Texture) {
+        filterIDs.push_back(
+            addImageFilter(filterItem, inputBound, inputMatrix, exportWriter, context, pendings));
+      } else {
+        auto userSpaceFilter = MapFilterToUserSpace(filterItem, matrix);
+        filterIDs.push_back({emitFilterElement(userSpaceFilter, exportWriter, context, true,
+                                               composeBound, pendings, textureUserScale),
+                             {}});
+      }
+      auto outputBound = filterItem->filterBounds(inputBound);
+      inputMatrix.preTranslate(outputBound.left, outputBound.top);
+      inputBound = Rect::MakeWH(outputBound.width(), outputBound.height());
     }
     return filterIDs;
   }
-  auto id = addImageFilter(imageFilter, bound, matrix, exportWriter, context, pendings);
-  if (!id.empty()) {
-    return {id};
+  auto resource = addImageFilter(imageFilter, bound, matrix, exportWriter, context, pendings);
+  if (!resource.id.empty()) {
+    return {resource};
   }
   return {};
 }
@@ -1337,8 +1456,9 @@ void ElementWriter::addPerlinNoisePrimitives(const Shader* shader, const std::st
   turbulenceElement.addAttribute("type", noiseShader->noiseType == PerlinNoiseType::FractalNoise
                                              ? "fractalNoise"
                                              : "turbulence");
-  turbulenceElement.addAttribute("baseFrequency", FloatToString(noiseShader->baseFrequencyX) + " " +
-                                                      FloatToString(noiseShader->baseFrequencyY));
+  turbulenceElement.addAttribute("baseFrequency",
+                                 FrequencyToString(noiseShader->baseFrequencyX) + " " +
+                                     FrequencyToString(noiseShader->baseFrequencyY));
   turbulenceElement.addAttribute("numOctaves", noiseShader->numOctaves);
   turbulenceElement.addAttribute("seed", static_cast<int32_t>(noiseShader->seed));
   if (noiseShader->stitchTiles) {

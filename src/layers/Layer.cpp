@@ -1049,6 +1049,10 @@ std::optional<StyledShape> Layer::onGetContentShape() {
   return std::nullopt;
 }
 
+std::optional<Size> Layer::onGetFilterContentSize() const {
+  return std::nullopt;
+}
+
 void Layer::onAttachToRoot(RootLayer* rootLayer) {
   _root = rootLayer;
   for (auto& child : _children) {
@@ -1149,11 +1153,16 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
   return image;
 }
 
-Rect Layer::mapContentBoundsToImage(float scale, const Rect& imageBounds) {
-  auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
-  return Rect::MakeXYWH(layerBounds.left * scale - imageBounds.left,
-                        layerBounds.top * scale - imageBounds.top, layerBounds.width() * scale,
-                        layerBounds.height() * scale);
+Rect Layer::getScaledContentBounds(float scale) {
+  auto contentSize = onGetFilterContentSize();
+  if (!contentSize) {
+    auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
+    contentSize = Size::Make(layerBounds.width(), layerBounds.height());
+  }
+  // Procedural filters anchor to the logical content size, not to how the current input image was
+  // clipped or tiled. applyFilters() translates this rectangle after a preceding filter shifts the
+  // image, which is the only origin change that must affect the anchor.
+  return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
 }
 
 Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
@@ -1494,9 +1503,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
 
   if (!_filters.empty()) {
     Point filterOffset = {};
-    auto contentBounds = mapContentBoundsToImage(contentScale, pictureBounds);
-    contentBounds.offset(-(contentBounds.left + pictureBounds.left),
-                         -(contentBounds.top + pictureBounds.top));
+    auto contentBounds = getScaledContentBounds(contentScale);
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
     offset += filterOffset;
   }

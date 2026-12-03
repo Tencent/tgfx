@@ -47,6 +47,11 @@ namespace tgfx {
 
 class SVGExportContext;
 
+struct SVGFilterResource {
+  std::string id;
+  Point origin = {};
+};
+
 class ElementWriter {
  public:
   ElementWriter(const std::string& name, XMLWriter* writer,
@@ -94,17 +99,17 @@ class ElementWriter {
 
   /**
    * Emits SVG <filter> resources for the given image filter and returns all filter IDs. For a
-   * Compose filter, each sub-filter gets its own <filter> element, and all IDs are returned in
-   * application order (innermost first). The caller can use these IDs to create nested <g>
+   * Compose filter, each sub-filter gets its own <filter> element. Resources are returned in
+   * application order (innermost first), including each group's origin in user space. The caller
+   * offsets its group and input by that origin to anchor procedural coordinates and creates <g>
    * elements. bound is the filter input area in the filter's source space, and matrix maps that
    * space to the user space of the element that references the filters. Must be called within a
    * parent <defs> element.
    */
-  std::vector<std::string> addImageFilterChain(const std::shared_ptr<ImageFilter>& imageFilter,
-                                               const Rect& bound, const Matrix& matrix,
-                                               const std::shared_ptr<SVGCustomWriter>& exportWriter,
-                                               Context* context,
-                                               std::vector<PendingImage>* pendings = nullptr);
+  std::vector<SVGFilterResource> addImageFilterChain(
+      const std::shared_ptr<ImageFilter>& imageFilter, const Rect& bound, const Matrix& matrix,
+      const std::shared_ptr<SVGCustomWriter>& exportWriter, Context* context,
+      std::vector<PendingImage>* pendings = nullptr);
 
   /**
    * Emits an SVG <filter> resource that reproduces the given color filter and returns its
@@ -181,20 +186,22 @@ class ElementWriter {
   std::string addRadialGradientDef(const GradientInfo& info, const Matrix& matrix);
   std::string addUnsupportedGradientDef(const GradientInfo& info, const Matrix& matrix);
 
-  std::string addImageFilter(const std::shared_ptr<ImageFilter>& imageFilter, const Rect& bound,
-                             const Matrix& matrix,
-                             const std::shared_ptr<SVGCustomWriter>& exportWriter, Context* context,
-                             std::vector<PendingImage>* pendings = nullptr);
+  SVGFilterResource addImageFilter(const std::shared_ptr<ImageFilter>& imageFilter,
+                                   const Rect& bound, const Matrix& matrix,
+                                   const std::shared_ptr<SVGCustomWriter>& exportWriter,
+                                   Context* context, std::vector<PendingImage>* pendings = nullptr);
   std::string emitFilterElement(const std::shared_ptr<ImageFilter>& imageFilter,
                                 const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                 Context* context, bool preserveSoftAlpha = false,
                                 const std::optional<Rect>& bound = std::nullopt,
-                                std::vector<PendingImage>* pendings = nullptr);
+                                std::vector<PendingImage>* pendings = nullptr,
+                                float textureUserScale = 1.0f);
   bool writeFilterPrimitives(const std::shared_ptr<ImageFilter>& imageFilter,
                              ElementWriter& filterElement,
                              const std::shared_ptr<SVGCustomWriter>& exportWriter,
                              const std::optional<Rect>& bound, Context* context,
-                             bool preserveSoftAlpha, std::vector<PendingImage>* pendings = nullptr);
+                             bool preserveSoftAlpha, std::vector<PendingImage>* pendings = nullptr,
+                             float textureUserScale = 1.0f);
   void callbackBlurImageFilter(const GaussianBlurImageFilter* filter,
                                const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                ElementWriter& filterElement);
