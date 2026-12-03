@@ -18,6 +18,7 @@
 
 #include "GLSLXfermodeFragmentProcessor.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/MulAlphaOp.h"
 #include "gpu/ops/blend/XpBlendOps.h"
 #include "gpu/processors/ConstColorProcessor.h"
 
@@ -114,7 +115,8 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
     const auto dstValue = emitChildIR(1, "xfer_dst", args, opaque);
     const auto blended = emitBlend(mode, srcValue, dstValue);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
-    const auto result = ir->CreateCall(OperatorID::MulAlpha, {blended, input}, args.outputColor);
+    const auto result =
+        MulAlphaOp::Emit(ir, Value<Float4>::Make(ir, blended), Value<Float4>::Make(ir, input)).id();
     ir->StoreOutput(args.outputValue, result);
     return;
   }

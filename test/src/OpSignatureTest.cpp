@@ -26,6 +26,7 @@
 #include "base/TGFXTest.h"
 #include "gpu/ir/OperatorManifest.h"
 #include "gpu/ops/AlphaThresholdOp.h"
+#include "gpu/ops/ClampedGradientOp.h"
 #include "gpu/ops/ColorMatrixOp.h"
 #include "gpu/ops/ComplexEllipseCoverageOp.h"
 #include "gpu/ops/ComplexRRectCoverageOp.h"
@@ -46,6 +47,7 @@
 #include "gpu/ops/KernelWeightOp.h"
 #include "gpu/ops/LinearGradientOp.h"
 #include "gpu/ops/LumaOp.h"
+#include "gpu/ops/MulAlphaOp.h"
 #include "gpu/ops/NonAARRectCoverageOp.h"
 #include "gpu/ops/PerlinNoiseKernelOp.h"
 #include "gpu/ops/RRectCoverageOp.h"
@@ -128,38 +130,40 @@ const SignatureEntry kSignatureEntries[] = {
                                                 GlassSFDEllipseOp) TGFX_OP_SIGNATURE_ENTRY(GlassUDFGeometryOp)
                                                 TGFX_OP_SIGNATURE_ENTRY(
                                                     GlassUDFTentBlurOp) TGFX_OP_SIGNATURE_ENTRY(GlassRefractionOp)
-                                                    TGFX_OP_SIGNATURE_ENTRY(UnrolledBinaryGradientOp) TGFX_OP_SIGNATURE_ENTRY(
-                                                        XpBlendClearOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendColorOp)
-                                                        TGFX_OP_SIGNATURE_ENTRY(
-                                                            XpBlendColorBurnOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendColorDodgeOp)
-                                                            TGFX_OP_SIGNATURE_ENTRY(
-                                                                XpBlendDarkenOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendDifferenceOp)
-                                                                TGFX_OP_SIGNATURE_ENTRY(XpBlendDstOp) TGFX_OP_SIGNATURE_ENTRY(
-                                                                    XpBlendDstATopOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendDstInOp)
-                                                                    TGFX_OP_SIGNATURE_ENTRY(XpBlendDstOutOp) TGFX_OP_SIGNATURE_ENTRY(
-                                                                        XpBlendDstOverOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendExclusionOp)
-                                                                        TGFX_OP_SIGNATURE_ENTRY(XpBlendHardLightOp) TGFX_OP_SIGNATURE_ENTRY(
-                                                                            XpBlendHueOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendLightenOp)
-                                                                            TGFX_OP_SIGNATURE_ENTRY(XpBlendLuminosityOp) TGFX_OP_SIGNATURE_ENTRY(
-                                                                                XpBlendModulateOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendMultiplyOp)
-                                                                                TGFX_OP_SIGNATURE_ENTRY(XpBlendOverlayOp) TGFX_OP_SIGNATURE_ENTRY(
-                                                                                    XpBlendPlusDarkerOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendPlusLighterOp)
-                                                                                    TGFX_OP_SIGNATURE_ENTRY(XpBlendSaturationOp) TGFX_OP_SIGNATURE_ENTRY(
-                                                                                        XpBlendScreenOp)
+                                                    TGFX_OP_SIGNATURE_ENTRY(
+                                                        MulAlphaOp) TGFX_OP_SIGNATURE_ENTRY(ClampedGradientOp)
+                                                        TGFX_OP_SIGNATURE_ENTRY(UnrolledBinaryGradientOp) TGFX_OP_SIGNATURE_ENTRY(
+                                                            XpBlendClearOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendColorOp)
+                                                            TGFX_OP_SIGNATURE_ENTRY(XpBlendColorBurnOp) TGFX_OP_SIGNATURE_ENTRY(
+                                                                XpBlendColorDodgeOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendDarkenOp)
+                                                                TGFX_OP_SIGNATURE_ENTRY(XpBlendDifferenceOp) TGFX_OP_SIGNATURE_ENTRY(
+                                                                    XpBlendDstOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendDstATopOp)
+                                                                    TGFX_OP_SIGNATURE_ENTRY(
+                                                                        XpBlendDstInOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendDstOutOp)
+                                                                        TGFX_OP_SIGNATURE_ENTRY(XpBlendDstOverOp) TGFX_OP_SIGNATURE_ENTRY(
+                                                                            XpBlendExclusionOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendHardLightOp)
+                                                                            TGFX_OP_SIGNATURE_ENTRY(XpBlendHueOp) TGFX_OP_SIGNATURE_ENTRY(
+                                                                                XpBlendLightenOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendLuminosityOp)
+                                                                                TGFX_OP_SIGNATURE_ENTRY(XpBlendModulateOp) TGFX_OP_SIGNATURE_ENTRY(
+                                                                                    XpBlendMultiplyOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendOverlayOp)
+                                                                                    TGFX_OP_SIGNATURE_ENTRY(XpBlendPlusDarkerOp) TGFX_OP_SIGNATURE_ENTRY(
+                                                                                        XpBlendPlusLighterOp) TGFX_OP_SIGNATURE_ENTRY(XpBlendSaturationOp)
                                                                                         TGFX_OP_SIGNATURE_ENTRY(
-                                                                                            XpBlendSoftLightOp)
+                                                                                            XpBlendScreenOp)
                                                                                             TGFX_OP_SIGNATURE_ENTRY(
-                                                                                                XpBlendSrcOp)
+                                                                                                XpBlendSoftLightOp)
                                                                                                 TGFX_OP_SIGNATURE_ENTRY(
-                                                                                                    XpBlendSrcATopOp)
+                                                                                                    XpBlendSrcOp)
                                                                                                     TGFX_OP_SIGNATURE_ENTRY(
-                                                                                                        XpBlendSrcInOp)
+                                                                                                        XpBlendSrcATopOp)
                                                                                                         TGFX_OP_SIGNATURE_ENTRY(
-                                                                                                            XpBlendSrcOutOp)
+                                                                                                            XpBlendSrcInOp)
                                                                                                             TGFX_OP_SIGNATURE_ENTRY(
-                                                                                                                XpBlendSrcOverOp)
+                                                                                                                XpBlendSrcOutOp)
                                                                                                                 TGFX_OP_SIGNATURE_ENTRY(
-                                                                                                                    XpBlendXorOp)};
+                                                                                                                    XpBlendSrcOverOp)
+                                                                                                                    TGFX_OP_SIGNATURE_ENTRY(
+                                                                                                                        XpBlendXorOp)};
 
 #undef TGFX_OP_SIGNATURE_ENTRY
 

@@ -79,11 +79,6 @@ GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
                                    std::move(permutationsView), std::move(noiseView), uvMatrix) {
 }
 
-namespace {
-// The sampler slot order onTextureAt serves: 0 = permutations, 1 = noise.
-enum SamplerSlot : size_t { kPermSlot = 0, kNoiseSlot = 1 };
-}  // namespace
-
 void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   if (args.outputValue == INVALID_VALUE_ID || args.irBuilder == nullptr ||
       args.textureSamplers == nullptr || args.transformedCoords == nullptr ||

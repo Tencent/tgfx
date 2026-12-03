@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLClampedGradientEffect.h"
-#include "GeneratedOperators.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/ClampedGradientOp.h"
 
 namespace tgfx {
 PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
@@ -55,9 +55,12 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     const auto leftBorderValue = leftBorderUniform;
     const auto rightBorderValue = rightBorderUniform;
-    const auto result = ir->CreateCall(
-        OperatorID::ClampedGradient,
-        {tValue, colorizedValue, args.inputValue, leftBorderValue, rightBorderValue});
+    const auto result = ClampedGradientOp::Emit(ir, Value<Float4>::Make(ir, tValue),
+                                                Value<Float4>::Make(ir, colorizedValue),
+                                                Value<Float4>::Make(ir, args.inputValue),
+                                                Value<Float4>::Make(ir, leftBorderValue),
+                                                Value<Float4>::Make(ir, rightBorderValue))
+                            .id();
     if (result == INVALID_VALUE_ID) {
       ir->MarkFailed("the clamped gradient could not be recorded");
       return;

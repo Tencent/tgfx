@@ -39,7 +39,7 @@ PerlinNoiseFragmentProcessor::PerlinNoiseFragmentProcessor(
 }
 
 std::shared_ptr<Texture> PerlinNoiseFragmentProcessor::onTextureAt(size_t index) const {
-  if (index == 0) {
+  if (index == kPermSlot) {
     return permutationsView->getTexture();
   }
   return noiseView->getTexture();
