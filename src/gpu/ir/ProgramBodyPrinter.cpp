@@ -241,6 +241,15 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
       continue;
     }
     if (statement.kind == IRStatementKind::ForLoopBegin) {
+      if (statement.loopCounter >= program.values.size()) {
+        LOGE("IRPrinter: the loop has no counter value");
+        return {};
+      }
+      const std::string counterName = program.values[statement.loopCounter].debugName;
+      if (counterName.empty()) {
+        LOGE("IRPrinter: the loop counter has no name");
+        return {};
+      }
       std::string init = {};
       std::string bound = {};
       std::string step = {};
@@ -250,25 +259,25 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
                                           traits.language) ||
           !GLSLOperatorEmitter::EmitValue(program, statement.loopStep, &step, &error,
                                           traits.language)) {
-        LOGE("IRPrinter: the loop '%s' bounds cannot be printed: %s", statement.loopVarName.c_str(),
+        LOGE("IRPrinter: the loop '%s' bounds cannot be printed: %s", counterName.c_str(),
              error.c_str());
         return {};
       }
       // The counter is a loop-local declared by the header itself.
       loopScopes.push_back(declared);
-      declared.insert(statement.loopVarName);
+      declared.insert(counterName);
       // A step of one keeps the shorthand the text route always used; any other step has to be
       // spelled out or the loop would silently run one iteration per increment.
-      const std::string increment = step == "1" ? (traits.language == ShaderLibraryLanguage::WGSL
-                                                       ? statement.loopVarName + "++"
-                                                       : "++" + statement.loopVarName)
-                                                : statement.loopVarName + " += " + step;
+      const std::string increment =
+          step == "1" ? (traits.language == ShaderLibraryLanguage::WGSL ? counterName + "++"
+                                                                        : "++" + counterName)
+                      : counterName + " += " + step;
       if (traits.language == ShaderLibraryLanguage::WGSL) {
-        out += "  for (var " + statement.loopVarName + " = " + init + "; " + statement.loopVarName +
-               " <= " + bound + "; " + increment + ") {\n";
+        out += "  for (var " + counterName + " = " + init + "; " + counterName + " <= " + bound +
+               "; " + increment + ") {\n";
       } else {
-        out += "  for (int " + statement.loopVarName + " = " + init + "; " + statement.loopVarName +
-               " <= " + bound + "; " + increment + ") {\n";
+        out += "  for (int " + counterName + " = " + init + "; " + counterName + " <= " + bound +
+               "; " + increment + ") {\n";
       }
       continue;
     }

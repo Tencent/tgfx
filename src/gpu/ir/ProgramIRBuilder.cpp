@@ -31,6 +31,29 @@ bool CanAppend(size_t count) {
 
 }  // namespace
 
+uint32_t ProgramIRBuilder::CurrentScope() const {
+  return openLoops.empty() ? NO_SCOPE : openLoops.back();
+}
+
+bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
+  if (id == INVALID_VALUE_ID || id >= ir.values.size()) {
+    MarkFailed(std::string("the ") + what + " was asked for an unknown value");
+    return false;
+  }
+  const auto& value = ir.values[id];
+  if (HasNoStorage(value) || value.scope == NO_SCOPE) {
+    return true;
+  }
+  for (const auto open : openLoops) {
+    if (open == value.scope) {
+      return true;
+    }
+  }
+  MarkFailed(std::string("the ") + what + " reads the value '" + value.debugName +
+             "' outside the loop that owns it");
+  return false;
+}
+
 ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueKind kind,
                                       std::string debugName) {
   if (!CanAppend(ir.values.size())) {
@@ -43,6 +66,7 @@ ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueK
   value.kind = kind;
   value.stage = currentStage;
   value.debugName = debugName;
+  value.scope = CurrentScope();
   const auto id = value.id;
   ir.values.push_back(std::move(value));
   if (!debugName.empty()) {
@@ -291,8 +315,7 @@ ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
 
 ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
                                         std::string debugName) {
-  if (source == INVALID_VALUE_ID || source >= ir.values.size()) {
-    MarkFailed("a swizzle was asked for an unknown value");
+  if (!CheckVisible(source, "swizzle")) {
     return INVALID_VALUE_ID;
   }
   SwizzleMask mask = {};
@@ -323,12 +346,7 @@ ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID
 
 ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID right,
                                        std::string debugName) {
-  if (left == INVALID_VALUE_ID || left >= ir.values.size()) {
-    MarkFailed("a binary operation was asked for an unknown left operand");
-    return INVALID_VALUE_ID;
-  }
-  if (right == INVALID_VALUE_ID || right >= ir.values.size()) {
-    MarkFailed("a binary operation was asked for an unknown right operand");
+  if (!CheckVisible(left, "binary left operand") || !CheckVisible(right, "binary right operand")) {
     return INVALID_VALUE_ID;
   }
   SLType type = SLType::Void;
@@ -358,8 +376,7 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
     return INVALID_VALUE_ID;
   }
   for (size_t index = 0; index < args.size(); ++index) {
-    if (args[index] == INVALID_VALUE_ID || args[index] >= ir.values.size()) {
-      MarkFailed("an argument of '" + name + "' was asked for an unknown value");
+    if (!CheckVisible(args[index], "call argument")) {
       return INVALID_VALUE_ID;
     }
     if (ir.values[args[index]].type != desc->params[index].type) {
@@ -406,12 +423,8 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
 
 ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
                                               std::string debugName, int32_t samplerSwizzleCode) {
-  if (sampler == INVALID_VALUE_ID || sampler >= ir.values.size()) {
-    MarkFailed("a texture read was asked for an unknown sampler");
-    return INVALID_VALUE_ID;
-  }
-  if (coordinate == INVALID_VALUE_ID || coordinate >= ir.values.size()) {
-    MarkFailed("a texture read was asked for an unknown coordinate");
+  if (!CheckVisible(sampler, "texture read sampler") ||
+      !CheckVisible(coordinate, "texture read coordinate")) {
     return INVALID_VALUE_ID;
   }
   SLType type = SLType::Void;
@@ -437,12 +450,7 @@ const UniformIR* ProgramIRBuilder::FindUniformByValue(ValueID id) const {
 }
 
 ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
-  if (array == INVALID_VALUE_ID || array >= ir.values.size()) {
-    MarkFailed("an array element was asked for an unknown array");
-    return INVALID_VALUE_ID;
-  }
-  if (index == INVALID_VALUE_ID || index >= ir.values.size()) {
-    MarkFailed("an array element was asked for an unknown index");
+  if (!CheckVisible(array, "array element array") || !CheckVisible(index, "array element index")) {
     return INVALID_VALUE_ID;
   }
   const auto* uniform = FindUniformByValue(array);
@@ -473,32 +481,59 @@ void ProgramIRBuilder::MarkStageRole(ValueID value, IRStageRole role) {
   ir.values[value].role = role;
 }
 
-void ProgramIRBuilder::BeginForLoop(const std::string& varName, ValueID init, ValueID bound,
-                                    ValueID step) {
+ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step,
+                                       const std::string& counterName) {
+  if (!CheckVisible(init, "loop initial value") || !CheckVisible(bound, "loop bound") ||
+      !CheckVisible(step, "loop step")) {
+    return INVALID_VALUE_ID;
+  }
+  if (ir.values[init].type != SLType::Int || ir.values[bound].type != SLType::Int ||
+      ir.values[step].type != SLType::Int) {
+    MarkFailed("a for loop needs an int initial value, bound and step");
+    return INVALID_VALUE_ID;
+  }
+  if (!CanAppend(ir.statements.size())) {
+    return INVALID_VALUE_ID;
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopBegin;
-  statement.loopVarName = varName;
   statement.loopInit = init;
   statement.loopBound = bound;
   statement.loopStep = step;
-  // The counter is an IR value the body references; the statement carries its id so the SPIR-V
-  // route never has to resolve it by name again.
-  statement.loopCounter = CreateValue(SLType::Int, Precision::High, IRValueKind::Local, varName);
   statement.stage = currentStage;
+  const auto beginIndex = static_cast<uint32_t>(ir.statements.size());
   ir.statements.push_back(std::move(statement));
+  openLoops.push_back(beginIndex);
+  // The counter is created inside its own loop, so the body reads it by id and a reference from
+  // outside the loop cannot name it at all.
+  const auto counter = CreateValue(SLType::Int, Precision::High, IRValueKind::Local, counterName);
+  if (counter == INVALID_VALUE_ID) {
+    openLoops.pop_back();
+    ir.statements.pop_back();
+    return INVALID_VALUE_ID;
+  }
+  ir.statements[beginIndex].loopCounter = counter;
+  return counter;
 }
 
-ProgramIRBuilder::ForScope::ForScope(ProgramIRBuilder* builder, const std::string& varName,
-                                     ValueID init, ValueID bound, ValueID step)
+ProgramIRBuilder::ForScope::ForScope(ProgramIRBuilder* builder, ValueID init, ValueID bound,
+                                     ValueID step, const std::string& counterName)
     : builder(builder) {
-  builder->BeginForLoop(varName, init, bound, step);
+  counterValue = builder->BeginForLoop(init, bound, step, counterName);
 }
 
 ProgramIRBuilder::ForScope::~ForScope() {
-  builder->EndForLoop();
+  if (counterValue != INVALID_VALUE_ID) {
+    builder->EndForLoop();
+  }
 }
 
 void ProgramIRBuilder::EndForLoop() {
+  if (openLoops.empty()) {
+    MarkFailed("a for loop end has no matching begin");
+    return;
+  }
+  openLoops.pop_back();
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopEnd;
   statement.stage = currentStage;
@@ -506,7 +541,7 @@ void ProgramIRBuilder::EndForLoop() {
 }
 
 ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
-  if (source == INVALID_VALUE_ID || source >= ir.values.size()) {
+  if (!CheckVisible(source, "conversion source")) {
     return INVALID_VALUE_ID;
   }
   if (ir.values[source].type == target) {
@@ -520,6 +555,10 @@ ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
 }
 
 void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
+  if (!CheckVisible(dst.base, "assignment destination") ||
+      !CheckVisible(src, "assignment source")) {
+    return;
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::Assign;
   statement.dst = std::move(dst);
@@ -533,7 +572,10 @@ void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
 }
 
 void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
-  if (currentStage == ShaderStage::Fragment && !outputSwizzle.empty() && dst < ir.values.size() &&
+  if (!CheckVisible(dst, "output store destination") || !CheckVisible(src, "output store source")) {
+    return;
+  }
+  if (currentStage == ShaderStage::Fragment && !outputSwizzle.empty() &&
       ir.values[dst].role == IRStageRole::FragmentOutput) {
     src = CreateSwizzle(src, outputSwizzle);
     if (src == INVALID_VALUE_ID) {
@@ -549,6 +591,9 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
 }
 
 void ProgramIRBuilder::CreateDiscard(ValueID condition) {
+  if (!CheckVisible(condition, "discard condition")) {
+    return;
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::Discard;
   statement.src = condition;
@@ -557,6 +602,9 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
 }
 
 void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
+  if (!CheckVisible(dst.base, "varying store") || !CheckVisible(src, "varying source")) {
+    return;
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::StoreVarying;
   statement.dst = std::move(dst);

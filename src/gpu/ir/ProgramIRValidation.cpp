@@ -57,24 +57,6 @@ bool HasValue(const ProgramIR& program, ValueID id) {
   return id != INVALID_VALUE_ID && id < program.values.size();
 }
 
-/// Interface values serve both stages; a local, a constant or an expression belongs to the stage
-/// that created it. The two sides of the stage rule read this answer, so it lives in one place.
-bool IsStageNeutral(const IRValue& value) {
-  switch (value.kind) {
-    case IRValueKind::Attribute:
-    case IRValueKind::Varying:
-    case IRValueKind::Uniform:
-    case IRValueKind::UniformArray:
-    case IRValueKind::Sampler:
-    case IRValueKind::Constant:
-      return true;
-    case IRValueKind::Local:
-    case IRValueKind::Expr:
-      return false;
-  }
-  return false;
-}
-
 bool CheckOperandStage(const ProgramIR& program, ValueID id, ShaderStage stage, const char* role,
                        std::string* error) {
   if (!HasValue(program, id)) {
@@ -83,12 +65,39 @@ bool CheckOperandStage(const ProgramIR& program, ValueID id, ShaderStage stage, 
     return false;
   }
   const auto& value = program.values[id];
-  if (!IsStageNeutral(value) && value.stage != stage) {
+  if (!HasNoStorage(value) && value.stage != stage) {
     *error = std::string("the ") + StageName(stage) + " statement's " + role +
              " reads the value '" + value.debugName + "' the other stage created";
     return false;
   }
   return true;
+}
+
+/// Whether a value created inside a loop is still in scope at the given statement. Loops nest
+/// properly, so the innermost open loop at the value's creation covers every enclosing one.
+bool IsScopeOpen(uint32_t scope, size_t statementIndex, const std::vector<size_t>& closeIndex) {
+  if (scope == NO_SCOPE) {
+    return true;
+  }
+  if (scope >= closeIndex.size()) {
+    return false;
+  }
+  return scope < statementIndex && statementIndex < closeIndex[scope];
+}
+
+bool CheckOperandScope(const ProgramIR& program, ValueID id, size_t statementIndex,
+                       const std::vector<size_t>& closeIndex, const char* role,
+                       std::string* error) {
+  if (!HasValue(program, id)) {
+    return true;
+  }
+  const auto& value = program.values[id];
+  if (HasNoStorage(value) || IsScopeOpen(value.scope, statementIndex, closeIndex)) {
+    return true;
+  }
+  *error = std::string("the ") + role + " reads the value '" + value.debugName +
+           "' outside the loop that owns it";
+  return false;
 }
 
 bool FailPayload(std::string* error, ExprID exprId, IRExprKind kind) {
@@ -140,8 +149,16 @@ bool ValidateCall(const ProgramIR& program, const IRExpr& expr, const CallData& 
   return true;
 }
 
+bool IsScopeReachable(uint32_t scope, uint32_t currentScope,
+                      const std::vector<size_t>& closeIndex) {
+  if (scope == NO_SCOPE || scope == currentScope) {
+    return true;
+  }
+  return IsScopeOpen(scope, currentScope, closeIndex);
+}
+
 bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId,
-                  std::string* error) {
+                  const std::vector<size_t>& closeIndex, std::string* error) {
   if (!HasValue(program, resultId)) {
     *error = "expression " + std::to_string(expr.id) + " has no result value";
     return false;
@@ -156,9 +173,15 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
       return false;
     }
     const auto& value = program.values[argument];
-    if (!IsStageNeutral(value) && value.stage != program.values[resultId].stage) {
+    if (!HasNoStorage(value) && value.stage != program.values[resultId].stage) {
       *error = "expression " + std::to_string(expr.id) + " reads the value '" + value.debugName +
                "' the other stage created";
+      return false;
+    }
+    if (!HasNoStorage(value) &&
+        !IsScopeReachable(value.scope, program.values[resultId].scope, closeIndex)) {
+      *error = "expression " + std::to_string(expr.id) + " reads the value '" + value.debugName +
+               "' outside the loop that owns it";
       return false;
     }
   }
@@ -357,13 +380,19 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
   return true;
 }
 
-bool ValidateAssign(const ProgramIR& program, const IRStatement& statement, std::string* error) {
+bool ValidateAssign(const ProgramIR& program, const IRStatement& statement, size_t statementIndex,
+                    const std::vector<size_t>& closeIndex, std::string* error) {
   if (!HasValue(program, statement.dst.base) || !HasValue(program, statement.src)) {
     *error = "an assignment references an unknown value";
     return false;
   }
   if (!CheckOperandStage(program, statement.dst.base, statement.stage, "destination", error) ||
       !CheckOperandStage(program, statement.src, statement.stage, "source", error)) {
+    return false;
+  }
+  if (!CheckOperandScope(program, statement.dst.base, statementIndex, closeIndex, "assignment",
+                         error) ||
+      !CheckOperandScope(program, statement.src, statementIndex, closeIndex, "assignment", error)) {
     return false;
   }
   const auto dstType = program.values[statement.dst.base].type;
@@ -392,6 +421,7 @@ bool ValidateAssign(const ProgramIR& program, const IRStatement& statement, std:
 }
 
 bool ValidateLoopHeader(const ProgramIR& program, const IRStatement& statement,
+                        size_t statementIndex, const std::vector<size_t>& closeIndex,
                         std::string* error) {
   if (!HasValue(program, statement.loopInit) || !HasValue(program, statement.loopBound)) {
     *error = "a for loop header references an unknown value";
@@ -418,21 +448,39 @@ bool ValidateLoopHeader(const ProgramIR& program, const IRStatement& statement,
     *error = "a for loop counter must have int type";
     return false;
   }
+  if (program.values[statement.loopCounter].scope != statementIndex) {
+    *error = "a for loop counter must belong to its own loop";
+    return false;
+  }
+  if (program.values[statement.loopCounter].debugName.empty()) {
+    *error = "a for loop counter needs a name to print";
+    return false;
+  }
   if (!CheckOperandStage(program, statement.loopInit, statement.stage, "loop initial value",
                          error) ||
       !CheckOperandStage(program, statement.loopBound, statement.stage, "loop bound", error) ||
       !CheckOperandStage(program, statement.loopStep, statement.stage, "loop step", error)) {
     return false;
   }
+  if (!CheckOperandScope(program, statement.loopInit, statementIndex, closeIndex, "loop header",
+                         error) ||
+      !CheckOperandScope(program, statement.loopBound, statementIndex, closeIndex, "loop header",
+                         error) ||
+      !CheckOperandScope(program, statement.loopStep, statementIndex, closeIndex, "loop header",
+                         error)) {
+    return false;
+  }
   return true;
 }
 
-bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, std::string* error) {
+bool ValidateStatement(const ProgramIR& program, const IRStatement& statement,
+                       size_t statementIndex, const std::vector<size_t>& closeIndex,
+                       std::string* error) {
   switch (statement.kind) {
     case IRStatementKind::Assign:
-      return ValidateAssign(program, statement, error);
+      return ValidateAssign(program, statement, statementIndex, closeIndex, error);
     case IRStatementKind::ForLoopBegin:
-      return ValidateLoopHeader(program, statement, error);
+      return ValidateLoopHeader(program, statement, statementIndex, closeIndex, error);
     case IRStatementKind::ForLoopEnd:
       return true;
     case IRStatementKind::StoreOutput:
@@ -441,13 +489,19 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, s
         return false;
       }
       return CheckOperandStage(program, statement.dst.base, statement.stage, "output", error) &&
-             CheckOperandStage(program, statement.src, statement.stage, "source", error);
+             CheckOperandStage(program, statement.src, statement.stage, "source", error) &&
+             CheckOperandScope(program, statement.dst.base, statementIndex, closeIndex, "output",
+                               error) &&
+             CheckOperandScope(program, statement.src, statementIndex, closeIndex, "output", error);
     case IRStatementKind::Discard:
       if (!HasValue(program, statement.src)) {
         *error = "a discard references an unknown condition value";
         return false;
       }
-      return CheckOperandStage(program, statement.src, statement.stage, "discard condition", error);
+      return CheckOperandStage(program, statement.src, statement.stage, "discard condition",
+                               error) &&
+             CheckOperandScope(program, statement.src, statementIndex, closeIndex,
+                               "discard condition", error);
     case IRStatementKind::StoreVarying:
       if (statement.stage != ShaderStage::Vertex) {
         *error = "a varying store was recorded in a fragment statement";
@@ -458,31 +512,40 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, s
         return false;
       }
       return CheckOperandStage(program, statement.dst.base, statement.stage, "varying", error) &&
-             CheckOperandStage(program, statement.src, statement.stage, "source", error);
+             CheckOperandStage(program, statement.src, statement.stage, "source", error) &&
+             CheckOperandScope(program, statement.src, statementIndex, closeIndex, "varying store",
+                               error);
   }
   return true;
 }
 
-bool ValidateLoopBalance(const std::vector<IRStatement>& statements, ShaderStage stage,
-                         std::string* error) {
-  int depth = 0;
-  for (const auto& statement : statements) {
-    if (statement.stage != stage) {
-      continue;
-    }
-    if (statement.kind == IRStatementKind::ForLoopBegin) {
-      ++depth;
-    } else if (statement.kind == IRStatementKind::ForLoopEnd) {
-      if (depth == 0) {
-        *error = "a for loop end has no matching begin";
-        return false;
+/// Fills the index of the ForLoopEnd that closes every ForLoopBegin and reports an unbalanced
+/// loop. The statement list carries both stages, so each stage has to balance on its own.
+bool ComputeLoopClose(const std::vector<IRStatement>& statements, std::vector<size_t>* closeIndex,
+                      std::string* error) {
+  closeIndex->assign(statements.size(), statements.size());
+  for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    std::vector<size_t> open = {};
+    for (size_t index = 0; index < statements.size(); ++index) {
+      const auto& statement = statements[index];
+      if (statement.stage != stage) {
+        continue;
       }
-      --depth;
+      if (statement.kind == IRStatementKind::ForLoopBegin) {
+        open.push_back(index);
+      } else if (statement.kind == IRStatementKind::ForLoopEnd) {
+        if (open.empty()) {
+          *error = "a for loop end has no matching begin";
+          return false;
+        }
+        (*closeIndex)[open.back()] = index;
+        open.pop_back();
+      }
     }
-  }
-  if (depth != 0) {
-    *error = "a for loop begin has no matching end";
-    return false;
+    if (!open.empty()) {
+      *error = "a for loop begin has no matching end";
+      return false;
+    }
   }
   return true;
 }
@@ -651,24 +714,25 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     }
     resultOf[value.definingExpr] = value.id;
   }
+  // The scope check needs to know where every loop closes before it reads a single expression.
+  std::vector<size_t> closeIndex = {};
+  if (!ComputeLoopClose(program.statements, &closeIndex, error)) {
+    return false;
+  }
   for (size_t index = 0; index < program.exprs.size(); ++index) {
     const auto& expr = program.exprs[index];
     if (expr.id != static_cast<ExprID>(index)) {
       *error = "expression ids must match their declaration order";
       return false;
     }
-    if (!ValidateExpr(program, expr, resultOf[index], error)) {
+    if (!ValidateExpr(program, expr, resultOf[index], closeIndex, error)) {
       return false;
     }
   }
-  for (const auto& statement : program.statements) {
-    if (!ValidateStatement(program, statement, error)) {
+  for (size_t index = 0; index < program.statements.size(); ++index) {
+    if (!ValidateStatement(program, program.statements[index], index, closeIndex, error)) {
       return false;
     }
-  }
-  if (!ValidateLoopBalance(program.statements, ShaderStage::Vertex, error) ||
-      !ValidateLoopBalance(program.statements, ShaderStage::Fragment, error)) {
-    return false;
   }
   return ValidateInterface(program.interface, error);
 }

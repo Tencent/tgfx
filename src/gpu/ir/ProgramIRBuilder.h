@@ -104,9 +104,9 @@ class ProgramIRBuilder {
   void Assign(LValue dst, ValueID src);
 
   /// Begins a runtime for loop: the statements pushed until the matching EndForLoop form the
-  /// loop body. The counter registers as an int IR value under varName (the body references it
-  /// by that name); the loop runs while counter <= bound, stepping by step.
-  void BeginForLoop(const std::string& varName, ValueID init, ValueID bound, ValueID step);
+  /// loop body. Returns the counter, an int local scoped to the body and named counterName; the
+  /// loop runs while counter <= bound, stepping by step.
+  ValueID BeginForLoop(ValueID init, ValueID bound, ValueID step, const std::string& counterName);
 
   /// Closes the innermost open BeginForLoop.
   void EndForLoop();
@@ -115,14 +115,20 @@ class ProgramIRBuilder {
   /// leave an unmatched loop in the statement stream.
   class ForScope {
    public:
-    ForScope(ProgramIRBuilder* builder, const std::string& varName, ValueID init, ValueID bound,
-             ValueID step);
+    ForScope(ProgramIRBuilder* builder, ValueID init, ValueID bound, ValueID step,
+             const std::string& counterName);
     ~ForScope();
     ForScope(const ForScope&) = delete;
     ForScope& operator=(const ForScope&) = delete;
 
+    /// The counter the body reads, or INVALID_VALUE_ID when the loop could not be opened.
+    ValueID counter() const {
+      return counterValue;
+    }
+
    private:
     ProgramIRBuilder* builder = nullptr;
+    ValueID counterValue = INVALID_VALUE_ID;
   };
 
   /// Converts between int and float (the IR is strongly typed). The target picks the
@@ -172,6 +178,12 @@ class ProgramIRBuilder {
   /// The uniform declaration that owns the value, or null when the value is not a uniform.
   const UniformIR* FindUniformByValue(ValueID id) const;
 
+  /// Whether the value can be read where the builder currently stands: it exists, and either it
+  /// carries no storage or the loop that owns it is still open.
+  bool CheckVisible(ValueID id, const char* what);
+
+  uint32_t CurrentScope() const;
+
   UniformBlockIR& EnsureUniformBlock(ShaderStage stage, uint32_t binding);
 
   ProgramIR ir = {};
@@ -179,6 +191,8 @@ class ProgramIRBuilder {
   ShaderStage currentStage = ShaderStage::Fragment;
   std::string outputSwizzle = {};
   std::unordered_map<std::string, ValueID> valuesByName = {};
+  /// The index of every open ForLoopBegin statement, innermost last.
+  std::vector<uint32_t> openLoops = {};
   uint32_t processorOwner = NO_UNIFORM_OWNER;
   std::string processorSuffix = {};
   uint32_t nextAttributeLocation = 0;

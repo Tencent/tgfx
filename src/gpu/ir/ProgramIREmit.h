@@ -156,9 +156,8 @@ inline ValueID emitWeightedTapLoop(
   const auto intZero = ir->CreateIntConstant(0);
   const auto intOne = ir->CreateIntConstant(1);
   const auto initValue = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusInt);
-  ProgramIRBuilder::ForScope tapLoop(ir, "blurTapIndex", initValue, radiusInt, intOne);
-  const auto indexValue =
-      ir->InternValue("blurTapIndex", SLType::Int, Precision::High, IRValueKind::Local);
+  ProgramIRBuilder::ForScope tapLoop(ir, initValue, radiusInt, intOne, "blurTapIndex");
+  const auto indexValue = tapLoop.counter();
   // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
   const auto indexFloat = ir->CreateConvert(indexValue, SLType::Float);
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, tapStep, indexFloat);
@@ -207,13 +206,13 @@ inline ValueID emitWeightedTapLoop2D(
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
   const auto initY = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusYValue);
-  ProgramIRBuilder::ForScope yLoop(ir, "blur2DY", initY, radiusYValue, intOne);
-  const auto yIndex = ir->InternValue("blur2DY", SLType::Int, Precision::High, IRValueKind::Local);
+  ProgramIRBuilder::ForScope yLoop(ir, initY, radiusYValue, intOne, "blur2DY");
+  const auto yIndex = yLoop.counter();
   const auto yFloat = ir->CreateConvert(yIndex, SLType::Float);
   const auto weightY = ir->CreateCall(OperatorID::KernelWeight2, {kernelY0, kernelY1, yFloat});
   const auto initX = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusXValue);
-  ProgramIRBuilder::ForScope xLoop(ir, "blur2DX", initX, radiusXValue, intOne);
-  const auto xIndex = ir->InternValue("blur2DX", SLType::Int, Precision::High, IRValueKind::Local);
+  ProgramIRBuilder::ForScope xLoop(ir, initX, radiusXValue, intOne, "blur2DX");
+  const auto xIndex = xLoop.counter();
   const auto xFloat = ir->CreateConvert(xIndex, SLType::Float);
   const auto weightX = ir->CreateCall(OperatorID::KernelWeight2, {kernelX0, kernelX1, xFloat});
   // tapCoord = origin + stepX * float(x) + stepY * float(y) — updated each iteration.

@@ -376,7 +376,7 @@ TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {
   const auto start = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
   const auto step = builder.CreateIntConstant(2);
-  builder.BeginForLoop("index", start, bound, step);
+  builder.BeginForLoop(start, bound, step, "index");
   builder.EndForLoop();
   const auto output =
       builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
@@ -397,7 +397,7 @@ TEST(ProgramIRTest, PrintsAStepOfOneAsTheShorthand) {
   const auto start = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
   const auto step = builder.CreateIntConstant(1);
-  builder.BeginForLoop("index", start, bound, step);
+  builder.BeginForLoop(start, bound, step, "index");
   builder.EndForLoop();
   const auto output =
       builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
@@ -415,7 +415,7 @@ TEST(ProgramIRTest, RejectsALoopWithoutAnIntegerStep) {
   const auto start = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
   const auto step = builder.CreateIntConstant(1);
-  builder.BeginForLoop("index", start, bound, step);
+  builder.BeginForLoop(start, bound, step, "index");
   builder.EndForLoop();
   builder.IR().statements[0].loopStep = INVALID_VALUE_ID;
 
@@ -429,7 +429,7 @@ TEST(ProgramIRTest, RejectsAnUnclosedLoop) {
   const auto start = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
   const auto step = builder.CreateIntConstant(1);
-  builder.BeginForLoop("index", start, bound, step);
+  builder.BeginForLoop(start, bound, step, "index");
 
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
@@ -438,7 +438,9 @@ TEST(ProgramIRTest, RejectsAnUnclosedLoop) {
 
 TEST(ProgramIRTest, RejectsALoopEndWithoutABegin) {
   ProgramIRBuilder builder = {};
-  builder.EndForLoop();
+  IRStatement statement = {};
+  statement.kind = IRStatementKind::ForLoopEnd;
+  builder.IR().statements.push_back(statement);
 
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
@@ -641,7 +643,7 @@ TEST(ProgramIRTest, RejectsLoopHeaderFromTheOtherStage) {
   builder.SetStage(ShaderStage::Fragment);
   const auto bound = builder.CreateIntConstant(4);
   const auto step = builder.CreateIntConstant(1);
-  builder.BeginForLoop("index", init, bound, step);
+  builder.BeginForLoop(init, bound, step, "index");
   builder.EndForLoop();
 
   std::string error;
@@ -806,6 +808,110 @@ TEST(ProgramIRTest, RejectsANonIntegerIndex) {
 
   EXPECT_EQ(result, INVALID_VALUE_ID);
   EXPECT_NE(builder.Failure().find("must be an int"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsCounterUseAfterTheLoop) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  const auto counter = builder.BeginForLoop(zero, bound, step, "index");
+  ASSERT_NE(counter, INVALID_VALUE_ID);
+  builder.EndForLoop();
+
+  const auto converted = builder.CreateConvert(counter, SLType::Float);
+  EXPECT_EQ(converted, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("outside the loop that owns it"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsALoopBodyValueUsedAfterTheLoop) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  ASSERT_NE(builder.BeginForLoop(zero, bound, step, "index"), INVALID_VALUE_ID);
+  const auto tap = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
+  builder.EndForLoop();
+  const auto one = builder.CreateConstant(1.0f);
+  const auto statementsBefore = builder.IR().statements.size();
+  builder.Assign({tap, ""}, one);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("outside the loop that owns it"), std::string::npos);
+  EXPECT_EQ(builder.IR().statements.size(), statementsBefore);
+}
+
+TEST(ProgramIRTest, AcceptsTheOuterCounterInANestedLoop) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  const auto outer = builder.BeginForLoop(zero, bound, step, "y");
+  ASSERT_NE(outer, INVALID_VALUE_ID);
+  const auto inner = builder.BeginForLoop(zero, bound, step, "x");
+  ASSERT_NE(inner, INVALID_VALUE_ID);
+  const auto converted = builder.CreateConvert(outer, SLType::Float);
+  ASSERT_NE(converted, INVALID_VALUE_ID);
+  builder.EndForLoop();
+  builder.EndForLoop();
+
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRTest, RejectsTheInnerCounterAfterTheInnerLoop) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  ASSERT_NE(builder.BeginForLoop(zero, bound, step, "y"), INVALID_VALUE_ID);
+  const auto inner = builder.BeginForLoop(zero, bound, step, "x");
+  ASSERT_NE(inner, INVALID_VALUE_ID);
+  builder.EndForLoop();
+
+  const auto converted = builder.CreateConvert(inner, SLType::Float);
+  EXPECT_EQ(converted, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("outside the loop that owns it"), std::string::npos);
+  builder.EndForLoop();
+}
+
+TEST(ProgramIRTest, RejectsANonIntegerLoopBound) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateConstant(4.0f);
+  const auto step = builder.CreateIntConstant(1);
+  const auto counter = builder.BeginForLoop(zero, bound, step, "index");
+
+  EXPECT_EQ(counter, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("int initial value, bound and step"), std::string::npos);
+  EXPECT_TRUE(builder.IR().statements.empty());
+}
+
+TEST(ProgramIRTest, RejectsAnUnmatchedLoopEndInTheBuilder) {
+  ProgramIRBuilder builder = {};
+  builder.EndForLoop();
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("no matching begin"), std::string::npos);
+  EXPECT_TRUE(builder.IR().statements.empty());
+}
+
+TEST(ProgramIRTest, PrintsTheCounterNameTheLoopOwns) {
+  ProgramIRBuilder builder = {};
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(2);
+  const auto step = builder.CreateIntConstant(1);
+  ASSERT_NE(builder.BeginForLoop(zero, bound, step, "row"), INVALID_VALUE_ID);
+  builder.EndForLoop();
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, sum);
+
+  const auto body =
+      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+  EXPECT_NE(body.find("for (int row = 0; row <= 2; ++row) {"), std::string::npos);
 }
 
 TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {

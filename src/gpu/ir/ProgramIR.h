@@ -87,6 +87,9 @@ enum class IRStageRole : uint8_t {
   FragmentOutput,
 };
 
+/// The scope of a value created outside every loop: the function body.
+constexpr uint32_t NO_SCOPE = 0xFFFFFFFFu;
+
 struct IRValue {
   ValueID id = INVALID_VALUE_ID;
   SLType type = SLType::Void;
@@ -98,7 +101,30 @@ struct IRValue {
   ExprID definingExpr = INVALID_EXPR_ID;
   std::string debugName = {};
   IRStageRole role = IRStageRole::None;
+  /// The innermost loop that was open when the value was created, as the index of its
+  /// ForLoopBegin statement; NO_SCOPE outside every loop. Loops nest properly, so the innermost
+  /// open loop decides whether every enclosing one is still open. A Local or Expr is readable only
+  /// inside that loop; interface values and constants carry no storage and ignore this.
+  uint32_t scope = NO_SCOPE;
 };
+
+/// Whether the value has no storage of its own: interface resources and constants are readable
+/// from either stage and from any loop, so the stage and scope rules skip them.
+inline bool HasNoStorage(const IRValue& value) {
+  switch (value.kind) {
+    case IRValueKind::Attribute:
+    case IRValueKind::Varying:
+    case IRValueKind::Uniform:
+    case IRValueKind::UniformArray:
+    case IRValueKind::Sampler:
+    case IRValueKind::Constant:
+      return true;
+    case IRValueKind::Local:
+    case IRValueKind::Expr:
+      return false;
+  }
+  return false;
+}
 
 enum class IRBinaryOp : uint8_t {
   Add,
@@ -299,13 +325,12 @@ struct IRStatement {
   ShaderStage stage = ShaderStage::Fragment;
   LValue dst = {};
   ValueID src = INVALID_EXPR_ID;
-  /// ForLoopBegin: the loop counter's name, init, bound (i <= bound) and step. The counter
-  /// registers as an IR value so the body's expressions reference it by name.
-  std::string loopVarName;
+  /// ForLoopBegin: init, bound (counter <= bound), step, and the counter value the body reads.
+  /// The counter is one IR value, so its printed name lives on that value and no statement field
+  /// repeats it.
   ValueID loopInit = INVALID_VALUE_ID;
   ValueID loopBound = INVALID_VALUE_ID;
   ValueID loopStep = INVALID_VALUE_ID;
-  /// The counter's IR value, so a backend resolves it by id instead of by name.
   ValueID loopCounter = INVALID_VALUE_ID;
 };
 
