@@ -973,7 +973,17 @@ bool FTScalerContext::EmboldenOutline(FT_Face face, float strength) const {
   // FT_Outline_Embolden takes a 26.6 distance and moves every contour outwards by half of it, so
   // passing the stroke width keeps the same total thickness as the stroked path used elsewhere.
   auto distance = static_cast<FT_Pos>(strength * 64.0f + 0.5f);
-  return FT_Outline_Embolden(&face->glyph->outline, distance) == FT_Err_Ok;
+  if (FT_Outline_Embolden(&face->glyph->outline, distance) != FT_Err_Ok) {
+    return false;
+  }
+  // The same routine also shifts every point by (distance / 2, distance / 2) on top of that
+  // offset, which the stroked path used by the other backends does not do. Undo it so synthetic
+  // bold stays centred on the original advance instead of drifting right and down.
+  auto offset = distance / 2;
+  if (offset != 0) {
+    FT_Outline_Translate(&face->glyph->outline, -offset, -offset);
+  }
+  return true;
 }
 
 bool FTScalerContext::loadOutlineGlyph(FT_Face face, GlyphID glyphID, bool fauxBold,

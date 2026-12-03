@@ -103,6 +103,12 @@ TGFX_TEST_PRIVATE(FauxBoldTest, BoldOutlineMatchesTheStrokedWidth) {
         // sizes, where a fraction of a pixel is a large share of the ink.
         auto tolerance = size <= 12.0f ? 0.10f : 0.05f;
         EXPECT_NEAR(ratio, 1.0f, tolerance);
+        // A stroked outline grows symmetrically, so the ink must stay centred on the same advance.
+        // FreeType's embolden also translates the contour, which only shows up here.
+        auto expectedBounds = expected.getBounds();
+        auto actualBounds = actual.getBounds();
+        EXPECT_NEAR(actualBounds.centerX(), expectedBounds.centerX(), 1.0f);
+        EXPECT_NEAR(actualBounds.centerY(), expectedBounds.centerY(), 1.0f);
       }
     }
   }
