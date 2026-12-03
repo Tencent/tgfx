@@ -58,15 +58,36 @@ void SetCaptureCullingEnabledForTests(bool enabled) {
 
 class DrawTask {
  public:
-  DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& drawRect = {}, float scale = 1.0f)
-      : tiles({std::move(tile)}), _identityScale(scale == 1.0f) {
-    calculateRects(tileSize, drawRect, scale);
+  /**
+   * Rasterization task: the tile is rasterized at rasterScale over drawRect, which is the whole tile
+   * when empty. The covered area tells whether an empty result can blank the tile.
+   */
+  DrawTask(std::shared_ptr<Tile> tile, int tileSize, float rasterScale, const Rect& drawRect = {})
+      : tiles({std::move(tile)}) {
+    calculateRects(tileSize, drawRect, 1.0f);
+    _rasterScale = rasterScale;
+    _coversTiles = ComputeCoversTiles(tileSize, drawRect);
   }
 
-  DrawTask(std::vector<std::shared_ptr<Tile>> tiles, int tileSize, const Rect& drawRect)
+  /**
+   * Rasterization task over several tiles of one atlas.
+   */
+  DrawTask(std::vector<std::shared_ptr<Tile>> tiles, int tileSize, float rasterScale,
+           const Rect& drawRect)
       : tiles(std::move(tiles)) {
     DEBUG_ASSERT(!drawRect.isEmpty());
     calculateRects(tileSize, drawRect, 1.0f);
+    _rasterScale = rasterScale;
+    _coversTiles = ComputeCoversTiles(tileSize, drawRect);
+  }
+
+  /**
+   * Screen task: the tile is displayed at displayScale.
+   */
+  DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& drawRect,
+           float displayScale = 1.0f)
+      : tiles({std::move(tile)}), _identityScale(displayScale == 1.0f) {
+    calculateRects(tileSize, drawRect, displayScale);
   }
 
   /**
@@ -111,20 +132,12 @@ class DrawTask {
     return _rasterScale;
   }
 
-  void setRasterScale(float rasterScale) {
-    _rasterScale = rasterScale;
-  }
-
   /**
    * Returns true if the task rasterizes the whole area of its tiles, which is required to judge
    * them blank.
    */
   bool coversTiles() const {
     return _coversTiles;
-  }
-
-  void setCoversTiles(bool coversTiles) {
-    _coversTiles = coversTiles;
   }
 
  private:
@@ -136,6 +149,18 @@ class DrawTask {
   bool _identityScale = true;
   bool _coversTiles = false;
   float _rasterScale = 0.0f;
+
+  bool ComputeCoversTiles(int tileSize, const Rect& drawRect) const {
+    if (drawRect.isEmpty()) {
+      return true;
+    }
+    for (auto& tile : tiles) {
+      if (!drawRect.contains(tile->getTileRect(tileSize))) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   void calculateRects(int tileSize, const Rect& drawRect, float scale) {
     DEBUG_ASSERT(!tiles.empty());
@@ -940,18 +965,9 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     bool continuous = false;
     auto tiles = GetTilesUnderRect(tilePool.get(), zoomScale, _tileSize, dirtyRect, &continuous);
     if (continuous && viewportRect.contains(dirtyRect)) {
-      // A patch that covers whole tiles can be judged blank like a full rasterization, but only
-      // when it covers every tile of the task.
-      auto coversTiles = true;
-      for (auto& tile : tiles) {
-        if (!dirtyRect.contains(tile->getTileRect(_tileSize))) {
-          coversTiles = false;
-          break;
-        }
-      }
-      DrawTask task(std::move(tiles), _tileSize, dirtyRect);
-      task.setRasterScale(zoomScale);
-      task.setCoversTiles(coversTiles);
+      // A patch that covers whole tiles can be judged blank like a full rasterization, though the
+      // task itself decides that from the area it covers.
+      DrawTask task(std::move(tiles), _tileSize, zoomScale, dirtyRect);
       tileTasks->push_back(std::move(task));
       continue;
     }
@@ -970,9 +986,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       // The unclipped dirty rect is used here so that a tile straddling the viewport edge does not
       // keep stale pixels in the part outside the viewport.
       if (drawRect.intersect(dirtyRect)) {
-        DrawTask task(tile, _tileSize, drawRect);
-        task.setRasterScale(zoomScale);
-        task.setCoversTiles(drawRect == tileRect);
+        DrawTask task(tile, _tileSize, zoomScale, drawRect);
         tileTasks->push_back(std::move(task));
       }
     }
@@ -1032,9 +1046,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     for (auto& dirtyRect : rects.dirtyRects) {
       auto drawRect = tileRect;
       if (drawRect.intersect(dirtyRect)) {
-        DrawTask task(tile, _tileSize, drawRect);
-        task.setRasterScale(key.rasterScale);
-        task.setCoversTiles(drawRect == tileRect);
+        DrawTask task(tile, _tileSize, key.rasterScale, drawRect);
         tileTasks->push_back(std::move(task));
       }
     }
@@ -1347,16 +1359,12 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     for (auto& tile : freeTiles) {
       tile->rasterized = true;
     }
-    DrawTask task(std::move(freeTiles), _tileSize, drawRect);
-    task.setRasterScale(zoomScale);
-    task.setCoversTiles(true);
+    DrawTask task(std::move(freeTiles), _tileSize, zoomScale, drawRect);
     tileTasks->push_back(std::move(task));
   } else {
     for (auto& tile : taskTiles) {
       tile->rasterized = true;
-      DrawTask task(tile, _tileSize);
-      task.setRasterScale(zoomScale);
-      task.setCoversTiles(true);
+      DrawTask task(tile, _tileSize, zoomScale);
       tileTasks->push_back(std::move(task));
     }
   }
@@ -1378,9 +1386,7 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
     tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
     coverage->tileAt(tile->tileX, tile->tileY) = tile;
     tile->rasterized = true;
-    DrawTask task(tile, _tileSize);
-    task.setRasterScale(coverage->rasterScale);
-    task.setCoversTiles(true);
+    DrawTask task(tile, _tileSize, coverage->rasterScale);
     tileTasks->push_back(std::move(task));
   }
   return treeTiles.size();
