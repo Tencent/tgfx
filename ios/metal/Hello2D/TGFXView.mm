@@ -87,7 +87,7 @@
     presentImmediately = true;
     displayList.setRenderMode(tgfx::RenderMode::Tiled);
     displayList.setTileUpdateMode(tgfx::TileUpdateMode::Smooth);
-    displayList.setMaxTileCount(512);
+    displayList.setMaxTileCount(1024);
   }
   lastSurfaceWidth = static_cast<int>(self.drawableSize.width);
   lastSurfaceHeight = static_cast<int>(self.drawableSize.height);
