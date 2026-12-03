@@ -274,6 +274,29 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
       return TypeCheckConvert(program.values[data.args[0]].type, expr.type, error);
     }
 
+    bool operator()(const TernaryData& data) const {
+      if (data.args.size() != 3) {
+        *error = "a clamp needs a value and two bounds";
+        return false;
+      }
+      for (const auto argument : data.args) {
+        if (!HasValue(program, argument)) {
+          *error = "a clamp references an unknown value";
+          return false;
+        }
+      }
+      SLType derived = SLType::Void;
+      if (!TypeCheckTernary(data.op, program.values[data.args[0]].type,
+                            program.values[data.args[1]].type, program.values[data.args[2]].type,
+                            &derived, error)) {
+        return false;
+      }
+      if (derived != expr.type) {
+        return FailResultType(error, expr.id, derived, expr.type);
+      }
+      return true;
+    }
+
     bool operator()(const IndexData& data) const {
       if (data.args.size() != 2) {
         *error = "an array element needs an array and an index";

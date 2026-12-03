@@ -336,6 +336,30 @@ bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* er
   return true;
 }
 
+bool TypeCheckTernary(IRTernaryOp op, SLType value, SLType low, SLType high, SLType* result,
+                      std::string* error) {
+  if (result == nullptr) {
+    return Fail(error, "the ternary result type is null");
+  }
+  if (op != IRTernaryOp::Clamp) {
+    return Fail(error, "the ternary operator has no type rule yet");
+  }
+  if (FamilyOf(value) != TypeFamily::Float) {
+    return Fail(error, "a clamp needs a float value, not " + NumberOf(value));
+  }
+  for (const auto bound : {low, high}) {
+    if (FamilyOf(bound) != TypeFamily::Float) {
+      return Fail(error, "a clamp bound mixes an integer with a float value");
+    }
+    if (bound != value && bound != SLType::Float) {
+      return Fail(error, "a clamp bound is " + NumberOf(bound) +
+                             ", expected the value's type or its scalar");
+    }
+  }
+  *result = value;
+  return true;
+}
+
 bool TypeCheckAssign(SLType dstType, const std::string& swizzle, SLType srcType,
                      std::string* error) {
   auto selected = dstType;

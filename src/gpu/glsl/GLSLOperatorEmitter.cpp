@@ -198,6 +198,30 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
       return true;
     }
 
+    bool operator()(const TernaryData& data) const {
+      std::string value = {};
+      std::string low = {};
+      std::string high = {};
+      if (!GLSLOperatorEmitter::EmitValue(program, names, data.args[0], &value, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, data.args[1], &low, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, data.args[2], &high, error, language)) {
+        return false;
+      }
+      // The languages without the scalar-bounds overloads of the clamp builtin cast each bound up
+      // to the value's type, the widening GLSL carries for free.
+      if (CastsScalarBoundsToVector(language) &&
+          program.values[data.args[1]].type == SLType::Float && expr.type != SLType::Float) {
+        const char* typeName = ValueTypeName(language, expr.type);
+        if (typeName == nullptr) {
+          return Fail(error, "a clamp has no bound type in the target language");
+        }
+        low = std::string(typeName) + "(" + low + ")";
+        high = std::string(typeName) + "(" + high + ")";
+      }
+      *expression = "clamp(" + value + ", " + low + ", " + high + ")";
+      return true;
+    }
+
     bool operator()(const IndexData& data) const {
       if (data.args.size() != 2) {
         return Fail(error, "an array element needs an array and an index");
@@ -371,12 +395,6 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, const ValueNames& n
         argument = SamplerCallArguments(language, argument);
         break;
       }
-    }
-    // The languages without the scalar-bounds overloads of the GLSL builtin set must cast the
-    // bounds up to the vector type the call needs.
-    if (CastsScalarBoundsToVector(language) && desc->glslSymbol != nullptr &&
-        std::string(desc->glslSymbol) == "clamp" && index > 0) {
-      argument = std::string(ValueTypeName(language, desc->returnType)) + "(" + argument + ")";
     }
     if (index != 0) {
       out += ", ";

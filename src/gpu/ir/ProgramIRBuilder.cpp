@@ -333,6 +333,22 @@ ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID
   return AddExpr(IRExpr(type, ConstructData{args}));
 }
 
+ValueID ProgramIRBuilder::CreateTernary(IRTernaryOp op, ValueID value, ValueID low, ValueID high,
+                                        std::string debugName) {
+  if (!CheckVisible(value, "clamp value") || !CheckVisible(low, "clamp low bound") ||
+      !CheckVisible(high, "clamp high bound")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckTernary(op, ir.values[value].type, ir.values[low].type, ir.values[high].type, &type,
+                        &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddExpr(IRExpr(type, TernaryData{op, {value, low, high}}), debugName);
+}
+
 ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID right,
                                        std::string debugName) {
   if (!CheckVisible(left, "binary left operand") || !CheckVisible(right, "binary right operand")) {

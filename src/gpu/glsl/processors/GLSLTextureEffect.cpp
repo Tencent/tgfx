@@ -176,7 +176,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     const auto zero = args.irBuilder->CreateConstant(0.0f);
     const auto one = args.irBuilder->CreateConstant(1.0f);
     const auto clampedColor =
-        args.irBuilder->CreateCall(OperatorID::Clamp, {colorValue, zero, one});
+        args.irBuilder->CreateTernary(IRTernaryOp::Clamp, colorValue, zero, one);
     // The alpha plane lives in the same texture, so the read names the sampler's own reader and
     // carries the same channel selection the color read does.
     const auto samplerVar = programBuilder->samplerVariable(textureSampler);
@@ -188,7 +188,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
                                                                  "alphaRead", alphaSwizzleCode);
     args.irBuilder->Assign({alphaValue, ""}, alphaSample);
     const auto clampedAlpha =
-        args.irBuilder->CreateCall(OperatorID::Clamp, {alphaValue, zero, one});
+        args.irBuilder->CreateTernary(IRTernaryOp::Clamp, alphaValue, zero, one);
     args.irBuilder->Assign({colorValue, ""}, clampedColor);
     args.irBuilder->Assign({alphaValue, ""}, clampedAlpha);
     const auto alphaR = args.irBuilder->CreateSwizzle(alphaValue, "r");

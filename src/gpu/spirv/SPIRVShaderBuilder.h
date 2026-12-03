@@ -102,6 +102,9 @@ class SPIRVShaderBuilder {
   uint32_t EnsureAttribute(const ProgramIR& program, const IRValue& value, std::string* error);
   uint32_t EnsureVarying(const ProgramIR& program, const IRValue& value, std::string* error);
   uint32_t EmitValueAsValue(const ProgramIR& program, ValueID value, std::string* error);
+  /// Emits a call argument: a local's storage loads into a register first, the form a linked
+  /// operator call takes.
+  bool LoadCallArgument(const ProgramIR& program, ValueID value, uint32_t* id, std::string* error);
   void AddEntryPointInterface(uint32_t id);
   uint32_t LoadSampler(const ProgramIR& program, ValueID sampler, std::string* error);
   /// Declares the sampler's descriptor variable (UniformConstant storage) and returns its id —
@@ -117,8 +120,10 @@ class SPIRVShaderBuilder {
   bool AssignSwizzled(const ProgramIR& program, const LValue& dst, ValueID value,
                       std::string* error);
   /// Min and Max have no core SPIR-V opcode: they lower to a compare plus OpSelect, the same
-  /// shape the operator bodies use for their floatMin/floatMax helpers.
-  uint32_t EmitFloatMinMax(const IRExpr& expr, uint32_t left, uint32_t right, std::string* error);
+  /// shape the operator bodies use for their floatMin/floatMax helpers. The comparison names the
+  /// direction: Min selects the smaller side, Max the larger.
+  uint32_t EmitFloatMinMax(SLType resultType, IRBinaryOp comparison, uint32_t left, uint32_t right,
+                           std::string* error);
   /// Replicates a scalar into every component of a float vector: SPIR-V arithmetic requires both
   /// operands to be the result type, so a vector-scalar expression needs the scalar widened first.
   uint32_t SplatScalar(uint32_t scalar, SLType type, std::string* error);

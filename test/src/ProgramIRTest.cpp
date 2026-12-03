@@ -656,7 +656,7 @@ TEST(ProgramIRTest, DerivesTheCallReturnTypeFromTheManifest) {
   const auto color = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
   const auto low = builder.CreateConstant(0.0f);
   const auto high = builder.CreateConstant(1.0f);
-  const auto clamped = builder.CreateCall(OperatorID::Clamp, {color, low, high});
+  const auto clamped = builder.CreateTernary(IRTernaryOp::Clamp, color, low, high);
 
   ASSERT_NE(clamped, INVALID_VALUE_ID);
   EXPECT_EQ(builder.IR().values[clamped].type, SLType::Float4);
@@ -664,23 +664,24 @@ TEST(ProgramIRTest, DerivesTheCallReturnTypeFromTheManifest) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RejectsAWrongCallArgumentCount) {
+TEST(ProgramIRTest, RejectsAClampWithAnIntegerBound) {
   ProgramIRBuilder builder = {};
   const auto color = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
-  const auto result = builder.CreateCall(OperatorID::Clamp, {color});
+  const auto bound = builder.CreateIntConstant(0);
+  const auto result = builder.CreateTernary(IRTernaryOp::Clamp, color, bound, bound);
 
   EXPECT_EQ(result, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("takes 3 arguments"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("mixes an integer"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAWrongCallArgumentType) {
+TEST(ProgramIRTest, RejectsAClampedValueOfTheOtherFamily) {
   ProgramIRBuilder builder = {};
-  const auto color = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
-  const auto low = builder.CreateConstant(0.0f);
-  const auto result = builder.CreateCall(OperatorID::Clamp, {color, low, color});
+  const auto value = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local);
+  const auto low = builder.CreateIntConstant(0);
+  const auto result = builder.CreateTernary(IRTernaryOp::Clamp, value, low, low);
 
   EXPECT_EQ(result, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("argument 2"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("needs a float value"), std::string::npos);
 }
 
 TEST(ProgramIRTest, FixesTheBuiltinTypeAndStage) {

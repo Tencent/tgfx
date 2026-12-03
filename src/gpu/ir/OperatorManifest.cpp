@@ -28,17 +28,9 @@ const std::vector<OperatorDesc>& Operators() {
   // ids live in GeneratedOperatorIDs.h, generated from the same set, so the enum, the name lookup
   // and this table cannot disagree.
   //
-  // One entry stays hand-written: Clamp is a wrapper over the GLSL built-in clamp(), so it has no
-  // .inc source, no bundle module, and only the SPIR-V hand lowering behind it.
   static const std::vector<OperatorDesc> operators = [] {
     std::vector<OperatorDesc> table(kGeneratedOperatorDescs,
                                     kGeneratedOperatorDescs + kGeneratedOperatorDescCount);
-    table.push_back({OperatorID::Clamp,
-                     "Clamp",
-                     "clamp",
-                     SLType::Float4,
-                     {SLType::Float4, SLType::Float, SLType::Float},
-                     {}});
     return table;
   }();
   return operators;

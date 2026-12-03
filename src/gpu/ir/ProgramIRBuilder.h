@@ -75,6 +75,11 @@ class ProgramIRBuilder {
   /// supply exactly that many components.
   ValueID CreateConstruct(SLType type, const std::vector<ValueID>& args);
 
+  /// Creates a clamp between two bounds. The result type is the value's own type; a bound is
+  /// either that type or its scalar.
+  ValueID CreateTernary(IRTernaryOp op, ValueID value, ValueID low, ValueID high,
+                        std::string debugName = {});
+
   /// Creates a binary operation. The result type follows the operator and both operands; a pair
   /// the type rules reject leaves no node and records the reason.
   ValueID CreateBinary(IRBinaryOp op, ValueID left, ValueID right, std::string debugName = {});
