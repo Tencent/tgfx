@@ -534,8 +534,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   ASSERT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(EXPECT_NE(displayList->tilePool->find(finerKey), nullptr));
 
-  // The edit only patches what is on screen. The coarsest level is dropped rather than patched,
-  // and the idle frames that rebuild the finer levels leave it out.
+  // The edit only patches what is on screen. The coarsest level is dropped rather than patched, and
+  // the idle frames that rebuild the finer levels leave it out.
   auto blue = MakeSolid(100, 100, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(200, 200));
   displayList->root()->addChild(blue);
@@ -557,6 +557,72 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 162, 162), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+}
+
+// Fast spends the frame budget on pass 1, so a zoom can rasterize the coarsest level for the cells it
+// uncovered. Once that level is there, an edit while the current scale has holes patches it instead
+// of dropping it, or the cells it covers would fall back to the background.
+TGFX_TEST_PRIVATE(TilePoolTest, FastModeKeepsTheCoarsestLevelForEdits) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(64);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->render(surface.get());
+  for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+  }
+  // The zoom leaves the grid of 0.7 empty, and the cells show the fallback the Fast mode has.
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+
+  auto blue = MakeSolid(100, 100, Color::Blue());
+  blue->setMatrix(Matrix::MakeTrans(200, 200));
+  displayList->root()->addChild(blue);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 175, 175), OPAQUE_BLUE);
+  EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
+}
+
+// While a zoom has left holes in the current scale, the cells without a tile show a fallback, and
+// the coarsest level is what pass 1 rasterizes for them. An edit patches that level in place: dropping
+// it would make pass 1 rasterize the whole tile again on the next frame.
+TGFX_TEST_PRIVATE(TilePoolTest, EditWhileZoomingPatchesTheCoarsestLevel) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(0);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->render(surface.get());
+  // At 0.7 the grid is empty and the coarsest level 3 at (0, 0) is what the viewport shows.
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+  std::shared_ptr<Tile> coarsestTile = nullptr;
+  TGFX_PRIVATE_ACCESS(coarsestTile = displayList->tilePool->find({0, 0, GetTileRasterScale(3)}));
+  ASSERT_NE(coarsestTile, nullptr);
+
+  auto blue = MakeSolid(100, 100, Color::Blue());
+  blue->setMatrix(Matrix::MakeTrans(200, 200));
+  displayList->root()->addChild(blue);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 175, 175), OPAQUE_BLUE);
+  EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(
+      EXPECT_EQ(displayList->tilePool->find({0, 0, GetTileRasterScale(3)}), coarsestTile));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {

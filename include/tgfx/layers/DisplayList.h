@@ -96,10 +96,11 @@ enum class TileUpdateMode {
   Smooth,
 
   /**
-   * Same as Smooth, except that an area no fallback covers yet keeps the background color instead
-   * of being rasterized in the same frame. Combined with the setMaxTilesRefinedPerFrame() cap this
-   * keeps the frame rate stable during heavy zoom or pan at the cost of longer-lasting blur or
-   * background-colored regions.
+   * Same as Smooth, except that rasterizing an area no fallback covers yet comes out of the same
+   * setMaxTilesRefinedPerFrame() budget as the refinement, so a zoom that uncovers more cells than
+   * the budget allows keeps the background color under the cells it skips. This keeps the frame
+   * rate stable during heavy zoom or pan at the cost of longer-lasting blur or background-colored
+   * regions.
    */
   Fast
 };

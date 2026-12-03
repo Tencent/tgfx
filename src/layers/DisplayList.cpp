@@ -372,6 +372,45 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
   });
 }
 
+// Returns true if the raster scale is the raster scale of a level inside the fallback window that
+// starts at baseLevel and holds levelCount levels.
+static bool IsFallbackScale(float rasterScale, int baseLevel, int levelCount) {
+  int level = 0;
+  if (!IsTileLevelScale(rasterScale, &level)) {
+    return false;
+  }
+  return level >= baseLevel && level < baseLevel + levelCount;
+}
+
+// Returns true if every cell of the rect has a tile or a blank mark at the given raster scale.
+static bool CoversRect(const TilePool& tilePool, const BlankTileSet& blankTiles, float rasterScale,
+                       int tileSize, const Rect& rect) {
+  if (rect.isEmpty()) {
+    return true;
+  }
+  auto tileSizeFloat = static_cast<float>(tileSize);
+  auto endX = FloatCeilToInt(rect.right / tileSizeFloat);
+  auto endY = FloatCeilToInt(rect.bottom / tileSizeFloat);
+  for (auto tileY = FloatFloorToInt(rect.top / tileSizeFloat); tileY < endY; ++tileY) {
+    for (auto tileX = FloatFloorToInt(rect.left / tileSizeFloat); tileX < endX; ++tileX) {
+      TileKey key = {tileX, tileY, rasterScale};
+      if (tilePool.find(key) == nullptr && !blankTiles.contains(key)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static bool IntersectsAnyRect(const Rect& rect, const std::vector<Rect>& rects) {
+  for (auto& other : rects) {
+    if (Rect::Intersects(rect, other)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tilePool,
                                                             float rasterScale, int tileSize,
                                                             const Rect& rect, bool* continuous) {
@@ -899,10 +938,22 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   if (tilePool->size() == 0) {
     return;
   }
-  // Every other scale is a fallback level or a leftover of an earlier zoom, and none of them is
-  // shown while the current scale covers every cell. They are dropped rather than patched: the
-  // finer levels are rebuilt by the chain top-up, and the coarsest one is rasterized on demand.
-  std::unordered_map<float, std::vector<Rect>> rectsByScale = {};
+  // A scale other than the current one is a fallback level or a leftover of an earlier zoom. It is
+  // invisible while the current scale covers every cell of the viewport, so a dirty region can drop
+  // it there: the finer levels are rebuilt by the chain top-up, and a leftover waits for the zoom to
+  // return to its scale. While the current scale still has holes, the uncovered cells show a level
+  // inside the fallback window, which can be finer than the coarsest one when that one only covers
+  // part of the viewport or has not been rasterized, so every level of the window that reaches the
+  // viewport is patched in place instead. A leftover is still never displayed, whichever scale it
+  // has.
+  auto currentCoversViewport =
+      CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize, viewportRect);
+  auto baseLevel = GetTileLevel(zoomScale);
+  struct ScaleDirtyRects {
+    std::vector<Rect> dirtyRects = {};
+    Rect viewportRect = {};
+  };
+  std::unordered_map<float, ScaleDirtyRects> rectsByScale = {};
   std::vector<TileKey> dirtyKeys = {};
   for (auto& key : tilePool->keys()) {
     if (key.rasterScale == zoomScale) {
@@ -910,15 +961,32 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     }
     auto result = rectsByScale.find(key.rasterScale);
     if (result == rectsByScale.end()) {
-      auto scaleDirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(key.rasterScale));
-      result = rectsByScale.emplace(key.rasterScale, std::move(scaleDirtyRects)).first;
+      ScaleDirtyRects rects = {};
+      rects.dirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(key.rasterScale));
+      rects.viewportRect = viewportRect;
+      rects.viewportRect.scale(key.rasterScale / zoomScale, key.rasterScale / zoomScale);
+      result = rectsByScale.emplace(key.rasterScale, std::move(rects)).first;
     }
     auto tileRect =
         Rect::MakeXYWH(key.tileX * _tileSize, key.tileY * _tileSize, _tileSize, _tileSize);
-    for (auto& dirtyRect : result->second) {
-      if (Rect::Intersects(tileRect, dirtyRect)) {
-        dirtyKeys.push_back(key);
-        break;
+    auto& rects = result->second;
+    if (!IntersectsAnyRect(tileRect, rects.dirtyRects)) {
+      continue;
+    }
+    auto isShown =
+        !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, treeLevelCount);
+    if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
+      dirtyKeys.push_back(key);
+      continue;
+    }
+    auto tile = tilePool->find(key);
+    for (auto& dirtyRect : rects.dirtyRects) {
+      auto drawRect = tileRect;
+      if (drawRect.intersect(dirtyRect)) {
+        DrawTask task(tile, _tileSize, drawRect);
+        task.setRasterScale(key.rasterScale);
+        task.setCoversTiles(drawRect == tileRect);
+        tileTasks->push_back(std::move(task));
       }
     }
   }
@@ -1070,15 +1138,24 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           uncoveredRects.push_back(gridRect);
         }
       }
-      // Pass 1: cells without any fallback are rasterized regardless of the budget, or they would
-      // show the background. The coarsest level is used because it needs the fewest tiles: the
-      // cost of a tile is dominated by the layers it intersects rather than by its area, and a
-      // large layer is drawn again for every tile it reaches. Fast mode accepts the background
-      // instead, so the frame that changes the zoom does not pay for tiles the budget skipped.
-      if (!uncoveredRects.empty() && _tileUpdateMode != TileUpdateMode::Fast) {
+      // Pass 1: cells without any fallback are rasterized with the coarsest level, because it needs
+      // the fewest tiles: the cost of a tile is dominated by the layers it intersects rather than by
+      // its area, and a large layer is drawn again for every tile it reaches. Smooth rasterizes all
+      // of them regardless of the budget, or the cells would show the background. Fast spends the
+      // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
+      // keeps the background under the ones it skips.
+      if (!uncoveredRects.empty()) {
         auto& coarsest = coverages.back();
-        rasterizeTreeTiles(surface, CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize),
-                           &coarsest, tileTasks);
+        auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
+        if (_tileUpdateMode == TileUpdateMode::Fast) {
+          if (cells.size() > static_cast<size_t>(refineBudget)) {
+            cells.resize(static_cast<size_t>(refineBudget));
+          }
+          refineBudget -=
+              static_cast<int>(rasterizeTreeTiles(surface, cells, &coarsest, tileTasks));
+        } else {
+          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks);
+        }
       }
       // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels
       // first, so the screen sharpens evenly instead of one cell at a time.
@@ -1146,7 +1223,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       const bool mayRefine = tileTasks->empty();
       const bool gridComplete = missingGrids.empty();
       // Once the grid is complete, the budget tops up the retained levels from the second coarsest
-      // down to L. The coarsest level itself is left to pass 1.
+      // down to L. The coarsest level is left to pass 1, which draws it on the spot when a zoom
+      // leaves cells uncovered.
       auto chainBudget = gridComplete ? std::max(_maxTilesRefinedPerFrame, 0) : 0;
       size_t chainRefined = 0;
       if (mayRefine) {
