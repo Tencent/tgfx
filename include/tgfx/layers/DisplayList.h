@@ -278,9 +278,11 @@ class DisplayList {
    * tiled rendering mode and is ignored when tileUpdateMode() is TileUpdateMode::Immediate. While
    * the viewport stays still, the budget rasterizes the missing tiles and prepares fallbacks for
    * later zoom. While it zooms or pans, the budget instead sharpens the displayed fallbacks one
-   * step at a time, coarse first. Fallbacks rasterized because nothing covers a missing tile do not
-   * count against the budget in TileUpdateMode::Smooth. Higher values fill the screen faster during
-   * zoom and pan at the cost of per-frame GPU load; lower values prioritize stable frame rate.
+   * step at a time, coarse first. Areas nothing covers yet are rasterized with the coarsest level:
+   * TileUpdateMode::Smooth does that without spending the budget, while TileUpdateMode::Fast spends
+   * it, so the areas the budget does not reach keep the background. Higher values fill the screen
+   * faster during zoom and pan at the cost of per-frame GPU load; lower values prioritize stable
+   * frame rate.
    */
   int maxTilesRefinedPerFrame() const {
     return _maxTilesRefinedPerFrame;
@@ -349,7 +351,10 @@ class DisplayList {
   bool hasContentChanged() const;
 
   /**
-   * Renders the display list onto the given surface.
+   * Renders the display list onto the given surface. The draws are recorded, so the caller submits
+   * them as it presents the surface, typically once per frame with Context::flushAndSubmit(). Many
+   * frames recorded into one submission can exceed what a driver takes in a single command buffer,
+   * and a driver that drops that submission leaves the whole surface unpainted.
    * @param surface The surface to render the display list on.
    * @param autoClear If true, the surface will be cleared before rendering the display list.
    * Otherwise, the display list will be rendered over the existing content.
