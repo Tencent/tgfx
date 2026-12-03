@@ -178,6 +178,25 @@ class DrawTask {
   }
 };
 
+/**
+ * The backdrop one raster scale samples. A frame has at most a handful of scales, so looking one up
+ * is a linear scan.
+ */
+struct ScaleCapture {
+  float rasterScale = 0.0f;
+  std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
+};
+
+static BackgroundSnapshotMap* FindScaleSnapshots(const std::vector<ScaleCapture>& scaleCaptures,
+                                                 float rasterScale) {
+  for (auto& capture : scaleCaptures) {
+    if (capture.rasterScale == rasterScale) {
+      return capture.snapshots.get();
+    }
+  }
+  return nullptr;
+}
+
 static std::vector<Rect> GetNonIntersectingRects(const Rect& a, const Rect& b) {
   std::vector<Rect> rects = {};
   auto leftRect = Rect::MakeLTRB(a.left, a.top, b.left, b.bottom);
@@ -802,22 +821,19 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     return renderDirect(surface, autoClear);
   }
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  std::vector<std::unique_ptr<BackgroundSnapshotMap>> scaleSnapshots = {};
-  std::vector<int> taskSnapshotIndex = {};
-  captureBackgroundsByScale(surface, tileTasks, &scaleSnapshots, &taskSnapshotIndex);
-  auto dirtyRects = drawTileTasks(tileTasks, scaleSnapshots, taskSnapshotIndex, surface, zoomScale);
+  std::vector<ScaleCapture> scaleCaptures = {};
+  captureBackgroundsByScale(surface, tileTasks, &scaleCaptures);
+  auto dirtyRects = drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale);
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
   return dirtyRects;
 }
 
-void DisplayList::captureBackgroundsByScale(
-    Surface* surface, const std::vector<DrawTask>& tileTasks,
-    std::vector<std::unique_ptr<BackgroundSnapshotMap>>* scaleSnapshots,
-    std::vector<int>* taskSnapshotIndex) const {
+void DisplayList::captureBackgroundsByScale(Surface* surface,
+                                            const std::vector<DrawTask>& tileTasks,
+                                            std::vector<ScaleCapture>* scaleCaptures) const {
   // Each capture serves all tiles of one raster scale, so a tile is captured with the density it
   // is drawn with.
-  scaleSnapshots->clear();
-  taskSnapshotIndex->assign(tileTasks.size(), -1);
+  scaleCaptures->clear();
   if (_root->hasBackgroundStyle(1.0f)) {
     // Group by scale first: one capture transform cannot serve two raster scales.
     std::vector<std::pair<float, std::vector<size_t>>> groups = {};
@@ -849,26 +865,18 @@ void DisplayList::captureBackgroundsByScale(
       // style samples inside the rects it covers, so a capture spanning more than the tiles that
       // need it costs the surface, not the drawing.
       auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale));
-      auto snapshotIndex = static_cast<int>(scaleSnapshots->size());
-      scaleSnapshots->push_back(std::move(map));
-      for (auto index : group.second) {
-        (*taskSnapshotIndex)[index] = snapshotIndex;
-      }
+      scaleCaptures->push_back({rasterScale, std::move(map)});
     }
   }
 }
 
-std::vector<Rect> DisplayList::drawTileTasks(
-    const std::vector<DrawTask>& tileTasks,
-    const std::vector<std::unique_ptr<BackgroundSnapshotMap>>& scaleSnapshots,
-    const std::vector<int>& taskSnapshotIndex, Surface* surface, float zoomScale) {
+std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTasks,
+                                             const std::vector<ScaleCapture>& scaleCaptures,
+                                             Surface* surface, float zoomScale) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
-  for (size_t taskIndex = 0; taskIndex < tileTasks.size(); ++taskIndex) {
-    const auto& task = tileTasks[taskIndex];
-    auto snapshotIndex = taskSnapshotIndex[taskIndex];
-    auto* snapshots =
-        snapshotIndex >= 0 ? scaleSnapshots[static_cast<size_t>(snapshotIndex)].get() : nullptr;
+  for (auto& task : tileTasks) {
+    auto* snapshots = FindScaleSnapshots(scaleCaptures, task.rasterScale());
     auto hasContent = drawTileTask(task, snapshots);
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);

@@ -29,6 +29,7 @@ class TilePool;
 class BlankTileSet;
 class DrawTask;
 struct BackgroundSnapshotMap;
+struct ScaleCapture;
 struct TreeLevelCoverage;
 
 /**
@@ -430,15 +431,12 @@ class DisplayList {
 
   bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const;
 
-  void captureBackgroundsByScale(
-      Surface* surface, const std::vector<DrawTask>& tileTasks,
-      std::vector<std::unique_ptr<BackgroundSnapshotMap>>* scaleSnapshots,
-      std::vector<int>* taskSnapshotIndex) const;
+  void captureBackgroundsByScale(Surface* surface, const std::vector<DrawTask>& tileTasks,
+                                 std::vector<ScaleCapture>* scaleCaptures) const;
 
-  std::vector<Rect> drawTileTasks(
-      const std::vector<DrawTask>& tileTasks,
-      const std::vector<std::unique_ptr<BackgroundSnapshotMap>>& scaleSnapshots,
-      const std::vector<int>& taskSnapshotIndex, Surface* surface, float zoomScale);
+  std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
+                                  const std::vector<ScaleCapture>& scaleCaptures, Surface* surface,
+                                  float zoomScale);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
