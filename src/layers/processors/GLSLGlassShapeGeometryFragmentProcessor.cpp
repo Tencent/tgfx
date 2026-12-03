@@ -18,10 +18,10 @@
 
 #include "GLSLGlassShapeGeometryFragmentProcessor.h"
 #include <cmath>
-#include "gpu/ops/GlassSFDEllipseOp.h"
-#include "gpu/ops/GlassSDFRoundedOp.h"
-#include "gpu/ops/GlassUDFGeometryOp.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/GlassSDFRoundedOp.h"
+#include "gpu/ops/GlassSFDEllipseOp.h"
+#include "gpu/ops/GlassUDFGeometryOp.h"
 
 namespace tgfx {
 namespace {}  // namespace
@@ -43,8 +43,7 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the whole shape computation (SDF, edge band, offset
   // distance, corner compensation, direction blend) lives in the two shared functions, and the
   // compile-time shape choice picks the one this draw uses.
-  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("input or output value");
+  if (!RequireInputOutput(args)) {
     return;
   }
   auto ir = args.irBuilder;
@@ -122,14 +121,13 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto edgeMaskUV = FragmentUniform<Float4>(ir, GlassUDFGeometryOp::GlassEdgeMaskUV);
   const auto gradientRadius = FragmentUniform<Float1>(ir, GlassUDFGeometryOp::GlassGradientRadius);
   const auto lightDir = FragmentUniform<Float2>(ir, GlassUDFGeometryOp::GlassLightDir);
-  ir->StoreOutput(
-      args.outputValue,
-      GlassUDFGeometryOp::Emit(ir, Value<Texture2D>::Make(ir, maskSampler),
-                               Value<Texture2D>::Make(ir, edgeSampler),
-                               Value<Float4>::Make(ir, args.inputValue), shapeP0, shapeP1,
-                               fineMaskUV, edgeSpan, edgeMaskUV, gradientRadius, lightDir,
-                               enableEdgeLighting ? 1 : 0)
-          .id());
+  ir->StoreOutput(args.outputValue,
+                  GlassUDFGeometryOp::Emit(ir, Value<Texture2D>::Make(ir, maskSampler),
+                                           Value<Texture2D>::Make(ir, edgeSampler),
+                                           Value<Float4>::Make(ir, args.inputValue), shapeP0,
+                                           shapeP1, fineMaskUV, edgeSpan, edgeMaskUV,
+                                           gradientRadius, lightDir, enableEdgeLighting ? 1 : 0)
+                      .id());
 }
 
 void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
@@ -140,7 +138,8 @@ void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
   fragmentUniformData->setData(
       "GlassShapeP1", std::array<float, 4>{params.refractionFactor, params.splay,
                                            params.glassThickness, params.edgeBandLayerPixels});
-  fragmentUniformData->setData(GlassUDFGeometryOp::GlassGradientRadius, params.gradientSampleRadiusLayerPixels);
+  fragmentUniformData->setData(GlassUDFGeometryOp::GlassGradientRadius,
+                               params.gradientSampleRadiusLayerPixels);
   fragmentUniformData->setData(GlassUDFGeometryOp::GlassEdgeSpan,
                                std::array<float, 2>{params.edgeSpanX, params.edgeSpanY});
   float lightAngle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;

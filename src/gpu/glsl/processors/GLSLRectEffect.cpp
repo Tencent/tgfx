@@ -58,8 +58,7 @@ GLSLRectEffect::GLSLRectEffect(const Rect& localRect, const Matrix& deviceToLoca
 }
 
 void GLSLRectEffect::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("input or output value");
+  if (!RequireInputOutput(args)) {
     return;
   }
   auto ir = args.irBuilder;

@@ -32,7 +32,11 @@ namespace {
 namespace tgfx {
 ;
 
-static constexpr int MaxIntervals = 8;
+static constexpr int MaxIntervals = UnrolledBinaryGradientColorizer::kSlotCount;
+/// The mirror's parameter table names the slots: color and intervalCount come first, then the
+/// eight scale slots followed by the eight bias slots.
+static constexpr uint32_t kScaleSlotBase = 2;
+static constexpr uint32_t kBiasSlotBase = kScaleSlotBase + 8;
 
 PlacementPtr<UnrolledBinaryGradientColorizer> UnrolledBinaryGradientColorizer::Make(
     BlockAllocator* allocator, const Color* colors, const float* positions, int count) {
@@ -104,177 +108,62 @@ GLSLUnrolledBinaryGradientColorizer::GLSLUnrolledBinaryGradientColorizer(
 }
 
 void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("input or output value");
+  if (!RequireInputOutput(args)) {
     return;
   }
   auto* ir = args.irBuilder;
-  auto uniformValue = [&](ValueID value) -> Value<Float4> {
-    if (value == INVALID_VALUE_ID) {
+  // A slot the interval count excludes stays invalid (the Value default), so the call substitutes
+  // zero for it below. A raw ValueID array zero-initialized here would read as a real value id.
+  auto uniformValue = [&](Value<Float4> value) -> Value<Float4> {
+    if (value.id() == INVALID_VALUE_ID) {
       return Value<Float4>::Make(ir, ConstantVec4(ir, 0.0f));
     }
-    return Value<Float4>::Make(ir, value);
+    return value;
   };
-  const auto thresholds1_7 =
-      FragmentUniform(ir, UnrolledBinaryGradientOp::thresholds1_7, SLType::Float4);
-  const auto thresholds9_13 =
-      FragmentUniform(ir, UnrolledBinaryGradientOp::thresholds9_13, SLType::Float4);
-  ValueID scale0_1 = INVALID_VALUE_ID;
-  ValueID scale2_3 = INVALID_VALUE_ID;
-  ValueID scale4_5 = INVALID_VALUE_ID;
-  ValueID scale6_7 = INVALID_VALUE_ID;
-  ValueID scale8_9 = INVALID_VALUE_ID;
-  ValueID scale10_11 = INVALID_VALUE_ID;
-  ValueID scale12_13 = INVALID_VALUE_ID;
-  ValueID scale14_15 = INVALID_VALUE_ID;
-  ValueID bias0_1 = INVALID_VALUE_ID;
-  ValueID bias2_3 = INVALID_VALUE_ID;
-  ValueID bias4_5 = INVALID_VALUE_ID;
-  ValueID bias6_7 = INVALID_VALUE_ID;
-  ValueID bias8_9 = INVALID_VALUE_ID;
-  ValueID bias10_11 = INVALID_VALUE_ID;
-  ValueID bias12_13 = INVALID_VALUE_ID;
-  ValueID bias14_15 = INVALID_VALUE_ID;
-  if (intervalCount > 0) {
-    scale0_1 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale0_1, SLType::Float4);
+  const auto thresholds1_7 = FragmentUniform<Float4>(ir, UnrolledBinaryGradientOp::thresholds1_7);
+  const auto thresholds9_13 = FragmentUniform<Float4>(ir, UnrolledBinaryGradientOp::thresholds9_13);
+  Value<Float4> scaleSlots[kSlotCount];
+  Value<Float4> biasSlots[kSlotCount];
+  for (int i = 0; i < kSlotCount; ++i) {
+    if (intervalCount > i) {
+      scaleSlots[i] = FragmentUniform<Float4>(
+          ir, UnrolledBinaryGradientOp::kParams[kScaleSlotBase + static_cast<uint32_t>(i)].name);
+    }
   }
-  if (intervalCount > 1) {
-    scale2_3 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale2_3, SLType::Float4);
-  }
-  if (intervalCount > 2) {
-    scale4_5 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale4_5, SLType::Float4);
-  }
-  if (intervalCount > 3) {
-    scale6_7 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale6_7, SLType::Float4);
-  }
-  if (intervalCount > 4) {
-    scale8_9 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale8_9, SLType::Float4);
-  }
-  if (intervalCount > 5) {
-    scale10_11 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale10_11, SLType::Float4);
-  }
-  if (intervalCount > 6) {
-    scale12_13 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale12_13, SLType::Float4);
-  }
-  if (intervalCount > 7) {
-    scale14_15 = FragmentUniform(ir, UnrolledBinaryGradientOp::scale14_15, SLType::Float4);
-  }
-  if (intervalCount > 0) {
-    bias0_1 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias0_1, SLType::Float4);
-  }
-  if (intervalCount > 1) {
-    bias2_3 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias2_3, SLType::Float4);
-  }
-  if (intervalCount > 2) {
-    bias4_5 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias4_5, SLType::Float4);
-  }
-  if (intervalCount > 3) {
-    bias6_7 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias6_7, SLType::Float4);
-  }
-  if (intervalCount > 4) {
-    bias8_9 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias8_9, SLType::Float4);
-  }
-  if (intervalCount > 5) {
-    bias10_11 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias10_11, SLType::Float4);
-  }
-  if (intervalCount > 6) {
-    bias12_13 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias12_13, SLType::Float4);
-  }
-  if (intervalCount > 7) {
-    bias14_15 = FragmentUniform(ir, UnrolledBinaryGradientOp::bias14_15, SLType::Float4);
+  for (int i = 0; i < kSlotCount; ++i) {
+    if (intervalCount > i) {
+      biasSlots[i] = FragmentUniform<Float4>(
+          ir, UnrolledBinaryGradientOp::kParams[kBiasSlotBase + static_cast<uint32_t>(i)].name);
+    }
   }
   const auto result = UnrolledBinaryGradientOp::Emit(
-      ir, Value<Float4>::Make(ir, args.inputValue), intervalCount, uniformValue(scale0_1),
-      uniformValue(scale2_3), uniformValue(scale4_5), uniformValue(scale6_7),
-      uniformValue(scale8_9), uniformValue(scale10_11), uniformValue(scale12_13),
-      uniformValue(scale14_15), uniformValue(bias0_1), uniformValue(bias2_3), uniformValue(bias4_5),
-      uniformValue(bias6_7), uniformValue(bias8_9), uniformValue(bias10_11),
-      uniformValue(bias12_13), uniformValue(bias14_15), uniformValue(thresholds1_7),
-      uniformValue(thresholds9_13));
+      ir, Value<Float4>::Make(ir, args.inputValue), intervalCount, uniformValue(scaleSlots[0]),
+      uniformValue(scaleSlots[1]), uniformValue(scaleSlots[2]), uniformValue(scaleSlots[3]),
+      uniformValue(scaleSlots[4]), uniformValue(scaleSlots[5]), uniformValue(scaleSlots[6]),
+      uniformValue(scaleSlots[7]), uniformValue(biasSlots[0]), uniformValue(biasSlots[1]),
+      uniformValue(biasSlots[2]), uniformValue(biasSlots[3]), uniformValue(biasSlots[4]),
+      uniformValue(biasSlots[5]), uniformValue(biasSlots[6]), uniformValue(biasSlots[7]),
+      uniformValue(thresholds1_7), uniformValue(thresholds9_13));
   ir->StoreOutput(args.outputValue, result.id());
 }
 
 void GLSLUnrolledBinaryGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  if (intervalCount > 0) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale0_1,
-        std::array<float, 4>{scale0_1.red, scale0_1.green, scale0_1.blue, scale0_1.alpha});
+  for (int i = 0; i < kSlotCount; ++i) {
+    if (intervalCount > i) {
+      const auto& scale = scales[i];
+      fragmentUniformData->setData(
+          UnrolledBinaryGradientOp::kParams[kScaleSlotBase + static_cast<uint32_t>(i)].name,
+          std::array<float, 4>{scale.red, scale.green, scale.blue, scale.alpha});
+    }
   }
-  if (intervalCount > 1) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale2_3,
-        std::array<float, 4>{scale2_3.red, scale2_3.green, scale2_3.blue, scale2_3.alpha});
-  }
-  if (intervalCount > 2) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale4_5,
-        std::array<float, 4>{scale4_5.red, scale4_5.green, scale4_5.blue, scale4_5.alpha});
-  }
-  if (intervalCount > 3) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale6_7,
-        std::array<float, 4>{scale6_7.red, scale6_7.green, scale6_7.blue, scale6_7.alpha});
-  }
-  if (intervalCount > 4) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale8_9,
-        std::array<float, 4>{scale8_9.red, scale8_9.green, scale8_9.blue, scale8_9.alpha});
-  }
-  if (intervalCount > 5) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale10_11,
-        std::array<float, 4>{scale10_11.red, scale10_11.green, scale10_11.blue, scale10_11.alpha});
-  }
-  if (intervalCount > 6) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale12_13,
-        std::array<float, 4>{scale12_13.red, scale12_13.green, scale12_13.blue, scale12_13.alpha});
-  }
-  if (intervalCount > 7) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::scale14_15,
-        std::array<float, 4>{scale14_15.red, scale14_15.green, scale14_15.blue, scale14_15.alpha});
-  }
-  if (intervalCount > 0) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias0_1,
-        std::array<float, 4>{bias0_1.red, bias0_1.green, bias0_1.blue, bias0_1.alpha});
-  }
-  if (intervalCount > 1) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias2_3,
-        std::array<float, 4>{bias2_3.red, bias2_3.green, bias2_3.blue, bias2_3.alpha});
-  }
-  if (intervalCount > 2) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias4_5,
-        std::array<float, 4>{bias4_5.red, bias4_5.green, bias4_5.blue, bias4_5.alpha});
-  }
-  if (intervalCount > 3) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias6_7,
-        std::array<float, 4>{bias6_7.red, bias6_7.green, bias6_7.blue, bias6_7.alpha});
-  }
-  if (intervalCount > 4) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias8_9,
-        std::array<float, 4>{bias8_9.red, bias8_9.green, bias8_9.blue, bias8_9.alpha});
-  }
-  if (intervalCount > 5) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias10_11,
-        std::array<float, 4>{bias10_11.red, bias10_11.green, bias10_11.blue, bias10_11.alpha});
-  }
-  if (intervalCount > 6) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias12_13,
-        std::array<float, 4>{bias12_13.red, bias12_13.green, bias12_13.blue, bias12_13.alpha});
-  }
-  if (intervalCount > 7) {
-    fragmentUniformData->setData(
-        UnrolledBinaryGradientOp::bias14_15,
-        std::array<float, 4>{bias14_15.red, bias14_15.green, bias14_15.blue, bias14_15.alpha});
+  for (int i = 0; i < kSlotCount; ++i) {
+    if (intervalCount > i) {
+      const auto& bias = biases[i];
+      fragmentUniformData->setData(
+          UnrolledBinaryGradientOp::kParams[kBiasSlotBase + static_cast<uint32_t>(i)].name,
+          std::array<float, 4>{bias.red, bias.green, bias.blue, bias.alpha});
+    }
   }
   fragmentUniformData->setData(UnrolledBinaryGradientOp::thresholds1_7,
                                std::array<float, 4>{thresholds1_7.left, thresholds1_7.top,

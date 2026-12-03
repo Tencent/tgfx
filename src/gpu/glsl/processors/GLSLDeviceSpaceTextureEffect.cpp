@@ -48,8 +48,7 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
     args.irBuilder->MarkFailed("the device-space sampler swizzle has no read code");
     return;
   }
-  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("input or output value");
+  if (!RequireInputOutput(args)) {
     return;
   }
   {

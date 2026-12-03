@@ -29,6 +29,32 @@
 #include "gpu/ops/blend/XpBlendOps.h"
 
 namespace tgfx {
+namespace {
+
+/// One BlendFormula output-type selection expressed as IR. The primary and the secondary output
+/// use the same set of transforms, so both switches collapse onto this one function.
+ValueID BlendOutputIR(ProgramIRBuilder* ir, BlendFormula::OutputType type, ValueID srcValue,
+                      ValueID covValue, ValueID oneVec, ValueID zeroVec) {
+  switch (type) {
+    case BlendFormula::OutputType::None:
+      return zeroVec;
+    case BlendFormula::OutputType::Coverage:
+      return covValue;
+    case BlendFormula::OutputType::Modulate:
+      return Mul(ir, srcValue, covValue);
+    case BlendFormula::OutputType::SAModulate:
+      return Mul(ir, ir->CreateSwizzle(srcValue, "aaaa"), covValue);
+    case BlendFormula::OutputType::ISAModulate:
+      return Mul(ir, ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(srcValue, "aaaa")),
+                 covValue);
+    case BlendFormula::OutputType::ISCModulate:
+      return Mul(ir, ir->CreateBinary(IRBinaryOp::Sub, oneVec, srcValue), covValue);
+  }
+  return zeroVec;
+}
+
+}  // namespace
+
 PlacementPtr<PorterDuffXferProcessor> PorterDuffXferProcessor::Make(BlockAllocator* allocator,
                                                                     BlendMode blend,
                                                                     DstTextureInfo dstTextureInfo) {
@@ -102,56 +128,12 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       const auto one = ir->CreateConstant(1.0f);
       const auto oneVec = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
       const auto zeroVec = ConstantVec4(ir, 0.0f);
-      ValueID primary = srcValue;
-      switch (formula.primaryOutputType()) {
-        case BlendFormula::OutputType::None:
-          primary = zeroVec;
-          break;
-        case BlendFormula::OutputType::Coverage:
-          primary = covValue;
-          break;
-        case BlendFormula::OutputType::Modulate:
-          primary = Mul(ir, srcValue, covValue);
-          break;
-        case BlendFormula::OutputType::SAModulate:
-          primary = Mul(ir, ir->CreateSwizzle(srcValue, "aaaa"), covValue);
-          break;
-        case BlendFormula::OutputType::ISAModulate:
-          primary = ir->CreateBinary(
-              IRBinaryOp::Mul,
-              ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(srcValue, "aaaa")),
-              covValue);
-          break;
-        case BlendFormula::OutputType::ISCModulate:
-          primary = Mul(ir, ir->CreateBinary(IRBinaryOp::Sub, oneVec, srcValue), covValue);
-          break;
-      }
+      const auto primary =
+          BlendOutputIR(ir, formula.primaryOutputType(), srcValue, covValue, oneVec, zeroVec);
       // The dual-source coefficient modes read a second stage output; the blend formula names its
       // transform with the same output-type set as the primary one.
-      ValueID secondary = zeroVec;
-      switch (formula.secondaryOutputType()) {
-        case BlendFormula::OutputType::None:
-          break;
-        case BlendFormula::OutputType::Coverage:
-          secondary = covValue;
-          break;
-        case BlendFormula::OutputType::Modulate:
-          secondary = Mul(ir, srcValue, covValue);
-          break;
-        case BlendFormula::OutputType::SAModulate:
-          secondary = Mul(ir, ir->CreateSwizzle(srcValue, "aaaa"), covValue);
-          break;
-        case BlendFormula::OutputType::ISAModulate:
-          secondary = ir->CreateBinary(
-              IRBinaryOp::Mul,
-              ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(srcValue, "aaaa")),
-              covValue);
-          break;
-        case BlendFormula::OutputType::ISCModulate:
-          secondary = ir->CreateBinary(
-              IRBinaryOp::Mul, ir->CreateBinary(IRBinaryOp::Sub, oneVec, srcValue), covValue);
-          break;
-      }
+      const auto secondary =
+          BlendOutputIR(ir, formula.secondaryOutputType(), srcValue, covValue, oneVec, zeroVec);
       const auto applyFactor = [&](ValueID base, BlendFactor factor) -> ValueID {
         switch (factor) {
           case BlendFactor::Zero:

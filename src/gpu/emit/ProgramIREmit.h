@@ -28,12 +28,23 @@
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ops/KernelWeight2Op.h"
 #include "gpu/ops/KernelWeightOp.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/GeometryProcessor.h"
 
 namespace tgfx {
 
 /// The shared IR emission templates: the statement shapes every processor used to copy by hand.
 /// One place per template, so a change (a new uniform, a type fix) lands once instead of N times.
+
+/// The shared entry guard of a fragment processor's emission: the input and output values must be
+/// present before the body can run.
+inline bool RequireInputOutput(FragmentProcessor::EmitArgs& args) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
+    args.irBuilder->ReportMissing("input or output value");
+    return false;
+  }
+  return true;
+}
 
 /// A vec4 with the scalar in every component.
 inline ValueID Splat4(ProgramIRBuilder* ir, ValueID scalar) {
@@ -227,26 +238,18 @@ inline ValueID emitWeightedTapLoop(
   const auto childValue = childEvaluator(tapCoordValue);
   // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
   // offset parameter is a float, so the loop counter converts first.
-  const auto weight = KernelWeightOp::Emit(
-                          ir, Value<Float4>::Make(ir, kernelSlots[0]),
-      Value<Float4>::Make(ir, kernelSlots[1]),
-      Value<Float4>::Make(ir, kernelSlots[2]),
-      Value<Float4>::Make(ir, kernelSlots[3]),
-      Value<Float4>::Make(ir, kernelSlots[4]),
-      Value<Float4>::Make(ir, kernelSlots[5]),
-      Value<Float4>::Make(ir, kernelSlots[6]),
-      Value<Float4>::Make(ir, kernelSlots[7]),
-      Value<Float4>::Make(ir, kernelSlots[8]),
-      Value<Float4>::Make(ir, kernelSlots[9]),
-      Value<Float4>::Make(ir, kernelSlots[10]),
-      Value<Float4>::Make(ir, kernelSlots[11]),
-      Value<Float4>::Make(ir, kernelSlots[12]),
-      Value<Float4>::Make(ir, kernelSlots[13]),
-      Value<Float4>::Make(ir, kernelSlots[14]),
-      Value<Float4>::Make(ir, kernelSlots[15]),
-      Value<Float4>::Make(ir, kernelSlots[16]),
-                          Value<Float1>::Make(ir, indexFloat))
-                          .id();
+  const auto weight =
+      KernelWeightOp::Emit(
+          ir, Value<Float4>::Make(ir, kernelSlots[0]), Value<Float4>::Make(ir, kernelSlots[1]),
+          Value<Float4>::Make(ir, kernelSlots[2]), Value<Float4>::Make(ir, kernelSlots[3]),
+          Value<Float4>::Make(ir, kernelSlots[4]), Value<Float4>::Make(ir, kernelSlots[5]),
+          Value<Float4>::Make(ir, kernelSlots[6]), Value<Float4>::Make(ir, kernelSlots[7]),
+          Value<Float4>::Make(ir, kernelSlots[8]), Value<Float4>::Make(ir, kernelSlots[9]),
+          Value<Float4>::Make(ir, kernelSlots[10]), Value<Float4>::Make(ir, kernelSlots[11]),
+          Value<Float4>::Make(ir, kernelSlots[12]), Value<Float4>::Make(ir, kernelSlots[13]),
+          Value<Float4>::Make(ir, kernelSlots[14]), Value<Float4>::Make(ir, kernelSlots[15]),
+          Value<Float4>::Make(ir, kernelSlots[16]), Value<Float1>::Make(ir, indexFloat))
+          .id();
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
   const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);

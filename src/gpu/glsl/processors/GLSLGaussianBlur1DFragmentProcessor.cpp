@@ -22,6 +22,12 @@
 #include <string>
 #include <string_view>
 #include "gpu/ops/GaussianBlur1DOp.h"
+
+namespace {
+// The mirror's parameter index of the first kernel slot: the sampler, the coordinates, the tiled
+// read inputs and the baked flags come before it, in signature order.
+constexpr uint32_t kKernelSlotBase = 14;
+}  // namespace
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
@@ -67,12 +73,16 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots. The set registers for every program form (the linked call and
   // the inline loop both read it through tgfxKernelWeight), so it runs before the path split.
-  const auto tapStepValue = FragmentUniform(irForUniforms, "tapStep", SLType::Float2);
-  const auto tapRadiusValue = FragmentUniform(irForUniforms, "tapRadius", SLType::Int);
+  const auto tapStepValue =
+      FragmentUniform(irForUniforms, GaussianBlur1DOp::tapStep, SLType::Float2);
+  const auto tapRadiusValue =
+      FragmentUniform(irForUniforms, GaussianBlur1DOp::tapRadius, SLType::Int);
   ValueID kernelSlots[KERNEL_VEC4_COUNT] = {};
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
-    kernelSlots[index] =
-        FragmentUniform(irForUniforms, "kernelSlot" + std::to_string(index), SLType::Float4);
+    kernelSlots[index] = FragmentUniform(
+        irForUniforms,
+        GaussianBlur1DOp::kParams[kKernelSlotBase + static_cast<uint32_t>(index)].name,
+        SLType::Float4);
   }
 
   // The tap loop expresses itself as one call when the child's whole composition is a single
@@ -131,35 +141,34 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
             TiledFlags(TiledReadFlag::BorderLinearX) | TiledFlags(TiledReadFlag::BorderLinearY);
         const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
         const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
-        const auto result = GaussianBlur1DOp::Emit(
-                                args.irBuilder,
-                                Value<Texture2D>::Make(args.irBuilder, samplerValue),
-                                Value<HighpFloat2>::Make(args.irBuilder, coordValue),
-                                Value<HighpFloat2>::Make(args.irBuilder, tapStepValue),
-                                Value<IntSlot>::Make(args.irBuilder, tapRadiusValue),
-                                Value<Float4>::Make(args.irBuilder, subsetValue), 0, tiledSource,
-                                modeX, modeY, Value<Float4>::Make(args.irBuilder, subsetValue),
-                                Value<Float4>::Make(args.irBuilder, clampValue),
-                                Value<HighpFloat2>::Make(args.irBuilder, dimensionValue), seamBlend,
-                                borderPass,
-                                Value<Float4>::Make(args.irBuilder, kernelSlots[0]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[1]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[2]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[3]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[4]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[5]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[6]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[7]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[8]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[9]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[10]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[11]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[12]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[13]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[14]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[15]),
-            Value<Float4>::Make(args.irBuilder, kernelSlots[16]))
-                                .id();
+        const auto result =
+            GaussianBlur1DOp::Emit(
+                args.irBuilder, Value<Texture2D>::Make(args.irBuilder, samplerValue),
+                Value<HighpFloat2>::Make(args.irBuilder, coordValue),
+                Value<HighpFloat2>::Make(args.irBuilder, tapStepValue),
+                Value<IntSlot>::Make(args.irBuilder, tapRadiusValue),
+                Value<Float4>::Make(args.irBuilder, subsetValue), 0, tiledSource, modeX, modeY,
+                Value<Float4>::Make(args.irBuilder, subsetValue),
+                Value<Float4>::Make(args.irBuilder, clampValue),
+                Value<HighpFloat2>::Make(args.irBuilder, dimensionValue), seamBlend, borderPass,
+                Value<Float4>::Make(args.irBuilder, kernelSlots[0]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[1]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[2]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[3]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[4]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[5]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[6]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[7]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[8]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[9]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[10]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[11]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[12]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[13]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[14]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[15]),
+                Value<Float4>::Make(args.irBuilder, kernelSlots[16]))
+                .id();
         if (result == INVALID_VALUE_ID) {
           args.irBuilder->MarkFailed("the gaussian blur call could not be recorded");
           return;
@@ -217,11 +226,12 @@ void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   const auto packed = packedKernel();
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
     const size_t offset = static_cast<size_t>(index) * 4;
-    fragmentUniformData->setData("kernelSlot" + std::to_string(index),
-                                 std::array<float, 4>{packed[offset], packed[offset + 1],
-                                                      packed[offset + 2], packed[offset + 3]});
+    fragmentUniformData->setData(
+        GaussianBlur1DOp::kParams[kKernelSlotBase + static_cast<uint32_t>(index)].name,
+        std::array<float, 4>{packed[offset], packed[offset + 1], packed[offset + 2],
+                             packed[offset + 3]});
   }
-  fragmentUniformData->setData("tapStep", std::array<float, 2>{step.x, step.y});
-  fragmentUniformData->setData("tapRadius", getKernelRadius());
+  fragmentUniformData->setData(GaussianBlur1DOp::tapStep, std::array<float, 2>{step.x, step.y});
+  fragmentUniformData->setData(GaussianBlur1DOp::tapRadius, getKernelRadius());
 }
 }  // namespace tgfx

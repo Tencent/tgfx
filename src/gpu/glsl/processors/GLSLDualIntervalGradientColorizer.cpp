@@ -53,8 +53,7 @@ GLSLDualIntervalGradientColorizer::GLSLDualIntervalGradientColorizer(Color scale
 }
 
 void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("input or output value");
+  if (!RequireInputOutput(args)) {
     return;
   }
   const auto t =
