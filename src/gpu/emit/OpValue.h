@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <array>
+#include <string>
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
@@ -115,6 +117,12 @@ class Value {
     return id_;
   }
 
+  // The builder the value was created with; the expression operators below create their nodes
+  // through it. A handle copied from another program is the caller's error to avoid.
+  ProgramIRBuilder* builder() const {
+    return builder_;
+  }
+
   // Wraps an existing IR value; a type mismatch marks the program failed and returns the
   // invalid handle.
   static Value Make(ProgramIRBuilder* ir, ValueID id) {
@@ -125,19 +133,133 @@ class Value {
       }
       return Value();
     }
-    return Value(id);
+    return Value(ir, id);
   }
 
   // For results whose type the IR itself just checked (CreateCall's return value).
-  static Value Unchecked(ValueID id) {
-    return Value(id);
+  static Value Unchecked(ProgramIRBuilder* ir, ValueID id) {
+    return Value(ir, id);
   }
 
  private:
-  explicit Value(ValueID id) : id_(id) {
+  Value(ProgramIRBuilder* ir, ValueID id) : builder_(ir), id_(id) {
   }
+  ProgramIRBuilder* builder_ = nullptr;
   ValueID id_ = INVALID_VALUE_ID;
 };
+
+// The result tag of an arithmetic operation. Only the listed pairs are legal: a vector with its
+// own type or with the scalar, both orders. A missing specialization makes the mispaired
+// expression a compile error instead of a silently widened result.
+template <typename A, typename B>
+struct BinaryTag;
+template <>
+struct BinaryTag<Float1, Float1> {
+  using Type = Float1;
+};
+template <>
+struct BinaryTag<Float2, Float2> {
+  using Type = Float2;
+};
+template <>
+struct BinaryTag<Float3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct BinaryTag<Float1, Float2> {
+  using Type = Float2;
+};
+template <>
+struct BinaryTag<Float2, Float1> {
+  using Type = Float2;
+};
+template <>
+struct BinaryTag<Float1, Float3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float3, Float1> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float1, Float4> {
+  using Type = Float4;
+};
+template <>
+struct BinaryTag<Float4, Float1> {
+  using Type = Float4;
+};
+
+#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                 \
+  template <typename A, typename B>                                                        \
+  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,       \
+                                                               const Value<B>& right) {    \
+    using Result = typename BinaryTag<A, B>::Type;                                         \
+    return Value<Result>::Make(left.builder(),                                             \
+                               left.builder()->CreateBinary(IRBinaryOp::irOp, left.id(),   \
+                                                            right.id()));                  \
+  }
+
+TGFX_VALUE_BINARY_OP(+, Add)
+TGFX_VALUE_BINARY_OP(-, Sub)
+TGFX_VALUE_BINARY_OP(*, Mul)
+TGFX_VALUE_BINARY_OP(/, Div)
+
+#undef TGFX_VALUE_BINARY_OP
+
+/// A component selection of the given tag: Swizzle<Float2>(value, "xy").
+template <typename Tag, typename Source>
+inline Value<Tag> Swizzle(const Value<Source>& source, const std::string& mask) {
+  return Value<Tag>::Make(source.builder(), source.builder()->CreateSwizzle(source.id(), mask));
+}
+
+/// A scalar constant as a typed handle.
+inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
+  return Value<Float1>::Make(ir, ir->CreateConstant(value));
+}
+
+/// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
+/// keeps the builder and the type, so an assignment of another type does not compile.
+template <typename Tag>
+class Local {
+ public:
+  Local(ProgramIRBuilder* ir, const char* name)
+      : ir_(ir), value_(Value<Tag>::Make(
+                        ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High,
+                                            IRValueKind::Local, name))) {
+  }
+
+  Local(ProgramIRBuilder* ir, const char* name, const Value<Tag>& initial) : Local(ir, name) {
+    assign(initial);
+  }
+
+  void assign(const Value<Tag>& value) {
+    ir_->Assign({value_.id(), ""}, value.id());
+  }
+
+  Value<Tag> value() const {
+    return value_;
+  }
+
+ private:
+  ProgramIRBuilder* ir_;
+  Value<Tag> value_;
+};
+
+/// Wraps a fixed array of IR values with one tag: the call sites of the long operators (the blur
+/// kernel slots) read k[i] instead of repeating Value<T>::Make per argument.
+template <typename Tag, size_t N>
+inline std::array<Value<Tag>, N> TypedValues(ProgramIRBuilder* ir, const ValueID (&slots)[N]) {
+  std::array<Value<Tag>, N> values = {};
+  for (size_t i = 0; i < N; ++i) {
+    values[i] = Value<Tag>::Make(ir, slots[i]);
+  }
+  return values;
+}
 
 // One parameter of an operator declaration: the C++ side of one .inc signature line.
 struct OpParam {
@@ -178,7 +300,7 @@ inline ValueID EmitArg(ProgramIRBuilder* ir, int value) {
   List(TGFX_OP_NAME) static constexpr OpParam kParams[] = {List(TGFX_OP_ENTRY)};            \
   static constexpr uint32_t kParamCount = sizeof(kParams) / sizeof(kParams[0]);             \
   static Value<Return> Emit(ProgramIRBuilder* ir List(TGFX_OP_PARAM)) {                     \
-    return Value<Return>::Unchecked(ir->CreateCall(OperatorID::OpId, {List(TGFX_OP_ARG)})); \
+    return Value<Return>::Unchecked(ir, ir->CreateCall(OperatorID::OpId, {List(TGFX_OP_ARG)})); \
   }
 
 }  // namespace tgfx

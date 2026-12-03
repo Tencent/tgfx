@@ -90,22 +90,16 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
         ir->MarkFailed("the porter-duff dst sampler has no IR value");
         return;
       }
-      const auto upperLeft = FragmentUniform(ir, "DstTextureUpperLeft", SLType::Float2);
-      const auto coordScale = FragmentUniform(ir, "DstTextureCoordScale", SLType::Float2);
-      const auto fragXY = FragCoordXY(ir);
-      const auto shifted = ir->CreateBinary(IRBinaryOp::Sub, fragXY, upperLeft);
-      const auto dstCoord = Mul(ir, shifted, coordScale);
+      const auto upperLeft = FragmentUniform<Float2>(ir, "DstTextureUpperLeft");
+      const auto coordScale = FragmentUniform<Float2>(ir, "DstTextureCoordScale");
+      const auto dstCoord = (FragCoord2D(ir) - upperLeft) * coordScale;
       // The read lands in a named local: every blend form reads the destination more than once,
       // and the text route's single _dstColor sample is what the printed body must reproduce.
-      const auto dstSample = ir->CreateTextureSample(dstSampler, dstCoord, {}, swizzleCode);
-      const auto dstLocal =
-          ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "dstRead");
-      if (dstSample == INVALID_VALUE_ID || dstLocal == INVALID_VALUE_ID) {
-        ir->MarkFailed("the porter-duff dst read could not be recorded");
-        return;
-      }
-      ir->Assign({dstLocal, ""}, dstSample);
-      dstValue = dstLocal;
+      const auto dstRead = Local<Float4>(
+          ir, "dstRead",
+          Value<Float4>::Make(ir,
+                              ir->CreateTextureSample(dstSampler, dstCoord.id(), {}, swizzleCode)));
+      dstValue = dstRead.value().id();
     } else if (args.fragBuilder->getProgramInfo()
                    ->getContext()
                    ->shaderCaps()
