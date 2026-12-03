@@ -467,12 +467,214 @@ TEST(ProgramIRTest, ReadsDestinationColorFollowsTheRole) {
   EXPECT_TRUE(ReadsDestinationColor(builder.IR()));
   // Values without the role, even when read, keep the answer false.
   ProgramIRBuilder other = {};
-  const auto otherOut = other.InternValue("fragmentOutput", SLType::Float4, Precision::High,
-                                          IRValueKind::Local);
+  const auto otherOut =
+      other.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
   other.StoreOutput(otherOut, other.CreateConstant(1.0f));
   other.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "plain");
   EXPECT_FALSE(ReadsDestinationColor(other.IR()));
   (void)plain;
+}
+
+TEST(ProgramIRTest, RejectsBinaryOperandShapeMismatch) {
+  ProgramIRBuilder builder = {};
+  const auto left = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
+  const auto right = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local);
+  builder.CreateBinary(IRBinaryOp::Add, SLType::Float2, left, right);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("operand 1"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsBinaryMixOfIntegerAndFloat) {
+  ProgramIRBuilder builder = {};
+  const auto integer = builder.CreateIntConstant(1);
+  const auto number = builder.CreateConstant(1.0f);
+  builder.CreateBinary(IRBinaryOp::Add, SLType::Float, integer, number);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("mixes an integer"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsSwizzleResultWidthMismatch) {
+  ProgramIRBuilder builder = {};
+  const auto source = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
+  builder.CreateSwizzle(source, SLType::Float4, "x");
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("declares type"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsSwizzleOfAMatrix) {
+  ProgramIRBuilder builder = {};
+  const auto matrix = builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local);
+  builder.CreateSwizzle(matrix, SLType::Float, "x");
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("scalar or vector operand"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsIncompleteConstruct) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto two = builder.CreateConstant(2.0f);
+  builder.CreateConstruct(SLType::Float4, {one, two});
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("operands supply 2"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsVertexTargetInFragmentStatement) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto vertexLocal =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "position");
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.Assign({vertexLocal, ""}, one);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("the other stage created"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsVertexReadOfFragmentValue) {
+  ProgramIRBuilder builder = {};
+  const auto fragmentLocal =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
+  builder.SetStage(ShaderStage::Vertex);
+  const auto vertexLocal =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "position");
+  builder.Assign({vertexLocal, ""}, fragmentLocal);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("the other stage created"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsCrossStageExpressionArgument) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto edge =
+      builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "edge");
+  builder.SetStage(ShaderStage::Fragment);
+  builder.CreateSwizzle(edge, SLType::Float2, "xy");
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("reads the value 'edge'"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsMisorderedExpressionId) {
+  ProgramIRBuilder builder = {};
+  builder.CreateConstant(1.0f);
+  builder.IR().exprs[0].id = 99;
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("expression ids must match"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsPayloadKindMismatch) {
+  ProgramIRBuilder builder = {};
+  builder.CreateConstant(1.0f);
+  builder.IR().exprs[0].kind = IRExprKind::Swizzle;
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("carries another payload"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsDuplicateExpressionResult) {
+  ProgramIRBuilder builder = {};
+  builder.CreateConstant(1.0f);
+  const auto duplicate = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Expr);
+  builder.IR().values[duplicate].definingExpr = 0;
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("two values define expression 0"), std::string::npos);
+}
+
+TEST(ProgramIRTest, KeepsTheFirstFailure) {
+  ProgramIRBuilder builder = {};
+  builder.MarkFailed("the first failure");
+  builder.MarkFailed("the second failure");
+  EXPECT_EQ(builder.Failure(), "the first failure");
+}
+
+TEST(ProgramIRTest, RejectsAssignmentFamilyMismatch) {
+  ProgramIRBuilder builder = {};
+  const auto target = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
+  const auto integer = builder.CreateIntConstant(3);
+  builder.Assign({target, ""}, integer);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("mixes an integer"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsSwizzledAssignmentOutsideTheBase) {
+  ProgramIRBuilder builder = {};
+  const auto target = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
+  const auto source = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local);
+  builder.Assign({target, "xyz"}, source);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("a component the operand does not have"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsLoopHeaderFromTheOtherStage) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto init = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "start");
+  builder.SetStage(ShaderStage::Fragment);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  builder.BeginForLoop("index", init, bound, step);
+  builder.EndForLoop();
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("the other stage created"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsTextureReadWithoutASampler) {
+  ProgramIRBuilder builder = {};
+  const auto notASampler = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
+  const auto coordinate = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
+  builder.CreateTextureSample(notASampler, coordinate, SLType::Float4);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("needs a sampler operand"), std::string::npos);
+}
+
+TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto vector2 = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
+  const auto vector3 = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local);
+  const auto matrix = builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local);
+  const auto integer0 = builder.CreateIntConstant(0);
+  const auto integer1 = builder.CreateIntConstant(1);
+  builder.CreateBinary(IRBinaryOp::Mul, SLType::Float3, matrix, vector3);
+  builder.CreateBinary(IRBinaryOp::Mul, SLType::Float3, vector3, one);
+  builder.CreateBinary(IRBinaryOp::Add, SLType::Float2, vector2, vector2);
+  builder.CreateBinary(IRBinaryOp::Add, SLType::Int, integer0, integer1);
+  builder.CreateBinary(IRBinaryOp::Min, SLType::Float3, vector3, vector3);
+  builder.CreateConstruct(SLType::Float4, {vector3, one});
+  builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  builder.CreateSwizzle(vector3, SLType::Float2, "xy");
+  builder.CreateConvert(integer0, SLType::Float);
+
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
 }  // namespace tgfx

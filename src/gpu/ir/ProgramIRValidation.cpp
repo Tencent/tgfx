@@ -1,4 +1,4 @@
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
@@ -14,25 +14,132 @@
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <unordered_set>
 #include "gpu/ir/ProgramIRValidation.h"
+#include <string>
+#include "gpu/ir/IRTypeRules.h"
 #include "gpu/ir/OperatorManifest.h"
 
 namespace tgfx {
 namespace {
 
+const char* StageName(ShaderStage stage) {
+  return stage == ShaderStage::Vertex ? "vertex" : "fragment";
+}
+
+const char* ExprKindName(IRExprKind kind) {
+  switch (kind) {
+    case IRExprKind::ConstantFloat:
+    case IRExprKind::ConstantInt:
+      return "constant";
+    case IRExprKind::Swizzle:
+      return "swizzle";
+    case IRExprKind::Construct:
+      return "construct";
+    case IRExprKind::Binary:
+      return "binary";
+    case IRExprKind::Call:
+      return "call";
+    case IRExprKind::TextureSample:
+      return "texture read";
+    case IRExprKind::Builtin:
+      return "builtin";
+    case IRExprKind::Convert:
+      return "conversion";
+  }
+  return "expression";
+}
+
 bool HasValue(const ProgramIR& program, ValueID id) {
   return id != INVALID_VALUE_ID && id < program.values.size();
 }
 
-bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId,
-                  std::string* error) {
-  if (expr.id == INVALID_EXPR_ID || expr.id >= program.exprs.size()) {
-    *error = "an expression has an invalid id";
+/// Interface values serve both stages; a local, a constant or an expression belongs to the stage
+/// that created it. The two sides of the stage rule read this answer, so it lives in one place.
+bool IsStageNeutral(const IRValue& value) {
+  switch (value.kind) {
+    case IRValueKind::Attribute:
+    case IRValueKind::Varying:
+    case IRValueKind::Uniform:
+    case IRValueKind::UniformArray:
+    case IRValueKind::Sampler:
+    case IRValueKind::Constant:
+      return true;
+    case IRValueKind::Local:
+    case IRValueKind::Expr:
+      return false;
+  }
+  return false;
+}
+
+bool CheckOperandStage(const ProgramIR& program, ValueID id, ShaderStage stage, const char* role,
+                       std::string* error) {
+  if (!HasValue(program, id)) {
+    *error = std::string("the ") + StageName(stage) + " statement's " + role +
+             " references an unknown value";
     return false;
   }
+  const auto& value = program.values[id];
+  if (!IsStageNeutral(value) && value.stage != stage) {
+    *error = std::string("the ") + StageName(stage) + " statement's " + role +
+             " reads the value '" + value.debugName + "' the other stage created";
+    return false;
+  }
+  return true;
+}
+
+bool FailPayload(std::string* error, ExprID exprId, IRExprKind kind) {
+  *error = "expression " + std::to_string(exprId) + " is a " + ExprKindName(kind) +
+           " but carries another payload";
+  return false;
+}
+
+bool FailResultType(std::string* error, ExprID exprId, SLType expected, SLType actual) {
+  *error = "expression " + std::to_string(exprId) + " declares type " +
+           std::to_string(static_cast<int>(actual)) + " but its operands produce " +
+           std::to_string(static_cast<int>(expected));
+  return false;
+}
+
+bool ValidateCall(const ProgramIR& program, const IRExpr& expr, const CallData& call,
+                  std::string* error) {
+  if (call.op == INVALID_OPERATOR_ID) {
+    *error = "a call needs an operator id";
+    return false;
+  }
+  const auto* operatorDesc = FindOperator(call.op);
+  if (operatorDesc == nullptr) {
+    *error = "a call references an unknown operator";
+    return false;
+  }
+  if (expr.type != operatorDesc->returnType) {
+    *error = "a call result type does not match the operator manifest";
+    return false;
+  }
+  if (call.args.size() != operatorDesc->params.size()) {
+    *error = "a call argument count does not match the operator manifest";
+    return false;
+  }
+  for (size_t index = 0; index < call.args.size(); ++index) {
+    if (!HasValue(program, call.args[index])) {
+      *error = "a call argument references an unknown value";
+      return false;
+    }
+    const auto& argument = program.values[call.args[index]];
+    if (argument.type != operatorDesc->params[index].type) {
+      *error = "argument " + std::to_string(index) + " of '" +
+               (operatorDesc->debugName != nullptr ? operatorDesc->debugName : "?") + "' is " +
+               std::to_string(static_cast<int>(argument.type)) + ", expected " +
+               std::to_string(static_cast<int>(operatorDesc->params[index].type));
+      return false;
+    }
+  }
+  return true;
+}
+
+bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId,
+                  std::string* error) {
   if (!HasValue(program, resultId)) {
     *error = "expression " + std::to_string(expr.id) + " has no result value";
     return false;
@@ -46,74 +153,230 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
       *error = "expression " + std::to_string(expr.id) + " references a later value";
       return false;
     }
+    const auto& value = program.values[argument];
+    if (!IsStageNeutral(value) && value.stage != program.values[resultId].stage) {
+      *error = "expression " + std::to_string(expr.id) + " reads the value '" + value.debugName +
+               "' the other stage created";
+      return false;
+    }
   }
-  if (expr.kind == IRExprKind::ConstantFloat && expr.type != SLType::Float) {
-    *error = "a float constant must have float type";
-    return false;
-  }
-  if (expr.kind == IRExprKind::ConstantInt && expr.type != SLType::Int) {
-    *error = "an integer constant must have int type";
-    return false;
-  }
-  if (expr.kind == IRExprKind::Swizzle && (ExprArgs(expr).size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0)) {
-    *error = "a swizzle needs one operand and a swizzle spelling";
-    return false;
-  }
-  if (expr.kind == IRExprKind::Swizzle && ExprArgs(expr)[0] < program.values.size()) {
-    // A swizzle names components of its operand; a letter past the operand's width would print an
-    // invalid expression and lose the draw at driver compile time, so it is a construction error.
-    const auto& source = program.values[ExprArgs(expr)[0]];
-    const auto components = static_cast<uint32_t>(SLTypeComponentCount(source.type));
-    for (size_t index = 0; index < ExprData<SwizzleData>(expr)->mask.count; ++index) {
-      const auto component = ExprData<SwizzleData>(expr)->mask.components[index];
-      if (component >= components) {
-        *error = "a swizzle reads a component the operand does not have";
+  SLType derived = SLType::Void;
+  switch (expr.kind) {
+    case IRExprKind::ConstantFloat: {
+      if (ExprData<ConstantData>(expr) == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (expr.type != SLType::Float) {
+        *error = "a float constant must have float type";
         return false;
       }
+      return true;
     }
-  }
-  if (expr.kind == IRExprKind::Binary && ExprArgs(expr).size() != 2) {
-    *error = "a binary expression needs two operands";
-    return false;
-  }
-  if (expr.kind == IRExprKind::Call && ExprData<CallData>(expr)->op == INVALID_OPERATOR_ID) {
-    *error = "a call needs an operator id";
-    return false;
-  }
-  if (expr.kind == IRExprKind::Call) {
-    const auto* operatorDesc = FindOperator(ExprData<CallData>(expr)->op);
-    if (operatorDesc == nullptr) {
-      *error = "a call references an unknown operator";
-      return false;
-    }
-    if (expr.type != operatorDesc->returnType) {
-      *error = "a call result type does not match the operator manifest";
-      return false;
-    }
-    if (ExprArgs(expr).size() != operatorDesc->params.size()) {
-      *error = "a call argument count does not match the operator manifest";
-      return false;
-    }
-    for (size_t index = 0; index < ExprArgs(expr).size(); ++index) {
-      const auto& argument = program.values[ExprArgs(expr)[index]];
-      if (argument.type != operatorDesc->params[index].type) {
-        *error = "argument " + std::to_string(index) + " of '" +
-                 (operatorDesc->debugName != nullptr ? operatorDesc->debugName : "?") + "' is " +
-                 std::to_string(static_cast<int>(argument.type)) + ", expected " +
-                 std::to_string(static_cast<int>(operatorDesc->params[index].type));
+    case IRExprKind::ConstantInt: {
+      if (ExprData<ConstantData>(expr) == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (expr.type != SLType::Int) {
+        *error = "an integer constant must have int type";
         return false;
       }
+      return true;
+    }
+    case IRExprKind::Swizzle: {
+      const auto* data = ExprData<SwizzleData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (data->args.size() != 1) {
+        *error = "a swizzle needs one operand";
+        return false;
+      }
+      if (!HasValue(program, data->args[0])) {
+        *error = "a swizzle references an unknown value";
+        return false;
+      }
+      if (!TypeCheckSwizzle(program.values[data->args[0]].type, data->mask, &derived, error)) {
+        return false;
+      }
+      if (derived != expr.type) {
+        return FailResultType(error, expr.id, derived, expr.type);
+      }
+      return true;
+    }
+    case IRExprKind::Construct: {
+      const auto* data = ExprData<ConstructData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      std::vector<SLType> operands = {};
+      for (const auto argument : data->args) {
+        if (!HasValue(program, argument)) {
+          *error = "a construct operand references an unknown value";
+          return false;
+        }
+        operands.push_back(program.values[argument].type);
+      }
+      return TypeCheckConstruct(expr.type, operands, error);
+    }
+    case IRExprKind::Binary: {
+      const auto* data = ExprData<BinaryData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (data->args.size() != 2) {
+        *error = "a binary expression needs two operands";
+        return false;
+      }
+      if (!HasValue(program, data->args[0]) || !HasValue(program, data->args[1])) {
+        *error = "a binary operand references an unknown value";
+        return false;
+      }
+      if (!TypeCheckBinary(data->op, program.values[data->args[0]].type,
+                           program.values[data->args[1]].type, &derived, error)) {
+        return false;
+      }
+      if (derived != expr.type) {
+        return FailResultType(error, expr.id, derived, expr.type);
+      }
+      return true;
+    }
+    case IRExprKind::Call: {
+      const auto* data = ExprData<CallData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      return ValidateCall(program, expr, *data, error);
+    }
+    case IRExprKind::TextureSample: {
+      const auto* data = ExprData<SampleData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (data->args.size() != 2) {
+        *error = "a texture sample needs a sampler and a coordinate";
+        return false;
+      }
+      if (!HasValue(program, data->args[0]) || !HasValue(program, data->args[1])) {
+        *error = "a texture sample references an unknown value";
+        return false;
+      }
+      const auto samplerType = program.values[data->args[0]].type;
+      if (data->samplerType != SLType::Void && data->samplerType != samplerType) {
+        *error = "a texture sample records a sampler type its sampler does not have";
+        return false;
+      }
+      if (!TypeCheckSample(samplerType, program.values[data->args[1]].type, &derived, error)) {
+        return false;
+      }
+      if (derived != expr.type) {
+        return FailResultType(error, expr.id, derived, expr.type);
+      }
+      return true;
+    }
+    case IRExprKind::Builtin: {
+      const auto* data = ExprData<BuiltinData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (data->builtin != IRBuiltin::FragCoord) {
+        *error = "a builtin read names an unknown builtin";
+        return false;
+      }
+      if (program.values[resultId].stage != ShaderStage::Fragment) {
+        *error = "a builtin read belongs to the fragment stage";
+        return false;
+      }
+      if (expr.type != SLType::Float4) {
+        *error = "a builtin read must have float4 type";
+        return false;
+      }
+      return true;
+    }
+    case IRExprKind::Convert: {
+      const auto* data = ExprData<ConvertData>(expr);
+      if (data == nullptr) {
+        return FailPayload(error, expr.id, expr.kind);
+      }
+      if (data->args.size() != 1) {
+        *error = "a conversion needs one source value";
+        return false;
+      }
+      if (!HasValue(program, data->args[0])) {
+        *error = "a conversion references an unknown value";
+        return false;
+      }
+      return TypeCheckConvert(program.values[data->args[0]].type, expr.type, error);
     }
   }
-  if (expr.kind == IRExprKind::TextureSample && ExprArgs(expr).size() != 2) {
-    *error = "a texture sample needs a sampler and a coordinate";
+  return true;
+}
+
+bool ValidateAssign(const ProgramIR& program, const IRStatement& statement, std::string* error) {
+  if (!HasValue(program, statement.dst.base) || !HasValue(program, statement.src)) {
+    *error = "an assignment references an unknown value";
     return false;
   }
-  if (expr.kind == IRExprKind::Convert) {
-    if (ExprArgs(expr).size() != 1 || !HasValue(program, ExprArgs(expr)[0])) {
-      *error = "a conversion needs a source value";
+  if (!CheckOperandStage(program, statement.dst.base, statement.stage, "destination", error) ||
+      !CheckOperandStage(program, statement.src, statement.stage, "source", error)) {
+    return false;
+  }
+  const auto dstType = program.values[statement.dst.base].type;
+  const auto srcType = program.values[statement.src].type;
+  if (statement.dst.swizzle.empty()) {
+    if (FamilyOf(dstType) != FamilyOf(srcType)) {
+      *error = "an assignment mixes an integer with a float value";
       return false;
     }
+    return true;
+  }
+  SwizzleMask mask = {};
+  if (!ParseSwizzleMask(statement.dst.swizzle, &mask)) {
+    *error = "an assignment writes a component spelling the destination does not have";
+    return false;
+  }
+  SLType selected = SLType::Void;
+  if (!TypeCheckSwizzle(dstType, mask, &selected, error)) {
+    return false;
+  }
+  if (FamilyOf(selected) != FamilyOf(srcType)) {
+    *error = "an assignment mixes an integer with a float value";
+    return false;
+  }
+  return true;
+}
+
+bool ValidateLoopHeader(const ProgramIR& program, const IRStatement& statement,
+                        std::string* error) {
+  if (!HasValue(program, statement.loopInit) || !HasValue(program, statement.loopBound)) {
+    *error = "a for loop header references an unknown value";
+    return false;
+  }
+  if (program.values[statement.loopInit].type != SLType::Int) {
+    *error = "a for loop header needs an integer initial value";
+    return false;
+  }
+  if (program.values[statement.loopBound].type != SLType::Int) {
+    *error = "a for loop header needs an integer bound";
+    return false;
+  }
+  if (statement.loopStep == INVALID_VALUE_ID || !HasValue(program, statement.loopStep) ||
+      program.values[statement.loopStep].type != SLType::Int) {
+    *error = "a for loop header needs an integer step";
+    return false;
+  }
+  if (!HasValue(program, statement.loopCounter)) {
+    *error = "a for loop header needs a counter value";
+    return false;
+  }
+  if (program.values[statement.loopCounter].type != SLType::Int) {
+    *error = "a for loop counter must have int type";
+    return false;
+  }
+  if (!CheckOperandStage(program, statement.loopInit, statement.stage, "loop initial value",
+                         error) ||
+      !CheckOperandStage(program, statement.loopBound, statement.stage, "loop bound", error) ||
+      !CheckOperandStage(program, statement.loopStep, statement.stage, "loop step", error)) {
+    return false;
   }
   return true;
 }
@@ -121,43 +384,35 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
 bool ValidateStatement(const ProgramIR& program, const IRStatement& statement, std::string* error) {
   switch (statement.kind) {
     case IRStatementKind::Assign:
-      if (!HasValue(program, statement.dst.base) || !HasValue(program, statement.src)) {
-        *error = "an assignment references an unknown value";
-        return false;
-      }
-      break;
+      return ValidateAssign(program, statement, error);
     case IRStatementKind::ForLoopBegin:
-      if (statement.loopInit == INVALID_VALUE_ID || !HasValue(program, statement.loopInit) ||
-          statement.loopBound == INVALID_VALUE_ID || !HasValue(program, statement.loopBound)) {
-        *error = "a for loop header references an unknown value";
-        return false;
-      }
-      if (statement.loopStep == INVALID_VALUE_ID || !HasValue(program, statement.loopStep) ||
-          program.values[statement.loopStep].type != SLType::Int) {
-        *error = "a for loop header needs an integer step";
-        return false;
-      }
-      break;
+      return ValidateLoopHeader(program, statement, error);
     case IRStatementKind::ForLoopEnd:
-      break;
+      return true;
     case IRStatementKind::StoreOutput:
       if (!HasValue(program, statement.dst.base) || !HasValue(program, statement.src)) {
         *error = "an output store references an unknown value";
         return false;
       }
-      break;
+      return CheckOperandStage(program, statement.dst.base, statement.stage, "output", error) &&
+             CheckOperandStage(program, statement.src, statement.stage, "source", error);
     case IRStatementKind::Discard:
       if (!HasValue(program, statement.src)) {
         *error = "a discard references an unknown condition value";
         return false;
       }
-      break;
+      return CheckOperandStage(program, statement.src, statement.stage, "discard condition", error);
     case IRStatementKind::StoreVarying:
+      if (statement.stage != ShaderStage::Vertex) {
+        *error = "a varying store was recorded in a fragment statement";
+        return false;
+      }
       if (!HasValue(program, statement.dst.base) || !HasValue(program, statement.src)) {
         *error = "a varying store references an unknown value";
         return false;
       }
-      break;
+      return CheckOperandStage(program, statement.dst.base, statement.stage, "varying", error) &&
+             CheckOperandStage(program, statement.src, statement.stage, "source", error);
   }
   return true;
 }
@@ -314,6 +569,7 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   if (error == nullptr) {
     return false;
   }
+  error->clear();
   for (size_t index = 0; index < program.values.size(); ++index) {
     const auto& value = program.values[index];
     if (value.id != static_cast<ValueID>(index)) {
@@ -332,15 +588,30 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     }
   }
   // The value side owns the expression link: one table resolves each expression's result, so the
-  // two sides cannot disagree the way the retired IRExpr::result field allowed.
+  // two sides cannot disagree. A duplicate or an out-of-range link is rejected here, before any
+  // expression check reads the table.
   std::vector<ValueID> resultOf(program.exprs.size(), INVALID_VALUE_ID);
   for (const auto& value : program.values) {
-    if (value.definingExpr != INVALID_EXPR_ID && value.definingExpr < resultOf.size()) {
-      resultOf[value.definingExpr] = value.id;
+    if (value.definingExpr == INVALID_EXPR_ID) {
+      continue;
     }
+    if (value.definingExpr >= resultOf.size()) {
+      *error = "a value defines an expression outside the expression table";
+      return false;
+    }
+    if (resultOf[value.definingExpr] != INVALID_VALUE_ID) {
+      *error = "two values define expression " + std::to_string(value.definingExpr);
+      return false;
+    }
+    resultOf[value.definingExpr] = value.id;
   }
-  for (const auto& expr : program.exprs) {
-    if (!ValidateExpr(program, expr, resultOf[expr.id], error)) {
+  for (size_t index = 0; index < program.exprs.size(); ++index) {
+    const auto& expr = program.exprs[index];
+    if (expr.id != static_cast<ExprID>(index)) {
+      *error = "expression ids must match their declaration order";
+      return false;
+    }
+    if (!ValidateExpr(program, expr, resultOf[index], error)) {
       return false;
     }
   }
@@ -352,36 +623,6 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   if (!ValidateLoopBalance(program.statements, ShaderStage::Vertex, error) ||
       !ValidateLoopBalance(program.statements, ShaderStage::Fragment, error)) {
     return false;
-  }
-  // A fragment statement may read the interface values it declares and any value a fragment
-  // emitter created, but never a vertex-stage local or expression: the stages compile separately,
-  // so the printed body would reference a name the fragment shader never declares.
-  // The walk follows expression arguments: a statement source that names an expression is only the
-  // first hop, and the vertex-stage local it reads may sit several arguments deep.
-  std::vector<ValueID> pending = {};
-  for (const auto& statement : program.statements) {
-    if (statement.stage == ShaderStage::Fragment) {
-      pending.push_back(statement.src);
-    }
-  }
-  std::unordered_set<ValueID> visited = {};
-  while (!pending.empty()) {
-    const auto id = pending.back();
-    pending.pop_back();
-    if (id == INVALID_VALUE_ID || id >= program.values.size() || !visited.insert(id).second) {
-      continue;
-    }
-    const auto& value = program.values[id];
-    if (value.stage == ShaderStage::Vertex &&
-        (value.kind == IRValueKind::Local || value.kind == IRValueKind::Expr)) {
-      *error = "a fragment statement reads the vertex-stage value '" + value.debugName + "'";
-      return false;
-    }
-    if (value.definingExpr != INVALID_EXPR_ID && value.definingExpr < program.exprs.size()) {
-      for (const auto arg : ExprArgs(program.exprs[value.definingExpr])) {
-        pending.push_back(arg);
-      }
-    }
   }
   return ValidateInterface(program.interface, error);
 }

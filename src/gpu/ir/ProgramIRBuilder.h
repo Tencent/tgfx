@@ -67,7 +67,6 @@ class ProgramIRBuilder {
   /// Creates an int constant (the loop counters and index math need them).
   ValueID CreateIntConstant(int32_t value);
 
-
   ValueID CreateSwizzle(ValueID source, SLType type, std::string swizzle);
 
   ValueID CreateConstruct(SLType type, const std::vector<ValueID>& args);
@@ -142,8 +141,12 @@ class ProgramIRBuilder {
     return ir;
   }
 
+  /// Records why the program cannot be built. The first error wins: a later stage of the same
+  /// emission usually reports a symptom of the same cause, and overwriting it loses the origin.
   void MarkFailed(std::string error) {
-    failure = std::move(error);
+    if (failure.empty()) {
+      failure = std::move(error);
+    }
   }
 
   bool Failed() const {
