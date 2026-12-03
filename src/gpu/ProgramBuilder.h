@@ -97,6 +97,10 @@ class ProgramBuilder {
     return programIR;
   }
 
+  const ProgramIRBuilder& programIRBuilder() const {
+    return programIR;
+  }
+
   /// Builds one stage's CPU uniform block from the IR: offsets and sizes are copied from the
   /// single place they were assigned, never recomputed.
   std::unique_ptr<UniformData> makeUniformData(ShaderStage stage);

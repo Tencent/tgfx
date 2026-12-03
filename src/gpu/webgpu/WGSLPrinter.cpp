@@ -57,12 +57,13 @@ void AppendUniformStruct(std::string* out, const char* blockName,
 }
 
 void AppendSamplers(std::string* out, const std::vector<SamplerIR>& samplers) {
-  for (size_t index = 0; index < samplers.size(); ++index) {
-    const auto& sampler = samplers[index];
+  for (const auto& sampler : samplers) {
     const std::string group = std::to_string(TEXTURE_DESCRIPTOR_SET);
-    *out += "@group(" + group + ") @binding(" + std::to_string(index * 2) + ") var " +
+    // Each sampler owns two physical bindings, so the second one follows the first.
+    const auto textureBinding = sampler.binding * 2;
+    *out += "@group(" + group + ") @binding(" + std::to_string(textureBinding) + ") var " +
             sampler.name + ": texture_2d<f32>;\n";
-    *out += "@group(" + group + ") @binding(" + std::to_string(index * 2 + 1) + ") var " +
+    *out += "@group(" + group + ") @binding(" + std::to_string(textureBinding + 1) + ") var " +
             sampler.name + "_Sampler: sampler;\n";
   }
   if (!samplers.empty()) {
@@ -70,9 +71,9 @@ void AppendSamplers(std::string* out, const std::vector<SamplerIR>& samplers) {
   }
 }
 
-void AppendVaryingField(std::string* out, const VaryingIR& varying, size_t index) {
+void AppendVaryingField(std::string* out, const VaryingIR& varying) {
   *out += Indent;
-  *out += "@location(" + std::to_string(index) + ") ";
+  *out += "@location(" + std::to_string(varying.location) + ") ";
   if (varying.flat) {
     *out += "@interpolate(flat) ";
   }
@@ -102,10 +103,9 @@ std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::st
 
   if (!declarations.attributes.empty()) {
     out += "struct VertexIn {\n";
-    for (size_t index = 0; index < declarations.attributes.size(); ++index) {
-      const auto& attribute = declarations.attributes[index];
+    for (const auto& attribute : declarations.attributes) {
       out += Indent;
-      out += "@location(" + std::to_string(index) + ") " + attribute.name + ": " +
+      out += "@location(" + std::to_string(attribute.location) + ") " + attribute.name + ": " +
              WgslType(attribute.type) + ",\n";
     }
     out += "};\n\n";
@@ -113,8 +113,8 @@ std::string WGSLPrinter::PrintVertex(const InterfaceIR& interface, const std::st
 
   out += "struct VertexOut {\n";
   out += std::string(Indent) + "@builtin(position) position: vec4<f32>,\n";
-  for (size_t index = 0; index < declarations.varyings.size(); ++index) {
-    AppendVaryingField(&out, declarations.varyings[index], index);
+  for (const auto& varying : declarations.varyings) {
+    AppendVaryingField(&out, varying);
   }
   out += "};\n\n";
 
@@ -160,8 +160,8 @@ std::string WGSLPrinter::PrintFragment(const InterfaceIR& interface, const std::
 
   out += "struct FragmentIn {\n";
   out += std::string(Indent) + "@builtin(position) position: vec4<f32>,\n";
-  for (size_t index = 0; index < declarations.varyings.size(); ++index) {
-    AppendVaryingField(&out, declarations.varyings[index], index);
+  for (const auto& varying : declarations.varyings) {
+    AppendVaryingField(&out, varying);
   }
   out += "};\n\n";
 

@@ -21,6 +21,7 @@
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/ir/StageDeclarations.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
 
@@ -81,17 +82,14 @@ ProgramBuilder::makeStageModules(const std::string& vertexText, const std::strin
 
 BindingLayout ProgramBuilder::synthesizeBindingLayout() const {
   BindingLayout layout = {};
-  if (hasUniformBlock(ShaderStage::Vertex)) {
-    layout.uniformBlocks.emplace_back(VertexUniformBlockName, VERTEX_UBO_BINDING_POINT,
-                                      ShaderVisibility::Vertex);
+  const auto slots = LayoutOf(programIRBuilder().IR().interface);
+  for (const auto& block : slots.uniformBlocks) {
+    layout.uniformBlocks.emplace_back(
+        block.name, block.binding,
+        block.stage == ShaderStage::Vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment);
   }
-  if (hasUniformBlock(ShaderStage::Fragment)) {
-    layout.uniformBlocks.emplace_back(FragmentUniformBlockName, FRAGMENT_UBO_BINDING_POINT,
-                                      ShaderVisibility::Fragment);
-  }
-  int textureBinding = 0;
-  for (const auto& sampler : samplers()) {
-    layout.textureSamplers.emplace_back(sampler.name(), textureBinding++);
+  for (const auto& sampler : slots.textureSamplers) {
+    layout.textureSamplers.emplace_back(sampler.first, sampler.second);
   }
   return layout;
 }
@@ -102,22 +100,28 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   RenderPipelineDescriptor descriptor = {};
   const auto& vertexAttributes = programInfo->getVertexAttributes();
   const auto& instanceAttributes = programInfo->getInstanceAttributes();
+  const auto& interfaceAttributes = programIRBuilder().IR().interface.attributes;
   const bool byLocation = binding == AttributeBinding::ByLocation;
   VertexBufferLayout vertexLayout(vertexAttributes);
   if (byLocation) {
-    for (size_t index = 0; index < vertexAttributes.size(); ++index) {
-      vertexLayout.shaderLocations.push_back(static_cast<uint32_t>(index));
+    // The shader declares the attributes at the locations the IR assigned, so the pipeline reads
+    // the same numbers instead of re-deriving them from emission order.
+    for (size_t index = 0; index < vertexAttributes.size() && index < interfaceAttributes.size();
+         ++index) {
+      vertexLayout.shaderLocations.push_back(interfaceAttributes[index].location);
     }
   }
   descriptor.vertex.bufferLayouts = {vertexLayout};
   if (!instanceAttributes.empty()) {
-    // An instanced draw's per-instance attributes ride their own buffer; their locations continue
-    // the per-vertex numbering, the dense convention every location-based backend declares.
+    // An instanced draw's per-instance attributes ride their own buffer; the IR numbers them after
+    // the per-vertex ones.
     VertexBufferLayout instanceLayout(instanceAttributes, VertexStepMode::Instance);
     if (byLocation) {
       for (size_t index = 0; index < instanceAttributes.size(); ++index) {
-        instanceLayout.shaderLocations.push_back(
-            static_cast<uint32_t>(vertexAttributes.size() + index));
+        const auto slot = vertexAttributes.size() + index;
+        if (slot < interfaceAttributes.size()) {
+          instanceLayout.shaderLocations.push_back(interfaceAttributes[slot].location);
+        }
       }
     }
     descriptor.vertex.bufferLayouts.push_back(instanceLayout);

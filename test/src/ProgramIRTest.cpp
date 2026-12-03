@@ -19,6 +19,7 @@
 #include "gpu/ir/ProgramBodyPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/ir/StageDeclarations.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -1079,6 +1080,31 @@ TEST(ProgramIRTest, ReportsAMissingEmitterValue) {
 
   EXPECT_TRUE(builder.Failed());
   EXPECT_NE(builder.Failure().find("missing its input value"), std::string::npos);
+}
+
+TEST(ProgramIRTest, LayoutFollowsTheIRSlots) {
+  InterfaceIR interface = {};
+  interface.attributes.push_back({"position", SLType::Float2, Precision::High, 0, 0});
+  interface.attributes.push_back({"uv", SLType::Float2, Precision::High, 1, 1});
+  interface.samplers.push_back({"a", SLType::Texture2DSampler, 0, 2});
+  interface.samplers.push_back({"b", SLType::Texture2DSampler, 3, 3});
+
+  const auto layout = LayoutOf(interface);
+  ASSERT_EQ(layout.attributeLocations.size(), 2u);
+  EXPECT_EQ(layout.attributeLocations[1], 1u);
+  ASSERT_EQ(layout.textureSamplers.size(), 2u);
+  EXPECT_EQ(layout.textureSamplers[1].second, 3u);
+}
+
+TEST(ProgramIRTest, RejectsAnAttributeLocationGap) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(builder.AddAttribute({"position", SLType::Float2, Precision::High, 0}),
+            INVALID_VALUE_ID);
+  builder.IR().interface.attributes[0].location = 2;
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("without gaps"), std::string::npos);
 }
 
 TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {

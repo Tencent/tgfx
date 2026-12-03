@@ -149,10 +149,9 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
   if (isVertex) {
     if (!declarations.attributes.empty()) {
       out += "struct VertexAttributes {\n";
-      for (size_t index = 0; index < declarations.attributes.size(); ++index) {
-        const auto& attribute = declarations.attributes[index];
+      for (const auto& attribute : declarations.attributes) {
         out += Indent + std::string(MslTypeName(attribute.type)) + " " + attribute.name +
-               " [[attribute(" + std::to_string(index) + ")]];\n";
+               " [[attribute(" + std::to_string(attribute.location) + ")]];\n";
       }
       out += "};\n\n";
     }
@@ -242,8 +241,9 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     if (index > 0) {
       out += ", ";
     }
-    out += "texture2d<float> " + sampler.name + "_t [[texture(" + std::to_string(index) +
-           ")]], sampler " + sampler.name + "_s [[sampler(" + std::to_string(index) + ")]]";
+    const std::string slot = std::to_string(sampler.binding);
+    out += "texture2d<float> " + sampler.name + "_t [[texture(" + slot + ")]], sampler " +
+           sampler.name + "_s [[sampler(" + slot + ")]]";
   }
   if (readsDestinationColor) {
     out += ", float4 tgfx_DstColor [[color(0)]]";

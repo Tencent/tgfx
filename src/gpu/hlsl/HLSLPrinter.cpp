@@ -152,7 +152,7 @@ std::string HLSLPrinter::PrintStage(const ProgramBuilder& programBuilder, Shader
   if (!samplers.empty()) {
     for (size_t index = 0; index < samplers.size(); ++index) {
       const auto& sampler = samplers[index];
-      const std::string slot = std::to_string(index);
+      const std::string slot = std::to_string(sampler.binding);
       out += "Texture2D<float4> " + sampler.name + " : register(t" + slot + ");\n";
       out += "SamplerState " + sampler.name + "_sampler : register(s" + slot + ");\n";
     }

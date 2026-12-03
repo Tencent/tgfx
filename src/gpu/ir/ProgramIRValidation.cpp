@@ -576,6 +576,20 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       return false;
     }
   }
+  // Every location-based backend declares an attribute at its location and nothing else, so a gap
+  // would leave a slot the pipeline binds and no shader reads.
+  for (size_t index = 0; index < interface.attributes.size(); ++index) {
+    if (interface.attributes[index].location != index) {
+      *error = "attribute locations must follow the declaration order without gaps";
+      return false;
+    }
+  }
+  for (size_t index = 0; index < interface.varyings.size(); ++index) {
+    if (interface.varyings[index].location != index) {
+      *error = "varying locations must follow the declaration order without gaps";
+      return false;
+    }
+  }
   for (size_t i = 0; i < interface.uniformBlocks.size(); ++i) {
     const auto& block = interface.uniformBlocks[i];
     if (block.size % 16 != 0) {
