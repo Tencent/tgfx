@@ -38,6 +38,15 @@ static constexpr int MaxIntervals = UnrolledBinaryGradientColorizer::kSlotCount;
 static constexpr uint32_t kScaleSlotBase = 2;
 static constexpr uint32_t kBiasSlotBase = kScaleSlotBase + 8;
 
+/// A slot the interval count excludes stays invalid (the Value default), and the call substitutes
+/// zero for it. A raw ValueID array zero-initialized here would read as a real value id.
+static Value<Float4> UniformOrZero(ProgramIRBuilder* ir, Value<Float4> value) {
+  if (value.id() == INVALID_VALUE_ID) {
+    return Value<Float4>::Make(ir, ConstantVec4(ir, 0.0f));
+  }
+  return value;
+}
+
 PlacementPtr<UnrolledBinaryGradientColorizer> UnrolledBinaryGradientColorizer::Make(
     BlockAllocator* allocator, const Color* colors, const float* positions, int count) {
   // Depending on how the positions resolve into hard stops or regular stops, the number of
@@ -112,14 +121,6 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
     return;
   }
   auto* ir = args.irBuilder;
-  // A slot the interval count excludes stays invalid (the Value default), so the call substitutes
-  // zero for it below. A raw ValueID array zero-initialized here would read as a real value id.
-  auto uniformValue = [&](Value<Float4> value) -> Value<Float4> {
-    if (value.id() == INVALID_VALUE_ID) {
-      return Value<Float4>::Make(ir, ConstantVec4(ir, 0.0f));
-    }
-    return value;
-  };
   const auto thresholds1_7 = FragmentUniform<Float4>(ir, UnrolledBinaryGradientOp::thresholds1_7);
   const auto thresholds9_13 = FragmentUniform<Float4>(ir, UnrolledBinaryGradientOp::thresholds9_13);
   Value<Float4> scaleSlots[kSlotCount];
@@ -137,13 +138,16 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
     }
   }
   const auto result = UnrolledBinaryGradientOp::Emit(
-      ir, Value<Float4>::Make(ir, args.inputValue), intervalCount, uniformValue(scaleSlots[0]),
-      uniformValue(scaleSlots[1]), uniformValue(scaleSlots[2]), uniformValue(scaleSlots[3]),
-      uniformValue(scaleSlots[4]), uniformValue(scaleSlots[5]), uniformValue(scaleSlots[6]),
-      uniformValue(scaleSlots[7]), uniformValue(biasSlots[0]), uniformValue(biasSlots[1]),
-      uniformValue(biasSlots[2]), uniformValue(biasSlots[3]), uniformValue(biasSlots[4]),
-      uniformValue(biasSlots[5]), uniformValue(biasSlots[6]), uniformValue(biasSlots[7]),
-      uniformValue(thresholds1_7), uniformValue(thresholds9_13));
+      ir, Value<Float4>::Make(ir, args.inputValue), intervalCount, UniformOrZero(ir, scaleSlots[0]),
+      UniformOrZero(ir, scaleSlots[1]), UniformOrZero(ir, scaleSlots[2]),
+      UniformOrZero(ir, scaleSlots[3]), UniformOrZero(ir, scaleSlots[4]),
+      UniformOrZero(ir, scaleSlots[5]), UniformOrZero(ir, scaleSlots[6]),
+      UniformOrZero(ir, scaleSlots[7]), UniformOrZero(ir, biasSlots[0]),
+      UniformOrZero(ir, biasSlots[1]), UniformOrZero(ir, biasSlots[2]),
+      UniformOrZero(ir, biasSlots[3]), UniformOrZero(ir, biasSlots[4]),
+      UniformOrZero(ir, biasSlots[5]), UniformOrZero(ir, biasSlots[6]),
+      UniformOrZero(ir, biasSlots[7]), UniformOrZero(ir, thresholds1_7),
+      UniformOrZero(ir, thresholds9_13));
   ir->StoreOutput(args.outputValue, result.id());
 }
 

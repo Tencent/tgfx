@@ -141,6 +141,7 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
             TiledFlags(TiledReadFlag::BorderLinearX) | TiledFlags(TiledReadFlag::BorderLinearY);
         const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
         const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
+        const auto kernel = TypedValues<Float4>(args.irBuilder, kernelSlots);
         const auto result =
             GaussianBlur1DOp::Emit(
                 args.irBuilder, Value<Texture2D>::Make(args.irBuilder, samplerValue),
@@ -151,23 +152,9 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
                 Value<Float4>::Make(args.irBuilder, subsetValue),
                 Value<Float4>::Make(args.irBuilder, clampValue),
                 Value<HighpFloat2>::Make(args.irBuilder, dimensionValue), seamBlend, borderPass,
-                Value<Float4>::Make(args.irBuilder, kernelSlots[0]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[1]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[2]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[3]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[4]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[5]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[6]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[7]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[8]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[9]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[10]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[11]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[12]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[13]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[14]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[15]),
-                Value<Float4>::Make(args.irBuilder, kernelSlots[16]))
+                kernel[0], kernel[1], kernel[2], kernel[3], kernel[4], kernel[5], kernel[6],
+                kernel[7], kernel[8], kernel[9], kernel[10], kernel[11], kernel[12], kernel[13],
+                kernel[14], kernel[15], kernel[16])
                 .id();
         if (result == INVALID_VALUE_ID) {
           args.irBuilder->MarkFailed("the gaussian blur call could not be recorded");
