@@ -91,6 +91,10 @@ ValueID ProgramIRBuilder::InternValue(const std::string& name, SLType type, Prec
       MarkFailed("the name '" + name + "' already belongs to another kind of value");
       return INVALID_VALUE_ID;
     }
+    if (!HasNoStorage(value) && value.stage != currentStage) {
+      MarkFailed("the name '" + name + "' already belongs to a value the other stage created");
+      return INVALID_VALUE_ID;
+    }
     if (value.type == SLType::Void && type != SLType::Void) {
       value.type = type;
     } else if (type != SLType::Void && value.type != type) {
