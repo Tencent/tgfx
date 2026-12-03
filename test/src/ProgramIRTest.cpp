@@ -323,9 +323,9 @@ TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {
   builder.Assign({first, ""}, one);
   builder.Assign({second, ""}, one);
 
-  ProgramBodyPrinter::Uniquify(builder.IR());
-  const auto& firstName = builder.IR().values[first].debugName;
-  const auto& secondName = builder.IR().values[second].debugName;
+  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  const auto& firstName = names[first];
+  const auto& secondName = names[second];
   EXPECT_FALSE(firstName.empty());
   EXPECT_FALSE(secondName.empty());
   EXPECT_NE(firstName, secondName);
@@ -341,9 +341,9 @@ TEST(ProgramIRTest, UniquifySkipsANameAnotherValueKept) {
   builder.Assign({kept, ""}, one);
   builder.Assign({nameless, ""}, one);
 
-  ProgramBodyPrinter::Uniquify(builder.IR());
-  EXPECT_EQ(builder.IR().values[kept].debugName, "v0");
-  EXPECT_EQ(builder.IR().values[nameless].debugName, "v1");
+  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  EXPECT_EQ(names[kept], "v0");
+  EXPECT_EQ(names[nameless], "v1");
 }
 
 TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
@@ -357,9 +357,9 @@ TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
   const auto one = builder.CreateConstant(1.0f);
   builder.Assign({local, ""}, one);
 
-  ProgramBodyPrinter::Uniquify(builder.IR());
-  EXPECT_EQ(builder.IR().values[uniform].debugName, "size");
-  EXPECT_NE(builder.IR().values[local].debugName, "size");
+  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  EXPECT_EQ(names[uniform], "size");
+  EXPECT_NE(names[local], "size");
 }
 
 TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
@@ -370,8 +370,8 @@ TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
   const auto one = builder.CreateConstant(1.0f);
   builder.Assign({local, ""}, one);
 
-  ProgramBodyPrinter::Uniquify(builder.IR());
-  EXPECT_EQ(builder.IR().values[local].debugName, "alpha");
+  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  EXPECT_EQ(names[local], "alpha");
 }
 
 TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {

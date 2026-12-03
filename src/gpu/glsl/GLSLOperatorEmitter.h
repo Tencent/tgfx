@@ -24,6 +24,10 @@
 
 namespace tgfx {
 
+/// The printed spelling of every value, indexed by ValueID. The printers build it from the IR
+/// debug names instead of rewriting them, so a program stays immutable once verified.
+using ValueNames = std::vector<std::string>;
+
 /// Lowers one ProgramIR operator call to the expression the manifest declares, spelled in the
 /// requested shader language. Values keep their debug names because the printers write those
 /// names verbatim.
@@ -31,14 +35,14 @@ class GLSLOperatorEmitter {
  public:
   /// Emits the expression for the call that defines result. Returns false when the value is not a
   /// call, the operator is unknown, or an argument has no printable name.
-  static bool EmitCall(const ProgramIR& program, ValueID result, std::string* expression,
-                       std::string* error = nullptr,
+  static bool EmitCall(const ProgramIR& program, const ValueNames& names, ValueID result,
+                       std::string* expression, std::string* error = nullptr,
                        ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL);
 
   /// Emits the value as a GLSL expression, ignoring its debug name when it has a defining
   /// expression. Resource values still use their debug names.
-  static bool EmitValue(const ProgramIR& program, ValueID value, std::string* expression,
-                        std::string* error = nullptr,
+  static bool EmitValue(const ProgramIR& program, const ValueNames& names, ValueID value,
+                        std::string* expression, std::string* error = nullptr,
                         ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL);
 };
 

@@ -33,7 +33,9 @@ TEST(GLSLOperatorEmitterTest, EmitsLumaCall) {
 
   std::string expression = {};
   std::string error = {};
-  ASSERT_TRUE(GLSLOperatorEmitter::EmitCall(builder.IR(), result, &expression, &error)) << error;
+  ASSERT_TRUE(
+      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, result, &expression, &error))
+      << error;
   EXPECT_EQ(expression, "pmApplyLuma(inputColor, kr, kg, kb)");
 }
 
@@ -46,7 +48,9 @@ TEST(GLSLOperatorEmitterTest, FormatsFloatConstants) {
 
   std::string expression = {};
   std::string error = {};
-  ASSERT_TRUE(GLSLOperatorEmitter::EmitCall(builder.IR(), result, &expression, &error)) << error;
+  ASSERT_TRUE(
+      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, result, &expression, &error))
+      << error;
   EXPECT_EQ(expression, "pmApplyAlphaThreshold(inputColor, 0.0)");
 }
 
@@ -95,7 +99,9 @@ TEST(GLSLOperatorEmitterTest, EmitsTheKernelSlotsAsNamedArguments) {
 
   std::string expression = {};
   std::string error = {};
-  ASSERT_TRUE(GLSLOperatorEmitter::EmitCall(builder.IR(), result, &expression, &error)) << error;
+  ASSERT_TRUE(
+      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, result, &expression, &error))
+      << error;
   EXPECT_EQ(expression,
             "gaussianBlur1D(sampler, coord, texel, radius, subset, 0, 1, 1, 0, subset, clamp, "
             "dimension, 0, 0, kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
@@ -109,7 +115,8 @@ TEST(GLSLOperatorEmitterTest, RejectsNonCallValues) {
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "local");
   std::string expression = {};
   std::string error = {};
-  EXPECT_FALSE(GLSLOperatorEmitter::EmitCall(builder.IR(), value, &expression, &error));
+  EXPECT_FALSE(
+      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, value, &expression, &error));
   EXPECT_FALSE(error.empty());
 }
 

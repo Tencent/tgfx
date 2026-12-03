@@ -55,7 +55,6 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   // build time (the two backends that assemble twice would validate twice per program).
   // Names become print-only here: one pass rewrites every renameable value name so that a printed
   // reference and a printed definition can only match when they are the same value.
-  ProgramBodyPrinter::Uniquify(ir);
   std::set<std::string> emittedFunctions = {};
   std::set<std::string> fragmentEmitted = {};
   std::set<const char*> notedOperators = {};

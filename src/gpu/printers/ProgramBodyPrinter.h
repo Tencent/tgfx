@@ -19,6 +19,7 @@
 #pragma once
 
 #include <string>
+#include "gpu/glsl/GLSLOperatorEmitter.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 
@@ -70,11 +71,11 @@ class ProgramBodyPrinter {
     return {ShaderLibraryLanguage::HLSL, "stage_output.position", "discard;", true};
   }
 
-  /// Renames the printable values in place: two emitters that named a value alike (or left it
+  /// Builds the spelling of every value: two emitters that named a value alike (or left it
   /// nameless) get stable generated names, so a printed reference and a printed definition can
   /// only match when they are the same value. Interface-owned names and builtin outputs keep
-  /// theirs.
-  static void Uniquify(ProgramIR& program);
+  /// theirs. The IR is only read, never rewritten.
+  static ValueNames BuildNames(const ProgramIR& program);
 
   /// Prints the fragment body from the stage's statements. Returns an empty string when a
   /// statement cannot be printed, so the caller can report the gap.

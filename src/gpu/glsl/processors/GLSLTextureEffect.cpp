@@ -311,7 +311,8 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     }
     args.irBuilder->StoreOutput(args.outputValue, output);
     std::string error = {};
-    if (!GLSLOperatorEmitter::EmitCall(args.irBuilder->IR(), result, expression, &error)) {
+    if (!GLSLOperatorEmitter::EmitCall(args.irBuilder->IR(), ValueNames{}, result, expression,
+                                       &error)) {
       args.irBuilder->MarkFailed(error);
       return false;
     }

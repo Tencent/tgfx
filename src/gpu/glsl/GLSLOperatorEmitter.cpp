@@ -61,13 +61,13 @@ const char* ReadSwizzleSuffix(int32_t code) {
   }
 }
 
-bool ValueName(const ProgramIR& program, ValueID id, std::string* name, std::string* error,
-               ShaderLibraryLanguage language);
-bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expression,
-                    std::string* error, ShaderLibraryLanguage language);
+bool ValueName(const ProgramIR& program, const ValueNames& names, ValueID id, std::string* name,
+               std::string* error, ShaderLibraryLanguage language);
+bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID id,
+                    std::string* expression, std::string* error, ShaderLibraryLanguage language);
 
-bool ValueName(const ProgramIR& program, ValueID id, std::string* name, std::string* error,
-               ShaderLibraryLanguage language) {
+bool ValueName(const ProgramIR& program, const ValueNames& names, ValueID id, std::string* name,
+               std::string* error, ShaderLibraryLanguage language) {
   if (id == INVALID_VALUE_ID || id >= program.values.size()) {
     return Fail(error, "an operator argument has an invalid value");
   }
@@ -93,12 +93,18 @@ bool ValueName(const ProgramIR& program, ValueID id, std::string* name, std::str
     *name = FormatFloat(valueAsFloat);
     return true;
   }
+  if (!names.empty() && id < names.size() && !names[id].empty()) {
+    *name = names[id];
+    return true;
+  }
+  // No table means the caller prints for itself (a build-time expression probe): the debug
+  // name is all it has, and it is exactly what the caller passed in.
   if (!value.debugName.empty()) {
     *name = value.debugName;
     return true;
   }
   if (value.kind == IRValueKind::Expr) {
-    return EmitExpression(program, id, name, error, language);
+    return EmitExpression(program, names, id, name, error, language);
   }
   if (error != nullptr) {
     *error = "an operator argument has no printable name (id=" + std::to_string(id) +
@@ -108,8 +114,8 @@ bool ValueName(const ProgramIR& program, ValueID id, std::string* name, std::str
   return false;
 }
 
-bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expression,
-                    std::string* error, ShaderLibraryLanguage language) {
+bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID id,
+                    std::string* expression, std::string* error, ShaderLibraryLanguage language) {
   const auto& value = program.values[id];
   if (value.definingExpr == INVALID_EXPR_ID || value.definingExpr >= program.exprs.size()) {
     return Fail(error, "an operator argument expression has no definition");
@@ -118,7 +124,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
   switch (expr.kind) {
     case IRExprKind::Swizzle: {
       std::string source = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[0], &source, error, language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &source, error,
+                                          language)) {
         return false;
       }
       *expression = source + "." + SwizzleText(ExprData<SwizzleData>(expr)->mask);
@@ -132,8 +139,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       std::vector<std::string> args(ExprArgs(expr).size());
       bool sameArgument = true;
       for (size_t index = 0; index < ExprArgs(expr).size(); ++index) {
-        if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[index], &args[index], error,
-                                            language)) {
+        if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[index], &args[index],
+                                            error, language)) {
           return false;
         }
         if (index != 0 && ExprArgs(expr)[index] != ExprArgs(expr)[0]) {
@@ -167,7 +174,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
         return Fail(error, "a conversion needs one source");
       }
       std::string source = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[0], &source, error, language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &source, error,
+                                          language)) {
         return false;
       }
       // The conversion cast is the type name itself in every language, so the shared table
@@ -185,8 +193,9 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       }
       std::string base = {};
       std::string element = {};
-      if (!ValueName(program, ExprArgs(expr)[0], &base, error, language) ||
-          !GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[1], &element, error, language)) {
+      if (!ValueName(program, names, ExprArgs(expr)[0], &base, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[1], &element, error,
+                                          language)) {
         return false;
       }
       *expression = base + "[" + element + "]";
@@ -195,8 +204,10 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
     case IRExprKind::Binary: {
       std::string left = {};
       std::string right = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[0], &left, error, language) ||
-          !GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[1], &right, error, language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &left, error,
+                                          language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[1], &right, error,
+                                          language)) {
         return false;
       }
       if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ||
@@ -254,15 +265,16 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
       return true;
     }
     case IRExprKind::Call:
-      return GLSLOperatorEmitter::EmitCall(program, id, expression, error, language);
+      return GLSLOperatorEmitter::EmitCall(program, names, id, expression, error, language);
     case IRExprKind::TextureSample: {
       if (ExprArgs(expr).size() != 2) {
         return Fail(error, "a texture sample needs a sampler and a coordinate");
       }
       std::string sampler = {};
       std::string coord = {};
-      if (!ValueName(program, ExprArgs(expr)[0], &sampler, error, language) ||
-          !GLSLOperatorEmitter::EmitValue(program, ExprArgs(expr)[1], &coord, error, language)) {
+      if (!ValueName(program, names, ExprArgs(expr)[0], &sampler, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[1], &coord, error,
+                                          language)) {
         return false;
       }
       if (ExprData<SampleData>(expr)->samplerType == SLType::Texture2DRectSampler ||
@@ -303,8 +315,8 @@ bool EmitExpression(const ProgramIR& program, ValueID id, std::string* expressio
 
 }  // namespace
 
-bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, ValueID result,
-                                   std::string* expression, std::string* error,
+bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, const ValueNames& names,
+                                   ValueID result, std::string* expression, std::string* error,
                                    ShaderLibraryLanguage language) {
   if (expression == nullptr) {
     return Fail(error, "the output expression is null");
@@ -336,7 +348,7 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, ValueID result,
     // An argument with a defining expression prints the expression inline: the IR printer route
     // has no named staging local for it, and a bare debug name would be undeclared there. Resource
     // and named values keep their names, which the text route declares.
-    if (!EmitValue(program, callArgs[index], &argument, error, language)) {
+    if (!EmitValue(program, names, callArgs[index], &argument, error, language)) {
       return false;
     }
     // A sampler argument is one value in the IR while the languages that address the texture and
@@ -363,17 +375,17 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, ValueID result,
   return true;
 }
 
-bool GLSLOperatorEmitter::EmitValue(const ProgramIR& program, ValueID value,
-                                    std::string* expression, std::string* error,
+bool GLSLOperatorEmitter::EmitValue(const ProgramIR& program, const ValueNames& names,
+                                    ValueID value, std::string* expression, std::string* error,
                                     ShaderLibraryLanguage language) {
   if (value == INVALID_VALUE_ID || value >= program.values.size()) {
     return Fail(error, "the value has an invalid id");
   }
   const auto kind = program.values[value].kind;
   if (kind == IRValueKind::Expr) {
-    return EmitExpression(program, value, expression, error, language);
+    return EmitExpression(program, names, value, expression, error, language);
   }
-  return ValueName(program, value, expression, error, language);
+  return ValueName(program, names, value, expression, error, language);
 }
 
 }  // namespace tgfx
