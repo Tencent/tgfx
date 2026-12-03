@@ -227,18 +227,24 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
 void ProgramBuilder::emitAndInstallFragProcessors(std::string* color, std::string* coverage) {
   size_t transformedCoordVarsIdx = 0;
   std::string** inOut = &color;
+  // The id travels beside the text name: each link reads the previous link's output value.
+  ValueID colorInput = geoColorValue;
+  ValueID coverageInput = geoCoverageValue;
+  ValueID* inOutValue = &colorInput;
   for (size_t i = 0; i < programInfo->numFragmentProcessors(); ++i) {
     if (i == programInfo->numColorFragmentProcessors()) {
       inOut = &coverage;
+      inOutValue = &coverageInput;
     }
     const auto fp = programInfo->getFragmentProcessor(i);
-    auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, **inOut,
+    auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, **inOut, *inOutValue,
                                          i >= programInfo->numColorFragmentProcessors());
     FragmentProcessor::Iter iter(fp);
     while (const FragmentProcessor* tempFP = iter.next()) {
       transformedCoordVarsIdx += tempFP->numCoordTransforms();
     }
     **inOut = output.first;
+    *inOutValue = output.second;
     // The id protocol: record the tail of each chain leg for the xfer to read. The coverage leg
     // only exists when the chain extends past the color processors; without one the xfer reads
     // the literal constant.
@@ -262,7 +268,7 @@ static const T* GetPointer(const std::vector<T>& vector, size_t atIndex) {
 
 std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
     const FragmentProcessor* processor, size_t transformedCoordVarsIdx, const std::string& input,
-    bool isCoverage) {
+    ValueID inputValue, bool isCoverage) {
   ProcessorGuard processorGuard(this, processor);
   std::string output;
   nameExpression(&output, "output");
@@ -281,17 +287,16 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   FragmentProcessor::TransformedCoordVars coords(
       processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
   FragmentProcessor::TextureSamplers textureSamplers(processor, GetPointer(texSamplers, 0));
-  ValueID inputValue = INVALID_VALUE_ID;
-  if (!input.empty()) {
-    inputValue = programIR.InternValue(input, SLType::Float4, Precision::High, IRValueKind::Local);
-  } else {
-    // A chain head has no input color; the text route uses white, so the IR names the same
-    // constant instead of interning an unnamed value no processor can define.
+  // The caller passes the previous link's value, so the chain needs no name lookup: a
+  // same-named twin can never be picked up instead.
+  (void)input;
+  if (inputValue == INVALID_VALUE_ID) {
+    // A chain head with no geometry value still needs a color: the text route used white.
     const auto one = programIR.CreateConstant(1.0f);
     inputValue = programIR.CreateConstruct(SLType::Float4, {one, one, one, one});
   }
   const auto outputValue =
-      programIR.InternValue(output, SLType::Float4, Precision::High, IRValueKind::Local);
+      programIR.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, output);
   FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), this, output, subsetValue, &coords,
                                    &textureSamplers, {}, &programIR, inputValue, outputValue,
                                    &samplerValues, isCoverage);

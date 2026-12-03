@@ -168,7 +168,8 @@ class ProgramBuilder {
 
   std::pair<std::string, ValueID> emitAndInstallFragProc(const FragmentProcessor* processor,
                                                          size_t transformedCoordVarsIdx,
-                                                         const std::string& input, bool isCoverage);
+                                                         const std::string& input,
+                                                         ValueID inputValue, bool isCoverage);
 
   void emitAndInstallXferProc(const std::string& colorIn, const std::string& coverageIn);
 
