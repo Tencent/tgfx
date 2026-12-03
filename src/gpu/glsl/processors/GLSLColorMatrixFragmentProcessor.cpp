@@ -32,8 +32,8 @@ GLSLColorMatrixFragmentProcessor::GLSLColorMatrixFragmentProcessor(
 }
 
 void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID ||
-      args.outputValue == INVALID_VALUE_ID) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
+    args.irBuilder->ReportMissing("input or output value");
     return;
   }
   const auto matrixValue =
@@ -47,15 +47,25 @@ void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("matrix",
-                               std::array<float, 16>{
-                                   matrix[0], matrix[5], matrix[10], matrix[15], matrix[1],
-                                   matrix[6], matrix[11], matrix[16], matrix[2], matrix[7],
-                                   matrix[12], matrix[17], matrix[3], matrix[8], matrix[13],
-                                   matrix[18],
-                               });
+  fragmentUniformData->setData("matrix", std::array<float, 16>{
+                                             matrix[0],
+                                             matrix[5],
+                                             matrix[10],
+                                             matrix[15],
+                                             matrix[1],
+                                             matrix[6],
+                                             matrix[11],
+                                             matrix[16],
+                                             matrix[2],
+                                             matrix[7],
+                                             matrix[12],
+                                             matrix[17],
+                                             matrix[3],
+                                             matrix[8],
+                                             matrix[13],
+                                             matrix[18],
+                                         });
   fragmentUniformData->setData("vector",
-                               std::array<float, 4>{matrix[4], matrix[9], matrix[14],
-                                                    matrix[19]});
+                               std::array<float, 4>{matrix[4], matrix[9], matrix[14], matrix[19]});
 }
 }  // namespace tgfx

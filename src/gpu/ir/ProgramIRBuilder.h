@@ -159,6 +159,10 @@ class ProgramIRBuilder {
     return ir;
   }
 
+  /// Records that an emitter stopped because a value it needs is missing. Without this the draw
+  /// quietly loses the processor, and only a much later contract check could notice.
+  void ReportMissing(const char* what);
+
   /// Records why the program cannot be built. The first error wins: a later stage of the same
   /// emission usually reports a symptom of the same cause, and overwriting it loses the origin.
   void MarkFailed(std::string error) {

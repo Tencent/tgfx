@@ -16,8 +16,8 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "GeneratedOperators.h"
 #include "GLSLPerlinNoiseFragmentProcessor.h"
+#include "GeneratedOperators.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "gpu/resources/TextureView.h"
 
@@ -79,9 +79,10 @@ GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
 }
 
 void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.outputValue == INVALID_VALUE_ID ||
-      args.textureSamplers == nullptr || args.transformedCoords == nullptr ||
-      args.textureSamplers->count() < 2 || args.transformedCoords->count() < 1) {
+  if (args.outputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr ||
+      args.transformedCoords == nullptr || args.textureSamplers->count() < 2 ||
+      args.transformedCoords->count() < 1) {
+    args.irBuilder->ReportMissing("output value");
     return;
   }
   auto ir = args.irBuilder;
@@ -101,18 +102,17 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto stitchDataValue =
       ir->AddOpUniform("stitchData", SLType::Float2, ShaderStage::Fragment);
   ir->StoreOutput(args.outputValue,
-                  PerlinNoiseKernelOp::Emit(
-                      ir, permSampler, noiseSampler, coord, baseFrequencyValue, stitchDataValue,
-                      ir->CreateIntConstant(static_cast<int32_t>(numOctaves)),
-                      ir->CreateIntConstant(static_cast<int32_t>(noiseType)),
-                      ir->CreateIntConstant(stitchTiles ? 1 : 0)));
+                  PerlinNoiseKernelOp::Emit(ir, permSampler, noiseSampler, coord,
+                                            baseFrequencyValue, stitchDataValue,
+                                            ir->CreateIntConstant(static_cast<int32_t>(numOctaves)),
+                                            ir->CreateIntConstant(static_cast<int32_t>(noiseType)),
+                                            ir->CreateIntConstant(stitchTiles ? 1 : 0)));
 }
 
 void GLSLPerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      "baseFrequency",
-      std::array<float, 2>{paintingData->baseFrequencyX, paintingData->baseFrequencyY});
+  fragmentUniformData->setData("baseFrequency", std::array<float, 2>{paintingData->baseFrequencyX,
+                                                                     paintingData->baseFrequencyY});
 
   // The kernel always reads the member, and the uniform buffer is pooled and reused, so a skipped
   // write would expose the previous draw's bytes. Zero is the no-stitching value the shader's step

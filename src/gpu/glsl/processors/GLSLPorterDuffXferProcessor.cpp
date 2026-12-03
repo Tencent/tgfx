@@ -223,6 +223,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       const auto srcWithCoeff = applyFactor(primary, formula.srcFactor());
       const auto dstWithCoeff = applyFactor(dstValue, formula.dstFactor());
       if (srcWithCoeff == INVALID_VALUE_ID || dstWithCoeff == INVALID_VALUE_ID) {
+        args.irBuilder->ReportMissing("blend coefficient value");
         return;
       }
       blended = applyOp(srcWithCoeff, dstWithCoeff, formula.operation());

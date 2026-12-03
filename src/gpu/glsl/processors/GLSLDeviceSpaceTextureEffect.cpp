@@ -49,6 +49,7 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
     return;
   }
   if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
+    args.irBuilder->ReportMissing("input or output value");
     return;
   }
   {

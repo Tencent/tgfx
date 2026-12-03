@@ -61,6 +61,7 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   // into visible bands on an 8-bit target.
 
   if (args.outputValue == INVALID_VALUE_ID) {
+    args.irBuilder->ReportMissing("output value");
     return;
   }
   auto ir = args.irBuilder;

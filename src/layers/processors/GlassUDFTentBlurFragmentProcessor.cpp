@@ -65,6 +65,7 @@ GlassUDFTentBlurFragmentProcessor::GlassUDFTentBlurFragmentProcessor(
 void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   if (args.outputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr ||
       args.transformedCoords == nullptr) {
+    args.irBuilder->ReportMissing("output value");
     return;
   }
   auto childSamplers = args.textureSamplers->childInputs(0);
@@ -115,8 +116,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   // Only the uniforms the sampling mode uses are registered (a clamp-to-border read registers no
   // subset, a repeat read no clamp); the kernel leaves the unused slots alone, so they carry
   // zeros. A plain read registers none of them.
-  const auto subsetValue =
-      tiled.subset != INVALID_VALUE_ID ? tiled.subset : zero4;
+  const auto subsetValue = tiled.subset != INVALID_VALUE_ID ? tiled.subset : zero4;
   const auto clampValue = tiled.clamp != INVALID_VALUE_ID ? tiled.clamp : zero4;
   const auto dimensionValue = tiled.dimensions != INVALID_VALUE_ID ? tiled.dimensions : one2;
   // The flags mirror TiledReadDescription's own derivation (GLSLTiledTextureEffect.cpp): seam
@@ -156,8 +156,6 @@ void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformDa
                                field == GlassUDFField::Refraction ? fineRadius : coarseRadius);
   fragmentUniformData->setData("Step", std::array<float, 2>{step.x, step.y});
 }
-
-
 
 void GlassUDFTentBlurFragmentProcessor::onComputeProcessorKey(BytesKey* key) const {
   key->write(maxRadius);

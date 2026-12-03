@@ -113,7 +113,11 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
 /// output color. The caller selects the source kind; the shape is identical either way.
 inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceValue) {
   auto ir = args.irBuilder;
-  if (ir == nullptr || sourceValue == INVALID_VALUE_ID) {
+  if (ir == nullptr) {
+    return;
+  }
+  if (sourceValue == INVALID_VALUE_ID) {
+    ir->ReportMissing("geometry color output value");
     return;
   }
   ir->StoreOutput(args.colorOutput, sourceValue);
@@ -123,7 +127,11 @@ inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceV
 inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID value,
                                  bool valueIsFloat4) {
   auto ir = args.irBuilder;
-  if (ir == nullptr || value == INVALID_VALUE_ID) {
+  if (ir == nullptr) {
+    return;
+  }
+  if (value == INVALID_VALUE_ID) {
+    ir->ReportMissing("geometry coverage output value");
     return;
   }
   ValueID coverage4 = value;

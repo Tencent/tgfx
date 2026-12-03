@@ -27,8 +27,8 @@ PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::M
 }
 
 void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID ||
-      args.outputValue == INVALID_VALUE_ID) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
+    args.irBuilder->ReportMissing("input or output value");
     return;
   }
   const auto thresholdValue =
@@ -38,7 +38,7 @@ void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
 }
 
 void GLSLAlphaThresholdFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
-                                                   UniformData* fragmentUniformData) const {
+                                                    UniformData* fragmentUniformData) const {
   fragmentUniformData->setData("threshold", threshold);
 }
 

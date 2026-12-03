@@ -31,6 +31,10 @@ bool CanAppend(size_t count) {
 
 }  // namespace
 
+void ProgramIRBuilder::ReportMissing(const char* what) {
+  MarkFailed(std::string("the IR emitter is missing its ") + what);
+}
+
 uint32_t ProgramIRBuilder::CurrentScope() const {
   return openLoops.empty() ? NO_SCOPE : openLoops.back();
 }
@@ -83,8 +87,15 @@ ValueID ProgramIRBuilder::InternValue(const std::string& name, SLType type, Prec
   const auto found = valuesByName.find(name);
   if (found != valuesByName.end()) {
     auto& value = ir.values[found->second];
+    if (value.kind != kind) {
+      MarkFailed("the name '" + name + "' already belongs to another kind of value");
+      return INVALID_VALUE_ID;
+    }
     if (value.type == SLType::Void && type != SLType::Void) {
       value.type = type;
+    } else if (type != SLType::Void && value.type != type) {
+      MarkFailed("the name '" + name + "' is registered twice with different types");
+      return INVALID_VALUE_ID;
     }
     return found->second;
   }
@@ -102,10 +113,14 @@ const IRValue* ProgramIRBuilder::FindValue(const std::string& name) const {
 ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   for (const auto& existing : ir.interface.attributes) {
     if (existing.name == attribute.name) {
+      if (existing.type != attribute.type) {
+        MarkFailed("attribute '" + attribute.name + "' is declared twice with different types");
+        return INVALID_VALUE_ID;
+      }
       return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Attribute);
     }
   }
-  const auto precision = Precision::High;
+  const auto precision = attribute.precision;
   attribute.location = nextAttributeLocation++;
   const auto id = InternValue(attribute.name, attribute.type, precision, IRValueKind::Attribute);
   attribute.value = id;
@@ -123,10 +138,14 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
 ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
   for (const auto& existing : ir.interface.varyings) {
     if (existing.name == varying.name) {
+      if (existing.type != varying.type) {
+        MarkFailed("varying '" + varying.name + "' is declared twice with different types");
+        return INVALID_VALUE_ID;
+      }
       return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Varying);
     }
   }
-  const auto precision = Precision::High;
+  const auto precision = varying.precision;
   varying.location = nextVaryingLocation++;
   const auto id = InternValue(varying.name, varying.type, precision, IRValueKind::Varying);
   varying.value = id;
@@ -168,17 +187,24 @@ UniformBlockIR& ProgramIRBuilder::EnsureUniformBlock(ShaderStage stage, uint32_t
 
 ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   for (const auto& existing : ir.interface.uniforms) {
-    if (existing.name == uniform.name && existing.stage == uniform.stage) {
-      // A repeat registration is free only when both sides describe the same member: a type or
-      // count drift means two different values were registered under one name, and returning the
-      // existing value would silently upload the wrong bytes.
-      if (existing.type != uniform.type || existing.count != uniform.count) {
-        MarkFailed("the uniform '" + uniform.name +
-                   "' is registered twice with different types or counts");
-        return INVALID_VALUE_ID;
-      }
-      return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Uniform);
+    if (existing.name != uniform.name) {
+      continue;
     }
+    // One name is one value: declaring it in both stages would make the two members share the
+    // storage of whichever stage came first, and the upload would write the wrong one.
+    if (existing.stage != uniform.stage) {
+      MarkFailed("the uniform '" + uniform.name + "' is declared in both stages");
+      return INVALID_VALUE_ID;
+    }
+    // A repeat registration is free only when both sides describe the same member: a type or
+    // count drift means two different values were registered under one name, and returning the
+    // existing value would silently upload the wrong bytes.
+    if (existing.type != uniform.type || existing.count != uniform.count) {
+      MarkFailed("the uniform '" + uniform.name +
+                 "' is registered twice with different types or counts");
+      return INVALID_VALUE_ID;
+    }
+    return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Uniform);
   }
   if (uniform.count == 0) {
     MarkFailed("the uniform '" + uniform.name + "' declares a zero element count");
@@ -256,6 +282,10 @@ ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type,
 ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
   for (const auto& existing : ir.interface.samplers) {
     if (existing.name == sampler.name) {
+      if (existing.type != sampler.type) {
+        MarkFailed("sampler '" + sampler.name + "' is declared twice with different types");
+        return INVALID_VALUE_ID;
+      }
       return InternValue(existing.name, existing.type, Precision::Default, IRValueKind::Sampler);
     }
   }

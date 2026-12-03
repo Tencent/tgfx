@@ -46,6 +46,7 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   // the final assembly live in the shared function, and the compile-time shape/effect flags ride
   // the call as int constants.
   if (args.outputValue == INVALID_VALUE_ID) {
+    args.irBuilder->ReportMissing("output value");
     return;
   }
   auto ir = args.irBuilder;

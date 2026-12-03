@@ -1018,6 +1018,69 @@ TEST(ProgramIRTest, PrintFragmentReturnsEmptyWithoutAColorOutput) {
   EXPECT_TRUE(body.empty());
 }
 
+TEST(ProgramIRTest, RejectsAUniformDeclaredInBothStages) {
+  ProgramIRBuilder builder = {};
+  const auto vertex =
+      builder.AddUniform({"M", SLType::Float3x3, Precision::High, ShaderStage::Vertex, 1});
+  ASSERT_NE(vertex, INVALID_VALUE_ID);
+  const auto fragment =
+      builder.AddUniform({"M", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+
+  EXPECT_EQ(fragment, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("declared in both stages"), std::string::npos);
+  EXPECT_EQ(builder.Interface().uniforms.size(), 1u);
+}
+
+TEST(ProgramIRTest, RejectsAnAttributeRedeclaredWithAnotherType) {
+  ProgramIRBuilder builder = {};
+  const auto first = builder.AddAttribute({"position", SLType::Float2, Precision::High, 0});
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  const auto second = builder.AddAttribute({"position", SLType::Float3, Precision::High, 0});
+
+  EXPECT_EQ(second, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("declared twice with different types"), std::string::npos);
+  EXPECT_EQ(builder.Interface().attributes.size(), 1u);
+}
+
+TEST(ProgramIRTest, RejectsASamplerRedeclaredWithAnotherType) {
+  ProgramIRBuilder builder = {};
+  const auto first = builder.AddSampler({"tex", SLType::Texture2DSampler, 0});
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  const auto second = builder.AddSampler({"tex", SLType::Texture2DRectSampler, 0});
+
+  EXPECT_EQ(second, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("declared twice with different types"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsANameThatBelongsToAnotherKind) {
+  ProgramIRBuilder builder = {};
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "shared");
+  ASSERT_NE(local, INVALID_VALUE_ID);
+  const auto uniform =
+      builder.InternValue("shared", SLType::Float4, Precision::High, IRValueKind::Uniform);
+
+  EXPECT_EQ(uniform, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("another kind"), std::string::npos);
+}
+
+TEST(ProgramIRTest, KeepsTheDeclaredAttributePrecision) {
+  ProgramIRBuilder builder = {};
+  const auto id = builder.AddAttribute({"position", SLType::Float2, Precision::Medium, 0});
+  ASSERT_NE(id, INVALID_VALUE_ID);
+
+  EXPECT_EQ(builder.Interface().attributes[0].precision, Precision::Medium);
+  EXPECT_EQ(builder.IR().values[id].precision, Precision::Medium);
+}
+
+TEST(ProgramIRTest, ReportsAMissingEmitterValue) {
+  ProgramIRBuilder builder = {};
+  builder.ReportMissing("input value");
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("missing its input value"), std::string::npos);
+}
+
 TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);

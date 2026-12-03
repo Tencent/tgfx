@@ -168,6 +168,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
                                args.samplerValue(textureSampler));
   if (alphaStart != Point::Zero()) {
     if (args.outputValue == INVALID_VALUE_ID || readValue == INVALID_VALUE_ID) {
+      args.irBuilder->ReportMissing("output value");
       return;
     }
     const auto alphaStartValue =
@@ -254,6 +255,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
                           const std::string& swizzle, const std::string& field) {
     const auto sampler = args.samplerValue(textureSamplers[samplerIndex]);
     if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
+      args.irBuilder->ReportMissing("sampler");
       return;
     }
     // The plane readers follow the sampler the install walk registered and carry its read swizzle

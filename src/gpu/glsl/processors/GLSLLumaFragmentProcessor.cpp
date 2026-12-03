@@ -27,8 +27,8 @@ PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
 }
 
 void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.inputValue == INVALID_VALUE_ID ||
-      args.outputValue == INVALID_VALUE_ID) {
+  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
+    args.irBuilder->ReportMissing("input or output value");
     return;
   }
   const auto krValue = args.irBuilder->AddOpUniform("kr", SLType::Float, ShaderStage::Fragment);
