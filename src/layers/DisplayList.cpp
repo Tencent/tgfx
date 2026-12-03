@@ -1337,12 +1337,16 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     // If we have continuous tiles, we can draw a single rectangle for the entire area.
     auto drawRect = Rect::MakeXYWH(startX * _tileSize, startY * _tileSize,
                                    (endX - startX) * _tileSize, (endY - startY) * _tileSize);
+    for (auto& tile : freeTiles) {
+      tile->rasterized = true;
+    }
     DrawTask task(std::move(freeTiles), _tileSize, drawRect);
     task.setRasterScale(zoomScale);
     task.setCoversTiles(true);
     tileTasks->push_back(std::move(task));
   } else {
     for (auto& tile : taskTiles) {
+      tile->rasterized = true;
       DrawTask task(tile, _tileSize);
       task.setRasterScale(zoomScale);
       task.setCoversTiles(true);
@@ -1366,6 +1370,7 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
     tile->tileY = cells[i].second;
     tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
     coverage->tileAt(tile->tileX, tile->tileY) = tile;
+    tile->rasterized = true;
     DrawTask task(tile, _tileSize);
     task.setRasterScale(coverage->rasterScale);
     task.setCoversTiles(true);
@@ -1391,6 +1396,9 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
     auto evicted = tilePool->evict(tileCount - tiles.size(),
                                    ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
+  }
+  for (auto& tile : tiles) {
+    tile->rasterized = false;
   }
   return tiles;
 }
@@ -1538,7 +1546,23 @@ void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector
   for (auto& task : screenTasks) {
     auto surfaceCache = surfaceCaches[task.sourceIndex()];
     DEBUG_ASSERT(surfaceCache != nullptr);
+    for (auto& tile : task.getTiles()) {
+      if (!tile->rasterized) {
+        LOGE(
+            "DisplayList::drawScreenTasks() Tile (%d, %d) at scale %g of atlas %zu was never "
+            "rasterized.",
+            tile->tileX, tile->tileY, task.rasterScale(), tile->sourceIndex);
+        DEBUG_ASSERT(false);
+      }
+    }
     auto image = surfaceCache->makeImageSnapshot();
+    if (image == nullptr) {
+      LOGE(
+          "DisplayList::drawScreenTasks() Atlas %zu has no snapshot, so the tile at (%d, %d) is "
+          "left unpainted.",
+          task.sourceIndex(), task.getTiles().front()->tileX, task.getTiles().front()->tileY);
+      DEBUG_ASSERT(false);
+    }
     auto& sampling = task.identityScale() ? nearestSampling : linearSampling;
     canvas->drawImageRect(image, task.sourceRect(), task.tileRect(), sampling, &paint,
                           SrcRectConstraint::Strict, &task.strictRect());
