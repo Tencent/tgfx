@@ -1905,13 +1905,7 @@ TGFX_TEST(LayerTest, PartialDrawLayer) {
     auto canvas3D = surface3D->getCanvas();
     canvas3D->clear();
     canvas3D->setMatrix(Matrix::MakeTrans(-bounds.left, -bounds.top));
-    if (layerC->canPreserve3D()) {
-      layerC->draw(canvas3D, 1.0f, BlendMode::SrcOver,
-                   layerC->getRelativeMatrix3D(displayList3D->root()));
-    } else {
-      canvas3D->concat(layerC->getRelativeMatrix(displayList3D->root()));
-      layerC->draw(canvas3D);
-    }
+    layerC->draw(canvas3D, 1.0f, BlendMode::SrcOver, displayList3D->root());
     EXPECT_TRUE(Baseline::Compare(surface3D, "LayerTest/PartialDrawLayer_preserve3D"));
   }
 }

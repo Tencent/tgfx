@@ -220,15 +220,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
   void setPreserve3D(bool value);
 
   /**
-   * Returns whether the layer currently preserves the 3D state of its content and child layers.
-   *
-   * This returns false when preserve3D() is false. When preserve3D() is true, effects that are
-   * incompatible with a 3D rendering context also make this return false. See preserve3D() for the
-   * fallback conditions.
-   */
-  bool canPreserve3D() const;
-
-  /**
    * Returns whether the layer is visible. The default value is true.
    */
   bool visible() const {
@@ -566,20 +557,19 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   /**
    * Draws the layer and all its children onto the given canvas. You can specify the alpha and blend
-   * mode to control how the layer is drawn. Note: The layer is drawn in its local space without
-   * applying its own matrix, alpha, blend mode, visible, scrollRect, or mask.
+   * mode to control how the layer is drawn. Note: The layer is drawn without applying its own
+   * alpha, blend mode, visible, scrollRect, or mask.
    * Note: Using a Canvas without a Surface may cause incorrect blending when passThroughBackground
    * is enabled.
    * @param canvas The canvas to draw the layer on.
    * @param alpha The alpha transparency value used for drawing the layer and its children.
    * @param blendMode The blend mode used to composite the layer with the existing content on the
    * canvas.
-   * @param space3DMatrix Transform from the layer's local space to the canvas's coordinate
-   * space, which roots a 3D rendering context when set. The subtree is rendered into an
-   * offscreen texture, then composited onto the canvas. When empty, it is drawn in 2D directly.
+   * @param spaceTarget The layer whose coordinate space the layer is drawn in. If nullptr, the
+   * layer is drawn in its local space.
    */
   void draw(Canvas* canvas, float alpha = 1.0f, BlendMode blendMode = BlendMode::SrcOver,
-            const std::optional<Matrix3D>& space3DMatrix = std::nullopt);
+            const Layer* spaceTarget = nullptr);
 
  protected:
   Layer();
@@ -774,6 +764,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   std::optional<Rect> computeContentBounds(const std::optional<Rect>& clipBounds,
                                            bool excludeEffects);
+
+  bool canPreserve3D() const;
 
   void invalidateSubtree();
 

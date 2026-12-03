@@ -902,8 +902,7 @@ static Rect GetClippedBounds(const Rect& bounds, const Canvas* canvas) {
   return clippedBounds;
 }
 
-void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
-                 const std::optional<Matrix3D>& space3DMatrix) {
+void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode, const Layer* spaceTarget) {
   if (canvas == nullptr || alpha <= 0) {
     return;
   }
@@ -911,12 +910,20 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
   auto surface = canvas->getSurface();
   DrawArgs args = {};
   Context* context = nullptr;
-
-  auto bounds = getBounds();
+  const bool use3DContext = canPreserve3D();
+  auto target = spaceTarget == nullptr ? this : spaceTarget;
+  auto localToSpaceMatrix = getRelativeMatrix3D(target);
+  AutoCanvasRestore autoRestore(canvas);
+  if (!use3DContext) {
+    canvas->concat(getRelativeMatrix(target));
+  }
+  // Check the clip in the target space for preserve3D and in the layer's local space otherwise.
+  auto bounds = use3DContext ? getBoundsInternal(localToSpaceMatrix, false) : getBounds();
   auto clippedBounds = GetClippedBounds(bounds, canvas);
   if (clippedBounds.isEmpty()) {
     return;
   }
+
   auto localToGlobalMatrix = getGlobalMatrix();
   auto globalToLocalMatrix = Matrix3D::I();
   bool canInvert = localToGlobalMatrix.invert(&globalToLocalMatrix);
@@ -927,7 +934,8 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
     // The bounds the background styles need depend on the alpha that reaches them, so pass the
     // draw alpha down instead of assuming an opaque draw.
     _root->updateRenderBounds(nullptr, false, alpha);
-    renderRect = localToGlobalMatrix.mapRect(clippedBounds);
+    renderRect = use3DContext ? target->getGlobalMatrix().mapRect(clippedBounds)
+                              : localToGlobalMatrix.mapRect(clippedBounds);
     renderRectsVec = {renderRect};
     args.renderRects = &renderRectsVec;
   }
@@ -976,14 +984,13 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
   // Consume pass — normal render. NoOp when there's no background style so stray ones silently
   // skip (same as contour / 3D subtrees). A null snapshot map signals the picture-canvas path,
   // which makes the consumer synthesize backdrops on the fly via PictureRecorder.
-  AutoCanvasRestore autoRestore(canvas);
   BackgroundConsumer consumer(snapshotsPtr, false);
   BackgroundHandler* handler =
       needBackground ? static_cast<BackgroundHandler*>(&consumer) : BackgroundHandler::NoOp();
   DrawArgs drawArgs = args;
   drawArgs.backgroundHandler = handler;
-  if (space3DMatrix.has_value()) {
-    drawByStarting3DContext(drawArgs, canvas, *space3DMatrix, &Layer::drawLayer, alpha);
+  if (use3DContext) {
+    drawByStarting3DContext(drawArgs, canvas, localToSpaceMatrix, &Layer::drawLayer, alpha);
   } else {
     drawLayer(drawArgs, canvas, alpha, blendMode);
   }
