@@ -2874,6 +2874,29 @@ TGFX_TEST(CanvasTest, FractalNoiseFreqOne) {
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/FractalNoiseFreqOne"));
 }
 
+// The Perlin kernel's coordinate is a vec2 while a perspective transform hands the fragment
+// stage a vec3 varying; without the xy/z divide the program fails to build and the draw is
+// lost. This case locks the perspective path: a 100x100 noise rect under a horizontal
+// perspective matrix, centred in a 200x200 surface.
+TGFX_TEST(CanvasTest, FractalNoiseWithPerspective) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_TRUE(surface != nullptr);
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+
+  auto noise = Shader::MakeFractalNoise(0.25f, 0.25f, 3, 6903);
+  ASSERT_TRUE(noise != nullptr);
+  canvas->concat(Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.002f, 0.0f, 1.0f));
+  Paint paint;
+  paint.setShader(std::move(noise));
+  canvas->drawRect(Rect::MakeXYWH(50, 50, 100, 100), paint);
+
+  EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/FractalNoiseWithPerspective"));
+}
+
 TGFX_TEST_PRIVATE(CanvasTest, NoiseShaderIsEqual) {
   auto a = Shader::MakeFractalNoise(0.25f, 0.25f, 3, 6903);
   auto b = Shader::MakeFractalNoise(0.25f, 0.25f, 3, 6903);

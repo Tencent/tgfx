@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLConstColorProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/ConstColorOp.h"
 
 namespace tgfx {
 PlacementPtr<ConstColorProcessor> ConstColorProcessor::Make(BlockAllocator* allocator,
@@ -42,16 +42,16 @@ void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
   if (inputValue == INVALID_VALUE_ID) {
     inputValue = ConstantVec4(args.irBuilder, 1.0f);
   }
-  const auto constColorValue = FragmentUniform(args.irBuilder, "constColor", SLType::Float4);
-  const auto inputModeValue = args.irBuilder->CreateIntConstant(static_cast<int32_t>(inputMode));
-  const auto result =
-      ConstColorOp::Emit(args.irBuilder, constColorValue, inputValue, inputModeValue);
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  const auto result = ConstColorOp::Emit(
+      args.irBuilder, FragmentUniform<Float4>(args.irBuilder, ConstColorOp::constColor),
+      Value<Float4>::Make(args.irBuilder, inputValue), static_cast<int>(inputMode));
+  args.irBuilder->StoreOutput(args.outputValue, result.id());
 }
 
 void GLSLConstColorProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                         UniformData* fragmentUniformData) const {
   fragmentUniformData->setData(
-      "constColor", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+      ConstColorOp::constColor,
+      std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

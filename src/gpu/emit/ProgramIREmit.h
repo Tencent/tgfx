@@ -23,6 +23,8 @@
 #include "GeneratedOperators.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
+#include "gpu/emit/OpValue.h"
+#include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/processors/GeometryProcessor.h"
 
@@ -55,6 +57,32 @@ inline ValueID FragCoordXY(ProgramIRBuilder* ir) {
 inline ValueID FragmentUniform(ProgramIRBuilder* ir, const std::string& name, SLType type,
                                uint32_t count = 1) {
   return ir->AddOpUniform(name, type, ShaderStage::Fragment, count);
+}
+
+/// Declares a fragment uniform of the tag's type and returns it typed. The declaration and
+/// the operator call share one spelling of the type.
+template <typename Tag>
+inline Value<Tag> FragmentUniform(ProgramIRBuilder* ir, const std::string& name) {
+  return Value<Tag>::Make(ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
+}
+
+/// The 2D coordinate at one coord transform: a Float3 (perspective) varying divides xy/zz, a
+/// Float2 varying passes through. The one place the affine/perspective decision lives for every
+/// operator that consumes 2D coordinates.
+inline ValueID ProjectCoord2D(ProgramIRBuilder* ir, const CoordValue& coord) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  const auto id = coord.value();
+  if (id == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  if (coord.coordType != SLType::Float3) {
+    return id;
+  }
+  const auto xy = ir->CreateSwizzle(id, "xy");
+  const auto zz = ir->CreateSwizzle(id, "zz");
+  return ir->CreateBinary(IRBinaryOp::Div, xy, zz);
 }
 
 /// The vec4 every component of which is the float constant.

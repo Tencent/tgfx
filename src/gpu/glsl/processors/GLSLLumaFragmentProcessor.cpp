@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLLumaFragmentProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/LumaOp.h"
 
 namespace tgfx {
 PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
@@ -32,18 +32,19 @@ void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->ReportMissing("input or output value");
     return;
   }
-  const auto krValue = FragmentUniform(args.irBuilder, "kr", SLType::Float);
-  const auto kgValue = FragmentUniform(args.irBuilder, "kg", SLType::Float);
-  const auto kbValue = FragmentUniform(args.irBuilder, "kb", SLType::Float);
-  const auto result = LumaOp::Emit(args.irBuilder, args.inputValue, krValue, kgValue, kbValue);
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  const auto result =
+      LumaOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, args.inputValue),
+                   FragmentUniform<Float1>(args.irBuilder, LumaOp::kr),
+                   FragmentUniform<Float1>(args.irBuilder, LumaOp::kg),
+                   FragmentUniform<Float1>(args.irBuilder, LumaOp::kb));
+  args.irBuilder->StoreOutput(args.outputValue, result.id());
 }
 
 void GLSLLumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("kr", _lumaFactor.kr);
-  fragmentUniformData->setData("kg", _lumaFactor.kg);
-  fragmentUniformData->setData("kb", _lumaFactor.kb);
+  fragmentUniformData->setData(LumaOp::kr, _lumaFactor.kr);
+  fragmentUniformData->setData(LumaOp::kg, _lumaFactor.kg);
+  fragmentUniformData->setData(LumaOp::kb, _lumaFactor.kb);
 }
 
 }  // namespace tgfx

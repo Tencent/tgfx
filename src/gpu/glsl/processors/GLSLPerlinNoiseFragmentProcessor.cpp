@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPerlinNoiseFragmentProcessor.h"
-#include "GeneratedOperators.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/PerlinNoiseKernelOp.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
@@ -79,49 +79,59 @@ GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
                                    std::move(permutationsView), std::move(noiseView), uvMatrix) {
 }
 
+namespace {
+// The sampler slot order onTextureAt serves: 0 = permutations, 1 = noise.
+enum SamplerSlot : size_t { kPermSlot = 0, kNoiseSlot = 1 };
+}  // namespace
+
 void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.outputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr ||
-      args.transformedCoords == nullptr || args.textureSamplers->count() < 2 ||
-      args.transformedCoords->count() < 1) {
+  if (args.outputValue == INVALID_VALUE_ID || args.irBuilder == nullptr ||
+      args.textureSamplers == nullptr || args.transformedCoords == nullptr ||
+      args.textureSamplers->count() < 2 || args.transformedCoords->count() < 1) {
     args.irBuilder->ReportMissing("output value");
     return;
   }
   auto ir = args.irBuilder;
-  const auto permSampler = args.samplerValue((*args.textureSamplers)[0]);
-  const auto noiseSampler = args.samplerValue((*args.textureSamplers)[1]);
-  if (permSampler == INVALID_VALUE_ID || noiseSampler == INVALID_VALUE_ID) {
+  const auto permSampler =
+      Value<Texture2D>::Make(ir, args.samplerValue((*args.textureSamplers)[kPermSlot]));
+  const auto noiseSampler =
+      Value<Texture2D>::Make(ir, args.samplerValue((*args.textureSamplers)[kNoiseSlot]));
+  if (permSampler.id() == INVALID_VALUE_ID || noiseSampler.id() == INVALID_VALUE_ID) {
     ir->MarkFailed("the perlin noise samplers have no IR values");
     return;
   }
-  const auto coord = (*args.transformedCoords)[0].value();
-  if (coord == INVALID_VALUE_ID) {
+  // The affine/perspective choice lives in ProjectCoord2D; the kernel always receives a Float2.
+  const auto texCoord =
+      Value<HighpFloat2>::Make(ir, ProjectCoord2D(ir, (*args.transformedCoords)[0]));
+  if (texCoord.id() == INVALID_VALUE_ID) {
     ir->MarkFailed("the perlin noise coordinate has no IR value");
     return;
   }
-  const auto baseFrequencyValue = FragmentUniform(ir, "baseFrequency", SLType::Float2);
-  const auto stitchDataValue = FragmentUniform(ir, "stitchData", SLType::Float2);
-  ir->StoreOutput(args.outputValue,
-                  PerlinNoiseKernelOp::Emit(ir, permSampler, noiseSampler, coord,
-                                            baseFrequencyValue, stitchDataValue,
-                                            ir->CreateIntConstant(static_cast<int32_t>(numOctaves)),
-                                            ir->CreateIntConstant(static_cast<int32_t>(noiseType)),
-                                            ir->CreateIntConstant(stitchTiles ? 1 : 0)));
+  ir->StoreOutput(
+      args.outputValue,
+      PerlinNoiseKernelOp::Emit(ir, permSampler, noiseSampler, texCoord,
+                                FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::baseFrequency),
+                                FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::stitchData),
+                                numOctaves, static_cast<int>(noiseType), stitchTiles)
+          .id());
 }
 
 void GLSLPerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("baseFrequency", std::array<float, 2>{paintingData->baseFrequencyX,
-                                                                     paintingData->baseFrequencyY});
+  fragmentUniformData->setData(
+      PerlinNoiseKernelOp::baseFrequency,
+      std::array<float, 2>{paintingData->baseFrequencyX, paintingData->baseFrequencyY});
 
   // The kernel always reads the member, and the uniform buffer is pooled and reused, so a skipped
   // write would expose the previous draw's bytes. Zero is the no-stitching value the shader's step
   // term expects.
   if (stitchTiles) {
     fragmentUniformData->setData(
-        "stitchData", std::array<float, 2>{static_cast<float>(paintingData->stitchWidth),
-                                           static_cast<float>(paintingData->stitchHeight)});
+        PerlinNoiseKernelOp::stitchData,
+        std::array<float, 2>{static_cast<float>(paintingData->stitchWidth),
+                             static_cast<float>(paintingData->stitchHeight)});
   } else {
-    fragmentUniformData->setData("stitchData", std::array<float, 2>{0.0f, 0.0f});
+    fragmentUniformData->setData(PerlinNoiseKernelOp::stitchData, std::array<float, 2>{0.0f, 0.0f});
   }
 }
 }  // namespace tgfx

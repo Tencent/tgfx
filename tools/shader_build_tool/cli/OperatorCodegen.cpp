@@ -237,6 +237,21 @@ void AppendOpCard(const OperatorSignature& signature, std::string* text) {
   *text += "\n";
 }
 
+/// The operators whose call glue is hand-written in src/gpu/ops/<OpName>Op.h. The migration
+/// moves one operator at a time; this list disappears together with the glue generation. Both
+/// mistakes fail the build: declaring an operator here without its hand-written class removes
+/// the symbol its call site needs, and writing the class without listing it here redefines the
+/// name.
+bool HasHandWrittenGlue(const std::string& opName) {
+  static const char* const declared[] = {"ConstColor", "Luma", "PerlinNoiseKernel"};
+  for (const auto* name : declared) {
+    if (opName == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void AppendEmitClass(const OperatorSignature& signature, std::string* text) {
   *text += "/// The call-side glue of the ";
   *text += signature.opName;
@@ -491,7 +506,9 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
   std::string header = HeaderPrelude;
   for (const OperatorSignature* signature : sorted) {
     AppendOpCard(*signature, &header);
-    AppendEmitClass(*signature, &header);
+    if (!HasHandWrittenGlue(signature->opName)) {
+      AppendEmitClass(*signature, &header);
+    }
   }
   header += HeaderEpilogue;
 
@@ -500,7 +517,9 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
   AppendDescTable(sorted, &source);
   AppendManifestTable(sorted, &source);
   for (const OperatorSignature* signature : sorted) {
-    AppendEmitImpl(*signature, &source);
+    if (!HasHandWrittenGlue(signature->opName)) {
+      AppendEmitImpl(*signature, &source);
+    }
   }
   source += SourceEpilogue;
 

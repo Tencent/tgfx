@@ -22,10 +22,10 @@
 // generated sources are only asserted for content here; the runtime links them once the
 // migration's first processor batch adopts the glue.
 
+#include <unistd.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
 #include "cli/BuildCommand.h"
 #include "gtest/gtest.h"
@@ -36,8 +36,8 @@ namespace {
 class OperatorCodegenTest : public testing::Test {
  protected:
   void SetUp() override {
-    root = std::filesystem::temp_directory_path() /
-           ("tgfx_opcodegen_" + std::to_string(::getpid()));
+    root =
+        std::filesystem::temp_directory_path() / ("tgfx_opcodegen_" + std::to_string(::getpid()));
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root / "fn");
   }
@@ -168,11 +168,11 @@ TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
 
 TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheValueEmit) {
   WriteInc("op_luma.inc",
-           "//@op Luma\n"
+           "//@op GlueLuma\n"
            "//@frag\n"
            "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   WriteInc("op_const_color.inc",
-           "//@op ConstColor\n"
+           "//@op GlueConstColor\n"
            "//@frag\n"
            "vec4 pmApplyConstColor(vec4 constColor, vec4 inputColor, int inputMode) "
            "{ return constColor; }\n");
@@ -191,7 +191,7 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheValueEmit) {
   std::ifstream headerFile(headerPath);
   std::string header((std::istreambuf_iterator<char>(headerFile)),
                      std::istreambuf_iterator<char>());
-  EXPECT_NE(header.find("struct ConstColorOp {"), std::string::npos);
+  EXPECT_NE(header.find("struct GlueConstColorOp {"), std::string::npos);
   EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID constColor, "
                         "ValueID inputColor, ValueID inputMode);"),
             std::string::npos);
@@ -206,25 +206,56 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheValueEmit) {
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
                      std::istreambuf_iterator<char>());
   EXPECT_NE(source.find("kGeneratedOperators[]"), std::string::npos);
-  EXPECT_NE(source.find("OperatorID::ConstColor,"), std::string::npos);
-  EXPECT_NE(source.find("OperatorID::Luma,"), std::string::npos);
+  EXPECT_NE(source.find("OperatorID::GlueConstColor,"), std::string::npos);
+  EXPECT_NE(source.find("OperatorID::GlueLuma,"), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyLuma\""), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyConstColor\""), std::string::npos);
-  EXPECT_NE(source.find("kLumaParams[]"), std::string::npos);
+  EXPECT_NE(source.find("kGlueLumaParams[]"), std::string::npos);
   EXPECT_NE(source.find("const uint32_t kGeneratedOperatorCount = 2;"), std::string::npos);
-  EXPECT_NE(source.find("return ir->CreateCall(OperatorID::Luma, SLType::Float4, "
+  EXPECT_NE(source.find("return ir->CreateCall(OperatorID::GlueLuma, "
                         "{color, kr, kg, kb});"),
             std::string::npos);
-  EXPECT_NE(source.find("return ir->CreateCall(OperatorID::ConstColor, SLType::Float4, "
+  EXPECT_NE(source.find("return ir->CreateCall(OperatorID::GlueConstColor, "
                         "{constColor, inputColor, inputMode});"),
             std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
   EXPECT_EQ(source.find("setData"), std::string::npos);
 }
 
-TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {
+TEST_F(OperatorCodegenTest, SkipsTheGlueForHandWrittenOperators) {
+  // Luma's glue is hand-written in src/gpu/ops/LumaOp.h; the generator must leave the name
+  // free, while the manifest tables still carry the operator.
   WriteInc("op_luma.inc",
            "//@op Luma\n"
+           "//@frag\n"
+           "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_EQ(signatures.size(), 1u);
+
+  const auto headerPath = root / "GeneratedOperators.h";
+  const auto sourcePath = root / "GeneratedOperators.cpp";
+  const auto idsPath = root / "GeneratedOperatorIDs.h";
+  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
+                                      idsPath.string(), &error))
+      << error;
+
+  std::ifstream headerFile(headerPath);
+  std::string header((std::istreambuf_iterator<char>(headerFile)),
+                     std::istreambuf_iterator<char>());
+  EXPECT_EQ(header.find("struct LumaOp {"), std::string::npos);
+  std::ifstream sourceFile(sourcePath);
+  std::string source((std::istreambuf_iterator<char>(sourceFile)),
+                     std::istreambuf_iterator<char>());
+  EXPECT_EQ(source.find("LumaOp::Emit"), std::string::npos);
+  // The manifest still carries the operator: the hand-written glue calls CreateCall with it.
+  EXPECT_NE(source.find("OperatorID::Luma,"), std::string::npos);
+}
+
+TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {
+  WriteInc("op_luma.inc",
+           "//@op GlueLuma\n"
            "//@frag\n"
            "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
