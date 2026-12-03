@@ -538,8 +538,8 @@ static bool UseDrawPathForRRect(const std::array<Point, 4>& radii, bool isComple
   return false;
 }
 
-bool RRectUtils::UseDrawPath(const RRect& rRect, const Stroke* stroke, const Matrix& viewMatrix,
-                             bool antiAlias) {
+static bool UseDrawPath(const RRect& rRect, const Stroke* stroke, const Matrix& viewMatrix,
+                        bool antiAlias) {
   // Under perspective, a fixed-width AA ramp in device space maps back to a ramp of varying width
   // in local space, which the rrect shaders cannot express when evaluating the contour locally.
   // A skew is accepted as a known visual flaw: it changes the width of the AA ramp measured along

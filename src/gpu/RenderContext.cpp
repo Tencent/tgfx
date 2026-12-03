@@ -316,14 +316,7 @@ void RenderContext::drawRRect(const RRect& rRect, const Matrix& matrix, const Cl
     case RRectDrawType::Path: {
       Path path = {};
       path.addRRect(rRect);
-      if (stroke == nullptr) {
-        drawPath(path, matrix, clip, brush);
-        break;
-      }
-      auto shape = Shape::MakeFrom(std::move(path));
-      if (shape != nullptr) {
-        drawShape(std::move(shape), matrix, clip, brush, stroke);
-      }
+      drawShape(Shape::MakeFrom(std::move(path)), matrix, clip, brush, stroke);
       break;
     }
     case RRectDrawType::RRect:

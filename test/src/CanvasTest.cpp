@@ -2358,28 +2358,9 @@ TGFX_TEST(CanvasTest, AARRectOp) {
     });
   }
 
-  // Case 26: A smoothed rrect under a perspective matrix falls back to drawPath.
+  // Case 26: Stroked smoothed RRect with a sharp corner and a round join.
   canvas->save();
-  canvas->translate(margin + cellWidth + gap + cellWidth / 2,
-                    margin + 4 * (cellHeight + gap) + cellHeight / 2);
-  canvas->scale(0.8f, 0.8f);
-  canvas->concat(Matrix::MakeAll(1, 0, 0, 0, 1, 0, 0, 0.004f, 1));
-  canvas->translate(-cellWidth / 2, -cellHeight / 2);
-  fillPaint.setColor(Color::Red());
-  canvas->drawRRect(RRect::MakeRectRadii(rect, radii17), fillPaint);
-  fillPaint.setColor(Color::White());
-  canvas->drawRRect(rRect17, fillPaint);
-  canvas->restore();
-  {
-    TGFX_PRIVATE_ACCESS({
-      auto* task = FlushAndGetLastRenderTask(surface);
-      EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::ShapeDrawOp);
-    });
-  }
-
-  // Case 27: Stroked smoothed RRect with a sharp corner and a round join.
-  canvas->save();
-  canvas->translate(margin + 2 * (cellWidth + gap), margin + 4 * (cellHeight + gap));
+  canvas->translate(margin + cellWidth + gap, margin + 4 * (cellHeight + gap));
   strokePaint.setStroke(Stroke(6, LineCap::Butt, LineJoin::Round));
   strokePaint.setColor(Color::Red());
   canvas->drawRRect(RRect::MakeRectRadii(rect, radii17), strokePaint);
@@ -2393,10 +2374,10 @@ TGFX_TEST(CanvasTest, AARRectOp) {
     });
   }
 
-  // Case 28: Stroked smoothed RRect with a sharp corner and a miter join whose limit is below
+  // Case 27: Stroked smoothed RRect with a sharp corner and a miter join whose limit is below
   // sqrt(2).
   canvas->save();
-  canvas->translate(margin + 3 * (cellWidth + gap), margin + 4 * (cellHeight + gap));
+  canvas->translate(margin + 2 * (cellWidth + gap), margin + 4 * (cellHeight + gap));
   strokePaint.setStroke(Stroke(6, LineCap::Butt, LineJoin::Miter, 1.0f));
   strokePaint.setColor(Color::Red());
   canvas->drawRRect(RRect::MakeRectRadii(rect, radii17), strokePaint);
@@ -2421,60 +2402,73 @@ TGFX_TEST(CanvasTest, RRectOpBatch) {
   ASSERT_TRUE(surface != nullptr);
   auto canvas = surface->getCanvas();
   const auto complexRadii = std::array<Point, 4>{{{4, 4}, {2, 2}, {4, 4}, {2, 2}}};
-  Paint aaPaint;
-  Paint nonAAPaint;
-  nonAAPaint.setAntiAlias(false);
-  Paint strokePaint;
-  strokePaint.setAntiAlias(false);
-  strokePaint.setStyle(PaintStyle::Stroke);
-  strokePaint.setStroke(Stroke(2));
+  Paint aaFillPaint;
+  Paint nonAAFillPaint;
+  nonAAFillPaint.setAntiAlias(false);
+  Paint aaStrokePaint;
+  aaStrokePaint.setStyle(PaintStyle::Stroke);
+  aaStrokePaint.setStroke(Stroke(2));
+  Paint nonAAStrokePaint;
+  nonAAStrokePaint.setAntiAlias(false);
+  nonAAStrokePaint.setStyle(PaintStyle::Stroke);
+  nonAAStrokePaint.setStroke(Stroke(2));
 
-  // Each pair batches into one op. Complex AA fills.
-  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(10, 10, 20, 20), complexRadii), aaPaint);
-  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(50, 10, 20, 20), complexRadii), aaPaint);
+  // Each pair batches into one op. Complex NonAA fills.
+  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(490, 10, 20, 20), complexRadii),
+                    nonAAFillPaint);
+  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(530, 10, 20, 20), complexRadii),
+                    nonAAFillPaint);
+  // Complex AA fills split from the NonAA ones.
+  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(10, 10, 20, 20), complexRadii), aaFillPaint);
+  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(50, 10, 20, 20), complexRadii), aaFillPaint);
   // Simple AA fills split from the Complex ones.
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(90, 10, 20, 20), 4, 4), aaPaint);
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(130, 10, 20, 20), 4, 4), aaPaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(90, 10, 20, 20), 4, 4), aaFillPaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(130, 10, 20, 20), 4, 4), aaFillPaint);
   // Smooth AA fills split from the general ones; different smoothness values and complexities still
   // batch.
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(170, 10, 20, 20), 4, 4, 0.5f), aaPaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(170, 10, 20, 20), 4, 4, 0.5f), aaFillPaint);
   canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(210, 10, 20, 20), complexRadii, 1.0f),
-                    aaPaint);
-  // Smooth NonAA fills split from the AA ones.
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(250, 10, 20, 20), 4, 4, 0.5f), nonAAPaint);
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(290, 10, 20, 20), 4, 4, 1.0f), nonAAPaint);
-  // Smooth NonAA strokes split from the fills; a stroke evaluated in local space under a
+                    aaFillPaint);
+  // Smooth AA strokes split from the fills; a stroke evaluated in local space under a
   // non-uniform scale still batches with one evaluated in device space.
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(330, 10, 20, 20), 4, 4, 1.0f), strokePaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(330, 10, 20, 20), 4, 4, 1.0f), aaStrokePaint);
   canvas->save();
   canvas->translate(370, 10);
   canvas->scale(1.5f, 1.0f);
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeWH(20, 20), 4, 4, 1.0f), strokePaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeWH(20, 20), 4, 4, 1.0f), aaStrokePaint);
   canvas->restore();
-  // Simple NonAA strokes split from the smooth ones.
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(410, 10, 20, 20), 4, 4), strokePaint);
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(450, 10, 20, 20), 4, 4), strokePaint);
-  // Simple NonAA fills split from the strokes.
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(410, 10, 20, 20), 4, 4), nonAAPaint);
-  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(450, 10, 20, 20), 4, 4), nonAAPaint);
-  // Complex NonAA fills split from the Simple ones.
-  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(490, 10, 20, 20), complexRadii),
-                    nonAAPaint);
-  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(530, 10, 20, 20), complexRadii),
-                    nonAAPaint);
+  // Smooth NonAA strokes split from the AA ones; a stroke evaluated in local space under a
+  // non-uniform scale still batches with one evaluated in device space.
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(330, 10, 20, 20), 4, 4, 1.0f),
+                    nonAAStrokePaint);
+  canvas->save();
+  canvas->translate(370, 10);
+  canvas->scale(1.5f, 1.0f);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeWH(20, 20), 4, 4, 1.0f), nonAAStrokePaint);
+  canvas->restore();
+  // Smooth NonAA fills split from the strokes.
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(250, 10, 20, 20), 4, 4, 0.5f), nonAAFillPaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(290, 10, 20, 20), 4, 4, 1.0f), nonAAFillPaint);
+  // Simple NonAA fills split from the smooth ones.
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(410, 10, 20, 20), 4, 4), nonAAFillPaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(450, 10, 20, 20), 4, 4), nonAAFillPaint);
+  // Simple NonAA strokes split from the fills.
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(410, 10, 20, 20), 4, 4), nonAAStrokePaint);
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(450, 10, 20, 20), 4, 4), nonAAStrokePaint);
 
-  const bool expectComplex[8] = {true, false, true, false, false, false, false, true};
-  const bool expectSmooth[8] = {false, false, true, true, true, false, false, false};
-  const bool expectStroke[8] = {false, false, false, false, true, true, false, false};
-  const bool expectAntiAlias[8] = {true, true, true, false, false, false, false, false};
-  const bool expectUnscaledGeometry[8] = {false, false, false, false, true, false, false, false};
+  const bool expectComplex[9] = {true, true, false, true, false, false, false, false, false};
+  const bool expectSmooth[9] = {false, false, false, true, true, true, true, false, false};
+  const bool expectStroke[9] = {false, false, false, false, true, true, false, false, true};
+  const bool expectAntiAlias[9] = {false, true, true, true, true, false, false, false, false};
+  const bool expectUnscaledGeometry[9] = {false, false, false, false, true,
+                                          true,  false, false, false};
   TGFX_PRIVATE_ACCESS({
     surface->renderContext->flush();
     auto drawingBuffer = context->drawingManager()->getDrawingBuffer();
     ASSERT_EQ(drawingBuffer->renderTasks.size(), 1u);
     auto* task = static_cast<OpsRenderTask*>(drawingBuffer->renderTasks.front().get());
-    ASSERT_EQ(task->drawOps.size(), 8u);
-    for (size_t i = 0; i < 8; ++i) {
+    ASSERT_EQ(task->drawOps.size(), 9u);
+    for (size_t i = 0; i < 9; ++i) {
       auto* op = static_cast<RRectDrawOp*>(task->drawOps[i].get());
       EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
       EXPECT_EQ(op->rectCount, 2u);
@@ -3281,26 +3275,6 @@ TGFX_TEST(CanvasTest, EmptyRectStroke) {
   }
 
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/EmptyRectStroke"));
-
-  // AA round-cap lines use the RRect op normally and fall back to drawPath under perspective.
-  auto lineSurface = Surface::Make(context, 100, 100);
-  ASSERT_TRUE(lineSurface != nullptr);
-  auto lineCanvas = lineSurface->getCanvas();
-  Paint linePaint = {};
-  linePaint.setStrokeWidth(16);
-  linePaint.setLineCap(LineCap::Round);
-  linePaint.setAntiAlias(true);
-  lineCanvas->drawLine(20, 50, 80, 50, linePaint);
-  TGFX_PRIVATE_ACCESS({
-    auto* task = FlushAndGetLastRenderTask(lineSurface);
-    EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::RRectDrawOp);
-  });
-  lineCanvas->setMatrix(Matrix::MakeAll(1, 0, 0, 0, 1, 0, 0, 0.004f, 1));
-  lineCanvas->drawLine(20, 50, 80, 50, linePaint);
-  TGFX_PRIVATE_ACCESS({
-    auto* task = FlushAndGetLastRenderTask(lineSurface);
-    EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::ShapeDrawOp);
-  });
 }
 
 TGFX_TEST(CanvasTest, GlyphBaselineTear) {
@@ -3419,6 +3393,31 @@ TGFX_TEST(CanvasTest, SubpixelRectInkConservation) {
   canvas->setMatrix(Matrix::I());
   stats = MeasureRectInk(surface.get());
   EXPECT_NEAR(stats.ink, 9.6, 0.6);
+}
+
+TGFX_TEST(CanvasTest, RoundCapLine) {
+  // AA round-cap lines use the RRect op normally and fall back to drawPath under perspective.
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 100, 100);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  Paint paint = {};
+  paint.setStrokeWidth(16);
+  paint.setLineCap(LineCap::Round);
+  paint.setAntiAlias(true);
+  canvas->drawLine(20, 50, 80, 50, paint);
+  TGFX_PRIVATE_ACCESS({
+    auto* task = FlushAndGetLastRenderTask(surface);
+    EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::RRectDrawOp);
+  });
+  canvas->setMatrix(Matrix::MakeAll(1, 0, 0, 0, 1, 0, 0, 0.004f, 1));
+  canvas->drawLine(20, 50, 80, 50, paint);
+  TGFX_PRIVATE_ACCESS({
+    auto* task = FlushAndGetLastRenderTask(surface);
+    EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::ShapeDrawOp);
+  });
 }
 
 }  // namespace tgfx

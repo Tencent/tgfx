@@ -202,8 +202,7 @@ PlacementPtr<SmoothRRectEffect> SmoothRRectEffect::Make(BlockAllocator* allocato
       return nullptr;
     }
   }
-  // AA coverage uses the fixed-iteration cubic distance solver. The corner's axis ratio affects
-  // its accuracy; the measured limit keeps the error subpixel.
+  // AA coverage uses the fixed-iteration cubic distance solver.
   if (antiAlias) {
     // Non-Complex types have identical radii across all four corners, so only the first needs
     // check.
@@ -213,6 +212,8 @@ PlacementPtr<SmoothRRectEffect> SmoothRRectEffect::Make(BlockAllocator* allocato
       const auto& r = cornerRadii[i];
       const auto minRadius = std::min(r.x, r.y);
       const auto maxRadius = std::max(r.x, r.y);
+      // The corner's axis ratio affects the solver's accuracy; the measured limit keeps the error
+      // subpixel.
       if (maxRadius > 4.0f * minRadius) {
         return nullptr;
       }

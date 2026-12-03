@@ -122,7 +122,7 @@ class RRect {
 
   /**
    * Sets to rounded rectangle with per-corner radii.
-   * If either component of a corner radius is negative, that entire corner is forced to (0, 0)
+   * If either component of a corner radius is not positive, that entire corner is forced to (0, 0)
    * (producing a sharp corner). When an edge is too short to fit the smoothed corners at both of
    * its ends, the smoothness is reduced first; the radii are then scaled down proportionally only
    * if the corners still overlap at zero smoothness.

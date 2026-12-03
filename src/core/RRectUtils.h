@@ -131,18 +131,6 @@ class RRectUtils {
   static UnitSmoothCornerCoeffs ComputeUnitSmoothCornerCoeffs(float smoothness);
 
   /**
-   * Tests whether the rounded rectangle must be drawn as a path because the dedicated rounded
-   * rectangle ops cannot draw it accurately under the given matrix and stroke.
-   * @param rRect the rounded rectangle
-   * @param stroke the stroke, or nullptr for a fill
-   * @param viewMatrix the matrix that maps the rounded rectangle to device space
-   * @param antiAlias whether the rounded rectangle is antialiased
-   * @return true if the rounded rectangle must be drawn as a path
-   */
-  static bool UseDrawPath(const RRect& rRect, const Stroke* stroke, const Matrix& viewMatrix,
-                          bool antiAlias);
-
-  /**
    * Chooses how to draw the rounded rectangle under the given matrix.
    * @param rRect the rounded rectangle, with a non-empty bounding rect
    * @param stroke the stroke, or nullptr for a fill
