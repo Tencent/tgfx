@@ -104,7 +104,7 @@ class BackgroundHandler {
 
   // Returns a previously cached LayerStyleSource for the given layer, or nullptr if none. Capture
   // and consume passes walk the same tree, so the source built in capture is reused in consume —
-  // avoiding redundant content/contour image renders. Default implementation returns nullptr so
+  // avoiding redundant content/contour source recordings. Default implementation returns nullptr so
   // NoOp handlers don't engage caching.
   virtual const LayerStyleSource* getCachedLayerStyleSource(Layer* /*layer*/) const {
     return nullptr;

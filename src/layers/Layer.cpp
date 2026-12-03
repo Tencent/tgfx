@@ -65,6 +65,13 @@ static bool NeedsContourSource(uint32_t sourceFlags) {
   return HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour);
 }
 
+static bool IsInvertedMaskType(LayerMaskType type) {
+  // An inverted mask covers the complement of its layer, so the mask layer's bounds are not a
+  // finite visible-region clip.
+  return type == LayerMaskType::AlphaInverted || type == LayerMaskType::LuminanceInverted ||
+         type == LayerMaskType::ContourInverted;
+}
+
 // The minimum size (longest edge) for subtree cache. This prevents creating excessively small
 // mipmap levels that would be inefficient to cache.
 static constexpr int SUBTREE_CACHE_MIN_SIZE = 32;
@@ -765,7 +772,8 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
         continue;
       }
     }
-    if (child->hasValidMask()) {
+    // Inverted masks retain the complement, so their bounds cannot clip the child.
+    if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
       auto maskRelativeMatrix = child->_mask->getRelativeMatrix3D(child.get());
       maskRelativeMatrix.postConcat(childMatrix);
       auto maskBounds = child->_mask->getBoundsInternal(maskRelativeMatrix, computeTightBounds);
@@ -1275,9 +1283,7 @@ MaskData Layer::getMaskData(const DrawArgs& args, float scale,
       maskType == LayerMaskType::Contour || maskType == LayerMaskType::ContourInverted;
   bool needLuminance =
       maskType == LayerMaskType::Luminance || maskType == LayerMaskType::LuminanceInverted;
-  bool inverted = maskType == LayerMaskType::AlphaInverted ||
-                  maskType == LayerMaskType::LuminanceInverted ||
-                  maskType == LayerMaskType::ContourInverted;
+  bool inverted = IsInvertedMaskType(maskType);
 
   auto relativeMatrix3D = _mask->getRelativeMatrix3D(this);
   auto maskPicture = getMaskPicture(args, isContourMode, scale, relativeMatrix3D);
@@ -1321,8 +1327,9 @@ MaskData Layer::getMaskData(const DrawArgs& args, float scale,
   return {{}, MaskFilter::MakeShader(shader, inverted)};
 }
 
-std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float contentScale,
-                                                     Point* offset, bool* contourMatchesContent) {
+std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArgs& args,
+                                                                   float contentScale,
+                                                                   bool* contourMatchesContent) {
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1343,20 +1350,17 @@ std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float
     allMatch = false;
   }
   auto picture = opaqueContext.finishRecordingAsPicture();
-  auto imageOffset = Point::Zero();
-  auto image = PictureUtils::ToImageWithOffset(std::move(picture), &imageOffset, nullptr,
-                                               args.dstColorSpace);
-  if (offset) {
-    *offset = imageOffset;
+  if (picture == nullptr) {
+    return nullptr;
   }
   if (contourMatchesContent) {
     *contourMatchesContent = allMatch;
   }
-  return image;
+  return ContourInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
 }
 
-std::shared_ptr<GeometryInputSource> Layer::getGeometryImage(const DrawArgs& args,
-                                                             float contentScale) {
+std::shared_ptr<GeometryInputSource> Layer::getGeometrySource(const DrawArgs& args,
+                                                              float contentScale) {
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1371,6 +1375,9 @@ std::shared_ptr<GeometryInputSource> Layer::getGeometryImage(const DrawArgs& arg
     content->drawContour(contourCanvas, bitFields.allowsEdgeAntialiasing, true);
   }
   auto picture = opaqueContext.finishRecordingAsPicture();
+  if (picture == nullptr) {
+    return nullptr;
+  }
   // The source owns the pairing: the raster and the shape are read from this one picture.
   return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace);
 }
@@ -1693,12 +1700,13 @@ bool Layer::drawContourInternal(const DrawArgs& args, Canvas* canvas, bool conte
   // Handle offscreen rendering for mask filter
   if (maskFilter) {
     auto contentScale = canvas->getMatrix().getMaxScale();
-    auto offset = Point::Zero();
     bool contourMatchesContent = true;
-    auto image = getContentContourImage(args, contentScale, &offset, &contourMatchesContent);
-    if (image == nullptr) {
+    auto contourSource = getContentContourSource(args, contentScale, &contourMatchesContent);
+    if (contourSource == nullptr) {
       return allMatch;
     }
+    auto image = contourSource->image();
+    auto offset = contourSource->imageOffset();
     if (!contourMatchesContent) {
       allMatch = false;
     }
@@ -1881,10 +1889,10 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
-  // way: making getGeometryImage() depend on the bucket would silently change both.
+  // way: making getGeometrySource() depend on the bucket would silently change both.
   std::shared_ptr<GeometryInputSource> geometrySource = nullptr;
   if (layerUsesGeometry) {
-    geometrySource = getGeometryImage(drawArgs, contentScale);
+    geometrySource = getGeometrySource(drawArgs, contentScale);
   }
 
   for (int i = 0; i < 2; i++) {
@@ -1897,16 +1905,12 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
     bool allContourMatch = false;
     if (needContour[i]) {
-      std::shared_ptr<Image> image = nullptr;
-      Point offset = {};
-      image = getContentContourImage(drawArgs, contentScale, &offset, &allContourMatch);
-      if (image == nullptr) {
+      auto contourSource = getContentContourSource(drawArgs, contentScale, &allContourMatch);
+      if (contourSource == nullptr) {
         bucketUsable = false;
       } else {
-        auto contourSource = std::make_shared<ContourInputSource>(image, offset);
         if (allContourMatch) {
-          // The contour also answers as content: both roles wrap the same recording.
-          group->content = std::make_shared<StyleInputSource>(image, offset);
+          group->content = contourSource;
           needContent[i] = false;
         }
         group->contour = std::move(contourSource);
@@ -1919,13 +1923,10 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       contourCanvas->scale(contentScale, contentScale);
       drawContents(drawArgs, contourCanvas, 1.0f);
       auto picture = opaqueContext.finishRecordingAsPicture();
-      Point offset = {};
-      auto image =
-          PictureUtils::ToImageWithOffset(std::move(picture), &offset, nullptr, args.dstColorSpace);
-      if (image == nullptr) {
+      if (picture == nullptr) {
         bucketUsable = false;
       } else {
-        group->content = std::make_shared<StyleInputSource>(image, offset);
+        group->content = StyleInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
       }
     }
 
@@ -1944,11 +1945,9 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
         // A layer whose geometry lives in children records none, so fall back to the contour, which
         // keeps descendants' alpha=0 painters, and a failed recording only skips this style. This
         // recording reads drawArgs.excludeEffects, so it must stay inside the loop.
-        std::shared_ptr<Image> image = nullptr;
-        Point offset = {};
-        image = getContentContourImage(drawArgs, contentScale, &offset, nullptr);
-        if (image != nullptr) {
-          group->contour = std::make_shared<ContourInputSource>(image, offset);
+        auto contourSource = getContentContourSource(drawArgs, contentScale, nullptr);
+        if (contourSource != nullptr) {
+          group->contour = std::move(contourSource);
           bucketUsable = true;
         }
       }
@@ -2083,12 +2082,15 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
   if (HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour)) {
     // The Contour extra source is the shared contour; its contentShape is the legacy spread outline
     // derived from the shared content side, so it is not this raster's own shape.
-    auto contourImage = group->contour != nullptr ? group->contour->image() : nullptr;
-    auto contourOffset = contourImage
-                             ? group->contour->imageOffset() - styleInput.content->imageOffset()
-                             : Point::Zero();
-    styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-        std::move(contourImage), contourOffset, source->contentShape));
+    auto* contourSource = group->contour.get();
+    if (contourSource != nullptr) {
+      auto contourOffset = contourSource->imageOffset() - styleInput.content->imageOffset();
+      styleInput.extraSources.push_back(
+          contourSource->makeWithOffset(contourOffset, source->contentShape));
+    } else {
+      styleInput.extraSources.push_back(
+          std::make_shared<ContourInputSource>(nullptr, Point::Zero(), source->contentShape));
+    }
   }
   layerStyle->draw(canvas, styleInput, alpha);
 }
@@ -2237,7 +2239,8 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
     if (child->_scrollRect) {
       clipRect = *child->_scrollRect;
     }
-    if (child->hasValidMask()) {
+    // Inverted masks retain the complement, so their bounds cannot clip the child.
+    if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
       auto maskBounds = child->_mask->getBounds(child.get());
       if (clipRect.has_value()) {
         if (!clipRect->intersect(maskBounds)) {

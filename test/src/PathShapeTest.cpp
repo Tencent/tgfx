@@ -713,6 +713,26 @@ TGFX_TEST(PathShapeTest, ShapeFillTypeMatchesOutline) {
   EXPECT_EQ(pathA.getFillType(), PathFillType::Winding);
   EXPECT_EQ(pathA.getBounds(), Rect::MakeXYWH(0, 0, 1010, 10));
 
+  // The provider keeps a non-null Shape pointer, so an empty outline reaches MergeShape on either
+  // side of the union instead of taking the null branch that returns rect directly. The normalized
+  // result should report EvenOdd.
+  Path emptyOutline = {};
+  auto emptyShape = Shape::MakeFrom(PathProvider::Wrap(emptyOutline));
+  ASSERT_TRUE(emptyShape != nullptr);
+  ASSERT_TRUE(emptyShape->getPath().isEmpty());
+  auto emptyFirstUnion = Shape::Merge(emptyShape, rect, PathOp::Union);
+  ASSERT_TRUE(emptyFirstUnion != nullptr);
+  EXPECT_EQ(emptyFirstUnion->fillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(emptyFirstUnion->getPath().getFillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(emptyFirstUnion->getPath().getBounds(), Rect::MakeXYWH(0, 0, 100, 100));
+  ExpectRuleMatchesOutline(emptyFirstUnion, "union empty+rect");
+  auto emptySecondUnion = Shape::Merge(rect, emptyShape, PathOp::Union);
+  ASSERT_TRUE(emptySecondUnion != nullptr);
+  EXPECT_EQ(emptySecondUnion->fillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(emptySecondUnion->getPath().getFillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(emptySecondUnion->getPath().getBounds(), Rect::MakeXYWH(0, 0, 100, 100));
+  ExpectRuleMatchesOutline(emptySecondUnion, "union rect+empty");
+
   // Append: an empty operand drops out, and an empty inverse one fills the whole plane.
   Path emptyPath = {};
   auto empty = Shape::MakeFrom(emptyPath);

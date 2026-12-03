@@ -534,6 +534,12 @@ bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firs
       firstFillType == PathFillType::InverseEvenOdd) {
     return false;
   }
+  // A zero-area operand makes the union an outline normalization of the other path rather than a
+  // merge of two disjoint areas: that path may still hold overlapping contours, which only the
+  // boolean pass merges.
+  if (firstBounds.isEmpty() || secondBounds.isEmpty()) {
+    return false;
+  }
   return !Rect::Intersects(firstBounds, secondBounds);
 }
 
@@ -550,10 +556,37 @@ bool Path::addPath(const Path& src, PathOp op) {
   return PathRef::AddPath(*this, src, op, concatenate);
 }
 
+bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
+  // SkPath::isFinite() writes the shared lazy bounds cache, so scan the immutable points instead.
+  const auto& sourcePath = ReadAccess(source);
+  auto pointCount = sourcePath.countPoints();
+  for (int index = 0; index < pointCount; ++index) {
+    auto point = sourcePath.getPoint(index);
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
+      return false;
+    }
+  }
+  auto sourceBounds = source.getBounds();
+  if (!source.isInverseFillType() && sourceBounds.isEmpty()) {
+    return true;
+  }
+  // An empty destination adds no area, so taking the source outline as the base keeps its rule.
+  // Running the boolean pass here instead would write an even-odd result, and every later Winding
+  // operand would take the boolean path even when the two bounds are disjoint.
+  auto destinationBounds = destination.getBounds();
+  if (!destination.isInverseFillType() && destinationBounds.isEmpty()) {
+    destination = source;
+    return true;
+  }
+  return AddPath(destination, source, PathOp::Union,
+                 UnionsByConcatenation(destination.getFillType(), destinationBounds,
+                                       source.getFillType(), sourceBounds));
+}
+
 bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool concatenate) {
-  auto& path = WriteAccess(destination);
-  const auto& newPath = ReadAccess(source);
   if (op == PathOp::Append || op == PathOp::Extend) {
+    auto& path = WriteAccess(destination);
+    const auto& newPath = ReadAccess(source);
     // An empty inverse path fills the whole plane, so it is not a no-op operand: overwriting it with
     // the next one would drop the plane. Only a path with neither contours nor an inverse rule is.
     if (path.isEmpty() && !path.isInverseFillType()) {
@@ -565,6 +598,8 @@ bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool con
     return true;
   }
   if (concatenate) {
+    auto& path = WriteAccess(destination);
+    const auto& newPath = ReadAccess(source);
     // An empty destination can take the operand directly instead of appending a copy of it.
     if (path.isEmpty()) {
       path = newPath;
@@ -588,7 +623,14 @@ bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool con
       pathOp = SkPathOp::kUnion_SkPathOp;
       break;
   }
-  return Op(path, newPath, pathOp, &path);
+  // Simplify can write partial contours before it fails, so neither operand may be detached or
+  // invalidated before the complete boolean result exists.
+  SkPath result;
+  if (!Op(ReadAccess(destination), ReadAccess(source), pathOp, &result)) {
+    return false;
+  }
+  WriteAccess(destination) = std::move(result);
+  return true;
 }
 
 struct PathAreaBounds {
