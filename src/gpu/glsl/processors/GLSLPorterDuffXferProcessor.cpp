@@ -53,6 +53,77 @@ ValueID BlendOutputIR(ProgramIRBuilder* ir, BlendFormula::OutputType type, Value
   return zeroVec;
 }
 
+/// The blend formula's shared values: the primary and secondary coefficient sources, the
+/// destination, and the 0/1 vec4 constants. The two coefficient helpers below take it by
+/// reference instead of capturing five locals each.
+struct BlendTerms {
+  ValueID primary = INVALID_VALUE_ID;
+  ValueID secondary = INVALID_VALUE_ID;
+  ValueID dst = INVALID_VALUE_ID;
+  ValueID one = INVALID_VALUE_ID;
+  ValueID zero = INVALID_VALUE_ID;
+};
+
+ValueID ApplyBlendFactor(ProgramIRBuilder* ir, const BlendTerms& terms, ValueID base,
+                         BlendFactor factor) {
+  switch (factor) {
+    case BlendFactor::Zero:
+      return terms.zero;
+    case BlendFactor::One:
+      return base;
+    case BlendFactor::Src:
+      return Mul(ir, base, terms.primary);
+    case BlendFactor::OneMinusSrc:
+      return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, terms.one, terms.primary));
+    case BlendFactor::Dst:
+      return Mul(ir, base, terms.dst);
+    case BlendFactor::OneMinusDst:
+      return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, terms.one, terms.dst));
+    case BlendFactor::SrcAlpha:
+      return Mul(ir, base, ir->CreateSwizzle(terms.primary, "aaaa"));
+    case BlendFactor::OneMinusSrcAlpha:
+      return ir->CreateBinary(
+          IRBinaryOp::Mul, base,
+          ir->CreateBinary(IRBinaryOp::Sub, terms.one, ir->CreateSwizzle(terms.primary, "aaaa")));
+    case BlendFactor::DstAlpha:
+      return Mul(ir, base, ir->CreateSwizzle(terms.dst, "aaaa"));
+    case BlendFactor::OneMinusDstAlpha:
+      return ir->CreateBinary(
+          IRBinaryOp::Mul, base,
+          ir->CreateBinary(IRBinaryOp::Sub, terms.one, ir->CreateSwizzle(terms.dst, "aaaa")));
+    case BlendFactor::Src1:
+      return Mul(ir, base, terms.secondary);
+    case BlendFactor::OneMinusSrc1:
+      return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, terms.one, terms.secondary));
+    case BlendFactor::Src1Alpha:
+      return Mul(ir, base, ir->CreateSwizzle(terms.secondary, "aaaa"));
+    case BlendFactor::OneMinusSrc1Alpha:
+      return ir->CreateBinary(
+          IRBinaryOp::Mul, base,
+          ir->CreateBinary(IRBinaryOp::Sub, terms.one, ir->CreateSwizzle(terms.secondary, "aaaa")));
+  }
+  return INVALID_VALUE_ID;
+}
+ValueID ApplyBlendOperation(ProgramIRBuilder* ir, const BlendTerms& terms, ValueID srcTerm,
+                            ValueID dstTerm, BlendOperation operation) {
+  switch (operation) {
+    case BlendOperation::Min:
+      return ir->CreateBinary(IRBinaryOp::Min, srcTerm, dstTerm);
+    case BlendOperation::Max:
+      return ir->CreateBinary(IRBinaryOp::Max, srcTerm, dstTerm);
+    case BlendOperation::Add:
+    case BlendOperation::Subtract:
+    case BlendOperation::ReverseSubtract: {
+      const auto sum = operation == BlendOperation::Add ? Add(ir, srcTerm, dstTerm)
+                       : operation == BlendOperation::Subtract
+                           ? ir->CreateBinary(IRBinaryOp::Sub, srcTerm, dstTerm)
+                           : ir->CreateBinary(IRBinaryOp::Sub, dstTerm, srcTerm);
+      return ir->CreateBinary(IRBinaryOp::Min, ir->CreateBinary(IRBinaryOp::Max, sum, terms.zero),
+                              terms.one);
+    }
+  }
+  return INVALID_VALUE_ID;
+}
 }  // namespace
 
 PlacementPtr<PorterDuffXferProcessor> PorterDuffXferProcessor::Make(BlockAllocator* allocator,
@@ -128,72 +199,14 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       // transform with the same output-type set as the primary one.
       const auto secondary =
           BlendOutputIR(ir, formula.secondaryOutputType(), srcValue, covValue, oneVec, zeroVec);
-      const auto applyFactor = [&](ValueID base, BlendFactor factor) -> ValueID {
-        switch (factor) {
-          case BlendFactor::Zero:
-            return zeroVec;
-          case BlendFactor::One:
-            return base;
-          case BlendFactor::Src:
-            return Mul(ir, base, primary);
-          case BlendFactor::OneMinusSrc:
-            return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, oneVec, primary));
-          case BlendFactor::Dst:
-            return Mul(ir, base, dstValue);
-          case BlendFactor::OneMinusDst:
-            return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, oneVec, dstValue));
-          case BlendFactor::SrcAlpha:
-            return Mul(ir, base, ir->CreateSwizzle(primary, "aaaa"));
-          case BlendFactor::OneMinusSrcAlpha:
-            return ir->CreateBinary(
-                IRBinaryOp::Mul, base,
-                ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(primary, "aaaa")));
-          case BlendFactor::DstAlpha:
-            return Mul(ir, base, ir->CreateSwizzle(dstValue, "aaaa"));
-          case BlendFactor::OneMinusDstAlpha:
-            return ir->CreateBinary(
-                IRBinaryOp::Mul, base,
-                ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(dstValue, "aaaa")));
-          case BlendFactor::Src1:
-            return Mul(ir, base, secondary);
-          case BlendFactor::OneMinusSrc1:
-            return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, oneVec, secondary));
-          case BlendFactor::Src1Alpha:
-            return Mul(ir, base, ir->CreateSwizzle(secondary, "aaaa"));
-          case BlendFactor::OneMinusSrc1Alpha:
-            return ir->CreateBinary(
-                IRBinaryOp::Mul, base,
-                ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(secondary, "aaaa")));
-        }
-        return INVALID_VALUE_ID;
-      };
-      const auto applyOp = [&](ValueID srcTerm, ValueID dstTerm,
-                               BlendOperation operation) -> ValueID {
-        switch (operation) {
-          case BlendOperation::Min:
-            return ir->CreateBinary(IRBinaryOp::Min, srcTerm, dstTerm);
-          case BlendOperation::Max:
-            return ir->CreateBinary(IRBinaryOp::Max, srcTerm, dstTerm);
-          case BlendOperation::Add:
-          case BlendOperation::Subtract:
-          case BlendOperation::ReverseSubtract: {
-            const auto sum = operation == BlendOperation::Add ? Add(ir, srcTerm, dstTerm)
-                             : operation == BlendOperation::Subtract
-                                 ? ir->CreateBinary(IRBinaryOp::Sub, srcTerm, dstTerm)
-                                 : ir->CreateBinary(IRBinaryOp::Sub, dstTerm, srcTerm);
-            return ir->CreateBinary(IRBinaryOp::Min,
-                                    ir->CreateBinary(IRBinaryOp::Max, sum, zeroVec), oneVec);
-          }
-        }
-        return INVALID_VALUE_ID;
-      };
-      const auto srcWithCoeff = applyFactor(primary, formula.srcFactor());
-      const auto dstWithCoeff = applyFactor(dstValue, formula.dstFactor());
+      const BlendTerms terms{primary, secondary, dstValue, oneVec, zeroVec};
+      const auto srcWithCoeff = ApplyBlendFactor(ir, terms, primary, formula.srcFactor());
+      const auto dstWithCoeff = ApplyBlendFactor(ir, terms, dstValue, formula.dstFactor());
       if (srcWithCoeff == INVALID_VALUE_ID || dstWithCoeff == INVALID_VALUE_ID) {
         args.irBuilder->ReportMissing("blend coefficient value");
         return;
       }
-      blended = applyOp(srcWithCoeff, dstWithCoeff, formula.operation());
+      blended = ApplyBlendOperation(ir, terms, srcWithCoeff, dstWithCoeff, formula.operation());
     } else {
       // The separable modes call their XpBlend operator: the text route's inline generators
       // (Darken's min, HardLight's component branches, ...) now live in fn/xp/xpBlend_*.inc, one
