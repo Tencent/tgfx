@@ -485,6 +485,32 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(parentLayer->subtreeCache != nullptr));
   // Child rect should not have subtree cache (simple leaf)
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(childRect->subtreeCache == nullptr));
+
+  // Test 7: Layer whose children draw nothing - should NOT create subtree cache. It sits inside a
+  // cached parent, whose cache records the whole subtree without culling, so the empty group
+  // reaches the cache check instead of being culled by its parent.
+  auto cachedParent = Layer::Make();
+  cachedParent->setMatrix(Matrix::MakeTrans(10, 130));
+  auto visibleRect = SolidLayer::Make();
+  visibleRect->setWidth(50);
+  visibleRect->setHeight(50);
+  visibleRect->setColor(Color::Blue());
+  cachedParent->addChild(visibleRect);
+  auto emptyGroup = Layer::Make();
+  emptyGroup->addChild(Layer::Make());
+  auto emptyShape = ShapeLayer::Make();
+  emptyShape->setPath(Path());
+  emptyShape->setFillStyle(ShapeStyle::Make(Color::Black()));
+  emptyGroup->addChild(emptyShape);
+  cachedParent->addChild(emptyGroup);
+  root->addChild(cachedParent);
+
+  displayList->render(surface.get());
+  displayList->render(surface.get());
+
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(cachedParent->subtreeCache != nullptr);
+                      EXPECT_TRUE(emptyGroup->getBounds().isEmpty());
+                      EXPECT_TRUE(emptyGroup->subtreeCache == nullptr));
 }
 
 TGFX_TEST_PRIVATE(LayerCacheTest, DirtyFlag) {

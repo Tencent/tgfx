@@ -557,7 +557,7 @@ std::shared_ptr<Layer> Layer::removeChildAt(int index) {
   _children.erase(_children.begin() + index);
   if (_root) {
     _root->invalidateRect(child->renderBounds);
-    child->renderBounds = {};
+    child->clearRenderBounds();
   }
   invalidateDescendents();
   return child;
@@ -597,7 +597,7 @@ bool Layer::setChildIndex(std::shared_ptr<Layer> child, int index) {
     // Immediately invalidate the old render bounds, as this may affect the background of the above
     // layer styles.
     _root->invalidateRect(child->renderBounds);
-    child->renderBounds = {};
+    child->clearRenderBounds();
   }
   child->invalidateTransform();
   invalidateDescendents();
@@ -648,7 +648,7 @@ void Layer::setChildren(const std::vector<std::shared_ptr<Layer>>& children) {
       ptr->onDetachFromRoot();
       if (_root) {
         _root->invalidateRect(ptr->renderBounds);
-        ptr->renderBounds = {};
+        ptr->clearRenderBounds();
       }
     } else {
       retainedChildren.push_back(ptr);
@@ -927,8 +927,10 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
     // draw alpha down instead of assuming an opaque draw.
     _root->updateRenderBounds(nullptr, false, alpha);
     renderRect = localToGlobalMatrix.mapRect(clippedBounds);
-    renderRectsVec = {renderRect};
-    args.renderRects = &renderRectsVec;
+    if (canCullByRenderBounds()) {
+      renderRectsVec = {renderRect};
+      args.renderRects = &renderRectsVec;
+    }
   }
 
   if (surface) {
@@ -1169,18 +1171,6 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
   if (FloatNearlyZero(contentScale)) {
     return true;
   }
-  if (args.renderRects != nullptr && !args.renderRects->empty() && !renderBounds.isEmpty()) {
-    bool anyHit = false;
-    for (const auto& rect : *args.renderRects) {
-      if (Rect::Intersects(rect, renderBounds)) {
-        anyHit = true;
-        break;
-      }
-    }
-    if (!anyHit) {
-      return true;
-    }
-  }
   std::shared_ptr<MaskFilter> maskFilter = nullptr;
   if (!prepareMask(args, canvas, &maskFilter)) {
     return true;
@@ -1243,6 +1233,9 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
   DrawArgs maskArgs = args;
   maskArgs.excludeEffects |= isContourMode;
   maskArgs.backgroundHandler = BackgroundHandler::NoOp();
+  // The render bounds below the mask follow the mask's own place in the tree, not how it is drawn
+  // here, so they cannot cull it. The picture is clipped to the masked layer afterwards anyway.
+  maskArgs.renderRects = nullptr;
   auto maskCanPreserve3D = _mask->canPreserve3D();
   // When mask enables 3D context, the full 3D relative matrix is handled by the 3D context.
   // Otherwise, use the 2D projection of the relative matrix on canvas.
@@ -1438,13 +1431,17 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float 
   if (!bitFields.staticSubtree) {
     return false;
   }
+  // A subtree with empty bounds has no cache to build, whether it holds no content or only geometry
+  // no paint captured. Filters and styles outset even empty bounds, so a layer that has them but
+  // nothing to draw still gets here, which only costs an empty cache.
+  if (getBounds().isEmpty()) {
+    return false;
+  }
   // Skip caching for leaf nodes with basic shapes (Rect, RRect) that have no filters or layer
   // styles, as they can be efficiently merged during rendering.
   if (_children.empty() && _layerStyles.empty() && _filters.empty()) {
     auto content = getContent();
-    // Content that draws nothing stays out of the cache: either it has none, or everything it
-    // holds is geometry no paint captured, whose painted-caliber bounds are empty.
-    if (content == nullptr || getBounds().isEmpty()) {
+    if (content == nullptr) {
       return false;
     }
     auto contentType = Types::Get(content);
@@ -1751,6 +1748,24 @@ bool Layer::drawContourInternal(const DrawArgs& args, Canvas* canvas, bool conte
   return allMatch;
 }
 
+// Culling belongs to the parent: the layer a draw starts from is drawn on request, so it is never
+// culled itself. A child is skipped when it draws nothing (empty render bounds) or lies outside
+// every cull rect. An empty rect list means no culling at all.
+static bool IsCulledByRenderRects(const Rect& renderBounds, const std::vector<Rect>* renderRects) {
+  if (renderRects == nullptr || renderRects->empty()) {
+    return false;
+  }
+  if (renderBounds.isEmpty()) {
+    return true;
+  }
+  for (const auto& rect : *renderRects) {
+    if (Rect::Intersects(rect, renderBounds)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool Layer::drawChildren(const DrawArgs& args, Canvas* canvas, float alpha,
                          const Layer* stopChild) {
   // 3D middle node: descendants are independently registered with the active Layer3DContext and
@@ -1775,7 +1790,8 @@ bool Layer::drawChildren(const DrawArgs& args, Canvas* canvas, float alpha,
       // Background-walk truncation: the caller only wants prior siblings of stopChild.
       break;
     }
-    if (child->maskOwner || !child->visible() || child->_alpha <= 0) {
+    if (child->maskOwner || !child->visible() || child->_alpha <= 0 ||
+        IsCulledByRenderRects(child->renderBounds, args.renderRects)) {
       continue;
     }
     if (args.backgroundHandler != nullptr && i < maxIndex) {
@@ -2144,6 +2160,35 @@ bool Layer::hasValidMask() const {
   return _mask && _mask->root() == root() && _mask->bitFields.visible;
 }
 
+bool Layer::canCullByRenderBounds() const {
+  // The render bounds of the layer tree are clipped by every scroll rect and non-inverted mask on
+  // the way down from the root, and left uncomputed below a hidden layer. A draw starting from the
+  // middle of the tree applies none of that, so the bounds below it hold only when nothing above
+  // hides or clips. The root's own scroll rect and mask never apply to the bounds.
+  if (_root == nullptr) {
+    return false;
+  }
+  for (auto layer = this; layer->_parent != nullptr; layer = layer->_parent) {
+    if (!layer->bitFields.visible || layer->_alpha <= 0 || layer->_scrollRect != nullptr ||
+        (layer->hasValidMask() && !IsInvertedMaskType(layer->maskType()))) {
+      return false;
+    }
+    // A filter above the start layer can move the bounds below it, such as a drop shadow that
+    // keeps only the shadow, while the direct draw does not apply it.
+    if (!layer->_parent->_filters.empty()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void Layer::clearRenderBounds() {
+  renderBounds = {};
+  for (auto& child : _children) {
+    child->clearRenderBounds();
+  }
+}
+
 void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, bool forceDirty,
                                float alpha) {
   const auto accumulatedAlpha = alpha * _alpha;
@@ -2217,7 +2262,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
     if (!child->bitFields.visible || child->_alpha <= 0) {
       if (child->bitFields.dirtyTransform) {
         _root->invalidateRect(child->renderBounds);
-        child->renderBounds = {};
+        child->clearRenderBounds();
       }
       child->bitFields.dirtyTransform = false;
       continue;
@@ -2242,7 +2287,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
         if (!clipRect->intersect(maskBounds)) {
           if (child->bitFields.dirtyTransform) {
             _root->invalidateRect(child->renderBounds);
-            child->renderBounds = {};
+            child->clearRenderBounds();
           }
           child->bitFields.dirtyTransform = false;
           continue;
