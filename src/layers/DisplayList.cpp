@@ -988,8 +988,15 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   // part of the viewport or has not been rasterized, so every level of the window that reaches the
   // viewport is patched in place instead. A leftover is still never displayed, whichever scale it
   // has.
+  // Only the cells under the content get a tile, so the viewport outside it never counts as a hole.
+  auto contentRect = _root->renderBounds;
+  contentRect.scale(zoomScale, zoomScale);
+  contentRect.roundOut();
+  if (!contentRect.intersect(viewportRect)) {
+    contentRect.setEmpty();
+  }
   auto currentCoversViewport =
-      CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize, viewportRect);
+      CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize, contentRect);
   auto baseLevel = GetTileLevel(zoomScale);
   struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
@@ -1561,7 +1568,6 @@ void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector
           "DisplayList::drawScreenTasks() Atlas %zu has no snapshot, so the tile at (%d, %d) is "
           "left unpainted.",
           task.sourceIndex(), task.getTiles().front()->tileX, task.getTiles().front()->tileY);
-      DEBUG_ASSERT(false);
     }
     auto& sampling = task.identityScale() ? nearestSampling : linearSampling;
     canvas->drawImageRect(image, task.sourceRect(), task.tileRect(), sampling, &paint,

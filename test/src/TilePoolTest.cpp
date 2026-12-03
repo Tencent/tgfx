@@ -568,10 +568,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
 }
 
-// Fast spends the frame budget on pass 1, so a zoom can rasterize the coarsest level for the cells it
-// uncovered. Once that level is there, an edit while the current scale has holes patches it instead
-// of dropping it, or the cells it covers would fall back to the background.
-TGFX_TEST_PRIVATE(TilePoolTest, FastModeKeepsTheCoarsestLevelForEdits) {
+// After a zoom the cells without a tile at the new scale show the finest fallback that covers them,
+// here the tiles of 1.0 as level 0. An edit while those holes remain patches that fallback in place
+// instead of dropping it, or the cells it covers would show the background until the grid fills in.
+TGFX_TEST_PRIVATE(TilePoolTest, FastModeEditPatchesTheVisibleFallback) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -588,7 +588,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeKeepsTheCoarsestLevelForEdits) {
     displayList->render(surface.get());
     context->flushAndSubmit();
   }
-  // The zoom leaves the grid of 0.7 empty, and the cells show the fallback the Fast mode has.
+  // The zoom leaves the grid of 0.7 empty, and level 0 covers the whole viewport.
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
@@ -633,6 +633,38 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditWhileZoomingPatchesTheCoarsestLevel) {
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(
       EXPECT_EQ(displayList->tilePool->find({0, 0, GetTileRasterScale(3)}), coarsestTile));
+}
+
+// Content smaller than the viewport only gets tiles for the cells under it. Once those cells have
+// their tiles, the edit frame drops the fallback levels instead of patching them, as it does when the
+// content fills the viewport.
+TGFX_TEST_PRIVATE(TilePoolTest, EditDropsFallbacksWhenSmallContentIsCovered) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(64);
+  displayList->root()->addChild(MakeSolid(100, 100, Color::Red()));
+  for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  ASSERT_FALSE(displayList->hasContentChanged());
+  TileKey levelKey = {0, 0, GetTileRasterScale(1)};
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(displayList->tilePool->find(levelKey), nullptr));
+
+  auto blue = MakeSolid(20, 20, Color::Blue());
+  blue->setMatrix(Matrix::MakeTrans(10, 10));
+  displayList->root()->addChild(blue);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  EXPECT_EQ(ReadPixel(surface, 20, 20), OPAQUE_BLUE);
+  EXPECT_EQ(ReadPixel(surface, 50, 50), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->find(levelKey), nullptr));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
