@@ -81,7 +81,7 @@ struct BackgroundSnapshotKeyHash {
  * single entry, which is equivalent to the previous single-value behaviour.
  *
  * Also caches LayerStyleSource per layer: capture and consume passes walk the same tree, so
- * each layer's content/contour images are identical between passes. Building the source once in
+ * each layer's content/contour sources are identical between passes. Building the source once in
  * capture and reusing it in consume avoids redundant intermediate renders. LayerStyleSource is
  * not list-ised because, even when a layer is split into multiple fragments, the source is
  * built at most once and read N times — list semantics would offer no value here.

@@ -69,8 +69,13 @@ class Picture {
    * Returns the bounding box of the Picture. Note that the bounds only include the combined
    * geometry of each drawing command, but some commands may draw outside these bounds. Use the
    * hasUnboundedFill() method to check for this.
+   * @param computeTightBounds When true, measures what each drawing command actually covers, such
+   *                           as per-glyph text bounds and stroked outlines, instead of the
+   *                           conservative font-level bounds. The result costs more to compute and
+   *                           may differ slightly from the conservative bounds, so use it where
+   *                           the bounds define geometry rather than a culling rectangle.
    */
-  Rect getBounds() const;
+  Rect getBounds(bool computeTightBounds = false) const;
 
   /**
    * Replays the drawing commands on the specified canvas. In the case that the commands are
@@ -86,6 +91,7 @@ class Picture {
   std::unique_ptr<BlockBuffer> blockBuffer;
   std::vector<PlacementPtr<PictureRecord>> records;
   mutable std::atomic<Rect*> bounds = {nullptr};
+  mutable std::atomic<Rect*> tightBounds = {nullptr};
   size_t drawCount = 0;
   bool _hasUnboundedFill = false;
 

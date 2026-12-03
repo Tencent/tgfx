@@ -22,6 +22,7 @@
 #include "core/filters/GaussianBlurImageFilter.h"
 #include "core/shaders/GradientShader.h"
 #include "core/utils/MathExtra.h"
+#include "core/utils/PictureUtils.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/DrawArgs.h"
 #include "layers/LayerStyleSource.h"
@@ -36,9 +37,11 @@
 #include "layers/contents/RectsContent.h"
 #include "layers/contents/TextContent.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
+#include "tgfx/core/CustomTypeface.h"
 #include "tgfx/core/ImageProvider.h"
 #include "tgfx/core/Mesh.h"
 #include "tgfx/core/PathEffect.h"
+#include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/core/TextBlob.h"
 #include "tgfx/layers/DisplayList.h"
@@ -2185,16 +2188,18 @@ TGFX_TEST_PRIVATE(LayerTest, GetContourImage) {
 
   // Get contour image.
   DrawArgs drawArgs = DrawArgs(context);
-  Point offset = {};
   bool contourMatchesContent = false;
-  TGFX_PRIVATE_ACCESS(auto contourImage = shapeLayer->getContentContourImage(
-                          drawArgs, 1.0f, &offset, &contourMatchesContent);
-                      EXPECT_TRUE(contourImage != nullptr); EXPECT_EQ(offset.x, 10.0f);
-                      EXPECT_EQ(offset.y, 10.0f); EXPECT_EQ(contourImage->width(), 80);
-                      EXPECT_EQ(contourImage->height(), 80); EXPECT_TRUE(contourMatchesContent);
-                      // Draw the contour image to verify.
-                      auto canvas = surface->getCanvas();
-                      canvas->clear(); canvas->drawImage(contourImage, offset.x, offset.y));
+  TGFX_PRIVATE_ACCESS(
+      auto contourSource =
+          shapeLayer->getContentContourSource(drawArgs, 1.0f, &contourMatchesContent);
+      ASSERT_TRUE(contourSource != nullptr); auto contourImage = contourSource->image();
+      ASSERT_TRUE(contourImage != nullptr); EXPECT_EQ(contourSource->imageOffset().x, 10.0f);
+      EXPECT_EQ(contourSource->imageOffset().y, 10.0f); EXPECT_EQ(contourImage->width(), 80);
+      EXPECT_EQ(contourImage->height(), 80); EXPECT_TRUE(contourMatchesContent);
+      // Draw the contour image to verify.
+      auto canvas = surface->getCanvas();
+      canvas->clear(); canvas->drawImage(contourImage, contourSource->imageOffset().x,
+                                         contourSource->imageOffset().y));
   EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/GetContourImage"));
 }
 
@@ -7618,6 +7623,37 @@ static std::shared_ptr<Rectangle> MakeRectElement(const Rect& bounds) {
   return rect;
 }
 
+TGFX_TEST(LayerTest, StyleInputSourceBounds) {
+  auto image = MakeImage("resources/apitest/checker_128.png");
+  ASSERT_TRUE(image != nullptr);
+  auto rasterBounds =
+      Rect::MakeWH(static_cast<float>(image->width()), static_cast<float>(image->height()));
+  StyleInputSource rasterSource(image, Point::Zero());
+  EXPECT_EQ(rasterSource.getBounds(), rasterBounds);
+  EXPECT_EQ(rasterSource.getBounds(true), rasterBounds);
+  EXPECT_EQ(rasterSource.image(), image);
+  StyleInputSource missingImageSource(nullptr, Point::Zero());
+  EXPECT_EQ(missingImageSource.makeRasterized(), nullptr);
+  ContourInputSource missingContourSource(nullptr, Point::Zero());
+  EXPECT_EQ(missingContourSource.makeRasterized(), nullptr);
+
+  PictureRecorder recorder;
+  auto* canvas = recorder.beginRecording();
+  Path path = {};
+  path.addRect(Rect::MakeXYWH(10.0f, 20.0f, 30.0f, 40.0f));
+  canvas->drawPath(path, Paint());
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+  auto pictureSource = StyleInputSource::MakeFromPicture(picture, ColorSpace::SRGB());
+  ASSERT_TRUE(pictureSource != nullptr);
+  EXPECT_EQ(pictureSource->getBounds(), Rect::MakeWH(30.0f, 40.0f));
+  EXPECT_EQ(pictureSource->getBounds(true), pictureSource->getBounds());
+  EXPECT_TRUE(pictureSource->image() != nullptr);
+  EXPECT_EQ(pictureSource->image()->width(), 30);
+  EXPECT_EQ(pictureSource->image()->height(), 40);
+  EXPECT_TRUE(pictureSource->makeRasterized() != nullptr);
+}
+
 // Alpha of an geometry raster at (x, y), in layer-local coordinates.
 static int GeometryAlphaAt(const std::vector<int>& raster, int x, int y) {
   if (x < 0 || y < 0 || x >= GeometryProbeSize || y >= GeometryProbeSize ||
@@ -7631,7 +7667,8 @@ static int GeometryAlphaAt(const std::vector<int>& raster, int x, int y) {
 // shape travelling with it can be asserted without a style that consumes them.
 class GeometryShapeProbeStyle : public LayerStyle {
  public:
-  explicit GeometryShapeProbeStyle(LayerStyleContentSource source) : _contentSource(source) {
+  explicit GeometryShapeProbeStyle(LayerStyleContentSource source, uint32_t extraSources = 0)
+      : _contentSource(source), _extraSources(extraSources) {
   }
 
   LayerStylePosition position() const override {
@@ -7646,6 +7683,10 @@ class GeometryShapeProbeStyle : public LayerStyle {
     return _contentSource;
   }
 
+  uint32_t extraSourceType() const override {
+    return _extraSources;
+  }
+
   // Filled in by onDraw, so a passing assertion also proves the style was drawn at all. content is
   // held by reference count on purpose: it keeps the recording object alive for the identity
   // assertions of the shared-source cases.
@@ -7654,12 +7695,19 @@ class GeometryShapeProbeStyle : public LayerStyle {
   bool sawContentImage = false;
   StyleInputSource::Type contentType = StyleInputSource::Type::Base;
   std::shared_ptr<StyleInputSource> content = nullptr;
+  std::shared_ptr<ContourInputSource> contour = nullptr;
 
  protected:
   void onDraw(Canvas* /*canvas*/, const LayerStyleInput& input, float /*alpha*/,
               BlendMode /*blendMode*/) override {
     drawn = true;
     content = input.content;
+    for (const auto& source : input.extraSources) {
+      if (source != nullptr && source->type() == StyleInputSource::Type::Contour) {
+        contour = std::static_pointer_cast<ContourInputSource>(source);
+        break;
+      }
+    }
     if (input.content == nullptr) {
       return;
     }
@@ -7673,6 +7721,7 @@ class GeometryShapeProbeStyle : public LayerStyle {
 
  private:
   LayerStyleContentSource _contentSource = LayerStyleContentSource::All;
+  uint32_t _extraSources = 0;
 };
 
 // Only the geometry recording carries an exact shape, and only a style that declares that
@@ -7949,6 +7998,41 @@ TGFX_TEST_PRIVATE(LayerTest, LayerStyleSourceSwapSharesOneRasterizedGeometry) {
       << "the cached source must wrap the rasterized image, not the picture";
       EXPECT_TRUE(cached->groups[1]->geometry->shape().has_value())
       << "the rebuilt sources must keep carrying the shape read back before the swap";)
+}
+
+// A matching contour can also stand in as the same bucket's content. Both fields then hold one
+// source, so the background cache must keep that identity instead of wrapping the picture twice.
+TGFX_TEST_PRIVATE(LayerTest, LayerStyleSourceSwapSharesRasterizedContentContour) {
+  auto style = std::make_shared<GeometryShapeProbeStyle>(
+      LayerStyleContentSource::All, static_cast<uint32_t>(LayerStyleExtraSourceType::Contour));
+  auto layer = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(100.0f, 80.0f));
+  layer->setPath(std::move(path));
+  layer->addFillStyle(ShapeStyle::Make(Color::White()));
+  layer->setLayerStyles({style});
+
+  TGFX_PRIVATE_ACCESS(
+      DrawArgs drawArgs; auto source = layer->getLayerStyleSource(drawArgs, Matrix::I(), 1.0f);
+      ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
+      auto* group = source->groups[0].get(); ASSERT_TRUE(group->content != nullptr);
+      ASSERT_TRUE(group->contour != nullptr);
+      EXPECT_TRUE(group->content == group->contour)
+      << "control: matching contour and content start from one source";
+      auto recording = group->content->image(); ASSERT_TRUE(recording != nullptr);
+      BackgroundSnapshotMap snapshots = {};
+      BackgroundCapturer capturer(&snapshots, nullptr, nullptr);
+      auto* cached = capturer.cacheLayerStyleSource(layer.get(), std::move(source));
+      ASSERT_TRUE(cached != nullptr); ASSERT_TRUE(cached->groups[0] != nullptr);
+      auto* cachedGroup = cached->groups[0].get(); ASSERT_TRUE(cachedGroup->content != nullptr);
+      ASSERT_TRUE(cachedGroup->contour != nullptr);
+      EXPECT_TRUE(cachedGroup->content == cachedGroup->contour)
+      << "rasterizing one shared source must not split it into two wrappers";
+      EXPECT_TRUE(cachedGroup->content->image() == cachedGroup->contour->image())
+      << "content and contour must keep sharing one rasterized image";
+      EXPECT_TRUE(cachedGroup->content->image()->type() == Image::Type::Rasterized)
+      << "the cached source must wrap the rasterized image, not replay the picture";
+      EXPECT_TRUE(cachedGroup->content->image() != recording);)
 }
 
 // A bare geometry next to a painter has no single exact outline, so the style is handed no geometry shape
@@ -8315,6 +8399,603 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeUndoesTheRecordingScale) {
   ASSERT_TRUE(identityProbe.shape->shape != nullptr && scaledProbe.shape->shape != nullptr);
   EXPECT_EQ(scaledProbe.shape->shape->getBounds(), identityProbe.shape->shape->getBounds())
       << "the shape lives in layer coordinates, so it does not grow with the content scale";
+}
+
+static std::shared_ptr<TextBlob> MakePooledBoundsText(bool unrelatedGlyph) {
+  PathTypefaceBuilder builder;
+  if (unrelatedGlyph) {
+    Path unrelated;
+    unrelated.addRect(Rect::MakeLTRB(-60.0f, -180.0f, 120.0f, 70.0f));
+    builder.addGlyph(unrelated, 0.0f);
+  }
+  Path glyph;
+  glyph.addRoundRect(Rect::MakeLTRB(2.25f, -46.5f, 43.5f, 1.25f), 8.0f, 8.0f);
+  glyph.addRect(Rect::MakeLTRB(15.0f, -33.0f, 30.0f, -12.0f), true);
+  auto glyphID = builder.addGlyph(glyph, 52.0f);
+  GlyphID glyphs[] = {glyphID, glyphID, glyphID, glyphID, glyphID};
+  Point positions[] = {{0.0f, 0.0f}, {52.0f, 0.0f}, {104.0f, 0.0f}, {156.0f, 0.0f}, {208.0f, 0.0f}};
+  return TextBlob::MakeFrom(glyphs, positions, 5, Font(builder.detach(), 1.0f));
+}
+
+static std::shared_ptr<TextBlob> MakeSharpStrokeText(Path* glyphPath) {
+  Path glyph;
+  glyph.moveTo(0.0f, -600.0f);
+  glyph.lineTo(-300.0f, 0.0f);
+  glyph.lineTo(300.0f, 0.0f);
+  glyph.close();
+  if (glyphPath != nullptr) {
+    *glyphPath = glyph;
+  }
+  PathTypefaceBuilder builder;
+  auto glyphID = builder.addGlyph(glyph, 600.0f);
+  GlyphID glyphs[] = {glyphID};
+  Point positions[] = {{0.0f, 0.0f}};
+  return TextBlob::MakeFrom(glyphs, positions, 1, Font(builder.detach(), 1.0f));
+}
+
+static std::shared_ptr<Picture> MakeTextPicture(const std::shared_ptr<TextBlob>& blob,
+                                                const Paint& paint, float scale = 1.0f,
+                                                Point origin = Point::Zero(),
+                                                bool extraOutline = true) {
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  canvas->scale(scale, scale);
+  canvas->drawTextBlob(blob, origin.x, origin.y, paint);
+  if (extraOutline) {
+    canvas->drawRect(Rect::MakeXYWH(290.0f, 90.0f, 8.0f, 8.0f), Paint());
+  }
+  return recorder.finishRecordingAsPicture();
+}
+
+static void ExpectRectNear(const Rect& actual, const Rect& expected) {
+  EXPECT_NEAR(actual.left, expected.left, 0.1f);
+  EXPECT_NEAR(actual.top, expected.top, 0.1f);
+  EXPECT_NEAR(actual.right, expected.right, 0.1f);
+  EXPECT_NEAR(actual.bottom, expected.bottom, 0.1f);
+}
+
+TGFX_TEST(LayerTest, GeometrySourceUsesTightTextBounds) {
+  auto isolated = MakePooledBoundsText(false);
+  auto pooled = MakePooledBoundsText(true);
+  ASSERT_TRUE(isolated != nullptr && pooled != nullptr);
+  EXPECT_GT(pooled->getBounds().height(), isolated->getBounds().height());
+
+  for (auto style : {PaintStyle::Fill, PaintStyle::Stroke}) {
+    Paint paint = {};
+    paint.setStyle(style);
+    if (style == PaintStyle::Stroke) {
+      paint.setStrokeWidth(12.0f);
+    }
+    for (auto scale : {0.22f, 1.0f, 4.0f}) {
+      SCOPED_TRACE(scale);
+      const auto origin = Point::Make(30.0f, 100.0f);
+      auto isolatedSource = GeometryInputSource::Make(
+          MakeTextPicture(isolated, paint, scale, origin), scale, ColorSpace::SRGB());
+      auto pooledSource = GeometryInputSource::Make(MakeTextPicture(pooled, paint, scale, origin),
+                                                    scale, ColorSpace::SRGB());
+      ASSERT_TRUE(isolatedSource != nullptr && pooledSource != nullptr);
+      EXPECT_FALSE(isolatedSource->shape().has_value());
+      EXPECT_FALSE(pooledSource->shape().has_value());
+      auto isolatedTight = isolatedSource->getBounds(true);
+      auto pooledTight = pooledSource->getBounds(true);
+      EXPECT_FLOAT_EQ(isolatedTight.width(), pooledTight.width());
+      EXPECT_FLOAT_EQ(isolatedTight.height(), pooledTight.height());
+    }
+  }
+
+  auto typeface = MakeTypeface("resources/font/NotoSansSC-Regular.otf");
+  ASSERT_TRUE(typeface != nullptr);
+  auto fontBlob = TextBlob::MakeFrom("I", Font(typeface, 48.0f));
+  ASSERT_TRUE(fontBlob != nullptr);
+  auto fontPicture = MakeTextPicture(fontBlob, Paint(), 1.0f, Point::Make(30.0f, 100.0f));
+  ASSERT_TRUE(fontPicture != nullptr);
+  const auto conservativeBounds = fontPicture->getBounds();
+  const auto tightBounds = fontPicture->getBounds(true);
+  EXPECT_FALSE(tightBounds.isEmpty());
+  EXPECT_NE(conservativeBounds, tightBounds);
+
+  auto fontSource = GeometryInputSource::Make(fontPicture, 1.0f, ColorSpace::SRGB());
+  Point rasterOffset = {};
+  auto rasterImage =
+      PictureUtils::ToImageWithOffset(fontPicture, &rasterOffset, nullptr, ColorSpace::SRGB());
+  ASSERT_TRUE(fontSource != nullptr && rasterImage != nullptr);
+  EXPECT_EQ(fontSource->imageOffset(), rasterOffset);
+  EXPECT_EQ(fontSource->image()->width(), rasterImage->width());
+  EXPECT_EQ(fontSource->image()->height(), rasterImage->height());
+  auto expectedTightBounds = tightBounds;
+  expectedTightBounds.offset(-fontSource->imageOffset().x, -fontSource->imageOffset().y);
+  EXPECT_EQ(fontSource->getBounds(true), expectedTightBounds);
+  EXPECT_NE(fontSource->getBounds(true), fontSource->getBounds());
+  auto rasterizedFontSource = fontSource->makeRasterized();
+  ASSERT_TRUE(rasterizedFontSource != nullptr);
+  EXPECT_EQ(rasterizedFontSource->getBounds(true), fontSource->getBounds(true));
+
+  auto shapeBlob = TextBlob::MakeFrom("TGFX", Font(typeface, 36.0f));
+  ASSERT_TRUE(shapeBlob != nullptr);
+  constexpr float ContentScale = 0.22f;
+  auto shapePicture =
+      MakeTextPicture(shapeBlob, Paint(), ContentScale, Point::Make(30.0f, 100.0f), false);
+  auto shapeSource = GeometryInputSource::Make(shapePicture, ContentScale, ColorSpace::SRGB());
+  ASSERT_TRUE(shapeSource != nullptr);
+  ASSERT_TRUE(shapeSource->shape().has_value());
+  ASSERT_TRUE(shapeSource->shape()->shape != nullptr);
+  auto expectedShapeBounds = shapeSource->shape()->getBounds(true);
+  expectedShapeBounds.scale(ContentScale, ContentScale);
+  expectedShapeBounds.offset(-shapeSource->imageOffset().x, -shapeSource->imageOffset().y);
+  EXPECT_EQ(shapeSource->getBounds(true), expectedShapeBounds);
+}
+
+TGFX_TEST(LayerTest, GeometryTightBoundsUseCurvedPathExtrema) {
+  Path curve = {};
+  curve.moveTo(0.0f, 0.0f);
+  curve.cubicTo(100.0f, 100.0f, -100.0f, 100.0f, 0.0f, 0.0f);
+  const auto conservativeBounds = curve.getBounds();
+  const auto tightBounds = curve.computeTightBounds();
+  ASSERT_FALSE(tightBounds.isEmpty());
+  ASSERT_NE(conservativeBounds, tightBounds);
+
+  PictureRecorder pathRecorder;
+  auto pathCanvas = pathRecorder.beginRecording();
+  pathCanvas->drawPath(curve, Paint());
+  auto pathPicture = pathRecorder.finishRecordingAsPicture();
+  ASSERT_TRUE(pathPicture != nullptr);
+  EXPECT_EQ(pathPicture->getBounds(true), tightBounds);
+
+  auto shape = Shape::MakeFrom(curve);
+  ASSERT_TRUE(shape != nullptr);
+  PictureRecorder shapeRecorder;
+  auto shapeCanvas = shapeRecorder.beginRecording();
+  shapeCanvas->drawShape(shape, Paint());
+  auto shapePicture = shapeRecorder.finishRecordingAsPicture();
+  ASSERT_TRUE(shapePicture != nullptr);
+  EXPECT_EQ(shapePicture->getBounds(true), tightBounds);
+
+  auto source = GeometryInputSource::Make(shapePicture, 1.0f, ColorSpace::SRGB());
+  ASSERT_TRUE(source != nullptr);
+  ASSERT_TRUE(source->shape().has_value());
+  auto expectedSourceBounds = source->shape()->getBounds(true);
+  expectedSourceBounds.offset(-source->imageOffset().x, -source->imageOffset().y);
+  EXPECT_EQ(source->getBounds(true), expectedSourceBounds);
+  EXPECT_NE(source->getBounds(true), source->getBounds());
+}
+
+TGFX_TEST(LayerTest, GeometryTightBoundsCoverStrokedText) {
+  Path glyphPath = {};
+  auto sharpBlob = MakeSharpStrokeText(&glyphPath);
+  ASSERT_TRUE(sharpBlob != nullptr);
+  const Stroke stroke(12.0f);
+  Paint paint = {};
+  paint.setStyle(PaintStyle::Stroke);
+  paint.setStroke(stroke);
+  auto sharpPicture = MakeTextPicture(sharpBlob, paint, 1.0f, Point::Zero(), false);
+  ASSERT_TRUE(sharpPicture != nullptr);
+  auto strokedGlyph = glyphPath;
+  ASSERT_TRUE(stroke.applyToPath(&strokedGlyph));
+  EXPECT_TRUE(sharpPicture->getBounds(true).contains(strokedGlyph.getBounds()));
+
+  PathTypefaceBuilder builder;
+  Path glyph = {};
+  glyph.addRect(Rect::MakeXYWH(0.0f, -10.0f, 10.0f, 10.0f));
+  auto glyphID = builder.addGlyph(glyph, 20.0f);
+  auto typeface = builder.detach();
+  const Stroke scaledStroke(10.0f);
+  for (auto scale : {0.5f, 2.0f}) {
+    SCOPED_TRACE(scale);
+    RSXform xform = RSXform::Make(scale, 0.0f, 0.0f, 0.0f);
+    GlyphID glyphs[] = {glyphID};
+    auto blob = TextBlob::MakeFromRSXform(glyphs, &xform, 1, Font(typeface, 1.0f));
+    ASSERT_TRUE(blob != nullptr);
+    Paint scaledPaint = {};
+    scaledPaint.setStyle(PaintStyle::Stroke);
+    scaledPaint.setStroke(scaledStroke);
+    auto picture = MakeTextPicture(blob, scaledPaint, 1.0f, Point::Zero(), false);
+    ASSERT_TRUE(picture != nullptr);
+
+    auto glyphShape = Shape::MakeFrom(glyph);
+    ASSERT_TRUE(glyphShape != nullptr);
+    const auto glyphMatrix = Matrix::MakeScale(scale);
+    auto directMaskShape =
+        Shape::ApplyMatrix(Shape::ApplyStroke(glyphShape, &scaledStroke), glyphMatrix);
+    auto pathShape = Shape::ApplyStroke(Shape::ApplyMatrix(glyphShape, glyphMatrix), &scaledStroke);
+    ASSERT_TRUE(directMaskShape != nullptr && pathShape != nullptr);
+    auto expectedBounds = directMaskShape->getPath().getBounds();
+    expectedBounds.join(pathShape->getPath().getBounds());
+    ExpectRectNear(picture->getBounds(true), expectedBounds);
+  }
+
+  PathTypefaceBuilder hairlineBuilder;
+  Path hairlineGlyph = {};
+  hairlineGlyph.addRect(Rect::MakeXYWH(0.0f, -10.0f, 10.0f, 10.0f));
+  auto hairlineGlyphID = hairlineBuilder.addGlyph(hairlineGlyph, 20.0f);
+  GlyphID hairlineGlyphs[] = {hairlineGlyphID, 0};
+  Point hairlinePositions[] = {{0.0f, 0.0f}, {20.0f, 0.0f}};
+  auto hairlineBlob = TextBlob::MakeFrom(hairlineGlyphs, hairlinePositions, 2,
+                                         Font(hairlineBuilder.detach(), 1.0f));
+  ASSERT_TRUE(hairlineBlob != nullptr);
+  auto textShape = Shape::MakeFrom(hairlineBlob);
+  ASSERT_TRUE(textShape != nullptr);
+  EXPECT_TRUE(textShape->getPath().isEmpty()) << "control: mixed text rejects its shared path";
+
+  const Stroke hairline(0.0f);
+  Paint hairlinePaint = {};
+  hairlinePaint.setStyle(PaintStyle::Stroke);
+  hairlinePaint.setStroke(hairline);
+  auto hairlinePicture = MakeTextPicture(hairlineBlob, hairlinePaint, 1.0f, Point::Zero(), false);
+  ASSERT_TRUE(hairlinePicture != nullptr);
+  auto hairlineShape = Shape::ApplyStroke(Shape::MakeFrom(hairlineGlyph), &hairline);
+  ASSERT_TRUE(hairlineShape != nullptr);
+  const auto hairlineBounds = hairlineShape->getPath().getBounds();
+  const auto measuredHairlineBounds = hairlinePicture->getBounds(true);
+  EXPECT_TRUE(measuredHairlineBounds.contains(hairlineBounds));
+  ExpectRectNear(measuredHairlineBounds, hairlineBounds);
+}
+
+TGFX_TEST(LayerTest, GeometryTightBoundsFallbackWithoutCompletePath) {
+  PathTypefaceBuilder textBuilder;
+  Path glyph = {};
+  glyph.moveTo(0.0f, -600.0f);
+  glyph.lineTo(-300.0f, 0.0f);
+  glyph.lineTo(300.0f, 0.0f);
+  glyph.close();
+  auto glyphID = textBuilder.addGlyph(glyph, 600.0f);
+  GlyphID textGlyphs[] = {glyphID, 0};
+  Point textPositions[] = {{0.0f, 0.0f}, {600.0f, 0.0f}};
+  auto textBlob =
+      TextBlob::MakeFrom(textGlyphs, textPositions, 2, Font(textBuilder.detach(), 1.0f));
+  ASSERT_TRUE(textBlob != nullptr);
+  auto textShape = Shape::MakeFrom(textBlob);
+  ASSERT_TRUE(textShape != nullptr);
+  EXPECT_TRUE(textShape->getPath().isEmpty()) << "control: the mixed text shape rejects its path";
+
+  const Stroke stroke(12.0f);
+  Paint strokePaint = {};
+  strokePaint.setStyle(PaintStyle::Stroke);
+  strokePaint.setStroke(stroke);
+  auto strokedPicture = MakeTextPicture(textBlob, strokePaint, 1.0f, Point::Zero(), false);
+  ASSERT_TRUE(strokedPicture != nullptr);
+  auto strokedGlyph = glyph;
+  ASSERT_TRUE(stroke.applyToPath(&strokedGlyph));
+  ExpectRectNear(strokedPicture->getBounds(true), strokedGlyph.getBounds());
+
+  PathTypefaceBuilder shapeBuilder;
+  Path shapeGlyph = {};
+  shapeGlyph.addRect(Rect::MakeXYWH(0.0f, -10.0f, 10.0f, 10.0f));
+  auto shapeGlyphID = shapeBuilder.addGlyph(shapeGlyph, 20.0f);
+  GlyphID shapeGlyphs[] = {shapeGlyphID, 0};
+  Point shapePositions[] = {{0.0f, 0.0f}, {20.0f, 0.0f}};
+  auto shapeBlob =
+      TextBlob::MakeFrom(shapeGlyphs, shapePositions, 2, Font(shapeBuilder.detach(), 1.0f));
+  ASSERT_TRUE(shapeBlob != nullptr);
+  auto shape = Shape::MakeFrom(shapeBlob);
+  ASSERT_TRUE(shape != nullptr);
+  EXPECT_TRUE(shape->getPath().isEmpty()) << "control: the shape has no extractable path";
+  const auto conservativeBounds = shape->getBounds();
+  ASSERT_FALSE(conservativeBounds.isEmpty());
+
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  canvas->drawShape(shape, Paint());
+  auto shapePicture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(shapePicture != nullptr);
+  const auto measuredBounds = shapePicture->getBounds(true);
+  EXPECT_TRUE(measuredBounds.contains(conservativeBounds));
+  ExpectRectNear(measuredBounds, conservativeBounds);
+}
+
+TGFX_TEST_PRIVATE(LayerTest, TightContourKeepsSiblingStyleInputsStable) {
+  enum class ContourShadow { None, Drop, InnerSpread, Both };
+  auto makeContourLayer = [](bool pooled, ContourShadow shadow, bool withGlass = true) {
+    auto text = Text::Make(MakePooledBoundsText(pooled));
+    text->setPosition({30.0f, 100.0f});
+    auto child = VectorLayer::Make();
+    child->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
+    auto parent = Layer::Make();
+    parent->addChild(child);
+    std::vector<std::shared_ptr<LayerStyle>> styles = {};
+    if (withGlass) {
+      styles.push_back(GlassStyle::Make(100, 65, 4, 60, 30, 45, 90));
+    }
+    if (shadow == ContourShadow::Drop || shadow == ContourShadow::Both) {
+      styles.push_back(DropShadowStyle::Make(3, 4, 0, 5, Color::Black(), false));
+    }
+    if (shadow == ContourShadow::InnerSpread || shadow == ContourShadow::Both) {
+      auto inner = InnerShadowStyle::Make(3, 4, 0, 5, Color::Black());
+      inner->setSpread(6.0f);
+      styles.push_back(inner);
+    }
+    parent->setLayerStyles(styles);
+    return parent;
+  };
+
+  for (auto shadow : {ContourShadow::None, ContourShadow::Drop, ContourShadow::InnerSpread,
+                      ContourShadow::Both}) {
+    auto isolated = makeContourLayer(false, shadow);
+    auto pooled = makeContourLayer(true, shadow);
+    TGFX_PRIVATE_ACCESS(DrawArgs args; auto isolatedSource =
+                                           isolated->getLayerStyleSource(args, Matrix::I(), 1.0f);
+                        auto pooledSource = pooled->getLayerStyleSource(args, Matrix::I(), 1.0f);
+                        ASSERT_TRUE(isolatedSource != nullptr && pooledSource != nullptr);
+                        auto isolatedContour = isolatedSource->groups[0]->contour;
+                        auto pooledContour = pooledSource->groups[0]->contour;
+                        ASSERT_TRUE(isolatedContour != nullptr && pooledContour != nullptr);
+                        auto isolatedTight = isolatedContour->getBounds(true);
+                        auto pooledTight = pooledContour->getBounds(true);
+                        EXPECT_FLOAT_EQ(isolatedTight.width(), pooledTight.width());
+                        EXPECT_FLOAT_EQ(isolatedTight.height(), pooledTight.height());)
+  }
+
+  auto makeContentLayer = [](bool withGlass) {
+    auto parent = Layer::Make();
+    auto child = VectorLayer::Make();
+    auto text = Text::Make(MakePooledBoundsText(true));
+    text->setPosition({30.0f, 100.0f});
+    child->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
+    parent->addChild(child);
+    auto shadow = DropShadowStyle::Make(0, 8, 0, 8, Color::Black());
+    shadow->setSpread(10.0f);
+    std::vector<std::shared_ptr<LayerStyle>> styles = {shadow};
+    if (withGlass) {
+      styles.push_back(GlassStyle::Make(100, 65, 4, 60, 30, 45, 90));
+    }
+    parent->setLayerStyles(styles);
+    return parent;
+  };
+
+  TGFX_PRIVATE_ACCESS(DrawArgs args; auto shadowLayer = makeContentLayer(false);
+                      auto mixedLayer = makeContentLayer(true);
+                      auto shadowSource = shadowLayer->getLayerStyleSource(args, Matrix::I(), 1.0f);
+                      auto mixedSource = mixedLayer->getLayerStyleSource(args, Matrix::I(), 1.0f);
+                      ASSERT_TRUE(shadowSource != nullptr && mixedSource != nullptr); ASSERT_TRUE(
+                          shadowSource->groups[0] != nullptr && mixedSource->groups[0] != nullptr);
+                      auto shadowContent = shadowSource->groups[0]->content;
+                      auto mixedContent = mixedSource->groups[0]->content;
+                      ASSERT_TRUE(shadowContent != nullptr && mixedContent != nullptr);
+                      EXPECT_EQ(mixedContent->imageOffset(), shadowContent->imageOffset());
+                      EXPECT_EQ(mixedContent->image()->width(), shadowContent->image()->width());
+                      EXPECT_EQ(mixedContent->image()->height(), shadowContent->image()->height());)
+}
+
+TGFX_TEST_PRIVATE(LayerTest, ContourExtraSourcePreservesPictureBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto probe = std::make_shared<GeometryShapeProbeStyle>(
+      LayerStyleContentSource::All, static_cast<uint32_t>(LayerStyleExtraSourceType::Contour));
+  auto layer = VectorLayer::Make();
+  auto text = Text::Make(MakePooledBoundsText(true));
+  text->setPosition({30.0f, 100.0f});
+  layer->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
+  layer->setLayerStyles({probe});
+
+  TGFX_PRIVATE_ACCESS(
+      DrawArgs args; auto source = layer->getLayerStyleSource(args, Matrix::I(), 1.0f);
+      ASSERT_TRUE(source != nullptr && source->groups[0] != nullptr);
+      auto* contourSource = source->groups[0]->contour.get(); ASSERT_TRUE(contourSource != nullptr);
+      EXPECT_NE(contourSource->getBounds(true), contourSource->getBounds())
+      << "control: the contour must have picture-backed tight bounds";
+      auto* contentSource = source->groups[0]->content.get(); ASSERT_TRUE(contentSource != nullptr);
+      auto rebased = contourSource->makeWithOffset(
+          contourSource->imageOffset() - contentSource->imageOffset(), source->contentShape);
+      auto expectedBounds = contourSource->getBounds(true);
+      expectedBounds.offset(contentSource->imageOffset().x, contentSource->imageOffset().y);
+      EXPECT_EQ(rebased->getBounds(true), expectedBounds);
+      EXPECT_EQ(rebased->image(), contourSource->image());)
+
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_TRUE(surface != nullptr);
+  DisplayList displayList;
+  displayList.root()->addChild(layer);
+  displayList.render(surface.get());
+
+  ASSERT_TRUE(probe->drawn);
+  ASSERT_TRUE(probe->contour != nullptr);
+  EXPECT_NE(probe->contour->getBounds(true), probe->contour->getBounds())
+      << "rebasing the extra source must keep its picture-backed tight bounds";
+}
+
+TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  struct MaskedPanel {
+    std::shared_ptr<Layer> parent = nullptr;
+    std::shared_ptr<VectorLayer> child = nullptr;
+  };
+  auto makePanel = [](LayerMaskType maskType, bool withGlass) {
+    MaskedPanel panel = {};
+    panel.parent = Layer::Make();
+    panel.child = VectorLayer::Make();
+    auto text = Text::Make(MakePooledBoundsText(false));
+    text->setPosition({30.0f, 100.0f});
+    panel.child->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
+    auto mask = SolidLayer::Make();
+    mask->setWidth(100.0f);
+    mask->setHeight(30.0f);
+    mask->setColor(Color::White());
+    panel.child->setMask(mask);
+    panel.child->setMaskType(maskType);
+    panel.parent->addChild(panel.child);
+    panel.parent->addChild(mask);
+    if (withGlass) {
+      panel.parent->setLayerStyles({GlassStyle::Make(0, 50, 100, 0, 0, 45, 90)});
+    }
+    return panel;
+  };
+
+  constexpr Rect TextRoi = Rect::MakeXYWH(32.0f, 53.0f, 250.0f, 49.0f);
+  for (auto maskType : {LayerMaskType::AlphaInverted, LayerMaskType::LuminanceInverted,
+                        LayerMaskType::ContourInverted}) {
+    auto panel = makePanel(maskType, true);
+    TGFX_PRIVATE_ACCESS(auto bounds = panel.parent->computeBounds(Matrix3D::I(), false, true);
+                        ASSERT_FALSE(bounds.isEmpty()); DrawArgs args;
+                        auto source = panel.parent->getLayerStyleSource(args, Matrix::I(), 1.0f);
+                        ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
+                        auto contour = source->groups[0]->contour; ASSERT_TRUE(contour != nullptr);
+                        ASSERT_TRUE(contour->image() != nullptr);
+                        EXPECT_GT(contour->image()->width(), 0);
+                        EXPECT_GT(contour->image()->height(), 0);)
+  }
+
+  for (auto mode : {RenderMode::Direct, RenderMode::Tiled}) {
+    auto render = [&](bool withGlass) {
+      auto surface = Surface::Make(context, 320, 180);
+      if (surface == nullptr) {
+        return std::shared_ptr<Surface>();
+      }
+      DisplayList displayList;
+      displayList.setRenderMode(mode);
+      auto background = VectorLayer::Make();
+      auto path = ShapePath::Make();
+      Path backgroundPath = {};
+      backgroundPath.addRect(Rect::MakeWH(320, 180));
+      path->setPath(backgroundPath);
+      auto gradient = Gradient::MakeLinear({0.0f, 0.0f}, {1.0f, 1.0f},
+                                           {Color::Red(), Color::Blue()}, {0.0f, 1.0f});
+      background->setContents({path, FillStyle::Make(gradient)});
+      displayList.root()->addChild(background);
+      auto panel = makePanel(LayerMaskType::ContourInverted, withGlass);
+      displayList.root()->addChild(panel.parent);
+      displayList.render(surface.get());
+      TGFX_PRIVATE_ACCESS(EXPECT_FALSE(panel.child->renderBounds.isEmpty());)
+      return surface;
+    };
+    auto plain = render(false);
+    auto styled = render(true);
+    ASSERT_TRUE(plain != nullptr && styled != nullptr);
+    EXPECT_GT(CountDifferingPixels(plain.get(), styled.get(), TextRoi, 16), 100)
+        << "the disjoint inverted mask keeps the text visible, so Glass must still change it";
+  }
+}
+
+TGFX_TEST_PRIVATE(LayerTest, InverseGeometryExtentIgnoresRenderRects) {
+  auto emptyLayer = ShapeLayer::Make();
+  Path inversePath = {};
+  inversePath.setFillType(PathFillType::InverseWinding);
+  auto inverseShape = Shape::MakeFrom(std::move(inversePath));
+  ASSERT_TRUE(inverseShape != nullptr);
+  inverseShape = Shape::ApplyMatrix(inverseShape, Matrix::MakeTrans(1.0f, 1.0f));
+  emptyLayer->setShape(inverseShape);
+  emptyLayer->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 255, 255, 128)));
+  auto child = ShapeLayer::Make();
+  Path childPath = {};
+  childPath.addRect(Rect::MakeXYWH(10.0f, 10.0f, 40.0f, 40.0f));
+  child->setPath(std::move(childPath));
+  child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 0, 0, 255)));
+  emptyLayer->addChild(child);
+  emptyLayer->setLayerStyles({GlassStyle::Make(100, 65, 4, 60, 30, 45, 90)});
+
+  TGFX_PRIVATE_ACCESS(auto content = emptyLayer->getContent(); ASSERT_TRUE(content != nullptr);
+                      OpaqueContext opaqueContext; auto* canvas = opaqueContext.beginRecording();
+                      content->drawContour(canvas, true, true);
+                      auto geometryPicture = opaqueContext.finishRecordingAsPicture();
+                      ASSERT_TRUE(geometryPicture != nullptr);
+                      EXPECT_TRUE(geometryPicture->hasUnboundedFill());)
+
+  for (const auto& renderRect :
+       {Rect::MakeWH(300.0f, 200.0f), Rect::MakeXYWH(20.0f, 20.0f, 80.0f, 60.0f)}) {
+    std::vector<Rect> renderRects = {renderRect};
+    DrawArgs args = {};
+    args.renderRects = &renderRects;
+    TGFX_PRIVATE_ACCESS(EXPECT_EQ(emptyLayer->getGeometrySource(args, 1.0f), nullptr);
+                        auto contourSource =
+                            emptyLayer->getContentContourSource(args, 1.0f, nullptr);
+                        ASSERT_TRUE(contourSource != nullptr);
+                        auto contour = contourSource->image(); ASSERT_TRUE(contour != nullptr);
+                        EXPECT_EQ(contourSource->imageOffset(), Point::Make(10.0f, 10.0f));
+                        EXPECT_EQ(contour->width(), 40); EXPECT_EQ(contour->height(), 40);)
+  }
+
+  auto finiteLayer = ShapeLayer::Make();
+  Path path = {};
+  path.moveTo(10.0f, 20.0f);
+  path.lineTo(110.0f, 20.0f);
+  path.lineTo(10.0f, 100.0f);
+  path.close();
+  path.setFillType(PathFillType::InverseWinding);
+  finiteLayer->setPath(std::move(path));
+  finiteLayer->setFillStyle(ShapeStyle::Make(Color::White()));
+  finiteLayer->setLayerStyles({GlassStyle::Make(100, 65, 4, 60, 30, 45, 90)});
+
+  for (const auto& renderRect :
+       {Rect::MakeWH(300.0f, 200.0f), Rect::MakeXYWH(20.0f, 30.0f, 40.0f, 40.0f)}) {
+    std::vector<Rect> renderRects = {renderRect};
+    DrawArgs args = {};
+    args.renderRects = &renderRects;
+    for (float scale : {0.25f, 1.0f, 2.0f}) {
+      auto expectedBounds = Rect::MakeXYWH(10.0f, 20.0f, 100.0f, 80.0f);
+      expectedBounds.scale(scale, scale);
+      expectedBounds.roundOut();
+      TGFX_PRIVATE_ACCESS(
+          auto geometry = finiteLayer->getGeometrySource(args, scale);
+          ASSERT_TRUE(geometry != nullptr); ASSERT_TRUE(geometry->image() != nullptr);
+          EXPECT_EQ(geometry->imageOffset(), Point::Make(expectedBounds.left, expectedBounds.top));
+          EXPECT_EQ(geometry->image()->width(), static_cast<int>(expectedBounds.width()));
+          EXPECT_EQ(geometry->image()->height(), static_cast<int>(expectedBounds.height()));
+          auto contourSource = finiteLayer->getContentContourSource(args, scale, nullptr);
+          ASSERT_TRUE(contourSource != nullptr); auto contour = contourSource->image();
+          ASSERT_TRUE(contour != nullptr);
+          EXPECT_EQ(contourSource->imageOffset(), geometry->imageOffset());
+          EXPECT_EQ(contour->width(), geometry->image()->width());
+          EXPECT_EQ(contour->height(), geometry->image()->height());)
+    }
+  }
+}
+static std::shared_ptr<Surface> RenderPooledGlass(Context* context, bool unrelatedGlyph,
+                                                  RenderMode mode, bool lowZoomFirst,
+                                                  bool withGlass) {
+  auto surface = Surface::Make(context, 640, 360);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  DisplayList displayList;
+  displayList.setRenderMode(mode);
+  displayList.setTileUpdateMode(TileUpdateMode::Immediate);
+  auto background = VectorLayer::Make();
+  auto path = ShapePath::Make();
+  Path bounds;
+  bounds.addRect(Rect::MakeWH(320, 180));
+  path->setPath(bounds);
+  auto gradient =
+      Gradient::MakeLinear({0.0f, 0.0f}, {1.0f, 1.0f}, {Color::Red(), Color::Blue()}, {0.0f, 1.0f});
+  background->setContents({path, FillStyle::Make(gradient)});
+  displayList.root()->addChild(background);
+
+  auto text = Text::Make(MakePooledBoundsText(unrelatedGlyph));
+  text->setPosition({30.0f, 100.0f});
+  auto layer = VectorLayer::Make();
+  layer->setContents({text, FillStyle::Make(SolidColor::Make(Color::White()))});
+  if (withGlass) {
+    layer->setLayerStyles({GlassStyle::Make(100, 65, 4, 60, 30, 45, 90)});
+  }
+  displayList.root()->addChild(layer);
+  if (lowZoomFirst) {
+    displayList.setZoomScale(0.22f);
+    displayList.render(surface.get());
+  }
+  displayList.setZoomScale(2.0f);
+  displayList.render(surface.get());
+  return surface;
+}
+
+TGFX_TEST(LayerTest, GlassRefractionIgnoresUnusedFontGlyphsAndInitialZoom) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  for (auto mode : {RenderMode::Direct, RenderMode::Tiled}) {
+    const auto plain = RenderPooledGlass(context, true, mode, false, false);
+    const auto isolated = RenderPooledGlass(context, false, mode, false, true);
+    const auto pooled = RenderPooledGlass(context, true, mode, false, true);
+    const auto afterLowZoom = RenderPooledGlass(context, true, mode, true, true);
+    ASSERT_TRUE(plain != nullptr && isolated != nullptr && pooled != nullptr &&
+                afterLowZoom != nullptr);
+    const auto scene = Rect::MakeWH(640, 360);
+    EXPECT_GT(CountDifferingPixels(plain.get(), pooled.get(), scene, 4), 100)
+        << "the Glass must change a substantial part of the panel; equality with the no-style "
+           "control would make the bounds comparisons vacuous";
+    EXPECT_EQ(CountDifferingPixels(isolated.get(), pooled.get(), scene, 1), 0);
+    EXPECT_EQ(CountDifferingPixels(afterLowZoom.get(), pooled.get(), scene, 1), 0);
+  }
 }
 
 // The geometry is not painted content: it is recorded as an unpainted entry, so nothing draws
@@ -8810,16 +9491,16 @@ static std::vector<int> RasterizeSharedContourAlpha(Context* context,
   if (surface == nullptr) {
     return {};
   }
-  std::shared_ptr<Image> image = nullptr;
-  Point offset = Point::Zero();
+  std::shared_ptr<StyleInputSource> source = nullptr;
   TGFX_PRIVATE_ACCESS(DrawArgs drawArgs(context);
-                      image = layer->getContentContourImage(drawArgs, 1.0f, &offset, nullptr);)
+                      source = layer->getContentContourSource(drawArgs, 1.0f, nullptr);)
+  auto image = source != nullptr ? source->image() : nullptr;
   if (image == nullptr) {
     return std::vector<int>(static_cast<size_t>(GeometryProbeSize) * GeometryProbeSize, 0);
   }
   // The image is cropped to the outline's rounded-out bounds, so its recorded offset puts the raster
   // back into layer-local coordinates.
-  surface->getCanvas()->drawImage(image, offset.x, offset.y);
+  surface->getCanvas()->drawImage(image, source->imageOffset().x, source->imageOffset().y);
   return ReadAlphaRaster(surface);
 }
 
