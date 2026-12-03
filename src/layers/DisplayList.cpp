@@ -916,9 +916,6 @@ void DisplayList::checkTileCount(Surface* renderSurface) {
   auto total = keepsFallbacks ? 2 * treeTiles + gridTiles : gridTiles;
   auto maxTilesPerAtlas = static_cast<size_t>(getMaxTileCountPerAtlas(renderSurface->getContext()));
   if (maxTilesPerAtlas > 0) {
-    // Round the capacity up to whole atlases so every atlas has the same shape: a viewport resize
-    // then only changes how many of them the pool may keep, and the room a larger window allocated
-    // still fits the tiles of a smaller one. The cost is less than one atlas of unused slots.
     auto atlasCount = (total + maxTilesPerAtlas - 1) / maxTilesPerAtlas;
     total = atlasCount * maxTilesPerAtlas;
   }
