@@ -58,10 +58,6 @@ void SetCaptureCullingEnabledForTests(bool enabled) {
 
 class DrawTask {
  public:
-  /**
-   * Rasterization task: the tile is rasterized at rasterScale over drawRect, which is the whole tile
-   * when empty. The covered area tells whether an empty result can blank the tile.
-   */
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, float rasterScale, const Rect& drawRect = {})
       : tiles({std::move(tile)}) {
     calculateRects(tileSize, drawRect, 1.0f);
@@ -69,9 +65,6 @@ class DrawTask {
     _coversTiles = ComputeCoversTiles(tileSize, drawRect);
   }
 
-  /**
-   * Rasterization task over several tiles of one atlas.
-   */
   DrawTask(std::vector<std::shared_ptr<Tile>> tiles, int tileSize, float rasterScale,
            const Rect& drawRect)
       : tiles(std::move(tiles)) {
@@ -81,9 +74,6 @@ class DrawTask {
     _coversTiles = ComputeCoversTiles(tileSize, drawRect);
   }
 
-  /**
-   * Screen task: the tile is displayed at displayScale.
-   */
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& drawRect,
            float displayScale = 1.0f)
       : tiles({std::move(tile)}), _identityScale(displayScale == 1.0f) {
@@ -178,10 +168,6 @@ class DrawTask {
   }
 };
 
-/**
- * The backdrop one raster scale samples. A frame has at most a handful of scales, so looking one up
- * is a linear scan.
- */
 struct ScaleCapture {
   float rasterScale = 0.0f;
   std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
