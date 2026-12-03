@@ -2419,8 +2419,10 @@ TGFX_TEST(CanvasTest, RRectOpBatch) {
   canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(530, 10, 20, 20), complexRadii),
                     nonAAFillPaint);
   // Complex AA fills split from the NonAA ones.
-  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(10, 10, 20, 20), complexRadii), aaFillPaint);
-  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(50, 10, 20, 20), complexRadii), aaFillPaint);
+  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(10, 10, 20, 20), complexRadii),
+                    aaFillPaint);
+  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeXYWH(50, 10, 20, 20), complexRadii),
+                    aaFillPaint);
   // Simple AA fills split from the Complex ones.
   canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(90, 10, 20, 20), 4, 4), aaFillPaint);
   canvas->drawRRect(RRect::MakeRectXY(Rect::MakeXYWH(130, 10, 20, 20), 4, 4), aaFillPaint);

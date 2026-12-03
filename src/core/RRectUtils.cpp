@@ -398,9 +398,31 @@ static bool HasSharpCorner(const std::array<Point, 4>& radii, const Matrix& view
   return false;
 }
 
+bool RRectUtils::CanEvaluateSmoothCornerAtDistance(const Point& radii, float dist) {
+  const auto minRadius = std::min(radii.x, radii.y);
+  const auto maxRadius = std::max(radii.x, radii.y);
+  // The corner's axis ratio affects the fixed-iteration solver's accuracy; the measured limit
+  // keeps the error subpixel.
+  if (maxRadius > 4.0f * minRadius) {
+    return false;
+  }
+  // The normals NS and NE at PS and PE select the nearest of C1, C2 and C3 correctly only within
+  // the safe distance R = minRadius^2 / (2 * maxRadius), so dist must not exceed it.
+  if (dist * maxRadius > 0.5f * minRadius * minRadius) {
+    return false;
+  }
+  return true;
+}
+
 static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool isComplex,
                                       const Stroke* stroke, const Matrix& viewMatrix,
                                       bool antiAlias) {
+  const auto minScale = viewMatrix.getMinScale();
+  // A zero minimum scale collapses the RRect into a line, which is drawn as a path.
+  if (minScale <= 0.0f) {
+    return true;
+  }
+
   const auto scales = viewMatrix.getAxisScales();
   // Axis scales that map the local geometry into the space where the shader evaluates distances.
   auto evalScales = scales;
@@ -416,11 +438,6 @@ static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool is
     const auto unscaledGeometry = stroke->width > 0.0f && scales.x != scales.y;
     evalScales = unscaledGeometry ? Point{1.0f, 1.0f} : scales;
     if (unscaledGeometry) {
-      const auto minScale = viewMatrix.getMinScale();
-      // A zero minimum scale collapses the RRect into a line, which is drawn as a path.
-      if (minScale <= 0.0f) {
-        return true;
-      }
       maxDist = stroke->width * 0.5f;
       if (antiAlias) {
         maxDist += 0.5f / minScale;
@@ -449,19 +466,13 @@ static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool is
         (stroke->join != LineJoin::Miter || 1.0f / stroke->miterLimit > 1.0f / FLOAT_SQRT2)) {
       return true;
     }
-    const auto xRadius = r.x * evalScales.x;
-    const auto yRadius = r.y * evalScales.y;
-    const auto minRadius = std::min(xRadius, yRadius);
-    const auto maxRadius = std::max(xRadius, yRadius);
-    // AA fills and all strokes use the fixed-iteration cubic distance solver. The corner's
-    // axis ratio affects its accuracy; the measured limit keeps the error subpixel.
-    if ((stroke != nullptr || antiAlias) && maxRadius > 4.0f * minRadius) {
-      return true;
-    }
-    // The shader finds the nearest contour segment correctly only within the safe distance
-    // R = minRadius^2 / (2 * maxRadius), so maxDist must not exceed it.
-    if (maxDist * maxRadius > 0.5f * minRadius * minRadius) {
-      return true;
+    // AA fills and all strokes evaluate cubic curve distances in some contour regions. NonAA fills
+    // only test implicit signs, so these distance-based checks do not apply.
+    if (stroke != nullptr || antiAlias) {
+      const Point evalRadii = {r.x * evalScales.x, r.y * evalScales.y};
+      if (!RRectUtils::CanEvaluateSmoothCornerAtDistance(evalRadii, maxDist)) {
+        return true;
+      }
     }
   }
   return false;

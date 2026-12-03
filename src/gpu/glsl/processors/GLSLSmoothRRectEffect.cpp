@@ -210,17 +210,7 @@ PlacementPtr<SmoothRRectEffect> SmoothRRectEffect::Make(BlockAllocator* allocato
     const auto cornerCount = adjustedRRect.isComplex() ? cornerRadii.size() : size_t{1};
     for (size_t i = 0; i < cornerCount; ++i) {
       const auto& r = cornerRadii[i];
-      const auto minRadius = std::min(r.x, r.y);
-      const auto maxRadius = std::max(r.x, r.y);
-      // The corner's axis ratio affects the solver's accuracy; the measured limit keeps the error
-      // subpixel.
-      if (maxRadius > 4.0f * minRadius) {
-        return nullptr;
-      }
-      // The normals NS and NE at PS and PE select the nearest of C1, C2 and C3 correctly only
-      // within the safe distance R = minRadius^2 / (2 * maxRadius), so the half width of the AA
-      // band must not exceed it.
-      if (maxRadius > minRadius * minRadius) {
+      if (!RRectUtils::CanEvaluateSmoothCornerAtDistance(r, 0.5f)) {
         return nullptr;
       }
     }

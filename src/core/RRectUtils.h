@@ -124,6 +124,15 @@ class RRectUtils {
   static bool HasDiagonalCornerAxisOverlap(const RRect& rRect);
 
   /**
+   * Tests whether a smoothed corner can be evaluated analytically at the given distance with
+   * subpixel accuracy.
+   * @param radii the corner radii in the evaluation space
+   * @param dist the distance from the contour to evaluate
+   * @return true if analytic evaluation is supported at the given distance
+   */
+  static bool CanEvaluateSmoothCornerAtDistance(const Point& radii, float dist);
+
+  /**
    * Computes the coefficients of a smoothed corner with unit radius.
    * @param smoothness the corner smoothness, clamped to [0, 1]
    * @return the coefficients for the clamped smoothness
