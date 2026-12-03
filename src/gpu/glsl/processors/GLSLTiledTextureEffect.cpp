@@ -355,6 +355,36 @@ bool GLSLTiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sam
   return true;
 }
 
+namespace {
+
+/// Uploads one rect uniform (the subset or the clamp) in the texture's coordinate space. The
+/// bottom-left origin flip and the unorm normalization both depend on the view, so the view and
+/// the dimension-uniform flag travel as parameters instead of captures.
+void PushSubsetRect(UniformData* fragmentUniformData, const TextureView* textureView,
+                    bool hasDimensionUniform, Rect subset, const std::string& uniformName) {
+  float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};
+  if (textureView->origin() == ImageOrigin::BottomLeft) {
+    auto h = static_cast<float>(textureView->height());
+    rect[1] = h - rect[1];
+    rect[3] = h - rect[3];
+    std::swap(rect[1], rect[3]);
+  }
+  auto type = textureView->getTexture()->type();
+  if (!hasDimensionUniform && type != TextureType::Rectangle) {
+    auto lt =
+        textureView->getTextureCoord(static_cast<float>(rect[0]), static_cast<float>(rect[1]));
+    auto rb =
+        textureView->getTextureCoord(static_cast<float>(rect[2]), static_cast<float>(rect[3]));
+    rect[0] = lt.x;
+    rect[1] = lt.y;
+    rect[2] = rb.x;
+    rect[3] = rb.y;
+  }
+  fragmentUniformData->setData(uniformName, rect);
+}
+
+}  // namespace
+
 void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   auto textureView = getTextureView();
@@ -472,32 +502,13 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
     fragmentUniformData->setData("Dimension", std::array<float, 2>{dimensions.x, dimensions.y});
   }
-  auto pushRect = [&](Rect subset, const std::string& uni) {
-    float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};
-    if (textureView->origin() == ImageOrigin::BottomLeft) {
-      auto h = static_cast<float>(textureView->height());
-      rect[1] = h - rect[1];
-      rect[3] = h - rect[3];
-      std::swap(rect[1], rect[3]);
-    }
-    auto type = textureView->getTexture()->type();
-    if (!hasDimensionUniform && type != TextureType::Rectangle) {
-      auto lt =
-          textureView->getTextureCoord(static_cast<float>(rect[0]), static_cast<float>(rect[1]));
-      auto rb =
-          textureView->getTextureCoord(static_cast<float>(rect[2]), static_cast<float>(rect[3]));
-      rect[0] = lt.x;
-      rect[1] = lt.y;
-      rect[2] = rb.x;
-      rect[3] = rb.y;
-    }
-    fragmentUniformData->setData(uni, rect);
-  };
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
-    pushRect(sampling.shaderSubset, "Subset");
+    PushSubsetRect(fragmentUniformData, textureView, hasDimensionUniform, sampling.shaderSubset,
+                   "Subset");
   }
   if (ShaderModeUsesClamp(sampling.shaderModeX) || ShaderModeUsesClamp(sampling.shaderModeY)) {
-    pushRect(sampling.shaderClamp, "Clamp");
+    PushSubsetRect(fragmentUniformData, textureView, hasDimensionUniform, sampling.shaderClamp,
+                   "Clamp");
   }
 }
 }  // namespace tgfx

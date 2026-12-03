@@ -27,6 +27,16 @@
 
 namespace tgfx {
 
+namespace {
+
+/// One vec4 of a kernel array uniform: the 2D kernel packs its weights in two array uniforms and
+/// the loop reads one slot per axis.
+ValueID KernelSlot(ProgramIRBuilder* ir, ValueID array, int index) {
+  return ir->Index(array, ir->CreateIntConstant(index));
+}
+
+}  // namespace
+
 PlacementPtr<FragmentProcessor> GaussianBlur2DFragmentProcessor::Make(
     BlockAllocator* allocator, PlacementPtr<FragmentProcessor> processor, float sigmaX,
     float sigmaY, const Point& origin) {
@@ -60,9 +70,6 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The
   // kernel slots are this processor's own uniforms, so the weight calls take them as arguments.
   {
-    auto slot = [&](ValueID array, int index) {
-      return ir->Index(array, ir->CreateIntConstant(index));
-    };
     // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
     // origin alone is a constant, so a loop based on it would sample one texel everywhere.
     if (args.transformedCoords == nullptr) {
@@ -76,12 +83,11 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
     }
     const auto childCoord = childCoords[0].value();
     const auto baseCoord = Add(ir, childCoord, originValue);
-    const auto sumValue = emitWeightedTapLoop2D(
-        ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord, slot(kernelXValue, 0),
-        slot(kernelXValue, 1), slot(kernelYValue, 0), slot(kernelYValue, 1),
-        [&](ValueID tapCoordValue) -> ValueID {
-          return emitChildIR(0, "blur2DTapChild", args, INVALID_VALUE_ID, tapCoordValue);
-        });
+    const auto sumValue =
+        emitWeightedTapLoop2D(ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord,
+                              KernelSlot(ir, kernelXValue, 0), KernelSlot(ir, kernelXValue, 1),
+                              KernelSlot(ir, kernelYValue, 0), KernelSlot(ir, kernelYValue, 1),
+                              TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
     if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
       ir->StoreOutput(args.outputValue, sumValue);
       return;

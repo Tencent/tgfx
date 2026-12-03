@@ -178,11 +178,9 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         // The slow path reads the same uniforms the pre-split registration declared: the
         // step and radius values flow in as arguments.
         const auto baseCoord = childCoords[0].value();
-        const auto sumValue = emitWeightedTapLoop(
-            ir, baseCoord, tapStepValue, tapRadiusValue, kernelSlots,
-            [&](ValueID tapCoordValue) -> ValueID {
-              return emitChildIR(0, "blurTapChild", args, INVALID_VALUE_ID, tapCoordValue);
-            });
+        const auto sumValue =
+            emitWeightedTapLoop(ir, baseCoord, tapStepValue, tapRadiusValue, kernelSlots,
+                                TapChildEvaluator{this, &args, 0, "blurTapChild"});
         if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
           ir->StoreOutput(args.outputValue, sumValue);
           return;

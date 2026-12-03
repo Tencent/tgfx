@@ -221,10 +221,23 @@ inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID valu
 // one child evaluation. The loop body holds a single child emission (the child evaluator
 // callback fires once at build time inside the loop), so the IR stays as compact as the text
 // route's for loop.
-inline ValueID emitWeightedTapLoop(
-    ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep, ValueID radiusValue,
-    const ValueID* kernelSlots,
-    const std::function<ValueID(ValueID tapCoordValue)>& childEvaluator) {
+/// The child evaluation a tap loop runs inside its loop body: one child emission at build time.
+/// The context carries the owning processor because the child emission is a member call, and it
+/// describes the child by index and debug name so both blur paths share one definition.
+struct TapChildEvaluator {
+  const FragmentProcessor* processor = nullptr;
+  FragmentProcessor::EmitArgs* args = nullptr;
+  size_t childIndex = 0;
+  const char* name = nullptr;
+
+  ValueID Emit(ValueID tapCoord) const {
+    return processor->emitChildIR(childIndex, name, *args, INVALID_VALUE_ID, tapCoord);
+  }
+};
+
+inline ValueID emitWeightedTapLoop(ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep,
+                                   ValueID radiusValue, const ValueID* kernelSlots,
+                                   const TapChildEvaluator& childEvaluator) {
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }
@@ -245,7 +258,7 @@ inline ValueID emitWeightedTapLoop(
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, tapStep, indexFloat);
   const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, baseCoord, scaled);
   // The child evaluates once, at the tap coordinate.
-  const auto childValue = childEvaluator(tapCoordValue);
+  const auto childValue = childEvaluator.Emit(tapCoordValue);
   // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
   // offset parameter is a float, so the loop counter converts first.
   const auto weight =
@@ -271,10 +284,11 @@ inline ValueID emitWeightedTapLoop(
 /// fires once inside the double loop body (its coordinate is the tap the loops update); the
 /// weights come from the caller's kernel axis uniforms, so the call is built directly rather than
 /// through the generated Emit (which would declare its own slot uniforms).
-inline ValueID emitWeightedTapLoop2D(
-    ProgramIRBuilder* ir, ValueID radiusXValue, ValueID radiusYValue, ValueID stepXValue,
-    ValueID stepYValue, ValueID originValue, ValueID kernelX0, ValueID kernelX1, ValueID kernelY0,
-    ValueID kernelY1, const std::function<ValueID(ValueID tapCoordValue)>& childEvaluator) {
+inline ValueID emitWeightedTapLoop2D(ProgramIRBuilder* ir, ValueID radiusXValue,
+                                     ValueID radiusYValue, ValueID stepXValue, ValueID stepYValue,
+                                     ValueID originValue, ValueID kernelX0, ValueID kernelX1,
+                                     ValueID kernelY0, ValueID kernelY1,
+                                     const TapChildEvaluator& childEvaluator) {
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }
@@ -307,7 +321,7 @@ inline ValueID emitWeightedTapLoop2D(
   const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, stepYValue, yFloat);
   const auto stepped = ir->CreateBinary(IRBinaryOp::Add, xStep, yStep);
   const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, originValue, stepped);
-  const auto childValue = childEvaluator(tapCoordValue);
+  const auto childValue = childEvaluator.Emit(tapCoordValue);
   const auto weight = ir->CreateBinary(IRBinaryOp::Mul, weightX, weightY);
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
