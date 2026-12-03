@@ -97,25 +97,15 @@ bool ValidateCall(const ProgramIR& program, const IRExpr& expr, const CallData& 
     *error = "a call result type does not match the operator manifest";
     return false;
   }
-  if (call.args.size() != operatorDesc->params.size()) {
-    *error = "a call argument count does not match the operator manifest";
-    return false;
-  }
-  for (size_t index = 0; index < call.args.size(); ++index) {
-    if (!HasValue(program, call.args[index])) {
+  std::vector<SLType> argTypes = {};
+  for (const auto argument : call.args) {
+    if (!HasValue(program, argument)) {
       *error = "a call argument references an unknown value";
       return false;
     }
-    const auto& argument = program.values[call.args[index]];
-    if (argument.type != operatorDesc->params[index].type) {
-      *error = "argument " + std::to_string(index) + " of '" +
-               (operatorDesc->debugName != nullptr ? operatorDesc->debugName : "?") + "' is " +
-               std::to_string(static_cast<int>(argument.type)) + ", expected " +
-               std::to_string(static_cast<int>(operatorDesc->params[index].type));
-      return false;
-    }
+    argTypes.push_back(program.values[argument].type);
   }
-  return true;
+  return TypeCheckCall(*operatorDesc, argTypes, error);
 }
 
 bool IsScopeReachable(uint32_t scope, uint32_t currentScope,
@@ -348,29 +338,8 @@ bool ValidateAssign(const ProgramIR& program, const IRStatement& statement, size
       !CheckOperandScope(program, statement.src, statementIndex, closeIndex, "assignment", error)) {
     return false;
   }
-  const auto dstType = program.values[statement.dst.base].type;
-  const auto srcType = program.values[statement.src].type;
-  if (statement.dst.swizzle.empty()) {
-    if (FamilyOf(dstType) != FamilyOf(srcType)) {
-      *error = "an assignment mixes an integer with a float value";
-      return false;
-    }
-    return true;
-  }
-  SwizzleMask mask = {};
-  if (!ParseSwizzleMask(statement.dst.swizzle, &mask)) {
-    *error = "an assignment writes a component spelling the destination does not have";
-    return false;
-  }
-  SLType selected = SLType::Void;
-  if (!TypeCheckSwizzle(dstType, mask, &selected, error)) {
-    return false;
-  }
-  if (FamilyOf(selected) != FamilyOf(srcType)) {
-    *error = "an assignment mixes an integer with a float value";
-    return false;
-  }
-  return true;
+  return TypeCheckAssign(program.values[statement.dst.base].type, statement.dst.swizzle,
+                         program.values[statement.src].type, error);
 }
 
 bool ValidateLoopHeader(const ProgramIR& program, const IRStatement& statement,
@@ -380,17 +349,13 @@ bool ValidateLoopHeader(const ProgramIR& program, const IRStatement& statement,
     *error = "a for loop header references an unknown value";
     return false;
   }
-  if (program.values[statement.loopInit].type != SLType::Int) {
-    *error = "a for loop header needs an integer initial value";
-    return false;
-  }
-  if (program.values[statement.loopBound].type != SLType::Int) {
-    *error = "a for loop header needs an integer bound";
-    return false;
-  }
-  if (statement.loopStep == INVALID_VALUE_ID || !HasValue(program, statement.loopStep) ||
-      program.values[statement.loopStep].type != SLType::Int) {
-    *error = "a for loop header needs an integer step";
+  // A missing step reports as a non-integer one: the rule names the operand, which is what the
+  // caller needs to fix either way.
+  const auto stepType = HasValue(program, statement.loopStep)
+                            ? program.values[statement.loopStep].type
+                            : SLType::Void;
+  if (!TypeCheckLoopHeader(program.values[statement.loopInit].type,
+                           program.values[statement.loopBound].type, stepType, error)) {
     return false;
   }
   if (!HasValue(program, statement.loopCounter)) {
@@ -551,23 +516,6 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       }
     }
   }
-  for (const auto& block : interface.uniformBlocks) {
-    const ResourceBinding* binding = nullptr;
-    for (const auto& candidate : interface.bindings) {
-      if (candidate.kind == BindingKind::UniformBuffer && candidate.stage == block.stage) {
-        binding = &candidate;
-        break;
-      }
-    }
-    if (binding == nullptr) {
-      *error = "a uniform block has no matching resource binding";
-      return false;
-    }
-    if (binding->binding != block.binding) {
-      *error = "a uniform block binding does not match its resource binding";
-      return false;
-    }
-  }
   for (const auto& uniform : interface.uniforms) {
     if (uniform.count > 1 && (uniform.arrayStride == 0 || uniform.arrayStride % 16 != 0 ||
                               uniform.size != uniform.arrayStride * uniform.count)) {
@@ -628,23 +576,12 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       cursor = uniform.offset + uniform.size;
     }
   }
-  for (size_t i = 0; i < interface.bindings.size(); ++i) {
-    const auto& first = interface.bindings[i];
-    if (first.kind != BindingKind::Attribute && first.kind != BindingKind::Varying &&
-        first.kind != BindingKind::Sampler) {
-      continue;
-    }
-    for (size_t j = i + 1; j < interface.bindings.size(); ++j) {
-      const auto& second = interface.bindings[j];
-      if (first.kind != second.kind || first.stage != second.stage) {
-        continue;
-      }
-      const bool duplicate = first.kind == BindingKind::Sampler ? first.binding == second.binding
-                                                                : first.location == second.location;
-      if (duplicate) {
-        *error = "the interface contains a duplicate resource binding";
-        return false;
-      }
+  // Every sampler binds the slot its declaration order gives it, so a gap or a repeat would leave
+  // the pipeline binding a slot no shader reads, or two reads of one slot.
+  for (size_t index = 0; index < interface.samplers.size(); ++index) {
+    if (interface.samplers[index].binding != index) {
+      *error = "sampler bindings must follow the declaration order without gaps";
+      return false;
     }
   }
   return true;

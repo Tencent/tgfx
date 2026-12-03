@@ -128,13 +128,6 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   attribute.location = nextAttributeLocation++;
   const auto id = InternValue(attribute.name, attribute.type, precision, IRValueKind::Attribute);
   attribute.value = id;
-  ResourceBinding binding = {};
-  binding.kind = BindingKind::Attribute;
-  binding.location = attribute.location;
-  binding.stage = ShaderStage::Vertex;
-  binding.type = attribute.type;
-  binding.precision = precision;
-  ir.interface.bindings.push_back(binding);
   ir.interface.attributes.push_back(std::move(attribute));
   return id;
 }
@@ -153,26 +146,8 @@ ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
   varying.location = nextVaryingLocation++;
   const auto id = InternValue(varying.name, varying.type, precision, IRValueKind::Varying);
   varying.value = id;
-  for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
-    ResourceBinding binding = {};
-    binding.kind = BindingKind::Varying;
-    binding.location = varying.location;
-    binding.stage = stage;
-    binding.type = varying.type;
-    binding.precision = precision;
-    ir.interface.bindings.push_back(binding);
-  }
   ir.interface.varyings.push_back(std::move(varying));
   return id;
-}
-
-bool ProgramIRBuilder::HasUniformBinding(ShaderStage stage) const {
-  for (const auto& binding : ir.interface.bindings) {
-    if (binding.kind == BindingKind::UniformBuffer && binding.stage == stage) {
-      return true;
-    }
-  }
-  return false;
 }
 
 UniformBlockIR& ProgramIRBuilder::EnsureUniformBlock(ShaderStage stage, uint32_t binding) {
@@ -245,15 +220,6 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   cursor = uniform.offset + uniform.size;
   const auto id = InternValue(uniform.name, uniform.type, uniform.precision, IRValueKind::Uniform);
   uniform.value = id;
-  if (!HasUniformBinding(uniform.stage)) {
-    ResourceBinding binding = {};
-    binding.kind = BindingKind::UniformBuffer;
-    binding.binding = uniform.binding;
-    binding.stage = uniform.stage;
-    binding.type = SLType::Void;
-    binding.precision = Precision::Default;
-    ir.interface.bindings.push_back(binding);
-  }
   auto& block = EnsureUniformBlock(uniform.stage, uniform.binding);
   block.size = Std140AlignUp(cursor, 16);
   ir.interface.uniforms.push_back(std::move(uniform));
@@ -296,13 +262,6 @@ ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
   sampler.binding = nextSamplerBinding++;
   const auto id = InternValue(sampler.name, sampler.type, Precision::Default, IRValueKind::Sampler);
   sampler.value = id;
-  ResourceBinding binding = {};
-  binding.kind = BindingKind::Sampler;
-  binding.binding = sampler.binding;
-  binding.stage = ShaderStage::Fragment;
-  binding.type = sampler.type;
-  binding.precision = Precision::Default;
-  ir.interface.bindings.push_back(binding);
   ir.interface.samplers.push_back(std::move(sampler));
   return id;
 }
@@ -359,6 +318,18 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
 }
 
 ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID>& args) {
+  std::vector<SLType> operandTypes = {};
+  for (const auto argument : args) {
+    if (!CheckVisible(argument, "construct operand")) {
+      return INVALID_VALUE_ID;
+    }
+    operandTypes.push_back(ir.values[argument].type);
+  }
+  std::string error = {};
+  if (!TypeCheckConstruct(type, operandTypes, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
   return AddExpr(IRExpr(type, ConstructData{args}));
 }
 
@@ -383,22 +354,17 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
     MarkFailed("a call names an operator the manifest does not carry");
     return INVALID_VALUE_ID;
   }
-  const std::string name = desc->debugName != nullptr ? desc->debugName : "?";
-  if (args.size() != desc->params.size()) {
-    MarkFailed("the operator '" + name + "' takes " + std::to_string(desc->params.size()) +
-               " arguments but the call passes " + std::to_string(args.size()));
-    return INVALID_VALUE_ID;
+  std::vector<SLType> argTypes = {};
+  for (const auto argument : args) {
+    if (!CheckVisible(argument, "call argument")) {
+      return INVALID_VALUE_ID;
+    }
+    argTypes.push_back(ir.values[argument].type);
   }
-  for (size_t index = 0; index < args.size(); ++index) {
-    if (!CheckVisible(args[index], "call argument")) {
-      return INVALID_VALUE_ID;
-    }
-    if (ir.values[args[index]].type != desc->params[index].type) {
-      MarkFailed("argument " + std::to_string(index) + " of '" + name + "' is " +
-                 std::to_string(static_cast<int>(ir.values[args[index]].type)) + ", expected " +
-                 std::to_string(static_cast<int>(desc->params[index].type)));
-      return INVALID_VALUE_ID;
-    }
+  std::string error = {};
+  if (!TypeCheckCall(*desc, argTypes, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
   }
   return AddExpr(IRExpr(desc->returnType, CallData{op, args}), debugName);
 }
@@ -505,9 +471,10 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
       !CheckVisible(step, "loop step")) {
     return INVALID_VALUE_ID;
   }
-  if (ir.values[init].type != SLType::Int || ir.values[bound].type != SLType::Int ||
-      ir.values[step].type != SLType::Int) {
-    MarkFailed("a for loop needs an int initial value, bound and step");
+  std::string error = {};
+  if (!TypeCheckLoopHeader(ir.values[init].type, ir.values[bound].type, ir.values[step].type,
+                           &error)) {
+    MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
   if (!CanAppend(ir.statements.size())) {
@@ -565,6 +532,11 @@ ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
   if (ir.values[source].type == target) {
     return source;
   }
+  std::string error = {};
+  if (!TypeCheckConvert(ir.values[source].type, target, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
   return AddExpr(IRExpr(target, ConvertData{{source}}), {});
 }
 
@@ -576,6 +548,11 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
   const auto role = ir.values[dst.base].role;
   if (role == IRStageRole::FragmentOutput || role == IRStageRole::VertexPosition) {
     MarkFailed("an assignment cannot write a stage output");
+    return;
+  }
+  std::string error = {};
+  if (!TypeCheckAssign(ir.values[dst.base].type, dst.swizzle, ir.values[src].type, &error)) {
+    MarkFailed(std::move(error));
     return;
   }
   IRStatement statement = {};

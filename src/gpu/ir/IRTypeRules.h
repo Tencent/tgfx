@@ -63,4 +63,16 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error);
 /// Checks a texture read and writes its result type.
 bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::string* error);
 
+/// Checks a call's argument types against the operator's declared parameters.
+bool TypeCheckCall(const OperatorDesc& desc, const std::vector<SLType>& argTypes,
+                   std::string* error);
+
+/// Checks that a loop's initial value, bound and step are all int.
+bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* error);
+
+/// Checks that a value of srcType can be written into a destination of dstType, narrowed to the
+/// component spelling when one is given: the two sides must share a numeric family.
+bool TypeCheckAssign(SLType dstType, const std::string& swizzle, SLType srcType,
+                     std::string* error);
+
 }  // namespace tgfx

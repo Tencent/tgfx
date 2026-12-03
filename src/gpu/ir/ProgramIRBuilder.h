@@ -185,8 +185,6 @@ class ProgramIRBuilder {
  private:
   ValueID AddExpr(IRExpr expr, const std::string& debugName = {});
 
-  bool HasUniformBinding(ShaderStage stage) const;
-
   /// The uniform declaration that owns the value, or null when the value is not a uniform.
   const UniformIR* FindUniformByValue(ValueID id) const;
 

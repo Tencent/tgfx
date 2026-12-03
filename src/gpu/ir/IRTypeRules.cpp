@@ -306,4 +306,53 @@ bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::str
   return true;
 }
 
+bool TypeCheckCall(const OperatorDesc& desc, const std::vector<SLType>& argTypes,
+                   std::string* error) {
+  const std::string name = desc.debugName != nullptr ? desc.debugName : "?";
+  if (argTypes.size() != desc.params.size()) {
+    return Fail(error, "the operator '" + name + "' takes " + std::to_string(desc.params.size()) +
+                           " arguments but the call passes " + std::to_string(argTypes.size()));
+  }
+  for (size_t index = 0; index < argTypes.size(); ++index) {
+    if (argTypes[index] != desc.params[index].type) {
+      return Fail(error, "argument " + std::to_string(index) + " of '" + name + "' is " +
+                             NumberOf(argTypes[index]) + ", expected " +
+                             NumberOf(desc.params[index].type));
+    }
+  }
+  return true;
+}
+
+bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* error) {
+  if (init != SLType::Int) {
+    return Fail(error, "a for loop header needs an integer initial value");
+  }
+  if (bound != SLType::Int) {
+    return Fail(error, "a for loop header needs an integer bound");
+  }
+  if (step != SLType::Int) {
+    return Fail(error, "a for loop header needs an integer step");
+  }
+  return true;
+}
+
+bool TypeCheckAssign(SLType dstType, const std::string& swizzle, SLType srcType,
+                     std::string* error) {
+  auto selected = dstType;
+  if (!swizzle.empty()) {
+    SwizzleMask mask = {};
+    if (!ParseSwizzleMask(swizzle, &mask)) {
+      return Fail(error, "an assignment writes a component spelling the destination does not have");
+    }
+    selected = SLType::Void;
+    if (!TypeCheckSwizzle(dstType, mask, &selected, error)) {
+      return false;
+    }
+  }
+  if (FamilyOf(selected) != FamilyOf(srcType)) {
+    return Fail(error, "an assignment mixes an integer with a float value");
+  }
+  return true;
+}
+
 }  // namespace tgfx

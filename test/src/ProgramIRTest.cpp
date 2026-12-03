@@ -178,36 +178,17 @@ TEST(ProgramIRTest, RejectsUniformArrayOutsideBlock) {
   EXPECT_NE(error.find("no uniform block"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsUniformBlockBindingMismatch) {
-  ProgramIR program = {};
-  UniformBlockIR block = {};
-  block.stage = ShaderStage::Fragment;
-  block.binding = 1;
-  block.size = 16;
-  program.interface.uniformBlocks.push_back(block);
-
-  ResourceBinding binding = {};
-  binding.kind = BindingKind::UniformBuffer;
-  binding.stage = ShaderStage::Fragment;
-  binding.binding = 0;
-  program.interface.bindings.push_back(binding);
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("binding"), std::string::npos);
-}
-
 TEST(ProgramIRTest, RejectsDuplicateSamplerBindings) {
   ProgramIR program = {};
-  ResourceBinding first = {};
-  first.kind = BindingKind::Sampler;
+  SamplerIR first = {};
+  first.name = "a";
+  first.type = SLType::Texture2DSampler;
   first.binding = 3;
-  first.stage = ShaderStage::Fragment;
-  program.interface.bindings = {first, first};
+  program.interface.samplers = {first, first};
 
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("duplicate"), std::string::npos);
+  EXPECT_NE(error.find("sampler bindings must follow the declaration order"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RecordsBuiltinReads) {
@@ -531,11 +512,10 @@ TEST(ProgramIRTest, RejectsIncompleteConstruct) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto two = builder.CreateConstant(2.0f);
-  builder.CreateConstruct(SLType::Float4, {one, two});
+  const auto result = builder.CreateConstruct(SLType::Float4, {one, two});
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("operands supply 2"), std::string::npos);
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("operands supply 2"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsVertexTargetInFragmentStatement) {
@@ -615,9 +595,8 @@ TEST(ProgramIRTest, RejectsAssignmentFamilyMismatch) {
   const auto integer = builder.CreateIntConstant(3);
   builder.Assign({target, ""}, integer);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("mixes an integer"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("mixes an integer"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsSwizzledAssignmentOutsideTheBase) {
@@ -626,9 +605,8 @@ TEST(ProgramIRTest, RejectsSwizzledAssignmentOutsideTheBase) {
   const auto source = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local);
   builder.Assign({target, "xyz"}, source);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("a component the operand does not have"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("a component the operand does not have"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsLoopHeaderFromTheOtherStage) {
@@ -884,7 +862,7 @@ TEST(ProgramIRTest, RejectsANonIntegerLoopBound) {
   const auto counter = builder.BeginForLoop(zero, bound, step, "index");
 
   EXPECT_EQ(counter, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("int initial value, bound and step"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("integer bound"), std::string::npos);
   EXPECT_TRUE(builder.IR().statements.empty());
 }
 

@@ -329,23 +329,6 @@ struct IRStatement {
   ValueID loopCounter = INVALID_VALUE_ID;
 };
 
-enum class BindingKind : uint8_t {
-  Attribute,
-  Varying,
-  UniformBuffer,
-  Sampler,
-};
-
-struct ResourceBinding {
-  BindingKind kind = BindingKind::UniformBuffer;
-  uint32_t set = 0;
-  uint32_t binding = 0;
-  uint32_t location = 0;
-  ShaderStage stage = ShaderStage::Fragment;
-  SLType type = SLType::Void;
-  Precision precision = Precision::Default;
-};
-
 struct AttributeIR {
   std::string name = {};
   SLType type = SLType::Void;
@@ -406,7 +389,6 @@ struct InterfaceIR {
   std::vector<UniformIR> uniforms = {};
   std::vector<UniformBlockIR> uniformBlocks = {};
   std::vector<SamplerIR> samplers = {};
-  std::vector<ResourceBinding> bindings = {};
 };
 
 /// The backend-neutral program representation. Values are SSA, expressions only refer to earlier
