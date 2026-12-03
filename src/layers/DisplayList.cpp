@@ -41,10 +41,8 @@ static constexpr size_t MAX_DIRTY_REGION_FRAMES = 5;
 static constexpr float DIRTY_REGION_ANTIALIAS_MARGIN = 0.5f;
 static constexpr int MIN_TILE_SIZE = 16;
 static constexpr int MAX_TILE_SIZE = 2048;
-// The capacity is reserved in whole atlases, so the larger the atlas the more of the reservation a
-// viewport that does not fill it wastes. With four fallback levels a typical viewport needs a few
-// hundred tiles, which matches 256 tiles per atlas far better than the 1024 an 8192 atlas would
-// hold: at 4096 the rounding costs 8-45 percent of the demand, at 8192 it costs 44-189 percent.
+// Capacity is reserved in whole atlases, and four fallback levels need only a few hundred tiles, so a
+// smaller atlas wastes less of the rounding.
 static constexpr int MAX_ATLAS_SIZE = 4096;
 static constexpr size_t BLANK_MARKS_PER_TILE = 4;
 // Number of rects the per-layer cull loop can afford.
