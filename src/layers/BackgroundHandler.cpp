@@ -617,7 +617,8 @@ void BackgroundCapturer::Run(Layer* captureRoot, const DrawArgs& baseArgs,
   AutoCanvasRestore autoRestore(bgCanvas);
   DrawArgs captureArgs = baseArgs;
   captureArgs.backgroundHandler = &capturer;
-  captureArgs.renderRects = &renderRects;
+  // A layer outside a display list has no render bounds to cull by.
+  captureArgs.renderRects = captureRoot->root() != nullptr ? &renderRects : nullptr;
   captureRoot->drawLayer(captureArgs, bgCanvas, alpha, BlendMode::SrcOver);
 }
 
