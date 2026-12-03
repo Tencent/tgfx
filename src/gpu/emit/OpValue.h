@@ -37,6 +37,7 @@ struct Float4x4 {};
 struct Int1 {};    // bakes into a shader constant at the call site, so its C++ slot is an int
 struct IntSlot {};  // a runtime int value (a uniform or a computed value), passed typed
 struct Texture2D {};
+struct Texture2DRect {};   // SLType::Texture2DRectSampler
 
 // The single place a tag maps to its SLType.
 template <typename Tag>
@@ -80,6 +81,10 @@ struct TagTraits<IntSlot> {
 template <>
 struct TagTraits<Texture2D> {
   static constexpr SLType kType = SLType::Texture2DSampler;
+};
+template <>
+struct TagTraits<Texture2DRect> {
+  static constexpr SLType kType = SLType::Texture2DRectSampler;
 };
 
 // The tag's precision, for the mirror table's third column.

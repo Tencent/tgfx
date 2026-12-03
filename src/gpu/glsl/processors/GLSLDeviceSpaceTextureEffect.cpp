@@ -20,6 +20,7 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/tiled/DeviceCoordOp.h"
 
 namespace tgfx {
 PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
@@ -57,10 +58,11 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
       args.irBuilder->MarkFailed("the device-space sampler has no IR value");
       return;
     }
-    const auto matrixValue = deviceCoordMatrixValue;
-    const auto xyValue = FragCoordXY(args.irBuilder);
     const auto deviceCoordValue =
-        args.irBuilder->CreateCall(OperatorID::DeviceCoord, {matrixValue, xyValue}, "deviceCoord");
+        DeviceCoordOp::Emit(args.irBuilder,
+                            Value<Float3x3>::Make(args.irBuilder, deviceCoordMatrixValue),
+                            FragCoord2D(args.irBuilder))
+            .id();
     const auto deviceReadValue = args.irBuilder->CreateTextureSample(samplerValue, deviceCoordValue,
                                                                      "deviceRead", swizzleCode);
     const auto op = textureProxy->isAlphaOnly() ? OperatorID::AlphaModulate : OperatorID::MulAlpha;

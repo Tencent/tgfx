@@ -21,6 +21,7 @@
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/tiled/TiledOps.h"
 #include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {
@@ -47,26 +48,80 @@ int AxisModeOf(TiledTextureEffect::ShaderMode mode) {
   return 0;
 }
 
-ValueID ScalarOf(ProgramIRBuilder* ir, ValueID value, const char* component) {
-  return ir->CreateSwizzle(value, component);
+/// One component of a typed vector as a scalar handle.
+Value<Float1> Scalar(const Value<Float2>& value, const char* component) {
+  return Value<Float1>::Make(value.builder(),
+                             value.builder()->CreateSwizzle(value.id(), component));
 }
 
-ValueID PairOf(ProgramIRBuilder* ir, ValueID first, ValueID second) {
-  return ir->CreateConstruct(SLType::Float2, {first, second});
+Value<Float1> Scalar(const Value<Float4>& value, const char* component) {
+  return Value<Float1>::Make(value.builder(),
+                             value.builder()->CreateSwizzle(value.id(), component));
 }
 
-ValueID ScaleCoordIR(ProgramIRBuilder* ir, ValueID coord, ValueID dimensions) {
-  if (dimensions == INVALID_VALUE_ID) {
+/// A vec2 built from two scalar handles.
+Value<Float2> Vec2(ProgramIRBuilder* ir, const Value<Float1>& x, const Value<Float1>& y) {
+  return Value<Float2>::Make(ir, ir->CreateConstruct(SLType::Float2, {x.id(), y.id()}));
+}
+
+/// The unorm normalization: a missing dimension uniform leaves the coordinate unscaled.
+Value<Float2> ScaleCoord(const Value<Float2>& coord, const Value<Float2>& dimensions) {
+  if (dimensions.id() == INVALID_VALUE_ID) {
     return coord;
   }
-  return Mul(ir, coord, dimensions);
+  return coord * dimensions;
 }
 
-ValueID AxisClampIR(ProgramIRBuilder* ir, ValueID coord, ValueID clampRect, const char* low,
-                    const char* high, bool on) {
-  return ir->CreateCall(OperatorID::TiledAxisClamp,
-                        {coord, ScalarOf(ir, clampRect, low), ScalarOf(ir, clampRect, high),
-                         ir->CreateIntConstant(on ? 1 : 0)});
+/// The per-axis subset clamp through the shared operator.
+Value<Float1> AxisClamp(ProgramIRBuilder* ir, const Value<Float1>& coord,
+                        const Value<Float4>& clampRect, const char* low, const char* high,
+                        bool on) {
+  return TiledAxisClampOp::Emit(ir, coord, Scalar(clampRect, low), Scalar(clampRect, high),
+                                on ? 1 : 0);
+}  /// The rect and 2D variants differ only in the sampler type; the caller picks by `rectSampler`.
+/// The unused typed handle is built unchecked and never emitted, so no type check fires for it.
+Value<Float4> EmitTiledSample1(ProgramIRBuilder* ir, bool rect, ValueID samplerValue,
+                               const Value<Float2>& coord) {
+  if (rect) {
+    return TiledSample1RectOp::Emit(ir, Value<Texture2DRect>::Unchecked(ir, samplerValue), coord);
+  }
+  return TiledSample1Op::Emit(ir, Value<Texture2D>::Unchecked(ir, samplerValue), coord);
+}
+
+Value<Float4> EmitTiledSample2(ProgramIRBuilder* ir, bool rect, ValueID samplerValue,
+                               const Value<Float2>& coord0, const Value<Float2>& coord1,
+                               const Value<Float1>& weight) {
+  if (rect) {
+    return TiledSample2RectOp::Emit(ir, Value<Texture2DRect>::Unchecked(ir, samplerValue), coord0,
+                                    coord1, weight);
+  }
+  return TiledSample2Op::Emit(ir, Value<Texture2D>::Unchecked(ir, samplerValue), coord0, coord1,
+                              weight);
+}
+
+Value<Float4> EmitTiledSample4(ProgramIRBuilder* ir, bool rect, ValueID samplerValue,
+                               const Value<Float2>& coord00, const Value<Float2>& coord10,
+                               const Value<Float2>& coord01, const Value<Float2>& coord11,
+                               const Value<Float1>& weightX, const Value<Float1>& weightY) {
+  if (rect) {
+    return TiledSample4RectOp::Emit(ir, Value<Texture2DRect>::Unchecked(ir, samplerValue), coord00,
+                                    coord10, coord01, coord11, weightX, weightY);
+  }
+  return TiledSample4Op::Emit(ir, Value<Texture2D>::Unchecked(ir, samplerValue), coord00, coord10,
+                              coord01, coord11, weightX, weightY);
+}
+
+Value<Float4> EmitTiledRepeatBlend(ProgramIRBuilder* ir, bool rect, ValueID samplerValue,
+                                   const Value<Float4>& color, const Value<Float2>& clampedCoord,
+                                   const Value<Float2>& repeatCoord, const Value<Float1>& errX,
+                                   const Value<Float1>& errY, int repeatX, int repeatY) {
+  if (rect) {
+    return TiledRepeatBlendRectOp::Emit(ir, Value<Texture2DRect>::Unchecked(ir, samplerValue),
+                                        color, clampedCoord, repeatCoord, errX, errY, repeatX,
+                                        repeatY);
+  }
+  return TiledRepeatBlendOp::Emit(ir, Value<Texture2D>::Unchecked(ir, samplerValue), color,
+                                  clampedCoord, repeatCoord, errX, errY, repeatX, repeatY);
 }
 
 /// The per-axis tiled read state: the text route spells these as call literals, so the IR carries
@@ -92,95 +147,83 @@ struct TiledReadModes {
 ValueID EmitTiledReadIR(ProgramIRBuilder* ir, ValueID samplerValue, ValueID texCoord,
                         ValueID subset, ValueID clampRect, ValueID dimensions, ValueID strictSubset,
                         const TiledReadModes& modes, bool rectSampler) {
-  const auto zero = ir->CreateConstant(0.0f);
-  const auto subsetValue = subset == INVALID_VALUE_ID ? zeroColorIR(ir) : subset;
-  const auto clampValue = clampRect == INVALID_VALUE_ID ? zeroColorIR(ir) : clampRect;
-  const auto inCoord = dimensions == INVALID_VALUE_ID
-                           ? texCoord
-                           : ir->CreateBinary(IRBinaryOp::Div, texCoord, dimensions);
-  const auto axisX =
-      ir->CreateCall(OperatorID::TiledAxisCoord,
-                     {ScalarOf(ir, inCoord, "x"), ScalarOf(ir, subsetValue, "x"),
-                      ScalarOf(ir, subsetValue, "z"), ir->CreateIntConstant(modes.axisX)});
-  const auto axisY =
-      ir->CreateCall(OperatorID::TiledAxisCoord,
-                     {ScalarOf(ir, inCoord, "y"), ScalarOf(ir, subsetValue, "y"),
-                      ScalarOf(ir, subsetValue, "w"), ir->CreateIntConstant(modes.axisY)});
-  const auto subsetCoord = PairOf(ir, ScalarOf(ir, axisX, "x"), ScalarOf(ir, axisY, "x"));
-  auto clamped = PairOf(
-      ir, AxisClampIR(ir, ScalarOf(ir, subsetCoord, "x"), clampValue, "x", "z", modes.clampX),
-      AxisClampIR(ir, ScalarOf(ir, subsetCoord, "y"), clampValue, "y", "w", modes.clampY));
-  if (strictSubset != INVALID_VALUE_ID) {
-    clamped = ir->CreateCall(OperatorID::ClampSubset, {clamped, strictSubset});
+  // The optional inputs keep their invalid form at this boundary; the typed handles are created
+  // only after the fallbacks resolve them.
+  const auto zero = Value<Float1>::Unchecked(ir, ir->CreateConstant(0.0f));
+  const auto subset4 =
+      Value<Float4>::Unchecked(ir, subset == INVALID_VALUE_ID ? zeroColorIR(ir) : subset);
+  const auto clamp4 =
+      Value<Float4>::Unchecked(ir, clampRect == INVALID_VALUE_ID ? zeroColorIR(ir) : clampRect);
+  const auto texCoord2 = Value<Float2>::Unchecked(ir, texCoord);
+  const auto dimensions2 =
+      dimensions == INVALID_VALUE_ID ? Value<Float2>() : Value<Float2>::Unchecked(ir, dimensions);
+  const auto inCoord = dimensions2.id() == INVALID_VALUE_ID ? texCoord2 : texCoord2 / dimensions2;
+  const auto axisX = TiledAxisCoordOp::Emit(ir, Scalar(inCoord, "x"), Scalar(subset4, "x"),
+                                            Scalar(subset4, "z"), modes.axisX);
+  const auto axisY = TiledAxisCoordOp::Emit(ir, Scalar(inCoord, "y"), Scalar(subset4, "y"),
+                                            Scalar(subset4, "w"), modes.axisY);
+  const auto subsetCoord = Vec2(ir, Scalar(axisX, "x"), Scalar(axisY, "x"));
+  auto clamped = Vec2(ir, AxisClamp(ir, Scalar(subsetCoord, "x"), clamp4, "x", "z", modes.clampX),
+                      AxisClamp(ir, Scalar(subsetCoord, "y"), clamp4, "y", "w", modes.clampY));
+  const auto strict4 = strictSubset == INVALID_VALUE_ID
+                           ? Value<Float4>()
+                           : Value<Float4>::Unchecked(ir, strictSubset);
+  if (strict4.id() != INVALID_VALUE_ID) {
+    clamped = ClampSubsetOp::Emit(ir, clamped, strict4);
   }
-  const auto scaled = ScaleCoordIR(ir, clamped, dimensions);
-  auto extraX = ScalarOf(ir, axisX, "y");
-  auto extraY = ScalarOf(ir, axisY, "y");
+  const auto scaled = ScaleCoord(clamped, dimensions2);
+  auto extraX = Scalar(axisX, "y");
+  auto extraY = Scalar(axisY, "y");
   if (modes.mipmapX) {
-    extraX = AxisClampIR(ir, extraX, clampValue, "x", "z", modes.clampX);
+    extraX = AxisClamp(ir, extraX, clamp4, "x", "z", modes.clampX);
   }
   if (modes.mipmapY) {
-    extraY = AxisClampIR(ir, extraY, clampValue, "y", "w", modes.clampY);
+    extraY = AxisClamp(ir, extraY, clamp4, "y", "w", modes.clampY);
   }
-  const auto weightX = ScalarOf(ir, axisX, "z");
-  const auto weightY = ScalarOf(ir, axisY, "z");
-  const auto clampedX = ScalarOf(ir, clamped, "x");
-  const auto clampedY = ScalarOf(ir, clamped, "y");
-  ValueID color = INVALID_VALUE_ID;
+  const auto weightX = Scalar(axisX, "z");
+  const auto weightY = Scalar(axisY, "z");
+  const auto clampedX = Scalar(clamped, "x");
+  const auto clampedY = Scalar(clamped, "y");
+  Value<Float4> color;
   if (modes.mipmapX && modes.mipmapY) {
-    const auto tapX = ScaleCoordIR(ir, PairOf(ir, extraX, clampedY), dimensions);
-    const auto tapY = ScaleCoordIR(ir, PairOf(ir, clampedX, extraY), dimensions);
-    const auto tapXY = ScaleCoordIR(ir, PairOf(ir, extraX, extraY), dimensions);
-    color = ir->CreateCall(rectSampler ? OperatorID::TiledSample4Rect : OperatorID::TiledSample4,
-                           {samplerValue, scaled, tapX, tapY, tapXY, weightX, weightY});
+    const auto tapX = ScaleCoord(Vec2(ir, extraX, clampedY), dimensions2);
+    const auto tapY = ScaleCoord(Vec2(ir, clampedX, extraY), dimensions2);
+    const auto tapXY = ScaleCoord(Vec2(ir, extraX, extraY), dimensions2);
+    color = EmitTiledSample4(ir, rectSampler, samplerValue, scaled, tapX, tapY, tapXY, weightX,
+                             weightY);
   } else if (modes.mipmapX) {
-    const auto tapX = ScaleCoordIR(ir, PairOf(ir, extraX, clampedY), dimensions);
-    color = ir->CreateCall(rectSampler ? OperatorID::TiledSample2Rect : OperatorID::TiledSample2,
-                           {samplerValue, scaled, tapX, weightX});
+    const auto tapX = ScaleCoord(Vec2(ir, extraX, clampedY), dimensions2);
+    color = EmitTiledSample2(ir, rectSampler, samplerValue, scaled, tapX, weightX);
   } else if (modes.mipmapY) {
-    const auto tapY = ScaleCoordIR(ir, PairOf(ir, clampedX, extraY), dimensions);
-    color = ir->CreateCall(rectSampler ? OperatorID::TiledSample2Rect : OperatorID::TiledSample2,
-                           {samplerValue, scaled, tapY, weightY});
+    const auto tapY = ScaleCoord(Vec2(ir, clampedX, extraY), dimensions2);
+    color = EmitTiledSample2(ir, rectSampler, samplerValue, scaled, tapY, weightY);
   } else {
-    color = ir->CreateCall(rectSampler ? OperatorID::TiledSample1Rect : OperatorID::TiledSample1,
-                           {samplerValue, scaled});
+    color = EmitTiledSample1(ir, rectSampler, samplerValue, scaled);
   }
   const bool needErrX = modes.repeatX || modes.borderLinearX;
   const bool needErrY = modes.repeatY || modes.borderLinearY;
-  const auto errX =
-      needErrX ? ir->CreateBinary(IRBinaryOp::Sub, ScalarOf(ir, subsetCoord, "x"), clampedX) : zero;
-  const auto errY =
-      needErrY ? ir->CreateBinary(IRBinaryOp::Sub, ScalarOf(ir, subsetCoord, "y"), clampedY) : zero;
+  const auto errX = needErrX ? Scalar(subsetCoord, "x") - clampedX : zero;
+  const auto errY = needErrY ? Scalar(subsetCoord, "y") - clampedY : zero;
   if (modes.repeatX || modes.repeatY) {
     const auto repeatX =
-        modes.repeatX
-            ? ir->CreateCall(OperatorID::TiledRepeatCoord,
-                             {errX, ScalarOf(ir, clampValue, "x"), ScalarOf(ir, clampValue, "z")})
-            : zero;
+        modes.repeatX ? TiledRepeatCoordOp::Emit(ir, errX, Scalar(clamp4, "x"), Scalar(clamp4, "z"))
+                      : zero;
     const auto repeatY =
-        modes.repeatY
-            ? ir->CreateCall(OperatorID::TiledRepeatCoord,
-                             {errY, ScalarOf(ir, clampValue, "y"), ScalarOf(ir, clampValue, "w")})
-            : zero;
-    const auto repeatCoord = ScaleCoordIR(ir, PairOf(ir, repeatX, repeatY), dimensions);
-    color = ir->CreateCall(
-        rectSampler ? OperatorID::TiledRepeatBlendRect : OperatorID::TiledRepeatBlend,
-        {samplerValue, color, scaled, repeatCoord, errX, errY,
-         ir->CreateIntConstant(modes.repeatX ? 1 : 0),
-         ir->CreateIntConstant(modes.repeatY ? 1 : 0)});
+        modes.repeatY ? TiledRepeatCoordOp::Emit(ir, errY, Scalar(clamp4, "y"), Scalar(clamp4, "w"))
+                      : zero;
+    const auto repeatCoord = ScaleCoord(Vec2(ir, repeatX, repeatY), dimensions2);
+    color = EmitTiledRepeatBlend(ir, rectSampler, samplerValue, color, scaled, repeatCoord, errX,
+                                 errY, modes.repeatX ? 1 : 0, modes.repeatY ? 1 : 0);
   }
   if (modes.borderLinearX || modes.borderLinearY) {
-    color = ir->CreateCall(OperatorID::TiledBorderLinear,
-                           {color, errX, errY, ir->CreateIntConstant(modes.borderLinearX ? 1 : 0),
-                            ir->CreateIntConstant(modes.borderLinearY ? 1 : 0)});
+    color = TiledBorderLinearOp::Emit(ir, color, errX, errY, modes.borderLinearX ? 1 : 0,
+                                      modes.borderLinearY ? 1 : 0);
   }
   if (modes.borderNearestX || modes.borderNearestY) {
-    color = ir->CreateCall(
-        OperatorID::TiledBorderNearest,
-        {color, inCoord, subsetValue, ir->CreateIntConstant(modes.borderNearestX ? 1 : 0),
-         ir->CreateIntConstant(modes.borderNearestY ? 1 : 0)});
+    color = TiledBorderNearestOp::Emit(ir, color, inCoord, subset4, modes.borderNearestX ? 1 : 0,
+                                       modes.borderNearestY ? 1 : 0);
   }
-  return color;
+  return color.id();
 }
 
 }  // namespace
