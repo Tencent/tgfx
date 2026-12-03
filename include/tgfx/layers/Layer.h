@@ -564,8 +564,12 @@ class Layer : public std::enable_shared_from_this<Layer> {
    * @param alpha The alpha transparency value used for drawing the layer and its children.
    * @param blendMode The blend mode used to composite the layer with the existing content on the
    * canvas.
+   * @param space3DMatrix Transform from the layer's local space to the canvas's coordinate
+   * space, which roots a 3D rendering context when set. The subtree is rendered into an
+   * offscreen texture, then composited onto the canvas. When empty, it is drawn in 2D directly.
    */
-  void draw(Canvas* canvas, float alpha = 1.0f, BlendMode blendMode = BlendMode::SrcOver);
+  void draw(Canvas* canvas, float alpha = 1.0f, BlendMode blendMode = BlendMode::SrcOver,
+            const std::optional<Matrix3D>& space3DMatrix = std::nullopt);
 
  protected:
   Layer();

@@ -894,7 +894,8 @@ static Rect GetClippedBounds(const Rect& bounds, const Canvas* canvas) {
   return clippedBounds;
 }
 
-void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
+void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
+                 const std::optional<Matrix3D>& space3DMatrix) {
   if (canvas == nullptr || alpha <= 0) {
     return;
   }
@@ -973,10 +974,8 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
       needBackground ? static_cast<BackgroundHandler*>(&consumer) : BackgroundHandler::NoOp();
   DrawArgs drawArgs = args;
   drawArgs.backgroundHandler = handler;
-  // Check if the current layer needs to start a 3D context. Since Layer::draw is called directly
-  // without going through a parent layer's drawChildren, 3D context handling must be done here.
-  if (canPreserve3D()) {
-    drawByStarting3DContext(drawArgs, canvas, Matrix3D::I(), &Layer::drawLayer, alpha);
+  if (space3DMatrix.has_value()) {
+    drawByStarting3DContext(drawArgs, canvas, *space3DMatrix, &Layer::drawLayer, alpha);
   } else {
     drawLayer(drawArgs, canvas, alpha, blendMode);
   }
@@ -1783,7 +1782,6 @@ bool Layer::drawChildren(const DrawArgs& args, Canvas* canvas, float alpha,
 
 void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const Matrix3D& matrix3D,
                                     LayerDrawFunc drawFunc, float alpha) {
-  DEBUG_ASSERT(canPreserve3D());
   // args.render3DContext may be non-null when this preserve3D layer is nested inside a
   // non-preserve3D leaf that is being rasterized in an outer 3D context. The nested context is
   // independent from the outer one — it builds and composites on its own surface.
