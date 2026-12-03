@@ -71,15 +71,17 @@ inline ValueID identityMatrixIR(ProgramIRBuilder* ir) {
 /// pass-through variant (the position goes straight to the RTAdjust step).
 inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& positionName,
                                     SLType positionType, ValueID matrixValue,
-                                    const std::string* offsetName = nullptr,
-                                    SLType offsetType = SLType::Float2) {
+                                    const std::string* offsetName = nullptr) {
   if (ir == nullptr) {
     return;
   }
   const auto one = ir->CreateConstant(1.0f);
   const auto zero = ir->CreateConstant(0.0f);
-  ValueID positionValue =
-      ir->InternValue(positionName, positionType, Precision::High, IRValueKind::Attribute);
+  ValueID positionValue = ir->FindAttribute(positionName);
+  if (positionValue == INVALID_VALUE_ID) {
+    ir->MarkFailed("the position '" + positionName + "' is not a declared attribute");
+    return;
+  }
   if (positionType != SLType::Float2) {
     positionValue = ir->CreateSwizzle(positionValue, "xy");
   }
@@ -92,12 +94,18 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
     ndc = positionValue;
   }
   if (offsetName != nullptr) {
-    const auto offsetValue =
-        ir->InternValue(*offsetName, offsetType, Precision::High, IRValueKind::Attribute);
+    const auto offsetValue = ir->FindAttribute(*offsetName);
+    if (offsetValue == INVALID_VALUE_ID) {
+      ir->MarkFailed("the offset '" + *offsetName + "' is not a declared attribute");
+      return;
+    }
     ndc = ir->CreateBinary(IRBinaryOp::Add, ndc, offsetValue);
   }
-  const auto rtAdjust =
-      ir->InternValue(RTAdjustName, SLType::Float4, Precision::High, IRValueKind::Uniform);
+  const auto rtAdjust = ir->FindUniform(RTAdjustName);
+  if (rtAdjust == INVALID_VALUE_ID) {
+    ir->MarkFailed("the RTAdjust uniform is not declared");
+    return;
+  }
   const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
   const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, ndc, adjustXZ);

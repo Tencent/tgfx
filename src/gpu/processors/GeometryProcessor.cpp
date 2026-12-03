@@ -88,15 +88,17 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
     // For non-perspective: compute vec2 directly as an optimization.
     {
 
-      auto sourceKind = IRValueKind::Local;
-      for (const auto& attribute : args.irBuilder->IR().interface.attributes) {
-        if (attribute.name == uvCoordsVar.name()) {
-          sourceKind = IRValueKind::Attribute;
-          break;
-        }
+      auto source = args.irBuilder->FindAttribute(uvCoordsVar.name());
+      if (source == INVALID_VALUE_ID) {
+        // The coordinate is not a declared attribute: the shader builder registers it as a local
+        // or a varying input under this name. Reuse that value; minting a twin would print a name
+        // nothing ever writes.
+        const auto* existing = args.irBuilder->FindValue(uvCoordsVar.name());
+        source = existing != nullptr
+                     ? existing->id
+                     : args.irBuilder->CreateValue(uvCoordsVar.type(), Precision::High,
+                                                   IRValueKind::Local, uvCoordsVar.name());
       }
-      const auto source = args.irBuilder->InternValue(uvCoordsVar.name(), uvCoordsVar.type(),
-                                                      Precision::High, sourceKind);
       const auto matrix = uniValue;
       const auto one = args.irBuilder->CreateConstant(1.0f);
       const auto position = args.irBuilder->CreateConstruct(SLType::Float3, {source, one});
@@ -115,13 +117,19 @@ void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position
   if (ir == nullptr) {
     return;
   }
-  auto positionValue =
-      ir->InternValue(position.name(), position.type(), Precision::High, IRValueKind::Attribute);
+  auto positionValue = ir->FindAttribute(position.name());
+  if (positionValue == INVALID_VALUE_ID) {
+    ir->MarkFailed("the position '" + position.name() + "' is not a declared attribute");
+    return;
+  }
   if (position.type() != SLType::Float2) {
     positionValue = ir->CreateSwizzle(positionValue, "xy");
   }
-  const auto rtAdjust =
-      ir->InternValue(RTAdjustName, SLType::Float4, Precision::High, IRValueKind::Uniform);
+  const auto rtAdjust = ir->FindUniform(RTAdjustName);
+  if (rtAdjust == INVALID_VALUE_ID) {
+    ir->MarkFailed("the RTAdjust uniform is not declared");
+    return;
+  }
   const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
   const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
   const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, positionValue, adjustXZ);
@@ -141,8 +149,11 @@ void GeometryProcessor::emitVaryingIR(EmitArgs& args, const Varying& varying,
   if (ir == nullptr) {
     return;
   }
-  const auto sourceValue =
-      ir->InternValue(source.name(), source.type(), Precision::High, IRValueKind::Attribute);
+  const auto sourceValue = ir->FindAttribute(source.name());
+  if (sourceValue == INVALID_VALUE_ID) {
+    ir->MarkFailed("the varying source '" + source.name() + "' is not a declared attribute");
+    return;
+  }
   ir->StoreVarying({varying.value(), ""}, sourceValue);
 }
 

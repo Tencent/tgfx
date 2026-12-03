@@ -95,6 +95,13 @@ class ProgramIRBuilder {
   /// a value, so a loop counter can address an element.
   ValueID Index(ValueID array, ValueID index);
 
+  /// The value the interface declared for this attribute name, or INVALID_VALUE_ID. Resolution
+  /// goes through the declaration table, so a printed name can never mint a value.
+  ValueID FindAttribute(const std::string& name) const;
+
+  /// The value the interface declared for this uniform name, or INVALID_VALUE_ID.
+  ValueID FindUniform(const std::string& name) const;
+
   void SetStage(ShaderStage stage);
 
   /// The render target's write swizzle ("aaaa" for an alpha-only target). StoreOutput applies it

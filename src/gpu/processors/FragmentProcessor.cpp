@@ -97,8 +97,6 @@ void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey
   }
 }
 
-
-
 size_t FragmentProcessor::registerChildProcessor(PlacementPtr<FragmentProcessor> child) {
   auto index = childProcessors.size();
   childProcessors.push_back(std::move(child));
@@ -159,10 +157,11 @@ void FragmentProcessor::emitChild(size_t childIndex, EmitArgs& parentArgs) const
   internalEmitChild(childIndex, parentArgs.outputColor, parentArgs);
 }
 
-void FragmentProcessor::internalEmitChild(
-    size_t childIndex, const std::string& outputColor, EmitArgs& args,
-    std::function<std::string(std::string_view)> coordFunc, ValueID inputColorValue,
-    ValueID* childOutputValue) const {
+void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& outputColor,
+                                          EmitArgs& args,
+                                          std::function<std::string(std::string_view)> coordFunc,
+                                          ValueID inputColorValue,
+                                          ValueID* childOutputValue) const {
   auto fragBuilder = args.fragBuilder;
   const auto childProc = childProcessor(childIndex);
   fragBuilder->onBeforeChildProcEmitCode(childProc);  // call first so mangleString is updated
@@ -205,8 +204,8 @@ void FragmentProcessor::internalEmitChild(
     // chain's output value), the child's store lands on that exact value instead of minting a
     // same-named twin the registry never sees. The children-as-functions project replaces this
     // name handoff with an explicit output value passed down.
-    irChildOutputValue = args.irBuilder->InternValue(outputColor, SLType::Float4,
-                                                     Precision::High, IRValueKind::Local);
+    irChildOutputValue = args.irBuilder->CreateValue(SLType::Float4, Precision::High,
+                                                     IRValueKind::Local, outputColor);
   }
   EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
                      &coordVars, &textureSamplers, std::move(coordFunc), args.irBuilder,

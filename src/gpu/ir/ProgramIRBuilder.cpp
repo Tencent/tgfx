@@ -470,6 +470,24 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
   return AddExpr(std::move(expr), debugName);
 }
 
+ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {
+  for (const auto& attribute : ir.interface.attributes) {
+    if (attribute.name == name) {
+      return attribute.value;
+    }
+  }
+  return INVALID_VALUE_ID;
+}
+
+ValueID ProgramIRBuilder::FindUniform(const std::string& name) const {
+  for (const auto& uniform : ir.interface.uniforms) {
+    if (uniform.name == name) {
+      return uniform.value;
+    }
+  }
+  return INVALID_VALUE_ID;
+}
+
 const UniformIR* ProgramIRBuilder::FindUniformByValue(ValueID id) const {
   for (const auto& uniform : ir.interface.uniforms) {
     if (uniform.value == id) {
