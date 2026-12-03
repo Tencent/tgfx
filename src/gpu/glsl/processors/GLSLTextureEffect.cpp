@@ -20,9 +20,69 @@
 #include <unordered_map>
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
+
+namespace {
+
+/// The YUV plane reader: the sampler slots and the builder the install walk produced, carried as
+/// one context so the plane call sites stay one line each. The read swizzle follows the sampler
+/// (the RG_88 chroma plane needs it for the following .ra to mean (U, V)).
+struct YUVPlaneReader {
+  FragmentProcessor::EmitArgs* args = nullptr;
+  const FragmentProcessor::TextureSamplers* textureSamplers = nullptr;
+  const ProgramBuilder* programBuilder = nullptr;
+
+  void Record(size_t samplerIndex, ValueID coordinate, ValueID base, const char* swizzle,
+              const char* field) const {
+    const auto handle = (*textureSamplers)[samplerIndex];
+    const auto sampler = args->samplerValue(handle);
+    if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
+      args->irBuilder->ReportMissing("sampler");
+      return;
+    }
+    const auto samplerType = programBuilder->samplerVariable(handle).type();
+    const auto swizzleCode =
+        samplerType == SLType::Texture2DSampler
+            ? ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(handle))
+            : -1;
+    const auto sample = args->irBuilder->CreateTextureSample(sampler, coordinate, {}, swizzleCode);
+    const auto channel = args->irBuilder->CreateSwizzle(sample, swizzle);
+    args->irBuilder->Assign({base, field}, channel);
+  }
+};
+
+/// The YUV conversion tail: the operator call, the input modulation and the output store. The text
+/// expression the old route printed here was never read, so only the IR remains.
+bool EmitYUVToRGB(FragmentProcessor::EmitArgs& args, ValueID yuvBase, ValueID yuvAlpha,
+                  ValueID matrixUniform, const YUVTextureView* yuvTexture, bool hasAlpha) {
+  if (args.outputValue == INVALID_VALUE_ID) {
+    return false;
+  }
+  const auto limitedRangeValue = args.irBuilder->CreateIntConstant(
+      IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
+  const auto hasAlphaValue = args.irBuilder->CreateIntConstant(hasAlpha ? 1 : 0);
+  const auto alphaValue = hasAlpha ? yuvAlpha : args.irBuilder->CreateConstant(1.0f);
+  const auto result = args.irBuilder->CreateCall(
+      OperatorID::YUVToRGB, {yuvBase, matrixUniform, limitedRangeValue, hasAlphaValue, alphaValue});
+  if (result == INVALID_VALUE_ID) {
+    args.irBuilder->MarkFailed("the YUV operator could not be recorded");
+    return false;
+  }
+  // The paint's input modulation applies once, after the conversion has produced its color.
+  auto output = result;
+  if (args.inputValue != INVALID_VALUE_ID) {
+    output = args.irBuilder->CreateCall(OperatorID::MulAlpha, {result, args.inputValue});
+    if (output == INVALID_VALUE_ID) {
+      args.irBuilder->MarkFailed("the input modulation of the YUV color could not be recorded");
+      return false;
+    }
+  }
+  args.irBuilder->StoreOutput(args.outputValue, output);
+  return true;
+}
+
+}  // namespace
 static std::array<float, 12> AlignMat3(const float* mat3) {
   // clang-format off
   return {
@@ -236,75 +296,20 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
       args.irBuilder->CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
   const auto yuvAlpha =
       args.irBuilder->CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "yuv_a");
-  auto recordSample = [&](size_t samplerIndex, ValueID coordinate, ValueID base,
-                          const std::string& swizzle, const std::string& field) {
-    const auto sampler = args.samplerValue(textureSamplers[samplerIndex]);
-    if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
-      args.irBuilder->ReportMissing("sampler");
-      return;
-    }
-    // The plane readers follow the sampler the install walk registered and carry its read swizzle
-    // like every other lookup: the RG_88 chroma plane needs it for the following .ra to mean (U, V).
-    const auto samplerType = programBuilder->samplerVariable(textureSamplers[samplerIndex]).type();
-    const auto swizzleCode = samplerType == SLType::Texture2DSampler
-                                 ? ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(
-                                       textureSamplers[samplerIndex]))
-                                 : -1;
-    const auto sample = args.irBuilder->CreateTextureSample(sampler, coordinate, {}, swizzleCode);
-    const auto channel = args.irBuilder->CreateSwizzle(sample, swizzle);
-    args.irBuilder->Assign({base, field}, channel);
-  };
-  recordSample(0, finalCoordValue, yuvBase, "r", "x");
+  const YUVPlaneReader reader{&args, &textureSamplers, programBuilder};
+  reader.Record(0, finalCoordValue, yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(1, chromaCoord, yuvBase, "r", "y");
+    reader.Record(1, chromaCoord, yuvBase, "r", "y");
     chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(2, chromaCoord, yuvBase, "r", "z");
+    reader.Record(2, chromaCoord, yuvBase, "r", "z");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
-    recordSample(1, chromaCoord, yuvBase, "ra", "yz");
+    reader.Record(1, chromaCoord, yuvBase, "ra", "yz");
   }
   const auto mat3Uniform = FragmentUniform(args.irBuilder, "Mat3ColorConversion", SLType::Float3x3);
-  const std::string limitedRange =
-      std::to_string(IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
-  auto emitYUVCall = [&](bool hasAlpha, std::string* expression) -> bool {
-    if (args.outputValue == INVALID_VALUE_ID) {
-      return false;
-    }
-    const auto yuvValue = yuvBase;
-    const auto matrixValue = mat3Uniform;
-    const auto limitedRangeValue = args.irBuilder->CreateIntConstant(
-        IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
-    const auto hasAlphaValue = args.irBuilder->CreateIntConstant(hasAlpha ? 1 : 0);
-    const auto alphaValue = hasAlpha ? yuvAlpha : args.irBuilder->CreateConstant(1.0f);
-    const auto result = args.irBuilder->CreateCall(
-        OperatorID::YUVToRGB,
-        {yuvValue, matrixValue, limitedRangeValue, hasAlphaValue, alphaValue});
-    if (result == INVALID_VALUE_ID) {
-      args.irBuilder->MarkFailed("the YUV operator could not be recorded");
-      return false;
-    }
-    // The paint's input modulation applies once, after the conversion has produced its color.
-    auto output = result;
-    if (args.inputValue != INVALID_VALUE_ID) {
-      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, {result, args.inputValue});
-      if (output == INVALID_VALUE_ID) {
-        args.irBuilder->MarkFailed("the input modulation of the YUV color could not be recorded");
-        return false;
-      }
-    }
-    args.irBuilder->StoreOutput(args.outputValue, output);
-    std::string error = {};
-    if (!GLSLOperatorEmitter::EmitCall(args.irBuilder->IR(), ValueNames{}, result, expression,
-                                       &error)) {
-      args.irBuilder->MarkFailed(error);
-      return false;
-    }
-    return true;
-  };
   if (alphaStart == Point::Zero()) {
-    std::string expression = {};
-    if (!emitYUVCall(false, &expression)) {
+    if (!EmitYUVToRGB(args, yuvBase, yuvAlpha, mat3Uniform, yuvTexture, false)) {
       return;
     }
   } else {
@@ -320,10 +325,9 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
       }
       const auto alphaCoordValue = args.irBuilder->CreateBinary(IRBinaryOp::Add, finalCoordValue,
                                                                 alphaStartValue, alphaVertexColor);
-      recordSample(0, alphaCoordValue, yuvAlpha, "r", "");
+      reader.Record(0, alphaCoordValue, yuvAlpha, "r", "");
     }
-    std::string expression = {};
-    if (!emitYUVCall(true, &expression)) {
+    if (!EmitYUVToRGB(args, yuvBase, yuvAlpha, mat3Uniform, yuvTexture, true)) {
       return;
     }
   }
