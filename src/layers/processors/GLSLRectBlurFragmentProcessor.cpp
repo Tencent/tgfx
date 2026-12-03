@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectBlurFragmentProcessor.h"
-#include "GeneratedOperators.h"
+#include "gpu/ops/ShapeBlurRectCoverageOp.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
 
@@ -56,7 +56,10 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   const auto halfSize = halfSizeOverSigmaValue;
-  const auto coverage = ShapeBlurRectCoverageOp::Emit(ir, coord, halfSize);
+  const auto coverage =
+      ShapeBlurRectCoverageOp::Emit(ir, Value<HighpFloat2>::Make(ir, coord),
+                                    Value<HighpFloat2>::Make(ir, halfSize))
+          .id();
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.

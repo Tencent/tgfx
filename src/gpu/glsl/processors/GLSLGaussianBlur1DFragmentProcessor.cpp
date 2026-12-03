@@ -21,7 +21,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
-#include "GeneratedOperators.h"
+#include "gpu/ops/GaussianBlur1DOp.h"
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
@@ -132,15 +132,34 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
         const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
         const auto result = GaussianBlur1DOp::Emit(
-            args.irBuilder, samplerValue, coordValue, tapStepValue, tapRadiusValue, subsetValue,
-            args.irBuilder->CreateIntConstant(0) /*subsetEnabled*/,
-            args.irBuilder->CreateIntConstant(tiledSource),
-            args.irBuilder->CreateIntConstant(modeX), args.irBuilder->CreateIntConstant(modeY),
-            subsetValue, clampValue, dimensionValue, args.irBuilder->CreateIntConstant(seamBlend),
-            args.irBuilder->CreateIntConstant(borderPass), kernelSlots[0], kernelSlots[1],
-            kernelSlots[2], kernelSlots[3], kernelSlots[4], kernelSlots[5], kernelSlots[6],
-            kernelSlots[7], kernelSlots[8], kernelSlots[9], kernelSlots[10], kernelSlots[11],
-            kernelSlots[12], kernelSlots[13], kernelSlots[14], kernelSlots[15], kernelSlots[16]);
+                                args.irBuilder,
+                                Value<Texture2D>::Make(args.irBuilder, samplerValue),
+                                Value<HighpFloat2>::Make(args.irBuilder, coordValue),
+                                Value<HighpFloat2>::Make(args.irBuilder, tapStepValue),
+                                Value<IntSlot>::Make(args.irBuilder, tapRadiusValue),
+                                Value<Float4>::Make(args.irBuilder, subsetValue), 0, tiledSource,
+                                modeX, modeY, Value<Float4>::Make(args.irBuilder, subsetValue),
+                                Value<Float4>::Make(args.irBuilder, clampValue),
+                                Value<HighpFloat2>::Make(args.irBuilder, dimensionValue), seamBlend,
+                                borderPass,
+                                Value<Float4>::Make(args.irBuilder, kernelSlots[0]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[1]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[2]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[3]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[4]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[5]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[6]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[7]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[8]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[9]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[10]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[11]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[12]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[13]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[14]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[15]),
+            Value<Float4>::Make(args.irBuilder, kernelSlots[16]))
+                                .id();
         if (result == INVALID_VALUE_ID) {
           args.irBuilder->MarkFailed("the gaussian blur call could not be recorded");
           return;

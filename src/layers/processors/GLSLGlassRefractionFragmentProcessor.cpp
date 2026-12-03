@@ -18,8 +18,8 @@
 
 #include "GLSLGlassRefractionFragmentProcessor.h"
 #include <cmath>
-#include "GeneratedOperators.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/GlassRefractionOp.h"
 
 namespace tgfx {
 
@@ -57,12 +57,12 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the glass refraction inputs have no IR values");
     return;
   }
-  const auto opticsP0 = FragmentUniform(ir, "GlassOpticsP0", SLType::Float4);
-  const auto opticsP1 = FragmentUniform(ir, "GlassOpticsP1", SLType::Float4);
-  const auto offsets = FragmentUniform(ir, "GlassOpticsP2", SLType::Float4);
-  const auto mapping = FragmentUniform(ir, "GlassOpticsP3", SLType::Float4);
-  const auto scaled = Mul(ir, texCoordValue, ir->CreateSwizzle(offsets, "xy"));
-  const auto glassUV = Add(ir, scaled, ir->CreateSwizzle(mapping, "xy"));
+  const auto opticsP0 = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP0);
+  const auto opticsP1 = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP1);
+  const auto offsets = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP2);
+  const auto mapping = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP3);
+  const auto scaled = Mul(ir, texCoordValue, ir->CreateSwizzle(offsets.id(), "xy"));
+  const auto glassUV = Add(ir, scaled, ir->CreateSwizzle(mapping.id(), "xy"));
   const auto zero = ir->CreateConstant(0.0f);
   const auto geometryInput = ir->CreateConstruct(SLType::Float4, {glassUV, zero, zero});
   const auto geometry = emitChildIR(geometryIndex, "glassGeometry", args, geometryInput);
@@ -70,19 +70,21 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the glass geometry child has no IR output");
     return;
   }
-  ir->StoreOutput(args.outputValue,
-                  GlassRefractionOp::Emit(
-                      ir, sampler, texCoordValue, geometry, opticsP0, opticsP1, offsets, mapping,
-                      ir->CreateIntConstant(params.shapeType == GlassShapeType::AlphaMask ? 1 : 0),
-                      ir->CreateIntConstant(params.dispersion >= 0.01f ? 1 : 0),
-                      ir->CreateIntConstant(params.lightIntensity > 0.0f ? 1 : 0)));
+  ir->StoreOutput(
+      args.outputValue,
+      GlassRefractionOp::Emit(
+          ir, Value<Texture2D>::Make(ir, sampler), Value<Float2>::Make(ir, texCoordValue),
+          Value<Float4>::Make(ir, geometry), opticsP0, opticsP1, offsets, mapping,
+          params.shapeType == GlassShapeType::AlphaMask ? 1 : 0, params.dispersion >= 0.01f ? 1 : 0,
+          params.lightIntensity > 0.0f ? 1 : 0)
+          .id());
 }
 
 void GLSLGlassRefractionFragmentProcessor::onSetData(UniformData*,
                                                      UniformData* fragmentUniformData) const {
   float sourceWidth = static_cast<float>(sourceProxy->width());
   float sourceHeight = static_cast<float>(sourceProxy->height());
-  fragmentUniformData->setData("GlassOpticsP0",
+  fragmentUniformData->setData(GlassRefractionOp::GlassOpticsP0,
                                std::array<float, 4>{1.0f / sourceWidth, 1.0f / sourceHeight,
                                                     params.dispersion, params.maxDisplacement});
 

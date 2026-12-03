@@ -166,7 +166,7 @@ TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
   EXPECT_FALSE(error.empty());
 }
 
-TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheValueEmit) {
+TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   WriteInc("op_luma.inc",
            "//@op GlueLuma\n"
            "//@frag\n"
@@ -184,21 +184,20 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheValueEmit) {
   const auto headerPath = root / "GeneratedOperators.h";
   const auto sourcePath = root / "GeneratedOperators.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
+  const auto manifestPath = root / "GeneratedOperatorManifest.h";
   ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), &error))
+                                      idsPath.string(), manifestPath.string(), &error))
       << error;
 
   std::ifstream headerFile(headerPath);
   std::string header((std::istreambuf_iterator<char>(headerFile)),
                      std::istreambuf_iterator<char>());
-  EXPECT_NE(header.find("struct GlueConstColorOp {"), std::string::npos);
-  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID constColor, "
-                        "ValueID inputColor, ValueID inputMode);"),
+  // The call glue is hand-written per operator in src/gpu/ops; the generator emits only the
+  // operator card, the id enum, the parameter tables and the manifest.
+  EXPECT_EQ(header.find("struct GlueConstColorOp {"), std::string::npos);
+  EXPECT_EQ(header.find("static ValueID Emit("), std::string::npos);
+  EXPECT_NE(header.find("///   vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb)"),
             std::string::npos);
-  EXPECT_NE(header.find("static ValueID Emit(ProgramIRBuilder* ir, ValueID color, ValueID kr, "
-                        "ValueID kg, ValueID kb);"),
-            std::string::npos);
-  // The uniform side of the glue is gone: no structs, no registration, no upload.
   EXPECT_EQ(header.find("Uniforms"), std::string::npos);
   EXPECT_EQ(header.find("EnsureUniforms"), std::string::npos);
 
@@ -212,19 +211,14 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheValueEmit) {
   EXPECT_NE(source.find("\"pmApplyConstColor\""), std::string::npos);
   EXPECT_NE(source.find("kGlueLumaParams[]"), std::string::npos);
   EXPECT_NE(source.find("const uint32_t kGeneratedOperatorCount = 2;"), std::string::npos);
-  EXPECT_NE(source.find("return ir->CreateCall(OperatorID::GlueLuma, "
-                        "{color, kr, kg, kb});"),
-            std::string::npos);
-  EXPECT_NE(source.find("return ir->CreateCall(OperatorID::GlueConstColor, "
-                        "{constColor, inputColor, inputMode});"),
-            std::string::npos);
+  EXPECT_EQ(source.find("::Emit("), std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
   EXPECT_EQ(source.find("setData"), std::string::npos);
 }
 
-TEST_F(OperatorCodegenTest, SkipsTheGlueForHandWrittenOperators) {
-  // Luma's glue is hand-written in src/gpu/ops/LumaOp.h; the generator must leave the name
-  // free, while the manifest tables still carry the operator.
+TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
+  // Every operator's call glue is hand-written in src/gpu/ops/<OpName>Op.h; the generator emits
+  // no Emit class for any of them while the manifest tables still carry the operator.
   WriteInc("op_luma.inc",
            "//@op Luma\n"
            "//@frag\n"
@@ -237,8 +231,9 @@ TEST_F(OperatorCodegenTest, SkipsTheGlueForHandWrittenOperators) {
   const auto headerPath = root / "GeneratedOperators.h";
   const auto sourcePath = root / "GeneratedOperators.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
+  const auto manifestPath = root / "GeneratedOperatorManifest.h";
   ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), &error))
+                                      idsPath.string(), manifestPath.string(), &error))
       << error;
 
   std::ifstream headerFile(headerPath);
@@ -266,8 +261,9 @@ TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {
   const auto headerPath = root / "GeneratedOperators.h";
   const auto sourcePath = root / "GeneratedOperators.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
+  const auto manifestPath = root / "GeneratedOperatorManifest.h";
   ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), &error))
+                                      idsPath.string(), manifestPath.string(), &error))
       << error;
 
   std::ifstream headerFile(headerPath);
@@ -292,8 +288,9 @@ TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   const auto headerPath = root / "GeneratedOperators.h";
   const auto sourcePath = root / "GeneratedOperators.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
+  const auto manifestPath = root / "GeneratedOperatorManifest.h";
   ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), &error))
+                                      idsPath.string(), manifestPath.string(), &error))
       << error;
 
   std::ifstream sourceFile(sourcePath);

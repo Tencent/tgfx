@@ -26,6 +26,8 @@
 #include "gpu/emit/OpValue.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ops/KernelWeight2Op.h"
+#include "gpu/ops/KernelWeightOp.h"
 #include "gpu/processors/GeometryProcessor.h"
 
 namespace tgfx {
@@ -226,10 +228,25 @@ inline ValueID emitWeightedTapLoop(
   // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
   // offset parameter is a float, so the loop counter converts first.
   const auto weight = KernelWeightOp::Emit(
-      ir, kernelSlots[0], kernelSlots[1], kernelSlots[2], kernelSlots[3], kernelSlots[4],
-      kernelSlots[5], kernelSlots[6], kernelSlots[7], kernelSlots[8], kernelSlots[9],
-      kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
-      kernelSlots[15], kernelSlots[16], indexFloat);
+                          ir, Value<Float4>::Make(ir, kernelSlots[0]),
+      Value<Float4>::Make(ir, kernelSlots[1]),
+      Value<Float4>::Make(ir, kernelSlots[2]),
+      Value<Float4>::Make(ir, kernelSlots[3]),
+      Value<Float4>::Make(ir, kernelSlots[4]),
+      Value<Float4>::Make(ir, kernelSlots[5]),
+      Value<Float4>::Make(ir, kernelSlots[6]),
+      Value<Float4>::Make(ir, kernelSlots[7]),
+      Value<Float4>::Make(ir, kernelSlots[8]),
+      Value<Float4>::Make(ir, kernelSlots[9]),
+      Value<Float4>::Make(ir, kernelSlots[10]),
+      Value<Float4>::Make(ir, kernelSlots[11]),
+      Value<Float4>::Make(ir, kernelSlots[12]),
+      Value<Float4>::Make(ir, kernelSlots[13]),
+      Value<Float4>::Make(ir, kernelSlots[14]),
+      Value<Float4>::Make(ir, kernelSlots[15]),
+      Value<Float4>::Make(ir, kernelSlots[16]),
+                          Value<Float1>::Make(ir, indexFloat))
+                          .id();
   const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
   const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
   const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);
@@ -260,12 +277,18 @@ inline ValueID emitWeightedTapLoop2D(
   ProgramIRBuilder::ForScope yLoop(ir, initY, radiusYValue, intOne, "blur2DY");
   const auto yIndex = yLoop.counter();
   const auto yFloat = ir->CreateConvert(yIndex, SLType::Float);
-  const auto weightY = ir->CreateCall(OperatorID::KernelWeight2, {kernelY0, kernelY1, yFloat});
+  const auto weightY =
+      KernelWeight2Op::Emit(ir, Value<Float4>::Make(ir, kernelY0),
+                            Value<Float4>::Make(ir, kernelY1), Value<Float1>::Make(ir, yFloat))
+          .id();
   const auto initX = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusXValue);
   ProgramIRBuilder::ForScope xLoop(ir, initX, radiusXValue, intOne, "blur2DX");
   const auto xIndex = xLoop.counter();
   const auto xFloat = ir->CreateConvert(xIndex, SLType::Float);
-  const auto weightX = ir->CreateCall(OperatorID::KernelWeight2, {kernelX0, kernelX1, xFloat});
+  const auto weightX =
+      KernelWeight2Op::Emit(ir, Value<Float4>::Make(ir, kernelX0),
+                            Value<Float4>::Make(ir, kernelX1), Value<Float1>::Make(ir, xFloat))
+          .id();
   // tapCoord = origin + stepX * float(x) + stepY * float(y) — updated each iteration.
   const auto xStep = ir->CreateBinary(IRBinaryOp::Mul, stepXValue, xFloat);
   const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, stepYValue, yFloat);

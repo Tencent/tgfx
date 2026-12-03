@@ -183,19 +183,6 @@ void AppendHeaderTypes(std::string* text) {
   *text += "\n";
 }
 
-/// The Emit signature's parameter list: one ValueID per parameter, in declaration order.
-void AppendEmitSignatureParams(const OperatorSignature& signature, std::string* text) {
-  bool first = true;
-  for (const auto& param : signature.params) {
-    if (!first) {
-      *text += ", ";
-    }
-    *text += "ValueID ";
-    *text += param.name;
-    first = false;
-  }
-}
-
 /// The documentation card above an operator's generated types: where the GLSL source lives, the
 /// signature and the stage. Everything derives from the parsed .inc signature, so the card cannot
 /// drift from it.
@@ -234,89 +221,6 @@ void AppendOpCard(const OperatorSignature& signature, std::string* text) {
   *text += "/// Stage: ";
   *text += signature.stage;
   *text += "\n";
-  *text += "\n";
-}
-
-/// The operators whose call glue is hand-written in src/gpu/ops/<OpName>Op.h. The migration
-/// moves one operator at a time; this list disappears together with the glue generation. Both
-/// mistakes fail the build: declaring an operator here without its hand-written class removes
-/// the symbol its call site needs, and writing the class without listing it here redefines the
-/// name.
-bool HasHandWrittenGlue(const std::string& opName) {
-  static const char* const declared[] = {"ComplexEllipseCoverage",
-                                         "ComplexRRectCoverage",
-                                         "ConstColor",
-                                         "ConicGradient",
-                                         "DiamondGradient",
-                                         "DualGradientColor",
-                                         "EllipseCoverage",
-                                         "HairlineLineCoverage",
-                                         "HairlineQuadCoverage",
-                                         "LinearGradient",
-                                         "Luma",
-                                         "NonAARRectCoverage",
-                                         "PerlinNoiseKernel",
-                                         "RadialGradient",
-                                         "RectCoverage",
-                                         "RRectCoverage",
-                                         "RoundStrokeRectCoverage",
-                                         "SingleGradientColor",
-                                         "TextColorUnpremul",
-                                         "TextCoverageFromAlpha",
-                                         "ColorMatrix",
-                                         "AlphaThreshold",
-                                         "XpBlendClear",
-                                         "XpBlendColor",
-                                         "XpBlendColorBurn",
-                                         "XpBlendColorDodge",
-                                         "XpBlendDarken",
-                                         "XpBlendDifference",
-                                         "XpBlendDst",
-                                         "XpBlendDstATop",
-                                         "XpBlendDstIn",
-                                         "XpBlendDstOut",
-                                         "XpBlendDstOver",
-                                         "XpBlendExclusion",
-                                         "XpBlendHardLight",
-                                         "XpBlendHue",
-                                         "XpBlendLighten",
-                                         "XpBlendLuminosity",
-                                         "XpBlendModulate",
-                                         "XpBlendMultiply",
-                                         "XpBlendOverlay",
-                                         "XpBlendPlusDarker",
-                                         "XpBlendPlusLighter",
-                                         "XpBlendSaturation",
-                                         "XpBlendScreen",
-                                         "XpBlendSoftLight",
-                                         "XpBlendSrc",
-                                         "XpBlendSrcATop",
-                                         "XpBlendSrcIn",
-                                         "XpBlendSrcOut",
-                                         "XpBlendSrcOver",
-                                         "XpBlendXor",
-                                         "UnrolledBinaryGradient"};
-  for (const auto* name : declared) {
-    if (opName == name) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void AppendEmitClass(const OperatorSignature& signature, std::string* text) {
-  *text += "/// The call-side glue of the ";
-  *text += signature.opName;
-  *text += " operator.\n";
-  *text += "struct ";
-  *text += signature.opName;
-  *text += "Op {\n";
-  *text += "  /// Emits the operator call with one argument value per parameter and returns the\n";
-  *text += "  /// result value id, or the invalid id when the builder rejects the call.\n";
-  *text += "  static ValueID Emit(ProgramIRBuilder* ir, ";
-  AppendEmitSignatureParams(signature, text);
-  *text += ");\n";
-  *text += "};\n";
   *text += "\n";
 }
 
@@ -435,28 +339,6 @@ void AppendDescTable(const std::vector<const OperatorSignature*>& sorted, std::s
   *text += "}\n";
 }
 
-void AppendEmitImpl(const OperatorSignature& signature, std::string* text) {
-  *text += "ValueID ";
-  *text += signature.opName;
-  *text += "Op::Emit(ProgramIRBuilder* ir, ";
-  AppendEmitSignatureParams(signature, text);
-  *text += ") {\n";
-  *text += "  return ir->CreateCall(OperatorID::";
-  *text += signature.opName;
-  *text += ", {";
-  bool first = true;
-  for (const auto& param : signature.params) {
-    if (!first) {
-      *text += ", ";
-    }
-    first = false;
-    *text += param.name;
-  }
-  *text += "});\n";
-  *text += "}\n";
-  *text += "\n";
-}
-
 // The id header: the enum, the name table and the name lookup. Ids are build-local, assigned in
 // sorted-name order, so adding or removing an operator renumbers them; nothing may persist them.
 void AppendOperatorIds(const std::vector<std::string>& names, std::string* text) {
@@ -558,9 +440,6 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
   std::string header = HeaderPrelude;
   for (const OperatorSignature* signature : sorted) {
     AppendOpCard(*signature, &header);
-    if (!HasHandWrittenGlue(signature->opName)) {
-      AppendEmitClass(*signature, &header);
-    }
   }
   header += HeaderEpilogue;
 
@@ -568,11 +447,6 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
   AppendParamTables(sorted, &source);
   AppendDescTable(sorted, &source);
   AppendManifestTable(sorted, &source);
-  for (const OperatorSignature* signature : sorted) {
-    if (!HasHandWrittenGlue(signature->opName)) {
-      AppendEmitImpl(*signature, &source);
-    }
-  }
   source += SourceEpilogue;
 
   return WriteIfChanged(outIdsHeader, idsHeader, error) &&

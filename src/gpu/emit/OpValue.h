@@ -32,7 +32,8 @@ struct Float3 {};
 struct Float4 {};
 struct Float3x3 {};
 struct Float4x4 {};
-struct Int1 {};  // bakes into a shader constant at the call site, so its C++ slot is an int
+struct Int1 {};    // bakes into a shader constant at the call site, so its C++ slot is an int
+struct IntSlot {};  // a runtime int value (a uniform or a computed value), passed typed
 struct Texture2D {};
 
 // The single place a tag maps to its SLType.
@@ -68,6 +69,10 @@ struct TagTraits<Float4x4> {
 };
 template <>
 struct TagTraits<Int1> {
+  static constexpr SLType kType = SLType::Int;
+};
+template <>
+struct TagTraits<IntSlot> {
   static constexpr SLType kType = SLType::Int;
 };
 template <>

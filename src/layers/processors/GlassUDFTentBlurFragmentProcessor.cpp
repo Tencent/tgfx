@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
-#include "GeneratedOperators.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/GlassUDFTentBlurOp.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -85,13 +85,11 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   // The kernel reads the radius and the step.
-  const auto radiusValue = FragmentUniform(ir, "Radius", SLType::Float);
-  const auto stepValue = FragmentUniform(ir, "Step", SLType::Float2);
+  const auto radiusValue = FragmentUniform<Float1>(ir, GlassUDFTentBlurOp::Radius);
+  const auto stepValue = FragmentUniform<Float2>(ir, GlassUDFTentBlurOp::Step);
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
   const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
   const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;
-  const auto packedValue = ir->CreateIntConstant(refractionPacked);
-  const auto edgeLightValue = ir->CreateIntConstant(edgeLight);
 
   // The source is one texture read, and the kernel reads it tap by tap the way its own texture
   // effect would: a plain read samples directly, and a tiled read (repeat, mirror,
@@ -126,12 +124,14 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
       TiledFlags(TiledReadFlag::BorderLinearX) | TiledFlags(TiledReadFlag::BorderLinearY);
   const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
   const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
-  const auto result = GlassUDFTentBlurOp::Emit(
-      ir, samplerValue, texCoord, radiusValue, stepValue, ir->CreateIntConstant(maxRadiusInt),
-      packedValue, edgeLightValue, ir->CreateIntConstant(plainRead ? 0 : 1),
-      ir->CreateIntConstant(static_cast<int32_t>(tiled.shaderModeX)),
-      ir->CreateIntConstant(static_cast<int32_t>(tiled.shaderModeY)), subsetValue, clampValue,
-      dimensionValue, ir->CreateIntConstant(seamBlend), ir->CreateIntConstant(borderPass));
+  const auto result =
+      GlassUDFTentBlurOp::Emit(
+          ir, Value<Texture2D>::Make(ir, samplerValue), Value<Float2>::Make(ir, texCoord),
+          radiusValue, stepValue, maxRadiusInt, refractionPacked, edgeLight, plainRead ? 0 : 1,
+          static_cast<int32_t>(tiled.shaderModeX), static_cast<int32_t>(tiled.shaderModeY),
+          Value<Float4>::Make(ir, subsetValue), Value<Float4>::Make(ir, clampValue),
+          Value<Float2>::Make(ir, dimensionValue), seamBlend, borderPass)
+          .id();
   if (result == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the UDF tent blur call could not be recorded");
     return;
@@ -152,9 +152,9 @@ void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformDa
   auto matrix = transform->getTotalMatrix();
   matrix.mapPoints(stepVectors, 2);
   Point step = stepVectors[1] - stepVectors[0];
-  fragmentUniformData->setData("Radius",
+  fragmentUniformData->setData(GlassUDFTentBlurOp::Radius,
                                field == GlassUDFField::Refraction ? fineRadius : coarseRadius);
-  fragmentUniformData->setData("Step", std::array<float, 2>{step.x, step.y});
+  fragmentUniformData->setData(GlassUDFTentBlurOp::Step, std::array<float, 2>{step.x, step.y});
 }
 
 void GlassUDFTentBlurFragmentProcessor::onComputeProcessorKey(BytesKey* key) const {
