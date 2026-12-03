@@ -19,6 +19,7 @@
 #include "GLSLGlassRefractionFragmentProcessor.h"
 #include <cmath>
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -56,13 +57,12 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the glass refraction inputs have no IR values");
     return;
   }
-  const auto opticsP0 = ir->AddOpUniform("GlassOpticsP0", SLType::Float4, ShaderStage::Fragment);
-  const auto opticsP1 = ir->AddOpUniform("GlassOpticsP1", SLType::Float4, ShaderStage::Fragment);
-  const auto offsets = ir->AddOpUniform("GlassOpticsP2", SLType::Float4, ShaderStage::Fragment);
-  const auto mapping = ir->AddOpUniform("GlassOpticsP3", SLType::Float4, ShaderStage::Fragment);
-  const auto scaled =
-      ir->CreateBinary(IRBinaryOp::Mul, texCoordValue, ir->CreateSwizzle(offsets, "xy"));
-  const auto glassUV = ir->CreateBinary(IRBinaryOp::Add, scaled, ir->CreateSwizzle(mapping, "xy"));
+  const auto opticsP0 = FragmentUniform(ir, "GlassOpticsP0", SLType::Float4);
+  const auto opticsP1 = FragmentUniform(ir, "GlassOpticsP1", SLType::Float4);
+  const auto offsets = FragmentUniform(ir, "GlassOpticsP2", SLType::Float4);
+  const auto mapping = FragmentUniform(ir, "GlassOpticsP3", SLType::Float4);
+  const auto scaled = Mul(ir, texCoordValue, ir->CreateSwizzle(offsets, "xy"));
+  const auto glassUV = Add(ir, scaled, ir->CreateSwizzle(mapping, "xy"));
   const auto zero = ir->CreateConstant(0.0f);
   const auto geometryInput = ir->CreateConstruct(SLType::Float4, {glassUV, zero, zero});
   const auto geometry = emitChildIR(geometryIndex, "glassGeometry", args, geometryInput);

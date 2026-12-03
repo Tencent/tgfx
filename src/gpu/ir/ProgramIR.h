@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 #include "gpu/SLType.h"
@@ -137,25 +138,6 @@ enum class IRBuiltin : uint8_t {
   FragCoord = 0,
 };
 
-/// The kind an expression carries. The kind is derived from the payload through ExprKindOf, so it
-/// cannot disagree with the operands the payload holds; a new payload type fails the compile of
-/// the table that maps it.
-enum class IRExprKind : uint8_t {
-  ConstantFloat,
-  ConstantInt,
-  Swizzle,
-  Construct,
-  Binary,
-  Call,
-  TextureSample,
-  Builtin,
-  Convert,
-  Index,
-  /// The expression carries no payload. Only a hand-built or corrupted table reaches this, and the
-  /// verifier rejects it; no builder path produces it.
-  Invalid,
-};
-
 /// A component selection: up to four component indices (0 = x/r … 3 = w/a) and their count. A
 /// value of 4 marks a component the construction must reject.
 struct SwizzleMask {
@@ -250,36 +232,30 @@ struct IndexData {
   std::vector<ValueID> args = {};
 };
 
+/// One payload type per expression kind. An expression always carries exactly one, so there is no
+/// empty expression and no kind stored beside the payload.
+using ExprPayload =
+    std::variant<FloatConstantData, IntConstantData, SwizzleData, ConstructData, BinaryData,
+                 CallData, SampleData, BuiltinData, ConvertData, IndexData>;
+
 struct IRExpr {
+  IRExpr(SLType exprType, ExprPayload payload) : type(exprType), data(std::move(payload)) {
+  }
+
   ExprID id = INVALID_EXPR_ID;
   SLType type = SLType::Void;
 
   /// The single carrier of the expression: its operands live in the payload, so no fact is kept
-  /// twice. An expression without a payload is a construction error the verifier reports.
-  std::variant<std::monostate, FloatConstantData, IntConstantData, SwizzleData, ConstructData,
-               BinaryData, CallData, SampleData, BuiltinData, ConvertData, IndexData>
-      data = {};
+  /// twice. The payload's type is the expression's kind.
+  ExprPayload data;
 };
 
-/// One payload type per expression kind; the monostate is the empty expression.
-using ExprPayload =
-    std::variant<std::monostate, FloatConstantData, IntConstantData, SwizzleData, ConstructData,
-                 BinaryData, CallData, SampleData, BuiltinData, ConvertData, IndexData>;
-
-/// The kind of each payload alternative, in the variant's alternative order.
-inline constexpr IRExprKind kExprKindByAlternative[] = {
-    IRExprKind::Invalid, IRExprKind::ConstantFloat, IRExprKind::ConstantInt,
-    IRExprKind::Swizzle, IRExprKind::Construct,     IRExprKind::Binary,
-    IRExprKind::Call,    IRExprKind::TextureSample, IRExprKind::Builtin,
-    IRExprKind::Convert, IRExprKind::Index,
-};
-static_assert(std::variant_size_v<ExprPayload> ==
-                  sizeof(kExprKindByAlternative) / sizeof(kExprKindByAlternative[0]),
-              "a new expression payload needs a kind row in kExprKindByAlternative");
-
-/// The kind an expression carries, derived from its payload.
-inline IRExprKind ExprKindOf(const IRExpr& expr) {
-  return kExprKindByAlternative[expr.data.index()];
+/// Passes the expression's payload to the handler. The handler takes the payload types it serves
+/// (one overload per type, or a template); a payload type it cannot take fails the compile, so a
+/// new expression kind cannot slip past a consumer unnoticed.
+template <typename Handler>
+decltype(auto) VisitExpr(const IRExpr& expr, Handler&& handler) {
+  return std::visit(std::forward<Handler>(handler), expr.data);
 }
 
 /// Whether a payload type carries an operand list.

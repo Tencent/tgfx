@@ -18,6 +18,7 @@
 
 #include "GLSLConicGradientLayout.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<ConicGradientLayout> ConicGradientLayout::Make(BlockAllocator* allocator,
@@ -36,8 +37,8 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-    const auto biasValue = ir->AddOpUniform("bias", SLType::Float, ShaderStage::Fragment);
-    const auto scaleValue = ir->AddOpUniform("scale", SLType::Float, ShaderStage::Fragment);
+    const auto biasValue = FragmentUniform(ir, "bias", SLType::Float);
+    const auto scaleValue = FragmentUniform(ir, "scale", SLType::Float);
     const auto t = ConicGradientOp::Emit(ir, coord, biasValue, scaleValue);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);

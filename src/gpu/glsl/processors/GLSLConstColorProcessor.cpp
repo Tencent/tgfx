@@ -42,8 +42,7 @@ void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
   if (inputValue == INVALID_VALUE_ID) {
     inputValue = ConstantVec4(args.irBuilder, 1.0f);
   }
-  const auto constColorValue =
-      args.irBuilder->AddOpUniform("constColor", SLType::Float4, ShaderStage::Fragment);
+  const auto constColorValue = FragmentUniform(args.irBuilder, "constColor", SLType::Float4);
   const auto inputModeValue = args.irBuilder->CreateIntConstant(static_cast<int32_t>(inputMode));
   const auto result =
       ConstColorOp::Emit(args.irBuilder, constColorValue, inputValue, inputModeValue);

@@ -19,6 +19,7 @@
 #include "GLSLGlassShapeGeometryFragmentProcessor.h"
 #include <cmath>
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 namespace {}  // namespace
@@ -45,9 +46,9 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto shapeP0 = ir->AddOpUniform("GlassShapeP0", SLType::Float4, ShaderStage::Fragment);
-  const auto shapeP1 = ir->AddOpUniform("GlassShapeP1", SLType::Float4, ShaderStage::Fragment);
-  const auto lightDir = ir->AddOpUniform("GlassLightDir", SLType::Float2, ShaderStage::Fragment);
+  const auto shapeP0 = FragmentUniform(ir, "GlassShapeP0", SLType::Float4);
+  const auto shapeP1 = FragmentUniform(ir, "GlassShapeP1", SLType::Float4);
+  const auto lightDir = FragmentUniform(ir, "GlassLightDir", SLType::Float2);
   if (shapeType == GlassShapeType::RoundedRect) {
     ir->StoreOutput(args.outputValue,
                     GlassSDFRoundedOp::Emit(ir, args.inputValue, shapeP0, shapeP1, lightDir));
@@ -111,16 +112,13 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the UDF geometry edge sampler has no IR value");
     return;
   }
-  const auto shapeP0 = ir->AddOpUniform("GlassShapeP0", SLType::Float4, ShaderStage::Fragment);
-  const auto shapeP1 = ir->AddOpUniform("GlassShapeP1", SLType::Float4, ShaderStage::Fragment);
-  const auto fineMaskUV =
-      ir->AddOpUniform("GlassFineMaskUV", SLType::Float4, ShaderStage::Fragment);
-  const auto edgeSpan = ir->AddOpUniform("GlassEdgeSpan", SLType::Float2, ShaderStage::Fragment);
-  const auto edgeMaskUV =
-      ir->AddOpUniform("GlassEdgeMaskUV", SLType::Float4, ShaderStage::Fragment);
-  const auto gradientRadius =
-      ir->AddOpUniform("GlassGradientRadius", SLType::Float, ShaderStage::Fragment);
-  const auto lightDir = ir->AddOpUniform("GlassLightDir", SLType::Float2, ShaderStage::Fragment);
+  const auto shapeP0 = FragmentUniform(ir, "GlassShapeP0", SLType::Float4);
+  const auto shapeP1 = FragmentUniform(ir, "GlassShapeP1", SLType::Float4);
+  const auto fineMaskUV = FragmentUniform(ir, "GlassFineMaskUV", SLType::Float4);
+  const auto edgeSpan = FragmentUniform(ir, "GlassEdgeSpan", SLType::Float2);
+  const auto edgeMaskUV = FragmentUniform(ir, "GlassEdgeMaskUV", SLType::Float4);
+  const auto gradientRadius = FragmentUniform(ir, "GlassGradientRadius", SLType::Float);
+  const auto lightDir = FragmentUniform(ir, "GlassLightDir", SLType::Float2);
   ir->StoreOutput(
       args.outputValue,
       GlassUDFGeometryOp::Emit(ir, maskSampler, edgeSampler, args.inputValue, shapeP0, shapeP1,

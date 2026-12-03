@@ -60,7 +60,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto positionValue = positionEntry->id;
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
     const auto uvMatrixValue = uvMatrixUniform;
-    const auto localTrans = ir->CreateBinary(IRBinaryOp::Mul, uvMatrixValue, position3);
+    const auto localTrans = Mul(ir, uvMatrixValue, position3);
     const auto localXY = ir->CreateSwizzle(localTrans, "xy");
     // The transform walk interns 'local' by name; minting a fresh value would split the name into
     // two ids the printer must rename apart, and the transform would read the empty one. The

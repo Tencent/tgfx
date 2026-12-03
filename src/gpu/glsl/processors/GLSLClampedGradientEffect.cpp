@@ -20,6 +20,7 @@
 #include "GeneratedOperators.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
@@ -37,10 +38,9 @@ GLSLClampedGradientEffect::GLSLClampedGradientEffect(PlacementPtr<FragmentProces
 }
 
 void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
-  const auto leftBorderUniform =
-      args.irBuilder->AddOpUniform("leftBorderColor", SLType::Float4, ShaderStage::Fragment);
+  const auto leftBorderUniform = FragmentUniform(args.irBuilder, "leftBorderColor", SLType::Float4);
   const auto rightBorderUniform =
-      args.irBuilder->AddOpUniform("rightBorderColor", SLType::Float4, ShaderStage::Fragment);
+      FragmentUniform(args.irBuilder, "rightBorderColor", SLType::Float4);
   // Both children emit once (their declarations and IR blocks); the boundary selection, the
   // premultiply and the input modulation all live in the shared function the call below records.
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are

@@ -47,7 +47,7 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   ASSERT_EQ(builder.IR().exprs.size(), 4u);
   ASSERT_EQ(builder.IR().statements.size(), 1u);
   const auto& call = builder.IR().exprs.back();
-  EXPECT_EQ(ExprKindOf(call), IRExprKind::Call);
+  EXPECT_TRUE(std::holds_alternative<CallData>(call.data));
   ASSERT_NE(ExprData<CallData>(call), nullptr);
   EXPECT_EQ(ExprData<CallData>(call)->op, OperatorID::Luma);
   EXPECT_EQ(ExprData<CallData>(call)->args, (std::vector<ValueID>{input, kr, kg, kb}));
@@ -215,7 +215,7 @@ TEST(ProgramIRTest, RecordsBuiltinReads) {
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
   ASSERT_NE(fragCoord, INVALID_VALUE_ID);
   ASSERT_EQ(builder.IR().exprs.size(), 1u);
-  EXPECT_EQ(ExprKindOf(builder.IR().exprs[0]), IRExprKind::Builtin);
+  EXPECT_TRUE(std::holds_alternative<BuiltinData>(builder.IR().exprs[0].data));
   ASSERT_NE(ExprData<BuiltinData>(builder.IR().exprs[0]), nullptr);
   EXPECT_EQ(ExprData<BuiltinData>(builder.IR().exprs[0])->builtin, IRBuiltin::FragCoord);
   EXPECT_EQ(builder.IR().values[fragCoord].debugName, "gl_FragCoord");
@@ -245,7 +245,7 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   ASSERT_EQ(builder.IR().statements.size(), 1u);
-  EXPECT_EQ(ExprKindOf(builder.IR().exprs.back()), IRExprKind::Call);
+  EXPECT_TRUE(std::holds_alternative<CallData>(builder.IR().exprs.back().data));
   EXPECT_EQ(ExprData<CallData>(builder.IR().exprs.back())->op, OperatorID::MulAlpha);
   EXPECT_EQ(builder.IR().values[coord].debugName, "deviceCoord");
   EXPECT_EQ(builder.IR().values[read].debugName, "deviceRead");
@@ -260,11 +260,9 @@ TEST(ProgramIRTest, RejectsUnknownOperatorCall) {
   value.definingExpr = 0;
   program.values.push_back(value);
 
-  IRExpr expr = {};
+  IRExpr expr(SLType::Float4, CallData{static_cast<OperatorID>(999)});
   expr.id = 0;
-  expr.type = SLType::Float4;
-  expr.data = CallData{static_cast<OperatorID>(999)};
-  program.exprs.push_back(expr);
+  program.exprs.push_back(std::move(expr));
 
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(program, &error));
@@ -284,11 +282,9 @@ TEST(ProgramIRTest, RejectsForwardReferences) {
   second.kind = IRValueKind::Local;
   program.values = {first, second};
 
-  IRExpr expr = {};
+  IRExpr expr(SLType::Float4, CallData{OperatorID::Luma, {1}});
   expr.id = 0;
-  expr.type = SLType::Float4;
-  expr.data = CallData{OperatorID::Luma, {1}};
-  program.exprs = {expr};
+  program.exprs = {std::move(expr)};
 
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(program, &error));

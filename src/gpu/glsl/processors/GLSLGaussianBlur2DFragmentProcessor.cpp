@@ -48,13 +48,13 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; they
   // register here in the block order the hand-written registration used.
-  const auto kernelXValue = ir->AddOpUniform("KernelX", SLType::Float4, ShaderStage::Fragment, 2);
-  const auto kernelYValue = ir->AddOpUniform("KernelY", SLType::Float4, ShaderStage::Fragment, 2);
-  const auto radiusXValue = ir->AddOpUniform("RadiusX", SLType::Int, ShaderStage::Fragment);
-  const auto radiusYValue = ir->AddOpUniform("RadiusY", SLType::Int, ShaderStage::Fragment);
-  const auto stepXValue = ir->AddOpUniform("StepX", SLType::Float2, ShaderStage::Fragment);
-  const auto stepYValue = ir->AddOpUniform("StepY", SLType::Float2, ShaderStage::Fragment);
-  const auto originValue = ir->AddOpUniform("Origin", SLType::Float2, ShaderStage::Fragment);
+  const auto kernelXValue = FragmentUniform(ir, "KernelX", SLType::Float4, 2);
+  const auto kernelYValue = FragmentUniform(ir, "KernelY", SLType::Float4, 2);
+  const auto radiusXValue = FragmentUniform(ir, "RadiusX", SLType::Int);
+  const auto radiusYValue = FragmentUniform(ir, "RadiusY", SLType::Int);
+  const auto stepXValue = FragmentUniform(ir, "StepX", SLType::Float2);
+  const auto stepYValue = FragmentUniform(ir, "StepY", SLType::Float2);
+  const auto originValue = FragmentUniform(ir, "Origin", SLType::Float2);
 
   // The IR route: two nested runtime loops over one child emission, the same shape the text
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The
@@ -75,7 +75,7 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
       return;
     }
     const auto childCoord = childCoords[0].value();
-    const auto baseCoord = ir->CreateBinary(IRBinaryOp::Add, childCoord, originValue);
+    const auto baseCoord = Add(ir, childCoord, originValue);
     const auto sumValue = emitWeightedTapLoop2D(
         ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord, slot(kernelXValue, 0),
         slot(kernelXValue, 1), slot(kernelYValue, 0), slot(kernelYValue, 1),

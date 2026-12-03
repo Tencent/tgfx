@@ -491,17 +491,11 @@ uint32_t SPIRVShaderBuilder::LoadSampler(const ProgramIR& program, ValueID sampl
 }
 
 uint32_t SPIRVShaderBuilder::IntConstantId(int32_t value, std::string* error) {
-  IRExpr expr = {};
-  expr.type = SLType::Int;
-  expr.data = IntConstantData{static_cast<uint32_t>(value)};
-  return ConstantId(expr, error);
+  return ConstantId(IRExpr(SLType::Int, IntConstantData{static_cast<uint32_t>(value)}), error);
 }
 
 uint32_t SPIRVShaderBuilder::FloatConstantId(float value, std::string* error) {
-  IRExpr expr = {};
-  expr.type = SLType::Float;
-  expr.data = FloatConstantData{FloatBits(value)};
-  return ConstantId(expr, error);
+  return ConstantId(IRExpr(SLType::Float, FloatConstantData{FloatBits(value)}), error);
 }
 
 uint32_t SPIRVShaderBuilder::ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride,
@@ -1044,721 +1038,731 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, 
   return id;
 }
 
+// One overload per payload type: a new payload type without an overload fails the compile here.
+struct SPIRVPayloadEmitter {
+  SPIRVShaderBuilder* self = nullptr;
+  const ProgramIR& program;
+  const IRExpr& expr;
+  ValueID resultId = INVALID_VALUE_ID;
+  std::string* error = nullptr;
+
+  uint32_t operator()(const FloatConstantData& /*payload*/) const {
+    return self->ConstantId(expr, error);
+  }
+
+  uint32_t operator()(const IntConstantData& /*payload*/) const {
+    return self->ConstantId(expr, error);
+  }
+
+  uint32_t operator()(const ConvertData& data) const {
+    if (data.args.size() != 1) {
+      Fail(error, "a conversion needs one source");
+      return 0;
+    }
+    const auto sourceType = program.values[data.args[0]].type;
+    if (sourceType == expr.type) {
+      return self->EmitValueAsValue(program, data.args[0], error);
+    }
+    uint16_t opcode = 0;
+    if (sourceType == SLType::Int && expr.type == SLType::Float) {
+      opcode = spirv::kOpConvertSToF;
+    } else if (sourceType == SLType::Float && expr.type == SLType::Int) {
+      opcode = spirv::kOpConvertFToS;
+    }
+    if (opcode == 0) {
+      Fail(error, "the conversion is not supported by the SPIR-V builder yet");
+      return 0;
+    }
+    const auto source = self->EmitValueAsValue(program, data.args[0], error);
+    if (source == 0) {
+      return 0;
+    }
+    const auto targetType = self->TypeId(expr.type, error);
+    if (targetType == 0) {
+      return 0;
+    }
+    self->writer.Sink(&self->writer.func);
+    const auto id = self->writer.NewId();
+    self->writer.Inst(opcode, {targetType, id, source});
+    return id;
+  }
+
+  uint32_t operator()(const IndexData& data) const {
+    if (data.args.size() != 2) {
+      Fail(error, "an array element needs an array and an index");
+      return 0;
+    }
+    if (!self->EnsureUniformBlock(program, error)) {
+      return 0;
+    }
+    const auto& array = program.values[data.args[0]];
+    const auto member = self->uniformMemberIndices.find(array.debugName);
+    if (member == self->uniformMemberIndices.end()) {
+      Fail(error, "the array element reads a value that is not a uniform array");
+      return 0;
+    }
+    const auto memberId = self->IntConstantId(static_cast<int32_t>(member->second), error);
+    const auto elementType = self->TypeId(expr.type, error);
+    const auto elementPointer = self->PointerTypeId(expr.type, spirv::kStorageUniform, error);
+    if (memberId == 0 || elementType == 0 || elementPointer == 0) {
+      return 0;
+    }
+    uint32_t indexId = 0;
+    if (!self->EmitValue(program, data.args[1], &indexId, error)) {
+      return 0;
+    }
+    self->writer.Sink(&self->writer.func);
+    const auto accessId = self->writer.NewId();
+    self->writer.Inst(spirv::kOpAccessChain,
+                      {elementPointer, accessId, self->uniformBlockVariableId, memberId, indexId});
+    const auto loadId = self->writer.NewId();
+    self->writer.Inst(spirv::kOpLoad, {elementType, loadId, accessId});
+    return loadId;
+  }
+
+  uint32_t operator()(const BuiltinData& data) const {
+    if (self->stage != ShaderStage::Fragment || data.builtin != IRBuiltin::FragCoord) {
+      Fail(error, "the builtin read is not supported by the SPIR-V builder yet");
+      return 0;
+    }
+    const auto type = self->TypeId(expr.type, error);
+    if (type == 0) {
+      return 0;
+    }
+    self->writer.Sink(&self->writer.func);
+    const auto id = self->writer.NewId();
+    self->writer.Inst(spirv::kOpLoad, {type, id, self->fragCoordId});
+    return id;
+  }
+
+  uint32_t operator()(const SampleData& data) const {
+    if (self->stage != ShaderStage::Fragment) {
+      Fail(error, "implicit-lod texture sampling is only available in fragment shaders");
+      return 0;
+    }
+    if (data.args.size() != 2) {
+      Fail(error, "a texture sample needs a sampler and a coordinate");
+      return 0;
+    }
+    const auto sampledImage = self->LoadSampler(program, data.args[0], error);
+    uint32_t coordinate = 0;
+    if (sampledImage == 0 || !self->EmitValue(program, data.args[1], &coordinate, error)) {
+      return 0;
+    }
+    const auto& coordinateValue = program.values[data.args[1]];
+    if (coordinateValue.kind == IRValueKind::Local &&
+        coordinateValue.definingExpr == INVALID_EXPR_ID) {
+      const auto coordinateType = self->TypeId(coordinateValue.type, error);
+      if (coordinateType == 0) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto loaded = self->writer.NewId();
+      self->writer.Inst(spirv::kOpLoad, {coordinateType, loaded, coordinate});
+      coordinate = loaded;
+    }
+    const auto type = self->TypeId(expr.type, error);
+    if (type == 0) {
+      return 0;
+    }
+    self->writer.Sink(&self->writer.func);
+    const auto id = self->writer.NewId();
+    self->writer.Inst(spirv::kOpImageSampleImplicitLod, {type, id, sampledImage, coordinate});
+    if (data.swizzleCode <= 0 || data.swizzleCode > 5 ||
+        type != self->TypeId(SLType::Float4, error)) {
+      return id;
+    }
+    static constexpr uint32_t swizzleIndices[6][4] = {
+        {0, 1, 2, 3}, {0, 0, 0, 0}, {0, 0, 0, 3}, {0, 1, 0, 1}, {3, 3, 3, 3}, {2, 1, 0, 3},
+    };
+    const auto swizzled = self->writer.NewId();
+    const auto& indices = swizzleIndices[data.swizzleCode];
+    self->writer.Inst(spirv::kOpVectorShuffle,
+                      {type, swizzled, id, id, indices[0], indices[1], indices[2], indices[3]});
+    return swizzled;
+  }
+
+  uint32_t operator()(const CallData& data) const {
+    const auto* desc = FindOperator(data.op);
+    if (desc == nullptr) {
+      Fail(error, "the operator is missing from the manifest");
+      return 0;
+    }
+    auto loadArgument = [&](ValueID value, uint32_t* id) {
+      if (!self->EmitValue(program, value, id, error)) {
+        return false;
+      }
+      const auto& irValue = program.values[value];
+      if (irValue.kind == IRValueKind::Local && irValue.definingExpr == INVALID_EXPR_ID) {
+        const auto type = self->TypeId(irValue.type, error);
+        if (type == 0) {
+          return false;
+        }
+        self->writer.Sink(&self->writer.func);
+        const auto loaded = self->writer.NewId();
+        self->writer.Inst(spirv::kOpLoad, {type, loaded, *id});
+        *id = loaded;
+      }
+      return true;
+    };
+    if (self->operatorBundle != nullptr) {
+      const auto* artifact = self->operatorBundle->Find(data.op, OperatorBackend::SPIRV);
+      if (artifact != nullptr && artifact->spirvCount != 0) {
+        const auto functionId = self->ImportFunction(*desc, *artifact, error);
+        if (functionId == 0) {
+          return 0;
+        }
+        std::vector<uint32_t> arguments = {};
+        for (const auto argument : data.args) {
+          uint32_t id = 0;
+          if (!loadArgument(argument, &id)) {
+            return 0;
+          }
+          arguments.push_back(id);
+        }
+        return self->EmitFunctionCall(resultId, expr.type, arguments, functionId, error);
+      }
+      if (!desc->includes.empty()) {
+        // An operator with source dependencies must come from its linked module: the hand-written
+        // lowering below only covers the builtins, and the missing definition would otherwise
+        // surface as an undefined function at pipeline creation.
+        return Fail(error, "the bundle carries no SPIR-V module for operator " +
+                               std::string(desc->debugName));
+      }
+    }
+    auto arg = [&](size_t index, uint32_t* id) {
+      return index < data.args.size() && loadArgument(data.args[index], id);
+    };
+    auto splat = [&](uint32_t scalar, SLType vectorType, uint32_t* id) {
+      const auto type = self->TypeId(vectorType, error);
+      if (type == 0) {
+        return false;
+      }
+      self->writer.Sink(&self->writer.func);
+      *id = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeConstruct, {type, *id, scalar, scalar, scalar, scalar});
+      return true;
+    };
+    auto extractScalar = [&](uint32_t source, uint32_t index, uint32_t* id) {
+      const auto type = self->TypeId(SLType::Float, error);
+      if (type == 0) {
+        return false;
+      }
+      self->writer.Sink(&self->writer.func);
+      *id = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeExtract, {type, *id, source, index});
+      return true;
+    };
+    auto extractVector = [&](uint32_t source, SLType type, const std::vector<uint32_t>& indices,
+                             uint32_t* id) {
+      const auto typeId = self->TypeId(type, error);
+      if (typeId == 0) {
+        return false;
+      }
+      self->writer.Sink(&self->writer.func);
+      *id = self->writer.NewId();
+      std::vector<uint32_t> operands = {typeId, *id, source, source};
+      operands.insert(operands.end(), indices.begin(), indices.end());
+      self->writer.Inst(spirv::kOpVectorShuffle, operands);
+      return true;
+    };
+    auto floatConstant = [&](float value) {
+      return self->ConstantId(IRExpr(SLType::Float, FloatConstantData{FloatBits(value)}), error);
+    };
+    auto conditionType = [&](uint32_t type) {
+      if (type == self->TypeId(SLType::Float2, error)) {
+        return self->BoolVectorTypeId(2, error);
+      }
+      if (type == self->TypeId(SLType::Float3, error)) {
+        return self->BoolVectorTypeId(3, error);
+      }
+      if (type == self->TypeId(SLType::Float4, error)) {
+        return self->BoolVectorTypeId(4, error);
+      }
+      return self->BoolTypeId(error);
+    };
+    auto floatMin = [&](uint32_t type, uint32_t left, uint32_t right, uint32_t* result) {
+      const auto boolType = conditionType(type);
+      if (boolType == 0) {
+        return false;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto less = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFOrdLessThan, {boolType, less, left, right});
+      *result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpSelect, {type, *result, less, left, right});
+      return true;
+    };
+    auto floatMax = [&](uint32_t type, uint32_t left, uint32_t right, uint32_t* result) {
+      const auto boolType = conditionType(type);
+      if (boolType == 0) {
+        return false;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto greater = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, greater, left, right});
+      *result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpSelect, {type, *result, greater, left, right});
+      return true;
+    };
+    if (data.op == OperatorID::ColorMatrix) {
+      uint32_t color = 0;
+      uint32_t matrix = 0;
+      uint32_t translate = 0;
+      if (!arg(0, &color) || !arg(1, &matrix) || !arg(2, &translate)) {
+        return 0;
+      }
+      const auto floatType = self->TypeId(SLType::Float, error);
+      const auto float3 = self->TypeId(SLType::Float3, error);
+      const auto float4 = self->TypeId(SLType::Float4, error);
+      if (floatType == 0 || float3 == 0 || float4 == 0) {
+        return 0;
+      }
+      uint32_t alpha = 0;
+      uint32_t rgb = 0;
+      if (!extractScalar(color, 3, &alpha) ||
+          !extractVector(color, SLType::Float3, {0, 1, 2}, &rgb)) {
+        return 0;
+      }
+      const auto epsilon = floatConstant(1.0e-4f);
+      if (epsilon == 0) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      uint32_t maxAlpha = 0;
+      if (!floatMax(floatType, alpha, epsilon, &maxAlpha)) {
+        return 0;
+      }
+      uint32_t alpha4 = 0;
+      uint32_t alpha3 = 0;
+      if (!splat(maxAlpha, SLType::Float4, &alpha4) ||
+          !extractVector(alpha4, SLType::Float3, {0, 1, 2}, &alpha3)) {
+        return 0;
+      }
+      const auto normalizedRgb = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFDiv, {float3, normalizedRgb, rgb, alpha3});
+      const auto normalized = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeConstruct, {float4, normalized, normalizedRgb, alpha});
+      const auto transformed = self->writer.NewId();
+      self->writer.Inst(spirv::kOpMatrixTimesVector, {float4, transformed, matrix, normalized});
+      const auto shifted = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFAdd, {float4, shifted, transformed, translate});
+      const auto zero = floatConstant(0.0f);
+      const auto one = floatConstant(1.0f);
+      if (zero == 0 || one == 0) {
+        return 0;
+      }
+      uint32_t zero4 = 0;
+      uint32_t one4 = 0;
+      if (!splat(zero, SLType::Float4, &zero4) || !splat(one, SLType::Float4, &one4)) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      uint32_t clampedLow = 0;
+      uint32_t clamped = 0;
+      if (!floatMax(float4, shifted, zero4, &clampedLow) ||
+          !floatMin(float4, clampedLow, one4, &clamped)) {
+        return 0;
+      }
+      const auto clampedRgb = self->writer.NewId();
+      self->writer.Inst(spirv::kOpVectorShuffle, {float3, clampedRgb, clamped, clamped, 0, 1, 2});
+      const auto clampedAlpha = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeExtract, {floatType, clampedAlpha, clamped, 3});
+      const auto premultiplied = self->writer.NewId();
+      self->writer.Inst(spirv::kOpVectorTimesScalar,
+                        {float3, premultiplied, clampedRgb, clampedAlpha});
+      const auto result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeConstruct,
+                        {float4, result, premultiplied, clampedAlpha});
+      return result;
+    }
+    if (data.op == OperatorID::AlphaThreshold) {
+      uint32_t color = 0;
+      uint32_t threshold = 0;
+      if (!arg(0, &color) || !arg(1, &threshold)) {
+        return 0;
+      }
+      const auto floatType = self->TypeId(SLType::Float, error);
+      const auto float3 = self->TypeId(SLType::Float3, error);
+      const auto float4 = self->TypeId(SLType::Float4, error);
+      const auto boolType = self->BoolTypeId(error);
+      if (floatType == 0 || float3 == 0 || float4 == 0 || boolType == 0) {
+        return 0;
+      }
+      uint32_t alpha = 0;
+      uint32_t rgb = 0;
+      if (!extractScalar(color, 3, &alpha) ||
+          !extractVector(color, SLType::Float3, {0, 1, 2}, &rgb)) {
+        return 0;
+      }
+      uint32_t alpha4 = 0;
+      uint32_t alpha3 = 0;
+      if (!splat(alpha, SLType::Float4, &alpha4) ||
+          !extractVector(alpha4, SLType::Float3, {0, 1, 2}, &alpha3)) {
+        return 0;
+      }
+      const auto zero = floatConstant(0.0f);
+      const auto one = floatConstant(1.0f);
+      if (zero == 0 || one == 0) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto normalizedRgb = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFDiv, {float3, normalizedRgb, rgb, alpha3});
+      const auto thresholdGreater = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, thresholdGreater, threshold, alpha});
+      const auto step = self->writer.NewId();
+      self->writer.Inst(spirv::kOpSelect, {floatType, step, thresholdGreater, zero, one});
+      const auto result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeConstruct, {float4, result, normalizedRgb, step});
+      uint32_t zero4 = 0;
+      uint32_t one4 = 0;
+      if (!splat(zero, SLType::Float4, &zero4) || !splat(one, SLType::Float4, &one4)) {
+        return 0;
+      }
+      uint32_t clampedLow = 0;
+      uint32_t clamped = 0;
+      if (!floatMax(float4, result, zero4, &clampedLow) ||
+          !floatMin(float4, clampedLow, one4, &clamped)) {
+        return 0;
+      }
+      const auto alphaPositive = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, alphaPositive, alpha, zero});
+      const auto finalResult = self->writer.NewId();
+      self->writer.Inst(spirv::kOpSelect, {float4, finalResult, alphaPositive, clamped, zero4});
+      return finalResult;
+    }
+    if (data.op == OperatorID::ConstColor) {
+      uint32_t constColor = 0;
+      uint32_t inputColor = 0;
+      uint32_t mode = 0;
+      if (!arg(0, &constColor) || !arg(1, &inputColor) || !arg(2, &mode)) {
+        return 0;
+      }
+      const auto float4 = self->TypeId(SLType::Float4, error);
+      const auto boolType = self->BoolTypeId(error);
+      if (float4 == 0 || boolType == 0) {
+        return 0;
+      }
+      uint32_t alpha = 0;
+      uint32_t alphaSplat = 0;
+      if (!extractScalar(inputColor, 3, &alpha) || !splat(alpha, SLType::Float4, &alphaSplat)) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto multiplied = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFMul, {float4, multiplied, constColor, inputColor});
+      const auto alphaMultiplied = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFMul, {float4, alphaMultiplied, constColor, alphaSplat});
+      const auto modeOne = self->IntConstantId(1, error);
+      const auto modeTwo = self->IntConstantId(2, error);
+      if (modeOne == 0 || modeTwo == 0) {
+        return 0;
+      }
+      const auto isModeOne = self->writer.NewId();
+      self->writer.Inst(spirv::kOpIEqual, {boolType, isModeOne, mode, modeOne});
+      const auto isModeTwo = self->writer.NewId();
+      self->writer.Inst(spirv::kOpIEqual, {boolType, isModeTwo, mode, modeTwo});
+      const auto withAlpha = self->writer.NewId();
+      self->writer.Inst(spirv::kOpSelect,
+                        {float4, withAlpha, isModeTwo, alphaMultiplied, constColor});
+      const auto result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpSelect, {float4, result, isModeOne, multiplied, withAlpha});
+      return result;
+    }
+    if (data.op == OperatorID::Luma) {
+      uint32_t color = 0;
+      uint32_t kr = 0;
+      uint32_t kg = 0;
+      uint32_t kb = 0;
+      if (!arg(0, &color) || !arg(1, &kr) || !arg(2, &kg) || !arg(3, &kb)) {
+        return 0;
+      }
+      const auto float3 = self->TypeId(SLType::Float3, error);
+      const auto float4 = self->TypeId(SLType::Float4, error);
+      const auto floatType = self->TypeId(SLType::Float, error);
+      if (float3 == 0 || float4 == 0 || floatType == 0) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto rgb = self->writer.NewId();
+      self->writer.Inst(spirv::kOpVectorShuffle, {float3, rgb, color, color, 0, 1, 2});
+      const auto weights = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeConstruct, {float3, weights, kr, kg, kb});
+      const auto luma = self->writer.NewId();
+      self->writer.Inst(spirv::kOpDot, {floatType, luma, rgb, weights});
+      const auto result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeConstruct, {float4, result, luma, luma, luma, luma});
+      return result;
+    }
+    if (data.op == OperatorID::DeviceCoord) {
+      uint32_t matrix = 0;
+      uint32_t coord = 0;
+      if (!arg(0, &matrix) || !arg(1, &coord)) {
+        return 0;
+      }
+      const auto float3 = self->TypeId(SLType::Float3, error);
+      const auto float2 = self->TypeId(SLType::Float2, error);
+      if (float3 == 0 || float2 == 0) {
+        return 0;
+      }
+      const auto one =
+          self->ConstantId(IRExpr(SLType::Float, FloatConstantData{FloatBits(1.0f)}), error);
+      if (one == 0) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto position = self->writer.NewId();
+      self->writer.Inst(spirv::kOpCompositeConstruct, {float3, position, coord, one});
+      const auto transformed = self->writer.NewId();
+      self->writer.Inst(spirv::kOpMatrixTimesVector, {float3, transformed, matrix, position});
+      const auto result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpVectorShuffle, {float2, result, transformed, transformed, 0, 1});
+      return result;
+    }
+    if (data.op == OperatorID::MulAlpha || data.op == OperatorID::AlphaModulate) {
+      uint32_t first = 0;
+      uint32_t second = 0;
+      if (!arg(0, &first) || !arg(1, &second)) {
+        return 0;
+      }
+      const auto alphaSource = data.op == OperatorID::MulAlpha ? second : first;
+      const auto colorSource = data.op == OperatorID::MulAlpha ? first : second;
+      uint32_t alpha = 0;
+      uint32_t splatted = 0;
+      if (!extractScalar(alphaSource, 3, &alpha) || !splat(alpha, SLType::Float4, &splatted)) {
+        return 0;
+      }
+      const auto float4 = self->TypeId(SLType::Float4, error);
+      if (float4 == 0) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      const auto result = self->writer.NewId();
+      self->writer.Inst(spirv::kOpFMul, {float4, result, colorSource, splatted});
+      return result;
+    }
+    if (data.op == OperatorID::Clamp) {
+      uint32_t value = 0;
+      uint32_t low = 0;
+      uint32_t high = 0;
+      if (!arg(0, &value) || !arg(1, &low) || !arg(2, &high)) {
+        return 0;
+      }
+      const auto type = self->TypeId(expr.type, error);
+      if (type == 0) {
+        return 0;
+      }
+      uint32_t low4 = 0;
+      uint32_t high4 = 0;
+      if (!splat(low, SLType::Float4, &low4) || !splat(high, SLType::Float4, &high4)) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      uint32_t upper = 0;
+      uint32_t result = 0;
+      if (!floatMax(type, value, low4, &upper) || !floatMin(type, upper, high4, &result)) {
+        return 0;
+      }
+      return result;
+    }
+    Fail(error, std::string("the operator '") + desc->debugName + "' has no SPIR-V lowering yet");
+    return 0;
+  }
+
+  uint32_t operator()(const ConstructData& data) const {
+    std::vector<uint32_t> args = {};
+    for (const auto argument : data.args) {
+      const auto id = self->EmitValueAsValue(program, argument, error);
+      if (id == 0) {
+        return 0;
+      }
+      args.push_back(id);
+    }
+    const auto type = self->TypeId(expr.type, error);
+    if (type == 0) {
+      return 0;
+    }
+    const auto dimension = MatrixDimension(expr.type);
+    if (dimension != 0 && args.size() == dimension * dimension) {
+      // SPIR-V takes a matrix as its columns, never as a flat list of scalars, so a
+      // matN(a, b, ...) constructor packs each column first. GLSL spells the arguments
+      // column-major, which is the same order the columns are built in.
+      const auto columnType = self->TypeId(MatrixColumnType(expr.type), error);
+      if (columnType == 0) {
+        return 0;
+      }
+      self->writer.Sink(&self->writer.func);
+      std::vector<uint32_t> columns = {};
+      for (size_t column = 0; column < dimension; ++column) {
+        const auto columnId = self->writer.NewId();
+        std::vector<uint32_t> columnOperands = {columnType, columnId};
+        for (size_t row = 0; row < dimension; ++row) {
+          columnOperands.push_back(args[column * dimension + row]);
+        }
+        self->writer.Inst(spirv::kOpCompositeConstruct, columnOperands);
+        columns.push_back(columnId);
+      }
+      const auto matrixId = self->writer.NewId();
+      std::vector<uint32_t> matrixOperands = {type, matrixId};
+      matrixOperands.insert(matrixOperands.end(), columns.begin(), columns.end());
+      self->writer.Inst(spirv::kOpCompositeConstruct, matrixOperands);
+      return matrixId;
+    }
+    self->writer.Sink(&self->writer.func);
+    const auto id = self->writer.NewId();
+    std::vector<uint32_t> operands = {type, id};
+    operands.insert(operands.end(), args.begin(), args.end());
+    self->writer.Inst(spirv::kOpCompositeConstruct, operands);
+    return id;
+  }
+
+  uint32_t operator()(const SwizzleData& data) const {
+    if (data.args.size() != 1 || data.mask.count == 0) {
+      Fail(error, "a swizzle needs one source and a swizzle spelling");
+      return 0;
+    }
+    const auto source = self->EmitValueAsValue(program, data.args[0], error);
+    if (source == 0) {
+      return 0;
+    }
+    std::vector<uint32_t> indices = {};
+    for (size_t index = 0; index < data.mask.count; ++index) {
+      const auto component = data.mask.components[index];
+      if (component > 3) {
+        Fail(error, "the swizzle contains an unsupported component");
+        return 0;
+      }
+      indices.push_back(component);
+    }
+    const auto type = self->TypeId(expr.type, error);
+    if (type == 0) {
+      return 0;
+    }
+    self->writer.Sink(&self->writer.func);
+    const auto id = self->writer.NewId();
+    if (expr.type == SLType::Float) {
+      if (indices.size() != 1) {
+        Fail(error, "a scalar swizzle must select one component");
+        return 0;
+      }
+      self->writer.Inst(spirv::kOpCompositeExtract, {type, id, source, indices[0]});
+    } else {
+      std::vector<uint32_t> operands = {type, id, source, source};
+      operands.insert(operands.end(), indices.begin(), indices.end());
+      self->writer.Inst(spirv::kOpVectorShuffle, operands);
+    }
+    return id;
+  }
+
+  uint32_t operator()(const BinaryData& data) const {
+    if (data.args.size() != 2) {
+      Fail(error, "a binary expression needs two operands");
+      return 0;
+    }
+    const auto left = self->EmitValueAsValue(program, data.args[0], error);
+    const auto right = self->EmitValueAsValue(program, data.args[1], error);
+    if (left == 0 || right == 0) {
+      return 0;
+    }
+    const auto type = self->TypeId(expr.type, error);
+    if (type == 0) {
+      return 0;
+    }
+    uint16_t opcode = 0;
+    const auto leftType = program.values[data.args[0]].type;
+    const auto rightType = program.values[data.args[1]].type;
+    if (data.op == IRBinaryOp::Min || data.op == IRBinaryOp::Max) {
+      if (!IsFloatVector(leftType) || leftType != rightType || leftType != expr.type) {
+        Fail(error, "a float min or max needs two operands of the same float type");
+        return 0;
+      }
+      return self->EmitFloatMinMax(expr, left, right, error);
+    }
+    uint32_t vectorOperand = left;
+    uint32_t scalarOperand = right;
+    uint32_t leftOperand = left;
+    uint32_t rightOperand = right;
+    if (leftType == SLType::Int && rightType == SLType::Int && expr.type == SLType::Int) {
+      switch (data.op) {
+        case IRBinaryOp::Add:
+          opcode = spirv::kOpIAdd;
+          break;
+        case IRBinaryOp::Sub:
+          opcode = spirv::kOpISub;
+          break;
+        case IRBinaryOp::Mul:
+          opcode = spirv::kOpIMul;
+          break;
+        case IRBinaryOp::Div:
+          opcode = spirv::kOpSDiv;
+          break;
+        default:
+          break;
+      }
+    } else if (data.op == IRBinaryOp::Mul && IsFloatVectorType(leftType) &&
+               rightType == SLType::Float) {
+      opcode = spirv::kOpVectorTimesScalar;
+    } else if (data.op == IRBinaryOp::Mul && leftType == SLType::Float &&
+               IsFloatVectorType(rightType)) {
+      opcode = spirv::kOpVectorTimesScalar;
+      vectorOperand = right;
+      scalarOperand = left;
+    } else if (leftType == SLType::Float3x3 && rightType == SLType::Float3 &&
+               data.op == IRBinaryOp::Mul) {
+      opcode = spirv::kOpMatrixTimesVector;
+    } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
+      if (leftType != rightType) {
+        if (expr.type == leftType && rightType == SLType::Float) {
+          rightOperand = self->SplatScalar(right, leftType, error);
+          if (rightOperand == 0) {
+            return 0;
+          }
+        } else if (expr.type == rightType && leftType == SLType::Float) {
+          leftOperand = self->SplatScalar(left, rightType, error);
+          if (leftOperand == 0) {
+            return 0;
+          }
+        } else {
+          Fail(error, "the binary operands have incompatible float types");
+          return 0;
+        }
+      }
+      switch (data.op) {
+        case IRBinaryOp::Add:
+          opcode = spirv::kOpFAdd;
+          break;
+        case IRBinaryOp::Sub:
+          opcode = spirv::kOpFSub;
+          break;
+        case IRBinaryOp::Mul:
+          opcode = spirv::kOpFMul;
+          break;
+        case IRBinaryOp::Div:
+          opcode = spirv::kOpFDiv;
+          break;
+        default:
+          break;
+      }
+    }
+    if (opcode == 0) {
+      Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
+      return 0;
+    }
+    self->writer.Sink(&self->writer.func);
+    const auto id = self->writer.NewId();
+    if (opcode == spirv::kOpVectorTimesScalar) {
+      self->writer.Inst(opcode, {type, id, vectorOperand, scalarOperand});
+    } else {
+      self->writer.Inst(opcode, {type, id, leftOperand, rightOperand});
+    }
+    return id;
+  }
+};
+
 uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& expr,
                                       ValueID resultId, std::string* error) {
-  switch (ExprKindOf(expr)) {
-    case IRExprKind::ConstantFloat:
-    case IRExprKind::ConstantInt:
-      return ConstantId(expr, error);
-    case IRExprKind::Convert: {
-      if (ExprArgs(expr).size() != 1) {
-        Fail(error, "a conversion needs one source");
-        return 0;
-      }
-      const auto sourceType = program.values[ExprArgs(expr)[0]].type;
-      if (sourceType == expr.type) {
-        return EmitValueAsValue(program, ExprArgs(expr)[0], error);
-      }
-      uint16_t opcode = 0;
-      if (sourceType == SLType::Int && expr.type == SLType::Float) {
-        opcode = spirv::kOpConvertSToF;
-      } else if (sourceType == SLType::Float && expr.type == SLType::Int) {
-        opcode = spirv::kOpConvertFToS;
-      }
-      if (opcode == 0) {
-        Fail(error, "the conversion is not supported by the SPIR-V builder yet");
-        return 0;
-      }
-      const auto source = EmitValueAsValue(program, ExprArgs(expr)[0], error);
-      if (source == 0) {
-        return 0;
-      }
-      const auto targetType = TypeId(expr.type, error);
-      if (targetType == 0) {
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      writer.Inst(opcode, {targetType, id, source});
-      return id;
-    }
-    case IRExprKind::Index: {
-      if (ExprArgs(expr).size() != 2) {
-        Fail(error, "an array element needs an array and an index");
-        return 0;
-      }
-      if (!EnsureUniformBlock(program, error)) {
-        return 0;
-      }
-      const auto& array = program.values[ExprArgs(expr)[0]];
-      const auto member = uniformMemberIndices.find(array.debugName);
-      if (member == uniformMemberIndices.end()) {
-        Fail(error, "the array element reads a value that is not a uniform array");
-        return 0;
-      }
-      const auto memberId = IntConstantId(static_cast<int32_t>(member->second), error);
-      const auto elementType = TypeId(expr.type, error);
-      const auto elementPointer = PointerTypeId(expr.type, spirv::kStorageUniform, error);
-      if (memberId == 0 || elementType == 0 || elementPointer == 0) {
-        return 0;
-      }
-      uint32_t indexId = 0;
-      if (!EmitValue(program, ExprArgs(expr)[1], &indexId, error)) {
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto accessId = writer.NewId();
-      writer.Inst(spirv::kOpAccessChain,
-                  {elementPointer, accessId, uniformBlockVariableId, memberId, indexId});
-      const auto loadId = writer.NewId();
-      writer.Inst(spirv::kOpLoad, {elementType, loadId, accessId});
-      return loadId;
-    }
-    case IRExprKind::Builtin: {
-      if (stage != ShaderStage::Fragment ||
-          ExprData<BuiltinData>(expr)->builtin != IRBuiltin::FragCoord) {
-        Fail(error, "the builtin read is not supported by the SPIR-V builder yet");
-        return 0;
-      }
-      const auto type = TypeId(expr.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      writer.Inst(spirv::kOpLoad, {type, id, fragCoordId});
-      return id;
-    }
-    case IRExprKind::TextureSample: {
-      if (stage != ShaderStage::Fragment) {
-        Fail(error, "implicit-lod texture sampling is only available in fragment shaders");
-        return 0;
-      }
-      if (ExprArgs(expr).size() != 2) {
-        Fail(error, "a texture sample needs a sampler and a coordinate");
-        return 0;
-      }
-      const auto sampledImage = LoadSampler(program, ExprArgs(expr)[0], error);
-      uint32_t coordinate = 0;
-      if (sampledImage == 0 || !EmitValue(program, ExprArgs(expr)[1], &coordinate, error)) {
-        return 0;
-      }
-      const auto& coordinateValue = program.values[ExprArgs(expr)[1]];
-      if (coordinateValue.kind == IRValueKind::Local &&
-          coordinateValue.definingExpr == INVALID_EXPR_ID) {
-        const auto coordinateType = TypeId(coordinateValue.type, error);
-        if (coordinateType == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        const auto loaded = writer.NewId();
-        writer.Inst(spirv::kOpLoad, {coordinateType, loaded, coordinate});
-        coordinate = loaded;
-      }
-      const auto type = TypeId(expr.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      writer.Inst(spirv::kOpImageSampleImplicitLod, {type, id, sampledImage, coordinate});
-      if (ExprData<SampleData>(expr)->swizzleCode <= 0 ||
-          ExprData<SampleData>(expr)->swizzleCode > 5 || type != TypeId(SLType::Float4, error)) {
-        return id;
-      }
-      static constexpr uint32_t swizzleIndices[6][4] = {
-          {0, 1, 2, 3}, {0, 0, 0, 0}, {0, 0, 0, 3}, {0, 1, 0, 1}, {3, 3, 3, 3}, {2, 1, 0, 3},
-      };
-      const auto swizzled = writer.NewId();
-      const auto& indices = swizzleIndices[ExprData<SampleData>(expr)->swizzleCode];
-      writer.Inst(spirv::kOpVectorShuffle,
-                  {type, swizzled, id, id, indices[0], indices[1], indices[2], indices[3]});
-      return swizzled;
-    }
-    case IRExprKind::Call: {
-      const auto* desc = FindOperator(ExprData<CallData>(expr)->op);
-      if (desc == nullptr) {
-        Fail(error, "the operator is missing from the manifest");
-        return 0;
-      }
-      auto loadArgument = [&](ValueID value, uint32_t* id) {
-        if (!EmitValue(program, value, id, error)) {
-          return false;
-        }
-        const auto& irValue = program.values[value];
-        if (irValue.kind == IRValueKind::Local && irValue.definingExpr == INVALID_EXPR_ID) {
-          const auto type = TypeId(irValue.type, error);
-          if (type == 0) {
-            return false;
-          }
-          writer.Sink(&writer.func);
-          const auto loaded = writer.NewId();
-          writer.Inst(spirv::kOpLoad, {type, loaded, *id});
-          *id = loaded;
-        }
-        return true;
-      };
-      if (operatorBundle != nullptr) {
-        const auto* artifact =
-            operatorBundle->Find(ExprData<CallData>(expr)->op, OperatorBackend::SPIRV);
-        if (artifact != nullptr && artifact->spirvCount != 0) {
-          const auto functionId = ImportFunction(*desc, *artifact, error);
-          if (functionId == 0) {
-            return 0;
-          }
-          std::vector<uint32_t> arguments = {};
-          for (const auto argument : ExprArgs(expr)) {
-            uint32_t id = 0;
-            if (!loadArgument(argument, &id)) {
-              return 0;
-            }
-            arguments.push_back(id);
-          }
-          return EmitFunctionCall(resultId, expr.type, arguments, functionId, error);
-        }
-        if (!desc->includes.empty()) {
-          // An operator with source dependencies must come from its linked module: the hand-written
-          // lowering below only covers the builtins, and the missing definition would otherwise
-          // surface as an undefined function at pipeline creation.
-          return Fail(error, "the bundle carries no SPIR-V module for operator " +
-                                 std::string(desc->debugName));
-        }
-      }
-      auto arg = [&](size_t index, uint32_t* id) {
-        return index < ExprArgs(expr).size() && loadArgument(ExprArgs(expr)[index], id);
-      };
-      auto splat = [&](uint32_t scalar, SLType vectorType, uint32_t* id) {
-        const auto type = TypeId(vectorType, error);
-        if (type == 0) {
-          return false;
-        }
-        writer.Sink(&writer.func);
-        *id = writer.NewId();
-        writer.Inst(spirv::kOpCompositeConstruct, {type, *id, scalar, scalar, scalar, scalar});
-        return true;
-      };
-      auto extractScalar = [&](uint32_t source, uint32_t index, uint32_t* id) {
-        const auto type = TypeId(SLType::Float, error);
-        if (type == 0) {
-          return false;
-        }
-        writer.Sink(&writer.func);
-        *id = writer.NewId();
-        writer.Inst(spirv::kOpCompositeExtract, {type, *id, source, index});
-        return true;
-      };
-      auto extractVector = [&](uint32_t source, SLType type, const std::vector<uint32_t>& indices,
-                               uint32_t* id) {
-        const auto typeId = TypeId(type, error);
-        if (typeId == 0) {
-          return false;
-        }
-        writer.Sink(&writer.func);
-        *id = writer.NewId();
-        std::vector<uint32_t> operands = {typeId, *id, source, source};
-        operands.insert(operands.end(), indices.begin(), indices.end());
-        writer.Inst(spirv::kOpVectorShuffle, operands);
-        return true;
-      };
-      auto floatConstant = [&](float value) {
-        IRExpr constant = {};
-        constant.type = SLType::Float;
-        constant.data = FloatConstantData{FloatBits(value)};
-        return ConstantId(constant, error);
-      };
-      auto conditionType = [&](uint32_t type) {
-        if (type == TypeId(SLType::Float2, error)) {
-          return BoolVectorTypeId(2, error);
-        }
-        if (type == TypeId(SLType::Float3, error)) {
-          return BoolVectorTypeId(3, error);
-        }
-        if (type == TypeId(SLType::Float4, error)) {
-          return BoolVectorTypeId(4, error);
-        }
-        return BoolTypeId(error);
-      };
-      auto floatMin = [&](uint32_t type, uint32_t left, uint32_t right, uint32_t* result) {
-        const auto boolType = conditionType(type);
-        if (boolType == 0) {
-          return false;
-        }
-        writer.Sink(&writer.func);
-        const auto less = writer.NewId();
-        writer.Inst(spirv::kOpFOrdLessThan, {boolType, less, left, right});
-        *result = writer.NewId();
-        writer.Inst(spirv::kOpSelect, {type, *result, less, left, right});
-        return true;
-      };
-      auto floatMax = [&](uint32_t type, uint32_t left, uint32_t right, uint32_t* result) {
-        const auto boolType = conditionType(type);
-        if (boolType == 0) {
-          return false;
-        }
-        writer.Sink(&writer.func);
-        const auto greater = writer.NewId();
-        writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, greater, left, right});
-        *result = writer.NewId();
-        writer.Inst(spirv::kOpSelect, {type, *result, greater, left, right});
-        return true;
-      };
-      if (ExprData<CallData>(expr)->op == OperatorID::ColorMatrix) {
-        uint32_t color = 0;
-        uint32_t matrix = 0;
-        uint32_t translate = 0;
-        if (!arg(0, &color) || !arg(1, &matrix) || !arg(2, &translate)) {
-          return 0;
-        }
-        const auto floatType = TypeId(SLType::Float, error);
-        const auto float3 = TypeId(SLType::Float3, error);
-        const auto float4 = TypeId(SLType::Float4, error);
-        if (floatType == 0 || float3 == 0 || float4 == 0) {
-          return 0;
-        }
-        uint32_t alpha = 0;
-        uint32_t rgb = 0;
-        if (!extractScalar(color, 3, &alpha) ||
-            !extractVector(color, SLType::Float3, {0, 1, 2}, &rgb)) {
-          return 0;
-        }
-        const auto epsilon = floatConstant(1.0e-4f);
-        if (epsilon == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        uint32_t maxAlpha = 0;
-        if (!floatMax(floatType, alpha, epsilon, &maxAlpha)) {
-          return 0;
-        }
-        uint32_t alpha4 = 0;
-        uint32_t alpha3 = 0;
-        if (!splat(maxAlpha, SLType::Float4, &alpha4) ||
-            !extractVector(alpha4, SLType::Float3, {0, 1, 2}, &alpha3)) {
-          return 0;
-        }
-        const auto normalizedRgb = writer.NewId();
-        writer.Inst(spirv::kOpFDiv, {float3, normalizedRgb, rgb, alpha3});
-        const auto normalized = writer.NewId();
-        writer.Inst(spirv::kOpCompositeConstruct, {float4, normalized, normalizedRgb, alpha});
-        const auto transformed = writer.NewId();
-        writer.Inst(spirv::kOpMatrixTimesVector, {float4, transformed, matrix, normalized});
-        const auto shifted = writer.NewId();
-        writer.Inst(spirv::kOpFAdd, {float4, shifted, transformed, translate});
-        const auto zero = floatConstant(0.0f);
-        const auto one = floatConstant(1.0f);
-        if (zero == 0 || one == 0) {
-          return 0;
-        }
-        uint32_t zero4 = 0;
-        uint32_t one4 = 0;
-        if (!splat(zero, SLType::Float4, &zero4) || !splat(one, SLType::Float4, &one4)) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        uint32_t clampedLow = 0;
-        uint32_t clamped = 0;
-        if (!floatMax(float4, shifted, zero4, &clampedLow) ||
-            !floatMin(float4, clampedLow, one4, &clamped)) {
-          return 0;
-        }
-        const auto clampedRgb = writer.NewId();
-        writer.Inst(spirv::kOpVectorShuffle, {float3, clampedRgb, clamped, clamped, 0, 1, 2});
-        const auto clampedAlpha = writer.NewId();
-        writer.Inst(spirv::kOpCompositeExtract, {floatType, clampedAlpha, clamped, 3});
-        const auto premultiplied = writer.NewId();
-        writer.Inst(spirv::kOpVectorTimesScalar, {float3, premultiplied, clampedRgb, clampedAlpha});
-        const auto result = writer.NewId();
-        writer.Inst(spirv::kOpCompositeConstruct, {float4, result, premultiplied, clampedAlpha});
-        return result;
-      }
-      if (ExprData<CallData>(expr)->op == OperatorID::AlphaThreshold) {
-        uint32_t color = 0;
-        uint32_t threshold = 0;
-        if (!arg(0, &color) || !arg(1, &threshold)) {
-          return 0;
-        }
-        const auto floatType = TypeId(SLType::Float, error);
-        const auto float3 = TypeId(SLType::Float3, error);
-        const auto float4 = TypeId(SLType::Float4, error);
-        const auto boolType = BoolTypeId(error);
-        if (floatType == 0 || float3 == 0 || float4 == 0 || boolType == 0) {
-          return 0;
-        }
-        uint32_t alpha = 0;
-        uint32_t rgb = 0;
-        if (!extractScalar(color, 3, &alpha) ||
-            !extractVector(color, SLType::Float3, {0, 1, 2}, &rgb)) {
-          return 0;
-        }
-        uint32_t alpha4 = 0;
-        uint32_t alpha3 = 0;
-        if (!splat(alpha, SLType::Float4, &alpha4) ||
-            !extractVector(alpha4, SLType::Float3, {0, 1, 2}, &alpha3)) {
-          return 0;
-        }
-        const auto zero = floatConstant(0.0f);
-        const auto one = floatConstant(1.0f);
-        if (zero == 0 || one == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        const auto normalizedRgb = writer.NewId();
-        writer.Inst(spirv::kOpFDiv, {float3, normalizedRgb, rgb, alpha3});
-        const auto thresholdGreater = writer.NewId();
-        writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, thresholdGreater, threshold, alpha});
-        const auto step = writer.NewId();
-        writer.Inst(spirv::kOpSelect, {floatType, step, thresholdGreater, zero, one});
-        const auto result = writer.NewId();
-        writer.Inst(spirv::kOpCompositeConstruct, {float4, result, normalizedRgb, step});
-        uint32_t zero4 = 0;
-        uint32_t one4 = 0;
-        if (!splat(zero, SLType::Float4, &zero4) || !splat(one, SLType::Float4, &one4)) {
-          return 0;
-        }
-        uint32_t clampedLow = 0;
-        uint32_t clamped = 0;
-        if (!floatMax(float4, result, zero4, &clampedLow) ||
-            !floatMin(float4, clampedLow, one4, &clamped)) {
-          return 0;
-        }
-        const auto alphaPositive = writer.NewId();
-        writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, alphaPositive, alpha, zero});
-        const auto finalResult = writer.NewId();
-        writer.Inst(spirv::kOpSelect, {float4, finalResult, alphaPositive, clamped, zero4});
-        return finalResult;
-      }
-      if (ExprData<CallData>(expr)->op == OperatorID::ConstColor) {
-        uint32_t constColor = 0;
-        uint32_t inputColor = 0;
-        uint32_t mode = 0;
-        if (!arg(0, &constColor) || !arg(1, &inputColor) || !arg(2, &mode)) {
-          return 0;
-        }
-        const auto float4 = TypeId(SLType::Float4, error);
-        const auto boolType = BoolTypeId(error);
-        if (float4 == 0 || boolType == 0) {
-          return 0;
-        }
-        uint32_t alpha = 0;
-        uint32_t alphaSplat = 0;
-        if (!extractScalar(inputColor, 3, &alpha) || !splat(alpha, SLType::Float4, &alphaSplat)) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        const auto multiplied = writer.NewId();
-        writer.Inst(spirv::kOpFMul, {float4, multiplied, constColor, inputColor});
-        const auto alphaMultiplied = writer.NewId();
-        writer.Inst(spirv::kOpFMul, {float4, alphaMultiplied, constColor, alphaSplat});
-        const auto modeOne = IntConstantId(1, error);
-        const auto modeTwo = IntConstantId(2, error);
-        if (modeOne == 0 || modeTwo == 0) {
-          return 0;
-        }
-        const auto isModeOne = writer.NewId();
-        writer.Inst(spirv::kOpIEqual, {boolType, isModeOne, mode, modeOne});
-        const auto isModeTwo = writer.NewId();
-        writer.Inst(spirv::kOpIEqual, {boolType, isModeTwo, mode, modeTwo});
-        const auto withAlpha = writer.NewId();
-        writer.Inst(spirv::kOpSelect, {float4, withAlpha, isModeTwo, alphaMultiplied, constColor});
-        const auto result = writer.NewId();
-        writer.Inst(spirv::kOpSelect, {float4, result, isModeOne, multiplied, withAlpha});
-        return result;
-      }
-      if (ExprData<CallData>(expr)->op == OperatorID::Luma) {
-        uint32_t color = 0;
-        uint32_t kr = 0;
-        uint32_t kg = 0;
-        uint32_t kb = 0;
-        if (!arg(0, &color) || !arg(1, &kr) || !arg(2, &kg) || !arg(3, &kb)) {
-          return 0;
-        }
-        const auto float3 = TypeId(SLType::Float3, error);
-        const auto float4 = TypeId(SLType::Float4, error);
-        const auto floatType = TypeId(SLType::Float, error);
-        if (float3 == 0 || float4 == 0 || floatType == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        const auto rgb = writer.NewId();
-        writer.Inst(spirv::kOpVectorShuffle, {float3, rgb, color, color, 0, 1, 2});
-        const auto weights = writer.NewId();
-        writer.Inst(spirv::kOpCompositeConstruct, {float3, weights, kr, kg, kb});
-        const auto luma = writer.NewId();
-        writer.Inst(spirv::kOpDot, {floatType, luma, rgb, weights});
-        const auto result = writer.NewId();
-        writer.Inst(spirv::kOpCompositeConstruct, {float4, result, luma, luma, luma, luma});
-        return result;
-      }
-      if (ExprData<CallData>(expr)->op == OperatorID::DeviceCoord) {
-        uint32_t matrix = 0;
-        uint32_t coord = 0;
-        if (!arg(0, &matrix) || !arg(1, &coord)) {
-          return 0;
-        }
-        const auto float3 = TypeId(SLType::Float3, error);
-        const auto float2 = TypeId(SLType::Float2, error);
-        if (float3 == 0 || float2 == 0) {
-          return 0;
-        }
-        IRExpr oneExpr = {};
-        oneExpr.type = SLType::Float;
-        oneExpr.data = FloatConstantData{FloatBits(1.0f)};
-        const auto one = ConstantId(oneExpr, error);
-        if (one == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        const auto position = writer.NewId();
-        writer.Inst(spirv::kOpCompositeConstruct, {float3, position, coord, one});
-        const auto transformed = writer.NewId();
-        writer.Inst(spirv::kOpMatrixTimesVector, {float3, transformed, matrix, position});
-        const auto result = writer.NewId();
-        writer.Inst(spirv::kOpVectorShuffle, {float2, result, transformed, transformed, 0, 1});
-        return result;
-      }
-      if (ExprData<CallData>(expr)->op == OperatorID::MulAlpha ||
-          ExprData<CallData>(expr)->op == OperatorID::AlphaModulate) {
-        uint32_t first = 0;
-        uint32_t second = 0;
-        if (!arg(0, &first) || !arg(1, &second)) {
-          return 0;
-        }
-        const auto alphaSource =
-            ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? second : first;
-        const auto colorSource =
-            ExprData<CallData>(expr)->op == OperatorID::MulAlpha ? first : second;
-        uint32_t alpha = 0;
-        uint32_t splatted = 0;
-        if (!extractScalar(alphaSource, 3, &alpha) || !splat(alpha, SLType::Float4, &splatted)) {
-          return 0;
-        }
-        const auto float4 = TypeId(SLType::Float4, error);
-        if (float4 == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        const auto result = writer.NewId();
-        writer.Inst(spirv::kOpFMul, {float4, result, colorSource, splatted});
-        return result;
-      }
-      if (ExprData<CallData>(expr)->op == OperatorID::Clamp) {
-        uint32_t value = 0;
-        uint32_t low = 0;
-        uint32_t high = 0;
-        if (!arg(0, &value) || !arg(1, &low) || !arg(2, &high)) {
-          return 0;
-        }
-        const auto type = TypeId(expr.type, error);
-        if (type == 0) {
-          return 0;
-        }
-        uint32_t low4 = 0;
-        uint32_t high4 = 0;
-        if (!splat(low, SLType::Float4, &low4) || !splat(high, SLType::Float4, &high4)) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        uint32_t upper = 0;
-        uint32_t result = 0;
-        if (!floatMax(type, value, low4, &upper) || !floatMin(type, upper, high4, &result)) {
-          return 0;
-        }
-        return result;
-      }
-      Fail(error, std::string("the operator '") + desc->debugName + "' has no SPIR-V lowering yet");
-      return 0;
-    }
-    case IRExprKind::Construct: {
-      std::vector<uint32_t> args = {};
-      for (const auto argument : ExprArgs(expr)) {
-        const auto id = EmitValueAsValue(program, argument, error);
-        if (id == 0) {
-          return 0;
-        }
-        args.push_back(id);
-      }
-      const auto type = TypeId(expr.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      const auto dimension = MatrixDimension(expr.type);
-      if (dimension != 0 && args.size() == dimension * dimension) {
-        // SPIR-V takes a matrix as its columns, never as a flat list of scalars, so a
-        // matN(a, b, ...) constructor packs each column first. GLSL spells the arguments
-        // column-major, which is the same order the columns are built in.
-        const auto columnType = TypeId(MatrixColumnType(expr.type), error);
-        if (columnType == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        std::vector<uint32_t> columns = {};
-        for (size_t column = 0; column < dimension; ++column) {
-          const auto columnId = writer.NewId();
-          std::vector<uint32_t> columnOperands = {columnType, columnId};
-          for (size_t row = 0; row < dimension; ++row) {
-            columnOperands.push_back(args[column * dimension + row]);
-          }
-          writer.Inst(spirv::kOpCompositeConstruct, columnOperands);
-          columns.push_back(columnId);
-        }
-        const auto matrixId = writer.NewId();
-        std::vector<uint32_t> matrixOperands = {type, matrixId};
-        matrixOperands.insert(matrixOperands.end(), columns.begin(), columns.end());
-        writer.Inst(spirv::kOpCompositeConstruct, matrixOperands);
-        return matrixId;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      std::vector<uint32_t> operands = {type, id};
-      operands.insert(operands.end(), args.begin(), args.end());
-      writer.Inst(spirv::kOpCompositeConstruct, operands);
-      return id;
-    }
-    case IRExprKind::Swizzle: {
-      if (ExprArgs(expr).size() != 1 || ExprData<SwizzleData>(expr)->mask.count == 0) {
-        Fail(error, "a swizzle needs one source and a swizzle spelling");
-        return 0;
-      }
-      const auto source = EmitValueAsValue(program, ExprArgs(expr)[0], error);
-      if (source == 0) {
-        return 0;
-      }
-      std::vector<uint32_t> indices = {};
-      for (size_t index = 0; index < ExprData<SwizzleData>(expr)->mask.count; ++index) {
-        const auto component = ExprData<SwizzleData>(expr)->mask.components[index];
-        if (component > 3) {
-          Fail(error, "the swizzle contains an unsupported component");
-          return 0;
-        }
-        indices.push_back(component);
-      }
-      const auto type = TypeId(expr.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      if (expr.type == SLType::Float) {
-        if (indices.size() != 1) {
-          Fail(error, "a scalar swizzle must select one component");
-          return 0;
-        }
-        writer.Inst(spirv::kOpCompositeExtract, {type, id, source, indices[0]});
-      } else {
-        std::vector<uint32_t> operands = {type, id, source, source};
-        operands.insert(operands.end(), indices.begin(), indices.end());
-        writer.Inst(spirv::kOpVectorShuffle, operands);
-      }
-      return id;
-    }
-    case IRExprKind::Binary: {
-      if (ExprArgs(expr).size() != 2) {
-        Fail(error, "a binary expression needs two operands");
-        return 0;
-      }
-      const auto left = EmitValueAsValue(program, ExprArgs(expr)[0], error);
-      const auto right = EmitValueAsValue(program, ExprArgs(expr)[1], error);
-      if (left == 0 || right == 0) {
-        return 0;
-      }
-      const auto type = TypeId(expr.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      uint16_t opcode = 0;
-      const auto leftType = program.values[ExprArgs(expr)[0]].type;
-      const auto rightType = program.values[ExprArgs(expr)[1]].type;
-      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ||
-          ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
-        if (!IsFloatVector(leftType) || leftType != rightType || leftType != expr.type) {
-          Fail(error, "a float min or max needs two operands of the same float type");
-          return 0;
-        }
-        return EmitFloatMinMax(expr, left, right, error);
-      }
-      uint32_t vectorOperand = left;
-      uint32_t scalarOperand = right;
-      uint32_t leftOperand = left;
-      uint32_t rightOperand = right;
-      if (leftType == SLType::Int && rightType == SLType::Int && expr.type == SLType::Int) {
-        switch (ExprData<BinaryData>(expr)->op) {
-          case IRBinaryOp::Add:
-            opcode = spirv::kOpIAdd;
-            break;
-          case IRBinaryOp::Sub:
-            opcode = spirv::kOpISub;
-            break;
-          case IRBinaryOp::Mul:
-            opcode = spirv::kOpIMul;
-            break;
-          case IRBinaryOp::Div:
-            opcode = spirv::kOpSDiv;
-            break;
-          default:
-            break;
-        }
-      } else if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul && IsFloatVectorType(leftType) &&
-                 rightType == SLType::Float) {
-        opcode = spirv::kOpVectorTimesScalar;
-      } else if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul && leftType == SLType::Float &&
-                 IsFloatVectorType(rightType)) {
-        opcode = spirv::kOpVectorTimesScalar;
-        vectorOperand = right;
-        scalarOperand = left;
-      } else if (leftType == SLType::Float3x3 && rightType == SLType::Float3 &&
-                 ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul) {
-        opcode = spirv::kOpMatrixTimesVector;
-      } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
-        if (leftType != rightType) {
-          if (expr.type == leftType && rightType == SLType::Float) {
-            rightOperand = SplatScalar(right, leftType, error);
-            if (rightOperand == 0) {
-              return 0;
-            }
-          } else if (expr.type == rightType && leftType == SLType::Float) {
-            leftOperand = SplatScalar(left, rightType, error);
-            if (leftOperand == 0) {
-              return 0;
-            }
-          } else {
-            Fail(error, "the binary operands have incompatible float types");
-            return 0;
-          }
-        }
-        switch (ExprData<BinaryData>(expr)->op) {
-          case IRBinaryOp::Add:
-            opcode = spirv::kOpFAdd;
-            break;
-          case IRBinaryOp::Sub:
-            opcode = spirv::kOpFSub;
-            break;
-          case IRBinaryOp::Mul:
-            opcode = spirv::kOpFMul;
-            break;
-          case IRBinaryOp::Div:
-            opcode = spirv::kOpFDiv;
-            break;
-          default:
-            break;
-        }
-      }
-      if (opcode == 0) {
-        Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      if (opcode == spirv::kOpVectorTimesScalar) {
-        writer.Inst(opcode, {type, id, vectorOperand, scalarOperand});
-      } else {
-        writer.Inst(opcode, {type, id, leftOperand, rightOperand});
-      }
-      return id;
-    }
-    default:
-      Fail(error, "this expression kind is not supported by the phase-2 SPIR-V builder");
-      return 0;
-  }
+  return VisitExpr(expr, SPIRVPayloadEmitter{this, program, expr, resultId, error});
 }
 
 bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint32_t* resultId,

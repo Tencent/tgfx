@@ -61,8 +61,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   if (hasColors) {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   } else {
-    colorUniformValue =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   }
 
   // Handle coverage for anti-aliasing

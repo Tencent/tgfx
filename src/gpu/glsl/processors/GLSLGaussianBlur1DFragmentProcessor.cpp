@@ -67,14 +67,12 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots. The set registers for every program form (the linked call and
   // the inline loop both read it through tgfxKernelWeight), so it runs before the path split.
-  const auto tapStepValue =
-      irForUniforms->AddOpUniform("tapStep", SLType::Float2, ShaderStage::Fragment);
-  const auto tapRadiusValue =
-      irForUniforms->AddOpUniform("tapRadius", SLType::Int, ShaderStage::Fragment);
+  const auto tapStepValue = FragmentUniform(irForUniforms, "tapStep", SLType::Float2);
+  const auto tapRadiusValue = FragmentUniform(irForUniforms, "tapRadius", SLType::Int);
   ValueID kernelSlots[KERNEL_VEC4_COUNT] = {};
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
-    kernelSlots[index] = irForUniforms->AddOpUniform("kernelSlot" + std::to_string(index),
-                                                     SLType::Float4, ShaderStage::Fragment);
+    kernelSlots[index] =
+        FragmentUniform(irForUniforms, "kernelSlot" + std::to_string(index), SLType::Float4);
   }
 
   // The tap loop expresses itself as one call when the child's whole composition is a single

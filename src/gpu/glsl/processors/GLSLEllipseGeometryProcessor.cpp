@@ -18,6 +18,7 @@
 
 #include "GLSLEllipseGeometryProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<EllipseGeometryProcessor> EllipseGeometryProcessor::Make(
@@ -45,8 +46,7 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }

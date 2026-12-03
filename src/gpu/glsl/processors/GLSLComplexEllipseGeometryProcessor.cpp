@@ -18,6 +18,7 @@
 
 #include "GLSLComplexEllipseGeometryProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<ComplexEllipseGeometryProcessor> ComplexEllipseGeometryProcessor::Make(
@@ -52,8 +53,7 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -98,14 +98,12 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
     }
     const auto coverageValue = ComplexEllipseCoverageOp::Emit(
-        ir,  offsetsIn, radiiIn, edgeDistIn, strokeWidthIn,
-        ir->CreateIntConstant(stroke ? 1 : 0));
+        ir, offsetsIn, radiiIn, edgeDistIn, strokeWidthIn, ir->CreateIntConstant(stroke ? 1 : 0));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
     const auto coverageOutput = args.coverageOutput;
     ir->StoreOutput(coverageOutput, coverage4);
   }
-
 }
 
 void GLSLComplexEllipseGeometryProcessor::setData(UniformData* vertexUniformData,

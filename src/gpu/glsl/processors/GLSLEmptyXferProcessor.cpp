@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLEmptyXferProcessor.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
@@ -39,7 +40,7 @@ void GLSLEmptyXferProcessor::emitCode(const EmitArgs& args) const {
       const auto one = args.irBuilder->CreateConstant(1.0f);
       inputCoverage = args.irBuilder->CreateConstruct(SLType::Float4, {one, one, one, one});
     }
-    const auto result = args.irBuilder->CreateBinary(IRBinaryOp::Mul, inputColor, inputCoverage);
+    const auto result = Mul(args.irBuilder, inputColor, inputCoverage);
     args.irBuilder->StoreOutput(args.outputValue, result);
   }
 }

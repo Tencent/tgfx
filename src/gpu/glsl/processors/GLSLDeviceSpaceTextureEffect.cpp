@@ -18,6 +18,7 @@
 
 #include "GLSLDeviceSpaceTextureEffect.h"
 #include "gpu/ProgramBuilder.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -39,8 +40,7 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   ValueID deviceCoordMatrixValue = INVALID_VALUE_ID;
   {
 
-    deviceCoordMatrixValue =
-        args.irBuilder->AddOpUniform("DeviceCoordMatrix", SLType::Float3x3, ShaderStage::Fragment);
+    deviceCoordMatrixValue = FragmentUniform(args.irBuilder, "DeviceCoordMatrix", SLType::Float3x3);
   }
   const auto& sampler = (*args.textureSamplers)[0];
   const int swizzleCode = ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(sampler));
@@ -59,8 +59,7 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
       return;
     }
     const auto matrixValue = deviceCoordMatrixValue;
-    const auto fragCoordValue = args.irBuilder->CreateBuiltin(IRBuiltin::FragCoord);
-    const auto xyValue = args.irBuilder->CreateSwizzle(fragCoordValue, "xy");
+    const auto xyValue = FragCoordXY(args.irBuilder);
     const auto deviceCoordValue =
         args.irBuilder->CreateCall(OperatorID::DeviceCoord, {matrixValue, xyValue}, "deviceCoord");
     const auto deviceReadValue = args.irBuilder->CreateTextureSample(samplerValue, deviceCoordValue,

@@ -18,6 +18,7 @@
 
 #include "GLSLAlphaThresholdFragmentProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -31,8 +32,7 @@ void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->ReportMissing("input or output value");
     return;
   }
-  const auto thresholdValue =
-      args.irBuilder->AddOpUniform("threshold", SLType::Float, ShaderStage::Fragment);
+  const auto thresholdValue = FragmentUniform(args.irBuilder, "threshold", SLType::Float);
   const auto result = AlphaThresholdOp::Emit(args.irBuilder, args.inputValue, thresholdValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }

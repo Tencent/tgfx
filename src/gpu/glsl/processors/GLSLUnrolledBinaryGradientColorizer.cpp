@@ -115,10 +115,8 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
     }
     return value;
   };
-  const auto thresholds1_7 =
-      ir->AddOpUniform("thresholds1_7", SLType::Float4, ShaderStage::Fragment);
-  const auto thresholds9_13 =
-      ir->AddOpUniform("thresholds9_13", SLType::Float4, ShaderStage::Fragment);
+  const auto thresholds1_7 = FragmentUniform(ir, "thresholds1_7", SLType::Float4);
+  const auto thresholds9_13 = FragmentUniform(ir, "thresholds9_13", SLType::Float4);
   ValueID scale0_1 = INVALID_VALUE_ID;
   ValueID scale2_3 = INVALID_VALUE_ID;
   ValueID scale4_5 = INVALID_VALUE_ID;
@@ -136,52 +134,52 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
   ValueID bias12_13 = INVALID_VALUE_ID;
   ValueID bias14_15 = INVALID_VALUE_ID;
   if (intervalCount > 0) {
-    scale0_1 = ir->AddOpUniform("scale0_1", SLType::Float4, ShaderStage::Fragment);
+    scale0_1 = FragmentUniform(ir, "scale0_1", SLType::Float4);
   }
   if (intervalCount > 1) {
-    scale2_3 = ir->AddOpUniform("scale2_3", SLType::Float4, ShaderStage::Fragment);
+    scale2_3 = FragmentUniform(ir, "scale2_3", SLType::Float4);
   }
   if (intervalCount > 2) {
-    scale4_5 = ir->AddOpUniform("scale4_5", SLType::Float4, ShaderStage::Fragment);
+    scale4_5 = FragmentUniform(ir, "scale4_5", SLType::Float4);
   }
   if (intervalCount > 3) {
-    scale6_7 = ir->AddOpUniform("scale6_7", SLType::Float4, ShaderStage::Fragment);
+    scale6_7 = FragmentUniform(ir, "scale6_7", SLType::Float4);
   }
   if (intervalCount > 4) {
-    scale8_9 = ir->AddOpUniform("scale8_9", SLType::Float4, ShaderStage::Fragment);
+    scale8_9 = FragmentUniform(ir, "scale8_9", SLType::Float4);
   }
   if (intervalCount > 5) {
-    scale10_11 = ir->AddOpUniform("scale10_11", SLType::Float4, ShaderStage::Fragment);
+    scale10_11 = FragmentUniform(ir, "scale10_11", SLType::Float4);
   }
   if (intervalCount > 6) {
-    scale12_13 = ir->AddOpUniform("scale12_13", SLType::Float4, ShaderStage::Fragment);
+    scale12_13 = FragmentUniform(ir, "scale12_13", SLType::Float4);
   }
   if (intervalCount > 7) {
-    scale14_15 = ir->AddOpUniform("scale14_15", SLType::Float4, ShaderStage::Fragment);
+    scale14_15 = FragmentUniform(ir, "scale14_15", SLType::Float4);
   }
   if (intervalCount > 0) {
-    bias0_1 = ir->AddOpUniform("bias0_1", SLType::Float4, ShaderStage::Fragment);
+    bias0_1 = FragmentUniform(ir, "bias0_1", SLType::Float4);
   }
   if (intervalCount > 1) {
-    bias2_3 = ir->AddOpUniform("bias2_3", SLType::Float4, ShaderStage::Fragment);
+    bias2_3 = FragmentUniform(ir, "bias2_3", SLType::Float4);
   }
   if (intervalCount > 2) {
-    bias4_5 = ir->AddOpUniform("bias4_5", SLType::Float4, ShaderStage::Fragment);
+    bias4_5 = FragmentUniform(ir, "bias4_5", SLType::Float4);
   }
   if (intervalCount > 3) {
-    bias6_7 = ir->AddOpUniform("bias6_7", SLType::Float4, ShaderStage::Fragment);
+    bias6_7 = FragmentUniform(ir, "bias6_7", SLType::Float4);
   }
   if (intervalCount > 4) {
-    bias8_9 = ir->AddOpUniform("bias8_9", SLType::Float4, ShaderStage::Fragment);
+    bias8_9 = FragmentUniform(ir, "bias8_9", SLType::Float4);
   }
   if (intervalCount > 5) {
-    bias10_11 = ir->AddOpUniform("bias10_11", SLType::Float4, ShaderStage::Fragment);
+    bias10_11 = FragmentUniform(ir, "bias10_11", SLType::Float4);
   }
   if (intervalCount > 6) {
-    bias12_13 = ir->AddOpUniform("bias12_13", SLType::Float4, ShaderStage::Fragment);
+    bias12_13 = FragmentUniform(ir, "bias12_13", SLType::Float4);
   }
   if (intervalCount > 7) {
-    bias14_15 = ir->AddOpUniform("bias14_15", SLType::Float4, ShaderStage::Fragment);
+    bias14_15 = FragmentUniform(ir, "bias14_15", SLType::Float4);
   }
   const auto result = UnrolledBinaryGradientOp::Emit(
       ir, args.inputValue, ir->CreateIntConstant(intervalCount), uniformValue(scale0_1),

@@ -64,8 +64,8 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   auto emitBlend = [&](BlendMode blendMode, ValueID src, ValueID dst) -> ValueID {
     const auto srcAlpha = ir->CreateSwizzle(src, "aaaa");
     const auto dstAlpha = ir->CreateSwizzle(dst, "aaaa");
-    const auto dstSrcAlpha = ir->CreateBinary(IRBinaryOp::Mul, dst, srcAlpha);
-    const auto srcDstAlpha = ir->CreateBinary(IRBinaryOp::Mul, src, dstAlpha);
+    const auto dstSrcAlpha = Mul(ir, dst, srcAlpha);
+    const auto srcDstAlpha = Mul(ir, src, dstAlpha);
     switch (blendMode) {
       EMIT_XP_CASE(Clear)
       EMIT_XP_CASE(Src)

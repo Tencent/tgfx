@@ -44,14 +44,12 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
 
   const auto matrixUniform =
       args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
-  const auto colorUniform =
-      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+  const auto colorUniform = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   // The position's transform lives in the IR block below; the text path is gone.
   auto edgeVarying = varyingHandler->addVarying("EdgeDistance", SLType::Float);
   // The coverage scale registers before the transform walk, the same position the retired
   // EnsureUniforms call held, so the uniform block order stays put.
-  const auto coverageScaleValue =
-      args.irBuilder->AddOpUniform("coverageScale", SLType::Float, ShaderStage::Fragment);
+  const auto coverageScaleValue = FragmentUniform(args.irBuilder, "coverageScale", SLType::Float);
   const std::string positionName = "transformedPosition";
   emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(positionName, SLType::Float2));
 

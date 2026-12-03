@@ -18,6 +18,7 @@
 
 #include "GeometryProcessor.h"
 #include "gpu/emit/CoordinateBinder.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
@@ -102,7 +103,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
       const auto matrix = uniValue;
       const auto one = args.irBuilder->CreateConstant(1.0f);
       const auto position = args.irBuilder->CreateConstruct(SLType::Float3, {source, one});
-      const auto transformed = args.irBuilder->CreateBinary(IRBinaryOp::Mul, matrix, position);
+      const auto transformed = Mul(args.irBuilder, matrix, position);
       const auto coord =
           hasPerspective ? transformed : args.irBuilder->CreateSwizzle(transformed, "xy");
       args.irBuilder->StoreVarying({varying.value(), ""}, coord);
@@ -132,8 +133,8 @@ void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position
   }
   const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
   const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, positionValue, adjustXZ);
-  const auto shifted = ir->CreateBinary(IRBinaryOp::Add, scaled, adjustYW);
+  const auto scaled = Mul(ir, positionValue, adjustXZ);
+  const auto shifted = Add(ir, scaled, adjustYW);
   const auto zero = ir->CreateConstant(0.0f);
   const auto one = ir->CreateConstant(1.0f);
   const auto position4 = ir->CreateConstruct(SLType::Float4, {shifted, zero, one});

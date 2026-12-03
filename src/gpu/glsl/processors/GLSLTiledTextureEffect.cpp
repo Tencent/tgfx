@@ -59,7 +59,7 @@ ValueID ScaleCoordIR(ProgramIRBuilder* ir, ValueID coord, ValueID dimensions) {
   if (dimensions == INVALID_VALUE_ID) {
     return coord;
   }
-  return ir->CreateBinary(IRBinaryOp::Mul, coord, dimensions);
+  return Mul(ir, coord, dimensions);
 }
 
 ValueID AxisClampIR(ProgramIRBuilder* ir, ValueID coord, ValueID clampRect, const char* low,
@@ -268,17 +268,16 @@ GLSLTiledTextureEffect::UniformIds GLSLTiledTextureEffect::initUniform(
     const bool useClamp[2]) const {
   UniformIds ids = {};
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
-    ids.subset = args.irBuilder->AddOpUniform("Subset", SLType::Float4, ShaderStage::Fragment);
+    ids.subset = FragmentUniform(args.irBuilder, "Subset", SLType::Float4);
   }
   if (useClamp[0] || useClamp[1]) {
-    ids.clamp = args.irBuilder->AddOpUniform("Clamp", SLType::Float4, ShaderStage::Fragment);
+    ids.clamp = FragmentUniform(args.irBuilder, "Clamp", SLType::Float4);
   }
   bool unormCoordsRequiredForShaderMode = ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
                                           ShaderModeRequiresUnormCoord(sampling.shaderModeY);
   bool sampleCoordsMustBeNormalized = textureView->getTexture()->type() != TextureType::Rectangle;
   if (unormCoordsRequiredForShaderMode && sampleCoordsMustBeNormalized) {
-    ids.dimensions =
-        args.irBuilder->AddOpUniform("Dimension", SLType::Float2, ShaderStage::Fragment);
+    ids.dimensions = FragmentUniform(args.irBuilder, "Dimension", SLType::Float2);
   }
   return ids;
 }

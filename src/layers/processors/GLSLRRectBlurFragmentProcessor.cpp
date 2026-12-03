@@ -51,11 +51,10 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   const auto halfSizeOverSigmaValue =
-      args.irBuilder->AddOpUniform("HalfSizeOverSigma", SLType::Float2, ShaderStage::Fragment);
+      FragmentUniform(args.irBuilder, "HalfSizeOverSigma", SLType::Float2);
   const auto cornerOverSigmaValue =
-      args.irBuilder->AddOpUniform("CornerOverSigma", SLType::Float2, ShaderStage::Fragment);
-  const auto colorValue =
-      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+      FragmentUniform(args.irBuilder, "CornerOverSigma", SLType::Float2);
+  const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
@@ -82,9 +81,9 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   const auto coverageVec =
       ir->CreateConstruct(SLType::Float4, {coverage, coverage, coverage, coverage});
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, color, coverageVec);
+  const auto scaled = Mul(ir, color, coverageVec);
   const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");
-  const auto result = ir->CreateBinary(IRBinaryOp::Mul, scaled, inputAlpha);
+  const auto result = Mul(ir, scaled, inputAlpha);
   ir->StoreOutput(args.outputValue, result);
 }
 

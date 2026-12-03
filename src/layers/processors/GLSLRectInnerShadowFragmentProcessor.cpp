@@ -45,11 +45,10 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   const auto maskHalfOverSigmaValue =
-      args.irBuilder->AddOpUniform("MaskHalfOverSigma", SLType::Float2, ShaderStage::Fragment);
+      FragmentUniform(args.irBuilder, "MaskHalfOverSigma", SLType::Float2);
   const auto shadowHalfSizeValue =
-      args.irBuilder->AddOpUniform("ShadowHalfSize", SLType::Float2, ShaderStage::Fragment);
-  const auto colorValue =
-      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+      FragmentUniform(args.irBuilder, "ShadowHalfSize", SLType::Float2);
+  const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
 
   const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]);
@@ -72,7 +71,7 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf);
   const auto maskCoverageVec =
       ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
-  const auto coverage = ir->CreateBinary(IRBinaryOp::Mul, inverted, maskCoverageVec);
+  const auto coverage = Mul(ir, inverted, maskCoverageVec);
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.
@@ -80,9 +79,9 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   if (inputValue == INVALID_VALUE_ID) {
     inputValue = ConstantVec4(ir, 1.0f);
   }
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, color, coverage);
+  const auto scaled = Mul(ir, color, coverage);
   const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");
-  const auto result = ir->CreateBinary(IRBinaryOp::Mul, scaled, inputAlpha);
+  const auto result = Mul(ir, scaled, inputAlpha);
   ir->StoreOutput(args.outputValue, result);
 }
 

@@ -18,6 +18,7 @@
 
 #include "GLSLColorMatrixFragmentProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -36,10 +37,8 @@ void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->ReportMissing("input or output value");
     return;
   }
-  const auto matrixValue =
-      args.irBuilder->AddOpUniform("matrix", SLType::Float4x4, ShaderStage::Fragment);
-  const auto vectorValue =
-      args.irBuilder->AddOpUniform("vector", SLType::Float4, ShaderStage::Fragment);
+  const auto matrixValue = FragmentUniform(args.irBuilder, "matrix", SLType::Float4x4);
+  const auto vectorValue = FragmentUniform(args.irBuilder, "vector", SLType::Float4);
   const auto result =
       ColorMatrixOp::Emit(args.irBuilder, args.inputValue, matrixValue, vectorValue);
   args.irBuilder->StoreOutput(args.outputValue, result);

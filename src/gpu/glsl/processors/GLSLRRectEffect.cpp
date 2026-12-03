@@ -19,6 +19,7 @@
 #include "GLSLRRectEffect.h"
 #include "GeneratedOperators.h"
 #include "core/utils/Log.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -64,8 +65,7 @@ void GLSLRRectEffect::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto fragCoordValue = ir->CreateBuiltin(IRBuiltin::FragCoord);
-  const auto fragCoordXY = ir->CreateSwizzle(fragCoordValue, "xy");
+  const auto fragCoordXY = FragCoordXY(ir);
   const auto stage = ShaderStage::Fragment;
   const auto rectValue = ir->AddOpUniform("rect", SLType::Float4, stage);
   const auto radiiXValue = ir->AddOpUniform("radiiX", SLType::Float4, stage);

@@ -48,8 +48,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   if (commonColor.has_value()) {
-    colorUniformValue =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -106,7 +105,7 @@ static ValueID TransformSubsetCorner(ProgramIRBuilder* ir, ValueID corner, Value
                                      bool hasPerspective) {
   const auto one = ir->CreateConstant(1.0f);
   const auto point = ir->CreateConstruct(SLType::Float3, {corner, one});
-  const auto transformed = ir->CreateBinary(IRBinaryOp::Mul, matrix, point);
+  const auto transformed = Mul(ir, matrix, point);
   const auto xy = ir->CreateSwizzle(transformed, "xy");
   if (!hasPerspective) {
     return xy;

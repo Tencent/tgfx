@@ -18,6 +18,7 @@
 
 #include "GLSLSingleIntervalGradientColorizer.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -36,9 +37,8 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
     return;
   }
   const auto t = args.irBuilder->CreateSwizzle(args.inputValue, "x");
-  const auto startValue =
-      args.irBuilder->AddOpUniform("start", SLType::Float4, ShaderStage::Fragment);
-  const auto endValue = args.irBuilder->AddOpUniform("end", SLType::Float4, ShaderStage::Fragment);
+  const auto startValue = FragmentUniform(args.irBuilder, "start", SLType::Float4);
+  const auto endValue = FragmentUniform(args.irBuilder, "end", SLType::Float4);
   const auto result = SingleGradientColorOp::Emit(args.irBuilder, t, startValue, endValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
   if (result == INVALID_VALUE_ID) {

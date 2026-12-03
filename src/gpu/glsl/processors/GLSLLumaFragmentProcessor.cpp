@@ -18,6 +18,7 @@
 
 #include "GLSLLumaFragmentProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
 
 namespace tgfx {
@@ -31,9 +32,9 @@ void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->ReportMissing("input or output value");
     return;
   }
-  const auto krValue = args.irBuilder->AddOpUniform("kr", SLType::Float, ShaderStage::Fragment);
-  const auto kgValue = args.irBuilder->AddOpUniform("kg", SLType::Float, ShaderStage::Fragment);
-  const auto kbValue = args.irBuilder->AddOpUniform("kb", SLType::Float, ShaderStage::Fragment);
+  const auto krValue = FragmentUniform(args.irBuilder, "kr", SLType::Float);
+  const auto kgValue = FragmentUniform(args.irBuilder, "kg", SLType::Float);
+  const auto kbValue = FragmentUniform(args.irBuilder, "kb", SLType::Float);
   const auto result = LumaOp::Emit(args.irBuilder, args.inputValue, krValue, kgValue, kbValue);
   args.irBuilder->StoreOutput(args.outputValue, result);
 }

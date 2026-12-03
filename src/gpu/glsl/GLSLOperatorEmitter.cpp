@@ -77,16 +77,17 @@ bool ValueName(const ProgramIR& program, const ValueNames& names, ValueID id, st
       return Fail(error, "a constant has no defining expression");
     }
     const auto& constant = program.exprs[value.definingExpr];
-    if (ExprKindOf(constant) == IRExprKind::ConstantInt) {
-      *name = std::to_string(static_cast<int32_t>(ExprData<IntConstantData>(constant)->bits));
+    if (const auto* intConstant = ExprData<IntConstantData>(constant)) {
+      *name = std::to_string(static_cast<int32_t>(intConstant->bits));
       return true;
     }
-    if (ExprKindOf(constant) != IRExprKind::ConstantFloat) {
+    const auto* floatConstant = ExprData<FloatConstantData>(constant);
+    if (floatConstant == nullptr) {
       return Fail(error, "a constant has an unsupported expression");
     }
     float valueAsFloat = 0.0f;
-    static_assert(sizeof(valueAsFloat) == sizeof(ExprData<IntConstantData>(constant)->bits));
-    std::memcpy(&valueAsFloat, &ExprData<FloatConstantData>(constant)->bits, sizeof(valueAsFloat));
+    static_assert(sizeof(valueAsFloat) == sizeof(floatConstant->bits));
+    std::memcpy(&valueAsFloat, &floatConstant->bits, sizeof(valueAsFloat));
     if (!std::isfinite(valueAsFloat)) {
       return Fail(error, "a non-finite float cannot be emitted as GLSL");
     }
@@ -121,35 +122,44 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
     return Fail(error, "an operator argument expression has no definition");
   }
   const auto& expr = program.exprs[value.definingExpr];
-  switch (ExprKindOf(expr)) {
-    case IRExprKind::Swizzle: {
+  // One overload per payload type: a new payload type without an overload fails the compile here.
+  struct PayloadPrinter {
+    const ProgramIR& program;
+    const ValueNames& names;
+    const IRExpr& expr;
+    ValueID id = INVALID_VALUE_ID;
+    ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
+    std::string* expression = nullptr;
+    std::string* error = nullptr;
+
+    bool operator()(const SwizzleData& data) const {
       std::string source = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &source, error,
-                                          language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, names, data.args[0], &source, error, language)) {
         return false;
       }
-      *expression = source + "." + SwizzleText(ExprData<SwizzleData>(expr)->mask);
+      *expression = source + "." + SwizzleText(data.mask);
       return true;
     }
-    case IRExprKind::Construct: {
+
+    bool operator()(const ConstructData& data) const {
       const char* typeName = ValueTypeName(language, expr.type);
       if (typeName == nullptr) {
         return Fail(error, "a construct expression has no GLSL type");
       }
-      std::vector<std::string> args(ExprArgs(expr).size());
+      std::vector<std::string> args(data.args.size());
       bool sameArgument = true;
-      for (size_t index = 0; index < ExprArgs(expr).size(); ++index) {
-        if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[index], &args[index],
-                                            error, language)) {
+      for (size_t index = 0; index < data.args.size(); ++index) {
+        if (!GLSLOperatorEmitter::EmitValue(program, names, data.args[index], &args[index], error,
+                                            language)) {
           return false;
         }
-        if (index != 0 && ExprArgs(expr)[index] != ExprArgs(expr)[0]) {
+        if (index != 0 && data.args[index] != data.args[0]) {
           sameArgument = false;
         }
       }
       std::string out = typeName;
       out += "(";
-      if (ExprArgs(expr).empty()) {
+      if (data.args.empty()) {
         return Fail(error, "a construct expression has no arguments");
       }
       // GLSL, MSL and WGSL splat a single argument across the constructor's components; HLSL has
@@ -169,13 +179,13 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
       *expression = std::move(out);
       return true;
     }
-    case IRExprKind::Convert: {
-      if (ExprArgs(expr).size() != 1) {
+
+    bool operator()(const ConvertData& data) const {
+      if (data.args.size() != 1) {
         return Fail(error, "a conversion needs one source");
       }
       std::string source = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &source, error,
-                                          language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, names, data.args[0], &source, error, language)) {
         return false;
       }
       // The conversion cast is the type name itself in every language, so the shared table
@@ -187,48 +197,43 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
       *expression = std::string(typeName) + "(" + source + ")";
       return true;
     }
-    case IRExprKind::Index: {
-      if (ExprArgs(expr).size() != 2) {
+
+    bool operator()(const IndexData& data) const {
+      if (data.args.size() != 2) {
         return Fail(error, "an array element needs an array and an index");
       }
       std::string base = {};
       std::string element = {};
-      if (!ValueName(program, names, ExprArgs(expr)[0], &base, error, language) ||
-          !GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[1], &element, error,
+      if (!ValueName(program, names, data.args[0], &base, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, data.args[1], &element, error,
                                           language)) {
         return false;
       }
       *expression = base + "[" + element + "]";
       return true;
     }
-    case IRExprKind::Binary: {
+
+    bool operator()(const BinaryData& data) const {
       std::string left = {};
       std::string right = {};
-      if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &left, error,
-                                          language) ||
-          !GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[1], &right, error,
-                                          language)) {
+      if (!GLSLOperatorEmitter::EmitValue(program, names, data.args[0], &left, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, data.args[1], &right, error, language)) {
         return false;
       }
-      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ||
-          ExprData<BinaryData>(expr)->op == IRBinaryOp::Max) {
+      if (data.op == IRBinaryOp::Min || data.op == IRBinaryOp::Max) {
         *expression =
-            std::string(ExprData<BinaryData>(expr)->op == IRBinaryOp::Min ? "min(" : "max(") +
-            left + ", " + right + ")";
+            std::string(data.op == IRBinaryOp::Min ? "min(" : "max(") + left + ", " + right + ")";
         return true;
       }
       // HLSL has no matrix-vector operator: `mat * vec` is a type error and the product is spelled
       // mul(). The operand order matches the SPIRV-Cross spelling (row-major matrix, vector
       // first): the two forms are mathematically equal but compile to different FMA groupings, so
       // only the same order reproduces the reference route's pixels bit for bit.
-      if (ExprData<BinaryData>(expr)->op == IRBinaryOp::Mul &&
-          language == ShaderLibraryLanguage::HLSL) {
-        const auto leftType = ExprArgs(expr)[0] < program.values.size()
-                                  ? program.values[ExprArgs(expr)[0]].type
-                                  : SLType::Void;
-        const auto rightType = ExprArgs(expr)[1] < program.values.size()
-                                   ? program.values[ExprArgs(expr)[1]].type
-                                   : SLType::Void;
+      if (data.op == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL) {
+        const auto leftType =
+            data.args[0] < program.values.size() ? program.values[data.args[0]].type : SLType::Void;
+        const auto rightType =
+            data.args[1] < program.values.size() ? program.values[data.args[1]].type : SLType::Void;
         const bool leftMatrix = leftType == SLType::Float2x2 || leftType == SLType::Float3x3 ||
                                 leftType == SLType::Float4x4;
         const bool rightMatrix = rightType == SLType::Float2x2 || rightType == SLType::Float3x3 ||
@@ -239,7 +244,7 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
         }
       }
       const char* op = nullptr;
-      switch (ExprData<BinaryData>(expr)->op) {
+      switch (data.op) {
         case IRBinaryOp::Add:
           op = "+";
           break;
@@ -264,36 +269,37 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
       *expression = "(" + left + " " + op + " " + right + ")";
       return true;
     }
-    case IRExprKind::Call:
+
+    bool operator()(const CallData& /*data*/) const {
       return GLSLOperatorEmitter::EmitCall(program, names, id, expression, error, language);
-    case IRExprKind::TextureSample: {
-      if (ExprArgs(expr).size() != 2) {
+    }
+
+    bool operator()(const SampleData& data) const {
+      if (data.args.size() != 2) {
         return Fail(error, "a texture sample needs a sampler and a coordinate");
       }
       std::string sampler = {};
       std::string coord = {};
-      if (!ValueName(program, names, ExprArgs(expr)[0], &sampler, error, language) ||
-          !GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[1], &coord, error,
-                                          language)) {
+      if (!ValueName(program, names, data.args[0], &sampler, error, language) ||
+          !GLSLOperatorEmitter::EmitValue(program, names, data.args[1], &coord, error, language)) {
         return false;
       }
-      if (ExprData<SampleData>(expr)->samplerType == SLType::Texture2DRectSampler ||
-          ExprData<SampleData>(expr)->samplerType == SLType::TextureExternalSampler) {
+      if (data.samplerType == SLType::Texture2DRectSampler ||
+          data.samplerType == SLType::TextureExternalSampler) {
         // The rect and external readers take the sampler and coordinate alone: no subset clamp and
         // no swizzle code. The channel selection they cannot carry rides as a suffix, which is how
         // the text route spells the same read.
-        const char* reader = ExprData<SampleData>(expr)->samplerType == SLType::Texture2DRectSampler
+        const char* reader = data.samplerType == SLType::Texture2DRectSampler
                                  ? "tgfxTextureSampleRect"
                                  : "tgfxTextureSampleExternal";
         *expression = std::string(reader) + "(" + sampler + ", " + coord + ")" +
-                      ReadSwizzleSuffix(ExprData<SampleData>(expr)->swizzleCode);
+                      ReadSwizzleSuffix(data.swizzleCode);
         return true;
       }
       // A plain sample (no swizzle code recorded) reads the sampler's own channels, which the
       // shared reader expresses with the identity swizzle code. The caller has already clamped the
       // coordinate to the draw and strict subsets, so the read itself carries no subset.
-      const int32_t swizzleCode =
-          ExprData<SampleData>(expr)->swizzleCode < 0 ? 0 : ExprData<SampleData>(expr)->swizzleCode;
+      const int32_t swizzleCode = data.swizzleCode < 0 ? 0 : data.swizzleCode;
       // The languages that address the texture and the sampler state as two separate resources
       // take the pair; a combined-sampler language keeps the single name.
       const std::string samplerArguments = SamplerCallArguments(language, sampler);
@@ -301,16 +307,22 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
                     std::to_string(swizzleCode) + ")";
       return true;
     }
-    case IRExprKind::Builtin:
-      *expression = ValueBuiltinName(language, ExprData<BuiltinData>(expr)->builtin);
+
+    bool operator()(const BuiltinData& data) const {
+      *expression = ValueBuiltinName(language, data.builtin);
       return true;
-    case IRExprKind::ConstantFloat:
-    case IRExprKind::ConstantInt:
+    }
+
+    // A constant prints through its value, never as an expression.
+    bool operator()(const FloatConstantData& /*payload*/) const {
       return Fail(error, "a constant must be named through its value");
-    default:
-      break;
-  }
-  return Fail(error, "an operator argument expression cannot be emitted as GLSL");
+    }
+
+    bool operator()(const IntConstantData& /*payload*/) const {
+      return Fail(error, "a constant must be named through its value");
+    }
+  };
+  return VisitExpr(expr, PayloadPrinter{program, names, expr, id, language, expression, error});
 }
 
 }  // namespace
@@ -329,11 +341,12 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, const ValueNames& n
     return Fail(error, "the call result has no defining expression");
   }
   const auto& call = program.exprs[value.definingExpr];
-  if (ExprKindOf(call) != IRExprKind::Call) {
+  const auto* callData = ExprData<CallData>(call);
+  if (callData == nullptr) {
     return Fail(error, "the value is not defined by an operator call");
   }
-  const auto* desc = FindOperator(ExprData<CallData>(call)->op);
-  const auto& callArgs = ExprData<CallData>(call)->args;
+  const auto* desc = FindOperator(callData->op);
+  const auto& callArgs = callData->args;
   if (desc == nullptr || desc->glslSymbol == nullptr) {
     return Fail(error, "the operator has no GLSL symbol");
   }

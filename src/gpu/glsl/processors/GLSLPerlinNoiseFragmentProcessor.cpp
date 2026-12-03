@@ -19,6 +19,7 @@
 #include "GLSLPerlinNoiseFragmentProcessor.h"
 #include "GeneratedOperators.h"
 #include "core/shaders/PerlinNoiseShader.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
@@ -97,10 +98,8 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->MarkFailed("the perlin noise coordinate has no IR value");
     return;
   }
-  const auto baseFrequencyValue =
-      ir->AddOpUniform("baseFrequency", SLType::Float2, ShaderStage::Fragment);
-  const auto stitchDataValue =
-      ir->AddOpUniform("stitchData", SLType::Float2, ShaderStage::Fragment);
+  const auto baseFrequencyValue = FragmentUniform(ir, "baseFrequency", SLType::Float2);
+  const auto stitchDataValue = FragmentUniform(ir, "stitchData", SLType::Float2);
   ir->StoreOutput(args.outputValue,
                   PerlinNoiseKernelOp::Emit(ir, permSampler, noiseSampler, coord,
                                             baseFrequencyValue, stitchDataValue,

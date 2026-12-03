@@ -18,6 +18,7 @@
 
 #include "GLSLNonAARRectGeometryProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<NonAARRectGeometryProcessor> NonAARRectGeometryProcessor::Make(
@@ -41,8 +42,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   } else {
     colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -65,8 +65,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   // Emit transforms using position as UV coordinates.
-  emitTransforms(args, vertBuilder, varyingHandler,
-                 ShaderVar(inPosition.name(), SLType::Float2));
+  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(inPosition.name(), SLType::Float2));
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
@@ -95,8 +94,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     const auto localCoordIn = localCoordVarying.value();
     const auto boundsIn = boundsVarying.value();
-    const auto radiiIn =
-        radiiVarying.value();
+    const auto radiiIn = radiiVarying.value();
     ValueID strokeWidthIn = INVALID_VALUE_ID;
     if (stroke) {
       strokeWidthIn = strokeWidthVarying.value();
@@ -105,14 +103,12 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
       strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
     }
     const auto coverageValue = NonAARRectCoverageOp::Emit(
-        ir,  localCoordIn, boundsIn, radiiIn, strokeWidthIn,
-        ir->CreateIntConstant(stroke ? 1 : 0));
+        ir, localCoordIn, boundsIn, radiiIn, strokeWidthIn, ir->CreateIntConstant(stroke ? 1 : 0));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
     const auto coverageOutput = args.coverageOutput;
     ir->StoreOutput(coverageOutput, coverage4);
   }
-
 }
 
 void GLSLNonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,

@@ -117,7 +117,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetValue = args.irBuilder->AddOpUniform("Subset", SLType::Float4, ShaderStage::Fragment);
+    subsetValue = FragmentUniform(args.irBuilder, "Subset", SLType::Float4);
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
@@ -157,8 +157,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       args.irBuilder->ReportMissing("output value");
       return;
     }
-    const auto alphaStartValue =
-        args.irBuilder->AddOpUniform("AlphaStart", SLType::Float2, ShaderStage::Fragment);
+    const auto alphaStartValue = FragmentUniform(args.irBuilder, "AlphaStart", SLType::Float2);
     const auto alphaSampler = args.samplerValue(textureSampler);
     const auto coordValue =
         finalCoordValue != INVALID_VALUE_ID && alphaStartValue != INVALID_VALUE_ID
@@ -194,7 +193,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     args.irBuilder->Assign({alphaValue, ""}, clampedAlpha);
     const auto alphaR = args.irBuilder->CreateSwizzle(alphaValue, "r");
     const auto colorRgb = args.irBuilder->CreateSwizzle(colorValue, "rgb");
-    const auto premultiplied = args.irBuilder->CreateBinary(IRBinaryOp::Mul, colorRgb, alphaR);
+    const auto premultiplied = Mul(args.irBuilder, colorRgb, alphaR);
     const auto result = args.irBuilder->CreateConstruct(SLType::Float4, {premultiplied, alphaR});
     if (result == INVALID_VALUE_ID) {
       args.irBuilder->MarkFailed("the alpha modulation could not be recorded");
@@ -224,7 +223,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   const auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetValue = args.irBuilder->AddOpUniform("Subset", SLType::Float4, ShaderStage::Fragment);
+    subsetValue = FragmentUniform(args.irBuilder, "Subset", SLType::Float4);
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
@@ -265,8 +264,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
     recordSample(1, chromaCoord, yuvBase, "ra", "yz");
   }
-  const auto mat3Uniform =
-      args.irBuilder->AddOpUniform("Mat3ColorConversion", SLType::Float3x3, ShaderStage::Fragment);
+  const auto mat3Uniform = FragmentUniform(args.irBuilder, "Mat3ColorConversion", SLType::Float3x3);
   const std::string limitedRange =
       std::to_string(IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
   auto emitYUVCall = [&](bool hasAlpha, std::string* expression) -> bool {
@@ -315,8 +313,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
 
       // The text route spells the offset coordinate as an alias; the IR needs the defining
       // binary, or the alpha sample below references a name nothing declares.
-      const auto alphaStartValue =
-          args.irBuilder->AddOpUniform("AlphaStart", SLType::Float2, ShaderStage::Fragment);
+      const auto alphaStartValue = FragmentUniform(args.irBuilder, "AlphaStart", SLType::Float2);
       if (alphaStartValue == INVALID_VALUE_ID || finalCoordValue == INVALID_VALUE_ID) {
         args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
         return;

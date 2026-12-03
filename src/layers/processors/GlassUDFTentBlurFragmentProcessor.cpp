@@ -85,8 +85,8 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   // The kernel reads the radius and the step.
-  const auto radiusValue = ir->AddOpUniform("Radius", SLType::Float, ShaderStage::Fragment);
-  const auto stepValue = ir->AddOpUniform("Step", SLType::Float2, ShaderStage::Fragment);
+  const auto radiusValue = FragmentUniform(ir, "Radius", SLType::Float);
+  const auto stepValue = FragmentUniform(ir, "Step", SLType::Float2);
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
   const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
   const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;

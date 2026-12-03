@@ -19,6 +19,7 @@
 #include "GLSLAtlasTextGeometryProcessor.h"
 #include "GeneratedOperators.h"
 #include "gpu/ProgramBuilder.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
@@ -57,8 +58,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (commonColor.has_value()) {
-    colorUniformValue =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -82,7 +82,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
       return;
     }
     const auto maskCoordValue = maskCoordEntry->id;
-    const auto atlasCoord = ir->CreateBinary(IRBinaryOp::Mul, maskCoordValue, atlasValue);
+    const auto atlasCoord = Mul(ir, maskCoordValue, atlasValue);
     const auto textureCoordsVarying =
         ir->AddVarying({samplerVarying.name(), SLType::Float2, Precision::High, 0, false});
     ir->StoreVarying({textureCoordsVarying, ""}, atlasCoord);

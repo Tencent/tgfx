@@ -44,8 +44,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   // registration produced.
   const auto matrixValue =
       args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
-  const auto colorValue =
-      args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+  const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
 
   emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));

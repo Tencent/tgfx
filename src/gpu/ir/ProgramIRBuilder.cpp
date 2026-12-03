@@ -322,10 +322,7 @@ ValueID ProgramIRBuilder::AddExpr(IRExpr expr, const std::string& debugName) {
 }
 
 ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
-  IRExpr expr = {};
-  expr.type = SLType::Float;
-  expr.data = FloatConstantData{FloatBits(value)};
-  const auto result = AddExpr(std::move(expr));
+  const auto result = AddExpr(IRExpr(SLType::Float, FloatConstantData{FloatBits(value)}));
   if (result != INVALID_VALUE_ID) {
     ir.values[result].kind = IRValueKind::Constant;
     ir.values[result].precision = precision;
@@ -334,10 +331,7 @@ ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
 }
 
 ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
-  IRExpr expr = {};
-  expr.type = SLType::Int;
-  expr.data = IntConstantData{static_cast<uint32_t>(value)};
-  const auto result = AddExpr(std::move(expr));
+  const auto result = AddExpr(IRExpr(SLType::Int, IntConstantData{static_cast<uint32_t>(value)}));
   if (result != INVALID_VALUE_ID) {
     ir.values[result].kind = IRValueKind::Constant;
     ir.values[result].precision = Precision::High;
@@ -361,17 +355,11 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  IRExpr expr = {};
-  expr.type = type;
-  expr.data = SwizzleData{{source}, mask};
-  return AddExpr(std::move(expr), debugName);
+  return AddExpr(IRExpr(type, SwizzleData{{source}, mask}), debugName);
 }
 
 ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID>& args) {
-  IRExpr expr = {};
-  expr.type = type;
-  expr.data = ConstructData{args};
-  return AddExpr(std::move(expr));
+  return AddExpr(IRExpr(type, ConstructData{args}));
 }
 
 ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID right,
@@ -385,10 +373,7 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID righ
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  IRExpr expr = {};
-  expr.type = type;
-  expr.data = BinaryData{op, {left, right}};
-  return AddExpr(std::move(expr), debugName);
+  return AddExpr(IRExpr(type, BinaryData{op, {left, right}}), debugName);
 }
 
 ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& args,
@@ -415,10 +400,7 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
       return INVALID_VALUE_ID;
     }
   }
-  IRExpr expr = {};
-  expr.type = desc->returnType;
-  expr.data = CallData{op, args};
-  return AddExpr(std::move(expr), debugName);
+  return AddExpr(IRExpr(desc->returnType, CallData{op, args}), debugName);
 }
 
 namespace {
@@ -442,10 +424,7 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
     MarkFailed("a builtin read belongs to the fragment stage");
     return INVALID_VALUE_ID;
   }
-  IRExpr expr = {};
-  expr.type = SLType::Float4;
-  expr.data = BuiltinData{builtin};
-  return AddExpr(std::move(expr), BuiltinSpelling(builtin));
+  return AddExpr(IRExpr(SLType::Float4, BuiltinData{builtin}), BuiltinSpelling(builtin));
 }
 
 ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
@@ -460,10 +439,9 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  IRExpr expr = {};
-  expr.type = type;
-  expr.data = SampleData{{sampler, coordinate}, ir.values[sampler].type, samplerSwizzleCode};
-  return AddExpr(std::move(expr), debugName);
+  return AddExpr(
+      IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type, samplerSwizzleCode}),
+      debugName);
 }
 
 ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {
@@ -506,10 +484,7 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
     MarkFailed("an array index must be an int value");
     return INVALID_VALUE_ID;
   }
-  IRExpr expr = {};
-  expr.type = uniform->type;
-  expr.data = IndexData{{array, index}};
-  return AddExpr(std::move(expr), {});
+  return AddExpr(IRExpr(uniform->type, IndexData{{array, index}}), {});
 }
 
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
@@ -590,10 +565,7 @@ ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
   if (ir.values[source].type == target) {
     return source;
   }
-  IRExpr expr = {};
-  expr.type = target;
-  expr.data = ConvertData{{source}};
-  return AddExpr(std::move(expr), {});
+  return AddExpr(IRExpr(target, ConvertData{{source}}), {});
 }
 
 void ProgramIRBuilder::Assign(LValue dst, ValueID src) {

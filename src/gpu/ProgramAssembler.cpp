@@ -69,13 +69,13 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   }
   for (const auto& expr : ir.exprs) {
     const char* symbol = nullptr;
-    if (ExprKindOf(expr) == IRExprKind::TextureSample) {
+    const auto* sample = ExprData<SampleData>(expr);
+    if (sample != nullptr) {
       if (libraryTraits) {
         // The WGSL section carries one reader for 2D textures only. An external or rect sampler
         // has no WGSL spelling in this backend, and reading it as a 2D texture would silently
         // sample the wrong data, so the program fails instead of drawing with wrong pixels.
-        const auto* sample = ExprData<SampleData>(expr);
-        const auto samplerType = sample != nullptr ? sample->samplerType : SLType::Void;
+        const auto samplerType = sample->samplerType;
         if (samplerType == SLType::TextureExternalSampler ||
             samplerType == SLType::Texture2DRectSampler) {
           LOGE("ProgramAssembler: the WGSL backend cannot sample a %s texture",
@@ -85,17 +85,13 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
         symbol = "tgfxTextureSample";
       } else {
         symbol = "tgfxTextureSample";
-        const auto* sample = ExprData<SampleData>(expr);
-        if (sample == nullptr) {
-          continue;
-        }
         if (sample->samplerType == SLType::Texture2DRectSampler) {
           symbol = "tgfxTextureSampleRect";
         } else if (sample->samplerType == SLType::TextureExternalSampler) {
           symbol = "tgfxTextureSampleExternal";
         }
       }
-    } else if (ExprKindOf(expr) == IRExprKind::Call) {
+    } else {
       const auto* call = ExprData<CallData>(expr);
       if (call == nullptr) {
         continue;

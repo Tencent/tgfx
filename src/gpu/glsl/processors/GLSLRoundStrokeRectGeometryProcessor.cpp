@@ -18,6 +18,7 @@
 
 #include "GLSLRoundStrokeRectGeometryProcessor.h"
 #include "GeneratedOperators.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 PlacementPtr<RoundStrokeRectGeometryProcessor> RoundStrokeRectGeometryProcessor::Make(
@@ -50,8 +51,7 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (commonColor.has_value()) {
-    colorUniformValue =
-        args.irBuilder->AddOpUniform("Color", SLType::Float4, ShaderStage::Fragment);
+    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
   } else {
     colorVar = varyingHandler->addVarying("Color", SLType::Float4);
   }
@@ -93,10 +93,8 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
       radiiValue = ir->CreateConstruct(SLType::Float2, {zero, zero});
       coverageValue = ir->CreateConstant(1.0f);
     }
-    const auto coverageResult = RoundStrokeRectCoverageOp::Emit(ir, 
-                                                                offsetsValue, radiiValue,
-                                                                coverageValue,
-                                                                ir->CreateIntConstant(aaFlag));
+    const auto coverageResult = RoundStrokeRectCoverageOp::Emit(
+        ir, offsetsValue, radiiValue, coverageValue, ir->CreateIntConstant(aaFlag));
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageResult, coverageResult, coverageResult, coverageResult});
     const auto coverageOutput = args.coverageOutput;

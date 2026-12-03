@@ -36,6 +36,27 @@ inline ValueID Splat4(ProgramIRBuilder* ir, ValueID scalar) {
   return ir->CreateConstruct(SLType::Float4, {scalar, scalar, scalar, scalar});
 }
 
+/// The sum of two values of one type family.
+inline ValueID Add(ProgramIRBuilder* ir, ValueID left, ValueID right) {
+  return ir->CreateBinary(IRBinaryOp::Add, left, right);
+}
+
+/// The product of two values; a vector times a scalar splats the scalar first.
+inline ValueID Mul(ProgramIRBuilder* ir, ValueID left, ValueID right) {
+  return ir->CreateBinary(IRBinaryOp::Mul, left, right);
+}
+
+/// The x and y of the fragment's framebuffer coordinate.
+inline ValueID FragCoordXY(ProgramIRBuilder* ir) {
+  return ir->CreateSwizzle(ir->CreateBuiltin(IRBuiltin::FragCoord), "xy");
+}
+
+/// Declares a uniform of the fragment stage under the current processor's name suffix.
+inline ValueID FragmentUniform(ProgramIRBuilder* ir, const std::string& name, SLType type,
+                               uint32_t count = 1) {
+  return ir->AddOpUniform(name, type, ShaderStage::Fragment, count);
+}
+
 /// The vec4 every component of which is the float constant.
 inline ValueID ConstantVec4(ProgramIRBuilder* ir, float value) {
   return Splat4(ir, ir->CreateConstant(value));

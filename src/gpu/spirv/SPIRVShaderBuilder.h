@@ -28,6 +28,8 @@
 
 namespace tgfx {
 
+struct SPIRVPayloadEmitter;
+
 /// The SPIR-V counterpart of FragmentShaderBuilder. It owns types, constants, the entry point,
 /// the output variable and the emitted value ids. It does not own operator bodies; those come
 /// from OperatorBundle in a later phase.
@@ -85,6 +87,8 @@ class SPIRVShaderBuilder {
   std::vector<uint32_t> Finish(std::string* error = nullptr);
 
  private:
+  friend struct SPIRVPayloadEmitter;
+
   uint32_t TypeId(SLType type, std::string* error);
   uint32_t BoolTypeId(std::string* error);
   uint32_t BoolVectorTypeId(uint32_t components, std::string* error);
