@@ -20,6 +20,9 @@
 #include <unordered_map>
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/AlphaModulateOp.h"
+#include "gpu/ops/MulAlphaOp.h"
+#include "gpu/ops/YUVToRGBOp.h"
 
 namespace tgfx {
 
@@ -59,12 +62,13 @@ bool EmitYUVToRGB(FragmentProcessor::EmitArgs& args, ValueID yuvBase, ValueID yu
   if (args.outputValue == INVALID_VALUE_ID) {
     return false;
   }
-  const auto limitedRangeValue = args.irBuilder->CreateIntConstant(
-      IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0);
-  const auto hasAlphaValue = args.irBuilder->CreateIntConstant(hasAlpha ? 1 : 0);
-  const auto alphaValue = hasAlpha ? yuvAlpha : args.irBuilder->CreateConstant(1.0f);
-  const auto result = args.irBuilder->CreateCall(
-      OperatorID::YUVToRGB, {yuvBase, matrixUniform, limitedRangeValue, hasAlphaValue, alphaValue});
+  const int limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0;
+  const auto alphaValue =
+      hasAlpha ? Value<Float1>::Make(args.irBuilder, yuvAlpha) : Float(args.irBuilder, 1.0f);
+  const auto result = YUVToRGBOp::Emit(args.irBuilder, Value<Float3>::Make(args.irBuilder, yuvBase),
+                                       Value<Float3x3>::Make(args.irBuilder, matrixUniform),
+                                       limitedRange, hasAlpha ? 1 : 0, alphaValue)
+                          .id();
   if (result == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the YUV operator could not be recorded");
     return false;
@@ -72,7 +76,9 @@ bool EmitYUVToRGB(FragmentProcessor::EmitArgs& args, ValueID yuvBase, ValueID yu
   // The paint's input modulation applies once, after the conversion has produced its color.
   auto output = result;
   if (args.inputValue != INVALID_VALUE_ID) {
-    output = args.irBuilder->CreateCall(OperatorID::MulAlpha, {result, args.inputValue});
+    output = MulAlphaOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, result),
+                              Value<Float4>::Make(args.irBuilder, args.inputValue))
+                 .id();
     if (output == INVALID_VALUE_ID) {
       args.irBuilder->MarkFailed("the input modulation of the YUV color could not be recorded");
       return false;
@@ -195,12 +201,11 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       // IR must record the same call or the printed body skips the modulation entirely.
       ValueID result = readValue;
       if (args.inputValue != INVALID_VALUE_ID) {
-        if (textureProxy->isAlphaOnly()) {
-          result =
-              args.irBuilder->CreateCall(OperatorID::AlphaModulate, {readValue, args.inputValue});
-        } else {
-          result = args.irBuilder->CreateCall(OperatorID::MulAlpha, {readValue, args.inputValue});
-        }
+        const auto read = Value<Float4>::Make(args.irBuilder, readValue);
+        const auto input = Value<Float4>::Make(args.irBuilder, args.inputValue);
+        result = textureProxy->isAlphaOnly()
+                     ? AlphaModulateOp::Emit(args.irBuilder, read, input).id()
+                     : MulAlphaOp::Emit(args.irBuilder, read, input).id();
       }
       args.irBuilder->StoreOutput(args.outputValue, result);
     }
@@ -264,7 +269,9 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     // read the already-premultiplied rgb and multiply by the alpha plane twice.
     auto output = result;
     if (args.inputValue != INVALID_VALUE_ID) {
-      output = args.irBuilder->CreateCall(OperatorID::MulAlpha, {result, args.inputValue});
+      output = MulAlphaOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, result),
+                                Value<Float4>::Make(args.irBuilder, args.inputValue))
+                   .id();
       if (output == INVALID_VALUE_ID) {
         args.irBuilder->MarkFailed(
             "the input modulation of the RGBAAA color could not be recorded");

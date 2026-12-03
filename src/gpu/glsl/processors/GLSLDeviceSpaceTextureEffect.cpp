@@ -20,6 +20,8 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/ops/AlphaModulateOp.h"
+#include "gpu/ops/MulAlphaOp.h"
 #include "gpu/ops/tiled/DeviceCoordOp.h"
 
 namespace tgfx {
@@ -65,9 +67,11 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
             .id();
     const auto deviceReadValue = args.irBuilder->CreateTextureSample(samplerValue, deviceCoordValue,
                                                                      "deviceRead", swizzleCode);
-    const auto op = textureProxy->isAlphaOnly() ? OperatorID::AlphaModulate : OperatorID::MulAlpha;
-    const auto result = args.irBuilder->CreateCall(
-        static_cast<OperatorID>(op), {deviceReadValue, args.inputValue}, args.outputColor);
+    const auto read = Value<Float4>::Make(args.irBuilder, deviceReadValue);
+    const auto input = Value<Float4>::Make(args.irBuilder, args.inputValue);
+    const auto result = textureProxy->isAlphaOnly()
+                            ? AlphaModulateOp::Emit(args.irBuilder, read, input).id()
+                            : MulAlphaOp::Emit(args.irBuilder, read, input).id();
     args.irBuilder->StoreOutput(args.outputValue, result);
   }
 }

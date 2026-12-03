@@ -21,6 +21,8 @@
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/AlphaModulateOp.h"
+#include "gpu/ops/MulAlphaOp.h"
 #include "gpu/ops/tiled/TiledOps.h"
 #include "gpu/processors/TextureEffect.h"
 
@@ -523,9 +525,11 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     if (inputValue == INVALID_VALUE_ID) {
       inputValue = ConstantVec4(args.irBuilder, 1.0f);
     }
-    const auto op = textureProxy->isAlphaOnly() ? OperatorID::AlphaModulate : OperatorID::MulAlpha;
-    const auto result =
-        args.irBuilder->CreateCall(op, {textureValue, inputValue}, args.outputColor);
+    const auto color = Value<Float4>::Make(args.irBuilder, textureValue);
+    const auto input = Value<Float4>::Make(args.irBuilder, inputValue);
+    const auto result = textureProxy->isAlphaOnly()
+                            ? AlphaModulateOp::Emit(args.irBuilder, color, input).id()
+                            : MulAlphaOp::Emit(args.irBuilder, color, input).id();
     const auto value = args.isCoverage ? args.irBuilder->CreateSwizzle(result, "aaaa") : result;
     args.irBuilder->StoreOutput(args.outputValue, value);
   }
