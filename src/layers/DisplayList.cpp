@@ -260,20 +260,22 @@ struct TreeLevelCoverage {
   }
 };
 
-static void ForEachTileUnderRect(const Rect& rect, int tileSize,
-                                 const std::function<bool(int, int)>& visitor) {
+// The cells of a rasterization grid that a rect covers.
+struct TileRange {
+  int startX = 0;
+  int startY = 0;
+  int countX = 0;
+  int countY = 0;
+};
+
+static TileRange GetTileRange(const Rect& rect, int tileSize) {
   auto tileSizeFloat = static_cast<float>(tileSize);
-  auto startX = FloatFloorToInt(rect.left / tileSizeFloat);
-  auto startY = FloatFloorToInt(rect.top / tileSizeFloat);
-  auto endX = FloatCeilToInt(rect.right / tileSizeFloat);
-  auto endY = FloatCeilToInt(rect.bottom / tileSizeFloat);
-  for (auto tileY = startY; tileY < endY; ++tileY) {
-    for (auto tileX = startX; tileX < endX; ++tileX) {
-      if (!visitor(tileX, tileY)) {
-        return;
-      }
-    }
-  }
+  TileRange range = {};
+  range.startX = FloatFloorToInt(rect.left / tileSizeFloat);
+  range.startY = FloatFloorToInt(rect.top / tileSizeFloat);
+  range.countX = FloatCeilToInt(rect.right / tileSizeFloat) - range.startX;
+  range.countY = FloatCeilToInt(rect.bottom / tileSizeFloat) - range.startY;
+  return range;
 }
 
 // Looks up every tile of the retained fallback levels inside the viewport, levelCount levels in all
@@ -320,11 +322,16 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,
                                              const Rect& zoomRect, int tileSize) {
   for (auto& coverage : *coverages) {
+    auto range = GetTileRange(coverage.toRaster(zoomRect), tileSize);
     bool covered = true;
-    ForEachTileUnderRect(coverage.toRaster(zoomRect), tileSize, [&](int tileX, int tileY) {
-      covered = coverage.isCovered(tileX, tileY);
-      return covered;
-    });
+    for (auto tileY = range.startY; tileY < range.startY + range.countY && covered; ++tileY) {
+      for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+        if (!coverage.isCovered(tileX, tileY)) {
+          covered = false;
+          break;
+        }
+      }
+    }
     if (covered) {
       return &coverage;
     }
@@ -340,13 +347,15 @@ static std::vector<std::pair<int, int>> CollectMissingTreeTiles(const TreeLevelC
   std::vector<std::pair<int, int>> cells = {};
   std::unordered_set<size_t> requested = {};
   for (auto& rect : zoomRects) {
-    ForEachTileUnderRect(coverage.toRaster(rect), tileSize, [&](int tileX, int tileY) {
-      if (!coverage.isCovered(tileX, tileY) &&
-          requested.insert(coverage.indexOf(tileX, tileY)).second) {
-        cells.emplace_back(tileX, tileY);
+    auto range = GetTileRange(coverage.toRaster(rect), tileSize);
+    for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
+      for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+        if (!coverage.isCovered(tileX, tileY) &&
+            requested.insert(coverage.indexOf(tileX, tileY)).second) {
+          cells.emplace_back(tileX, tileY);
+        }
       }
-      return true;
-    });
+    }
   }
   return cells;
 }
@@ -357,19 +366,31 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
                                       std::vector<Rect>* backgroundRects) {
   auto rasterRect = coverage->toRaster(zoomRect);
   auto displayScale = 1.0f / coverage->zoomToRaster;
-  ForEachTileUnderRect(rasterRect, tileSize, [&](int tileX, int tileY) {
-    auto drawRect = Rect::MakeXYWH(tileX * tileSize, tileY * tileSize, tileSize, tileSize);
-    if (!drawRect.intersect(rasterRect)) {
-      return true;
+  auto range = GetTileRange(rasterRect, tileSize);
+  for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
+    for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+      auto drawRect = Rect::MakeXYWH(tileX * tileSize, tileY * tileSize, tileSize, tileSize);
+      if (!drawRect.intersect(rasterRect)) {
+        continue;
+      }
+      if (coverage->isBlank(tileX, tileY)) {
+        drawRect.scale(displayScale, displayScale);
+        backgroundRects->push_back(drawRect);
+      } else {
+        tasks->emplace_back(coverage->tileAt(tileX, tileY), tileSize, drawRect, displayScale);
+      }
     }
-    if (coverage->isBlank(tileX, tileY)) {
-      drawRect.scale(displayScale, displayScale);
-      backgroundRects->push_back(drawRect);
-    } else {
-      tasks->emplace_back(coverage->tileAt(tileX, tileY), tileSize, drawRect, displayScale);
-    }
-    return true;
-  });
+  }
+}
+
+struct RefineCandidate {
+  size_t coverageIndex = 0;
+  int tileX = 0;
+  int tileY = 0;
+};
+
+static bool CompareRefineCandidate(const RefineCandidate& a, const RefineCandidate& b) {
+  return a.coverageIndex > b.coverageIndex;
 }
 
 // Returns true if the raster scale is the raster scale of a level inside the fallback window that
@@ -400,6 +421,22 @@ static bool CoversRect(const TilePool& tilePool, const BlankTileSet& blankTiles,
     }
   }
   return true;
+}
+
+// Returns the cell rect of a rasterization grid, clipped to the viewport.
+static Rect GetClippedGridRect(const std::pair<int, int>& grid, int tileSize,
+                               const Rect& clipRect) {
+  auto rect = Rect::MakeXYWH(grid.first * tileSize, grid.second * tileSize, tileSize, tileSize);
+  rect.intersect(clipRect);
+  return rect;
+}
+
+// Returns how many viewport cells of the given size the width x height surface needs, with a margin
+// of one cell on every side.
+static size_t CountViewportTiles(int width, int height, float tileSize) {
+  auto countX = static_cast<size_t>(FloatCeilToInt(static_cast<float>(width) / tileSize) + 2);
+  auto countY = static_cast<size_t>(FloatCeilToInt(static_cast<float>(height) / tileSize) + 2);
+  return countX * countY;
 }
 
 static bool IntersectsAnyRect(const Rect& rect, const std::vector<Rect>& rects) {
@@ -445,11 +482,15 @@ static std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tile
   }
   if (tiles.size() == requestCount && !tiles.empty()) {
     auto& first = tiles.front();
-    *continuous = std::all_of(tiles.begin(), tiles.end(), [&](const std::shared_ptr<Tile>& tile) {
-      return tile->sourceIndex == first->sourceIndex &&
-             tile->tileX - first->tileX == tile->sourceX - first->sourceX &&
-             tile->tileY - first->tileY == tile->sourceY - first->sourceY;
-    });
+    *continuous = true;
+    for (auto& tile : tiles) {
+      if (tile->sourceIndex != first->sourceIndex ||
+          tile->tileX - first->tileX != tile->sourceX - first->sourceX ||
+          tile->tileY - first->tileY != tile->sourceY - first->sourceY) {
+        *continuous = false;
+        break;
+      }
+    }
   }
   return tiles;
 }
@@ -757,14 +798,16 @@ void DisplayList::captureBackgroundsByScale(
     std::vector<std::pair<float, std::vector<size_t>>> groups = {};
     for (size_t i = 0; i < tileTasks.size(); ++i) {
       auto rasterScale = tileTasks[i].rasterScale();
-      auto it = std::find_if(groups.begin(), groups.end(),
-                             [rasterScale](const std::pair<float, std::vector<size_t>>& entry) {
-                               return entry.first == rasterScale;
-                             });
-      if (it == groups.end()) {
+      auto found = false;
+      for (auto& group : groups) {
+        if (group.first == rasterScale) {
+          group.second.push_back(i);
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
         groups.push_back({rasterScale, {i}});
-      } else {
-        it->second.push_back(i);
       }
     }
     for (const auto& group : groups) {
@@ -830,15 +873,10 @@ void DisplayList::checkTileCount(Surface* renderSurface) {
   }
   lastSurfaceWidth = width;
   lastSurfaceHeight = height;
-  auto countTiles = [width, height](float tileSize) {
-    auto countX = static_cast<size_t>(FloatCeilToInt(static_cast<float>(width) / tileSize) + 2);
-    auto countY = static_cast<size_t>(FloatCeilToInt(static_cast<float>(height) / tileSize) + 2);
-    return countX * countY;
-  };
   auto tileSize = static_cast<float>(_tileSize);
   // A tree tile of the viewport's level covers more than half a tile size on screen.
-  auto treeTiles = countTiles(tileSize * 0.5f);
-  auto gridTiles = countTiles(tileSize);
+  auto treeTiles = CountViewportTiles(width, height, tileSize * 0.5f);
+  auto gridTiles = CountViewportTiles(width, height, tileSize);
   // Immediate keeps no fallback level, so reserving room for the tree levels there only lets the
   // grid grow into slots nothing will ever use.
   auto keepsFallbacks = _tileUpdateMode != TileUpdateMode::Immediate;
@@ -904,9 +942,13 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     if (continuous && viewportRect.contains(dirtyRect)) {
       // A patch that covers whole tiles can be judged blank like a full rasterization, but only
       // when it covers every tile of the task.
-      auto coversTiles = std::all_of(tiles.begin(), tiles.end(), [&](const auto& tile) {
-        return dirtyRect.contains(tile->getTileRect(_tileSize));
-      });
+      auto coversTiles = true;
+      for (auto& tile : tiles) {
+        if (!dirtyRect.contains(tile->getTileRect(_tileSize))) {
+          coversTiles = false;
+          break;
+        }
+      }
       DrawTask task(std::move(tiles), _tileSize, dirtyRect);
       task.setRasterScale(zoomScale);
       task.setCoversTiles(coversTiles);
@@ -1069,12 +1111,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, treeLevelCount);
   }
-  auto getGridRect = [&](const std::pair<int, int>& grid) {
-    auto rect =
-        Rect::MakeXYWH(grid.first * _tileSize, grid.second * _tileSize, _tileSize, _tileSize);
-    rect.intersect(renderRect);
-    return rect;
-  };
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
   auto sortedTiles = GetSortedTiles(startX, endX, startY, endY, _tileSize, mousePosition);
@@ -1086,7 +1122,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       auto tileRect = tile->getTileRect(_tileSize, &renderRect);
       screenTasks.emplace_back(tile, _tileSize, tileRect);
     } else if (blankTiles->contains(key)) {
-      skippedRects->push_back(getGridRect(grid));
+      skippedRects->push_back(GetClippedGridRect(grid, _tileSize, renderRect));
     } else {
       missingGrids.push_back(grid);
     }
@@ -1133,7 +1169,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       }
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
-        auto gridRect = getGridRect(grid);
+        auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
         if (FindFinestCoverage(&coverages, gridRect, _tileSize) == nullptr) {
           uncoveredRects.push_back(gridRect);
         }
@@ -1160,35 +1196,29 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels
       // first, so the screen sharpens evenly instead of one cell at a time.
       if (viewportChanged && refineBudget > 0) {
-        struct RefineCandidate {
-          size_t coverageIndex = 0;
-          int tileX = 0;
-          int tileY = 0;
-        };
         std::vector<RefineCandidate> candidates = {};
         std::unordered_set<int64_t> requested = {};
         for (auto& grid : fallbackGrids) {
-          auto gridRect = getGridRect(grid);
+          auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
           auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
           if (coverage == nullptr || coverage == &coverages.front()) {
             continue;
           }
           auto finerIndex = static_cast<size_t>(coverage - coverages.data()) - 1;
           auto& finer = coverages[finerIndex];
-          ForEachTileUnderRect(finer.toRaster(gridRect), _tileSize, [&](int tileX, int tileY) {
-            auto packed = static_cast<int64_t>(finerIndex) << 48 |
-                          static_cast<int64_t>(finer.indexOf(tileX, tileY));
-            if (!finer.isCovered(tileX, tileY) && requested.insert(packed).second) {
-              candidates.push_back({finerIndex, tileX, tileY});
+          auto range = GetTileRange(finer.toRaster(gridRect), _tileSize);
+          for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
+            for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+              auto packed = static_cast<int64_t>(finerIndex) << 48 |
+                            static_cast<int64_t>(finer.indexOf(tileX, tileY));
+              if (!finer.isCovered(tileX, tileY) && requested.insert(packed).second) {
+                candidates.push_back({finerIndex, tileX, tileY});
+              }
             }
-            return true;
-          });
+          }
         }
         // Candidates are already sorted by distance to the mouse within each level.
-        std::stable_sort(candidates.begin(), candidates.end(),
-                         [](const RefineCandidate& a, const RefineCandidate& b) {
-                           return a.coverageIndex > b.coverageIndex;
-                         });
+        std::stable_sort(candidates.begin(), candidates.end(), CompareRefineCandidate);
         if (candidates.size() > static_cast<size_t>(refineBudget)) {
           candidates.resize(static_cast<size_t>(refineBudget));
         }
@@ -1204,7 +1234,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // The passes above may have added tiles, so the coverage is queried again: the finest
       // complete level is displayed, and cells nothing covers fall back to the background.
       for (auto& grid : fallbackGrids) {
-        auto gridRect = getGridRect(grid);
+        auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
         auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
@@ -1280,7 +1310,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         hasZoomBlurTiles = true;
       }
       for (auto i = freeTiles.size(); i < dirtyGrids.size(); ++i) {
-        auto gridRect = getGridRect(dirtyGrids[i]);
+        auto gridRect = GetClippedGridRect(dirtyGrids[i], _tileSize, renderRect);
         auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
