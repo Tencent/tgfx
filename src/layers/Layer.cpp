@@ -902,7 +902,8 @@ static Rect GetClippedBounds(const Rect& bounds, const Canvas* canvas) {
   return clippedBounds;
 }
 
-void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode, const Layer* spaceTarget) {
+void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
+                 const Layer* targetCoordinateSpace) {
   if (canvas == nullptr || alpha <= 0) {
     return;
   }
@@ -911,7 +912,7 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode, const Layer* 
   DrawArgs args = {};
   Context* context = nullptr;
   const bool use3DContext = canPreserve3D();
-  auto target = spaceTarget == nullptr ? this : spaceTarget;
+  auto target = targetCoordinateSpace == nullptr ? this : targetCoordinateSpace;
   auto localToSpaceMatrix = getRelativeMatrix3D(target);
   AutoCanvasRestore autoRestore(canvas);
   if (!use3DContext) {
