@@ -1269,6 +1269,9 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       if (!useFallback) {
         emptyTiles.insert(emptyTiles.end(), freeTiles.begin(), freeTiles.end());
         LOGE("DisplayList::collectScreenTasks() Not enough free tiles available.");
+        // A blank cell recorded above must not keep the frame on the tiled path, where nothing else
+        // would be drawn. Clearing the list makes the caller fall back to a direct render.
+        skippedRects->clear();
         return {};
       }
       // The next frame selects the remaining grids again, so they only need something to show now.
