@@ -292,8 +292,8 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
         const char* reader = data.samplerType == SLType::Texture2DRectSampler
                                  ? "tgfxTextureSampleRect"
                                  : "tgfxTextureSampleExternal";
-        *expression = std::string(reader) + "(" + sampler + ", " + coord + ")" +
-                      ReadSwizzleSuffix(data.swizzleCode);
+        *expression = std::string(CallSymbolName(language, reader)) + "(" + sampler + ", " + coord +
+                      ")" + ReadSwizzleSuffix(data.swizzleCode);
         return true;
       }
       // A plain sample (no swizzle code recorded) reads the sampler's own channels, which the
@@ -303,8 +303,8 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
       // The languages that address the texture and the sampler state as two separate resources
       // take the pair; a combined-sampler language keeps the single name.
       const std::string samplerArguments = SamplerCallArguments(language, sampler);
-      *expression = "tgfxTextureSample(" + samplerArguments + ", " + coord + ", " +
-                    std::to_string(swizzleCode) + ")";
+      *expression = std::string(CallSymbolName(language, "tgfxTextureSample")) + "(" +
+                    samplerArguments + ", " + coord + ", " + std::to_string(swizzleCode) + ")";
       return true;
     }
 

@@ -32,29 +32,11 @@ namespace {
 
 constexpr char Indent[] = "    ";
 
-/// The HLSL spelling of a shell declaration. The arithmetic types come from the shared naming
-/// table; the entries below cover what only a shell declares (half precision and the sampler
-/// textures) plus the fallback for a type the body never declares.
 const char* HlslTypeName(SLType type) {
-  if (const char* name = ValueTypeName(ShaderLibraryLanguage::HLSL, type)) {
+  if (const char* name = ShellTypeName(ShaderLibraryLanguage::HLSL, type)) {
     return name;
   }
-  switch (type) {
-    case SLType::Half:
-      return "half";
-    case SLType::Half2:
-      return "half2";
-    case SLType::Half3:
-      return "half3";
-    case SLType::Half4:
-      return "half4";
-    case SLType::Texture2DSampler:
-    case SLType::Texture2DRectSampler:
-    case SLType::TextureExternalSampler:
-      return "Texture2D<float4>";
-    default:
-      return "float4";
-  }
+  return "float4";
 }
 
 const char* ComponentOf(size_t index) {

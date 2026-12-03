@@ -73,29 +73,11 @@ std::shared_ptr<Program> MetalProgramBuilder::finalize() {
   _fragBuilder.setCodeText(fragmentBody);
   const bool readsDestinationColor = ReadsDestinationColor(programIRBuilder().IR());
 
-  MslCallSite callSite = {};
-  std::set<std::string> listEmitted = {};
-  std::string samplerList = {};
-  ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::MSL, "__msl_samplers__",
-                                            &listEmitted, &samplerList);
-  size_t listStart = 0;
-  while (listStart <= samplerList.size()) {
-    const size_t comma = samplerList.find(',', listStart);
-    const std::string name = samplerList.substr(
-        listStart, comma == std::string::npos ? std::string::npos : comma - listStart);
-    if (!name.empty()) {
-      callSite.samplerFunctions.insert(name);
-    }
-    if (comma == std::string::npos) {
-      break;
-    }
-    listStart = comma + 1;
-  }
-  const auto vertexText = MSLPrinter::PrintStage(
-      *this, ShaderStage::Vertex, programIRBuilder().IR().interface, _vertexBuilder, callSite);
+  const auto vertexText = MSLPrinter::PrintStage(*this, ShaderStage::Vertex,
+                                                 programIRBuilder().IR().interface, _vertexBuilder);
   const auto fragmentText =
       MSLPrinter::PrintStage(*this, ShaderStage::Fragment, programIRBuilder().IR().interface,
-                             _fragBuilder, callSite, readsDestinationColor);
+                             _fragBuilder, readsDestinationColor);
   // The Metal route previously had no dump exit at all; a build with TGFX_DUMP_SHADERS=dir now
   // captures the final MSL the backend compiles, before the shader module takes it.
   DumpShaderStage("metal", ShaderStage::Vertex, "metal", vertexText);

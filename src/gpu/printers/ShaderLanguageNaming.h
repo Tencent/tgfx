@@ -19,9 +19,12 @@
 #pragma once
 
 #include <cstring>
+#include <map>
+#include <set>
 #include <string>
 #include "gpu/SLType.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 
 namespace tgfx {
@@ -98,6 +101,62 @@ inline const char* ValueBuiltinName(ShaderLibraryLanguage language, IRBuiltin bu
   }
 }
 
+/// The language's spelling of a type a stage shell declares. The arithmetic types come from the
+/// table above; the rows below cover half precision and the sampler textures, which only a shell
+/// declares (a body cannot declare them, so ValueTypeName reports null for them).
+inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
+  constexpr const char* kShellSpellings[7][4] = {
+      {"float", "half", "f32", "half"},
+      {"vec2", "half2", "vec2<f32>", "half2"},
+      {"vec3", "half3", "vec3<f32>", "half3"},
+      {"vec4", "half4", "vec4<f32>", "half4"},
+      {"sampler2D", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
+      {"samplerExternalOES", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
+      {"sampler2DRect", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
+  };
+  size_t row = 0;
+  switch (type) {
+    case SLType::Half:
+      row = 0;
+      break;
+    case SLType::Half2:
+      row = 1;
+      break;
+    case SLType::Half3:
+      row = 2;
+      break;
+    case SLType::Half4:
+      row = 3;
+      break;
+    case SLType::Texture2DSampler:
+      row = 4;
+      break;
+    case SLType::TextureExternalSampler:
+      row = 5;
+      break;
+    case SLType::Texture2DRectSampler:
+      row = 6;
+      break;
+    default:
+      return ValueTypeName(language, type);
+  }
+  size_t column = 0;
+  switch (language) {
+    case ShaderLibraryLanguage::MSL:
+      column = 1;
+      break;
+    case ShaderLibraryLanguage::WGSL:
+      column = 2;
+      break;
+    case ShaderLibraryLanguage::HLSL:
+      column = 3;
+      break;
+    default:
+      break;
+  }
+  return kShellSpellings[row][column];
+}
+
 /// The declaration's precision prefix. Only GLSL carries one; MSL's precision is the type itself.
 inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precision precision) {
   if (language != ShaderLibraryLanguage::GLSL) {
@@ -113,12 +172,54 @@ inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precisio
   }
 }
 
+/// Reads the bundle's list of MSL functions the translator renamed to their Impl form (they take
+/// the split texture/sampler pair) and returns the original name keyed to the Impl spelling.
+inline std::map<std::string, std::string> LoadMSLImplCallNames() {
+  std::map<std::string, std::string> names = {};
+  std::set<std::string> emitted = {};
+  std::string list = {};
+  if (!ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::MSL, "__msl_samplers__",
+                                                 &emitted, &list)) {
+    return names;
+  }
+  size_t start = 0;
+  while (start <= list.size()) {
+    const auto comma = list.find(',', start);
+    const auto name =
+        list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+    if (!name.empty()) {
+      names.emplace(name, name + "Impl");
+    }
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  return names;
+}
+
+/// The MSL functions whose call sites name the Impl form. The map is read once per process: the
+/// bundle's MSL section is embedded and never changes.
+inline const std::map<std::string, std::string>& MSLImplCallNames() {
+  static const std::map<std::string, std::string> names = LoadMSLImplCallNames();
+  return names;
+}
+
 /// The language's spelling of an operator call name. Most symbols keep their GLSL name across
 /// the text languages; only the builtins a language spells differently translate here. The HLSL
-/// entries are reserved for the D3D12 route and no current consumer reaches them.
+/// entries are reserved for the D3D12 route and no current consumer reaches them. An MSL
+/// function the translator renamed to its Impl form spells that way at the call site.
 inline const char* CallSymbolName(ShaderLibraryLanguage language, const char* glslSymbol) {
   if (glslSymbol == nullptr) {
     return nullptr;
+  }
+  if (language == ShaderLibraryLanguage::MSL) {
+    const auto& implNames = MSLImplCallNames();
+    const auto found = implNames.find(glslSymbol);
+    if (found != implNames.end()) {
+      return found->second.c_str();
+    }
+    return glslSymbol;
   }
   if (language != ShaderLibraryLanguage::HLSL) {
     return glslSymbol;

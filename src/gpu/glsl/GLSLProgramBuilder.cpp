@@ -23,6 +23,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/UniformData.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "tgfx/gpu/GPU.h"
@@ -111,8 +112,8 @@ std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
 }
 
 GLSLProgramBuilder::GLSLProgramBuilder(Context* context, const ProgramInfo* programInfo)
-    : ProgramBuilder(context, programInfo), _varyingHandler(this),
-      _vertexBuilder(this), _fragBuilder(this) {
+    : ProgramBuilder(context, programInfo), _varyingHandler(this), _vertexBuilder(this),
+      _fragBuilder(this) {
 }
 
 std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
@@ -177,6 +178,8 @@ std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
       *this, ShaderStage::Vertex, programIRBuilder().IR().interface, _vertexBuilder);
   const auto fragmentText = GLSLPrinter::PrintStage(
       *this, ShaderStage::Fragment, programIRBuilder().IR().interface, _fragBuilder);
+  DumpShaderStage("opengl", ShaderStage::Vertex, "glsl", vertexText);
+  DumpShaderStage("opengl", ShaderStage::Fragment, "glsl", fragmentText);
   auto modules = makeStageModules(vertexText, fragmentText, {ShaderCodeFormat::GLSL, {-1, -1}});
   if (modules.first == nullptr || modules.second == nullptr) {
     return nullptr;

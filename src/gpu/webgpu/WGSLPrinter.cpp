@@ -29,7 +29,7 @@ namespace {
 constexpr char Indent[] = "  ";
 
 const char* WgslType(SLType type) {
-  const char* name = ValueTypeName(ShaderLibraryLanguage::WGSL, type);
+  const char* name = ShellTypeName(ShaderLibraryLanguage::WGSL, type);
   return name != nullptr ? name : "vec4<f32>";
 }
 

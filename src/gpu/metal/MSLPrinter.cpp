@@ -17,7 +17,6 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MSLPrinter.h"
-#include <cctype>
 #include <cstring>
 #include <set>
 #include "gpu/FragmentShaderBuilder.h"
@@ -38,65 +37,10 @@ namespace {
 constexpr char Indent[] = "    ";
 
 const char* MslTypeName(SLType type) {
-  // The arithmetic spellings come from the shared value-type table; the entries below cover
-  // what only a stage shell declares (half precision, the sampler textures) and the fallback
-  // the shell keeps for an unknown type.
-  if (const char* name = ValueTypeName(ShaderLibraryLanguage::MSL, type)) {
+  if (const char* name = ShellTypeName(ShaderLibraryLanguage::MSL, type)) {
     return name;
   }
-  switch (type) {
-    case SLType::Half:
-      return "half";
-    case SLType::Half2:
-      return "half2";
-    case SLType::Half3:
-      return "half3";
-    case SLType::Half4:
-      return "half4";
-    case SLType::Texture2DSampler:
-    case SLType::Texture2DRectSampler:
-    case SLType::TextureExternalSampler:
-      return "texture2d<float>";
-    default:
-      return "float4";
-  }
-}
-
-bool IsWordChar(char character) {
-  return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
-}
-
-// A call site names the function directly before its parenthesis; the parenthesis is the only
-// right boundary the name has, so the word check applies to the left side alone.
-void ReplaceCallNameWith(std::string* text, const std::string& name,
-                         const std::string& replacement) {
-  const std::string from = name + "(";
-  const std::string to = replacement + "(";
-  size_t offset = 0;
-  while ((offset = text->find(from, offset)) != std::string::npos) {
-    if (offset == 0 || !IsWordChar((*text)[offset - 1])) {
-      text->replace(offset, from.size(), to);
-      offset += to.size();
-    } else {
-      offset += from.size();
-    }
-  }
-}
-
-void ReplaceCallName(std::string* text, const std::string& name) {
-  ReplaceCallNameWith(text, name, name + "Impl");
-}
-
-// The statement text the printers emitted, spelled as MSL. The body printers and the library
-// section already spell the types, the declarations, the discard statement and the builtin call
-// names in MSL form, so the rewrite only carries what the printed text cannot know: the sampler
-// split MSL applies at every call site.
-std::string RewriteBody(const std::string& text, const MslCallSite& callSite) {
-  std::string out = text;
-  for (const auto& name : callSite.samplerFunctions) {
-    ReplaceCallName(&out, name);
-  }
-  return out;
+  return "float4";
 }
 
 void AppendSection(std::string* out, const std::string& section) {
@@ -111,7 +55,7 @@ void AppendSection(std::string* out, const std::string& section) {
 
 std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderStage stage,
                                    const InterfaceIR& interface, const ShaderBuilder& builder,
-                                   const MslCallSite& callSite, bool readsDestinationColor) {
+                                   bool readsDestinationColor) {
   (void)programBuilder;
   const auto declarations = CollectStageDeclarations(interface, stage);
   const auto& uniforms = declarations.uniforms;
@@ -178,9 +122,9 @@ std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderS
     out += "};\n\n";
   }
 
-  AppendSection(&out, RewriteBody(builder.functions(), callSite));
+  AppendSection(&out, builder.functions());
 
-  std::string body = RewriteBody(builder.code(), callSite);
+  std::string body = builder.code();
   if (isVertex) {
     out += "vertex VertexOut main0(";
     if (!declarations.attributes.empty()) {

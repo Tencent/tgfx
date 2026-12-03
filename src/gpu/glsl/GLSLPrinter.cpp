@@ -25,6 +25,7 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/ir/StageDeclarations.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
 
 namespace tgfx {
 namespace {
@@ -56,28 +57,6 @@ std::string TypeModifierString(ShaderVar::TypeModifier t, ShaderStage stage) {
   }
 }
 
-constexpr std::pair<SLType, const char*> SLTypes[] = {
-    {SLType::Void, "void"},
-    {SLType::Float, "float"},
-    {SLType::Float2, "vec2"},
-    {SLType::Float3, "vec3"},
-    {SLType::Float4, "vec4"},
-    {SLType::Float2x2, "mat2"},
-    {SLType::Float3x3, "mat3"},
-    {SLType::Float4x4, "mat4"},
-    {SLType::Half, "float"},
-    {SLType::Half2, "vec2"},
-    {SLType::Half3, "vec3"},
-    {SLType::Half4, "vec4"},
-    {SLType::Int, "int"},
-    {SLType::Int2, "ivec2"},
-    {SLType::Int3, "ivec3"},
-    {SLType::Int4, "ivec4"},
-    {SLType::Texture2DRectSampler, "sampler2DRect"},
-    {SLType::TextureExternalSampler, "samplerExternalOES"},
-    {SLType::Texture2DSampler, "sampler2D"},
-};
-
 std::string SLTypePrecision(SLType t) {
   switch (t) {
     case SLType::Float:
@@ -102,15 +81,6 @@ std::string SLTypePrecision(SLType t) {
   }
 }
 
-std::string SLTypeString(SLType t) {
-  for (const auto& pair : SLTypes) {
-    if (pair.first == t) {
-      return pair.second;
-    }
-  }
-  return "";
-}
-
 std::string ShaderVarDeclaration(const ShaderVar& var, ShaderStage stage, const ShaderCaps* caps) {
   std::string ret = {};
   if (var.modifier() != ShaderVar::TypeModifier::None) {
@@ -121,7 +91,7 @@ std::string ShaderVarDeclaration(const ShaderVar& var, ShaderStage stage, const 
     ret += SLTypePrecision(var.type());
     ret += " ";
   }
-  ret += SLTypeString(var.type());
+  ret += ShellTypeName(ShaderLibraryLanguage::GLSL, var.type());
   ret += " ";
   ret += var.name();
   return ret;
@@ -139,7 +109,8 @@ std::string UniformBlockDeclaration(ShaderStage stage, const StageDeclarations& 
   result += "layout(std140) uniform " + blockName + " {\n";
   for (const auto& uniform : declarations.uniforms) {
     const std::string precision = caps->usesPrecisionModifiers ? SLTypePrecision(uniform.type) : "";
-    result += INDENT_STR + precision + " " + SLTypeString(uniform.type) + " " + uniform.name;
+    result += INDENT_STR + precision + " " +
+              ShellTypeName(ShaderLibraryLanguage::GLSL, uniform.type) + " " + uniform.name;
     if (uniform.count > 1) {
       result += "[" + std::to_string(uniform.count) + "]";
     }
