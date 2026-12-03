@@ -318,17 +318,17 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
   std::vector<TreeLevelCoverage> coverages = {};
   coverages.reserve(static_cast<size_t>(levelCount));
   auto baseLevel = GetTileLevel(zoomScale);
-  auto tileSizeFloat = static_cast<float>(tileSize);
   for (int i = 0; i < levelCount; ++i) {
     TreeLevelCoverage coverage = {};
     coverage.level = baseLevel + i;
     coverage.rasterScale = GetTileRasterScale(coverage.level);
     coverage.zoomToRaster = coverage.rasterScale / zoomScale;
     auto rasterRect = coverage.toRaster(renderRect);
-    coverage.startX = FloatFloorToInt(rasterRect.left / tileSizeFloat);
-    coverage.startY = FloatFloorToInt(rasterRect.top / tileSizeFloat);
-    coverage.countX = FloatCeilToInt(rasterRect.right / tileSizeFloat) - coverage.startX;
-    coverage.countY = FloatCeilToInt(rasterRect.bottom / tileSizeFloat) - coverage.startY;
+    auto range = GetTileRange(rasterRect, tileSize);
+    coverage.startX = range.startX;
+    coverage.startY = range.startY;
+    coverage.countX = range.countX;
+    coverage.countY = range.countY;
     auto cellCount = static_cast<size_t>(coverage.countX * coverage.countY);
     coverage.tiles.resize(cellCount);
     coverage.blanks.resize(cellCount, false);
@@ -439,11 +439,9 @@ static bool CoversRect(const TilePool& tilePool, const BlankTileSet& blankTiles,
   if (rect.isEmpty()) {
     return true;
   }
-  auto tileSizeFloat = static_cast<float>(tileSize);
-  auto endX = FloatCeilToInt(rect.right / tileSizeFloat);
-  auto endY = FloatCeilToInt(rect.bottom / tileSizeFloat);
-  for (auto tileY = FloatFloorToInt(rect.top / tileSizeFloat); tileY < endY; ++tileY) {
-    for (auto tileX = FloatFloorToInt(rect.left / tileSizeFloat); tileX < endX; ++tileX) {
+  auto range = GetTileRange(rect, tileSize);
+  for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
+    for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
       TileKey key = {tileX, tileY, rasterScale};
       if (tilePool.find(key) == nullptr && !blankTiles.contains(key)) {
         return false;
@@ -485,11 +483,11 @@ static std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tile
   if (rect.isEmpty()) {
     return {};
   }
-  auto tileSizeFloat = static_cast<float>(tileSize);
-  auto startX = FloatFloorToInt(rect.left / tileSizeFloat);
-  auto startY = FloatFloorToInt(rect.top / tileSizeFloat);
-  auto endX = FloatCeilToInt(rect.right / tileSizeFloat);
-  auto endY = FloatCeilToInt(rect.bottom / tileSizeFloat);
+  auto range = GetTileRange(rect, tileSize);
+  auto startX = range.startX;
+  auto startY = range.startY;
+  auto endX = range.startX + range.countX;
+  auto endY = range.startY + range.countY;
   auto requestCount = static_cast<size_t>(endX - startX) * static_cast<size_t>(endY - startY);
   std::vector<std::shared_ptr<Tile>> tiles = {};
   if (requestCount < tilePool->size()) {
@@ -736,6 +734,21 @@ static Rect GetViewportRect(const Surface* surface, const Point& contentOffset) 
   auto rect = Rect::MakeWH(surface->width(), surface->height());
   rect.offset(-contentOffset.x, -contentOffset.y);
   return rect;
+}
+
+/**
+ * Returns the part of the viewport that lies under the content, in the zoomed grid. Only the cells
+ * inside it get a tile, so the viewport outside the content never counts as a hole.
+ */
+static Rect GetVisibleContentRect(const Rect& viewportRect, const Rect& renderBounds,
+                                  float zoomScale) {
+  auto contentRect = renderBounds;
+  contentRect.scale(zoomScale, zoomScale);
+  contentRect.roundOut();
+  if (!contentRect.intersect(viewportRect)) {
+    contentRect.setEmpty();
+  }
+  return contentRect;
 }
 std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
                                              const std::vector<Rect>& dirtyRegions) {
@@ -996,15 +1009,9 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   // part of the viewport or has not been rasterized, so every level of the window that reaches the
   // viewport is patched in place instead. A leftover is still never displayed, whichever scale it
   // has.
-  // Only the cells under the content get a tile, so the viewport outside it never counts as a hole.
-  auto contentRect = _root->renderBounds;
-  contentRect.scale(zoomScale, zoomScale);
-  contentRect.roundOut();
-  if (!contentRect.intersect(viewportRect)) {
-    contentRect.setEmpty();
-  }
   auto currentCoversViewport =
-      CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize, contentRect);
+      CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize,
+                 GetVisibleContentRect(viewportRect, _root->renderBounds, zoomScale));
   auto baseLevel = GetTileLevel(zoomScale);
   struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
@@ -1095,11 +1102,9 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   hasZoomBlurTiles = false;
   auto renderRect = GetViewportRect(surface, _contentOffset);
 
-  auto renderBounds = _root->renderBounds;
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  renderBounds.scale(zoomScale, zoomScale);
-  renderBounds.roundOut();
-  if (!renderRect.intersect(renderBounds)) {
+  renderRect = GetVisibleContentRect(renderRect, _root->renderBounds, zoomScale);
+  if (renderRect.isEmpty()) {
     return {};
   }
   const auto tileSizeFloat = static_cast<float>(_tileSize);
