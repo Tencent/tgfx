@@ -422,7 +422,7 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (image == nullptr) {
     return;
   }
-  entries.back() = {std::move(image), offset};
+  entries.back() = {std::move(image), offset, contentScale};
 }
 
 const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* layer) const {
@@ -548,6 +548,20 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     }
     bgImage = entry.image;
     bgOffset = entry.offset;
+    // Downsampled captures cannot share LayerStyleSource with consumers. Perspective and tile
+    // placement can then change the consumer density, so remap both snapshot pixels and offset.
+    DEBUG_ASSERT(!FloatNearlyZero(entry.contentScale));
+    if (!FloatNearlyEqual(entry.contentScale, source->contentScale)) {
+      auto scale = source->contentScale / entry.contentScale;
+      auto width = FloatCeilToInt(static_cast<float>(bgImage->width()) * scale);
+      auto height = FloatCeilToInt(static_cast<float>(bgImage->height()) * scale);
+      bgImage = bgImage->makeScaled(width, height, SamplingOptions(FilterMode::Linear));
+      if (bgImage == nullptr) {
+        return;
+      }
+      bgOffset.x *= scale;
+      bgOffset.y *= scale;
+    }
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the
     // backdrop on the fly by walking ancestors and prior siblings via PictureRecorder.

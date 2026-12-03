@@ -28,6 +28,7 @@
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
 #include "core/images/TextureImage.h"
+#include "core/utils/GeometryExtra.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -1845,6 +1846,16 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     return nullptr;
   }
   auto contentScale = matrix.getMaxScale();
+  if (matrix.hasPerspective()) {
+    // The affine coefficients of a projective matrix change under device translation. Its
+    // Jacobian at the layer center does not, so tiles must derive the same recording density.
+    auto bounds = getBounds();
+    Matrix localMatrix = {};
+    if (!TryGetLocalJacobianAtCenter(matrix, bounds, &localMatrix)) {
+      return nullptr;
+    }
+    contentScale = localMatrix.getMaxScale();
+  }
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
