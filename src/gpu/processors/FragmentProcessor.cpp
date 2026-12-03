@@ -225,6 +225,9 @@ ValueID FragmentProcessor::emitChildIR(
   auto programInfo = fragBuilder->getProgramInfo();
   outputColor->append(programInfo->getMangledSuffix(this));
   ValueID childOutput = INVALID_VALUE_ID;
+  // Only the statements this child appended can define its output; scanning the whole program
+  // would also match a statement some unrelated processor wrote.
+  const auto statementsBefore = args.irBuilder->IR().statements.size();
   internalEmitChild(childIndex, *outputColor, args, std::move(coordFunc), inputColorValue,
                     &childOutput);
   // The IR contract: a child that returns an output value must define it, or the printed body
@@ -232,7 +235,8 @@ ValueID FragmentProcessor::emitChildIR(
   if (childOutput != INVALID_VALUE_ID) {
     const auto& ir = args.irBuilder->IR();
     bool defined = false;
-    for (const auto& statement : ir.statements) {
+    for (size_t index = statementsBefore; index < ir.statements.size(); ++index) {
+      const auto& statement = ir.statements[index];
       if ((statement.kind == IRStatementKind::Assign ||
            statement.kind == IRStatementKind::StoreOutput) &&
           statement.dst.base == childOutput) {
