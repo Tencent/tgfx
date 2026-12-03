@@ -1017,6 +1017,7 @@ endif ()
   add_custom_command(
           OUTPUT ${TGFX_SHADER_LIBRARY_BUNDLE}
           BYPRODUCTS ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
+                     ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
                      ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.h
                      ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp
           COMMAND ${TGFX_SHADER_TOOL_COMMAND}

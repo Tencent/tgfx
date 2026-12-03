@@ -279,9 +279,10 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
       }
       const std::string rest = line.substr(opTag.size());
       if (rest.empty() || rest.find(' ') != std::string::npos) {
-        *error = "the //@op line carries the operator name alone; the stage is its own //@frag or "
-                 "//@vert line: " +
-                 line;
+        *error =
+            "the //@op line carries the operator name alone; the stage is its own //@frag or "
+            "//@vert line: " +
+            line;
         return false;
       }
       entry->opName = rest;
@@ -316,8 +317,8 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
     return false;
   }
   if (!declaredName.empty() && declaredName != parsedName) {
-    *error = "the //@function name '" + declaredName +
-             "' does not match the signature '" + parsedName + "'";
+    *error = "the //@function name '" + declaredName + "' does not match the signature '" +
+             parsedName + "'";
     return false;
   }
   entry->name = parsedName;
@@ -1222,8 +1223,7 @@ static std::string WgslBaseName(const std::string& raw, const std::set<std::stri
   return best != nullptr ? *best : raw;
 }
 
-static void RenameWgslWords(std::string* text,
-                            const std::map<std::string, std::string>& renames) {
+static void RenameWgslWords(std::string* text, const std::map<std::string, std::string>& renames) {
   for (auto it = renames.rbegin(); it != renames.rend(); ++it) {
     ReplaceWgslWord(text, it->first, it->second);
   }
@@ -1244,11 +1244,10 @@ static void StripWgslPointers(std::string* text) {
   std::string stripped;
   for (size_t index = 0; index < text->size(); ++index) {
     const char character = (*text)[index];
-    const bool addressOf =
-        character == '&' && (index == 0 || (*text)[index - 1] != '&') &&
-        index + 1 < text->size() &&
-        (std::isalpha(static_cast<unsigned char>((*text)[index + 1])) != 0 ||
-         (*text)[index + 1] == '_' || (*text)[index + 1] == '(');
+    const bool addressOf = character == '&' && (index == 0 || (*text)[index - 1] != '&') &&
+                           index + 1 < text->size() &&
+                           (std::isalpha(static_cast<unsigned char>((*text)[index + 1])) != 0 ||
+                            (*text)[index + 1] == '_' || (*text)[index + 1] == '(');
     if (!addressOf) {
       stripped += character;
     }
@@ -1566,8 +1565,8 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     if (glsl.empty()) {
       return false;
     }
-    const auto& wgsl = compiler->compileWgsl(glsl, ShaderStageType::Fragment, "catalog_wgsl",
-                                             moduleIndex++);
+    const auto& wgsl =
+        compiler->compileWgsl(glsl, ShaderStageType::Fragment, "catalog_wgsl", moduleIndex++);
     if (!wgsl.success) {
       if (const char* dumpDir = std::getenv("TGFX_WGSL_DUMP")) {
         std::ofstream dump(std::string(dumpDir) + "/" + entry.name + ".glsl", std::ios::binary);
@@ -1832,8 +1831,8 @@ struct LibrarySection {
 
 /// Appends one name/source/requires triple. Every string is NUL terminated so the runtime resolves
 /// it through the pool; the source's length, not its terminator, decides how much is read.
-void AppendLibraryEntry(LibrarySection* section, const std::string& name,
-                        const std::string& source, const std::string& requires) {
+void AppendLibraryEntry(LibrarySection* section, const std::string& name, const std::string& source,
+                        const std::string& requires) {
   LibrarySectionEntry entry = {};
   entry.name = static_cast<uint32_t>(section->pool.size());
   section->pool += name;
@@ -1879,8 +1878,8 @@ bool AppendSpirvSection(const std::string& shaderDir,
     }
     const auto returnType = SLTypeFromName(signature.returnType);
     if (returnType == SLType::Void) {
-      *error = "SPIR-V section: '" + signature.functionName + "' returns '" +
-               signature.returnType + "', which has no SLType";
+      *error = "SPIR-V section: '" + signature.functionName + "' returns '" + signature.returnType +
+               "', which has no SLType";
       return false;
     }
     std::vector<std::string> includeSources = {};
@@ -1899,8 +1898,7 @@ bool AppendSpirvSection(const std::string& shaderDir,
     const auto words = CompileSPIRVLibraryModule(wrapper, signature.functionName.c_str(),
                                                  signature.functionName.c_str(), &compileError);
     if (words.empty()) {
-      *error =
-          "SPIR-V section: '" + signature.functionName + "' did not compile: " + compileError;
+      *error = "SPIR-V section: '" + signature.functionName + "' did not compile: " + compileError;
       return false;
     }
     // The module is linked at runtime against the manifest's parameter table, so the compiled
@@ -1911,8 +1909,7 @@ bool AppendSpirvSection(const std::string& shaderDir,
     const auto reflected =
         ReflectFunctionSignature(words, signature.functionName.c_str(), &reflectError);
     if (!reflectError.empty()) {
-      *error = "SPIR-V section: cannot reflect '" + signature.functionName +
-               "': " + reflectError;
+      *error = "SPIR-V section: cannot reflect '" + signature.functionName + "': " + reflectError;
       return false;
     }
     if (!MatchesDeclaredAbi(params, reflected)) {
@@ -2069,8 +2066,8 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   const uint32_t sectionCount = static_cast<uint32_t>(sections.size());
   std::vector<uint32_t> entryOffsets(sectionCount);
   std::vector<uint32_t> poolOffsets(sectionCount);
-  uint32_t cursor = SHADER_LIBRARY_BUNDLE_HEADER_SIZE +
-                    sectionCount * SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
+  uint32_t cursor =
+      SHADER_LIBRARY_BUNDLE_HEADER_SIZE + sectionCount * SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
   for (size_t index = 0; index < sections.size(); ++index) {
     entryOffsets[index] = cursor;
     cursor += static_cast<uint32_t>(sections[index]->entries.size() *
@@ -2124,8 +2121,10 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   const std::filesystem::path operatorHeader = outputPath.parent_path() / "GeneratedOperators.h";
   const std::filesystem::path operatorSource = outputPath.parent_path() / "GeneratedOperators.cpp";
   const std::filesystem::path operatorIds = outputPath.parent_path() / "GeneratedOperatorIDs.h";
+  const std::filesystem::path operatorManifest =
+      outputPath.parent_path() / "GeneratedOperatorManifest.h";
   return WriteGeneratedOperators(signatures, operatorHeader.string(), operatorSource.string(),
-                                 operatorIds.string(), error);
+                                 operatorIds.string(), operatorManifest.string(), error);
 }
 
 }  // namespace tgfx

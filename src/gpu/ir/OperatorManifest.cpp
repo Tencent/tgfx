@@ -17,8 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/OperatorManifest.h"
-
-#include "GeneratedOperators.h"
+#include "GeneratedOperatorManifest.h"
 
 namespace tgfx {
 
@@ -34,8 +33,12 @@ const std::vector<OperatorDesc>& Operators() {
   static const std::vector<OperatorDesc> operators = [] {
     std::vector<OperatorDesc> table(kGeneratedOperatorDescs,
                                     kGeneratedOperatorDescs + kGeneratedOperatorDescCount);
-    table.push_back({OperatorID::Clamp, "Clamp", "clamp", SLType::Float4,
-                     {SLType::Float4, SLType::Float, SLType::Float}, {}});
+    table.push_back({OperatorID::Clamp,
+                     "Clamp",
+                     "clamp",
+                     SLType::Float4,
+                     {SLType::Float4, SLType::Float, SLType::Float},
+                     {}});
     return table;
   }();
   return operators;

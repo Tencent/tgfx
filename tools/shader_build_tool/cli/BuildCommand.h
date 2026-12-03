@@ -85,12 +85,16 @@ struct OperatorSignature {
 bool CollectOperatorSignatures(const std::string& shaderDir,
                                std::vector<OperatorSignature>* signatures, std::string* error);
 
-/// Generates the typed C++ glue (GeneratedOperators.h/.cpp) from the collected signatures: the
-/// operator id enum sorted by name, the description table, and one <Op>Uniforms struct per
-/// operator. The output is deterministic: unchanged input rewrites identical bytes.
+/// Generates the typed C++ glue from the collected signatures: the operator id enum sorted by
+/// name (GeneratedOperatorIDs.h), the description declarations and table
+/// (GeneratedOperatorManifest.h/.cpp), and one <Op> class per operator whose Emit takes the IR
+/// builder (GeneratedOperators.h/.cpp). The manifest header carries no builder dependency, so the
+/// IR layer can read the table without pulling in producer glue. The output is deterministic:
+/// unchanged input rewrites identical bytes.
 bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
                              const std::string& outHeader, const std::string& outSource,
-                             const std::string& outIdsHeader, std::string* error);
+                             const std::string& outIdsHeader, const std::string& outManifestHeader,
+                             std::string* error);
 
 /// The usage text, one entry per option ParseArgs accepts. Returned rather than printed so a test
 /// can assert the documented options and the parser agree (see test/shader_tool/CliTest.cpp).
