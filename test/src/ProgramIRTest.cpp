@@ -47,7 +47,7 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   ASSERT_EQ(builder.IR().exprs.size(), 4u);
   ASSERT_EQ(builder.IR().statements.size(), 1u);
   const auto& call = builder.IR().exprs.back();
-  EXPECT_EQ(call.kind, IRExprKind::Call);
+  EXPECT_EQ(ExprTag(call), IRExprKind::Call);
   ASSERT_NE(ExprData<CallData>(call), nullptr);
   EXPECT_EQ(ExprData<CallData>(call)->op, OperatorID::Luma);
   EXPECT_EQ(ExprData<CallData>(call)->args, (std::vector<ValueID>{input, kr, kg, kb}));
@@ -59,8 +59,8 @@ TEST(ProgramIRTest, KeepsFloatConstantsAsBits) {
   const auto value = builder.CreateConstant(0.1f);
   ASSERT_NE(value, INVALID_VALUE_ID);
   ASSERT_EQ(builder.IR().exprs.size(), 1u);
-  ASSERT_NE(ExprData<ConstantData>(builder.IR().exprs[0]), nullptr);
-  EXPECT_EQ(ExprData<ConstantData>(builder.IR().exprs[0])->bits, FloatBits(0.1f));
+  ASSERT_NE(ExprData<FloatConstantData>(builder.IR().exprs[0]), nullptr);
+  EXPECT_EQ(ExprData<FloatConstantData>(builder.IR().exprs[0])->bits, FloatBits(0.1f));
 }
 
 TEST(ProgramIRTest, RecordsFieldAssignment) {
@@ -215,7 +215,7 @@ TEST(ProgramIRTest, RecordsBuiltinReads) {
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
   ASSERT_NE(fragCoord, INVALID_VALUE_ID);
   ASSERT_EQ(builder.IR().exprs.size(), 1u);
-  EXPECT_EQ(builder.IR().exprs[0].kind, IRExprKind::Builtin);
+  EXPECT_EQ(ExprTag(builder.IR().exprs[0]), IRExprKind::Builtin);
   ASSERT_NE(ExprData<BuiltinData>(builder.IR().exprs[0]), nullptr);
   EXPECT_EQ(ExprData<BuiltinData>(builder.IR().exprs[0])->builtin, IRBuiltin::FragCoord);
   EXPECT_EQ(builder.IR().values[fragCoord].debugName, "gl_FragCoord");
@@ -245,7 +245,7 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   ASSERT_EQ(builder.IR().statements.size(), 1u);
-  EXPECT_EQ(builder.IR().exprs.back().kind, IRExprKind::Call);
+  EXPECT_EQ(ExprTag(builder.IR().exprs.back()), IRExprKind::Call);
   EXPECT_EQ(ExprData<CallData>(builder.IR().exprs.back())->op, OperatorID::MulAlpha);
   EXPECT_EQ(builder.IR().values[coord].debugName, "deviceCoord");
   EXPECT_EQ(builder.IR().values[read].debugName, "deviceRead");
@@ -262,7 +262,6 @@ TEST(ProgramIRTest, RejectsUnknownOperatorCall) {
 
   IRExpr expr = {};
   expr.id = 0;
-  expr.kind = IRExprKind::Call;
   expr.type = SLType::Float4;
   expr.data = CallData{static_cast<OperatorID>(999)};
   program.exprs.push_back(expr);
@@ -287,7 +286,6 @@ TEST(ProgramIRTest, RejectsForwardReferences) {
 
   IRExpr expr = {};
   expr.id = 0;
-  expr.kind = IRExprKind::Call;
   expr.type = SLType::Float4;
   expr.data = CallData{OperatorID::Luma, {1}};
   program.exprs = {expr};
@@ -594,17 +592,6 @@ TEST(ProgramIRTest, RejectsMisorderedExpressionId) {
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("expression ids must match"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsPayloadKindMismatch) {
-  ProgramIRBuilder builder = {};
-  builder.CreateConstant(1.0f);
-  auto program = builder.IR();
-  program.exprs[0].kind = IRExprKind::Swizzle;
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("carries another payload"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsDuplicateExpressionResult) {

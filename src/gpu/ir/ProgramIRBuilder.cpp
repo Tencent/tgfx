@@ -323,9 +323,8 @@ ValueID ProgramIRBuilder::AddExpr(IRExpr expr, const std::string& debugName) {
 
 ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
   IRExpr expr = {};
-  expr.kind = IRExprKind::ConstantFloat;
   expr.type = SLType::Float;
-  expr.data = ConstantData{FloatBits(value)};
+  expr.data = FloatConstantData{FloatBits(value)};
   const auto result = AddExpr(std::move(expr));
   if (result != INVALID_VALUE_ID) {
     ir.values[result].kind = IRValueKind::Constant;
@@ -336,9 +335,8 @@ ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
 
 ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
   IRExpr expr = {};
-  expr.kind = IRExprKind::ConstantInt;
   expr.type = SLType::Int;
-  expr.data = ConstantData{static_cast<uint32_t>(value)};
+  expr.data = IntConstantData{static_cast<uint32_t>(value)};
   const auto result = AddExpr(std::move(expr));
   if (result != INVALID_VALUE_ID) {
     ir.values[result].kind = IRValueKind::Constant;
@@ -364,7 +362,6 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
     return INVALID_VALUE_ID;
   }
   IRExpr expr = {};
-  expr.kind = IRExprKind::Swizzle;
   expr.type = type;
   expr.data = SwizzleData{{source}, mask};
   return AddExpr(std::move(expr), debugName);
@@ -372,7 +369,6 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
 
 ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID>& args) {
   IRExpr expr = {};
-  expr.kind = IRExprKind::Construct;
   expr.type = type;
   expr.data = ConstructData{args};
   return AddExpr(std::move(expr));
@@ -390,7 +386,6 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID righ
     return INVALID_VALUE_ID;
   }
   IRExpr expr = {};
-  expr.kind = IRExprKind::Binary;
   expr.type = type;
   expr.data = BinaryData{op, {left, right}};
   return AddExpr(std::move(expr), debugName);
@@ -421,7 +416,6 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
     }
   }
   IRExpr expr = {};
-  expr.kind = IRExprKind::Call;
   expr.type = desc->returnType;
   expr.data = CallData{op, args};
   return AddExpr(std::move(expr), debugName);
@@ -449,7 +443,6 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
     return INVALID_VALUE_ID;
   }
   IRExpr expr = {};
-  expr.kind = IRExprKind::Builtin;
   expr.type = SLType::Float4;
   expr.data = BuiltinData{builtin};
   return AddExpr(std::move(expr), BuiltinSpelling(builtin));
@@ -468,7 +461,6 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
     return INVALID_VALUE_ID;
   }
   IRExpr expr = {};
-  expr.kind = IRExprKind::TextureSample;
   expr.type = type;
   expr.data = SampleData{{sampler, coordinate}, ir.values[sampler].type, samplerSwizzleCode};
   return AddExpr(std::move(expr), debugName);
@@ -515,7 +507,6 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
     return INVALID_VALUE_ID;
   }
   IRExpr expr = {};
-  expr.kind = IRExprKind::Index;
   expr.type = uniform->type;
   expr.data = IndexData{{array, index}};
   return AddExpr(std::move(expr), {});
@@ -600,7 +591,6 @@ ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
     return source;
   }
   IRExpr expr = {};
-  expr.kind = IRExprKind::Convert;
   expr.type = target;
   expr.data = ConvertData{{source}};
   return AddExpr(std::move(expr), {});

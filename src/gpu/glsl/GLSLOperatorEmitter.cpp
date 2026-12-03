@@ -77,16 +77,16 @@ bool ValueName(const ProgramIR& program, const ValueNames& names, ValueID id, st
       return Fail(error, "a constant has no defining expression");
     }
     const auto& constant = program.exprs[value.definingExpr];
-    if (constant.kind == IRExprKind::ConstantInt) {
-      *name = std::to_string(static_cast<int32_t>(ExprData<ConstantData>(constant)->bits));
+    if (ExprTag(constant) == IRExprKind::ConstantInt) {
+      *name = std::to_string(static_cast<int32_t>(ExprData<IntConstantData>(constant)->bits));
       return true;
     }
-    if (constant.kind != IRExprKind::ConstantFloat) {
+    if (ExprTag(constant) != IRExprKind::ConstantFloat) {
       return Fail(error, "a constant has an unsupported expression");
     }
     float valueAsFloat = 0.0f;
-    static_assert(sizeof(valueAsFloat) == sizeof(ExprData<ConstantData>(constant)->bits));
-    std::memcpy(&valueAsFloat, &ExprData<ConstantData>(constant)->bits, sizeof(valueAsFloat));
+    static_assert(sizeof(valueAsFloat) == sizeof(ExprData<IntConstantData>(constant)->bits));
+    std::memcpy(&valueAsFloat, &ExprData<FloatConstantData>(constant)->bits, sizeof(valueAsFloat));
     if (!std::isfinite(valueAsFloat)) {
       return Fail(error, "a non-finite float cannot be emitted as GLSL");
     }
@@ -121,7 +121,7 @@ bool EmitExpression(const ProgramIR& program, const ValueNames& names, ValueID i
     return Fail(error, "an operator argument expression has no definition");
   }
   const auto& expr = program.exprs[value.definingExpr];
-  switch (expr.kind) {
+  switch (ExprTag(expr)) {
     case IRExprKind::Swizzle: {
       std::string source = {};
       if (!GLSLOperatorEmitter::EmitValue(program, names, ExprArgs(expr)[0], &source, error,
@@ -329,7 +329,7 @@ bool GLSLOperatorEmitter::EmitCall(const ProgramIR& program, const ValueNames& n
     return Fail(error, "the call result has no defining expression");
   }
   const auto& call = program.exprs[value.definingExpr];
-  if (call.kind != IRExprKind::Call) {
+  if (ExprTag(call) != IRExprKind::Call) {
     return Fail(error, "the value is not defined by an operator call");
   }
   const auto* desc = FindOperator(ExprData<CallData>(call)->op);

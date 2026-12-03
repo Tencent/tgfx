@@ -261,8 +261,18 @@ uint32_t SPIRVShaderBuilder::PointerTypeIdFor(uint32_t pointeeType, uint32_t sto
   return id;
 }
 
+static uint32_t ConstantBits(const IRExpr& expr) {
+  if (const auto* constant = ExprData<FloatConstantData>(expr)) {
+    return constant->bits;
+  }
+  if (const auto* constant = ExprData<IntConstantData>(expr)) {
+    return constant->bits;
+  }
+  return 0;
+}
+
 uint32_t SPIRVShaderBuilder::ConstantId(const IRExpr& expr, std::string* error) {
-  const auto key = (static_cast<uint64_t>(expr.type) << 32) | ExprData<ConstantData>(expr)->bits;
+  const auto key = (static_cast<uint64_t>(expr.type) << 32) | ConstantBits(expr);
   const auto found = constantIds.find(key);
   if (found != constantIds.end()) {
     return found->second;
@@ -274,7 +284,7 @@ uint32_t SPIRVShaderBuilder::ConstantId(const IRExpr& expr, std::string* error) 
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpConstant, {type, id, ExprData<ConstantData>(expr)->bits});
+  writer.Inst(spirv::kOpConstant, {type, id, ConstantBits(expr)});
   writer.Sink(saved);
   constantIds.emplace(key, id);
   return id;
@@ -482,17 +492,15 @@ uint32_t SPIRVShaderBuilder::LoadSampler(const ProgramIR& program, ValueID sampl
 
 uint32_t SPIRVShaderBuilder::IntConstantId(int32_t value, std::string* error) {
   IRExpr expr = {};
-  expr.kind = IRExprKind::ConstantInt;
   expr.type = SLType::Int;
-  expr.data = ConstantData{static_cast<uint32_t>(value)};
+  expr.data = IntConstantData{static_cast<uint32_t>(value)};
   return ConstantId(expr, error);
 }
 
 uint32_t SPIRVShaderBuilder::FloatConstantId(float value, std::string* error) {
   IRExpr expr = {};
-  expr.kind = IRExprKind::ConstantFloat;
   expr.type = SLType::Float;
-  expr.data = ConstantData{FloatBits(value)};
+  expr.data = FloatConstantData{FloatBits(value)};
   return ConstantId(expr, error);
 }
 
@@ -1038,7 +1046,7 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(const IRExpr& expr, uint32_t left, 
 
 uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& expr,
                                       ValueID resultId, std::string* error) {
-  switch (expr.kind) {
+  switch (ExprTag(expr)) {
     case IRExprKind::ConstantFloat:
     case IRExprKind::ConstantInt:
       return ConstantId(expr, error);
@@ -1254,9 +1262,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
       };
       auto floatConstant = [&](float value) {
         IRExpr constant = {};
-        constant.kind = IRExprKind::ConstantFloat;
         constant.type = SLType::Float;
-        constant.data = ConstantData{FloatBits(value)};
+        constant.data = FloatConstantData{FloatBits(value)};
         return ConstantId(constant, error);
       };
       auto conditionType = [&](uint32_t type) {
@@ -1494,9 +1501,8 @@ uint32_t SPIRVShaderBuilder::EmitExpr(const ProgramIR& program, const IRExpr& ex
           return 0;
         }
         IRExpr oneExpr = {};
-        oneExpr.kind = IRExprKind::ConstantFloat;
         oneExpr.type = SLType::Float;
-        oneExpr.data = ConstantData{FloatBits(1.0f)};
+        oneExpr.data = FloatConstantData{FloatBits(1.0f)};
         const auto one = ConstantId(oneExpr, error);
         if (one == 0) {
           return 0;

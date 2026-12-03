@@ -69,7 +69,7 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
   }
   for (const auto& expr : ir.exprs) {
     const char* symbol = nullptr;
-    if (expr.kind == IRExprKind::TextureSample) {
+    if (ExprTag(expr) == IRExprKind::TextureSample) {
       if (libraryTraits) {
         // The WGSL section carries one reader for 2D textures only. An external or rect sampler
         // has no WGSL spelling in this backend, and reading it as a 2D texture would silently
@@ -95,7 +95,7 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
           symbol = "tgfxTextureSampleExternal";
         }
       }
-    } else if (expr.kind == IRExprKind::Call) {
+    } else if (ExprTag(expr) == IRExprKind::Call) {
       const auto* call = ExprData<CallData>(expr);
       if (call == nullptr) {
         continue;

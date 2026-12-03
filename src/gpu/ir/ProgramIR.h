@@ -147,6 +147,9 @@ enum class IRExprKind : uint8_t {
   Builtin,
   Convert,
   Index,
+  /// The expression carries no payload. Only a hand-built or corrupted table reaches this, and the
+  /// verifier rejects it; no builder path produces it.
+  Invalid,
 };
 
 /// A component selection: up to four component indices (0 = x/r … 3 = w/a) and their count. A
@@ -185,8 +188,14 @@ inline std::string SwizzleText(const SwizzleMask& mask) {
 /// IEEE-754 bits so text backends cannot lose precision before they format it.
 // ---- The per-kind payloads: each expression kind carries its operands and only its own facts.
 // ----
-/// The bit pattern of a constant (FloatBits for float kinds, the integer itself for int kinds).
-struct ConstantData {
+/// The bit pattern of a float constant (FloatBits of the value). The float and int constants are
+/// separate payload types so the expression kind follows from the payload alone.
+struct FloatConstantData {
+  uint32_t bits = 0;
+};
+
+/// The bit pattern of an int constant (the integer itself).
+struct IntConstantData {
   uint32_t bits = 0;
 };
 
@@ -239,15 +248,51 @@ struct IndexData {
 
 struct IRExpr {
   ExprID id = INVALID_EXPR_ID;
-  IRExprKind kind = IRExprKind::Call;
   SLType type = SLType::Void;
 
   /// The single carrier of the expression: its operands live in the payload, so no fact is kept
-  /// twice and the kind cannot disagree with the argument list.
-  std::variant<std::monostate, ConstantData, SwizzleData, ConstructData, BinaryData, CallData,
-               SampleData, BuiltinData, ConvertData, IndexData>
+  /// twice. The kind is derived from the payload through ExprTag, so a tag cannot disagree with
+  /// the operands the payload holds.
+  std::variant<std::monostate, FloatConstantData, IntConstantData, SwizzleData, ConstructData,
+               BinaryData, CallData, SampleData, BuiltinData, ConvertData, IndexData>
       data = {};
 };
+
+/// The kind an expression carries, derived from its payload. A malformed table reports Invalid
+/// instead of a wrong kind.
+inline IRExprKind ExprTag(const IRExpr& expr) {
+  if (std::holds_alternative<FloatConstantData>(expr.data)) {
+    return IRExprKind::ConstantFloat;
+  }
+  if (std::holds_alternative<IntConstantData>(expr.data)) {
+    return IRExprKind::ConstantInt;
+  }
+  if (std::holds_alternative<SwizzleData>(expr.data)) {
+    return IRExprKind::Swizzle;
+  }
+  if (std::holds_alternative<ConstructData>(expr.data)) {
+    return IRExprKind::Construct;
+  }
+  if (std::holds_alternative<BinaryData>(expr.data)) {
+    return IRExprKind::Binary;
+  }
+  if (std::holds_alternative<CallData>(expr.data)) {
+    return IRExprKind::Call;
+  }
+  if (std::holds_alternative<SampleData>(expr.data)) {
+    return IRExprKind::TextureSample;
+  }
+  if (std::holds_alternative<BuiltinData>(expr.data)) {
+    return IRExprKind::Builtin;
+  }
+  if (std::holds_alternative<ConvertData>(expr.data)) {
+    return IRExprKind::Convert;
+  }
+  if (std::holds_alternative<IndexData>(expr.data)) {
+    return IRExprKind::Index;
+  }
+  return IRExprKind::Invalid;
+}
 
 /// The operand list of an expression, whichever payload kind carries it. A constant or a builtin
 /// has none.
