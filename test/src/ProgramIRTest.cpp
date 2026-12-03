@@ -424,10 +424,11 @@ TEST(ProgramIRTest, RejectsALoopWithoutAnIntegerStep) {
   const auto step = builder.CreateIntConstant(1);
   builder.BeginForLoop(start, bound, step, "index");
   builder.EndForLoop();
-  builder.IR().statements[0].loopStep = INVALID_VALUE_ID;
+  auto program = builder.IR();
+  program.statements[0].loopStep = INVALID_VALUE_ID;
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("integer step"), std::string::npos);
 }
 
@@ -447,10 +448,11 @@ TEST(ProgramIRTest, RejectsALoopEndWithoutABegin) {
   ProgramIRBuilder builder = {};
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopEnd;
-  builder.IR().statements.push_back(statement);
+  auto program = builder.IR();
+  program.statements.push_back(statement);
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("no matching begin"), std::string::npos);
 }
 
@@ -586,20 +588,22 @@ TEST(ProgramIRTest, RejectsCrossStageExpressionArgument) {
 TEST(ProgramIRTest, RejectsMisorderedExpressionId) {
   ProgramIRBuilder builder = {};
   builder.CreateConstant(1.0f);
-  builder.IR().exprs[0].id = 99;
+  auto program = builder.IR();
+  program.exprs[0].id = 99;
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("expression ids must match"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsPayloadKindMismatch) {
   ProgramIRBuilder builder = {};
   builder.CreateConstant(1.0f);
-  builder.IR().exprs[0].kind = IRExprKind::Swizzle;
+  auto program = builder.IR();
+  program.exprs[0].kind = IRExprKind::Swizzle;
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("carries another payload"), std::string::npos);
 }
 
@@ -607,10 +611,11 @@ TEST(ProgramIRTest, RejectsDuplicateExpressionResult) {
   ProgramIRBuilder builder = {};
   builder.CreateConstant(1.0f);
   const auto duplicate = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Expr);
-  builder.IR().values[duplicate].definingExpr = 0;
+  auto program = builder.IR();
+  program.values[duplicate].definingExpr = 0;
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("two values define expression 0"), std::string::npos);
 }
 
@@ -955,10 +960,11 @@ TEST(ProgramIRTest, RejectsAnOutputStoreWithoutARole) {
   statement.kind = IRStatementKind::StoreOutput;
   statement.dst.base = local;
   statement.src = value;
-  builder.IR().statements.push_back(statement);
+  auto program = builder.IR();
+  program.statements.push_back(statement);
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("not a stage output"), std::string::npos);
 }
 
@@ -973,10 +979,11 @@ TEST(ProgramIRTest, RejectsAnAssignmentToAnOutputValue) {
   statement.kind = IRStatementKind::Assign;
   statement.dst.base = output;
   statement.src = value;
-  builder.IR().statements.push_back(statement);
+  auto program = builder.IR();
+  program.statements.push_back(statement);
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("cannot write a stage output"), std::string::npos);
 }
 
@@ -1100,10 +1107,11 @@ TEST(ProgramIRTest, RejectsAnAttributeLocationGap) {
   ProgramIRBuilder builder = {};
   ASSERT_NE(builder.AddAttribute({"position", SLType::Float2, Precision::High, 0}),
             INVALID_VALUE_ID);
-  builder.IR().interface.attributes[0].location = 2;
+  auto program = builder.IR();
+  program.interface.attributes[0].location = 2;
 
   std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
   EXPECT_NE(error.find("without gaps"), std::string::npos);
 }
 
