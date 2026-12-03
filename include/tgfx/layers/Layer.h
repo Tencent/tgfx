@@ -220,6 +220,15 @@ class Layer : public std::enable_shared_from_this<Layer> {
   void setPreserve3D(bool value);
 
   /**
+   * Returns whether the layer currently preserves the 3D state of its content and child layers.
+   *
+   * This returns false when preserve3D() is false. When preserve3D() is true, effects that are
+   * incompatible with a 3D rendering context also make this return false. See preserve3D() for the
+   * fallback conditions.
+   */
+  bool canPreserve3D() const;
+
+  /**
    * Returns whether the layer is visible. The default value is true.
    */
   bool visible() const {
@@ -765,8 +774,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   std::optional<Rect> computeContentBounds(const std::optional<Rect>& clipBounds,
                                            bool excludeEffects);
-
-  bool canPreserve3D() const;
 
   void invalidateSubtree();
 
