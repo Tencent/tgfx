@@ -380,8 +380,8 @@ class DisplayList {
   Point lastContentOffset = {};
   Point mousePosition = {};
   int totalTileCount = 0;
-  int lastSurfaceWidth = 0;
-  int lastSurfaceHeight = 0;
+  int lastViewportWidth = 0;
+  int lastViewportHeight = 0;
   int treeLevelCount = 0;
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;

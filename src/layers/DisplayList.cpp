@@ -41,6 +41,10 @@ static constexpr size_t MAX_DIRTY_REGION_FRAMES = 5;
 static constexpr float DIRTY_REGION_ANTIALIAS_MARGIN = 0.5f;
 static constexpr int MIN_TILE_SIZE = 16;
 static constexpr int MAX_TILE_SIZE = 2048;
+// The capacity is reserved in whole atlases, so the larger the atlas the more of the reservation a
+// viewport that does not fill it wastes. With four fallback levels a typical viewport needs a few
+// hundred tiles, which matches 256 tiles per atlas far better than the 1024 an 8192 atlas would
+// hold: at 4096 the rounding costs 8-45 percent of the demand, at 8192 it costs 44-189 percent.
 static constexpr int MAX_ATLAS_SIZE = 4096;
 static constexpr size_t BLANK_MARKS_PER_TILE = 4;
 // Number of rects the per-layer cull loop can afford.
@@ -868,11 +872,11 @@ void DisplayList::checkTileCount(Surface* renderSurface) {
   DEBUG_ASSERT(renderSurface != nullptr);
   auto width = renderSurface->width();
   auto height = renderSurface->height();
-  if (totalTileCount > 0 && width == lastSurfaceWidth && height == lastSurfaceHeight) {
+  if (totalTileCount > 0 && width == lastViewportWidth && height == lastViewportHeight) {
     return;
   }
-  lastSurfaceWidth = width;
-  lastSurfaceHeight = height;
+  lastViewportWidth = width;
+  lastViewportHeight = height;
   auto tileSize = static_cast<float>(_tileSize);
   // A tree tile of the viewport's level covers more than half a tile size on screen.
   auto treeTiles = CountViewportTiles(width, height, tileSize * 0.5f);
