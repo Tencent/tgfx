@@ -557,16 +557,19 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   /**
    * Draws the layer and all its children onto the given canvas. You can specify the alpha and blend
-   * mode to control how the layer is drawn. Note: The layer is drawn in its local space without
-   * applying its own matrix, alpha, blend mode, visible, scrollRect, or mask.
+   * mode to control how the layer is drawn. Note: The layer is drawn without applying its own
+   * alpha, blend mode, visible, scrollRect, or mask.
    * Note: Using a Canvas without a Surface may cause incorrect blending when passThroughBackground
    * is enabled.
    * @param canvas The canvas to draw the layer on.
    * @param alpha The alpha transparency value used for drawing the layer and its children.
    * @param blendMode The blend mode used to composite the layer with the existing content on the
    * canvas.
+   * @param targetCoordinateSpace The layer whose coordinate space the layer is drawn in. If
+   * nullptr, the layer is drawn in its local space.
    */
-  void draw(Canvas* canvas, float alpha = 1.0f, BlendMode blendMode = BlendMode::SrcOver);
+  void draw(Canvas* canvas, float alpha = 1.0f, BlendMode blendMode = BlendMode::SrcOver,
+            const Layer* targetCoordinateSpace = nullptr);
 
  protected:
   Layer();

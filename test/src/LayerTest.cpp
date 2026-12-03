@@ -1818,23 +1818,96 @@ TGFX_TEST(LayerTest, PartialDrawLayer) {
   layerInvisible->setMatrix(Matrix::MakeTrans(100, 100));
   rootLayer->addChild(layerInvisible);
   auto canvas = surface->getCanvas();
-  canvas->clear();
-  canvas->save();
-  canvas->rotate(30, 45, 45);
-  canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
-  canvas->scale(2.0f, 1.0f);
-  canvas->translate(20, 20);
-  rootLayer->draw(canvas);
-  EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer"));
-  canvas->restore();
 
-  canvas->clear();
-  canvas->rotate(30, 45, 45);
-  canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
-  canvas->scale(2.0f, 1.0f);
-  canvas->translate(20, 20);
-  shapeLayer->draw(canvas);
-  EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_shapeLayer"));
+  {
+    canvas->clear();
+    canvas->save();
+    canvas->rotate(30, 45, 45);
+    canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
+    canvas->scale(2.0f, 1.0f);
+    canvas->translate(20, 20);
+    rootLayer->draw(canvas);
+    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer"));
+    canvas->restore();
+  }
+
+  {
+    canvas->clear();
+    canvas->save();
+    canvas->rotate(30, 45, 45);
+    canvas->clipRect(Rect::MakeXYWH(0, 0, 110, 110));
+    canvas->scale(2.0f, 1.0f);
+    canvas->translate(20, 20);
+    shapeLayer->draw(canvas);
+    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_shapeLayer"));
+    canvas->restore();
+  }
+
+  {
+    // A nested preserve3D layer can be drawn at the position it is rendered at.
+    auto displayList3D = std::make_unique<DisplayList>();
+    Matrix3D perspective = Matrix3D::I();
+    perspective.setRowColumn(3, 2, -1.0f / 500.0f);
+    auto layerA = SolidLayer::Make();
+    layerA->setColor(Color::Red());
+    layerA->setWidth(220);
+    layerA->setHeight(220);
+    auto layerAMatrix = Matrix3D::MakeTranslate(-110, -110, 0);
+    layerAMatrix.postRotate({0, 0, 1}, 45);
+    layerAMatrix.postTranslate(110, 110, 0);
+    layerA->setMatrix3D(layerAMatrix);
+    auto layerB = SolidLayer::Make();
+    layerB->setColor(Color::Green());
+    layerB->setWidth(200);
+    layerB->setHeight(200);
+    layerB->setPreserve3D(true);
+    auto layerBMatrix = Matrix3D::MakeTranslate(-100, -100, 0);
+    layerBMatrix.postRotate({0, 1, 0}, 45);
+    layerBMatrix.postConcat(perspective);
+    layerBMatrix.postTranslate(110, 110, 0);
+    layerB->setMatrix3D(layerBMatrix);
+    auto layerC = SolidLayer::Make();
+    layerC->setColor(Color::Blue());
+    layerC->setWidth(200);
+    layerC->setHeight(200);
+    layerC->setPreserve3D(true);
+    auto layerCMatrix = Matrix3D::MakeTranslate(-100, -100, 0);
+    layerCMatrix.postRotate({0, 1, 0}, -45);
+    layerCMatrix.postConcat(perspective);
+    layerCMatrix.postTranslate(100, 100, 0);
+    layerC->setMatrix3D(layerCMatrix);
+    auto layerD1 = SolidLayer::Make();
+    layerD1->setColor(Color::FromRGBA(255, 255, 0, 255));
+    layerD1->setWidth(200);
+    layerD1->setHeight(100);
+    auto layerD1Matrix = Matrix3D::MakeTranslate(-100, -50, 0);
+    layerD1Matrix.postRotate({0, 1, 0}, -45);
+    layerD1Matrix.postTranslate(100, 100, 0);
+    layerD1->setMatrix3D(layerD1Matrix);
+    auto layerD2 = SolidLayer::Make();
+    layerD2->setColor(Color::FromRGBA(255, 0, 255, 255));
+    layerD2->setWidth(100);
+    layerD2->setHeight(100);
+    auto layerD2Matrix = Matrix3D::MakeTranslate(-50, -50, 0);
+    layerD2Matrix.postRotate({0, 1, 0}, 45);
+    layerD2Matrix.postTranslate(100, 100, 0);
+    layerD2->setMatrix3D(layerD2Matrix);
+    layerC->addChild(layerD1);
+    layerC->addChild(layerD2);
+    layerB->addChild(layerC);
+    layerA->addChild(layerB);
+    displayList3D->root()->addChild(layerA);
+
+    auto bounds = layerC->getBounds(displayList3D->root());
+    bounds.roundOut();
+    auto surface3D =
+        Surface::Make(context, static_cast<int>(bounds.width()), static_cast<int>(bounds.height()));
+    auto canvas3D = surface3D->getCanvas();
+    canvas3D->clear();
+    canvas3D->setMatrix(Matrix::MakeTrans(-bounds.left, -bounds.top));
+    layerC->draw(canvas3D, 1.0f, BlendMode::SrcOver, displayList3D->root());
+    EXPECT_TRUE(Baseline::Compare(surface3D, "LayerTest/PartialDrawLayer_preserve3D"));
+  }
 }
 
 TGFX_TEST_PRIVATE(LayerTest, ContourTest) {
