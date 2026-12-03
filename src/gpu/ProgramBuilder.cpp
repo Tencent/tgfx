@@ -196,9 +196,8 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   GeometryProcessor::FPCoordTransformHandler transformHandler(programInfo, &transformedCoordVars);
 
   GeometryProcessor::EmitArgs args(vertexShaderBuilder(), fragmentShaderBuilder(), varyingHandler(),
-                                   this, getContext()->shaderCaps(), *outputColor,
-                                   *outputCoverage, &transformHandler, &subsetValue,
-                                   &programIRBuilder());
+                                   this, getContext()->shaderCaps(), *outputColor, *outputCoverage,
+                                   &transformHandler, &subsetValue, &programIRBuilder());
   // The fragment outputs exist before the geometry emits: the emission stores into these values
   // instead of minting the same names again, and the chain link reads them back by id.
   {
@@ -339,8 +338,13 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
   args.samplerValues = &samplerValues;
   xferProcessor->emitCode(args);
   bool hasOutput = false;
-  for (const auto& statement : programIRBuilder().IR().statements) {
-    if (statement.kind == IRStatementKind::StoreOutput) {
+  const auto& ir = programIRBuilder().IR();
+  for (const auto& statement : ir.statements) {
+    if (statement.kind != IRStatementKind::StoreOutput ||
+        statement.stage != ShaderStage::Fragment || statement.dst.base >= ir.values.size()) {
+      continue;
+    }
+    if (ir.values[statement.dst.base].role == IRStageRole::FragmentOutput) {
       hasOutput = true;
       break;
     }
@@ -358,7 +362,7 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
 }
 
 SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
-                                           const std::string& name) {
+                                          const std::string& name) {
   // The same texture can be added multiple times, each with a different name.
   UniformFormat format;
   switch (texture->type()) {

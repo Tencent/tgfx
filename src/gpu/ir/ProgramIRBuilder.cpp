@@ -559,6 +559,11 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
       !CheckVisible(src, "assignment source")) {
     return;
   }
+  const auto role = ir.values[dst.base].role;
+  if (role == IRStageRole::FragmentOutput || role == IRStageRole::VertexPosition) {
+    MarkFailed("an assignment cannot write a stage output");
+    return;
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::Assign;
   statement.dst = std::move(dst);
@@ -575,15 +580,31 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   if (!CheckVisible(dst, "output store destination") || !CheckVisible(src, "output store source")) {
     return;
   }
-  if (currentStage == ShaderStage::Fragment && !outputSwizzle.empty() &&
-      ir.values[dst].role == IRStageRole::FragmentOutput) {
-    src = CreateSwizzle(src, outputSwizzle);
-    if (src == INVALID_VALUE_ID) {
+  const auto role = ir.values[dst].role;
+  if (role == IRStageRole::FragmentOutput) {
+    if (currentStage != ShaderStage::Fragment) {
+      MarkFailed("the fragment color output is written from the vertex stage");
+      return;
+    }
+    if (!outputSwizzle.empty()) {
+      src = CreateSwizzle(src, outputSwizzle);
+      if (src == INVALID_VALUE_ID) {
+        return;
+      }
+    }
+  } else if (role == IRStageRole::VertexPosition) {
+    if (currentStage != ShaderStage::Vertex) {
+      MarkFailed("the clip-space position is written from the fragment stage");
       return;
     }
   }
+  // The role decides where the write lands. A value without a stage-output role has no
+  // framebuffer target, so the write is an ordinary local store; treating it as an output is
+  // what let a program ship with no color write at all.
+  const bool isStageOutput =
+      role == IRStageRole::FragmentOutput || role == IRStageRole::VertexPosition;
   IRStatement statement = {};
-  statement.kind = IRStatementKind::StoreOutput;
+  statement.kind = isStageOutput ? IRStatementKind::StoreOutput : IRStatementKind::Assign;
   statement.dst.base = dst;
   statement.src = src;
   statement.stage = currentStage;

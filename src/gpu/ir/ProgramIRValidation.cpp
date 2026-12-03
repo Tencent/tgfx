@@ -386,6 +386,11 @@ bool ValidateAssign(const ProgramIR& program, const IRStatement& statement, size
     *error = "an assignment references an unknown value";
     return false;
   }
+  const auto dstRole = program.values[statement.dst.base].role;
+  if (dstRole == IRStageRole::FragmentOutput || dstRole == IRStageRole::VertexPosition) {
+    *error = "an assignment cannot write a stage output";
+    return false;
+  }
   if (!CheckOperandStage(program, statement.dst.base, statement.stage, "destination", error) ||
       !CheckOperandStage(program, statement.src, statement.stage, "source", error)) {
     return false;
@@ -487,6 +492,17 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement,
       if (!HasValue(program, statement.dst.base) || !HasValue(program, statement.src)) {
         *error = "an output store references an unknown value";
         return false;
+      }
+      {
+        const auto role = program.values[statement.dst.base].role;
+        const bool fragmentColor =
+            role == IRStageRole::FragmentOutput && statement.stage == ShaderStage::Fragment;
+        const bool vertexPosition =
+            role == IRStageRole::VertexPosition && statement.stage == ShaderStage::Vertex;
+        if (!fragmentColor && !vertexPosition) {
+          *error = "an output store targets a value that is not a stage output of its stage";
+          return false;
+        }
       }
       return CheckOperandStage(program, statement.dst.base, statement.stage, "output", error) &&
              CheckOperandStage(program, statement.src, statement.stage, "source", error) &&
@@ -733,6 +749,26 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     if (!ValidateStatement(program, program.statements[index], index, closeIndex, error)) {
       return false;
     }
+  }
+  // A fragment stage that never writes the color output assembles into a draw that produces
+  // nothing, and no later pass can tell that apart from an intended no-op. The vertex position
+  // keeps its per-backend check: a fragment-only test program has no reason to carry one.
+  bool writesColor = false;
+  bool hasFragmentStatement = false;
+  for (const auto& statement : program.statements) {
+    if (statement.stage != ShaderStage::Fragment) {
+      continue;
+    }
+    hasFragmentStatement = true;
+    if (statement.kind == IRStatementKind::StoreOutput &&
+        statement.dst.base < program.values.size() &&
+        program.values[statement.dst.base].role == IRStageRole::FragmentOutput) {
+      writesColor = true;
+    }
+  }
+  if (hasFragmentStatement && !writesColor) {
+    *error = "the fragment stage never stores the color output";
+    return false;
   }
   return ValidateInterface(program.interface, error);
 }

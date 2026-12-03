@@ -327,6 +327,7 @@ std::string ProgramBodyPrinter::PrintFragment(const ProgramIR& program,
     }
     if (!storesColor) {
       LOGE("IRContract: the fragment stage never stores the color output");
+      return {};
     }
   }
   return out;

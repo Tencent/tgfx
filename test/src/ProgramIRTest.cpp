@@ -37,6 +37,7 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
 
   const auto result = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
   ASSERT_NE(result, INVALID_VALUE_ID);
+  builder.MarkStageRole(input, IRStageRole::FragmentOutput);
   builder.StoreOutput(input, result);
 
   std::string error;
@@ -75,10 +76,14 @@ TEST(ProgramIRTest, RecordsFieldAssignment) {
   EXPECT_EQ(sampleData->swizzleCode, 3);
   const auto red = builder.CreateSwizzle(sample, "r");
   builder.Assign({yuv, "x"}, red);
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, sample);
 
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  ASSERT_EQ(builder.IR().statements.size(), 1u);
+  ASSERT_EQ(builder.IR().statements.size(), 2u);
   EXPECT_EQ(builder.IR().statements[0].dst.base, yuv);
   EXPECT_EQ(builder.IR().statements[0].dst.swizzle, "x");
 }
@@ -233,6 +238,7 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   const auto output =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
   const auto result = builder.CreateCall(OperatorID::MulAlpha, {read, input}, "outputColor");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
   builder.StoreOutput(output, result);
 
   std::string error;
@@ -854,6 +860,12 @@ TEST(ProgramIRTest, AcceptsTheOuterCounterInANestedLoop) {
   ASSERT_NE(converted, INVALID_VALUE_ID);
   builder.EndForLoop();
   builder.EndForLoop();
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, color);
 
   std::string error;
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
@@ -912,6 +924,98 @@ TEST(ProgramIRTest, PrintsTheCounterNameTheLoopOwns) {
   const auto body =
       ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
   EXPECT_NE(body.find("for (int row = 0; row <= 2; ++row) {"), std::string::npos);
+}
+
+TEST(ProgramIRTest, DerivesTheStoreKindFromTheRole) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
+  builder.StoreOutput(local, color);
+  ASSERT_EQ(builder.IR().statements.size(), 1u);
+  EXPECT_EQ(builder.IR().statements[0].kind, IRStatementKind::Assign);
+
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, color);
+  ASSERT_EQ(builder.IR().statements.size(), 2u);
+  EXPECT_EQ(builder.IR().statements[1].kind, IRStatementKind::StoreOutput);
+}
+
+TEST(ProgramIRTest, RejectsAnOutputStoreWithoutARole) {
+  ProgramIRBuilder builder = {};
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  IRStatement statement = {};
+  statement.kind = IRStatementKind::StoreOutput;
+  statement.dst.base = local;
+  statement.src = value;
+  builder.IR().statements.push_back(statement);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("not a stage output"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAnAssignmentToAnOutputValue) {
+  ProgramIRBuilder builder = {};
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  IRStatement statement = {};
+  statement.kind = IRStatementKind::Assign;
+  statement.dst.base = output;
+  statement.src = value;
+  builder.IR().statements.push_back(statement);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("cannot write a stage output"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAFragmentProgramWithoutAColorOutput) {
+  ProgramIRBuilder builder = {};
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.Assign({local, ""}, value);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("never stores the color output"), std::string::npos);
+}
+
+TEST(ProgramIRTest, AcceptsAStencilPlaceholderOutput) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, value);
+
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRTest, PrintFragmentReturnsEmptyWithoutAColorOutput) {
+  ProgramIRBuilder builder = {};
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.Assign({local, ""}, value);
+
+  const auto body =
+      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+  EXPECT_TRUE(body.empty());
 }
 
 TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {

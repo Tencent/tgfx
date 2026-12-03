@@ -101,6 +101,8 @@ class ProgramIRBuilder {
   /// to the color output, so the channel the target keeps receives the right component.
   void SetOutputSwizzle(std::string swizzle);
 
+  /// Writes a local value. The destination must not carry a stage-output role; a stage output is
+  /// written through StoreOutput so the output swizzle and the framebuffer target apply.
   void Assign(LValue dst, ValueID src);
 
   /// Begins a runtime for loop: the statements pushed until the matching EndForLoop form the
@@ -135,6 +137,9 @@ class ProgramIRBuilder {
   /// direction; a source already of the target type returns unchanged.
   ValueID CreateConvert(ValueID source, SLType target);
 
+  /// Writes a value. The destination's role decides where it lands: FragmentOutput becomes the
+  /// framebuffer color (with the output swizzle applied), VertexPosition the clip-space position,
+  /// and any other value an ordinary local store.
   void StoreOutput(ValueID dst, ValueID src);
 
   /// Marks the structural role a value plays in its stage (see IRStageRole). The emitters call
