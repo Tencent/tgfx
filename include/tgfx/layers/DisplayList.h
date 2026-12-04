@@ -28,6 +28,7 @@ class Tile;
 class TilePool;
 class BlankTileSet;
 class DrawTask;
+class FragmentSequenceCache;
 struct BackgroundSnapshotMap;
 struct ScaleCapture;
 struct TreeLevelCoverage;
@@ -390,13 +391,16 @@ class DisplayList {
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
-  std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
+  std::vector<Rect> renderDirect(Surface* surface, bool autoClear,
+                                 FragmentSequenceCache* fragmentSequenceCache) const;
 
   std::vector<Rect> renderPartial(Surface* surface, bool autoClear,
-                                  const std::vector<Rect>& dirtyRegions);
+                                  const std::vector<Rect>& dirtyRegions,
+                                  FragmentSequenceCache* fragmentSequenceCache);
 
   std::vector<Rect> renderTiled(Surface* surface, bool autoClear,
-                                const std::vector<Rect>& dirtyRegions);
+                                const std::vector<Rect>& dirtyRegions,
+                                FragmentSequenceCache* fragmentSequenceCache);
 
   void checkTileCount(Surface* renderSurface);
 
@@ -429,14 +433,16 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const;
+  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
+                    FragmentSequenceCache* fragmentSequenceCache) const;
 
   void captureBackgroundsByScale(Surface* surface, const std::vector<DrawTask>& tileTasks,
-                                 std::vector<ScaleCapture>* scaleCaptures) const;
+                                 std::vector<ScaleCapture>* scaleCaptures,
+                                 FragmentSequenceCache* fragmentSequenceCache) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
                                   const std::vector<ScaleCapture>& scaleCaptures, Surface* surface,
-                                  float zoomScale);
+                                  float zoomScale, FragmentSequenceCache* fragmentSequenceCache);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
@@ -448,7 +454,8 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, BackgroundSnapshotMap* snapshots) const;
+                     bool autoClear, BackgroundSnapshotMap* snapshots,
+                     FragmentSequenceCache* fragmentSequenceCache) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
@@ -477,7 +484,8 @@ class DisplayList {
    */
   std::unique_ptr<BackgroundSnapshotMap> captureBackgrounds(Surface* surface,
                                                             const std::vector<Rect>& renderRects,
-                                                            const Matrix& viewMatrix) const;
+                                                            const Matrix& viewMatrix,
+                                                            FragmentSequenceCache* cache) const;
 
   void updateMousePosition();
 };

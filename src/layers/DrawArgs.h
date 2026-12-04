@@ -26,6 +26,7 @@
 
 namespace tgfx {
 class BackgroundHandler;
+class FragmentSequenceCache;
 class OpaqueContext;
 
 /**
@@ -78,5 +79,9 @@ class DrawArgs {
   // so a tiled consumer can skip fragments outside its viewport without shifting the snapshot
   // entry another fragment reads. Zero means the normal dispatch-order path used outside 3D.
   uint32_t backgroundFragmentIndex = 0;
+
+  // Fragment sequences built in the current render. Null when these args were not created by a
+  // render entry, in which case a 3D subtree rebuilds its sequence on every pass.
+  FragmentSequenceCache* fragmentSequenceCache = nullptr;
 };
 }  // namespace tgfx

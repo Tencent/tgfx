@@ -80,6 +80,16 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& 
   constructNormal();
 }
 
+std::unique_ptr<DrawPolygon3D> DrawPolygon3D::FromPoints(
+    Layer* layer, const Rect& localBounds, const Rect& rasterBounds, const Matrix3D& matrix,
+    std::vector<Vec3> points, int depth, int sequenceIndex, float alpha, bool antiAlias) {
+  auto polygon = std::unique_ptr<DrawPolygon3D>(
+      new DrawPolygon3D(layer, localBounds, rasterBounds, matrix, std::move(points), Vec3(0, 0, 1),
+                        depth, sequenceIndex, alpha, antiAlias));
+  polygon->constructNormal();
+  return polygon;
+}
+
 DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
                              const Matrix3D& matrix, std::vector<Vec3> points, const Vec3& normal,
                              int depth, int sequenceIndex, float alpha, bool antiAlias)

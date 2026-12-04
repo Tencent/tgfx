@@ -34,6 +34,7 @@
 #include "layers/DrawArgs.h"
 #include "layers/RootLayer.h"
 #include "layers/TilePool.h"
+#include "layers/compositing3d/FragmentSequenceCache.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
@@ -677,15 +678,16 @@ void DisplayList::render(Surface* surface, bool autoClear) {
     }
     return;
   }
+  FragmentSequenceCache fragmentSequenceCache = {};
   switch (_renderMode) {
     case RenderMode::Direct:
-      dirtyRegions = renderDirect(surface, autoClear);
+      dirtyRegions = renderDirect(surface, autoClear, &fragmentSequenceCache);
       break;
     case RenderMode::Partial:
-      dirtyRegions = renderPartial(surface, autoClear, dirtyRegions);
+      dirtyRegions = renderPartial(surface, autoClear, dirtyRegions, &fragmentSequenceCache);
       break;
     case RenderMode::Tiled:
-      dirtyRegions = renderTiled(surface, autoClear, dirtyRegions);
+      dirtyRegions = renderTiled(surface, autoClear, dirtyRegions, &fragmentSequenceCache);
       break;
   }
   if (_showDirtyRegions) {
@@ -694,13 +696,16 @@ void DisplayList::render(Surface* surface, bool autoClear) {
   _root->updateStaticSubtreeFlags();
 }
 
-std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) const {
+std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear,
+                                            FragmentSequenceCache* fragmentSequenceCache) const {
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   std::unique_ptr<BackgroundSnapshotMap> snapshotMap = nullptr;
   if (_root->hasBackgroundStyle(1.0f)) {
-    snapshotMap = captureBackgrounds(surface, {surfaceRect}, getViewMatrix());
+    snapshotMap =
+        captureBackgrounds(surface, {surfaceRect}, getViewMatrix(), fragmentSequenceCache);
   }
-  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, snapshotMap.get());
+  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, snapshotMap.get(),
+                fragmentSequenceCache);
   return {Rect::MakeEmpty()};
 }
 
@@ -751,7 +756,8 @@ static Rect GetVisibleContentRect(const Rect& viewportRect, const Rect& renderBo
   return contentRect;
 }
 std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
-                                             const std::vector<Rect>& dirtyRegions) {
+                                             const std::vector<Rect>& dirtyRegions,
+                                             FragmentSequenceCache* fragmentSequenceCache) {
   auto context = surface->getContext();
   bool cacheChanged = false;
   auto partialCache = surfaceCaches.empty() ? nullptr : surfaceCaches.front();
@@ -763,7 +769,7 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
                                  1, false, surface->renderFlags(), surface->colorSpace());
     if (partialCache == nullptr) {
       LOGE("DisplayList::renderPartial: Failed to create partial cache surface.");
-      return renderDirect(surface, autoClear);
+      return renderDirect(surface, autoClear, fragmentSequenceCache);
     }
     surfaceCaches.push_back(partialCache);
     cacheChanged = true;
@@ -782,11 +788,12 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
   // gaps between scattered dirty regions get skipped.
   std::unique_ptr<BackgroundSnapshotMap> snapshotMap = nullptr;
   if (_root->hasBackgroundStyle(1.0f)) {
-    snapshotMap = captureBackgrounds(surface, renderRects, viewMatrix);
+    snapshotMap = captureBackgrounds(surface, renderRects, viewMatrix, fragmentSequenceCache);
   }
   auto canvas = surface->getCanvas();
   for (auto& drawRect : renderRects) {
-    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, snapshotMap.get());
+    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, snapshotMap.get(),
+                  fragmentSequenceCache);
   }
   AutoCanvasRestore restore(canvas);
   canvas->resetMatrix();
@@ -801,7 +808,8 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 }
 
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
-                                           const std::vector<Rect>& dirtyRegions) {
+                                           const std::vector<Rect>& dirtyRegions,
+                                           FragmentSequenceCache* fragmentSequenceCache) {
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
@@ -817,19 +825,21 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   // Skipped rects must keep the tiled path; only fall back when both are empty.
   if (screenTasks.empty() && skippedRects.empty()) {
     recycleCurrentTileTasks(tileTasks);
-    return renderDirect(surface, autoClear);
+    return renderDirect(surface, autoClear, fragmentSequenceCache);
   }
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
   std::vector<ScaleCapture> scaleCaptures = {};
-  captureBackgroundsByScale(surface, tileTasks, &scaleCaptures);
-  auto dirtyRects = drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale);
+  captureBackgroundsByScale(surface, tileTasks, &scaleCaptures, fragmentSequenceCache);
+  auto dirtyRects =
+      drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale, fragmentSequenceCache);
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
   return dirtyRects;
 }
 
 void DisplayList::captureBackgroundsByScale(Surface* surface,
                                             const std::vector<DrawTask>& tileTasks,
-                                            std::vector<ScaleCapture>* scaleCaptures) const {
+                                            std::vector<ScaleCapture>* scaleCaptures,
+                                            FragmentSequenceCache* fragmentSequenceCache) const {
   // Each capture serves all tiles of one raster scale, so a tile is captured with the density it
   // is drawn with.
   scaleCaptures->clear();
@@ -863,7 +873,8 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
       // One capture serves every tile of this scale: the capturer culls the layers no background
       // style samples inside the rects it covers, so a capture spanning more than the tiles that
       // need it costs the surface, not the drawing.
-      auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale));
+      auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale),
+                                    fragmentSequenceCache);
       scaleCaptures->push_back({rasterScale, std::move(map)});
     }
   }
@@ -871,12 +882,13 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
 
 std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTasks,
                                              const std::vector<ScaleCapture>& scaleCaptures,
-                                             Surface* surface, float zoomScale) {
+                                             Surface* surface, float zoomScale,
+                                             FragmentSequenceCache* fragmentSequenceCache) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   for (auto& task : tileTasks) {
     auto* snapshots = FindScaleSnapshots(scaleCaptures, task.rasterScale());
-    auto hasContent = drawTileTask(task, snapshots);
+    auto hasContent = drawTileTask(task, snapshots, fragmentSequenceCache);
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
     }
@@ -1521,7 +1533,8 @@ int DisplayList::getMaxTileCountPerAtlas(Context* context) const {
   return (maxTextureSize / _tileSize) * (maxTextureSize / _tileSize);
 }
 
-bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const {
+bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
+                               FragmentSequenceCache* fragmentSequenceCache) const {
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -1536,7 +1549,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snap
   viewMatrix.postTranslate(offsetX, offsetY);
   auto clipRect = tileRect;
   clipRect.offset(offsetX, offsetY);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots, fragmentSequenceCache);
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -1643,7 +1656,8 @@ void DisplayList::resetCaches() {
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, BackgroundSnapshotMap* snapshots) const {
+                                bool autoClear, BackgroundSnapshotMap* snapshots,
+                                FragmentSequenceCache* fragmentSequenceCache) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -1667,6 +1681,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   args.renderRects = &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
+  args.fragmentSequenceCache = fragmentSequenceCache;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);
@@ -1923,7 +1938,8 @@ bool DisplayList::HasVisibleBackgroundStyle(const Layer* layer, const Rect& unio
 }
 
 std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
-    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
+    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
+    FragmentSequenceCache* fragmentSequenceCache) const {
   DEBUG_ASSERT(surface != nullptr);
   if (!_root->hasBackgroundStyle(1.0f)) {
     return nullptr;
@@ -1978,6 +1994,7 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
+  args.fragmentSequenceCache = fragmentSequenceCache;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
   if (bgSource == nullptr) {

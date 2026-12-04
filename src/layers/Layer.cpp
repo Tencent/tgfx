@@ -25,6 +25,7 @@
 #include <unordered_set>
 #include <utility>
 #include "compositing3d/Context3DCompositor.h"
+#include "compositing3d/FragmentSequenceCache.h"
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
 #include "core/images/TextureImage.h"
@@ -941,6 +942,8 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
       args.context = context;
     }
   }
+  FragmentSequenceCache fragmentSequenceCache = {};
+  args.fragmentSequenceCache = &fragmentSequenceCache;
 
   // Capture pass — only when this layer or descendants have Background-sourced styles. Requires
   // a GPU context; on picture-canvas paths the capture is skipped and the consumer falls back to

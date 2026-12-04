@@ -53,6 +53,14 @@ class DrawPolygon3D {
                 const Matrix3D& matrix, int depth, int sequenceIndex, float alpha, bool antiAlias);
 
   /**
+   * Creates a split polygon from points already expressed in compositor space.
+   */
+  static std::unique_ptr<DrawPolygon3D> FromPoints(Layer* layer, const Rect& localBounds,
+                                                   const Rect& rasterBounds, const Matrix3D& matrix,
+                                                   std::vector<Vec3> points, int depth,
+                                                   int sequenceIndex, float alpha, bool antiAlias);
+
+  /**
    * Splits the given polygon by this polygon's plane.
    * For coplanar polygons, larger sequenceIndex goes to front (drawn later, appears on top).
    * @param polygon The polygon to split (ownership will be transferred).

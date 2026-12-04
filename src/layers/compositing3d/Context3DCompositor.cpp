@@ -143,7 +143,7 @@ void Context3DCompositor::addPolygon(Layer* layer, const Rect& localBounds,
 
 void Context3DCompositor::drawPolygon(const DrawPolygon3D* polygon,
                                       const std::shared_ptr<Image>& image) {
-  if (image == nullptr) {
+  if (polygon == nullptr || image == nullptr) {
     return;
   }
   if (!polygon->isSplit()) {
@@ -233,6 +233,21 @@ const std::vector<const DrawPolygon3D*>& Context3DCompositor::prepareTraversal()
   return _orderedFragments;
 }
 
+const std::vector<const DrawPolygon3D*>& Context3DCompositor::adoptTraversal(
+    std::vector<std::unique_ptr<DrawPolygon3D>> polygons) {
+  _orderedFragments.clear();
+  _bspTree.reset();
+  _polygons.clear();
+  _orderedFragments.reserve(polygons.size());
+  for (auto& polygon : polygons) {
+    _orderedFragments.push_back(polygon.get());
+    if (polygon != nullptr) {
+      _polygons.push_back(std::move(polygon));
+    }
+  }
+  return _orderedFragments;
+}
+
 std::shared_ptr<Image> Context3DCompositor::snapshotTarget() {
   DEBUG_ASSERT(_targetColorProxy != nullptr);
   auto context = _targetColorProxy->getContext();
@@ -281,6 +296,7 @@ std::shared_ptr<Image> Context3DCompositor::flushToImage() {
   auto image = TextureImage::Wrap(_targetColorProxy->asTextureProxy(), _colorSpace);
   _targetColorProxy = nullptr;
   _orderedFragments.clear();
+  _polygons.clear();
   _bspTree.reset();
   _targetCleared = false;
   return image;
