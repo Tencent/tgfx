@@ -28,10 +28,10 @@ namespace tgfx {
 ///   vec4 gaussianBlur1D(sourceSampler, baseCoord, tapStep, tapRadius, sourceSubset, subsetEnabled, tiledSource, tiledModeX, tiledModeY, tiledSubset, tiledClamp, tiledDimension, seamBlend, borderPass, kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, kernelSlot5, kernelSlot6, kernelSlot7, kernelSlot8, kernelSlot9, kernelSlot10, kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16)
 /// Consumed by GLSLGaussianBlur1DFragmentProcessor.
 struct GaussianBlur1DOp {
-#define TGXX_GAUSSIANBLUR1D_INPUTS(X) \
+#define TGFX_GAUSSIANBLUR1D_INPUTS(X) \
   X(Texture2D, sourceSampler)         \
-  X(Float2, baseCoord)           \
-  X(Float2, tapStep)             \
+  X(Float2, baseCoord)                \
+  X(Float2, tapStep)                  \
   X(IntSlot, tapRadius)               \
   X(Float4, sourceSubset)             \
   X(Int1, subsetEnabled)              \
@@ -40,7 +40,7 @@ struct GaussianBlur1DOp {
   X(Int1, tiledModeY)                 \
   X(Float4, tiledSubset)              \
   X(Float4, tiledClamp)               \
-  X(Float2, tiledDimension)      \
+  X(Float2, tiledDimension)           \
   X(Int1, seamBlend)                  \
   X(Int1, borderPass)                 \
   X(Float4, kernelSlot0)              \
@@ -61,9 +61,9 @@ struct GaussianBlur1DOp {
   X(Float4, kernelSlot15)             \
   X(Float4, kernelSlot16)
 
-  TGFX_OP_DEFINE(TGXX_GAUSSIANBLUR1D_INPUTS, Float4, GaussianBlur1D, "gaussianBlur1D",
+  TGFX_OP_DEFINE(TGFX_GAUSSIANBLUR1D_INPUTS, Float4, GaussianBlur1D, "gaussianBlur1D",
                  "fn/source/gaussianBlur1D.inc")
 };
-#undef TGXX_GAUSSIANBLUR1D_INPUTS
+#undef TGFX_GAUSSIANBLUR1D_INPUTS
 
 }  // namespace tgfx

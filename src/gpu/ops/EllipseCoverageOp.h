@@ -28,14 +28,14 @@ namespace tgfx {
 ///   float ellipseEdgeCoverage(vec2 ellipseOffsets, vec4 ellipseRadii, int strokeEnabled)
 /// Consumed by GLSLEllipseGeometryProcessor from varyings and baked constants.
 struct EllipseCoverageOp {
-#define TGXX_ELLIPSE_COVERAGE_INPUTS(X) \
+#define TGFX_ELLIPSE_COVERAGE_INPUTS(X) \
   X(Float2, ellipseOffsets)             \
   X(Float4, ellipseRadii)               \
   X(Int1, strokeEnabled)
 
-  TGFX_OP_DEFINE(TGXX_ELLIPSE_COVERAGE_INPUTS, Float1, EllipseCoverage, "ellipseEdgeCoverage",
+  TGFX_OP_DEFINE(TGFX_ELLIPSE_COVERAGE_INPUTS, Float1, EllipseCoverage, "ellipseEdgeCoverage",
                  "geometry/ellipse_coverage.inc")
 };
-#undef TGXX_ELLIPSE_COVERAGE_INPUTS
+#undef TGFX_ELLIPSE_COVERAGE_INPUTS
 
 }  // namespace tgfx

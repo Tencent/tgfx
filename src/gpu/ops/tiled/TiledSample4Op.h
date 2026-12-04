@@ -26,17 +26,18 @@ namespace tgfx {
 /// The C++ declaration of the four-tap mipmap read
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_sample4.inc).
 struct TiledSample4Op {
-#define TGXX_TILEDSAMPLE4_INPUTS(X) \
-  X(Texture2D, tex) \
-  X(Float2, coord00) \
-  X(Float2, coord10) \
-  X(Float2, coord01) \
-  X(Float2, coord11) \
-  X(Float1, weightX) \
+#define TGFX_TILEDSAMPLE4_INPUTS(X) \
+  X(Texture2D, tex)                 \
+  X(Float2, coord00)                \
+  X(Float2, coord10)                \
+  X(Float2, coord01)                \
+  X(Float2, coord11)                \
+  X(Float1, weightX)                \
   X(Float1, weightY)
 
-  TGFX_OP_DEFINE(TGXX_TILEDSAMPLE4_INPUTS, Float4, TiledSample4, "tgfxTiledSample4", "fn/source/tgfx_tiled_sample4.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDSAMPLE4_INPUTS, Float4, TiledSample4, "tgfxTiledSample4",
+                 "fn/source/tgfx_tiled_sample4.inc")
 };
-#undef TGXX_TILEDSAMPLE4_INPUTS
+#undef TGFX_TILEDSAMPLE4_INPUTS
 
 }  // namespace tgfx

@@ -28,15 +28,15 @@ namespace tgfx {
 ///   vec4 xpBlend_PlusLighter(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha)
 /// Consumed by the PorterDuff and xfermode processors.
 struct XpBlendPlusLighterOp {
-#define TGXX_XP_PLUSLIGHTER_INPUTS(X) \
+#define TGFX_XP_PLUSLIGHTER_INPUTS(X) \
   X(Float4, S)                        \
   X(Float4, D)                        \
   X(Float4, dstSrcAlpha)              \
   X(Float4, srcDstAlpha)
 
-  TGFX_OP_DEFINE(TGXX_XP_PLUSLIGHTER_INPUTS, Float4, XpBlendPlusLighter, "xpBlend_PlusLighter",
+  TGFX_OP_DEFINE(TGFX_XP_PLUSLIGHTER_INPUTS, Float4, XpBlendPlusLighter, "xpBlend_PlusLighter",
                  "fn/xp/xpBlend_PlusLighter.inc")
 };
-#undef TGXX_XP_PLUSLIGHTER_INPUTS
+#undef TGFX_XP_PLUSLIGHTER_INPUTS
 
 }  // namespace tgfx

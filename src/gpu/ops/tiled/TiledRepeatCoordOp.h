@@ -26,13 +26,14 @@ namespace tgfx {
 /// The C++ declaration of the per-axis repeat coordinate
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_repeat_coord.inc).
 struct TiledRepeatCoordOp {
-#define TGXX_TILEDREPEATCOORD_INPUTS(X) \
-  X(Float1, err) \
-  X(Float1, lo) \
+#define TGFX_TILEDREPEATCOORD_INPUTS(X) \
+  X(Float1, err)                        \
+  X(Float1, lo)                         \
   X(Float1, hi)
 
-  TGFX_OP_DEFINE(TGXX_TILEDREPEATCOORD_INPUTS, Float1, TiledRepeatCoord, "tgfxTiledRepeatCoord", "fn/source/tgfx_tiled_repeat_coord.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDREPEATCOORD_INPUTS, Float1, TiledRepeatCoord, "tgfxTiledRepeatCoord",
+                 "fn/source/tgfx_tiled_repeat_coord.inc")
 };
-#undef TGXX_TILEDREPEATCOORD_INPUTS
+#undef TGFX_TILEDREPEATCOORD_INPUTS
 
 }  // namespace tgfx

@@ -201,4 +201,24 @@ TGFX_TEST(OpSignatureTest, DeclarationsMatchTheScannedSignatures) {
   }
 }
 
+TGFX_TEST(OpSignatureTest, EveryManifestOperatorHasADeclaration) {
+  // The reverse lock: a new //@op without a hand-written declaration (or without an entry here)
+  // fails this test instead of silently shrinking the signature coverage.
+  const auto entryCount = sizeof(kSignatureEntries) / sizeof(kSignatureEntries[0]);
+  EXPECT_EQ(OperatorCount(), entryCount);
+  for (size_t index = 0; index < OperatorCount(); ++index) {
+    const auto* desc = OperatorAt(index);
+    ASSERT_NE(desc, nullptr);
+    ASSERT_NE(desc->debugName, nullptr);
+    bool found = false;
+    for (size_t entry = 0; entry < entryCount; ++entry) {
+      if (std::strcmp(kSignatureEntries[entry].opName, desc->debugName) == 0) {
+        found = true;
+        break;
+      }
+    }
+    EXPECT_TRUE(found) << "the operator " << desc->debugName << " has no declaration entry";
+  }
+}
+
 }  // namespace tgfx

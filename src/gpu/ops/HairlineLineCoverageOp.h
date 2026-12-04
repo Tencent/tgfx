@@ -28,14 +28,14 @@ namespace tgfx {
 ///   float hairlineLineEdgeCoverage(float edgeDistance, float coverageScale, int aaEnabled)
 /// Consumed by GLSLHairlineLineGeometryProcessor.
 struct HairlineLineCoverageOp {
-#define TGXX_HAIRLINE_LINE_COVERAGE_INPUTS(X) \
+#define TGFX_HAIRLINE_LINE_COVERAGE_INPUTS(X) \
   X(Float1, edgeDistance)                     \
   X(Float1, coverageScale)                    \
   X(Int1, aaEnabled)
 
-  TGFX_OP_DEFINE(TGXX_HAIRLINE_LINE_COVERAGE_INPUTS, Float1, HairlineLineCoverage,
+  TGFX_OP_DEFINE(TGFX_HAIRLINE_LINE_COVERAGE_INPUTS, Float1, HairlineLineCoverage,
                  "hairlineLineEdgeCoverage", "geometry/hairline_line_coverage.inc")
 };
-#undef TGXX_HAIRLINE_LINE_COVERAGE_INPUTS
+#undef TGFX_HAIRLINE_LINE_COVERAGE_INPUTS
 
 }  // namespace tgfx

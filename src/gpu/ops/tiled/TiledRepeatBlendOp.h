@@ -26,18 +26,19 @@ namespace tgfx {
 /// The C++ declaration of the repeat seam blend
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_repeat_blend.inc).
 struct TiledRepeatBlendOp {
-#define TGXX_TILEDREPEATBLEND_INPUTS(X) \
-  X(Texture2D, tex) \
-  X(Float4, color) \
-  X(Float2, clampedCoord) \
-  X(Float2, repeatCoord) \
-  X(Float1, errX) \
-  X(Float1, errY) \
-  X(Int1, repeatX) \
+#define TGFX_TILEDREPEATBLEND_INPUTS(X) \
+  X(Texture2D, tex)                     \
+  X(Float4, color)                      \
+  X(Float2, clampedCoord)               \
+  X(Float2, repeatCoord)                \
+  X(Float1, errX)                       \
+  X(Float1, errY)                       \
+  X(Int1, repeatX)                      \
   X(Int1, repeatY)
 
-  TGFX_OP_DEFINE(TGXX_TILEDREPEATBLEND_INPUTS, Float4, TiledRepeatBlend, "tgfxTiledRepeatBlend", "fn/source/tgfx_tiled_repeat_blend.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDREPEATBLEND_INPUTS, Float4, TiledRepeatBlend, "tgfxTiledRepeatBlend",
+                 "fn/source/tgfx_tiled_repeat_blend.inc")
 };
-#undef TGXX_TILEDREPEATBLEND_INPUTS
+#undef TGFX_TILEDREPEATBLEND_INPUTS
 
 }  // namespace tgfx

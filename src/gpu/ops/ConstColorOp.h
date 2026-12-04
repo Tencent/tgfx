@@ -28,14 +28,14 @@ namespace tgfx {
 ///   vec4 pmApplyConstColor(vec4 constColor, vec4 inputColor, int inputMode)
 /// Consumed by GLSLConstColorProcessor; constColor is uploaded, inputMode bakes at the call.
 struct ConstColorOp {
-#define TGXX_CONST_COLOR_INPUTS(X) \
+#define TGFX_CONST_COLOR_INPUTS(X) \
   X(Float4, constColor)            \
   X(Float4, inputColor)            \
   X(Int1, inputMode)
 
-  TGFX_OP_DEFINE(TGXX_CONST_COLOR_INPUTS, Float4, ConstColor, "pmApplyConstColor",
+  TGFX_OP_DEFINE(TGFX_CONST_COLOR_INPUTS, Float4, ConstColor, "pmApplyConstColor",
                  "fn/ops/const_color.inc")
 };
-#undef TGXX_CONST_COLOR_INPUTS
+#undef TGFX_CONST_COLOR_INPUTS
 
 }  // namespace tgfx

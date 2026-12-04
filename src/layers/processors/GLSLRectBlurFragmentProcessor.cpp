@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectBlurFragmentProcessor.h"
-#include "gpu/ops/ShapeBlurRectCoverageOp.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/ShapeBlurRectCoverageOp.h"
 
 namespace tgfx {
 
@@ -41,8 +41,7 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto halfSizeOverSigmaValue =
-      FragmentUniform(args.irBuilder, "HalfSizeOverSigma", SLType::Float2);
+  const auto halfSizeOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "HalfSizeOverSigma");
   const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
@@ -57,9 +56,7 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   const auto halfSize = halfSizeOverSigmaValue;
   const auto coverage =
-      ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, coord),
-                                    Value<Float2>::Make(ir, halfSize))
-          .id();
+      ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, coord), halfSize).id();
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
   // same constant.

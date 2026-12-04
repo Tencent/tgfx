@@ -28,13 +28,14 @@ namespace tgfx {
 ///   float shapeBlurRRectCoverageLow(coord, halfSize, corner)
 /// Consumed by GLSLRRectBlurFragmentProcessor.
 struct ShapeBlurRRectCoverageLowOp {
-#define TGXX_SHAPEBLURRRECTCOVERAGELOW_INPUTS(X) \
-  X(Float2, coord) \
-  X(Float2, halfSize) \
+#define TGFX_SHAPEBLURRRECTCOVERAGELOW_INPUTS(X) \
+  X(Float2, coord)                               \
+  X(Float2, halfSize)                            \
   X(Float2, corner)
 
-  TGFX_OP_DEFINE(TGXX_SHAPEBLURRRECTCOVERAGELOW_INPUTS, Float1, ShapeBlurRRectCoverageLow, "shapeBlurRRectCoverageLow", "fn/effects/shape_blur_rrect_low.inc")
+  TGFX_OP_DEFINE(TGFX_SHAPEBLURRRECTCOVERAGELOW_INPUTS, Float1, ShapeBlurRRectCoverageLow,
+                 "shapeBlurRRectCoverageLow", "fn/effects/shape_blur_rrect_low.inc")
 };
-#undef TGXX_SHAPEBLURRRECTCOVERAGELOW_INPUTS
+#undef TGFX_SHAPEBLURRRECTCOVERAGELOW_INPUTS
 
 }  // namespace tgfx

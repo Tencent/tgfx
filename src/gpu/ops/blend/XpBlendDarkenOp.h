@@ -28,15 +28,15 @@ namespace tgfx {
 ///   vec4 xpBlend_Darken(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha)
 /// Consumed by the PorterDuff and xfermode processors.
 struct XpBlendDarkenOp {
-#define TGXX_XP_DARKEN_INPUTS(X) \
+#define TGFX_XP_DARKEN_INPUTS(X) \
   X(Float4, S)                   \
   X(Float4, D)                   \
   X(Float4, dstSrcAlpha)         \
   X(Float4, srcDstAlpha)
 
-  TGFX_OP_DEFINE(TGXX_XP_DARKEN_INPUTS, Float4, XpBlendDarken, "xpBlend_Darken",
+  TGFX_OP_DEFINE(TGFX_XP_DARKEN_INPUTS, Float4, XpBlendDarken, "xpBlend_Darken",
                  "fn/xp/xpBlend_Darken.inc")
 };
-#undef TGXX_XP_DARKEN_INPUTS
+#undef TGFX_XP_DARKEN_INPUTS
 
 }  // namespace tgfx

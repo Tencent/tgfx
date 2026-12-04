@@ -28,14 +28,14 @@ namespace tgfx {
 ///   vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb)
 /// Consumed by GLSLLumaFragmentProcessor; the three factors come from its onSetData uploads.
 struct LumaOp {
-#define TGXX_LUMA_INPUTS(X) \
+#define TGFX_LUMA_INPUTS(X) \
   X(Float4, color)          \
   X(Float1, kr)             \
   X(Float1, kg)             \
   X(Float1, kb)
 
-  TGFX_OP_DEFINE(TGXX_LUMA_INPUTS, Float4, Luma, "pmApplyLuma", "fn/ops/luma.inc")
+  TGFX_OP_DEFINE(TGFX_LUMA_INPUTS, Float4, Luma, "pmApplyLuma", "fn/ops/luma.inc")
 };
-#undef TGXX_LUMA_INPUTS
+#undef TGFX_LUMA_INPUTS
 
 }  // namespace tgfx

@@ -26,12 +26,13 @@ namespace tgfx {
 /// The C++ declaration of the device-space coordinate map
 /// (src/gpu/shaders/glsl/fn/source/tgfx_device_coord.inc).
 struct DeviceCoordOp {
-#define TGXX_DEVICECOORD_INPUTS(X) \
-  X(Float3x3, matrix) \
+#define TGFX_DEVICECOORD_INPUTS(X) \
+  X(Float3x3, matrix)              \
   X(Float2, fragCoord)
 
-  TGFX_OP_DEFINE(TGXX_DEVICECOORD_INPUTS, Float2, DeviceCoord, "tgfxDeviceCoord", "fn/source/tgfx_device_coord.inc")
+  TGFX_OP_DEFINE(TGFX_DEVICECOORD_INPUTS, Float2, DeviceCoord, "tgfxDeviceCoord",
+                 "fn/source/tgfx_device_coord.inc")
 };
-#undef TGXX_DEVICECOORD_INPUTS
+#undef TGFX_DEVICECOORD_INPUTS
 
 }  // namespace tgfx

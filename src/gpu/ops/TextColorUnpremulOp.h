@@ -28,11 +28,11 @@ namespace tgfx {
 ///   vec4 tgfxTextColorUnpremul(vec4 texel)
 /// Consumed by GLSLAtlasTextGeometryProcessor for the non-alpha atlas path.
 struct TextColorUnpremulOp {
-#define TGXX_TEXT_COLOR_INPUTS(X) X(Float4, texel)
+#define TGFX_TEXT_COLOR_INPUTS(X) X(Float4, texel)
 
-  TGFX_OP_DEFINE(TGXX_TEXT_COLOR_INPUTS, Float4, TextColorUnpremul, "tgfxTextColorUnpremul",
+  TGFX_OP_DEFINE(TGFX_TEXT_COLOR_INPUTS, Float4, TextColorUnpremul, "tgfxTextColorUnpremul",
                  "fn/source/tgfx_text_color_unpremul.inc")
 };
-#undef TGXX_TEXT_COLOR_INPUTS
+#undef TGFX_TEXT_COLOR_INPUTS
 
 }  // namespace tgfx

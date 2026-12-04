@@ -73,10 +73,8 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots. The set registers for every program form (the linked call and
   // the inline loop both read it through tgfxKernelWeight), so it runs before the path split.
-  const auto tapStepValue =
-      FragmentUniform(irForUniforms, GaussianBlur1DOp::tapStep, SLType::Float2);
-  const auto tapRadiusValue =
-      FragmentUniform(irForUniforms, GaussianBlur1DOp::tapRadius, SLType::Int);
+  const auto tapStepValue = FragmentUniform<Float2>(irForUniforms, GaussianBlur1DOp::tapStep);
+  const auto tapRadiusValue = FragmentUniform<IntSlot>(irForUniforms, GaussianBlur1DOp::tapRadius);
   ValueID kernelSlots[KERNEL_VEC4_COUNT] = {};
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
     kernelSlots[index] = FragmentUniform(
@@ -145,9 +143,7 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         const auto result =
             GaussianBlur1DOp::Emit(
                 args.irBuilder, Value<Texture2D>::Make(args.irBuilder, samplerValue),
-                Value<Float2>::Make(args.irBuilder, coordValue),
-                Value<Float2>::Make(args.irBuilder, tapStepValue),
-                Value<IntSlot>::Make(args.irBuilder, tapRadiusValue),
+                Value<Float2>::Make(args.irBuilder, coordValue), tapStepValue, tapRadiusValue,
                 Value<Float4>::Make(args.irBuilder, subsetValue), 0, tiledSource, modeX, modeY,
                 Value<Float4>::Make(args.irBuilder, subsetValue),
                 Value<Float4>::Make(args.irBuilder, clampValue),
@@ -179,7 +175,7 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         // step and radius values flow in as arguments.
         const auto baseCoord = childCoords[0].value();
         const auto sumValue =
-            emitWeightedTapLoop(ir, baseCoord, tapStepValue, tapRadiusValue, kernelSlots,
+            emitWeightedTapLoop(ir, baseCoord, tapStepValue.id(), tapRadiusValue.id(), kernelSlots,
                                 TapChildEvaluator{this, &args, 0, "blurTapChild"});
         if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
           ir->StoreOutput(args.outputValue, sumValue);

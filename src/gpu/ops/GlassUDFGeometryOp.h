@@ -28,21 +28,22 @@ namespace tgfx {
 ///   vec4 tgxxGlassUDFGeometry(maskSampler, edgeSampler, inputColor, GlassShapeP0, GlassShapeP1, GlassFineMaskUV, GlassEdgeSpan, GlassEdgeMaskUV, GlassGradientRadius, GlassLightDir, edgeOn)
 /// Consumed by GLSLGlassUDFGeometryFragmentProcessor.
 struct GlassUDFGeometryOp {
-#define TGXX_GLASSUDFGEOMETRY_INPUTS(X) \
-  X(Texture2D, maskSampler) \
-  X(Texture2D, edgeSampler) \
-  X(Float4, inputColor) \
-  X(Float4, GlassShapeP0) \
-  X(Float4, GlassShapeP1) \
-  X(Float4, GlassFineMaskUV) \
-  X(Float2, GlassEdgeSpan) \
-  X(Float4, GlassEdgeMaskUV) \
-  X(Float1, GlassGradientRadius) \
-  X(Float2, GlassLightDir) \
+#define TGFX_GLASSUDFGEOMETRY_INPUTS(X) \
+  X(Texture2D, maskSampler)             \
+  X(Texture2D, edgeSampler)             \
+  X(Float4, inputColor)                 \
+  X(Float4, GlassShapeP0)               \
+  X(Float4, GlassShapeP1)               \
+  X(Float4, GlassFineMaskUV)            \
+  X(Float2, GlassEdgeSpan)              \
+  X(Float4, GlassEdgeMaskUV)            \
+  X(Float1, GlassGradientRadius)        \
+  X(Float2, GlassLightDir)              \
   X(Int1, edgeOn)
 
-  TGFX_OP_DEFINE(TGXX_GLASSUDFGEOMETRY_INPUTS, Float4, GlassUDFGeometry, "tgxxGlassUDFGeometry", "fn/effects/tgxx_glass_udf_geometry.inc")
+  TGFX_OP_DEFINE(TGFX_GLASSUDFGEOMETRY_INPUTS, Float4, GlassUDFGeometry, "tgxxGlassUDFGeometry",
+                 "fn/effects/tgxx_glass_udf_geometry.inc")
 };
-#undef TGXX_GLASSUDFGEOMETRY_INPUTS
+#undef TGFX_GLASSUDFGEOMETRY_INPUTS
 
 }  // namespace tgfx

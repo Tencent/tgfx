@@ -29,7 +29,7 @@ namespace tgfx {
 ///                              float threshold)
 /// Consumed by GLSLDualIntervalGradientColorizer; all four tables and the threshold are uploaded.
 struct DualGradientColorOp {
-#define TGXX_DUAL_GRADIENT_INPUTS(X) \
+#define TGFX_DUAL_GRADIENT_INPUTS(X) \
   X(Float1, t)                       \
   X(Float4, scale01)                 \
   X(Float4, bias01)                  \
@@ -37,9 +37,9 @@ struct DualGradientColorOp {
   X(Float4, bias23)                  \
   X(Float1, threshold)
 
-  TGFX_OP_DEFINE(TGXX_DUAL_GRADIENT_INPUTS, Float4, DualGradientColor, "tgfxDualGradientColor",
+  TGFX_OP_DEFINE(TGFX_DUAL_GRADIENT_INPUTS, Float4, DualGradientColor, "tgfxDualGradientColor",
                  "fn/source/tgfx_dual_gradient_color.inc")
 };
-#undef TGXX_DUAL_GRADIENT_INPUTS
+#undef TGFX_DUAL_GRADIENT_INPUTS
 
 }  // namespace tgfx

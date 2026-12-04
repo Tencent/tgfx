@@ -28,11 +28,11 @@ namespace tgfx {
 ///   highp float tgfxLinearGradientT(highp vec2 coord)
 /// Consumed by GLSLLinearGradientLayout.
 struct LinearGradientOp {
-#define TGXX_LINEAR_GRADIENT_INPUTS(X) X(Float2, coord)
+#define TGFX_LINEAR_GRADIENT_INPUTS(X) X(Float2, coord)
 
-  TGFX_OP_DEFINE(TGXX_LINEAR_GRADIENT_INPUTS, Float1, LinearGradient, "tgfxLinearGradientT",
+  TGFX_OP_DEFINE(TGFX_LINEAR_GRADIENT_INPUTS, Float1, LinearGradient, "tgfxLinearGradientT",
                  "fn/source/tgfx_linear_gradient_t.inc")
 };
-#undef TGXX_LINEAR_GRADIENT_INPUTS
+#undef TGFX_LINEAR_GRADIENT_INPUTS
 
 }  // namespace tgfx

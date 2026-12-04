@@ -191,13 +191,19 @@ struct BinaryTag<Float4, Float1> {
   using Type = Float4;
 };
 
-#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                      \
-  template <typename A, typename B>                                                             \
-  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,            \
-                                                               const Value<B>& right) {         \
-    using Result = typename BinaryTag<A, B>::Type;                                              \
-    return Value<Result>::Make(                                                                 \
-        left.builder(), left.builder()->CreateBinary(IRBinaryOp::irOp, left.id(), right.id())); \
+#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                     \
+  template <typename A, typename B>                                                            \
+  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,           \
+                                                               const Value<B>& right) {        \
+    using Result = typename BinaryTag<A, B>::Type;                                             \
+    auto* ir = left.builder() != nullptr ? left.builder() : right.builder();                   \
+    if (ir == nullptr || left.id() == INVALID_VALUE_ID || right.id() == INVALID_VALUE_ID) {    \
+      if (ir != nullptr) {                                                                     \
+        ir->MarkFailed("an arithmetic operand has no IR value");                               \
+      }                                                                                        \
+      return Value<Result>();                                                                  \
+    }                                                                                          \
+    return Value<Result>::Make(ir, ir->CreateBinary(IRBinaryOp::irOp, left.id(), right.id())); \
   }
 
 TGFX_VALUE_BINARY_OP(+, Add)
@@ -275,7 +281,7 @@ inline ValueID EmitArg(ProgramIRBuilder* ir, int value) {
 
 // The four X-macro expansions every operator declaration uses. They only deduplicate spellings;
 // the parameter list is the single source of the name constants, the mirror table, the typed
-// Emit signature and the Emit body. A declaration lists its parameters with TGXX_<OP>_INPUTS(X).
+// Emit signature and the Emit body. A declaration lists its parameters with TGFX_<OP>_INPUTS(X).
 #define TGFX_OP_PARAM(Tag, Name) , CppArgType<Tag>::Type Name
 #define TGFX_OP_ARG(Tag, Name) EmitArg(ir, Name),
 #define TGFX_OP_NAME(Tag, Name) static constexpr char Name[] = #Name;

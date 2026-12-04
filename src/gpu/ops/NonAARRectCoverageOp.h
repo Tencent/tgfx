@@ -29,16 +29,16 @@ namespace tgfx {
 ///                            int strokeEnabled)
 /// Consumed by GLSLNonAARRectGeometryProcessor.
 struct NonAARRectCoverageOp {
-#define TGXX_NONAA_RRECT_COVERAGE_INPUTS(X) \
+#define TGFX_NONAA_RRECT_COVERAGE_INPUTS(X) \
   X(Float2, localCoord)                     \
   X(Float4, rectBounds)                     \
   X(Float2, radii)                          \
   X(Float2, strokeWidth)                    \
   X(Int1, strokeEnabled)
 
-  TGFX_OP_DEFINE(TGXX_NONAA_RRECT_COVERAGE_INPUTS, Float1, NonAARRectCoverage, "nonAARRectCoverage",
+  TGFX_OP_DEFINE(TGFX_NONAA_RRECT_COVERAGE_INPUTS, Float1, NonAARRectCoverage, "nonAARRectCoverage",
                  "geometry/rrect_coverage.inc")
 };
-#undef TGXX_NONAA_RRECT_COVERAGE_INPUTS
+#undef TGFX_NONAA_RRECT_COVERAGE_INPUTS
 
 }  // namespace tgfx

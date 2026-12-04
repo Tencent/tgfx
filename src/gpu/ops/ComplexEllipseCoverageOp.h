@@ -29,16 +29,16 @@ namespace tgfx {
 ///                                    vec2 strokeWidth, int strokeEnabled)
 /// Consumed by GLSLComplexEllipseGeometryProcessor.
 struct ComplexEllipseCoverageOp {
-#define TGXX_COMPLEX_ELLIPSE_COVERAGE_INPUTS(X) \
+#define TGFX_COMPLEX_ELLIPSE_COVERAGE_INPUTS(X) \
   X(Float2, ellipseOffsets)                     \
   X(Float4, ellipseRadii)                       \
   X(Float2, edgeDist)                           \
   X(Float2, strokeWidth)                        \
   X(Int1, strokeEnabled)
 
-  TGFX_OP_DEFINE(TGXX_COMPLEX_ELLIPSE_COVERAGE_INPUTS, Float1, ComplexEllipseCoverage,
+  TGFX_OP_DEFINE(TGFX_COMPLEX_ELLIPSE_COVERAGE_INPUTS, Float1, ComplexEllipseCoverage,
                  "complexEllipseEdgeCoverage", "geometry/complex_ellipse_coverage.inc")
 };
-#undef TGXX_COMPLEX_ELLIPSE_COVERAGE_INPUTS
+#undef TGFX_COMPLEX_ELLIPSE_COVERAGE_INPUTS
 
 }  // namespace tgfx

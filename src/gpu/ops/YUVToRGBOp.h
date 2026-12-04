@@ -26,16 +26,16 @@ namespace tgfx {
 /// The C++ declaration of the YUV to RGB conversion
 /// (src/gpu/shaders/glsl/fn/effects/yuv_to_rgb.inc).
 struct YUVToRGBOp {
-#define TGXX_YUVTORGB_INPUTS(X) \
+#define TGFX_YUVTORGB_INPUTS(X) \
   X(Float3, yuv)                \
   X(Float3x3, colorXform)       \
   X(Int1, limitedRange)         \
   X(Int1, hasAlpha)             \
   X(Float1, rawAlpha)
 
-  TGFX_OP_DEFINE(TGXX_YUVTORGB_INPUTS, Float4, YUVToRGB, "tgfxYUVToRGB",
+  TGFX_OP_DEFINE(TGFX_YUVTORGB_INPUTS, Float4, YUVToRGB, "tgfxYUVToRGB",
                  "fn/effects/yuv_to_rgb.inc")
 };
-#undef TGXX_YUVTORGB_INPUTS
+#undef TGFX_YUVTORGB_INPUTS
 
 }  // namespace tgfx

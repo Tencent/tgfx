@@ -28,13 +28,13 @@ namespace tgfx {
 ///   vec4 pmApplyAlphaThreshold(vec4 color, float threshold)
 /// Consumed by GLSLAlphaThresholdFragmentProcessor; the threshold is uploaded.
 struct AlphaThresholdOp {
-#define TGXX_ALPHA_THRESHOLD_INPUTS(X) \
+#define TGFX_ALPHA_THRESHOLD_INPUTS(X) \
   X(Float4, color)                     \
   X(Float1, threshold)
 
-  TGFX_OP_DEFINE(TGXX_ALPHA_THRESHOLD_INPUTS, Float4, AlphaThreshold, "pmApplyAlphaThreshold",
+  TGFX_OP_DEFINE(TGFX_ALPHA_THRESHOLD_INPUTS, Float4, AlphaThreshold, "pmApplyAlphaThreshold",
                  "fn/ops/alpha_threshold.inc")
 };
-#undef TGXX_ALPHA_THRESHOLD_INPUTS
+#undef TGFX_ALPHA_THRESHOLD_INPUTS
 
 }  // namespace tgfx

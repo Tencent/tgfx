@@ -28,15 +28,15 @@ namespace tgfx {
 ///   vec4 xpBlend_Exclusion(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha)
 /// Consumed by the PorterDuff and xfermode processors.
 struct XpBlendExclusionOp {
-#define TGXX_XP_EXCLUSION_INPUTS(X) \
+#define TGFX_XP_EXCLUSION_INPUTS(X) \
   X(Float4, S)                      \
   X(Float4, D)                      \
   X(Float4, dstSrcAlpha)            \
   X(Float4, srcDstAlpha)
 
-  TGFX_OP_DEFINE(TGXX_XP_EXCLUSION_INPUTS, Float4, XpBlendExclusion, "xpBlend_Exclusion",
+  TGFX_OP_DEFINE(TGFX_XP_EXCLUSION_INPUTS, Float4, XpBlendExclusion, "xpBlend_Exclusion",
                  "fn/xp/xpBlend_Exclusion.inc")
 };
-#undef TGXX_XP_EXCLUSION_INPUTS
+#undef TGFX_XP_EXCLUSION_INPUTS
 
 }  // namespace tgfx

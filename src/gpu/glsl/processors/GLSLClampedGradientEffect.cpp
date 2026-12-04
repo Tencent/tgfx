@@ -38,9 +38,8 @@ GLSLClampedGradientEffect::GLSLClampedGradientEffect(PlacementPtr<FragmentProces
 }
 
 void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
-  const auto leftBorderUniform = FragmentUniform(args.irBuilder, "leftBorderColor", SLType::Float4);
-  const auto rightBorderUniform =
-      FragmentUniform(args.irBuilder, "rightBorderColor", SLType::Float4);
+  const auto leftBorder = FragmentUniform<Float4>(args.irBuilder, "leftBorderColor");
+  const auto rightBorder = FragmentUniform<Float4>(args.irBuilder, "rightBorderColor");
   // Both children emit once (their declarations and IR blocks); the boundary selection, the
   // premultiply and the input modulation all live in the shared function the call below records.
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
@@ -53,14 +52,11 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
     // The bounds come from this processor's own uniforms: the operator's declared pair would be a
     // second set nothing uploads, and the call would read zeros.
     auto ir = args.irBuilder;
-    const auto leftBorderValue = leftBorderUniform;
-    const auto rightBorderValue = rightBorderUniform;
-    const auto result = ClampedGradientOp::Emit(ir, Value<Float4>::Make(ir, tValue),
-                                                Value<Float4>::Make(ir, colorizedValue),
-                                                Value<Float4>::Make(ir, args.inputValue),
-                                                Value<Float4>::Make(ir, leftBorderValue),
-                                                Value<Float4>::Make(ir, rightBorderValue))
-                            .id();
+    const auto result =
+        ClampedGradientOp::Emit(ir, Value<Float4>::Make(ir, tValue),
+                                Value<Float4>::Make(ir, colorizedValue),
+                                Value<Float4>::Make(ir, args.inputValue), leftBorder, rightBorder)
+            .id();
     if (result == INVALID_VALUE_ID) {
       ir->MarkFailed("the clamped gradient could not be recorded");
       return;

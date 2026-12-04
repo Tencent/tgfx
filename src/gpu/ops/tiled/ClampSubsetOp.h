@@ -26,12 +26,13 @@ namespace tgfx {
 /// The C++ declaration of the strict-subset clamp
 /// (src/gpu/shaders/glsl/fn/source/tgfx_clamp_subset.inc).
 struct ClampSubsetOp {
-#define TGXX_CLAMPSUBSET_INPUTS(X) \
-  X(Float2, coord) \
+#define TGFX_CLAMPSUBSET_INPUTS(X) \
+  X(Float2, coord)                 \
   X(Float4, subset)
 
-  TGFX_OP_DEFINE(TGXX_CLAMPSUBSET_INPUTS, Float2, ClampSubset, "tgfxClampSubset", "fn/source/tgfx_clamp_subset.inc")
+  TGFX_OP_DEFINE(TGFX_CLAMPSUBSET_INPUTS, Float2, ClampSubset, "tgfxClampSubset",
+                 "fn/source/tgfx_clamp_subset.inc")
 };
-#undef TGXX_CLAMPSUBSET_INPUTS
+#undef TGFX_CLAMPSUBSET_INPUTS
 
 }  // namespace tgfx

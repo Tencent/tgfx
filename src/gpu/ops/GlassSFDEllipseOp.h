@@ -28,14 +28,15 @@ namespace tgfx {
 ///   vec4 tgxxGlassSFDEllipse(inputColor, GlassShapeP0, GlassShapeP1, GlassLightDir)
 /// Consumed by GLSLGlassSDFGeometryFragmentProcessor.
 struct GlassSFDEllipseOp {
-#define TGXX_GLASSSFDELLIPSE_INPUTS(X) \
-  X(Float4, inputColor) \
-  X(Float4, GlassShapeP0) \
-  X(Float4, GlassShapeP1) \
+#define TGFX_GLASSSFDELLIPSE_INPUTS(X) \
+  X(Float4, inputColor)                \
+  X(Float4, GlassShapeP0)              \
+  X(Float4, GlassShapeP1)              \
   X(Float2, GlassLightDir)
 
-  TGFX_OP_DEFINE(TGXX_GLASSSFDELLIPSE_INPUTS, Float4, GlassSFDEllipse, "tgxxGlassSFDEllipse", "fn/effects/tgxx_glass_sdf_ellipse.inc")
+  TGFX_OP_DEFINE(TGFX_GLASSSFDELLIPSE_INPUTS, Float4, GlassSFDEllipse, "tgxxGlassSFDEllipse",
+                 "fn/effects/tgxx_glass_sdf_ellipse.inc")
 };
-#undef TGXX_GLASSSFDELLIPSE_INPUTS
+#undef TGFX_GLASSSFDELLIPSE_INPUTS
 
 }  // namespace tgfx

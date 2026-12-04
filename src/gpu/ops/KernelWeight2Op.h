@@ -28,13 +28,14 @@ namespace tgfx {
 ///   float tgtxKernelWeight2(kernelSlot0, kernelSlot1, offset)
 /// Consumed by the 2D blur's runtime loop.
 struct KernelWeight2Op {
-#define TGXX_KERNELWEIGHT2_INPUTS(X) \
-  X(Float4, kernelSlot0) \
-  X(Float4, kernelSlot1) \
+#define TGFX_KERNELWEIGHT2_INPUTS(X) \
+  X(Float4, kernelSlot0)             \
+  X(Float4, kernelSlot1)             \
   X(Float1, offset)
 
-  TGFX_OP_DEFINE(TGXX_KERNELWEIGHT2_INPUTS, Float1, KernelWeight2, "tgtxKernelWeight2", "fn/source/tgfx_kernel_weight_2.inc")
+  TGFX_OP_DEFINE(TGFX_KERNELWEIGHT2_INPUTS, Float1, KernelWeight2, "tgtxKernelWeight2",
+                 "fn/source/tgfx_kernel_weight_2.inc")
 };
-#undef TGXX_KERNELWEIGHT2_INPUTS
+#undef TGFX_KERNELWEIGHT2_INPUTS
 
 }  // namespace tgfx

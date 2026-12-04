@@ -26,14 +26,15 @@ namespace tgfx {
 /// The C++ declaration of the per-axis tiled coordinate map
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_axis_coord.inc).
 struct TiledAxisCoordOp {
-#define TGXX_TILEDAXISCOORD_INPUTS(X) \
-  X(Float1, coord) \
-  X(Float1, lo) \
-  X(Float1, hi) \
+#define TGFX_TILEDAXISCOORD_INPUTS(X) \
+  X(Float1, coord)                    \
+  X(Float1, lo)                       \
+  X(Float1, hi)                       \
   X(Int1, mode)
 
-  TGFX_OP_DEFINE(TGXX_TILEDAXISCOORD_INPUTS, Float4, TiledAxisCoord, "tgfxTiledAxisCoord", "fn/source/tgfx_tiled_axis_coord.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDAXISCOORD_INPUTS, Float4, TiledAxisCoord, "tgfxTiledAxisCoord",
+                 "fn/source/tgfx_tiled_axis_coord.inc")
 };
-#undef TGXX_TILEDAXISCOORD_INPUTS
+#undef TGFX_TILEDAXISCOORD_INPUTS
 
 }  // namespace tgfx

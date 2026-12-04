@@ -29,16 +29,16 @@ namespace tgfx {
 ///                     mat3 deviceToLocal)
 /// Consumed by GLSLRectEffect; every input is an uploaded uniform or the fragment coordinate.
 struct RectCoverageOp {
-#define TGXX_RECT_COVERAGE_INPUTS(X) \
+#define TGFX_RECT_COVERAGE_INPUTS(X) \
   X(Float4, color)                   \
   X(Float2, fragCoord)               \
   X(Float4, rect)                    \
   X(Float1, antiAlias)               \
   X(Float3x3, deviceToLocal)
 
-  TGFX_OP_DEFINE(TGXX_RECT_COVERAGE_INPUTS, Float4, RectCoverage, "pmRectEffect",
+  TGFX_OP_DEFINE(TGFX_RECT_COVERAGE_INPUTS, Float4, RectCoverage, "pmRectEffect",
                  "fn/ops/rect_effect.inc")
 };
-#undef TGXX_RECT_COVERAGE_INPUTS
+#undef TGFX_RECT_COVERAGE_INPUTS
 
 }  // namespace tgfx

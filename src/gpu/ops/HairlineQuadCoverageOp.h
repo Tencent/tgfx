@@ -28,14 +28,14 @@ namespace tgfx {
 ///   float hairlineQuadEdgeCoverage(vec4 hairQuadEdge, float coverageScale, int aaEnabled)
 /// Consumed by GLSLHairlineQuadGeometryProcessor.
 struct HairlineQuadCoverageOp {
-#define TGXX_HAIRLINE_QUAD_COVERAGE_INPUTS(X) \
+#define TGFX_HAIRLINE_QUAD_COVERAGE_INPUTS(X) \
   X(Float4, hairQuadEdge)                     \
   X(Float1, coverageScale)                    \
   X(Int1, aaEnabled)
 
-  TGFX_OP_DEFINE(TGXX_HAIRLINE_QUAD_COVERAGE_INPUTS, Float1, HairlineQuadCoverage,
+  TGFX_OP_DEFINE(TGFX_HAIRLINE_QUAD_COVERAGE_INPUTS, Float1, HairlineQuadCoverage,
                  "hairlineQuadEdgeCoverage", "geometry/hairline_quad_coverage.inc")
 };
-#undef TGXX_HAIRLINE_QUAD_COVERAGE_INPUTS
+#undef TGFX_HAIRLINE_QUAD_COVERAGE_INPUTS
 
 }  // namespace tgfx

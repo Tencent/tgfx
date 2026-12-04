@@ -29,7 +29,7 @@ namespace tgfx {
 ///                              vec2 strokeWidth, int strokeEnabled)
 /// Consumed by GLSLComplexNonAARRectGeometryProcessor.
 struct ComplexRRectCoverageOp {
-#define TGXX_COMPLEX_RRECT_COVERAGE_INPUTS(X) \
+#define TGFX_COMPLEX_RRECT_COVERAGE_INPUTS(X) \
   X(Float2, localCoord)                       \
   X(Float4, rectBounds)                       \
   X(Float4, xRadii)                           \
@@ -37,9 +37,9 @@ struct ComplexRRectCoverageOp {
   X(Float2, strokeWidth)                      \
   X(Int1, strokeEnabled)
 
-  TGFX_OP_DEFINE(TGXX_COMPLEX_RRECT_COVERAGE_INPUTS, Float1, ComplexRRectCoverage,
+  TGFX_OP_DEFINE(TGFX_COMPLEX_RRECT_COVERAGE_INPUTS, Float1, ComplexRRectCoverage,
                  "complexRRectCoverage", "geometry/complex_rrect_coverage.inc")
 };
-#undef TGXX_COMPLEX_RRECT_COVERAGE_INPUTS
+#undef TGFX_COMPLEX_RRECT_COVERAGE_INPUTS
 
 }  // namespace tgfx

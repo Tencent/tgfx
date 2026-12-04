@@ -28,12 +28,12 @@ namespace tgfx {
 ///   vec4 tgfxMulAlpha(float4 color, float4 alphaSource)
 /// Consumed by GLSLXfermodeFragmentProcessor.
 struct MulAlphaOp {
-#define TGXX_MULALPHA_INPUTS(X) \
+#define TGFX_MULALPHA_INPUTS(X) \
   X(Float4, color)              \
   X(Float4, alphaSource)
 
-  TGFX_OP_DEFINE(TGXX_MULALPHA_INPUTS, Float4, MulAlpha, "tgfxMulAlpha", "fn/ops/mul_alpha.inc")
+  TGFX_OP_DEFINE(TGFX_MULALPHA_INPUTS, Float4, MulAlpha, "tgfxMulAlpha", "fn/ops/mul_alpha.inc")
 };
-#undef TGXX_MULALPHA_INPUTS
+#undef TGFX_MULALPHA_INPUTS
 
 }  // namespace tgfx

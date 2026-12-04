@@ -28,14 +28,14 @@ namespace tgfx {
 ///   highp float tgfxConicGradientT(highp vec2 coord, highp float bias, highp float scale)
 /// Consumed by GLSLConicGradientLayout; bias and scale come from its onSetData uploads.
 struct ConicGradientOp {
-#define TGXX_CONIC_GRADIENT_INPUTS(X) \
-  X(Float2, coord)               \
+#define TGFX_CONIC_GRADIENT_INPUTS(X) \
+  X(Float2, coord)                    \
   X(Float1, bias)                     \
   X(Float1, scale)
 
-  TGFX_OP_DEFINE(TGXX_CONIC_GRADIENT_INPUTS, Float1, ConicGradient, "tgfxConicGradientT",
+  TGFX_OP_DEFINE(TGFX_CONIC_GRADIENT_INPUTS, Float1, ConicGradient, "tgfxConicGradientT",
                  "fn/source/tgfx_conic_gradient_t.inc")
 };
-#undef TGXX_CONIC_GRADIENT_INPUTS
+#undef TGFX_CONIC_GRADIENT_INPUTS
 
 }  // namespace tgfx

@@ -26,12 +26,13 @@ namespace tgfx {
 /// The C++ declaration of the single-tap tiled read
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_sample1.inc).
 struct TiledSample1Op {
-#define TGXX_TILEDSAMPLE1_INPUTS(X) \
-  X(Texture2D, tex) \
+#define TGFX_TILEDSAMPLE1_INPUTS(X) \
+  X(Texture2D, tex)                 \
   X(Float2, coord)
 
-  TGFX_OP_DEFINE(TGXX_TILEDSAMPLE1_INPUTS, Float4, TiledSample1, "tgfxTiledSample1", "fn/source/tgfx_tiled_sample1.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDSAMPLE1_INPUTS, Float4, TiledSample1, "tgfxTiledSample1",
+                 "fn/source/tgfx_tiled_sample1.inc")
 };
-#undef TGXX_TILEDSAMPLE1_INPUTS
+#undef TGFX_TILEDSAMPLE1_INPUTS
 
 }  // namespace tgfx

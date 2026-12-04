@@ -28,12 +28,13 @@ namespace tgfx {
 ///   float shapeMaskRectSDF(p, halfSize)
 /// Consumed by GLSLRectInnerShadowFragmentProcessor.
 struct ShapeMaskRectSDFOp {
-#define TGXX_SHAPEMASKRECTSDF_INPUTS(X) \
-  X(Float2, p) \
+#define TGFX_SHAPEMASKRECTSDF_INPUTS(X) \
+  X(Float2, p)                          \
   X(Float2, halfSize)
 
-  TGFX_OP_DEFINE(TGXX_SHAPEMASKRECTSDF_INPUTS, Float1, ShapeMaskRectSDF, "shapeMaskRectSDF", "fn/effects/shape_mask_rect_sdf.inc")
+  TGFX_OP_DEFINE(TGFX_SHAPEMASKRECTSDF_INPUTS, Float1, ShapeMaskRectSDF, "shapeMaskRectSDF",
+                 "fn/effects/shape_mask_rect_sdf.inc")
 };
-#undef TGXX_SHAPEMASKRECTSDF_INPUTS
+#undef TGFX_SHAPEMASKRECTSDF_INPUTS
 
 }  // namespace tgfx

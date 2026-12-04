@@ -28,14 +28,14 @@ namespace tgfx {
 ///   vec4 pmApplyColorMatrix(vec4 color, mat4 matrix, vec4 vector)
 /// Consumed by GLSLColorMatrixFragmentProcessor; both the matrix and the translate are uploaded.
 struct ColorMatrixOp {
-#define TGXX_COLOR_MATRIX_INPUTS(X) \
+#define TGFX_COLOR_MATRIX_INPUTS(X) \
   X(Float4, color)                  \
   X(Float4x4, matrix)               \
   X(Float4, vector)
 
-  TGFX_OP_DEFINE(TGXX_COLOR_MATRIX_INPUTS, Float4, ColorMatrix, "pmApplyColorMatrix",
+  TGFX_OP_DEFINE(TGFX_COLOR_MATRIX_INPUTS, Float4, ColorMatrix, "pmApplyColorMatrix",
                  "fn/ops/color_matrix.inc")
 };
-#undef TGXX_COLOR_MATRIX_INPUTS
+#undef TGFX_COLOR_MATRIX_INPUTS
 
 }  // namespace tgfx

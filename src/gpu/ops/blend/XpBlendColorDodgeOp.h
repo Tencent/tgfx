@@ -28,15 +28,15 @@ namespace tgfx {
 ///   vec4 xpBlend_ColorDodge(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha)
 /// Consumed by the PorterDuff and xfermode processors.
 struct XpBlendColorDodgeOp {
-#define TGXX_XP_COLORDODGE_INPUTS(X) \
+#define TGFX_XP_COLORDODGE_INPUTS(X) \
   X(Float4, S)                       \
   X(Float4, D)                       \
   X(Float4, dstSrcAlpha)             \
   X(Float4, srcDstAlpha)
 
-  TGFX_OP_DEFINE(TGXX_XP_COLORDODGE_INPUTS, Float4, XpBlendColorDodge, "xpBlend_ColorDodge",
+  TGFX_OP_DEFINE(TGFX_XP_COLORDODGE_INPUTS, Float4, XpBlendColorDodge, "xpBlend_ColorDodge",
                  "fn/xp/xpBlend_ColorDodge.inc")
 };
-#undef TGXX_XP_COLORDODGE_INPUTS
+#undef TGFX_XP_COLORDODGE_INPUTS
 
 }  // namespace tgfx

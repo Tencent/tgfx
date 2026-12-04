@@ -28,25 +28,26 @@ namespace tgfx {
 ///   vec4 tgxxGlassUDFTentBlur(sourceSampler, texCoord, Radius, Step, maxRadius, refractionPacked, edgeLight, tiledSource, tiledModeX, tiledModeY, tiledSubset, tiledClamp, tiledDimension, seamBlend, borderPass)
 /// Consumed by GlassUDFTentBlurFragmentProcessor.
 struct GlassUDFTentBlurOp {
-#define TGXX_GLASSUDFTENTBLUR_INPUTS(X) \
-  X(Texture2D, sourceSampler) \
-  X(Float2, texCoord) \
-  X(Float1, Radius) \
-  X(Float2, Step) \
-  X(Int1, maxRadius) \
-  X(Int1, refractionPacked) \
-  X(Int1, edgeLight) \
-  X(Int1, tiledSource) \
-  X(Int1, tiledModeX) \
-  X(Int1, tiledModeY) \
-  X(Float4, tiledSubset) \
-  X(Float4, tiledClamp) \
-  X(Float2, tiledDimension) \
-  X(Int1, seamBlend) \
+#define TGFX_GLASSUDFTENTBLUR_INPUTS(X) \
+  X(Texture2D, sourceSampler)           \
+  X(Float2, texCoord)                   \
+  X(Float1, Radius)                     \
+  X(Float2, Step)                       \
+  X(Int1, maxRadius)                    \
+  X(Int1, refractionPacked)             \
+  X(Int1, edgeLight)                    \
+  X(Int1, tiledSource)                  \
+  X(Int1, tiledModeX)                   \
+  X(Int1, tiledModeY)                   \
+  X(Float4, tiledSubset)                \
+  X(Float4, tiledClamp)                 \
+  X(Float2, tiledDimension)             \
+  X(Int1, seamBlend)                    \
   X(Int1, borderPass)
 
-  TGFX_OP_DEFINE(TGXX_GLASSUDFTENTBLUR_INPUTS, Float4, GlassUDFTentBlur, "tgxxGlassUDFTentBlur", "fn/effects/tgxx_glass_udf_tent_blur.inc")
+  TGFX_OP_DEFINE(TGFX_GLASSUDFTENTBLUR_INPUTS, Float4, GlassUDFTentBlur, "tgxxGlassUDFTentBlur",
+                 "fn/effects/tgxx_glass_udf_tent_blur.inc")
 };
-#undef TGXX_GLASSUDFTENTBLUR_INPUTS
+#undef TGFX_GLASSUDFTENTBLUR_INPUTS
 
 }  // namespace tgfx

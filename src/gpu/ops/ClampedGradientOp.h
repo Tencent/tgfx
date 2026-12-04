@@ -28,16 +28,16 @@ namespace tgfx {
 ///   vec4 tgfxClampedGradient(float4 t, float4 colorized, float4 inputColor, float4 leftBorder, float4 rightBorder)
 /// Consumed by GLSLClampedGradientEffect.
 struct ClampedGradientOp {
-#define TGXX_CLAMPEDGRADIENT_INPUTS(X) \
+#define TGFX_CLAMPEDGRADIENT_INPUTS(X) \
   X(Float4, t)                         \
   X(Float4, colorized)                 \
   X(Float4, inputColor)                \
   X(Float4, leftBorder)                \
   X(Float4, rightBorder)
 
-  TGFX_OP_DEFINE(TGXX_CLAMPEDGRADIENT_INPUTS, Float4, ClampedGradient, "tgfxClampedGradient",
+  TGFX_OP_DEFINE(TGFX_CLAMPEDGRADIENT_INPUTS, Float4, ClampedGradient, "tgfxClampedGradient",
                  "fn/effects/tgx_clamped_gradient.inc")
 };
-#undef TGXX_CLAMPEDGRADIENT_INPUTS
+#undef TGFX_CLAMPEDGRADIENT_INPUTS
 
 }  // namespace tgfx

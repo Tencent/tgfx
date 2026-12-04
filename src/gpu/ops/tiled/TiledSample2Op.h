@@ -26,14 +26,15 @@ namespace tgfx {
 /// The C++ declaration of the two-tap mipmap read
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_sample2.inc).
 struct TiledSample2Op {
-#define TGXX_TILEDSAMPLE2_INPUTS(X) \
-  X(Texture2D, tex) \
-  X(Float2, coord0) \
-  X(Float2, coord1) \
+#define TGFX_TILEDSAMPLE2_INPUTS(X) \
+  X(Texture2D, tex)                 \
+  X(Float2, coord0)                 \
+  X(Float2, coord1)                 \
   X(Float1, weight)
 
-  TGFX_OP_DEFINE(TGXX_TILEDSAMPLE2_INPUTS, Float4, TiledSample2, "tgfxTiledSample2", "fn/source/tgfx_tiled_sample2.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDSAMPLE2_INPUTS, Float4, TiledSample2, "tgfxTiledSample2",
+                 "fn/source/tgfx_tiled_sample2.inc")
 };
-#undef TGXX_TILEDSAMPLE2_INPUTS
+#undef TGFX_TILEDSAMPLE2_INPUTS
 
 }  // namespace tgfx

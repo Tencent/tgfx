@@ -26,15 +26,16 @@ namespace tgfx {
 /// The C++ declaration of the nearest border pass
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_border_nearest.inc).
 struct TiledBorderNearestOp {
-#define TGXX_TILEDBORDERNEAREST_INPUTS(X) \
-  X(Float4, color) \
-  X(Float2, inCoord) \
-  X(Float4, subset) \
-  X(Int1, modeX) \
+#define TGFX_TILEDBORDERNEAREST_INPUTS(X) \
+  X(Float4, color)                        \
+  X(Float2, inCoord)                      \
+  X(Float4, subset)                       \
+  X(Int1, modeX)                          \
   X(Int1, modeY)
 
-  TGFX_OP_DEFINE(TGXX_TILEDBORDERNEAREST_INPUTS, Float4, TiledBorderNearest, "tgfxTiledBorderNearest", "fn/source/tgfx_tiled_border_nearest.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDBORDERNEAREST_INPUTS, Float4, TiledBorderNearest,
+                 "tgfxTiledBorderNearest", "fn/source/tgfx_tiled_border_nearest.inc")
 };
-#undef TGXX_TILEDBORDERNEAREST_INPUTS
+#undef TGFX_TILEDBORDERNEAREST_INPUTS
 
 }  // namespace tgfx

@@ -28,15 +28,15 @@ namespace tgfx {
 ///   vec4 xpBlend_PlusDarker(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha)
 /// Consumed by the PorterDuff and xfermode processors.
 struct XpBlendPlusDarkerOp {
-#define TGXX_XP_PLUSDARKER_INPUTS(X) \
+#define TGFX_XP_PLUSDARKER_INPUTS(X) \
   X(Float4, S)                       \
   X(Float4, D)                       \
   X(Float4, dstSrcAlpha)             \
   X(Float4, srcDstAlpha)
 
-  TGFX_OP_DEFINE(TGXX_XP_PLUSDARKER_INPUTS, Float4, XpBlendPlusDarker, "xpBlend_PlusDarker",
+  TGFX_OP_DEFINE(TGFX_XP_PLUSDARKER_INPUTS, Float4, XpBlendPlusDarker, "xpBlend_PlusDarker",
                  "fn/xp/xpBlend_PlusDarker.inc")
 };
-#undef TGXX_XP_PLUSDARKER_INPUTS
+#undef TGFX_XP_PLUSDARKER_INPUTS
 
 }  // namespace tgfx

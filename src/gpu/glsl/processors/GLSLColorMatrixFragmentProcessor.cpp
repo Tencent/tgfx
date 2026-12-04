@@ -63,7 +63,7 @@ void GLSLColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformDat
                                                           matrix[13],
                                                           matrix[18],
                                                       });
-  fragmentUniformData->setData("vector",
+  fragmentUniformData->setData(ColorMatrixOp::vector,
                                std::array<float, 4>{matrix[4], matrix[9], matrix[14], matrix[19]});
 }
 }  // namespace tgfx

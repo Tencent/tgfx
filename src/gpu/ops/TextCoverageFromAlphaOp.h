@@ -28,11 +28,11 @@ namespace tgfx {
 ///   vec4 tgfxTextCoverageFromAlpha(vec4 texel)
 /// Consumed by GLSLAtlasTextGeometryProcessor on the sampled atlas texel.
 struct TextCoverageFromAlphaOp {
-#define TGXX_TEXT_COVERAGE_INPUTS(X) X(Float4, texel)
+#define TGFX_TEXT_COVERAGE_INPUTS(X) X(Float4, texel)
 
-  TGFX_OP_DEFINE(TGXX_TEXT_COVERAGE_INPUTS, Float4, TextCoverageFromAlpha,
+  TGFX_OP_DEFINE(TGFX_TEXT_COVERAGE_INPUTS, Float4, TextCoverageFromAlpha,
                  "tgfxTextCoverageFromAlpha", "fn/source/tgfx_text_coverage_from_alpha.inc")
 };
-#undef TGXX_TEXT_COVERAGE_INPUTS
+#undef TGFX_TEXT_COVERAGE_INPUTS
 
 }  // namespace tgfx

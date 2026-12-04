@@ -31,19 +31,19 @@ namespace tgfx {
 /// Consumed by GLSLPerlinNoiseFragmentProcessor; the values come from its emitCode (samplers,
 /// coordinate, uniforms) and its onSetData (the two vec2 uploads).
 struct PerlinNoiseKernelOp {
-#define TGXX_PERLIN_INPUTS(X) \
+#define TGFX_PERLIN_INPUTS(X) \
   X(Texture2D, permSampler)   \
   X(Texture2D, noiseSampler)  \
-  X(Float2, texCoord)    \
+  X(Float2, texCoord)         \
   X(Float2, baseFrequency)    \
   X(Float2, stitchData)       \
   X(Int1, numOctaves)         \
   X(Int1, noiseType)          \
   X(Int1, stitchTiles)
 
-  TGFX_OP_DEFINE(TGXX_PERLIN_INPUTS, Float4, PerlinNoiseKernel, "tgxxPerlinNoise",
+  TGFX_OP_DEFINE(TGFX_PERLIN_INPUTS, Float4, PerlinNoiseKernel, "tgxxPerlinNoise",
                  "fn/effects/tgxx_perlin_noise.inc")
 };
-#undef TGXX_PERLIN_INPUTS
+#undef TGFX_PERLIN_INPUTS
 
 }  // namespace tgfx

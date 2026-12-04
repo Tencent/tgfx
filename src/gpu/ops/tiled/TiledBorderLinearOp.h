@@ -26,15 +26,16 @@ namespace tgfx {
 /// The C++ declaration of the linear border pass
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_border_linear.inc).
 struct TiledBorderLinearOp {
-#define TGXX_TILEDBORDERLINEAR_INPUTS(X) \
-  X(Float4, color) \
-  X(Float1, errX) \
-  X(Float1, errY) \
-  X(Int1, onX) \
+#define TGFX_TILEDBORDERLINEAR_INPUTS(X) \
+  X(Float4, color)                       \
+  X(Float1, errX)                        \
+  X(Float1, errY)                        \
+  X(Int1, onX)                           \
   X(Int1, onY)
 
-  TGFX_OP_DEFINE(TGXX_TILEDBORDERLINEAR_INPUTS, Float4, TiledBorderLinear, "tgfxTiledBorderLinear", "fn/source/tgfx_tiled_border_linear.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDBORDERLINEAR_INPUTS, Float4, TiledBorderLinear, "tgfxTiledBorderLinear",
+                 "fn/source/tgfx_tiled_border_linear.inc")
 };
-#undef TGXX_TILEDBORDERLINEAR_INPUTS
+#undef TGFX_TILEDBORDERLINEAR_INPUTS
 
 }  // namespace tgfx

@@ -28,20 +28,21 @@ namespace tgfx {
 ///   vec4 tgxxGlassRefraction(sourceSampler, texCoord, geometry, GlassOpticsP0, GlassOpticsP1, GlassOpticsP2, GlassOpticsP3, udfShape, dispersionOn, lightingOn)
 /// Consumed by GLSLGlassRefractionFragmentProcessor.
 struct GlassRefractionOp {
-#define TGXX_GLASSREFRACTION_INPUTS(X) \
-  X(Texture2D, sourceSampler) \
-  X(Float2, texCoord) \
-  X(Float4, geometry) \
-  X(Float4, GlassOpticsP0) \
-  X(Float4, GlassOpticsP1) \
-  X(Float4, GlassOpticsP2) \
-  X(Float4, GlassOpticsP3) \
-  X(Int1, udfShape) \
-  X(Int1, dispersionOn) \
+#define TGFX_GLASSREFRACTION_INPUTS(X) \
+  X(Texture2D, sourceSampler)          \
+  X(Float2, texCoord)                  \
+  X(Float4, geometry)                  \
+  X(Float4, GlassOpticsP0)             \
+  X(Float4, GlassOpticsP1)             \
+  X(Float4, GlassOpticsP2)             \
+  X(Float4, GlassOpticsP3)             \
+  X(Int1, udfShape)                    \
+  X(Int1, dispersionOn)                \
   X(Int1, lightingOn)
 
-  TGFX_OP_DEFINE(TGXX_GLASSREFRACTION_INPUTS, Float4, GlassRefraction, "tgxxGlassRefraction", "fn/effects/tgxx_glass_refraction.inc")
+  TGFX_OP_DEFINE(TGFX_GLASSREFRACTION_INPUTS, Float4, GlassRefraction, "tgxxGlassRefraction",
+                 "fn/effects/tgxx_glass_refraction.inc")
 };
-#undef TGXX_GLASSREFRACTION_INPUTS
+#undef TGFX_GLASSREFRACTION_INPUTS
 
 }  // namespace tgfx

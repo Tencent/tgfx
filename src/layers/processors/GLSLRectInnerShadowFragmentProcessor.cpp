@@ -17,11 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectInnerShadowFragmentProcessor.h"
+#include "core/utils/Log.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/ShapeBlurRectCoverageOp.h"
 #include "gpu/ops/ShapeMaskCoverageOp.h"
 #include "gpu/ops/ShapeMaskRectSDFOp.h"
-#include "core/utils/Log.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -46,10 +46,8 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto maskHalfOverSigmaValue =
-      FragmentUniform(args.irBuilder, "MaskHalfOverSigma", SLType::Float2);
-  const auto shadowHalfSizeValue =
-      FragmentUniform(args.irBuilder, "ShadowHalfSize", SLType::Float2);
+  const auto maskHalfOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "MaskHalfOverSigma");
+  const auto shadowHalfSizeValue = FragmentUniform<Float2>(args.irBuilder, "ShadowHalfSize");
   const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
 
   const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
@@ -65,16 +63,13 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   const auto maskHalf = maskHalfOverSigmaValue;
   const auto shadowHalf = shadowHalfSizeValue;
-  const auto blur = ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
-                                                  Value<Float2>::Make(ir, maskHalf))
-                        .id();
+  const auto blur =
+      ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, maskCoord), maskHalf).id();
   const auto oneVec = ConstantVec4(ir, 1.0f);
   const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
   const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, oneVec, blurVec);
-  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, Value<Float2>::Make(ir, shadowCoord),
-                                            Value<Float2>::Make(ir, shadowHalf))
-                       .id();
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, Value<Float1>::Make(ir, sdf)).id();
+  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, Value<Float2>::Make(ir, shadowCoord), shadowHalf);
+  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf).id();
   const auto maskCoverageVec =
       ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
   const auto coverage = Mul(ir, inverted, maskCoverageVec);

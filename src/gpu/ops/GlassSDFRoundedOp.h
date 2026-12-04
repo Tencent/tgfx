@@ -28,14 +28,15 @@ namespace tgfx {
 ///   vec4 tgxxGlassSDFRounded(inputColor, GlassShapeP0, GlassShapeP1, GlassLightDir)
 /// Consumed by GLSLGlassSDFGeometryFragmentProcessor.
 struct GlassSDFRoundedOp {
-#define TGXX_GLASSSDFROUNDED_INPUTS(X) \
-  X(Float4, inputColor) \
-  X(Float4, GlassShapeP0) \
-  X(Float4, GlassShapeP1) \
+#define TGFX_GLASSSDFROUNDED_INPUTS(X) \
+  X(Float4, inputColor)                \
+  X(Float4, GlassShapeP0)              \
+  X(Float4, GlassShapeP1)              \
   X(Float2, GlassLightDir)
 
-  TGFX_OP_DEFINE(TGXX_GLASSSDFROUNDED_INPUTS, Float4, GlassSDFRounded, "tgxxGlassSDFRounded", "fn/effects/tgxx_glass_sdf_rounded.inc")
+  TGFX_OP_DEFINE(TGFX_GLASSSDFROUNDED_INPUTS, Float4, GlassSDFRounded, "tgxxGlassSDFRounded",
+                 "fn/effects/tgxx_glass_sdf_rounded.inc")
 };
-#undef TGXX_GLASSSDFROUNDED_INPUTS
+#undef TGFX_GLASSSDFROUNDED_INPUTS
 
 }  // namespace tgfx

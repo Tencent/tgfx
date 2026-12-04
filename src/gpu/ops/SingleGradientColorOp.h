@@ -28,14 +28,14 @@ namespace tgfx {
 ///   vec4 tgfxSingleGradientColor(float t, vec4 start, vec4 end)
 /// Consumed by GLSLSingleIntervalGradientColorizer; start and end are uploaded.
 struct SingleGradientColorOp {
-#define TGXX_SINGLE_GRADIENT_INPUTS(X) \
+#define TGFX_SINGLE_GRADIENT_INPUTS(X) \
   X(Float1, t)                         \
   X(Float4, start)                     \
   X(Float4, end)
 
-  TGFX_OP_DEFINE(TGXX_SINGLE_GRADIENT_INPUTS, Float4, SingleGradientColor,
+  TGFX_OP_DEFINE(TGFX_SINGLE_GRADIENT_INPUTS, Float4, SingleGradientColor,
                  "tgfxSingleGradientColor", "fn/source/tgfx_single_gradient_color.inc")
 };
-#undef TGXX_SINGLE_GRADIENT_INPUTS
+#undef TGFX_SINGLE_GRADIENT_INPUTS
 
 }  // namespace tgfx

@@ -26,7 +26,7 @@ namespace tgfx {
 /// The C++ declaration of the color space transform
 /// (src/gpu/shaders/glsl/fn/source/tgfx_color_space_xform.inc).
 struct ColorSpaceXformOp {
-#define TGXX_COLORSPACEXFORM_INPUTS(X) \
+#define TGFX_COLORSPACEXFORM_INPUTS(X) \
   X(Float4, color)                     \
   X(Int1, flags)                       \
   X(Float4, srcTF0)                    \
@@ -39,9 +39,9 @@ struct ColorSpaceXformOp {
   X(Float4, dstTF1)                    \
   X(Int1, dstTFType)
 
-  TGFX_OP_DEFINE(TGXX_COLORSPACEXFORM_INPUTS, Float4, ColorSpaceXform, "tgfxColorSpaceXform",
+  TGFX_OP_DEFINE(TGFX_COLORSPACEXFORM_INPUTS, Float4, ColorSpaceXform, "tgfxColorSpaceXform",
                  "fn/source/tgfx_color_space_xform.inc")
 };
-#undef TGXX_COLORSPACEXFORM_INPUTS
+#undef TGFX_COLORSPACEXFORM_INPUTS
 
 }  // namespace tgfx

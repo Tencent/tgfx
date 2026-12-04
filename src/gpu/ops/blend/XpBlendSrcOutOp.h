@@ -28,15 +28,15 @@ namespace tgfx {
 ///   vec4 xpBlend_SrcOut(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha)
 /// Consumed by the PorterDuff and xfermode processors.
 struct XpBlendSrcOutOp {
-#define TGXX_XP_SRCOUT_INPUTS(X) \
+#define TGFX_XP_SRCOUT_INPUTS(X) \
   X(Float4, S)                   \
   X(Float4, D)                   \
   X(Float4, dstSrcAlpha)         \
   X(Float4, srcDstAlpha)
 
-  TGFX_OP_DEFINE(TGXX_XP_SRCOUT_INPUTS, Float4, XpBlendSrcOut, "xpBlend_SrcOut",
+  TGFX_OP_DEFINE(TGFX_XP_SRCOUT_INPUTS, Float4, XpBlendSrcOut, "xpBlend_SrcOut",
                  "fn/xp/xpBlend_SrcOut.inc")
 };
-#undef TGXX_XP_SRCOUT_INPUTS
+#undef TGFX_XP_SRCOUT_INPUTS
 
 }  // namespace tgfx

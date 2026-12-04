@@ -26,13 +26,13 @@ namespace tgfx {
 /// The C++ declaration of the alpha-only texture read modulation
 /// (src/gpu/shaders/glsl/fn/source/tgfx_alpha_modulate.inc).
 struct AlphaModulateOp {
-#define TGXX_ALPHAMODULATE_INPUTS(X) \
+#define TGFX_ALPHAMODULATE_INPUTS(X) \
   X(Float4, texel)                   \
   X(Float4, inputColor)
 
-  TGFX_OP_DEFINE(TGXX_ALPHAMODULATE_INPUTS, Float4, AlphaModulate, "tgfxAlphaModulate",
+  TGFX_OP_DEFINE(TGFX_ALPHAMODULATE_INPUTS, Float4, AlphaModulate, "tgfxAlphaModulate",
                  "fn/source/tgfx_alpha_modulate.inc")
 };
-#undef TGXX_ALPHAMODULATE_INPUTS
+#undef TGFX_ALPHAMODULATE_INPUTS
 
 }  // namespace tgfx

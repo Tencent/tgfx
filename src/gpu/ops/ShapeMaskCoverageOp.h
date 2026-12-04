@@ -28,11 +28,11 @@ namespace tgfx {
 ///   float shapeMaskCoverage(sdf)
 /// Consumed by the inner shadow processors.
 struct ShapeMaskCoverageOp {
-#define TGXX_SHAPEMASKCOVERAGE_INPUTS(X) \
-  X(Float1, sdf)
+#define TGFX_SHAPEMASKCOVERAGE_INPUTS(X) X(Float1, sdf)
 
-  TGFX_OP_DEFINE(TGXX_SHAPEMASKCOVERAGE_INPUTS, Float1, ShapeMaskCoverage, "shapeMaskCoverage", "fn/effects/shape_mask_coverage.inc")
+  TGFX_OP_DEFINE(TGFX_SHAPEMASKCOVERAGE_INPUTS, Float1, ShapeMaskCoverage, "shapeMaskCoverage",
+                 "fn/effects/shape_mask_coverage.inc")
 };
-#undef TGXX_SHAPEMASKCOVERAGE_INPUTS
+#undef TGFX_SHAPEMASKCOVERAGE_INPUTS
 
 }  // namespace tgfx

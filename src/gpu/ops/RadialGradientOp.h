@@ -28,11 +28,11 @@ namespace tgfx {
 ///   highp float tgfxRadialGradientT(highp vec2 coord)
 /// Consumed by GLSLRadialGradientLayout.
 struct RadialGradientOp {
-#define TGXX_RADIAL_GRADIENT_INPUTS(X) X(Float2, coord)
+#define TGFX_RADIAL_GRADIENT_INPUTS(X) X(Float2, coord)
 
-  TGFX_OP_DEFINE(TGXX_RADIAL_GRADIENT_INPUTS, Float1, RadialGradient, "tgfxRadialGradientT",
+  TGFX_OP_DEFINE(TGFX_RADIAL_GRADIENT_INPUTS, Float1, RadialGradient, "tgfxRadialGradientT",
                  "fn/source/tgfx_radial_gradient_t.inc")
 };
-#undef TGXX_RADIAL_GRADIENT_INPUTS
+#undef TGFX_RADIAL_GRADIENT_INPUTS
 
 }  // namespace tgfx

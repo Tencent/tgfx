@@ -26,18 +26,19 @@ namespace tgfx {
 /// The C++ declaration of the repeat seam blend for rectangle textures
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_repeat_blend_rect.inc).
 struct TiledRepeatBlendRectOp {
-#define TGXX_TILEDREPEATBLENDRECT_INPUTS(X) \
-  X(Texture2DRect, tex) \
-  X(Float4, color) \
-  X(Float2, clampedCoord) \
-  X(Float2, repeatCoord) \
-  X(Float1, errX) \
-  X(Float1, errY) \
-  X(Int1, repeatX) \
+#define TGFX_TILEDREPEATBLENDRECT_INPUTS(X) \
+  X(Texture2DRect, tex)                     \
+  X(Float4, color)                          \
+  X(Float2, clampedCoord)                   \
+  X(Float2, repeatCoord)                    \
+  X(Float1, errX)                           \
+  X(Float1, errY)                           \
+  X(Int1, repeatX)                          \
   X(Int1, repeatY)
 
-  TGFX_OP_DEFINE(TGXX_TILEDREPEATBLENDRECT_INPUTS, Float4, TiledRepeatBlendRect, "tgfxTiledRepeatBlendRect", "fn/source/tgfx_tiled_repeat_blend_rect.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDREPEATBLENDRECT_INPUTS, Float4, TiledRepeatBlendRect,
+                 "tgfxTiledRepeatBlendRect", "fn/source/tgfx_tiled_repeat_blend_rect.inc")
 };
-#undef TGXX_TILEDREPEATBLENDRECT_INPUTS
+#undef TGFX_TILEDREPEATBLENDRECT_INPUTS
 
 }  // namespace tgfx

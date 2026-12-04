@@ -30,7 +30,7 @@ namespace tgfx {
 /// Consumed by GLSLUnrolledBinaryGradientColorizer; the slots past the interval count are zeroed
 /// by the caller's uniform fallback.
 struct UnrolledBinaryGradientOp {
-#define TGXX_UNROLLED_GRADIENT_INPUTS(X) \
+#define TGFX_UNROLLED_GRADIENT_INPUTS(X) \
   X(Float4, color)                       \
   X(Int1, intervalCount)                 \
   X(Float4, scale0_1)                    \
@@ -52,9 +52,9 @@ struct UnrolledBinaryGradientOp {
   X(Float4, thresholds1_7)               \
   X(Float4, thresholds9_13)
 
-  TGFX_OP_DEFINE(TGXX_UNROLLED_GRADIENT_INPUTS, Float4, UnrolledBinaryGradient,
+  TGFX_OP_DEFINE(TGFX_UNROLLED_GRADIENT_INPUTS, Float4, UnrolledBinaryGradient,
                  "tgfxUnrolledBinaryGradient", "fn/ops/unrolled_binary_gradient.inc")
 };
-#undef TGXX_UNROLLED_GRADIENT_INPUTS
+#undef TGFX_UNROLLED_GRADIENT_INPUTS
 
 }  // namespace tgfx

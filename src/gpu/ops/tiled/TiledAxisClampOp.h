@@ -26,14 +26,15 @@ namespace tgfx {
 /// The C++ declaration of the per-axis subset clamp
 /// (src/gpu/shaders/glsl/fn/source/tgfx_tiled_axis_clamp.inc).
 struct TiledAxisClampOp {
-#define TGXX_TILEDAXISCLAMP_INPUTS(X) \
-  X(Float1, coord) \
-  X(Float1, lo) \
-  X(Float1, hi) \
+#define TGFX_TILEDAXISCLAMP_INPUTS(X) \
+  X(Float1, coord)                    \
+  X(Float1, lo)                       \
+  X(Float1, hi)                       \
   X(Int1, on)
 
-  TGFX_OP_DEFINE(TGXX_TILEDAXISCLAMP_INPUTS, Float1, TiledAxisClamp, "tgfxTiledAxisClamp", "fn/source/tgfx_tiled_axis_clamp.inc")
+  TGFX_OP_DEFINE(TGFX_TILEDAXISCLAMP_INPUTS, Float1, TiledAxisClamp, "tgfxTiledAxisClamp",
+                 "fn/source/tgfx_tiled_axis_clamp.inc")
 };
-#undef TGXX_TILEDAXISCLAMP_INPUTS
+#undef TGFX_TILEDAXISCLAMP_INPUTS
 
 }  // namespace tgfx

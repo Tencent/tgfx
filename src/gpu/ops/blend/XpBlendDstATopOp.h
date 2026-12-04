@@ -28,15 +28,15 @@ namespace tgfx {
 ///   vec4 xpBlend_DstATop(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha)
 /// Consumed by the PorterDuff and xfermode processors.
 struct XpBlendDstATopOp {
-#define TGXX_XP_DSTATOP_INPUTS(X) \
+#define TGFX_XP_DSTATOP_INPUTS(X) \
   X(Float4, S)                    \
   X(Float4, D)                    \
   X(Float4, dstSrcAlpha)          \
   X(Float4, srcDstAlpha)
 
-  TGFX_OP_DEFINE(TGXX_XP_DSTATOP_INPUTS, Float4, XpBlendDstATop, "xpBlend_DstATop",
+  TGFX_OP_DEFINE(TGFX_XP_DSTATOP_INPUTS, Float4, XpBlendDstATop, "xpBlend_DstATop",
                  "fn/xp/xpBlend_DstATop.inc")
 };
-#undef TGXX_XP_DSTATOP_INPUTS
+#undef TGFX_XP_DSTATOP_INPUTS
 
 }  // namespace tgfx

@@ -28,15 +28,15 @@ namespace tgfx {
 ///   float roundStrokeRectCoverage(vec2 offsets, vec2 ellipseRadii, float vertexCoverage, int aa)
 /// Consumed by GLSLRoundStrokeRectGeometryProcessor.
 struct RoundStrokeRectCoverageOp {
-#define TGXX_ROUND_STROKE_RECT_COVERAGE_INPUTS(X) \
+#define TGFX_ROUND_STROKE_RECT_COVERAGE_INPUTS(X) \
   X(Float2, offsets)                              \
   X(Float2, ellipseRadii)                         \
   X(Float1, vertexCoverage)                       \
   X(Int1, aa)
 
-  TGFX_OP_DEFINE(TGXX_ROUND_STROKE_RECT_COVERAGE_INPUTS, Float1, RoundStrokeRectCoverage,
+  TGFX_OP_DEFINE(TGFX_ROUND_STROKE_RECT_COVERAGE_INPUTS, Float1, RoundStrokeRectCoverage,
                  "roundStrokeRectCoverage", "geometry/round_stroke_rect_coverage.inc")
 };
-#undef TGXX_ROUND_STROKE_RECT_COVERAGE_INPUTS
+#undef TGFX_ROUND_STROKE_RECT_COVERAGE_INPUTS
 
 }  // namespace tgfx

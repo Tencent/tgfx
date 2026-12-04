@@ -18,12 +18,12 @@
 
 #include "GLSLRRectInnerShadowFragmentProcessor.h"
 #include "GLSLShapeBlurFunctions.h"
+#include "core/utils/Log.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/ShapeBlurRRectCoverageHighOp.h"
 #include "gpu/ops/ShapeBlurRRectCoverageLowOp.h"
 #include "gpu/ops/ShapeMaskCoverageOp.h"
 #include "gpu/ops/ShapeMaskRRectSDFOp.h"
-#include "core/utils/Log.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -56,14 +56,12 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const bool highQuadrature = quadratureCount >= 8;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto maskHalfOverSigmaValue =
-      FragmentUniform(args.irBuilder, "MaskHalfOverSigma", SLType::Float2);
+  const auto maskHalfOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "MaskHalfOverSigma");
   const auto maskCornerOverSigmaValue =
-      FragmentUniform(args.irBuilder, "MaskCornerOverSigma", SLType::Float2);
-  const auto shadowHalfSizeValue =
-      FragmentUniform(args.irBuilder, "ShadowHalfSize", SLType::Float2);
+      FragmentUniform<Float2>(args.irBuilder, "MaskCornerOverSigma");
+  const auto shadowHalfSizeValue = FragmentUniform<Float2>(args.irBuilder, "ShadowHalfSize");
   const auto shadowCornerRadiusValue =
-      FragmentUniform(args.irBuilder, "ShadowCornerRadius", SLType::Float2);
+      FragmentUniform<Float2>(args.irBuilder, "ShadowCornerRadius");
   const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
 
   const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
@@ -81,24 +79,19 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto maskCorner = maskCornerOverSigmaValue;
   const auto shadowHalf = shadowHalfSizeValue;
   const auto shadowCorner = shadowCornerRadiusValue;
-  const auto blur =
-      highQuadrature
-          ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
-                                               Value<Float2>::Make(ir, maskHalf),
-                                               Value<Float2>::Make(ir, maskCorner))
-                .id()
-          : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
-                                              Value<Float2>::Make(ir, maskHalf),
-                                              Value<Float2>::Make(ir, maskCorner))
-                .id();
+  const auto blur = highQuadrature
+                        ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
+                                                             maskHalf, maskCorner)
+                              .id()
+                        : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
+                                                            maskHalf, maskCorner)
+                              .id();
   const auto oneVec = ConstantVec4(ir, 1.0f);
   const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
   const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, oneVec, blurVec);
-  const auto sdf = ShapeMaskRRectSDFOp::Emit(ir, Value<Float2>::Make(ir, shadowCoord),
-                                             Value<Float2>::Make(ir, shadowHalf),
-                                             Value<Float2>::Make(ir, shadowCorner))
-                       .id();
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, Value<Float1>::Make(ir, sdf)).id();
+  const auto sdf =
+      ShapeMaskRRectSDFOp::Emit(ir, Value<Float2>::Make(ir, shadowCoord), shadowHalf, shadowCorner);
+  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf).id();
   const auto maskCoverageVec =
       ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
   const auto coverage = Mul(ir, inverted, maskCoverageVec);

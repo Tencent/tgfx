@@ -18,10 +18,10 @@
 
 #include "GLSLRRectBlurFragmentProcessor.h"
 #include "GLSLShapeBlurFunctions.h"
-#include "gpu/ops/ShapeBlurRRectCoverageHighOp.h"
-#include "gpu/ops/ShapeBlurRRectCoverageLowOp.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/ShapeBlurRRectCoverageHighOp.h"
+#include "gpu/ops/ShapeBlurRRectCoverageLowOp.h"
 
 namespace tgfx {
 
@@ -51,10 +51,8 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto halfSizeOverSigmaValue =
-      FragmentUniform(args.irBuilder, "HalfSizeOverSigma", SLType::Float2);
-  const auto cornerOverSigmaValue =
-      FragmentUniform(args.irBuilder, "CornerOverSigma", SLType::Float2);
+  const auto halfSizeOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "HalfSizeOverSigma");
+  const auto cornerOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "CornerOverSigma");
   const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
@@ -72,13 +70,9 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const bool highQuadrature = quadratureCount >= 8;
   const auto coverage =
       highQuadrature
-          ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<Float2>::Make(ir, coord),
-                                               Value<Float2>::Make(ir, halfSize),
-                                               Value<Float2>::Make(ir, corner))
+          ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<Float2>::Make(ir, coord), halfSize, corner)
                 .id()
-          : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<Float2>::Make(ir, coord),
-                                              Value<Float2>::Make(ir, halfSize),
-                                              Value<Float2>::Make(ir, corner))
+          : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<Float2>::Make(ir, coord), halfSize, corner)
                 .id();
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the
