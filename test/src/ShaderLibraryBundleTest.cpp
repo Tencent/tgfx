@@ -18,6 +18,7 @@
 
 #include <set>
 #include <string>
+#include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gtest/gtest.h"
 
@@ -41,6 +42,23 @@ TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
                                                         &emitted, &text));
   EXPECT_FALSE(text.empty());
   EXPECT_NE(text.find("pmApplyLuma"), std::string::npos);
+}
+
+// The bundle stores every function body with a trailing newline, and the sampler-name list is one
+// such body. A name that keeps the newline never matches the call site it has to rename, so the
+// lookup would silently miss the last entry.
+TEST(ShaderLibraryBundleTest, MSLSamplerNamesCarryNoWhitespace) {
+  const auto& names = MSLImplCallNames();
+  if (!ShaderLibraryBundle::Get().hasLanguage(ShaderLibraryLanguage::MSL)) {
+    EXPECT_TRUE(names.empty());
+    return;
+  }
+  ASSERT_FALSE(names.empty());
+  for (const auto& [name, impl] : names) {
+    EXPECT_EQ(name.find_first_of(" \t\r\n"), std::string::npos) << "name: '" << name << "'";
+    EXPECT_EQ(name.find_last_not_of(" \t\r\n"), name.size() - 1) << "name: '" << name << "'";
+    EXPECT_EQ(impl, name + "Impl");
+  }
 }
 
 TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {

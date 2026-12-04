@@ -284,7 +284,11 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto programBuilder = args.programBuilder;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  const auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
+  if (args.coordinateOverride != INVALID_VALUE_ID) {
+    texCoordValue = args.coordinateOverride;
+  }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
     subsetValue = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);

@@ -266,7 +266,11 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   auto textureView = getTextureView();
   if (textureView == nullptr) {
-    // emit a transparent color as the output color.
+    // The view is not ready: the read contributes nothing, but the stage still owes its output a
+    // value, or the next link reads a local no statement writes.
+    if (args.outputValue != INVALID_VALUE_ID) {
+      args.irBuilder->StoreOutput(args.outputValue, zeroColorIR(args.irBuilder));
+    }
     return;
   }
   auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
