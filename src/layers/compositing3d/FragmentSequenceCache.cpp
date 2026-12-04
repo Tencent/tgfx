@@ -17,33 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "FragmentSequenceCache.h"
-#include "DrawPolygon3D.h"
 
 namespace tgfx {
-
-FragmentSequence FragmentSequence::FromTraversal(const std::vector<const DrawPolygon3D*>& fragments,
-                                                 float baseScale, const Point& baseOrigin) {
-  FragmentSequence sequence = {};
-  sequence.baseScale = baseScale;
-  sequence.baseOrigin = baseOrigin;
-  sequence.fragments.reserve(fragments.size());
-  for (const auto* fragment : fragments) {
-    if (fragment == nullptr) {
-      continue;
-    }
-    FragmentSequenceEntry entry = {};
-    entry.layer = fragment->layer();
-    entry.localBounds = fragment->localBounds();
-    entry.depth = fragment->depth();
-    entry.sequenceIndex = fragment->sequenceIndex();
-    entry.isSplit = fragment->isSplit();
-    if (entry.isSplit) {
-      entry.points = fragment->points();
-    }
-    sequence.fragments.push_back(std::move(entry));
-  }
-  return sequence;
-}
 
 const FragmentSequence* FragmentSequenceCache::find(const Layer* root) const {
   for (const auto& sequence : _sequences) {

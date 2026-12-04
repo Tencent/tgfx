@@ -22,6 +22,7 @@
 #include <vector>
 #include "gpu/Quad.h"
 #include "tgfx/core/Matrix3D.h"
+#include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
 
 namespace tgfx {
@@ -53,12 +54,13 @@ class DrawPolygon3D {
                 const Matrix3D& matrix, int depth, int sequenceIndex, float alpha, bool antiAlias);
 
   /**
-   * Creates a split polygon from points already expressed in compositor space.
+   * Rebuilds the polygon for another pass whose compositor origin or content scale may differ.
+   * Raster bounds, alpha, and antialiasing come from the current pass.
    */
-  static std::unique_ptr<DrawPolygon3D> FromPoints(Layer* layer, const Rect& localBounds,
-                                                   const Rect& rasterBounds, const Matrix3D& matrix,
-                                                   std::vector<Vec3> points, int depth,
-                                                   int sequenceIndex, float alpha, bool antiAlias);
+  std::unique_ptr<DrawPolygon3D> forPass(const Matrix3D& matrix, const Rect& rasterBounds,
+                                         float alpha, bool antiAlias, float contentScale,
+                                         const Point& renderOrigin, float baseScale,
+                                         const Point& baseOrigin) const;
 
   /**
    * Splits the given polygon by this polygon's plane.

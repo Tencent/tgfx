@@ -80,12 +80,26 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& 
   constructNormal();
 }
 
-std::unique_ptr<DrawPolygon3D> DrawPolygon3D::FromPoints(
-    Layer* layer, const Rect& localBounds, const Rect& rasterBounds, const Matrix3D& matrix,
-    std::vector<Vec3> points, int depth, int sequenceIndex, float alpha, bool antiAlias) {
+std::unique_ptr<DrawPolygon3D> DrawPolygon3D::forPass(const Matrix3D& matrix,
+                                                      const Rect& rasterBounds, float alpha,
+                                                      bool antiAlias, float contentScale,
+                                                      const Point& renderOrigin, float baseScale,
+                                                      const Point& baseOrigin) const {
+  if (!_isSplit) {
+    return std::make_unique<DrawPolygon3D>(_layer, _localBounds, rasterBounds, matrix, _depth,
+                                           _sequenceIndex, alpha, antiAlias);
+  }
+  DEBUG_ASSERT(!FloatNearlyZero(baseScale));
+  auto ratio = contentScale / baseScale;
+  std::vector<Vec3> points = {};
+  points.reserve(_points.size());
+  for (const auto& point : _points) {
+    points.emplace_back(ratio * (point.x + baseOrigin.x) - renderOrigin.x,
+                        ratio * (point.y + baseOrigin.y) - renderOrigin.y, point.z);
+  }
   auto polygon = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(layer, localBounds, rasterBounds, matrix, std::move(points), Vec3(0, 0, 1),
-                        depth, sequenceIndex, alpha, antiAlias));
+      new DrawPolygon3D(_layer, _localBounds, rasterBounds, matrix, std::move(points),
+                        Vec3(0, 0, 1), _depth, _sequenceIndex, alpha, antiAlias));
   polygon->constructNormal();
   return polygon;
 }

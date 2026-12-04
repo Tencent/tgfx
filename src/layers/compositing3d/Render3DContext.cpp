@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cmath>
 #include "Context3DCompositor.h"
+#include "DrawPolygon3D.h"
+#include "FragmentSequenceCache.h"
 #include "core/Matrix3DUtils.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -92,27 +94,6 @@ Render3DContext::Render3DContext(std::shared_ptr<Context3DCompositor> compositor
       _compositor(std::move(compositor)), _styleSourceRects(styleSourceRects) {
 }
 
-std::unique_ptr<DrawPolygon3D> Render3DContext::makeSequencePolygon(
-    const FragmentSequenceEntry& entry, const PendingNode& node, const Rect& rasterBounds,
-    const FragmentSequence& sequence, const Matrix3D& localToCompositor) const {
-  if (!entry.isSplit) {
-    return std::make_unique<DrawPolygon3D>(node.layer, entry.localBounds, rasterBounds,
-                                           localToCompositor, entry.depth, entry.sequenceIndex,
-                                           node.alpha, node.antialiasing);
-  }
-  DEBUG_ASSERT(!FloatNearlyZero(sequence.baseScale));
-  auto ratio = _contentScale / sequence.baseScale;
-  std::vector<Vec3> points = {};
-  points.reserve(entry.points.size());
-  for (const auto& point : entry.points) {
-    points.emplace_back(ratio * (point.x + sequence.baseOrigin.x) - _renderRect.left,
-                        ratio * (point.y + sequence.baseOrigin.y) - _renderRect.top, point.z);
-  }
-  return DrawPolygon3D::FromPoints(node.layer, entry.localBounds, rasterBounds, localToCompositor,
-                                   std::move(points), entry.depth, entry.sequenceIndex, node.alpha,
-                                   node.antialiasing);
-}
-
 void Render3DContext::emitNode(Layer* layer, const Rect& localBounds, const Matrix3D& transform,
                                float alpha, int depth, bool hasBackgroundStyle) {
   PendingNode node;
@@ -178,28 +159,36 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   if (sequence != nullptr) {
     std::vector<std::unique_ptr<DrawPolygon3D>> polygons = {};
     polygons.reserve(sequence->fragments.size());
-    for (const auto& entry : sequence->fragments) {
-      auto nodeIt = currentNodes.find(entry.layer);
+    auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
+    for (const auto& fragment : sequence->fragments) {
+      auto nodeIt = currentNodes.find(fragment.layer());
       if (nodeIt == currentNodes.end()) {
         polygons.emplace_back();
         continue;
       }
-      auto matrixIt = localToCompositorMap.find(entry.layer);
+      auto matrixIt = localToCompositorMap.find(fragment.layer());
       DEBUG_ASSERT(matrixIt != localToCompositorMap.end());
-      auto infoIt = layerRasterInfo.find(entry.layer);
+      auto infoIt = layerRasterInfo.find(fragment.layer());
       auto rasterBounds = infoIt != layerRasterInfo.end() ? infoIt->second.visibleLocal : Rect{};
-      polygons.push_back(
-          makeSequencePolygon(entry, *nodeIt->second, rasterBounds, *sequence, matrixIt->second));
+      const auto& node = *nodeIt->second;
+      polygons.push_back(fragment.forPass(matrixIt->second, rasterBounds, node.alpha,
+                                          node.antialiasing, _contentScale, renderOrigin,
+                                          sequence->baseScale, sequence->baseOrigin));
     }
     fragments = &_compositor->adoptTraversal(std::move(polygons));
   } else {
     fragments = &_compositor->prepareTraversal();
     _sequenceBuildCount.fetch_add(1, std::memory_order_relaxed);
     if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
-      args.fragmentSequenceCache->store(
-          _rootLayer,
-          FragmentSequence::FromTraversal(*fragments, _contentScale,
-                                          Point::Make(_renderRect.left, _renderRect.top)));
+      FragmentSequence builtSequence = {};
+      builtSequence.baseScale = _contentScale;
+      builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
+      builtSequence.fragments.reserve(fragments->size());
+      for (const auto* fragment : *fragments) {
+        DEBUG_ASSERT(fragment != nullptr);
+        builtSequence.fragments.push_back(*fragment);
+      }
+      args.fragmentSequenceCache->store(_rootLayer, std::move(builtSequence));
     }
   }
 

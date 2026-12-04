@@ -22,7 +22,6 @@
 #include <memory>
 #include <unordered_map>
 #include <vector>
-#include "FragmentSequenceCache.h"
 #include "Layer3DContext.h"
 #include "tgfx/core/Image.h"
 
@@ -31,7 +30,6 @@ namespace tgfx {
 struct BackgroundSnapshotMap;
 class BackgroundSource;
 class Context3DCompositor;
-class DrawPolygon3D;
 class DrawArgs;
 
 /**
@@ -88,11 +86,6 @@ class Render3DContext : public Layer3DContext {
                                      DrawArgs& leafArgs, const RasterInfo& info,
                                      const std::shared_ptr<BackgroundSource>& compositorSource,
                                      BackgroundSnapshotMap* snapshots, const Matrix& localToWorld);
-  std::unique_ptr<DrawPolygon3D> makeSequencePolygon(const FragmentSequenceEntry& entry,
-                                                     const PendingNode& node,
-                                                     const Rect& rasterBounds,
-                                                     const FragmentSequence& sequence,
-                                                     const Matrix3D& localToCompositor) const;
   // Snapshot the outer canvas and prime the compositor target with it so in-subtree
   // BackgroundBlur dispatches can sample "outside the 3D subtree" content as part of their
   // backdrop. Returns true on success; returns false (with a LOGE for the no-surface case)

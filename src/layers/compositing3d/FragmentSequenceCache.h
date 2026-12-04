@@ -19,37 +19,20 @@
 #pragma once
 
 #include <deque>
-#include <memory>
 #include <utility>
 #include <vector>
+#include "DrawPolygon3D.h"
 #include "tgfx/core/Point.h"
-#include "tgfx/core/Rect.h"
-#include "tgfx/core/Vec.h"
 
 namespace tgfx {
 
-class DrawPolygon3D;
 class Layer;
-
-// A 3D fragment of the sequence built for one 3D subtree during one render.
-struct FragmentSequenceEntry {
-  Layer* layer = nullptr;
-  Rect localBounds = {};
-  int depth = 0;
-  int sequenceIndex = 0;
-  bool isSplit = false;
-  // Only used when isSplit is true. These points are in the building pass's compositor space,
-  // already translated by -baseOrigin and scaled by baseScale.
-  std::vector<Vec3> points = {};
-};
 
 struct FragmentSequence {
   float baseScale = 1.0f;
   Point baseOrigin = {};
-  std::vector<FragmentSequenceEntry> fragments = {};
-
-  static FragmentSequence FromTraversal(const std::vector<const DrawPolygon3D*>& fragments,
-                                        float baseScale, const Point& baseOrigin);
+  // Copies stay in traversal order. Their points use the building pass's compositor space.
+  std::vector<DrawPolygon3D> fragments = {};
 };
 
 /**
