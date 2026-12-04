@@ -59,7 +59,7 @@ struct DiffMetrics {
 class CountingImage : public Image {
  public:
   static std::shared_ptr<CountingImage> Make(std::shared_ptr<Image> source) {
-    auto image = std::make_shared<CountingImage>(std::move(source));
+    auto image = std::shared_ptr<CountingImage>(new CountingImage(std::move(source)));
     image->weakThis = image;
     return image;
   }
