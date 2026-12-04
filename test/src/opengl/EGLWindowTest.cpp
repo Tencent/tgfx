@@ -27,6 +27,8 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include "gpu/opengl/GLInterface.h"
+#include "gpu/opengl/egl/EGLGPU.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ImageInfo.h"
@@ -170,6 +172,61 @@ void LockWindowAndCheckSurface(WindowLockProbe* probe) {
   probe->drawsIntoWindowSurface = GetCurrentDrawSurface() == probe->window->eglSurface;
   probe->window->unlock();
 }
+
+// A shared device that locks another device on the same thread while its own lock is still in
+// progress. A device destroyed during a context loss does the same when it locks itself to release
+// its resources. It is assembled the way EGLDevice::MakeShared() assembles a device because the
+// test needs its own onLockContext(), and it needs EGL_KHR_surfaceless_context.
+class NestingLockDevice : public EGLDevice {
+ public:
+  static std::shared_ptr<NestingLockDevice> Make(std::shared_ptr<EGLDevice> nestedDevice) {
+    auto globals = EGLGlobals::Get();
+    const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    auto eglContext =
+        eglCreateContext(globals->display, globals->windowConfig, EGL_NO_CONTEXT, attributes);
+    if (eglContext == EGL_NO_CONTEXT) {
+      return nullptr;
+    }
+    // Reading the GL version requires a current context.
+    eglMakeCurrent(globals->display, EGL_NO_SURFACE, EGL_NO_SURFACE, eglContext);
+    auto interface = GLInterface::GetNative();
+    eglMakeCurrent(globals->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (interface == nullptr) {
+      eglDestroyContext(globals->display, eglContext);
+      return nullptr;
+    }
+    auto gpu = std::make_unique<EGLGPU>(std::move(interface), globals->display);
+    auto device =
+        std::shared_ptr<NestingLockDevice>(new NestingLockDevice(std::move(gpu), eglContext));
+    device->eglDisplay = globals->display;
+    device->eglContext = eglContext;
+    device->eglConfig = globals->windowConfig;
+    device->nestedDevice = std::move(nestedDevice);
+    return device;
+  }
+
+  bool onLockContext() override {
+    if (!EGLDevice::onLockContext()) {
+      return false;
+    }
+    auto context = nestedDevice->lockContext();
+    nestedLocked = context != nullptr;
+    if (context != nullptr) {
+      nestedSurface = GetCurrentDrawSurface();
+      nestedDevice->unlock();
+    }
+    return true;
+  }
+
+  std::shared_ptr<EGLDevice> nestedDevice = nullptr;
+  bool nestedLocked = false;
+  EGLSurface nestedSurface = nullptr;
+
+ private:
+  NestingLockDevice(std::unique_ptr<GPU> gpu, void* nativeHandle)
+      : EGLDevice(std::move(gpu), nativeHandle) {
+  }
+};
 }  // namespace
 
 // A window created from a shared device only owns its own EGLSurface, created from the device's
@@ -416,6 +473,41 @@ TGFX_TEST(EGLWindowTest, FailedLockLeavesIdleSurface) {
   EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
   device->onUnlockContext();
   window = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
+}
+
+// The window surface only applies to the lock it was requested for. Another device locked on the
+// same thread before that lock returns, such as a device destroyed during a context loss that
+// releases its resources, makes its own surface current, and the window keeps drawing into its
+// own surface afterwards.
+TGFX_TEST(EGLWindowTest, NestedDeviceLockUsesItsOwnSurface) {
+  auto globals = EGLGlobals::Get();
+  ASSERT_NE(globals->display, nullptr);
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  if (nativeWindow == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  ASSERT_TRUE(globals->surfacelessContextSupported)
+      << "The nesting device is current without a surface while it is idle";
+  auto nestedDevice = std::static_pointer_cast<EGLDevice>(GLDevice::Make());
+  ASSERT_NE(nestedDevice, nullptr);
+  ASSERT_NE(nestedDevice->eglSurface, nullptr);
+  auto device = NestingLockDevice::Make(nestedDevice);
+  ASSERT_NE(device, nullptr);
+  auto window = EGLWindow::MakeFrom(nativeWindow, device);
+  ASSERT_NE(window, nullptr);
+  auto context = window->lockContext();
+  ASSERT_NE(context, nullptr);
+  EXPECT_TRUE(device->nestedLocked);
+  EXPECT_NE(device->nestedSurface, window->eglSurface);
+  EXPECT_EQ(device->nestedSurface, nestedDevice->eglSurface);
+  EXPECT_EQ(GetCurrentDrawSurface(), window->eglSurface);
+  EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+  window->unlock();
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+  window = nullptr;
+  device = nullptr;
+  nestedDevice = nullptr;
   ReleaseTestNativeWindow(nativeWindow);
 }
 

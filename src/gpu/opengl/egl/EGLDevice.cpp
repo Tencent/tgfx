@@ -330,6 +330,11 @@ bool EGLDevice::sharableWith(void* nativeContext) const {
 }
 
 bool EGLDevice::onLockContext() {
+  // Taken before anything else, so that only the lock it was requested for uses it: a device
+  // destroyed during this call, for example after a context loss, locks itself on this thread to
+  // release its resources.
+  auto windowSurface = PendingWindowSurface;
+  PendingWindowSurface = EGL_NO_SURFACE;
   oldEglContext = eglGetCurrentContext();
   oldEglDisplay = eglGetCurrentDisplay();
   oldEglReadSurface = eglGetCurrentSurface(EGL_READ);
@@ -339,7 +344,7 @@ bool EGLDevice::onLockContext() {
     // The read/draw surface may be different.
     return !checkGraphicsResetStatus();
   }
-  auto surface = PendingWindowSurface != EGL_NO_SURFACE ? PendingWindowSurface : eglSurface;
+  auto surface = windowSurface != EGL_NO_SURFACE ? windowSurface : eglSurface;
   auto result = eglMakeCurrent(eglDisplay, surface, surface, eglContext);
   if (!result) {
     auto error = eglGetError();
@@ -427,8 +432,8 @@ EGLSurface EGLDevice::CreateWindowSurface(EGLNativeWindowType nativeWindow, EGLC
 Context* EGLDevice::lockContextWithSurface(EGLSurface surface) {
   PendingWindowSurface = surface;
   auto context = lockContext();
-  // Cleared on every outcome: a lock refused because the context is lost never reaches
-  // onLockContext(), and the surface must not leak into a later lock on this thread.
+  // onLockContext() takes the surface, but a lock refused because the context is lost never
+  // reaches it, and the surface must not leak into a later lock on this thread.
   PendingWindowSurface = EGL_NO_SURFACE;
   return context;
 }
