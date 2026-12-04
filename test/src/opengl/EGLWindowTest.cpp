@@ -24,7 +24,12 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #endif
+#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Color.h"
+#include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Size.h"
+#include "tgfx/core/Surface.h"
+#include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/opengl/egl/EGLDevice.h"
 #include "tgfx/gpu/opengl/egl/EGLGlobals.h"
 #include "tgfx/gpu/opengl/egl/EGLWindow.h"
@@ -88,6 +93,61 @@ ISize GetSurfaceSize(EGLDisplay display, EGLSurface surface) {
   eglQuerySurface(display, surface, EGL_HEIGHT, &size.height);
   return size;
 }
+
+// Returns the surface a locked context draws into, or nullptr when there is none.
+EGLSurface GetCurrentDrawSurface() {
+  auto surface = eglGetCurrentSurface(EGL_DRAW);
+  return surface != EGL_NO_SURFACE ? surface : nullptr;
+}
+
+// Overrides EGLGlobals for the lifetime of the scope so a test can emulate a display without a
+// particular extension. Restores the built-in defaults on destruction.
+class EGLGlobalsScope {
+ public:
+  explicit EGLGlobalsScope(const EGLGlobals* globals) {
+    EGLGlobals::Set(globals);
+  }
+
+  ~EGLGlobalsScope() {
+    EGLGlobals::Set(nullptr);
+  }
+};
+
+// Records the surface and context that were current when the window presented, which is where
+// eglSwapBuffers() has to happen. Tests can build this window because the test target compiles
+// with access to private members.
+class PresentRecordingWindow : public EGLWindow {
+ public:
+  static std::shared_ptr<PresentRecordingWindow> MakeFrom(EGLNativeWindowType nativeWindow,
+                                                          std::shared_ptr<EGLDevice> device) {
+    auto eglSurface =
+        EGLDevice::CreateWindowSurface(nativeWindow, device->eglConfig, device->colorSpace);
+    if (eglSurface == nullptr) {
+      return nullptr;
+    }
+    auto window = std::shared_ptr<PresentRecordingWindow>(new PresentRecordingWindow(device));
+    window->nativeWindow = nativeWindow;
+    window->eglSurface = eglSurface;
+    window->ownsSurface = true;
+    return window;
+  }
+
+  void onPresent(Context* context) override {
+    presented = true;
+    presentedSurface = GetCurrentDrawSurface();
+    presentedContext = eglGetCurrentContext();
+    EGLWindow::onPresent(context);
+  }
+
+  bool presented = false;
+  EGLSurface presentedSurface = nullptr;
+  EGLContext presentedContext = nullptr;
+
+ private:
+  explicit PresentRecordingWindow(std::shared_ptr<EGLDevice> device)
+      : EGLWindow(std::move(device), nullptr) {
+  }
+};
 }  // namespace
 
 // A window created from a shared device only owns its own EGLSurface, created from the device's
@@ -203,6 +263,77 @@ TGFX_TEST(EGLWindowTest, MakeFromSharedContextCreatesIndependentDevice) {
   EXPECT_NE(deviceA->eglContext, shared->eglContext);
   EXPECT_EQ(deviceA->shareContext, shared->eglContext);
   EXPECT_EQ(deviceB->shareContext, shared->eglContext);
+}
+
+// A window locks its own surface, draws into it, presents it while the device is still locked and
+// gives the device back on unlock. The surface is chosen before the lock, so a surface left current
+// by another window of the group cannot receive the frame.
+TGFX_TEST(EGLWindowTest, LockDrawPresentUnlockOrder) {
+  if (MakeTestNativeWindow(1, 1) == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto device = EGLDevice::MakeShared();
+  ASSERT_NE(device, nullptr);
+  auto nativeWindowA = MakeTestNativeWindow(32, 32);
+  auto nativeWindowB = MakeTestNativeWindow(16, 16);
+  auto windowA = PresentRecordingWindow::MakeFrom(nativeWindowA, device);
+  auto windowB = EGLWindow::MakeFrom(nativeWindowB, device);
+  ASSERT_NE(windowA, nullptr);
+  ASSERT_NE(windowB, nullptr);
+  auto contextB = windowB->lockContext();
+  ASSERT_NE(contextB, nullptr);
+  windowB->unlock();
+  auto context = windowA->lockContext();
+  ASSERT_NE(context, nullptr);
+  EXPECT_EQ(GetCurrentDrawSurface(), windowA->eglSurface);
+  auto surface = Surface::MakeFrom(context, windowA);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  context->flushAndSubmit(true);
+  EXPECT_TRUE(windowA->presented);
+  EXPECT_EQ(windowA->presentedSurface, windowA->eglSurface);
+  EXPECT_EQ(windowA->presentedContext, device->eglContext);
+  windowA->unlock();
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+  windowA = nullptr;
+  windowB = nullptr;
+  ReleaseTestNativeWindow(nativeWindowA);
+  ReleaseTestNativeWindow(nativeWindowB);
+}
+
+// Without EGL_KHR_surfaceless_context the idle surface is a 1x1 pbuffer, and a window still draws
+// into its own surface while it is locked.
+TGFX_TEST(EGLWindowTest, LockContextBindsWindowSurfaceWithPbufferFallback) {
+  auto globals = EGLGlobals::Get();
+  ASSERT_NE(globals->display, nullptr);
+  if (MakeTestNativeWindow(1, 1) == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  ASSERT_TRUE(globals->surfacelessContextSupported)
+      << "The fallback is emulated by disabling the extension in EGLGlobals";
+  EGLGlobals overridden = *globals;
+  overridden.surfacelessContextSupported = false;
+  EGLGlobalsScope scope(&overridden);
+  auto device = EGLDevice::MakeShared();
+  ASSERT_NE(device, nullptr);
+  ASSERT_NE(device->eglSurface, nullptr);
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  auto window = EGLWindow::MakeFrom(nativeWindow, device);
+  ReleaseTestNativeWindow(nativeWindow);
+  ASSERT_NE(window, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+  device->unlock();
+  auto windowContext = window->lockContext();
+  ASSERT_NE(windowContext, nullptr);
+  EXPECT_EQ(GetCurrentDrawSurface(), window->eglSurface);
+  EXPECT_NE(GetCurrentDrawSurface(), device->eglSurface);
+  window->unlock();
+  auto idleContext = device->lockContext();
+  ASSERT_NE(idleContext, nullptr);
+  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+  device->unlock();
 }
 
 }  // namespace tgfx

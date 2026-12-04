@@ -86,6 +86,16 @@ EGLWindow::EGLWindow(std::shared_ptr<Device> device, std::shared_ptr<ColorSpace>
     : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
 }
 
+Context* EGLWindow::lockContext() {
+  auto eglDevice = static_cast<EGLDevice*>(getDevice().get());
+  if (eglDevice != nullptr) {
+    // Every window of a shared device draws with the same context, so the surface has to be
+    // chosen before the device is locked; the device restores its idle surface on unlock.
+    eglDevice->setCurrentSurface(getEGLSurface());
+  }
+  return Window::lockContext();
+}
+
 EGLWindow::~EGLWindow() {
   if (!ownsSurface || eglSurface == nullptr) {
     return;
@@ -120,7 +130,9 @@ ISize GetNativeWindowSize(EGLNativeWindowType nativeWindow) {
 
 std::shared_ptr<RenderTargetProxy> EGLWindow::onCreateRenderTarget(Context* context) {
   auto eglDevice = static_cast<EGLDevice*>(getDevice().get());
-  if (nativeWindow) {
+  // Only a window that owns its device may resize the device's surface; the surface of a shared
+  // device belongs to the group and is replaced by the window itself.
+  if (nativeWindow && !ownsSurface) {
     if (!eglDevice->recreateSurfaceIfNeeded(nativeWindow)) {
       return nullptr;
     }

@@ -40,4 +40,24 @@ std::shared_ptr<Device> Window::getDevice() {
 
 void Window::onPresent(Context*) {
 }
+
+Context* Window::lockContext() {
+  std::shared_ptr<Device> device = nullptr;
+  {
+    std::lock_guard<std::mutex> autoLock(locker);
+    device = _device;
+  }
+  return device != nullptr ? device->lockContext() : nullptr;
+}
+
+void Window::unlock() {
+  std::shared_ptr<Device> device = nullptr;
+  {
+    std::lock_guard<std::mutex> autoLock(locker);
+    device = _device;
+  }
+  if (device != nullptr) {
+    device->unlock();
+  }
+}
 }  // namespace tgfx

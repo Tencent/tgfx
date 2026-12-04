@@ -48,13 +48,22 @@ class EGLWindow : public Window {
    * Creates a new window from an EGL native window that renders with an existing device, so that
    * several windows share one EGLContext and one set of GPU resources. The window owns only its
    * own EGLSurface, which is created from the device's EGLConfig; the device and its context stay
-   * owned by the caller. Use EGLDevice::MakeShared() to create the device.
+   * owned by the caller. Use EGLDevice::MakeShared() to create the device. Draw through the window
+   * with lockContext() and unlock(), so that the window's surface is the one the shared context
+   * draws into and presents.
    * @param nativeWindow The native window to render into.
    * @param sharedDevice The device all windows of the group render with. Returns nullptr if it is
    * null, or if it was created by EGLDevice::MakeFrom() and therefore has no EGLConfig.
    */
   static std::shared_ptr<EGLWindow> MakeFrom(EGLNativeWindowType nativeWindow,
                                              std::shared_ptr<EGLDevice> sharedDevice);
+
+  /**
+   * Makes the surface of this window the current draw surface of the shared device and then locks
+   * the device. Windows created from a shared device must be drawn through this method instead of
+   * Device::lockContext(), because one EGLContext is shared by every window.
+   */
+  Context* lockContext() override;
 
   /**
    * Sets the presentation time for the next frame in microseconds. This is only applicable on

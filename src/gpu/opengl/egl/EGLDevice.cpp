@@ -291,6 +291,7 @@ std::shared_ptr<EGLDevice> EGLDevice::Wrap(EGLDisplay eglDisplay, EGLSurface egl
     device->externallyOwned = externallyOwned;
     device->eglDisplay = eglDisplay;
     device->eglSurface = eglSurface;
+    device->currentEglSurface = eglSurface;
     device->eglContext = eglContext;
     device->shareContext = shareContext;
     device = std::static_pointer_cast<EGLDevice>(Device::RegisterNative(device, {eglContext}));
@@ -332,9 +333,13 @@ bool EGLDevice::onLockContext() {
   if (oldEglContext == eglContext) {
     // If the current context is already set by external, we don't need to switch it again.
     // The read/draw surface may be different.
-    return !checkGraphicsResetStatus();
+    auto available = !checkGraphicsResetStatus();
+    if (!available) {
+      resetCurrentSurface();
+    }
+    return available;
   }
-  auto result = eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext);
+  auto result = eglMakeCurrent(eglDisplay, currentEglSurface, currentEglSurface, eglContext);
   if (!result) {
     auto error = eglGetError();
     if (error == EGL_CONTEXT_LOST) {
@@ -343,15 +348,21 @@ bool EGLDevice::onLockContext() {
     } else {
       LOGE("EGLDevice::onLockContext() failure result = %d error= %d", result, error);
     }
+    resetCurrentSurface();
     return false;
   }
   if (checkGraphicsResetStatus()) {
+    resetCurrentSurface();
     return false;
   }
   return true;
 }
 
 void EGLDevice::onUnlockContext() {
+  // The surface a shared device draws into belongs to the window that is being unlocked, so the
+  // device goes back to its idle surface. The idle surface becomes current again on the next lock;
+  // here the context is only released, which also makes the window free to be destroyed.
+  resetCurrentSurface();
   if (oldEglContext == eglContext) {
     return;
   }
@@ -418,6 +429,14 @@ EGLSurface EGLDevice::CreateWindowSurface(EGLNativeWindowType nativeWindow, EGLC
   return MakeWindowSurface(nativeWindow, eglConfig, colorSpace);
 }
 
+void EGLDevice::setCurrentSurface(EGLSurface surface) {
+  currentEglSurface = surface != EGL_NO_SURFACE ? surface : eglSurface;
+}
+
+void EGLDevice::resetCurrentSurface() {
+  currentEglSurface = eglSurface;
+}
+
 bool EGLDevice::recreateSurfaceIfNeeded(EGLNativeWindowType nativeWindow) {
 #if defined(TGFX_USE_ANGLE)
   if (nativeWindow == nullptr) {
@@ -442,6 +461,7 @@ bool EGLDevice::recreateSurfaceIfNeeded(EGLNativeWindowType nativeWindow) {
          eglGetError());
     return false;
   }
+  resetCurrentSurface();
   // Re-bind the new surface to the current context.
   eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext);
 #else

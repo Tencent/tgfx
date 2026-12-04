@@ -62,7 +62,12 @@ class EGLDevice : public GLDevice {
 
  private:
   EGLDisplay eglDisplay = nullptr;
+  // The idle surface: the 1x1 pbuffer, or EGL_NO_SURFACE when the display supports surfaceless
+  // contexts. The device is the current one only while no window of a shared device is locked.
   EGLSurface eglSurface = nullptr;
+  // The surface the next lockContext() makes current. It is eglSurface until a window of a shared
+  // device binds its own surface through setCurrentSurface().
+  EGLSurface currentEglSurface = nullptr;
   EGLContext eglContext = nullptr;
   EGLContext shareContext = nullptr;
   // The config the context was created with. Surfaces made current with this context must come
@@ -100,6 +105,18 @@ class EGLDevice : public GLDevice {
    */
   static EGLSurface CreateWindowSurface(EGLNativeWindowType nativeWindow, EGLConfig eglConfig,
                                         const std::shared_ptr<ColorSpace>& colorSpace);
+
+  /**
+   * Sets the surface the next lockContext() makes current, so that a window of a shared device can
+   * draw into its own surface. Must be called before the lock is acquired: only the surface that
+   * is current at lock time is guaranteed to stay the draw target until unlock().
+   */
+  void setCurrentSurface(EGLSurface surface);
+
+  /**
+   * Restores the idle surface as the one the next lockContext() makes current.
+   */
+  void resetCurrentSurface();
 
   friend class GLDevice;
 

@@ -51,6 +51,21 @@ class Window : public std::enable_shared_from_this<Window> {
   }
 
   /**
+   * Locks the Device of this window and returns its Context for drawing, or nullptr if the device
+   * is null or the context cannot be locked. Prefer this over Device::lockContext() when the
+   * window renders into a surface of its own: subclasses that own a presentation surface (for
+   * example an EGLWindow sharing one device with other windows) make that surface current before
+   * the device is locked, and release it again in unlock(). Each call must be paired with a call
+   * to unlock() on the same thread. The base implementation locks the device and does nothing else.
+   */
+  virtual Context* lockContext();
+
+  /**
+   * Unlocks the device locked by lockContext(). The base implementation forwards to the device.
+   */
+  virtual void unlock();
+
+  /**
    * Returns the color space associated with this Window. Returns nullptr for the default sRGB.
    */
   std::shared_ptr<ColorSpace> colorSpace() const;
