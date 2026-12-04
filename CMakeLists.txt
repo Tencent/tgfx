@@ -310,10 +310,22 @@ endif ()
 
 if (TGFX_USE_PNG)
     set(TGFX_USE_ZLIB ON)
-    list(APPEND TGFX_STATIC_VENDORS libpng)
     file(GLOB_RECURSE GFX_PLATFORM_FILES src/core/codecs/png/*.*)
     list(APPEND TGFX_FILES ${GFX_PLATFORM_FILES})
-    list(APPEND TGFX_INCLUDES third_party/out/libpng/${INCLUDE_ENTRY})
+    if (PNG_LIB AND PNG_INCLUDE)
+        # Prebuilt libpng static library and headers provided externally.
+        # PNG_LIB: path to libpng.a
+        # PNG_INCLUDE: path to libpng headers directory
+        message("PNG_LIB: ${PNG_LIB}")
+        message("PNG_INCLUDE: ${PNG_INCLUDE}")
+        list(APPEND TGFX_INCLUDES ${PNG_INCLUDE})
+        # Use TGFX_SHARED_LIBS to avoid embedding into the static libtgfx archive.
+        list(APPEND TGFX_SHARED_LIBS ${PNG_LIB})
+    else ()
+        # Built-in libpng, compile from third_party.
+        list(APPEND TGFX_STATIC_VENDORS libpng)
+        list(APPEND TGFX_INCLUDES third_party/out/libpng/${INCLUDE_ENTRY})
+    endif ()
 endif ()
 
 if (TGFX_BUILD_SVG OR TGFX_BUILD_PDF OR ANDROID)
@@ -327,8 +339,20 @@ if (TGFX_BUILD_SVG OR TGFX_BUILD_PDF OR ANDROID)
 endif ()
 
 if (TGFX_USE_ZLIB)
-    list(APPEND TGFX_STATIC_VENDORS zlib)
-    list(APPEND TGFX_INCLUDES third_party/out/zlib/${INCLUDE_ENTRY})
+    if (ZLIB_LIB AND ZLIB_INCLUDE)
+        # Prebuilt zlib static library and headers provided externally.
+        # ZLIB_LIB: path to libz.a
+        # ZLIB_INCLUDE: path to zlib headers directory
+        message("ZLIB_LIB: ${ZLIB_LIB}")
+        message("ZLIB_INCLUDE: ${ZLIB_INCLUDE}")
+        list(APPEND TGFX_INCLUDES ${ZLIB_INCLUDE})
+        # Use TGFX_SHARED_LIBS to avoid embedding into the static libtgfx archive.
+        list(APPEND TGFX_SHARED_LIBS ${ZLIB_LIB})
+    else ()
+        # Built-in zlib, compile from third_party.
+        list(APPEND TGFX_STATIC_VENDORS zlib)
+        list(APPEND TGFX_INCLUDES third_party/out/zlib/${INCLUDE_ENTRY})
+    endif ()
 endif ()
 
 if (TGFX_USE_THREADS)
@@ -341,10 +365,22 @@ endif ()
 
 if (TGFX_USE_FREETYPE)
     list(APPEND TGFX_DEFINES TGFX_USE_FREETYPE)
-    list(APPEND TGFX_STATIC_VENDORS freetype)
     file(GLOB_RECURSE GFX_PLATFORM_FILES src/core/vectors/freetype/*.*)
     list(APPEND TGFX_FILES ${GFX_PLATFORM_FILES})
-    list(APPEND TGFX_INCLUDES third_party/freetype/include)
+    if (FREETYPE_LIB AND FREETYPE_INCLUDE)
+        # Prebuilt FreeType static library and headers provided externally.
+        # FREETYPE_LIB: path to libfreetype.a
+        # FREETYPE_INCLUDE: path to FreeType headers directory
+        message("FREETYPE_LIB: ${FREETYPE_LIB}")
+        message("FREETYPE_INCLUDE: ${FREETYPE_INCLUDE}")
+        list(APPEND TGFX_INCLUDES ${FREETYPE_INCLUDE})
+        # Use TGFX_SHARED_LIBS to avoid embedding into the static libtgfx archive.
+        list(APPEND TGFX_SHARED_LIBS ${FREETYPE_LIB})
+    else ()
+        # Built-in FreeType, compile from third_party.
+        list(APPEND TGFX_STATIC_VENDORS freetype)
+        list(APPEND TGFX_INCLUDES third_party/freetype/include)
+    endif ()
 elseif (APPLE)
     # Uses CoreGraphics instead.
     list(APPEND TGFX_DEFINES TGFX_USE_CORE_GRAPHICS)
