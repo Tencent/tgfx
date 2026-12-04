@@ -18,7 +18,7 @@
 
 #include "GLSLConstColorProcessor.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ops/ConstColorOp.h"
 
 namespace tgfx {

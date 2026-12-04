@@ -18,7 +18,7 @@
 
 #include "GLSLLumaFragmentProcessor.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ops/LumaOp.h"
 
 namespace tgfx {

@@ -21,12 +21,8 @@
 #include <string>
 #include "GLSLPrinter.h"
 #include "core/utils/Log.h"
-#include "gpu/ProgramAssembler.h"
-#include "gpu/ShaderBindingLayout.h"
-#include "gpu/ShaderDump.h"
-#include "gpu/UniformData.h"
-#include "gpu/ir/ProgramIRValidation.h"
-#include "tgfx/gpu/GPU.h"
+#include "gpu/ShaderCaps.h"
+#include "gpu/ir/ProgramIR.h"
 #if defined(TGFX_USE_VULKAN)
 #include "gpu/vulkan/VulkanProgramBuilder.h"
 #endif
@@ -43,17 +39,6 @@
 
 namespace tgfx {
 namespace {
-
-/// FNV-1a over one stage's printed source. The Debug program-key audit uses the digest of the
-/// whole program's source to prove that two draws sharing one cache key really emit the same
-/// shader; Release never reads it.
-uint64_t HashSource(uint64_t seed, const std::string& text) {
-  for (const char raw : text) {
-    seed ^= static_cast<unsigned char>(raw);
-    seed *= 0x00000100000001B3ULL;
-  }
-  return seed;
-}
 
 /// The bundle must carry the backend's language section before the first program build. A failure
 /// is logged with a rebuild hint and skips the draw instead of terminating the process; the
@@ -127,74 +112,7 @@ std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
       !shaderCaps->frameBufferFetchExtensionString.empty()) {
     fragmentShaderBuilder()->enableFramebufferFetch(shaderCaps->frameBufferFetchExtensionString);
   }
-  fragmentShaderBuilder()->declareCustomOutputColor();
-  ProgramAssembler assembler(this);
-  std::string vertexBody = {};
-  std::string fragmentBody = {};
-  std::string libraryText = {};
-  if (!assembler.assemble(GLSL_Language, &vertexBody, &fragmentBody, &libraryText)) {
-    return nullptr;
-  }
-  // A varying the fragment body reads must be written by the printed vertex body, or the link
-  // stage rejects the program. The comparison runs on value ids: the names only print.
-  {
-    const auto& program = programIRBuilder().IR();
-    std::set<ValueID> writtenVaryings = {};
-    for (const auto& statement : program.statements) {
-      if (statement.stage != ShaderStage::Vertex) {
-        continue;
-      }
-      if (statement.kind == IRStatementKind::StoreVarying) {
-        writtenVaryings.insert(statement.dst.base);
-      }
-    }
-    std::set<ValueID> readValues = {};
-    for (const auto& statement : program.statements) {
-      if (statement.src < program.values.size()) {
-        readValues.insert(statement.src);
-      }
-      if (statement.dst.base < program.values.size()) {
-        readValues.insert(statement.dst.base);
-      }
-    }
-    for (const auto& expr : program.exprs) {
-      for (const auto arg : ExprArgs(expr)) {
-        if (arg < program.values.size()) {
-          readValues.insert(arg);
-        }
-      }
-    }
-    for (const auto id : readValues) {
-      if (program.values[id].kind == IRValueKind::Varying && writtenVaryings.count(id) == 0) {
-        LOGE("GLSLProgramBuilder: the varying '%s' has no vertex-side IR writer",
-             program.values[id].debugName.c_str());
-        return nullptr;
-      }
-    }
-  }
-  _vertexBuilder.setCodeText(vertexBody);
-  _fragBuilder.setCodeText(fragmentBody);
-  const auto vertexText = GLSLPrinter::PrintStage(
-      *this, ShaderStage::Vertex, programIRBuilder().IR().interface, _vertexBuilder);
-  const auto fragmentText = GLSLPrinter::PrintStage(
-      *this, ShaderStage::Fragment, programIRBuilder().IR().interface, _fragBuilder);
-  DumpShaderStage("opengl", ShaderStage::Vertex, "glsl", vertexText);
-  DumpShaderStage("opengl", ShaderStage::Fragment, "glsl", fragmentText);
-  auto modules = makeStageModules(vertexText, fragmentText, {ShaderCodeFormat::GLSL, {-1, -1}});
-  if (modules.first == nullptr || modules.second == nullptr) {
-    return nullptr;
-  }
-  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
-                                           AttributeBinding::ByName, nullptr);
-  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
-  if (pipeline == nullptr) {
-    return nullptr;
-  }
-  const auto sourceDigest = HashSource(HashSource(0xCBF29CE484222325ULL, vertexText), fragmentText);
-  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData), sourceDigest);
+  return buildTextProgram(GLSLPrinter::Dialect(*shaderCaps), GLSLPrinter::PrintStage);
 }
 
 bool GLSLProgramBuilder::checkSamplerCounts() {

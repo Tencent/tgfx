@@ -20,13 +20,6 @@
 #include <string>
 #include "WGSLPrinter.h"
 #include "core/utils/Log.h"
-#include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ProgramAssembler.h"
-#include "gpu/ShaderBindingLayout.h"
-#include "gpu/ShaderDump.h"
-#include "gpu/ShaderVar.h"
-#include "gpu/VertexShaderBuilder.h"
-#include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
 
@@ -54,42 +47,7 @@ bool WebGPUProgramBuilder::checkSamplerCounts() {
 }
 
 std::shared_ptr<Program> WebGPUProgramBuilder::finalize() {
-  fragmentShaderBuilder()->declareCustomOutputColor();
-  ProgramAssembler assembler(this);
-  std::string vertexBody = {};
-  std::string fragmentBody = {};
-  std::string libraryText = {};
-  if (!assembler.assemble(WGSL_Language, &vertexBody, &fragmentBody, &libraryText)) {
-    return nullptr;
-  }
-  if (!WritesVertexPosition(programIRBuilder().IR())) {
-    LOGE("WebGPUProgramBuilder: the vertex stage never writes the clip-space position");
-    return nullptr;
-  }
-
-  auto vertexText = WGSLPrinter::PrintVertex(programIRBuilder().IR().interface, libraryText,
-                                             vertexBody);
-  auto fragmentText = WGSLPrinter::PrintFragment(programIRBuilder().IR().interface, libraryText,
-                                                 fragmentBody);
-  DumpShaderStage("webgpu", ShaderStage::Vertex, "wgsl", vertexText);
-  DumpShaderStage("webgpu", ShaderStage::Fragment, "wgsl", fragmentText);
-
-  auto modules = makeStageModules(
-      vertexText, fragmentText,
-      {ShaderCodeFormat::WGSL, {VERTEX_UBO_BINDING_POINT, FRAGMENT_UBO_BINDING_POINT}});
-  if (modules.first == nullptr || modules.second == nullptr) {
-    return nullptr;
-  }
-  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
-                                           AttributeBinding::ByLocation, nullptr);
-  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
-  if (pipeline == nullptr) {
-    return nullptr;
-  }
-  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData));
+  return buildTextProgram(WGSLPrinter::Dialect(), WGSLPrinter::PrintStage);
 }
 
 }  // namespace tgfx

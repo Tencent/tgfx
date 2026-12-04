@@ -20,6 +20,13 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char COLOR[] = "Color";
+constexpr char TEX_SUBSET_MATRIX[] = "texSubsetMatrix";
+}  // namespace
+
 PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Make(
     BlockAllocator* allocator, int width, int height, AAType aa, std::optional<PMColor> commonColor,
     std::optional<Matrix> uvMatrix, bool hasSubset) {
@@ -48,9 +55,9 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   if (commonColor.has_value()) {
-    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   } else {
-    colorVar = varyingHandler->addVarying("Color", SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
 
   // The IR route: the same varyings and outputs as SSA values, so the SPIR-V path serves this
@@ -87,7 +94,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
   setTransformDataHelper(uvMatrix.value_or(Matrix::I()), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
     fragmentUniformData->setData(
-        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+        COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
                                       commonColor->alpha});
   }
 }
@@ -97,7 +104,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniform
                                                             int index) const {
   if (index == 0 && !subset.empty() && uvCoord.empty()) {
     // Subset only applies to the first image in ProgramInfo.
-    uniformData->setData("texSubsetMatrix", coordTransform->getTotalMatrix());
+    uniformData->setData(TEX_SUBSET_MATRIX, coordTransform->getTotalMatrix());
   }
 }
 
@@ -125,7 +132,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     ValueID subsetMatrixValue = transformUniform;
     if (uvCoord.empty()) {
       subsetMatrixValue =
-          args.irBuilder->AddOpUniform("texSubsetMatrix", SLType::Float3x3, ShaderStage::Vertex);
+          args.irBuilder->AddOpUniform(TEX_SUBSET_MATRIX, SLType::Float3x3, ShaderStage::Vertex);
     }
     {
 

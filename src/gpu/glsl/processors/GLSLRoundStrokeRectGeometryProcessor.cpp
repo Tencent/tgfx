@@ -21,6 +21,12 @@
 #include "gpu/ops/RoundStrokeRectCoverageOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 PlacementPtr<RoundStrokeRectGeometryProcessor> RoundStrokeRectGeometryProcessor::Make(
     BlockAllocator* allocator, AAType aaType, std::optional<PMColor> commonColor,
     std::optional<Matrix> uvMatrix) {
@@ -51,9 +57,9 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   } else {
-    colorVar = varyingHandler->addVarying("Color", SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
@@ -111,7 +117,7 @@ void GLSLRoundStrokeRectGeometryProcessor::setData(UniformData* vertexUniformDat
   setTransformDataHelper(uvMatrix.value_or(Matrix::I()), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
     fragmentUniformData->setData(
-        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+        COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
                                       commonColor->alpha});
   }
 }

@@ -16,13 +16,13 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
 
-TEST(GLSLOperatorEmitterTest, EmitsLumaCall) {
+TEST(ExprPrinterTest, EmitsLumaCall) {
   ProgramIRBuilder builder = {};
   const auto input =
       builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
@@ -34,12 +34,13 @@ TEST(GLSLOperatorEmitterTest, EmitsLumaCall) {
   std::string expression = {};
   std::string error = {};
   ASSERT_TRUE(
-      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, result, &expression, &error))
+      ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, ShaderLibraryLanguage::GLSL, result,
+                      &expression, &error))
       << error;
   EXPECT_EQ(expression, "pmApplyLuma(inputColor, kr, kg, kb)");
 }
 
-TEST(GLSLOperatorEmitterTest, FormatsFloatConstants) {
+TEST(ExprPrinterTest, FormatsFloatConstants) {
   ProgramIRBuilder builder = {};
   const auto input =
       builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
@@ -49,12 +50,13 @@ TEST(GLSLOperatorEmitterTest, FormatsFloatConstants) {
   std::string expression = {};
   std::string error = {};
   ASSERT_TRUE(
-      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, result, &expression, &error))
+      ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, ShaderLibraryLanguage::GLSL, result,
+                      &expression, &error))
       << error;
   EXPECT_EQ(expression, "pmApplyAlphaThreshold(inputColor, 0.0)");
 }
 
-TEST(GLSLOperatorEmitterTest, EmitsTheKernelSlotsAsNamedArguments) {
+TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {
   ProgramIRBuilder builder = {};
   const auto sampler = builder.InternValue("sampler", SLType::Texture2DSampler, Precision::Default,
                                            IRValueKind::Sampler);
@@ -100,7 +102,8 @@ TEST(GLSLOperatorEmitterTest, EmitsTheKernelSlotsAsNamedArguments) {
   std::string expression = {};
   std::string error = {};
   ASSERT_TRUE(
-      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, result, &expression, &error))
+      ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, ShaderLibraryLanguage::GLSL, result,
+                      &expression, &error))
       << error;
   EXPECT_EQ(expression,
             "gaussianBlur1D(sampler, coord, texel, radius, subset, 0, 1, 1, 0, subset, clamp, "
@@ -109,14 +112,13 @@ TEST(GLSLOperatorEmitterTest, EmitsTheKernelSlotsAsNamedArguments) {
             "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16)");
 }
 
-TEST(GLSLOperatorEmitterTest, RejectsNonCallValues) {
+TEST(ExprPrinterTest, RejectsAnInvalidValue) {
   ProgramIRBuilder builder = {};
-  const auto value =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "local");
   std::string expression = {};
   std::string error = {};
-  EXPECT_FALSE(
-      GLSLOperatorEmitter::EmitCall(builder.IR(), ValueNames{}, value, &expression, &error));
+  EXPECT_FALSE(ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{},
+                                   ShaderLibraryLanguage::GLSL, INVALID_VALUE_ID, &expression,
+                                   &error));
   EXPECT_FALSE(error.empty());
 }
 

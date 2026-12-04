@@ -21,6 +21,13 @@
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char MATRIX[] = "Matrix";
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 PlacementPtr<DefaultGeometryProcessor> DefaultGeometryProcessor::Make(BlockAllocator* allocator,
                                                                       PMColor color, int width,
                                                                       int height, AAType aa,
@@ -43,8 +50,8 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   // The declaration order (Matrix, then Color) keeps the uniform block layout the hand-written
   // registration produced.
   const auto matrixValue =
-      args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
-  const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+      args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex);
+  const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
 
   emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
@@ -89,7 +96,7 @@ void GLSLDefaultGeometryProcessor::setData(UniformData* vertexUniformData,
                                            FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(uvMatrix, vertexUniformData, transformIter);
   fragmentUniformData->setData(
-      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
-  vertexUniformData->setData("Matrix", viewMatrix);
+      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  vertexUniformData->setData(MATRIX, viewMatrix);
 }
 }  // namespace tgfx

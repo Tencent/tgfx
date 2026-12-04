@@ -16,16 +16,32 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <set>
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/UniformLayout.h"
+#include "gpu/ProgramAssembler.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
 
 namespace tgfx {
+namespace {
+// FNV-1a over one stage's printed source. The Debug program-key audit uses the digest of the
+// whole program's source to prove that two draws sharing one cache key really emit the same
+// shader; Release never reads it.
+uint64_t HashSource(uint64_t seed, const std::string& text) {
+  for (const char raw : text) {
+    seed ^= static_cast<unsigned char>(raw);
+    seed *= 0x00000100000001B3ULL;
+  }
+  return seed;
+}
+}  // namespace
+
 class ProcessorGuard {
  public:
   ProcessorGuard(ProgramBuilder* builder, const Processor* processor) : builder(builder) {
@@ -54,12 +70,12 @@ static const char* UniformBlockNameOf(ShaderStage stage) {
 
 std::shared_ptr<ShaderModule> ProgramBuilder::makeStageModule(ShaderStage stage,
                                                               const std::string& text,
-                                                              const ModuleTraits& traits) const {
+                                                              const TextDialect& dialect) const {
   ShaderModuleDescriptor descriptor = {};
   descriptor.code = text;
   descriptor.stage = stage;
-  descriptor.format = traits.format;
-  const int slot = traits.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1];
+  descriptor.format = dialect.format;
+  const int slot = dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1];
   if (slot >= 0 && hasUniformBlock(stage)) {
     descriptor.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
   }
@@ -68,16 +84,121 @@ std::shared_ptr<ShaderModule> ProgramBuilder::makeStageModule(ShaderStage stage,
 
 std::pair<std::shared_ptr<ShaderModule>, std::shared_ptr<ShaderModule>>
 ProgramBuilder::makeStageModules(const std::string& vertexText, const std::string& fragmentText,
-                                 const ModuleTraits& traits) const {
-  auto vertexShader = makeStageModule(ShaderStage::Vertex, vertexText, traits);
+                                 const TextDialect& dialect) const {
+  auto vertexShader = makeStageModule(ShaderStage::Vertex, vertexText, dialect);
   if (vertexShader == nullptr) {
     return {nullptr, nullptr};
   }
-  auto fragmentShader = makeStageModule(ShaderStage::Fragment, fragmentText, traits);
+  auto fragmentShader = makeStageModule(ShaderStage::Fragment, fragmentText, dialect);
   if (fragmentShader == nullptr) {
     return {nullptr, nullptr};
   }
   return {vertexShader, fragmentShader};
+}
+
+bool ProgramBuilder::checkVaryingWriters() const {
+  const auto& program = programIRBuilder().IR();
+  std::set<ValueID> writtenVaryings = {};
+  std::set<ValueID> readValues = {};
+  for (const auto& statement : program.statements) {
+    if (statement.stage == ShaderStage::Vertex &&
+        statement.kind == IRStatementKind::StoreVarying) {
+      writtenVaryings.insert(statement.dst.base);
+    }
+    if (statement.src < program.values.size()) {
+      readValues.insert(statement.src);
+    }
+    if (statement.dst.base < program.values.size()) {
+      readValues.insert(statement.dst.base);
+    }
+  }
+  for (const auto& expr : program.exprs) {
+    for (const auto arg : ExprArgs(expr)) {
+      if (arg < program.values.size()) {
+        readValues.insert(arg);
+      }
+    }
+  }
+  for (const auto id : readValues) {
+    if (program.values[id].kind == IRValueKind::Varying && writtenVaryings.count(id) == 0) {
+      LOGE("ProgramBuilder: the varying '%s' has no vertex-side IR writer",
+           program.values[id].debugName.c_str());
+      return false;
+    }
+  }
+  return true;
+}
+
+std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dialect,
+                                                          StageShellPrinter printShell) {
+  fragmentShaderBuilder()->declareCustomOutputColor();
+  ProgramAssembler assembler(this);
+  std::string vertexBody = {};
+  std::string fragmentBody = {};
+  std::string functions = {};
+  if (!assembler.assemble(dialect, &vertexBody, &fragmentBody, &functions)) {
+    return nullptr;
+  }
+  if (!WritesVertexPosition(programIRBuilder().IR())) {
+    LOGE("ProgramBuilder: the vertex stage never writes the clip-space position");
+    return nullptr;
+  }
+  if (!checkVaryingWriters()) {
+    return nullptr;
+  }
+  const bool readsDestinationColor = ReadsDestinationColor(programIRBuilder().IR());
+  const std::string* bodies[2] = {&vertexBody, &fragmentBody};
+  std::string texts[2] = {};
+  for (size_t index = 0; index < 2; ++index) {
+    const auto stage = index == 0 ? ShaderStage::Vertex : ShaderStage::Fragment;
+    StageShellInputs inputs = {};
+    inputs.stage = stage;
+    inputs.interface = &programIRBuilder().IR().interface;
+    inputs.body = *bodies[index];
+    inputs.readsDestinationColor = index != 0 && readsDestinationColor;
+    if (index != 0 || !dialect.fragmentOnlyLibrary) {
+      inputs.functions = functions;
+    }
+    if (dialect.language == ShaderLibraryLanguage::GLSL) {
+      // The GLSL shell reads its stage's builder facts: the version, the extensions, the
+      // precision and the declared outputs. The other shells spell everything from the dialect.
+      const ShaderBuilder* stageBuilder = nullptr;
+      if (stage == ShaderStage::Vertex) {
+        stageBuilder = vertexShaderBuilder();
+      } else {
+        stageBuilder = fragmentShaderBuilder();
+      }
+      inputs.versionDecl = stageBuilder->versionDecl();
+      inputs.extensions = stageBuilder->extensions();
+      inputs.definitions = stageBuilder->definitions();
+      inputs.precisionQualifier = stageBuilder->precisionQualifier();
+      inputs.inputs = &stageBuilder->inputVars();
+      inputs.outputs = &stageBuilder->outputVars();
+    }
+    texts[index] = printShell(dialect, inputs);
+    if (texts[index].empty()) {
+      LOGE("ProgramBuilder: the %s stage shell cannot be printed",
+           stage == ShaderStage::Vertex ? "vertex" : "fragment");
+      return nullptr;
+    }
+  }
+  DumpShaderStage(dialect.dumpName, ShaderStage::Vertex, dialect.dumpExtension, texts[0]);
+  DumpShaderStage(dialect.dumpName, ShaderStage::Fragment, dialect.dumpExtension, texts[1]);
+  auto modules = makeStageModules(texts[0], texts[1], dialect);
+  if (modules.first == nullptr || modules.second == nullptr) {
+    return nullptr;
+  }
+  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
+                                           dialect.attributeBinding, nullptr);
+  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
+  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
+  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
+  if (pipeline == nullptr) {
+    return nullptr;
+  }
+  const auto sourceDigest = HashSource(HashSource(0xCBF29CE484222325ULL, texts[0]), texts[1]);
+  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
+                                   std::move(fragmentUniformData), sourceDigest);
 }
 
 BindingLayout ProgramBuilder::synthesizeBindingLayout() const {

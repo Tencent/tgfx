@@ -24,11 +24,18 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ops/blend/XpBlendOps.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char DST_TEXTURE_UPPER_LEFT[] = "DstTextureUpperLeft";
+constexpr char DST_TEXTURE_COORD_SCALE[] = "DstTextureCoordScale";
+}  // namespace
+
 namespace {
 
 /// One BlendFormula output-type selection expressed as IR. The primary and the secondary output
@@ -161,8 +168,8 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
         ir->MarkFailed("the porter-duff dst sampler has no IR value");
         return;
       }
-      const auto upperLeft = FragmentUniform<Float2>(ir, "DstTextureUpperLeft");
-      const auto coordScale = FragmentUniform<Float2>(ir, "DstTextureCoordScale");
+      const auto upperLeft = FragmentUniform<Float2>(ir, DST_TEXTURE_UPPER_LEFT);
+      const auto coordScale = FragmentUniform<Float2>(ir, DST_TEXTURE_COORD_SCALE);
       const auto dstCoord = (FragCoord2D(ir) - upperLeft) * coordScale;
       // The read lands in a named local: every blend form reads the destination more than once,
       // and the text route's single _dstColor sample is what the printed body must reproduce.
@@ -272,7 +279,7 @@ void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
     return;
   }
   fragmentUniformData->setData(
-      "DstTextureUpperLeft",
+      DST_TEXTURE_UPPER_LEFT,
       std::array<float, 2>{dstTextureInfo.offset.x, dstTextureInfo.offset.y});
   int width;
   int height;
@@ -284,7 +291,7 @@ void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
     height = dstTextureView->height();
   }
   fragmentUniformData->setData(
-      "DstTextureCoordScale",
+      DST_TEXTURE_COORD_SCALE,
       std::array<float, 2>{1.f / static_cast<float>(width), 1.f / static_cast<float>(height)});
 }
 }  // namespace tgfx

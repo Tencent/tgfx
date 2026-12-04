@@ -24,6 +24,14 @@
 #include "gpu/ops/ShapeMaskRectSDFOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char MASK_HALF_OVER_SIGMA[] = "MaskHalfOverSigma";
+constexpr char SHADOW_HALF_SIZE[] = "ShadowHalfSize";
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 
 PlacementPtr<FragmentProcessor> RectInnerShadowFragmentProcessor::Make(
     BlockAllocator* allocator, const Point& shadowHalfSize, const Point& maskHalfOverSigma,
@@ -46,9 +54,9 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto maskHalfOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "MaskHalfOverSigma");
-  const auto shadowHalfSizeValue = FragmentUniform<Float2>(args.irBuilder, "ShadowHalfSize");
-  const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+  const auto maskHalfOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, MASK_HALF_OVER_SIGMA);
+  const auto shadowHalfSizeValue = FragmentUniform<Float2>(args.irBuilder, SHADOW_HALF_SIZE);
+  const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
 
   const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]);
@@ -88,11 +96,11 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRectInnerShadowFragmentProcessor::onSetData(UniformData*,
                                                      UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("MaskHalfOverSigma",
+  fragmentUniformData->setData(MASK_HALF_OVER_SIGMA,
                                std::array<float, 2>{maskHalfOverSigma.x, maskHalfOverSigma.y});
-  fragmentUniformData->setData("ShadowHalfSize",
+  fragmentUniformData->setData(SHADOW_HALF_SIZE,
                                std::array<float, 2>{shadowHalfSize.x, shadowHalfSize.y});
   fragmentUniformData->setData(
-      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

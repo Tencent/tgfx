@@ -27,6 +27,14 @@
 #include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char SUBSET[] = "Subset";
+constexpr char CLAMP[] = "Clamp";
+constexpr char DIMENSION[] = "Dimension";
+}  // namespace
+
 
 namespace {
 // The per-axis mode the shared sampler receives: 0 none/clamp/border, 1 repeat, 2 mipmap seam,
@@ -313,16 +321,16 @@ GLSLTiledTextureEffect::UniformIds GLSLTiledTextureEffect::initUniform(
     const bool useClamp[2]) const {
   UniformIds ids = {};
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
-    ids.subset = FragmentUniform(args.irBuilder, "Subset", SLType::Float4);
+    ids.subset = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);
   }
   if (useClamp[0] || useClamp[1]) {
-    ids.clamp = FragmentUniform(args.irBuilder, "Clamp", SLType::Float4);
+    ids.clamp = FragmentUniform(args.irBuilder, CLAMP, SLType::Float4);
   }
   bool unormCoordsRequiredForShaderMode = ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
                                           ShaderModeRequiresUnormCoord(sampling.shaderModeY);
   bool sampleCoordsMustBeNormalized = textureView->getTexture()->type() != TextureType::Rectangle;
   if (unormCoordsRequiredForShaderMode && sampleCoordsMustBeNormalized) {
-    ids.dimensions = FragmentUniform(args.irBuilder, "Dimension", SLType::Float2);
+    ids.dimensions = FragmentUniform(args.irBuilder, DIMENSION, SLType::Float2);
   }
   return ids;
 }
@@ -547,15 +555,15 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
                              textureView->getTexture()->type() != TextureType::Rectangle;
   if (hasDimensionUniform) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
-    fragmentUniformData->setData("Dimension", std::array<float, 2>{dimensions.x, dimensions.y});
+    fragmentUniformData->setData(DIMENSION, std::array<float, 2>{dimensions.x, dimensions.y});
   }
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
     PushSubsetRect(fragmentUniformData, textureView, hasDimensionUniform, sampling.shaderSubset,
-                   "Subset");
+                   SUBSET);
   }
   if (ShaderModeUsesClamp(sampling.shaderModeX) || ShaderModeUsesClamp(sampling.shaderModeY)) {
     PushSubsetRect(fragmentUniformData, textureView, hasDimensionUniform, sampling.shaderClamp,
-                   "Clamp");
+                   CLAMP);
   }
 }
 }  // namespace tgfx

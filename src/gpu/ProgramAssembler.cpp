@@ -9,10 +9,10 @@
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+//  KIND, either express or implied. See the License for the specific language governing
+//  permissions and limitations under the license.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -24,15 +24,14 @@
 #include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ir/OperatorManifest.h"
-#include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
 namespace {
 
-/// One self-describing line per operator the program calls: which .inc the body came from, so a
-/// dumped shader reads without the manifest at hand.
+// One self-describing line per operator the program calls: which .inc the body came from, so a
+// dumped shader reads without the manifest at hand.
 std::string DescribeOperatorLine(const OperatorDesc* desc) {
   std::string line = std::string(desc->debugName) + " -> " + desc->glslSymbol + " (";
   if (!desc->includes.empty() && desc->includes.front() != nullptr) {
@@ -47,22 +46,17 @@ std::string DescribeOperatorLine(const OperatorDesc* desc) {
 ProgramAssembler::ProgramAssembler(ProgramBuilder* builder) : builder(builder) {
 }
 
-bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* vertexBody,
-                                std::string* fragmentBody, std::string* libraryText) {
+bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexBody,
+                                std::string* fragmentBody, std::string* functions) {
   builder->finalizeShaders();
   auto& ir = builder->programIRBuilder().IR();
-  // The builder's exit validated this IR; re-running the whole check per assembly pass only costs
-  // build time (the two backends that assemble twice would validate twice per program).
-  // Names become print-only here: one pass rewrites every renameable value name so that a printed
-  // reference and a printed definition can only match when they are the same value.
-  std::set<std::string> emittedFunctions = {};
-  std::set<std::string> fragmentEmitted = {};
+  std::set<std::string> emitted = {};
   std::set<const char*> notedOperators = {};
   std::vector<std::string> operatorNotes = {};
-  const bool libraryTraits = traits.language == ShaderLibraryLanguage::WGSL;
-  if (libraryTraits) {
-    if (!ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::WGSL, "__wgsl_support__",
-                                                   &emittedFunctions, libraryText)) {
+  const bool embedsLibrary = !dialect.fragmentOnlyLibrary;
+  if (embedsLibrary) {
+    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__", &emitted,
+                                                    functions)) {
       LOGE("ProgramAssembler: the WGSL section carries no support prelude");
       return false;
     }
@@ -71,7 +65,7 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
     const char* symbol = nullptr;
     const auto* sample = ExprData<SampleData>(expr);
     if (sample != nullptr) {
-      if (libraryTraits) {
+      if (embedsLibrary) {
         // The WGSL section carries one reader for 2D textures only. An external or rect sampler
         // has no WGSL spelling in this backend, and reading it as a 2D texture would silently
         // sample the wrong data, so the program fails instead of drawing with wrong pixels.
@@ -82,14 +76,12 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
                samplerType == SLType::TextureExternalSampler ? "external" : "rect");
           return false;
         }
-        symbol = "tgfxTextureSample";
-      } else {
-        symbol = "tgfxTextureSample";
-        if (sample->samplerType == SLType::Texture2DRectSampler) {
-          symbol = "tgfxTextureSampleRect";
-        } else if (sample->samplerType == SLType::TextureExternalSampler) {
-          symbol = "tgfxTextureSampleExternal";
-        }
+      }
+      symbol = "tgfxTextureSample";
+      if (sample->samplerType == SLType::Texture2DRectSampler) {
+        symbol = "tgfxTextureSampleRect";
+      } else if (sample->samplerType == SLType::TextureExternalSampler) {
+        symbol = "tgfxTextureSampleExternal";
       }
     } else {
       const auto* call = ExprData<CallData>(expr);
@@ -108,41 +100,23 @@ bool ProgramAssembler::assemble(const LanguageTraits& traits, std::string* verte
     if (symbol == nullptr) {
       continue;
     }
-    if (libraryTraits) {
-      if (!ShaderLibraryBundle::Get().appendFunction(traits.language, symbol, &emittedFunctions,
-                                                     libraryText)) {
-        LOGE("ProgramAssembler: the %u section is missing '%s'",
-             static_cast<unsigned>(traits.language), symbol);
-        return false;
+    // The body comes from the section of the target language: a Metal or Direct3D shader must
+    // never carry the GLSL text the bundle also stores.
+    std::string functionText = {};
+    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, symbol, &emitted,
+                                                    &functionText)) {
+      LOGE("ProgramAssembler: the %u section is missing '%s'",
+           static_cast<unsigned>(dialect.language), symbol);
+      return false;
+    }
+    if (!functionText.empty()) {
+      if (!functions->empty()) {
+        functions->append("\n");
       }
-    } else {
-      // Operators and texture readers belong to the fragment stage: their bodies may read
-      // fragment-only builtins, so pulling them into the vertex shader would fail to compile.
-      // The body comes from the section of the target language: a Metal or Direct3D shader must
-      // never carry the GLSL text the bundle also stores.
-      std::string fragmentText = {};
-      if (!ShaderLibraryBundle::Get().appendFunction(traits.language, symbol, &fragmentEmitted,
-                                                     &fragmentText)) {
-        LOGE("ProgramAssembler: the %u section is missing '%s'",
-             static_cast<unsigned>(traits.language), symbol);
-        return false;
-      }
-      if (!fragmentText.empty()) {
-        builder->fragmentShaderBuilder()->addFunction(fragmentText);
-      }
+      functions->append(functionText);
     }
   }
-  BodyPrintTraits bodyTraits = ProgramBodyPrinter::GLSLTraits();
-  if (traits.language == ShaderLibraryLanguage::MSL) {
-    bodyTraits = ProgramBodyPrinter::MSLTraits();
-  } else if (traits.language == ShaderLibraryLanguage::HLSL) {
-    bodyTraits = ProgramBodyPrinter::HLSLTraits();
-  } else if (libraryTraits) {
-    bodyTraits = ProgramBodyPrinter::WGSLTraits();
-  }
-  *vertexBody = ProgramBodyPrinter::PrintVertex(ir, bodyTraits);
-  *fragmentBody = ProgramBodyPrinter::PrintFragment(ir, bodyTraits);
-  if (vertexBody->empty() || fragmentBody->empty()) {
+  if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody)) {
     LOGE("ProgramAssembler: the stage bodies cannot be printed from the IR");
     return false;
   }

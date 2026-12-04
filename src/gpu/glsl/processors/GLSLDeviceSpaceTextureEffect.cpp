@@ -19,12 +19,18 @@
 #include "GLSLDeviceSpaceTextureEffect.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ops/AlphaModulateOp.h"
 #include "gpu/ops/MulAlphaOp.h"
 #include "gpu/ops/tiled/DeviceCoordOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char DEVICE_COORD_MATRIX[] = "DeviceCoordMatrix";
+}  // namespace
+
 PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
     BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, const Matrix& uvMatrix) {
   if (textureProxy == nullptr) {
@@ -43,7 +49,7 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   ValueID deviceCoordMatrixValue = INVALID_VALUE_ID;
   {
 
-    deviceCoordMatrixValue = FragmentUniform(args.irBuilder, "DeviceCoordMatrix", SLType::Float3x3);
+    deviceCoordMatrixValue = FragmentUniform(args.irBuilder, DEVICE_COORD_MATRIX, SLType::Float3x3);
   }
   const auto& sampler = (*args.textureSamplers)[0];
   const int swizzleCode = ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(sampler));
@@ -85,6 +91,6 @@ void GLSLDeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   auto deviceCoordMatrix = uvMatrix;
   auto scale = textureView->getTextureCoord(1, 1);
   deviceCoordMatrix.postScale(scale.x, scale.y);
-  fragmentUniformData->setData("DeviceCoordMatrix", deviceCoordMatrix);
+  fragmentUniformData->setData(DEVICE_COORD_MATRIX, deviceCoordMatrix);
 }
 }  // namespace tgfx

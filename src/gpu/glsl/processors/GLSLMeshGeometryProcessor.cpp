@@ -21,6 +21,13 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char MATRIX[] = "Matrix";
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 
 PlacementPtr<MeshGeometryProcessor> MeshGeometryProcessor::Make(BlockAllocator* allocator,
                                                                 bool hasTexCoords, bool hasColors,
@@ -41,7 +48,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  { matrixUniform = args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex); }
+  { matrixUniform = args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex); }
 
   const std::string positionName = "position";
 
@@ -59,9 +66,9 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (hasColors) {
-    colorVar = varyingHandler->addVarying("Color", SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   } else {
-    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   }
 
   // Handle coverage for anti-aliasing
@@ -103,7 +110,7 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
 void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
                                         UniformData* fragmentUniformData,
                                         FPCoordTransformIter* transformIter) const {
-  vertexUniformData->setData("Matrix", viewMatrix);
+  vertexUniformData->setData(MATRIX, viewMatrix);
 
   // For mesh, position is already in local coordinate space (not pre-transformed like shape).
   // Both hasTexCoords and !hasTexCoords cases use identity since coordinates don't need
@@ -112,7 +119,7 @@ void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
 
   if (!hasColors) {
     fragmentUniformData->setData(
-        "Color", std::array<float, 4>{commonColor.red, commonColor.green, commonColor.blue,
+        COLOR, std::array<float, 4>{commonColor.red, commonColor.green, commonColor.blue,
                                       commonColor.alpha});
   }
 }

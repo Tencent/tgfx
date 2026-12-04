@@ -25,6 +25,14 @@
 #include "gpu/ops/YUVToRGBOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char SUBSET[] = "Subset";
+constexpr char ALPHA_START[] = "AlphaStart";
+constexpr char MAT3_COLOR_CONVERSION[] = "Mat3ColorConversion";
+}  // namespace
+
 
 namespace {
 
@@ -183,7 +191,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetValue = FragmentUniform(args.irBuilder, "Subset", SLType::Float4);
+    subsetValue = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
@@ -222,7 +230,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       args.irBuilder->ReportMissing("output value");
       return;
     }
-    const auto alphaStartValue = FragmentUniform(args.irBuilder, "AlphaStart", SLType::Float2);
+    const auto alphaStartValue = FragmentUniform(args.irBuilder, ALPHA_START, SLType::Float2);
     const auto alphaSampler = args.samplerValue(textureSampler);
     const auto coordValue =
         finalCoordValue != INVALID_VALUE_ID && alphaStartValue != INVALID_VALUE_ID
@@ -290,7 +298,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   const auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetValue = FragmentUniform(args.irBuilder, "Subset", SLType::Float4);
+    subsetValue = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
@@ -314,7 +322,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(1, chromaCoord, yuvBase, "ra", "yz");
   }
-  const auto mat3Uniform = FragmentUniform(args.irBuilder, "Mat3ColorConversion", SLType::Float3x3);
+  const auto mat3Uniform = FragmentUniform(args.irBuilder, MAT3_COLOR_CONVERSION, SLType::Float3x3);
   if (alphaStart == Point::Zero()) {
     if (!EmitYUVToRGB(args, yuvBase, yuvAlpha, mat3Uniform, yuvTexture, false)) {
       return;
@@ -325,7 +333,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
 
       // The text route spells the offset coordinate as an alias; the IR needs the defining
       // binary, or the alpha sample below references a name nothing declares.
-      const auto alphaStartValue = FragmentUniform(args.irBuilder, "AlphaStart", SLType::Float2);
+      const auto alphaStartValue = FragmentUniform(args.irBuilder, ALPHA_START, SLType::Float2);
       if (alphaStartValue == INVALID_VALUE_ID || finalCoordValue == INVALID_VALUE_ID) {
         args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
         return;
@@ -348,36 +356,36 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   }
   if (alphaStart != Point::Zero()) {
     auto alphaStartValue = textureView->getTextureCoord(alphaStart.x, alphaStart.y);
-    fragmentUniformData->setData("AlphaStart",
+    fragmentUniformData->setData(ALPHA_START,
                                  std::array<float, 2>{alphaStartValue.x, alphaStartValue.y});
   }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
     switch (yuvTexture->yuvColorSpace()) {
       case YUVColorSpace::BT601_LIMITED: {
-        fragmentUniformData->setData("Mat3ColorConversion",
+        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
                                      AlignMat3(ColorConversion601LimitRange));
       } break;
       case YUVColorSpace::BT601_FULL:
-        fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion601FullRange));
+        fragmentUniformData->setData(MAT3_COLOR_CONVERSION, AlignMat3(ColorConversion601FullRange));
         break;
       case YUVColorSpace::BT709_LIMITED:
-        fragmentUniformData->setData("Mat3ColorConversion",
+        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
                                      AlignMat3(ColorConversion709LimitRange));
         break;
       case YUVColorSpace::BT709_FULL:
-        fragmentUniformData->setData("Mat3ColorConversion", AlignMat3(ColorConversion709FullRange));
+        fragmentUniformData->setData(MAT3_COLOR_CONVERSION, AlignMat3(ColorConversion709FullRange));
         break;
       case YUVColorSpace::BT2020_LIMITED:
-        fragmentUniformData->setData("Mat3ColorConversion",
+        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
                                      AlignMat3(ColorConversion2020LimitRange));
         break;
       case YUVColorSpace::BT2020_FULL:
-        fragmentUniformData->setData("Mat3ColorConversion",
+        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
                                      AlignMat3(ColorConversion2020FullRange));
         break;
       case YUVColorSpace::JPEG_FULL:
-        fragmentUniformData->setData("Mat3ColorConversion",
+        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
                                      AlignMat3(ColorConversionJPEGFullRange));
         break;
       default:
@@ -413,7 +421,7 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
       rect[2] = rb.x;
       rect[3] = rb.y;
     }
-    fragmentUniformData->setData("Subset",
+    fragmentUniformData->setData(SUBSET,
                                  std::array<float, 4>{rect[0], rect[1], rect[2], rect[3]});
   }
 }

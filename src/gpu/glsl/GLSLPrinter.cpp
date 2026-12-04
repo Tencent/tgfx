@@ -4,61 +4,36 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "AS IS" basis, without warranties or conditions of any kind,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+//  KIND, either express or implied. See the License for the specific language governing
+//  permissions and limitations under the license.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPrinter.h"
-#include "GLSLOperatorEmitter.h"
-#include "core/utils/Log.h"
-#include "gpu/ProgramBuilder.h"
-#include "gpu/ShaderBindingLayout.h"
-#include "gpu/ShaderBuilder.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageText.h"
 
 namespace tgfx {
 namespace {
 
-void AppendSection(std::string* out, const std::string& section) {
-  if (section.empty()) {
-    return;
-  }
-  *out += section;
-  *out += "\n";
-}
+constexpr const char* kBlockIndent = "    ";
+constexpr size_t kStageReserve = 4096;
+constexpr ShaderLibraryLanguage kLanguage = ShaderLibraryLanguage::GLSL;
 
-std::string TypeModifierString(ShaderVar::TypeModifier t, ShaderStage stage) {
-  switch (t) {
-    case ShaderVar::TypeModifier::Attribute:
-      return "in";
-    case ShaderVar::TypeModifier::Varying:
-      return stage == ShaderStage::Vertex ? "out" : "in";
-    case ShaderVar::TypeModifier::FlatVarying:
-      return stage == ShaderStage::Vertex ? "flat out" : "flat in";
-    case ShaderVar::TypeModifier::Uniform:
-      return "uniform";
-    case ShaderVar::TypeModifier::Out:
-      return "out";
-    case ShaderVar::TypeModifier::InOut:
-      return "inout";
-    default:
-      return "";
-  }
-}
-
-std::string SLTypePrecision(SLType t) {
-  switch (t) {
+// The precision qualifier of a declared type on a device that uses them.
+const char* TypePrecision(SLType type) {
+  switch (type) {
     case SLType::Float:
     case SLType::Float2:
     case SLType::Float3:
@@ -81,96 +56,159 @@ std::string SLTypePrecision(SLType t) {
   }
 }
 
-std::string ShaderVarDeclaration(const ShaderVar& var, ShaderStage stage, const ShaderCaps* caps) {
-  std::string ret = {};
-  if (var.modifier() != ShaderVar::TypeModifier::None) {
-    ret += TypeModifierString(var.modifier(), stage);
-    ret += " ";
+const char* TypeModifierString(ShaderVar::TypeModifier modifier, ShaderStage stage) {
+  switch (modifier) {
+    case ShaderVar::TypeModifier::Attribute:
+      return "in";
+    case ShaderVar::TypeModifier::Varying:
+      return stage == ShaderStage::Vertex ? "out" : "in";
+    case ShaderVar::TypeModifier::FlatVarying:
+      return stage == ShaderStage::Vertex ? "flat out" : "flat in";
+    case ShaderVar::TypeModifier::Uniform:
+      return "uniform";
+    case ShaderVar::TypeModifier::Out:
+      return "out";
+    case ShaderVar::TypeModifier::InOut:
+      return "inout";
+    default:
+      return "";
   }
-  if (caps->usesPrecisionModifiers) {
-    ret += SLTypePrecision(var.type());
-    ret += " ";
-  }
-  ret += ShellTypeName(ShaderLibraryLanguage::GLSL, var.type());
-  ret += " ";
-  ret += var.name();
-  return ret;
 }
 
-std::string UniformBlockDeclaration(ShaderStage stage, const StageDeclarations& declarations,
-                                    const ShaderCaps* caps) {
-  if (declarations.uniforms.empty()) {
-    return "";
+void AppendPrecision(std::string* out, const TextDialect& dialect, SLType type) {
+  if (!dialect.precisionModifiers) {
+    return;
   }
-  std::string result = {};
-  const std::string& blockName =
-      stage == ShaderStage::Vertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  static const std::string INDENT_STR = "    ";  // 4 spaces
-  result += "layout(std140) uniform " + blockName + " {\n";
-  for (const auto& uniform : declarations.uniforms) {
-    const std::string precision = caps->usesPrecisionModifiers ? SLTypePrecision(uniform.type) : "";
-    result += INDENT_STR + precision + " " +
-              ShellTypeName(ShaderLibraryLanguage::GLSL, uniform.type) + " " + uniform.name;
-    if (uniform.count > 1) {
-      result += "[" + std::to_string(uniform.count) + "]";
-    }
-    result += ";\n";
+  const char* precision = TypePrecision(type);
+  if (precision[0] != '\0') {
+    out->append(precision);
+    out->append(" ");
   }
-  result += "};\n";
-  return result;
+}
+
+void AppendUniformBlockOpen(std::string* out, const char* blockName, int) {
+  StageText::AppendParts(out, {"layout(std140) uniform ", blockName, " {\n"});
+}
+
+void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
+  out->append(kBlockIndent);
+  AppendPrecision(out, dialect, uniform.type);
+  StageText::AppendParts(out, {ShellTypeName(kLanguage, uniform.type), " ", uniform.name});
+  if (uniform.count > 1) {
+    out->append("[");
+    out->append(std::to_string(uniform.count));
+    out->append("]");
+  }
+  out->append(";\n");
+}
+
+std::string ArrayTypeName(SLType type, uint32_t count) {
+  return std::string(ShellTypeName(kLanguage, type)) + "[" + std::to_string(count) + "]";
+}
+
+void AppendLocalDeclaration(std::string* out, const char* indent, const char* name, SLType type,
+                            Precision precision, const char* initializer) {
+  StageText::AppendParts(
+      out, {indent, ValuePrecisionPrefix(kLanguage, precision), ShellTypeName(kLanguage, type),
+            " ", name});
+  if (initializer == nullptr) {
+    return;
+  }
+  out->append(initializer[0] == '\0' ? " = " : " ");
+  out->append(initializer);
+}
+
+TextDialect MakeDialect(bool precisionModifiers) {
+  TextDialect dialect = {};
+  dialect.language = kLanguage;
+  dialect.format = ShaderCodeFormat::GLSL;
+  dialect.attributeBinding = AttributeBinding::ByName;
+  dialect.fragmentOnlyLibrary = true;
+  dialect.dumpName = "opengl";
+  dialect.dumpExtension = "glsl";
+  dialect.indent = "  ";
+  dialect.discardStatement = "discard;";
+  dialect.loopCounterPrefix = "int ";
+  dialect.typedLocals = true;
+  dialect.precisionModifiers = precisionModifiers;
+  dialect.openUniformBlock = AppendUniformBlockOpen;
+  dialect.appendUniformMember = AppendUniformMember;
+  dialect.arrayTypeName = ArrayTypeName;
+  dialect.appendLocalDeclaration = AppendLocalDeclaration;
+  return dialect;
+}
+
+// Appends one global declaration: `{modifier }{precision }{type} {name};`.
+void AppendGlobal(std::string* out, const TextDialect& dialect, const std::string& name,
+                  SLType type, ShaderVar::TypeModifier modifier, ShaderStage stage) {
+  const char* modifierText = TypeModifierString(modifier, stage);
+  if (modifierText[0] != '\0') {
+    out->append(modifierText);
+    out->append(" ");
+  }
+  AppendPrecision(out, dialect, type);
+  StageText::AppendParts(out, {ShellTypeName(kLanguage, type), " ", name, ";\n"});
 }
 
 }  // namespace
 
-std::string GLSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderStage stage,
-                                    const InterfaceIR& interface, const ShaderBuilder& builder) {
-  const auto declarations = CollectStageDeclarations(interface, stage);
-  const auto* shaderCaps = programBuilder.getContext()->shaderCaps();
-  std::string uniforms = {};
-  uniforms += UniformBlockDeclaration(stage, declarations, shaderCaps);
-  for (const auto& sampler : declarations.samplers) {
-    ShaderVar var(sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform);
-    uniforms += ShaderVarDeclaration(var, stage, shaderCaps);
-    uniforms += ";\n";
-  }
+const TextDialect& GLSLPrinter::Dialect(bool precisionModifiers) {
+  static const TextDialect withPrecision = MakeDialect(true);
+  static const TextDialect withoutPrecision = MakeDialect(false);
+  return precisionModifiers ? withPrecision : withoutPrecision;
+}
 
-  std::string inputs = {};
-  std::string outputs = {};
-  for (const auto& input : builder.inputVars()) {
-    inputs += ShaderVarDeclaration(input, stage, shaderCaps);
-    inputs += ";\n";
+const TextDialect& GLSLPrinter::Dialect(const ShaderCaps& caps) {
+  return Dialect(caps.usesPrecisionModifiers);
+}
+
+std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
+  const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
+  const bool isVertex = inputs.stage == ShaderStage::Vertex;
+  const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
+
+  std::string uniforms = {};
+  StageText::AppendUniformBlock(&uniforms, dialect, blockName, -1, declarations.uniforms);
+  for (const auto& sampler : declarations.samplers) {
+    AppendGlobal(&uniforms, dialect, sampler.name, sampler.type,
+                 ShaderVar::TypeModifier::Uniform, inputs.stage);
   }
-  for (const auto& output : builder.outputVars()) {
-    outputs += ShaderVarDeclaration(output, stage, shaderCaps);
-    outputs += ";\n";
+  std::string inputText = {};
+  std::string outputText = {};
+  for (const auto& input : *inputs.inputs) {
+    AppendGlobal(&inputText, dialect, input.name(), input.type(), input.modifier(), inputs.stage);
+  }
+  for (const auto& output : *inputs.outputs) {
+    AppendGlobal(&outputText, dialect, output.name(), output.type(), output.modifier(),
+                 inputs.stage);
   }
   for (const auto& attribute : declarations.attributes) {
-    ShaderVar var(attribute.name, attribute.type, ShaderVar::TypeModifier::Attribute);
-    inputs += ShaderVarDeclaration(var, stage, shaderCaps);
-    inputs += ";\n";
+    AppendGlobal(&inputText, dialect, attribute.name, attribute.type,
+                 ShaderVar::TypeModifier::Attribute, inputs.stage);
   }
-  std::string& varyingTarget = stage == ShaderStage::Vertex ? outputs : inputs;
+  // A varying is an output of the vertex stage and an input of the fragment stage.
+  std::string& varyingText = isVertex ? outputText : inputText;
   for (const auto& varying : declarations.varyings) {
-    ShaderVar var(
-        varying.name, varying.type,
-        varying.flat ? ShaderVar::TypeModifier::FlatVarying : ShaderVar::TypeModifier::Varying);
-    varyingTarget += ShaderVarDeclaration(var, stage, shaderCaps);
-    varyingTarget += ";\n";
+    AppendGlobal(&varyingText, dialect, varying.name, varying.type,
+                 varying.flat ? ShaderVar::TypeModifier::FlatVarying
+                              : ShaderVar::TypeModifier::Varying,
+                 inputs.stage);
   }
 
   std::string out = {};
-  AppendSection(&out, builder.versionDecl());
-  AppendSection(&out, builder.extensions());
-  AppendSection(&out, builder.definitions());
-  AppendSection(&out, builder.precisionQualifier());
-  AppendSection(&out, uniforms);
-  AppendSection(&out, inputs);
-  AppendSection(&out, outputs);
-  AppendSection(&out, builder.functions());
-  AppendSection(&out, builder.mainHeader());
-  // The assembled body carries no closing brace: the printer that opens the function shell also
-  // closes it, so the MSL and WGSL shells can append their own epilogues before the brace.
-  AppendSection(&out, builder.code() + "}\n");
+  out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
+  StageText::AppendSection(&out, inputs.versionDecl);
+  StageText::AppendSection(&out, inputs.extensions);
+  StageText::AppendSection(&out, inputs.definitions);
+  StageText::AppendSection(&out, inputs.precisionQualifier);
+  StageText::AppendSection(&out, uniforms);
+  StageText::AppendSection(&out, inputText);
+  StageText::AppendSection(&out, outputText);
+  StageText::AppendSection(&out, inputs.functions);
+  // The body carries no closing brace: this shell opens the function and closes it.
+  out.append("void main() {\n");
+  out.append(inputs.body);
+  out.append("}\n");
   return out;
 }
 

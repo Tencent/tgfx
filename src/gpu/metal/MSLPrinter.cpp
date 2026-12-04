@@ -1,233 +1,230 @@
-////////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+//  KIND, either express or implied. See the License for the specific language governing
+//  permissions and limitations under the license.
 //
-////////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MSLPrinter.h"
-#include <cstring>
 #include <set>
 #include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ProgramBuilder.h"
-#include "gpu/SLType.h"
 #include "gpu/ShaderBindingLayout.h"
-#include "gpu/ShaderBuilder.h"
-#include "gpu/ShaderVar.h"
-#include "gpu/VertexShaderBuilder.h"
 #include "gpu/ir/StageDeclarations.h"
-#include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageText.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
 namespace {
 
-constexpr char Indent[] = "    ";
+constexpr size_t kStageReserve = 4096;
+constexpr ShaderLibraryLanguage kLanguage = ShaderLibraryLanguage::MSL;
 
-const char* MslTypeName(SLType type) {
-  if (const char* name = ShellTypeName(ShaderLibraryLanguage::MSL, type)) {
-    return name;
-  }
-  return "float4";
+const char* TypeName(SLType type) {
+  const char* name = ShellTypeName(kLanguage, type);
+  // The translator's array wrapper and the shell types cover the set a shell declares.
+  return name != nullptr ? name : "float4";
 }
 
-void AppendSection(std::string* out, const std::string& section) {
-  if (section.empty()) {
+void AppendUniformBlockOpen(std::string* out, const char* blockName, int) {
+  StageText::AppendParts(out, {"struct ", blockName, " {\n"});
+}
+
+
+void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
+  out->append(dialect.indent);
+  StageText::AppendArrayType(out, dialect, uniform.type, uniform.count);
+  StageText::AppendParts(out, {" ", uniform.name, ";\n"});
+}
+
+std::string ArrayTypeName(SLType type, uint32_t count) {
+  // The wrapper the translator emits beside the functions: a cbuffer member cannot be a plain
+  // array when it travels through a constant buffer.
+  return std::string("spvUnsafeArray<") + TypeName(type) + ", " + std::to_string(count) + ">";
+}
+
+void AppendLocalDeclaration(std::string* out, const char* indent, const char* name, SLType type,
+                            Precision, const char* initializer) {
+  StageText::AppendParts(out, {indent, TypeName(type), " ", name});
+  if (initializer == nullptr) {
     return;
   }
-  *out += section;
-  *out += "\n";
+  out->append(initializer[0] == '\0' ? " = " : " ");
+  out->append(initializer);
+}
+
+TextDialect MakeDialect() {
+  TextDialect dialect = {};
+  dialect.language = kLanguage;
+  dialect.format = ShaderCodeFormat::MSL;
+  dialect.uniformSlots[0] = 0;
+  dialect.uniformSlots[1] = 0;
+  dialect.attributeBinding = AttributeBinding::ByName;
+  dialect.fragmentOnlyLibrary = true;
+  dialect.dumpName = "metal";
+  dialect.dumpExtension = "metal";
+  dialect.indent = "    ";
+  dialect.positionTarget = "out.position";
+  dialect.flipPositionY = true;
+  dialect.discardStatement = "discard_fragment();";
+  dialect.loopCounterPrefix = "int ";
+  dialect.typedLocals = true;
+  dialect.zeroInitializer = "= {}";
+  dialect.vertexUniformSource = "vb.";
+  dialect.fragmentUniformSource = "fb.";
+  dialect.openUniformBlock = AppendUniformBlockOpen;
+  dialect.appendUniformMember = AppendUniformMember;
+  dialect.arrayTypeName = ArrayTypeName;
+  dialect.appendLocalDeclaration = AppendLocalDeclaration;
+  return dialect;
+}
+
+/// Appends one varying member of a stage input or output struct.
+void AppendVaryingMember(std::string* out, const TextDialect& dialect, const VaryingIR& varying) {
+  StageText::AppendParts(out, {dialect.indent, TypeName(varying.type), " ", varying.name});
+  if (varying.flat) {
+    out->append(" [[flat]]");
+  }
+  out->append(";\n");
+}
+
+/// Appends the samplers of the entry point's parameter list: the texture and its sampler state
+/// share one slot.
+void AppendSamplerParameters(std::string* out, const std::vector<SamplerIR>& samplers) {
+  for (size_t index = 0; index < samplers.size(); ++index) {
+    const auto& sampler = samplers[index];
+    if (index > 0) {
+      out->append(", ");
+    }
+    const auto slot = std::to_string(sampler.binding);
+    StageText::AppendParts(out, {"texture2d<float> ", sampler.name, "_t [[texture(", slot,
+                                 ")]], sampler ", sampler.name, "_s [[sampler(", slot, ")]]"});
+  }
 }
 
 }  // namespace
 
-std::string MSLPrinter::PrintStage(const ProgramBuilder& programBuilder, ShaderStage stage,
-                                   const InterfaceIR& interface, const ShaderBuilder& builder,
-                                   bool readsDestinationColor) {
-  (void)programBuilder;
-  const auto declarations = CollectStageDeclarations(interface, stage);
+const TextDialect& MSLPrinter::Dialect() {
+  static const TextDialect dialect = MakeDialect();
+  return dialect;
+}
+
+std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
+  const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
   const auto& uniforms = declarations.uniforms;
-  const bool isVertex = stage == ShaderStage::Vertex;
+  const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
+  const char* uniformSource = isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
 
   std::string out = {};
-  out += "#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\n";
+  out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
+  out.append("#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\n");
   // The translator leaves a few GLSL builtins untouched (mod is the common one) and emits the
   // array wrapper type beside the functions; the support entry carries that type for every
   // assembled shader, ahead of the structs that use it.
-  std::set<std::string> supportEmitted = {};
+  std::set<std::string> emitted = {};
   std::string supportText = {};
-  ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::MSL, "__msl_support__",
-                                            &supportEmitted, &supportText);
-  AppendSection(&out, supportText);
-  if (!uniforms.empty()) {
-    out += "struct ";
-    out += blockName;
-    out += " {\n";
-    for (const auto& uniform : uniforms) {
-      out += Indent;
-      if (uniform.count > 1) {
-        out += std::string("spvUnsafeArray<") + MslTypeName(uniform.type) + ", " +
-               std::to_string(uniform.count) + ">";
-      } else {
-        out += MslTypeName(uniform.type);
-      }
-      out += " ";
-      out += uniform.name;
-      out += ";\n";
-    }
-    out += "};\n\n";
-  }
+  ShaderLibraryBundle::Get().appendFunction(kLanguage, "__msl_support__", &emitted, &supportText);
+  StageText::AppendSection(&out, supportText);
+  StageText::AppendUniformBlock(&out, dialect, blockName, 0, uniforms);
   if (isVertex) {
     if (!declarations.attributes.empty()) {
-      out += "struct VertexAttributes {\n";
+      StageText::AppendParts(&out, {"struct VertexAttributes {\n"});
       for (const auto& attribute : declarations.attributes) {
-        out += Indent + std::string(MslTypeName(attribute.type)) + " " + attribute.name +
-               " [[attribute(" + std::to_string(attribute.location) + ")]];\n";
+        StageText::AppendParts(&out, {dialect.indent, TypeName(attribute.type), " ",
+                                      attribute.name, " [[attribute(",
+                                      std::to_string(attribute.location), ")]];\n"});
       }
-      out += "};\n\n";
+      out.append("};\n\n");
     }
-    out += "struct VertexOut {\n";
-    out += std::string(Indent) + "float4 position [[position]];\n";
+    out.append("struct VertexOut {\n");
+    StageText::AppendParts(&out, {dialect.indent, "float4 position [[position]];\n"});
     for (const auto& varying : declarations.varyings) {
-      out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name;
-      if (varying.flat) {
-        out += " [[flat]]";
-      }
-      out += ";\n";
+      AppendVaryingMember(&out, dialect, varying);
     }
-    out += "};\n\n";
+    out.append("};\n\n");
   } else {
-    out += "struct FragmentIn {\n";
-    out += std::string(Indent) + "float4 position [[position]];\n";
+    out.append("struct FragmentIn {\n");
+    StageText::AppendParts(&out, {dialect.indent, "float4 position [[position]];\n"});
     for (const auto& varying : declarations.varyings) {
-      out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name;
-      if (varying.flat) {
-        out += " [[flat]]";
-      }
-      out += ";\n";
+      AppendVaryingMember(&out, dialect, varying);
     }
-    out += "};\n\n";
+    out.append("};\n\n");
   }
+  StageText::AppendSection(&out, inputs.functions);
 
-  AppendSection(&out, builder.functions());
-
-  std::string body = builder.code();
   if (isVertex) {
-    out += "vertex VertexOut main0(";
+    out.append("vertex VertexOut main0(");
     if (!declarations.attributes.empty()) {
-      out += "VertexAttributes in [[stage_in]]";
+      out.append("VertexAttributes in [[stage_in]]");
     }
     if (!uniforms.empty()) {
-      out += std::string(declarations.attributes.empty() ? "" : ", ") + "constant " + blockName +
-             "& vb [[buffer(0)]]";
+      StageText::AppendParts(&out, {declarations.attributes.empty() ? "" : ", ", "constant ",
+                                    blockName, "& vb [[buffer(0)]]"});
     }
-    out += ") {\n";
-    out += std::string(Indent) + "VertexOut out = {};\n";
-    for (const auto& attribute : declarations.attributes) {
-      out += Indent + std::string(MslTypeName(attribute.type)) + " " + attribute.name + " = in." +
-             attribute.name + ";\n";
-    }
-    for (const auto& uniform : uniforms) {
-      out += Indent;
-      if (uniform.count > 1) {
-        out += std::string("spvUnsafeArray<") + MslTypeName(uniform.type) + ", " +
-               std::to_string(uniform.count) + ">";
-      } else {
-        out += MslTypeName(uniform.type);
-      }
-      out += " " + uniform.name + " = vb." + uniform.name + ";\n";
-    }
-    for (const auto& varying : declarations.varyings) {
-      out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name + " = {};\n";
-    }
-    out += body;
-    for (const auto& varying : declarations.varyings) {
-      out += std::string(Indent) + "out." + varying.name + " = " + varying.name + ";\n";
-    }
-    out += std::string(Indent) + "return out;\n}\n";
+    out.append(") {\n");
+    StageText::AppendParts(&out, {dialect.indent, "VertexOut out = {};\n"});
+    StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "in");
+    StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+    StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
+    out.append(inputs.body);
+    StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "out");
+    StageText::AppendParts(&out, {dialect.indent, "return out;\n", "}\n"});
     return out;
   }
 
-  if (readsDestinationColor) {
-    // Metal's programmable blending wants the color as an output struct member and the fetched
-    // destination as a separate [[color(0)]] input (the shape SPIRV-Cross emits); a single inout
-    // parameter compiles but its write never lands.
-    out += "struct main0_out {\n";
-    out += std::string(Indent) + "float4 " + CUSTOM_COLOR_OUTPUT_NAME + " [[color(0)]];\n";
-    out += "};\n\n";
+  // Metal's programmable blending wants the color as an output struct member and the fetched
+  // destination as a separate [[color(0)]] input (the shape SPIRV-Cross emits); a single inout
+  // parameter compiles but its write never lands.
+  if (inputs.readsDestinationColor) {
+    StageText::AppendParts(&out, {"struct main0_out {\n", dialect.indent, "float4 ",
+                                  CUSTOM_COLOR_OUTPUT_NAME, " [[color(0)]];\n", "};\n\n"});
   }
-  out += readsDestinationColor ? "fragment main0_out main0(" : "fragment float4 main0(";
-  out += "FragmentIn in [[stage_in]]";
+  out.append(inputs.readsDestinationColor ? "fragment main0_out main0(" : "fragment float4 main0(");
+  out.append("FragmentIn in [[stage_in]]");
   if (!uniforms.empty() || !declarations.samplers.empty()) {
-    out += ", ";
+    out.append(", ");
   }
   if (!uniforms.empty()) {
-    out += std::string("constant ") + blockName + "& fb [[buffer(0)]]";
+    StageText::AppendParts(&out, {"constant ", blockName, "& fb [[buffer(0)]]"});
     if (!declarations.samplers.empty()) {
-      out += ", ";
+      out.append(", ");
     }
   }
-  for (size_t index = 0; index < declarations.samplers.size(); ++index) {
-    const auto& sampler = declarations.samplers[index];
-    if (index > 0) {
-      out += ", ";
-    }
-    const std::string slot = std::to_string(sampler.binding);
-    out += "texture2d<float> " + sampler.name + "_t [[texture(" + slot + ")]], sampler " +
-           sampler.name + "_s [[sampler(" + slot + ")]]";
+  AppendSamplerParameters(&out, declarations.samplers);
+  if (inputs.readsDestinationColor) {
+    out.append(", float4 tgfx_DstColor [[color(0)]]");
   }
-  if (readsDestinationColor) {
-    out += ", float4 tgfx_DstColor [[color(0)]]";
-  }
-  out += ") {\n";
-  if (readsDestinationColor) {
-    out += std::string(Indent) + "main0_out out = {};\n";
-    out += std::string(Indent) + "float4 ";
-    out += CUSTOM_COLOR_OUTPUT_NAME;
-    out += " = tgfx_DstColor;\n";
+  out.append(") {\n");
+  if (inputs.readsDestinationColor) {
+    StageText::AppendParts(&out, {dialect.indent, "main0_out out = {};\n", dialect.indent,
+                                  "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = tgfx_DstColor;\n"});
   } else {
-    out += std::string(Indent) + "float4 ";
-    out += CUSTOM_COLOR_OUTPUT_NAME;
-    out += " = float4(0.0);\n";
+    StageText::AppendParts(&out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME,
+                                  " = float4(0.0);\n"});
   }
-  for (const auto& varying : declarations.varyings) {
-    out += Indent + std::string(MslTypeName(varying.type)) + " " + varying.name + " = in." +
-           varying.name + ";\n";
-  }
-  for (const auto& uniform : uniforms) {
-    out += Indent;
-    if (uniform.count > 1) {
-      out += std::string("spvUnsafeArray<") + MslTypeName(uniform.type) + ", " +
-             std::to_string(uniform.count) + ">";
-    } else {
-      out += MslTypeName(uniform.type);
-    }
-    out += " " + uniform.name + " = fb." + uniform.name + ";\n";
-  }
-  out += body;
-  if (readsDestinationColor) {
-    out += std::string(Indent) + "out." + CUSTOM_COLOR_OUTPUT_NAME + " = " +
-           CUSTOM_COLOR_OUTPUT_NAME + ";\n";
-    out += std::string(Indent) + "return out;\n";
+  StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
+  StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+  out.append(inputs.body);
+  if (inputs.readsDestinationColor) {
+    StageText::AppendParts(&out, {dialect.indent, "out.", CUSTOM_COLOR_OUTPUT_NAME, " = ",
+                                  CUSTOM_COLOR_OUTPUT_NAME, ";\n", dialect.indent,
+                                  "return out;\n"});
   } else {
-    out += std::string(Indent) + "return ";
-    out += CUSTOM_COLOR_OUTPUT_NAME;
-    out += ";\n";
+    StageText::AppendParts(&out, {dialect.indent, "return ", CUSTOM_COLOR_OUTPUT_NAME, ";\n"});
   }
-  out += "}\n";
+  out.append("}\n");
   return out;
 }
 

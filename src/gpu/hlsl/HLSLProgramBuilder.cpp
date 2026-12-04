@@ -19,12 +19,7 @@
 #include "HLSLProgramBuilder.h"
 #include <string>
 #include "core/utils/Log.h"
-#include "gpu/ProgramAssembler.h"
-#include "gpu/ShaderBindingLayout.h"
-#include "gpu/ShaderDump.h"
 #include "gpu/hlsl/HLSLPrinter.h"
-#include "gpu/ir/ProgramIRValidation.h"
-#include "tgfx/gpu/GPU.h"
 
 // <windows.h> (pulled in by the D3D12 headers this backend compiles against) defines `interface`
 // as a macro expanding to `struct`, while InterfaceIR's member carries that name.
@@ -58,49 +53,7 @@ bool HLSLProgramBuilder::checkSamplerCounts() {
 }
 
 std::shared_ptr<Program> HLSLProgramBuilder::finalize() {
-  fragmentShaderBuilder()->declareCustomOutputColor();
-  ProgramAssembler assembler(this);
-  std::string vertexBody = {};
-  std::string fragmentBody = {};
-  std::string libraryText = {};
-  if (!assembler.assemble(HLSL_Language, &vertexBody, &fragmentBody, &libraryText)) {
-    return nullptr;
-  }
-  if (!WritesVertexPosition(programIRBuilder().IR())) {
-    LOGE("HLSLProgramBuilder: the vertex stage never writes the clip-space position");
-    return nullptr;
-  }
-  _vertexBuilder.setCodeText(vertexBody);
-  _fragBuilder.setCodeText(fragmentBody);
-  const auto& ir = programIRBuilder().IR();
-  const auto vertexText = HLSLPrinter::PrintStage(*this, ShaderStage::Vertex, ir.interface,
-                                                  _vertexBuilder);
-  const auto fragmentText = HLSLPrinter::PrintStage(*this, ShaderStage::Fragment, ir.interface,
-                                                    _fragBuilder);
-  // Diagnostic dump of the emitted stage texts (TGFX_DUMP_SHADERS=dir): the HLSL route's shader is
-  // otherwise only visible to D3DCompile.
-  DumpShaderStage("d3d12", ShaderStage::Vertex, "hlsl", vertexText);
-  DumpShaderStage("d3d12", ShaderStage::Fragment, "hlsl", fragmentText);
-  ModuleTraits traits = {};
-  traits.format = ShaderCodeFormat::HLSL;
-  traits.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
-  traits.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;
-  auto modules = makeStageModules(vertexText, fragmentText, traits);
-  if (modules.first == nullptr || modules.second == nullptr) {
-    return nullptr;
-  }
-  // Direct3D matches the vertex inputs by semantic index, which is the dense location order the
-  // shared descriptor carries for the location-based backends.
-  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
-                                           AttributeBinding::ByLocation, nullptr);
-  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
-  if (pipeline == nullptr) {
-    return nullptr;
-  }
-  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData));
+  return buildTextProgram(HLSLPrinter::Dialect(), HLSLPrinter::PrintStage);
 }
 
 }  // namespace tgfx

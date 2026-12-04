@@ -20,6 +20,12 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char MATRIX[] = "Matrix";
+}  // namespace
+
 PlacementPtr<StencilCoverStencilPassGeometryProcessor>
 StencilCoverStencilPassGeometryProcessor::Make(BlockAllocator* allocator,
                                                const Matrix& viewMatrix) {
@@ -55,7 +61,7 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  { matrixUniform = args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex); }
+  { matrixUniform = args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex); }
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixUniform);
@@ -66,6 +72,6 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
 void GLSLStencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData,
                                                            UniformData*,
                                                            FPCoordTransformIter*) const {
-  vertexUniformData->setData("Matrix", viewMatrix);
+  vertexUniformData->setData(MATRIX, viewMatrix);
 }
 }  // namespace tgfx

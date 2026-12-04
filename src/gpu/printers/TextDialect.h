@@ -1,0 +1,155 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+//  KIND, either express or implied. See the License for the specific language governing
+//  permissions and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+#include "gpu/SLType.h"
+#include "gpu/ShaderVar.h"
+#include "gpu/ir/ProgramIR.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
+#include "tgfx/gpu/ShaderModule.h"
+#include "tgfx/gpu/ShaderStage.h"
+
+namespace tgfx {
+
+// The text route, once per program. Every backend that hands source text to a driver runs the same
+// three steps and differs only by the dialect it passes down:
+//
+//   ProgramIR
+//     |
+//     v
+//   ProgramAssembler::assemble(dialect)          src/gpu/ProgramAssembler.cpp
+//     |  pulls the operator sources the program calls (the library text)
+//     v
+//   BodyPlanner                                  src/gpu/printers/BodyPlanner.cpp
+//     |  names every value, decides which expressions become locals, orders the items
+//     v
+//   ProgramBodyPrinter::Print                    src/gpu/printers/ProgramBodyPrinter.cpp
+//     |  items -> statements, each expression spelled by ExprPrinter
+//     v
+//   stage bodies + library text
+//     |
+//     v
+//   StageShellPrinter (one per language)        src/gpu/{glsl,metal,webgpu,hlsl}/
+//     |  prelude, uniform block, interface structs, entry point, prologue and epilogue
+//     v
+//   stage texts -> dump -> shader modules -> pipeline
+//
+// The SPIR-V route (Vulkan) leaves this flow at the top: it lowers the ProgramIR directly and only
+// borrows the first steps when a dump is requested.
+
+/// How vertex attributes reach the shader: by name (GL and Metal declare plain names and the
+/// pipeline looks them up) or by flattened location index (Vulkan, WebGPU and D3D12 declare the
+/// dense location/semantic convention).
+enum class AttributeBinding { ByName, ByLocation };
+
+/// Everything one text language needs apart from the shared structure: the module facts, the stage
+/// targets and the spelling hooks. A new text backend adds one instance and never a branch.
+struct TextDialect {
+  // ---- module facts
+  ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
+  ShaderCodeFormat format = ShaderCodeFormat::GLSL;
+  /// The physical slot each stage's uniform block reports, vertex then fragment. A negative entry
+  /// leaves that stage's slot unreported.
+  int uniformSlots[2] = {-1, -1};
+  AttributeBinding attributeBinding = AttributeBinding::ByName;
+  /// Whether the operator library belongs to the fragment stage alone. GLSL, MSL and HLSL place it
+  /// before the fragment entry point; WGSL embeds one text in both stage shells.
+  bool fragmentOnlyLibrary = true;
+  /// The file prefix and extension of a dump: "<dumpName>_<index>_<stage>.<dumpExtension>".
+  const char* dumpName = "";
+  const char* dumpExtension = "";
+
+  // ---- stage targets
+  const char* indent = "  ";
+  /// The lvalue the vertex position is stored into, or nullptr when the language keeps the
+  /// position under its IR name (the builtin).
+  const char* positionTarget = nullptr;
+  /// Whether the clip space points the other way from the RTAdjust mapping, so the stored
+  /// position flips y.
+  bool flipPositionY = false;
+  /// The statement a failed coverage test emits.
+  const char* discardStatement = "discard;";
+  /// The declaration a loop counter takes: "int " in the C-style languages, "var " in WGSL.
+  const char* loopCounterPrefix = "int ";
+  /// Whether the loop increment is spelled after the counter (i++) rather than before (++i).
+  bool postfixIncrement = false;
+
+  // ---- shell spelling
+  /// Whether GLSL block members and globals carry a precision qualifier (the device's caps).
+  bool precisionModifiers = false;
+  /// The keyword a local copy starts with: "let " in WGSL, nothing elsewhere.
+  const char* localKeyword = "";
+  /// Whether a local declaration spells its type. WGSL infers the type of an initialized local.
+  bool typedLocals = true;
+  /// The initializer of a zeroed local: "= {}" in MSL, "= 0" in HLSL, none in WGSL.
+  const char* zeroInitializer = "";
+  /// Where a uniform block is read from inside the entry point: the block parameter for MSL and
+  /// WGSL, the prefixed global for HLSL, and nullptr for GLSL (its members are globals already).
+  const char* vertexUniformSource = nullptr;
+  const char* fragmentUniformSource = nullptr;
+  /// Writes the line that opens the uniform block, up to the newline.
+  void (*openUniformBlock)(std::string* out, const char* blockName, int slot) = nullptr;
+  /// Writes one uniform block member line, up to the newline. The array spelling is the dialect's.
+  void (*appendUniformMember)(std::string* out, const UniformIR& uniform,
+                              const TextDialect& dialect) = nullptr;
+  /// Closes the uniform block, including its trailing newlines.
+  const char* uniformBlockClose = "};\n";
+  /// The type of a block member or local array such as "spvUnsafeArray<float4, 4>" or "float4[4]".
+  std::string (*arrayTypeName)(SLType type, uint32_t count) = nullptr;
+
+  // ---- body spelling
+  /// Writes the head of one local declaration. With an initializer the head ends in " = " (the
+  /// empty string, and the caller appends the expression) or in the initializer itself (the
+  /// zeroed local of a shell); with nullptr the declaration has none. The caller appends ";\n".
+  void (*appendLocalDeclaration)(std::string* out, const char* indent, const char* name,
+                                 SLType type, Precision precision, const char* initializer) =
+      nullptr;
+};
+
+/// What a stage shell receives: the stage, the interface it declares, the texts it embeds and the
+/// GLSL-only facts that come from the stage's shader builder (the other shells ignore them).
+struct StageShellInputs {
+  ShaderStage stage = ShaderStage::Vertex;
+  const InterfaceIR* interface = nullptr;
+  /// The operator library text. A dialect with fragmentOnlyLibrary hands it to the fragment shell
+  /// alone; WGSL hands it to both.
+  std::string_view functions;
+  /// The statements the body printer produced for this stage, without the closing brace.
+  std::string_view body;
+  /// Whether the fragment body reads the fetched destination color.
+  bool readsDestinationColor = false;
+  std::string_view versionDecl;
+  std::string_view extensions;
+  std::string_view definitions;
+  std::string_view precisionQualifier;
+  const std::vector<ShaderVar>* inputs = nullptr;
+  const std::vector<ShaderVar>* outputs = nullptr;
+};
+
+/// Prints the complete source text of one stage around its body: the dialect spells, the inputs
+/// carry the stage, the interface and the texts. Returns an empty string when the stage cannot be
+/// spelled.
+using StageShellPrinter = std::string (*)(const TextDialect& dialect,
+                                          const StageShellInputs& inputs);
+
+}  // namespace tgfx

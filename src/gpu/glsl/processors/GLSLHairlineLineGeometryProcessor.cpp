@@ -23,6 +23,13 @@
 #include "gpu/ops/HairlineLineCoverageOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char MATRIX[] = "Matrix";
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 
 PlacementPtr<HairlineLineGeometryProcessor> HairlineLineGeometryProcessor::Make(
     BlockAllocator* allocator, const PMColor& color, const Matrix& viewMatrix,
@@ -43,8 +50,8 @@ void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   const auto matrixUniform =
-      args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex);
-  const auto colorUniform = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+      args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex);
+  const auto colorUniform = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   // The position's transform lives in the IR block below; the text path is gone.
   auto edgeVarying = varyingHandler->addVarying("EdgeDistance", SLType::Float);
   // The coverage scale registers before the transform walk, the same position the retired
@@ -78,8 +85,8 @@ void GLSLHairlineLineGeometryProcessor::setData(UniformData* vertexUniformData,
     setTransformDataHelper(*uvMatrix, vertexUniformData, transformIter);
   }
   fragmentUniformData->setData(
-      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
-  vertexUniformData->setData("Matrix", viewMatrix);
+      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  vertexUniformData->setData(MATRIX, viewMatrix);
   fragmentUniformData->setData(HairlineLineCoverageOp::coverageScale, coverage);
 }
 

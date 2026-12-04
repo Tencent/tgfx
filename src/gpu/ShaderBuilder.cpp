@@ -27,10 +27,9 @@ namespace tgfx {
 static constexpr size_t ShaderBufferSize = 1024;
 
 ShaderBuilder::ShaderBuilder(ProgramBuilder* builder) : programBuilder(builder) {
-  for (int i = 0; i <= Type::Code; ++i) {
+  for (int i = 0; i <= Type::PrecisionQualifier; ++i) {
     shaderStrings.emplace_back("");
   }
-  shaderStrings[Type::Main] = "void main() {";
 }
 
 const ProgramInfo* ShaderBuilder::getProgramInfo() const {
@@ -43,11 +42,6 @@ const ShaderCaps* ShaderBuilder::shaderCaps() const {
 
 void ShaderBuilder::setPrecisionQualifier(const std::string& precision) {
   shaderStrings[Type::PrecisionQualifier] = precision;
-}
-
-void ShaderBuilder::addFunction(const std::string& str) {
-  appendEnterIfNotEmpty(Type::Functions);
-  shaderStrings[Type::Functions] += str;
 }
 
 ValueID ShaderBuilder::recordClampSubsetsIR(ValueID coordValue, ValueID strictSubset,
@@ -114,15 +108,5 @@ void ShaderBuilder::finalize() {
   finalized = true;
 }
 
-void ShaderBuilder::appendEnterIfNotEmpty(uint8_t type) {
-  if (shaderStrings[type].empty()) {
-    return;
-  }
-  shaderStrings[type] += "\n";
-}
-
-void ShaderBuilder::setCodeText(const std::string& text) {
-  shaderStrings[Type::Code] = text;
-}
 
 }  // namespace tgfx

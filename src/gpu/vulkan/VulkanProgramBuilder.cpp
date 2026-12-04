@@ -25,6 +25,7 @@
 #include "gpu/Program.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
+#include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/spirv/SPIRVLinker.h"
@@ -95,12 +96,13 @@ bool VulkanProgramBuilder::checkSamplerCounts() {
 std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
   // The printed bodies only exist for the dump, so the printer calls stay behind the switch.
   if (ShaderDumpDirectory() != nullptr) {
-    DumpShaderStage(
-        "vulkan", ShaderStage::Vertex, "glsl",
-        ProgramBodyPrinter::PrintVertex(programIRBuilder().IR(), ProgramBodyPrinter::GLSLTraits()));
-    DumpShaderStage("vulkan", ShaderStage::Fragment, "glsl",
-                    ProgramBodyPrinter::PrintFragment(programIRBuilder().IR(),
-                                                      ProgramBodyPrinter::GLSLTraits()));
+    std::string vertexBody = {};
+    std::string fragmentBody = {};
+    if (ProgramBodyPrinter::Print(programIRBuilder().IR(), GLSLPrinter::Dialect(*context->shaderCaps()),
+                                  &vertexBody, &fragmentBody)) {
+      DumpShaderStage("vulkan", ShaderStage::Vertex, "glsl", vertexBody);
+      DumpShaderStage("vulkan", ShaderStage::Fragment, "glsl", fragmentBody);
+    }
   }
   const auto& program = programIRBuilder().IR();
 

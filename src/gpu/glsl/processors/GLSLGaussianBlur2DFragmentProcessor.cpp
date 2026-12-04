@@ -26,6 +26,18 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char KERNEL_X[] = "KernelX";
+constexpr char KERNEL_Y[] = "KernelY";
+constexpr char RADIUS_X[] = "RadiusX";
+constexpr char RADIUS_Y[] = "RadiusY";
+constexpr char STEP_X[] = "StepX";
+constexpr char STEP_Y[] = "StepY";
+constexpr char ORIGIN[] = "Origin";
+}  // namespace
+
 
 namespace {
 
@@ -58,13 +70,13 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; they
   // register here in the block order the hand-written registration used.
-  const auto kernelXValue = FragmentUniform(ir, "KernelX", SLType::Float4, 2);
-  const auto kernelYValue = FragmentUniform(ir, "KernelY", SLType::Float4, 2);
-  const auto radiusXValue = FragmentUniform(ir, "RadiusX", SLType::Int);
-  const auto radiusYValue = FragmentUniform(ir, "RadiusY", SLType::Int);
-  const auto stepXValue = FragmentUniform(ir, "StepX", SLType::Float2);
-  const auto stepYValue = FragmentUniform(ir, "StepY", SLType::Float2);
-  const auto originValue = FragmentUniform(ir, "Origin", SLType::Float2);
+  const auto kernelXValue = FragmentUniform(ir, KERNEL_X, SLType::Float4, 2);
+  const auto kernelYValue = FragmentUniform(ir, KERNEL_Y, SLType::Float4, 2);
+  const auto radiusXValue = FragmentUniform(ir, RADIUS_X, SLType::Int);
+  const auto radiusYValue = FragmentUniform(ir, RADIUS_Y, SLType::Int);
+  const auto stepXValue = FragmentUniform(ir, STEP_X, SLType::Float2);
+  const auto stepYValue = FragmentUniform(ir, STEP_Y, SLType::Float2);
+  const auto originValue = FragmentUniform(ir, ORIGIN, SLType::Float2);
 
   // The IR route: two nested runtime loops over one child emission, the same shape the text
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The
@@ -112,12 +124,12 @@ void GLSLGaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   std::array<float, 8> kernelYValues = {};
   memcpy(kernelXValues.data(), kernelX.data(), static_cast<size_t>(radiusX + 1) * sizeof(float));
   memcpy(kernelYValues.data(), kernelY.data(), static_cast<size_t>(radiusY + 1) * sizeof(float));
-  fragmentUniformData->setData("KernelX", kernelXValues);
-  fragmentUniformData->setData("KernelY", kernelYValues);
-  fragmentUniformData->setData("RadiusX", radiusX);
-  fragmentUniformData->setData("RadiusY", radiusY);
-  fragmentUniformData->setData("StepX", std::array<float, 2>{stepX.x, stepX.y});
-  fragmentUniformData->setData("StepY", std::array<float, 2>{stepY.x, stepY.y});
-  fragmentUniformData->setData("Origin", std::array<float, 2>{originPoint.x, originPoint.y});
+  fragmentUniformData->setData(KERNEL_X, kernelXValues);
+  fragmentUniformData->setData(KERNEL_Y, kernelYValues);
+  fragmentUniformData->setData(RADIUS_X, radiusX);
+  fragmentUniformData->setData(RADIUS_Y, radiusY);
+  fragmentUniformData->setData(STEP_X, std::array<float, 2>{stepX.x, stepX.y});
+  fragmentUniformData->setData(STEP_Y, std::array<float, 2>{stepY.x, stepY.y});
+  fragmentUniformData->setData(ORIGIN, std::array<float, 2>{originPoint.x, originPoint.y});
 }
 }  // namespace tgfx

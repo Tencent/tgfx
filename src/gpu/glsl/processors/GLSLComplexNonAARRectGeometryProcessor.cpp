@@ -21,6 +21,12 @@
 #include "gpu/ops/ComplexRRectCoverageOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 PlacementPtr<ComplexNonAARRectGeometryProcessor> ComplexNonAARRectGeometryProcessor::Make(
     BlockAllocator* allocator, int width, int height, bool stroke,
     std::optional<PMColor> commonColor) {
@@ -43,9 +49,9 @@ void GLSLComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   } else {
-    colorVarying = varyingHandler->addVarying("Color", SLType::Float4);
+    colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
 
   // Output position using RTAdjust uniform
@@ -125,7 +131,7 @@ void GLSLComplexNonAARRectGeometryProcessor::setData(UniformData* vertexUniformD
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
     fragmentUniformData->setData(
-        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+        COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
                                       commonColor->alpha});
   }
 }

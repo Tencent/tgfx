@@ -21,6 +21,13 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char UV_MATRIX[] = "UVMatrix";
+constexpr char VIEW_MATRIX[] = "ViewMatrix";
+}  // namespace
+
 PlacementPtr<ShapeInstancedGeometryProcessor> ShapeInstancedGeometryProcessor::Make(
     BlockAllocator* allocator, int width, int height, AAType aa, bool hasColors,
     const Matrix& uvMatrix, const Matrix& stateMatrix) {
@@ -41,9 +48,9 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The two matrices register here in the declaration order the hand-written registration used.
   const auto uvMatrixUniform =
-      args.irBuilder->AddOpUniform("UVMatrix", SLType::Float3x3, ShaderStage::Vertex);
+      args.irBuilder->AddOpUniform(UV_MATRIX, SLType::Float3x3, ShaderStage::Vertex);
   const auto viewMatrixUniform =
-      args.irBuilder->AddOpUniform("ViewMatrix", SLType::Float3x3, ShaderStage::Vertex);
+      args.irBuilder->AddOpUniform(VIEW_MATRIX, SLType::Float3x3, ShaderStage::Vertex);
 
   // UV transforms use the unshifted local coords ('local'): the mask texture and shader patterns
   // are local-space, only the device position takes the offset. The IR route computes the value
@@ -119,8 +126,8 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLShapeInstancedGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,
                                                   FPCoordTransformIter* transformIter) const {
-  vertexUniformData->setData("UVMatrix", uvMatrix);
-  vertexUniformData->setData("ViewMatrix", viewMatrix);
+  vertexUniformData->setData(UV_MATRIX, uvMatrix);
+  vertexUniformData->setData(VIEW_MATRIX, viewMatrix);
   // For instanced rendering, emitTransforms uses local coords directly. The coord transform
   // matrices only need the FP's own transform since uvMatrix already recovers local coords.
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);

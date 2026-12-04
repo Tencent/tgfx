@@ -23,6 +23,13 @@
 #include "gpu/ops/TextCoverageFromAlphaOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char ATLAS_SIZE_INV[] = "atlasSizeInv";
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
     BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, AAType aa,
     std::optional<PMColor> commonColor, const SamplingOptions& sampling) {
@@ -45,7 +52,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   {
 
     atlasUniform =
-        args.irBuilder->AddOpUniform("atlasSizeInv", SLType::Float2, ShaderStage::Vertex);
+        args.irBuilder->AddOpUniform(ATLAS_SIZE_INV, SLType::Float2, ShaderStage::Vertex);
   }
 
   auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
@@ -59,9 +66,9 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   } else {
-    colorVar = varyingHandler->addVarying("Color", SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
   auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);
@@ -129,11 +136,11 @@ void GLSLAtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
                                              UniformData* fragmentUniformData,
                                              FPCoordTransformIter* transformIter) const {
   auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
-  vertexUniformData->setData("atlasSizeInv", std::array<float, 2>{atlasSizeInv.x, atlasSizeInv.y});
+  vertexUniformData->setData(ATLAS_SIZE_INV, std::array<float, 2>{atlasSizeInv.x, atlasSizeInv.y});
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
     fragmentUniformData->setData(
-        "Color", std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+        COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
                                       commonColor->alpha});
   }
 }

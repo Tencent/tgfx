@@ -24,6 +24,14 @@
 #include "gpu/ops/ShapeBlurRRectCoverageLowOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char HALF_SIZE_OVER_SIGMA[] = "HalfSizeOverSigma";
+constexpr char CORNER_OVER_SIGMA[] = "CornerOverSigma";
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 
 PlacementPtr<FragmentProcessor> RRectBlurFragmentProcessor::Make(BlockAllocator* allocator,
                                                                  const Point& halfSizeOverSigma,
@@ -51,9 +59,9 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto halfSizeOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "HalfSizeOverSigma");
-  const auto cornerOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, "CornerOverSigma");
-  const auto colorValue = FragmentUniform(args.irBuilder, "Color", SLType::Float4);
+  const auto halfSizeOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, HALF_SIZE_OVER_SIGMA);
+  const auto cornerOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, CORNER_OVER_SIGMA);
+  const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
@@ -91,11 +99,11 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRRectBlurFragmentProcessor::onSetData(UniformData*,
                                                UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("HalfSizeOverSigma",
+  fragmentUniformData->setData(HALF_SIZE_OVER_SIGMA,
                                std::array<float, 2>{halfSizeOverSigma.x, halfSizeOverSigma.y});
-  fragmentUniformData->setData("CornerOverSigma",
+  fragmentUniformData->setData(CORNER_OVER_SIGMA,
                                std::array<float, 2>{cornerOverSigma.x, cornerOverSigma.y});
   fragmentUniformData->setData(
-      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

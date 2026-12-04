@@ -24,6 +24,7 @@
 #include "VaryingHandler.h"
 #include "VertexShaderBuilder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/printers/TextDialect.h"
 #include "gpu/processors/GeometryProcessor.h"
 #include "tgfx/gpu/GPU.h"
 
@@ -100,25 +101,18 @@ class ProgramBuilder {
   /// single place they were assigned, never recomputed.
   std::unique_ptr<UniformData> makeUniformData(ShaderStage stage);
 
-  /// The per-backend module facts: the payload format and the physical slot each stage's uniform
-  /// block reports (Metal buffer(N), WGSL @binding(N), HLSL b{N}). GLSL leaves the slots unset
-  /// because the GL path resolves the block by scanning the source.
-  struct ModuleTraits {
-    ShaderCodeFormat format = ShaderCodeFormat::GLSL;
-    /// Indexed by ShaderStage; a negative entry leaves that stage's slot unreported.
-    int uniformSlots[2] = {-1, -1};
-  };
-
-  /// How vertex attributes reach the shader: by name (GL and Metal declare plain names and the
-  /// pipeline looks them up) or by flattened location index (Vulkan, WebGPU and D3D12 declare the
-  /// dense location/semantic convention).
-  enum class AttributeBinding { ByName, ByLocation };
-
-  /// Creates both stage modules from the assembled stage texts. The Vulkan route does not use
+  /// Creates both stage modules from the printed stage texts. The Vulkan route does not use
   /// this: its modules are SPIR-V binaries whose slots come from the linker's layout.
   std::pair<std::shared_ptr<ShaderModule>, std::shared_ptr<ShaderModule>> makeStageModules(
       const std::string& vertexText, const std::string& fragmentText,
-      const ModuleTraits& traits) const;
+      const TextDialect& dialect) const;
+
+  /// The whole text route after the processors emitted: assembles both stage bodies, prints the
+  /// stage shells through `printShell`, dumps and compiles the texts and builds the pipeline and
+  /// the uniform data. The dialect carries every fact the route needs beyond the IR; the shell
+  /// carries the language's entry point. Returns null when any step fails.
+  std::shared_ptr<Program> buildTextProgram(const TextDialect& dialect,
+                                            StageShellPrinter printShell);
 
   /// Fills the pipeline descriptor every backend shares: the vertex and instance buffer layouts,
   /// both modules, the color attachment, the resource layout and the fixed primitive, multisample
@@ -176,7 +170,11 @@ class ProgramBuilder {
   SamplerHandle emitSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
   std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
-                                                const ModuleTraits& traits) const;
+                                                const TextDialect& dialect) const;
+
+  /// A varying the fragment body reads must be written by the printed vertex body, or the link
+  /// stage rejects the program. The comparison runs on value ids: the names only print.
+  bool checkVaryingWriters() const;
 
   /// Pushes the processor onto the name-mangling stack and mirrors its owner and suffix into
   /// the IR builder, so both uniform routes (the handler and the generated operator glue)

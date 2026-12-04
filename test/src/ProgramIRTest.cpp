@@ -16,13 +16,25 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/printers/BodyPlanner.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+// Prints one program's fragment body in the GLSL spelling the desktop tests dump with.
+static std::string PrintFragmentBody(const ProgramIR& program) {
+  std::string vertexBody = {};
+  std::string fragmentBody = {};
+  if (!ProgramBodyPrinter::Print(program, GLSLPrinter::Dialect(false), &vertexBody, &fragmentBody)) {
+    return {};
+  }
+  return fragmentBody;
+}
 
 TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   ProgramIRBuilder builder = {};
@@ -298,7 +310,7 @@ TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {
   builder.Assign({first, ""}, one);
   builder.Assign({second, ""}, one);
 
-  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  const auto names = BodyPlanner::BuildNames(builder.IR());
   const auto& firstName = names[first];
   const auto& secondName = names[second];
   EXPECT_FALSE(firstName.empty());
@@ -316,7 +328,7 @@ TEST(ProgramIRTest, UniquifySkipsANameAnotherValueKept) {
   builder.Assign({kept, ""}, one);
   builder.Assign({nameless, ""}, one);
 
-  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  const auto names = BodyPlanner::BuildNames(builder.IR());
   EXPECT_EQ(names[kept], "v0");
   EXPECT_EQ(names[nameless], "v1");
 }
@@ -332,7 +344,7 @@ TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
   const auto one = builder.CreateConstant(1.0f);
   builder.Assign({local, ""}, one);
 
-  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  const auto names = BodyPlanner::BuildNames(builder.IR());
   EXPECT_EQ(names[uniform], "size");
   EXPECT_NE(names[local], "size");
 }
@@ -345,7 +357,7 @@ TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
   const auto one = builder.CreateConstant(1.0f);
   builder.Assign({local, ""}, one);
 
-  const auto names = ProgramBodyPrinter::BuildNames(builder.IR());
+  const auto names = BodyPlanner::BuildNames(builder.IR());
   EXPECT_EQ(names[local], "alpha");
 }
 
@@ -366,7 +378,7 @@ TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {
   builder.StoreOutput(output, sum);
 
   const auto body =
-      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+      PrintFragmentBody(builder.IR());
   EXPECT_NE(body.find("index += 2"), std::string::npos);
 }
 
@@ -387,7 +399,7 @@ TEST(ProgramIRTest, PrintsAStepOfOneAsTheShorthand) {
   builder.StoreOutput(output, sum);
 
   const auto body =
-      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+      PrintFragmentBody(builder.IR());
   EXPECT_NE(body.find("++index"), std::string::npos);
   EXPECT_EQ(body.find("index += 1"), std::string::npos);
 }
@@ -890,7 +902,7 @@ TEST(ProgramIRTest, PrintsTheCounterNameTheLoopOwns) {
   builder.StoreOutput(output, sum);
 
   const auto body =
-      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+      PrintFragmentBody(builder.IR());
   EXPECT_NE(body.find("for (int row = 0; row <= 2; ++row) {"), std::string::npos);
 }
 
@@ -984,7 +996,7 @@ TEST(ProgramIRTest, PrintFragmentReturnsEmptyWithoutAColorOutput) {
   builder.Assign({local, ""}, value);
 
   const auto body =
-      ProgramBodyPrinter::PrintFragment(builder.IR(), ProgramBodyPrinter::GLSLTraits());
+      PrintFragmentBody(builder.IR());
   EXPECT_TRUE(body.empty());
 }
 
@@ -1097,6 +1109,166 @@ TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {
 
   std::string error;
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRTest, StagesARepeatedCallIntoOneLocal) {
+  ProgramIRBuilder builder = {};
+  const auto input =
+      builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
+  const auto kr = builder.InternValue("kr", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto kg = builder.InternValue("kg", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto kb = builder.InternValue("kb", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto luma = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
+  ASSERT_NE(luma, INVALID_VALUE_ID);
+  const auto first =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
+  const auto second =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.Assign({first, ""}, luma);
+  builder.Assign({second, ""}, luma);
+  builder.StoreOutput(output, first);
+
+  const auto names = BodyPlanner::BuildNames(builder.IR());
+  const auto& stagedName = names[luma];
+  ASSERT_FALSE(stagedName.empty());
+  const auto body =
+      PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  EXPECT_NE(body.find("highp vec4 " + stagedName +
+                      " = pmApplyLuma(inputColor, kr, kg, kb);\n"),
+            std::string::npos);
+  EXPECT_NE(body.find("highp vec4 first = " + stagedName + ";\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 second = " + stagedName + ";\n"), std::string::npos);
+  EXPECT_EQ(body.find("pmApplyLuma("), body.rfind("pmApplyLuma("));
+}
+
+TEST(ProgramIRTest, StagesAShortExpressionWhenReadTwice) {
+  ProgramIRBuilder builder = {};
+  const auto color =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto channels = builder.CreateSwizzle(color, "rgb");
+  ASSERT_NE(channels, INVALID_VALUE_ID);
+  const auto first = builder.CreateConstruct(SLType::Float4, {channels, one});
+  const auto second = builder.CreateConstruct(SLType::Float4, {channels, one});
+  const auto firstLocal =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
+  const auto secondLocal =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.Assign({firstLocal, ""}, first);
+  builder.Assign({secondLocal, ""}, second);
+  builder.StoreOutput(output, firstLocal);
+
+  const auto names = BodyPlanner::BuildNames(builder.IR());
+  const auto& stagedName = names[channels];
+  ASSERT_FALSE(stagedName.empty());
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  EXPECT_NE(body.find("highp vec3 " + stagedName + " = color.xyz;\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 first = vec4(" + stagedName + ", 1.0);\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 second = vec4(" + stagedName + ", 1.0);\n"), std::string::npos);
+}
+
+TEST(ProgramIRTest, KeepsASingleUseExpressionInline) {
+  ProgramIRBuilder builder = {};
+  const auto color =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto channels = builder.CreateSwizzle(color, "rgb");
+  ASSERT_NE(channels, INVALID_VALUE_ID);
+  const auto first = builder.CreateConstruct(SLType::Float4, {channels, one});
+  const auto firstLocal =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.Assign({firstLocal, ""}, first);
+  builder.StoreOutput(output, firstLocal);
+
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  EXPECT_NE(body.find("highp vec4 first = vec4(color.xyz, 1.0);\n"), std::string::npos);
+  EXPECT_EQ(body.find("= color.xyz;"), std::string::npos);
+}
+
+TEST(ProgramIRTest, PlansDeclarationsAheadOfTheStatementThatReadsThem) {
+  ProgramIRBuilder builder = {};
+  const auto input =
+      builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
+  const auto kr = builder.InternValue("kr", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto kg = builder.InternValue("kg", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto kb = builder.InternValue("kb", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto luma = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
+  ASSERT_NE(luma, INVALID_VALUE_ID);
+  const auto first =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
+  const auto second =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.Assign({first, ""}, luma);
+  builder.Assign({second, ""}, luma);
+  builder.StoreOutput(output, first);
+
+  const BodyPlanner planner(builder.IR(), GLSLPrinter::Dialect(false));
+  EXPECT_NE(planner.staged()[luma], 0);
+  const auto items = planner.plan(ShaderStage::Fragment);
+  ASSERT_EQ(items.size(), 4u);
+  EXPECT_EQ(items[0].kind, BodyItemKind::Declaration);
+  EXPECT_EQ(items[0].declared, luma);
+  EXPECT_EQ(items[1].kind, BodyItemKind::Assign);
+  EXPECT_EQ(items[1].statement.dst.base, first);
+  EXPECT_EQ(items[2].kind, BodyItemKind::Assign);
+  EXPECT_EQ(items[2].statement.dst.base, second);
+  EXPECT_EQ(items[3].kind, BodyItemKind::StoreOutput);
+}
+
+TEST(ProgramIRTest, StagesALoopExpressionInsideTheLoop) {
+  ProgramIRBuilder builder = {};
+  const auto input =
+      builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
+  const auto kr = builder.InternValue("kr", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto kg = builder.InternValue("kg", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto kb = builder.InternValue("kb", SLType::Float, Precision::High, IRValueKind::Uniform);
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(2);
+  const auto step = builder.CreateIntConstant(1);
+  ASSERT_NE(builder.BeginForLoop(zero, bound, step, "index"), INVALID_VALUE_ID);
+  const auto luma = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
+  ASSERT_NE(luma, INVALID_VALUE_ID);
+  const auto first =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
+  const auto second =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
+  builder.Assign({first, ""}, luma);
+  builder.Assign({second, ""}, luma);
+  builder.EndForLoop();
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, color);
+
+  const auto names = BodyPlanner::BuildNames(builder.IR());
+  const auto& stagedName = names[luma];
+  ASSERT_FALSE(stagedName.empty());
+  const auto body =
+      PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  EXPECT_NE(body.find("for (int index = 0; index <= 2; ++index) {\n  highp vec4 " + stagedName +
+                      " = pmApplyLuma(inputColor, kr, kg, kb);\n"),
+            std::string::npos);
+  EXPECT_NE(body.find("highp vec4 first = " + stagedName + ";\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 second = " + stagedName + ";\n"), std::string::npos);
+  EXPECT_EQ(body.find("pmApplyLuma("), body.rfind("pmApplyLuma("));
 }
 
 }  // namespace tgfx

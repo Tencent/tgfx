@@ -21,15 +21,7 @@
 #include <cstdlib>
 #include <string>
 #include "core/utils/Log.h"
-#include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ProgramAssembler.h"
-#include "gpu/ShaderBindingLayout.h"
-#include "gpu/ShaderDump.h"
-#include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/metal/MSLPrinter.h"
-#include "gpu/printers/ProgramBodyPrinter.h"
-#include "gpu/shaders/ShaderLibraryBundle.h"
-#include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
 
@@ -57,45 +49,7 @@ bool MetalProgramBuilder::checkSamplerCounts() {
 }
 
 std::shared_ptr<Program> MetalProgramBuilder::finalize() {
-  fragmentShaderBuilder()->declareCustomOutputColor();
-  ProgramAssembler assembler(this);
-  std::string vertexBody = {};
-  std::string fragmentBody = {};
-  std::string libraryText = {};
-  if (!assembler.assemble(MSL_Language, &vertexBody, &fragmentBody, &libraryText)) {
-    return nullptr;
-  }
-  if (!WritesVertexPosition(programIRBuilder().IR())) {
-    LOGE("MetalProgramBuilder: the vertex stage never writes the clip-space position");
-    return nullptr;
-  }
-  _vertexBuilder.setCodeText(vertexBody);
-  _fragBuilder.setCodeText(fragmentBody);
-  const bool readsDestinationColor = ReadsDestinationColor(programIRBuilder().IR());
-
-  const auto vertexText = MSLPrinter::PrintStage(*this, ShaderStage::Vertex,
-                                                 programIRBuilder().IR().interface, _vertexBuilder);
-  const auto fragmentText =
-      MSLPrinter::PrintStage(*this, ShaderStage::Fragment, programIRBuilder().IR().interface,
-                             _fragBuilder, readsDestinationColor);
-  // The Metal route previously had no dump exit at all; a build with TGFX_DUMP_SHADERS=dir now
-  // captures the final MSL the backend compiles, before the shader module takes it.
-  DumpShaderStage("metal", ShaderStage::Vertex, "metal", vertexText);
-  DumpShaderStage("metal", ShaderStage::Fragment, "metal", fragmentText);
-  auto modules = makeStageModules(vertexText, fragmentText, {ShaderCodeFormat::MSL, {0, 0}});
-  if (modules.first == nullptr || modules.second == nullptr) {
-    return nullptr;
-  }
-  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
-                                           AttributeBinding::ByName, nullptr);
-  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
-  if (pipeline == nullptr) {
-    return nullptr;
-  }
-  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData));
+  return buildTextProgram(MSLPrinter::Dialect(), MSLPrinter::PrintStage);
 }
 
 }  // namespace tgfx

@@ -21,6 +21,13 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char MATRIX[] = "Matrix";
+constexpr char COLOR[] = "Color";
+}  // namespace
+
 PlacementPtr<StencilCoverCoverPassGeometryProcessor> StencilCoverCoverPassGeometryProcessor::Make(
     BlockAllocator* allocator, PMColor color, const Matrix& viewMatrix) {
   return allocator->make<GLSLStencilCoverCoverPassGeometryProcessor>(color, viewMatrix);
@@ -41,14 +48,14 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
-  { matrixUniform = args.irBuilder->AddOpUniform("Matrix", SLType::Float3x3, ShaderStage::Vertex); }
+  { matrixUniform = args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex); }
 
   emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
 
   // Brush colour uniform — matches GLSLDefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.
   ValueID colorUniform = INVALID_VALUE_ID;
-  { colorUniform = FragmentUniform(args.irBuilder, "Color", SLType::Float4); }
+  { colorUniform = FragmentUniform(args.irBuilder, COLOR, SLType::Float4); }
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.
@@ -67,8 +74,8 @@ void GLSLStencilCoverCoverPassGeometryProcessor::setData(
     UniformData* vertexUniformData, UniformData* fragmentUniformData,
     FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
-  vertexUniformData->setData("Matrix", viewMatrix);
+  vertexUniformData->setData(MATRIX, viewMatrix);
   fragmentUniformData->setData(
-      "Color", std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
 }
 }  // namespace tgfx

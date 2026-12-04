@@ -19,7 +19,7 @@
 #include "GLSLRectEffect.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/glsl/GLSLOperatorEmitter.h"
+#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ops/RectCoverageOp.h"
 
 namespace tgfx {

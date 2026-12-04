@@ -57,8 +57,6 @@ class ShaderBuilder {
 
   void setPrecisionQualifier(const std::string& precision);
 
-  void addFunction(const std::string& str);
-
   /**
    * The read swizzle as the code the shared read function takes: 0 identity, then the channel
    * selections the texture formats need. Returns -1 for a selection the function does not carry.
@@ -85,18 +83,6 @@ class ShaderBuilder {
     return shaderStrings[Type::PrecisionQualifier];
   }
 
-  const std::string& functions() const {
-    return shaderStrings[Type::Functions];
-  }
-
-  const std::string& mainHeader() const {
-    return shaderStrings[Type::Main];
-  }
-
-  const std::string& code() const {
-    return shaderStrings[Type::Code];
-  }
-
   const std::vector<ShaderVar>& inputVars() const {
     return inputs;
   }
@@ -105,12 +91,6 @@ class ShaderBuilder {
     return outputs;
   }
 
-  /**
-   * Replaces the main-body statements with text a printer produced from the program description.
-   * The caller owns the closing brace: the text is used verbatim after "void main() {".
-   */
-  void setCodeText(const std::string& text);
-
  protected:
   class Type {
    public:
@@ -118,18 +98,12 @@ class ShaderBuilder {
     static const uint8_t Extensions = 1;
     static const uint8_t Definitions = 2;
     static const uint8_t PrecisionQualifier = 3;
-    static const uint8_t Uniforms = 4;
-    static const uint8_t Functions = 5;
-    static const uint8_t Main = 6;
-    static const uint8_t Code = 7;
   };
 
   /**
    * A general function which enables an extension in a shader if the feature bit is not present
    */
   void addFeature(uint32_t featureBit, const std::string& extensionName);
-
-  void appendEnterIfNotEmpty(uint8_t type);
 
 
   /**

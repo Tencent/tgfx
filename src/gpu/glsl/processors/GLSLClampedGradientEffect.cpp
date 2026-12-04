@@ -23,6 +23,13 @@
 #include "gpu/ops/ClampedGradientOp.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char LEFT_BORDER_COLOR[] = "leftBorderColor";
+constexpr char RIGHT_BORDER_COLOR[] = "rightBorderColor";
+}  // namespace
+
 PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
     BlockAllocator* allocator, PlacementPtr<FragmentProcessor> colorizer,
     PlacementPtr<FragmentProcessor> gradLayout, Color leftBorderColor, Color rightBorderColor) {
@@ -38,8 +45,8 @@ GLSLClampedGradientEffect::GLSLClampedGradientEffect(PlacementPtr<FragmentProces
 }
 
 void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
-  const auto leftBorder = FragmentUniform<Float4>(args.irBuilder, "leftBorderColor");
-  const auto rightBorder = FragmentUniform<Float4>(args.irBuilder, "rightBorderColor");
+  const auto leftBorder = FragmentUniform<Float4>(args.irBuilder, LEFT_BORDER_COLOR);
+  const auto rightBorder = FragmentUniform<Float4>(args.irBuilder, RIGHT_BORDER_COLOR);
   // Both children emit once (their declarations and IR blocks); the boundary selection, the
   // premultiply and the input modulation all live in the shared function the call below records.
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
@@ -67,10 +74,10 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
 
 void GLSLClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData("leftBorderColor",
+  fragmentUniformData->setData(LEFT_BORDER_COLOR,
                                std::array<float, 4>{leftBorderColor.red, leftBorderColor.green,
                                                     leftBorderColor.blue, leftBorderColor.alpha});
-  fragmentUniformData->setData("rightBorderColor",
+  fragmentUniformData->setData(RIGHT_BORDER_COLOR,
                                std::array<float, 4>{rightBorderColor.red, rightBorderColor.green,
                                                     rightBorderColor.blue, rightBorderColor.alpha});
 }
