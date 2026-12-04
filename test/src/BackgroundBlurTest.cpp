@@ -3756,38 +3756,48 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     ContextScope scope;
     auto context = scope.getContext();
     ASSERT_NE(context, nullptr);
-    auto firstSurface = Surface::Make(context, 800, 500);
-    auto secondSurface = Surface::Make(context, 800, 500);
-    ASSERT_NE(firstSurface, nullptr);
-    ASSERT_NE(secondSurface, nullptr);
+    auto referenceSurface = Surface::Make(context, 800, 500);
+    auto cachedSurface = Surface::Make(context, 800, 500);
+    ASSERT_NE(referenceSurface, nullptr);
+    ASSERT_NE(cachedSurface, nullptr);
 
-    DisplayList rebuiltList;
-    ConfigureFragmentSequenceScene(&rebuiltList, RenderMode::Direct);
-    rebuiltList.render(firstSurface.get());
-    auto rebuiltView = rebuiltList.getViewMatrix();
-    auto rebuiltRect = Rect::MakeWH(800, 500);
-    auto rebuiltSnapshots =
-        rebuiltList.captureBackgrounds(firstSurface.get(), {rebuiltRect}, rebuiltView, nullptr);
-    ASSERT_NE(rebuiltSnapshots, nullptr);
-    rebuiltList.drawRootLayer(firstSurface.get(), rebuiltRect, rebuiltView, true,
-                              rebuiltSnapshots.get(), nullptr);
+    DisplayList referenceList;
+    ConfigureFragmentSequenceScene(&referenceList, RenderMode::Direct);
+    auto referenceStage = referenceList.root()->children().front();
+    ASSERT_NE(referenceStage, nullptr);
+    auto referenceContents = referenceStage->children().front();
+    ASSERT_NE(referenceContents, nullptr);
+    auto referencePanel = referenceContents->children().back();
+    ASSERT_NE(referencePanel, nullptr);
+    referencePanel->setLayerStyles({});
+    referenceList.render(referenceSurface.get());
+    auto referenceRect = Rect::MakeWH(800, 500);
+    referenceList.drawRootLayer(referenceSurface.get(), referenceRect, Matrix::MakeScale(1.5f),
+                                true, nullptr, nullptr);
 
     DisplayList cachedList;
     ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
-    cachedList.render(secondSurface.get());
-    auto cachedView = cachedList.getViewMatrix();
-    auto cachedRect = Rect::MakeWH(800, 500);
-    FragmentSequenceCache cache;
-    auto cachedSnapshots =
-        cachedList.captureBackgrounds(secondSurface.get(), {cachedRect}, cachedView, &cache);
-    ASSERT_NE(cachedSnapshots, nullptr);
+    auto cachedStage = cachedList.root()->children().front();
+    ASSERT_NE(cachedStage, nullptr);
+    auto cachedContents = cachedStage->children().front();
+    ASSERT_NE(cachedContents, nullptr);
+    auto cachedPanel = cachedContents->children().back();
+    ASSERT_NE(cachedPanel, nullptr);
+    cachedPanel->setLayerStyles({});
+    cachedList.render(cachedSurface.get());
 
+    FragmentSequenceCache cache;
     Render3DContext::_sequenceBuildCount.store(0);
-    cachedList.drawRootLayer(secondSurface.get(), cachedRect, cachedView, true,
-                             cachedSnapshots.get(), &cache);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 0u);
-    auto rebuilt = ReadSurfacePixels(firstSurface.get());
-    auto cached = ReadSurfacePixels(secondSurface.get());
+    auto cachedRect = Rect::MakeWH(800, 500);
+    cachedList.drawRootLayer(cachedSurface.get(), cachedRect, Matrix::MakeScale(1.0f), true,
+                             nullptr, &cache);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+    cachedList.drawRootLayer(cachedSurface.get(), cachedRect, Matrix::MakeScale(1.5f), true,
+                             nullptr, &cache);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+
+    auto rebuilt = ReadSurfacePixels(referenceSurface.get());
+    auto cached = ReadSurfacePixels(cachedSurface.get());
     EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 2), 100u);
   });
 }
