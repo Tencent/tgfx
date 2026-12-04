@@ -21,6 +21,8 @@
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/CaptureCulling.h"
 #include "layers/RootLayer.h"
+#include "layers/compositing3d/FragmentSequenceCache.h"
+#include "layers/compositing3d/Render3DContext.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
@@ -1633,21 +1635,21 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleShareCompactGate){TGFX_PRIVATE_ACCESS
   // which is the gate's boundary, and the boundary itself still shares.
   auto atBoundary = displayList.captureBackgrounds(
       surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(100, 100, 100, 100)},
-      displayList.getViewMatrix());
+      displayList.getViewMatrix(), nullptr);
   ASSERT_TRUE(atBoundary != nullptr);
   EXPECT_TRUE(atBoundary->styleShareCompact);
 
   // One pixel further apart and the union grows past the boundary.
   auto pastBoundary = displayList.captureBackgrounds(
       surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(101, 100, 100, 100)},
-      displayList.getViewMatrix());
+      displayList.getViewMatrix(), nullptr);
   ASSERT_TRUE(pastBoundary != nullptr);
   EXPECT_FALSE(pastBoundary->styleShareCompact);
 
   // Opposite corners of the surface: the union is the whole surface.
   auto scattered = displayList.captureBackgrounds(
       surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(300, 300, 100, 100)},
-      displayList.getViewMatrix());
+      displayList.getViewMatrix(), nullptr);
   ASSERT_TRUE(scattered != nullptr);
   EXPECT_FALSE(scattered->styleShareCompact);
 
@@ -1700,10 +1702,10 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleOutputOversizeFallsBack){TGFX_PRIVATE
   auto snapshots = displayList.captureBackgrounds(
       surface.get(),
       {Rect::MakeWH(halfWidth, height), Rect::MakeXYWH(halfWidth, 0.f, halfWidth, height)},
-      displayList.getViewMatrix());
+      displayList.getViewMatrix(), nullptr);
   ASSERT_TRUE(snapshots != nullptr);
   displayList.drawRootLayer(surface.get(), Rect::MakeWH(static_cast<float>(TargetWidth), height),
-                            displayList.getViewMatrix(), true, snapshots.get());
+                            displayList.getViewMatrix(), true, snapshots.get(), nullptr);
 
   // Submitting flushes the render tasks this frame queued, so they do not leak into the next test
   // through the shared drawing buffer.
@@ -3328,7 +3330,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, OpaqueContentHidesBackgroundBlur) {
 
     // Nothing samples the background, so the frame skips the capture pass entirely.
     EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                               displayList.getViewMatrix()) == nullptr);
+                                               displayList.getViewMatrix(), nullptr) == nullptr);
 
     // A child that lets the backdrop through brings the blur back.
     child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 200)));
@@ -3336,7 +3338,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, OpaqueContentHidesBackgroundBlur) {
     EXPECT_TRUE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
     EXPECT_TRUE(container->hasBackgroundStyle(1.0f));
     EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                               displayList.getViewMatrix()) != nullptr);
+                                               displayList.getViewMatrix(), nullptr) != nullptr);
 
     // So does a fill that is not fully opaque.
     child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 255)));
@@ -3344,7 +3346,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, OpaqueContentHidesBackgroundBlur) {
     displayList.render(surface.get());
     EXPECT_TRUE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
     EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                               displayList.getViewMatrix()) != nullptr);
+                                               displayList.getViewMatrix(), nullptr) != nullptr);
 
     // Whichever source bucket the blur samples, the opaque fill still covers it.
     card->setColor(Color::FromRGBA(30, 120, 220, 255));
@@ -3484,7 +3486,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CaptureSkipsStyleOutsideItsSurface) {
     displayList.render(surface.get());
 
     auto map = displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                              displayList.getViewMatrix());
+                                              displayList.getViewMatrix(), nullptr);
     ASSERT_TRUE(map != nullptr);
     auto entries = map->snapshots.find(BackgroundSnapshotKey{card.get(), blur.get()});
     ASSERT_TRUE(entries != map->snapshots.end());
@@ -3601,6 +3603,193 @@ TGFX_TEST(BackgroundBlurTest, PerspectiveBlurFragmentBackdrop) {
       EXPECT_GT(tiled.anchor.red, 0.5f);
     }
   }
+}
+
+static void ConfigureFragmentSequenceScene(DisplayList* list, RenderMode mode) {
+  list->setBackgroundColor(Color::FromRGBA(15, 20, 30, 255));
+  MakeSplitFragmentBlurScene(list);
+  list->setRenderMode(mode);
+  list->setTileUpdateMode(TileUpdateMode::Smooth);
+  list->setTileSize(64);
+  list->setMaxTileCount(1024);
+  list->setMaxTilesRefinedPerFrame(8);
+  list->setZoomScale(1.5f);
+  list->setContentOffset(-26.6667f, -20.0f);
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuiltOncePerRender) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList tiled;
+    ConfigureFragmentSequenceScene(&tiled, RenderMode::Tiled);
+    Render3DContext::_sequenceBuildCount = 0;
+    tiled.render(surface.get());
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+
+    DisplayList direct;
+    ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);
+    Render3DContext::_sequenceBuildCount = 0;
+    direct.render(surface.get());
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+
+    DisplayList layerDraw;
+    ConfigureFragmentSequenceScene(&layerDraw, RenderMode::Direct);
+    auto stage = layerDraw.root()->children().front();
+    ASSERT_NE(stage, nullptr);
+    Render3DContext::_sequenceBuildCount = 0;
+    stage->draw(surface->getCanvas());
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceFallbackWithoutBackgroundStyle) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    auto stage = list.root()->children().front();
+    ASSERT_NE(stage, nullptr);
+    auto contents = stage->children().front();
+    ASSERT_NE(contents, nullptr);
+    auto panel = contents->children().back();
+    ASSERT_NE(panel, nullptr);
+    panel->setLayerStyles({});
+
+    Render3DContext::_sequenceBuildCount = 0;
+    list.render(surface.get());
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceKeepsSubtreesApart) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    MakeSplitFragmentBlurScene(&list);
+
+    Render3DContext::_sequenceBuildCount = 0;
+    list.render(surface.get());
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 2u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    list.render(surface.get());
+
+    auto stage = list.root()->children().front();
+    ASSERT_NE(stage, nullptr);
+    auto contents = stage->children().front();
+    ASSERT_NE(contents, nullptr);
+    auto panel = contents->children().back();
+    ASSERT_NE(panel, nullptr);
+    ASSERT_FALSE(panel->layerStyles().empty());
+
+    auto map = list.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)},
+                                       list.getViewMatrix(), nullptr);
+    ASSERT_NE(map, nullptr);
+    BackgroundSnapshotKey aggregateKey{panel.get(), panel->layerStyles().front().get()};
+    ASSERT_TRUE(map->snapshotDispatchCounts.find(aggregateKey) !=
+                map->snapshotDispatchCounts.end());
+    EXPECT_GT(map->snapshotDispatchCounts[aggregateKey], 1u);
+    size_t fragmentKeys = 0;
+    for (const auto& snapshot : map->snapshots) {
+      if (snapshot.first.layer == panel.get() &&
+          snapshot.first.style == panel->layerStyles().front().get() &&
+          snapshot.first.fragmentIndex != 0) {
+        ++fragmentKeys;
+      }
+    }
+    EXPECT_GT(fragmentKeys, 1u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceWithoutRenderCacheRebuilds) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    ConfigureFragmentSequenceScene(&list, RenderMode::Direct);
+    list.render(surface.get());
+    auto viewMatrix = list.getViewMatrix();
+    auto drawRect = Rect::MakeWH(800, 500);
+
+    Render3DContext::_sequenceBuildCount = 0;
+    auto snapshots = list.captureBackgrounds(surface.get(), {drawRect}, viewMatrix, nullptr);
+    ASSERT_NE(snapshots, nullptr);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+    list.drawRootLayer(surface.get(), drawRect, viewMatrix, true, snapshots.get(), nullptr);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 2u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto firstSurface = Surface::Make(context, 800, 500);
+    auto secondSurface = Surface::Make(context, 800, 500);
+    ASSERT_NE(firstSurface, nullptr);
+    ASSERT_NE(secondSurface, nullptr);
+
+    DisplayList rebuiltList;
+    ConfigureFragmentSequenceScene(&rebuiltList, RenderMode::Direct);
+    rebuiltList.render(firstSurface.get());
+    auto rebuiltView = rebuiltList.getViewMatrix();
+    auto rebuiltRect = Rect::MakeWH(800, 500);
+    auto rebuiltSnapshots =
+        rebuiltList.captureBackgrounds(firstSurface.get(), {rebuiltRect}, rebuiltView, nullptr);
+    ASSERT_NE(rebuiltSnapshots, nullptr);
+    rebuiltList.drawRootLayer(firstSurface.get(), rebuiltRect, rebuiltView, true,
+                              rebuiltSnapshots.get(), nullptr);
+
+    DisplayList cachedList;
+    ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
+    cachedList.render(secondSurface.get());
+    auto cachedView = cachedList.getViewMatrix();
+    auto cachedRect = Rect::MakeWH(800, 500);
+    FragmentSequenceCache cache;
+    auto cachedSnapshots =
+        cachedList.captureBackgrounds(secondSurface.get(), {cachedRect}, cachedView, &cache);
+    ASSERT_NE(cachedSnapshots, nullptr);
+
+    Render3DContext::_sequenceBuildCount = 0;
+    cachedList.drawRootLayer(secondSurface.get(), cachedRect, cachedView, true,
+                             cachedSnapshots.get(), &cache);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 0u);
+    auto rebuilt = ReadSurfacePixels(firstSurface.get());
+    auto cached = ReadSurfacePixels(secondSurface.get());
+    EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 2), 100u);
+  });
 }
 
 }  // namespace tgfx
