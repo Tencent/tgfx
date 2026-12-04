@@ -308,6 +308,17 @@ if (TGFX_USE_WEBP)
     list(APPEND TGFX_INCLUDES third_party/libwebp/src)
 endif ()
 
+# Prebuilt FreeType, libpng and zlib are provided as <NAME>_LIB and <NAME>_INCLUDE pairs.
+foreach (EXTERNAL_LIB FREETYPE PNG ZLIB)
+    if ((${EXTERNAL_LIB}_LIB AND NOT ${EXTERNAL_LIB}_INCLUDE) OR
+        (${EXTERNAL_LIB}_INCLUDE AND NOT ${EXTERNAL_LIB}_LIB))
+        message(FATAL_ERROR "${EXTERNAL_LIB}_LIB and ${EXTERNAL_LIB}_INCLUDE must be set together.")
+    endif ()
+endforeach ()
+if ((PNG_LIB OR PNG_INCLUDE) AND NOT (ZLIB_LIB AND ZLIB_INCLUDE))
+    message(FATAL_ERROR "PNG_LIB/PNG_INCLUDE require ZLIB_LIB and ZLIB_INCLUDE as well, "
+            "because the built-in libpng is compiled against the built-in zlib headers.")
+endif ()
 if (TGFX_USE_PNG)
     set(TGFX_USE_ZLIB ON)
     file(GLOB_RECURSE GFX_PLATFORM_FILES src/core/codecs/png/*.*)
@@ -371,6 +382,10 @@ if (TGFX_USE_FREETYPE)
         # Prebuilt FreeType static library and headers provided externally.
         # FREETYPE_LIB: path to libfreetype.a
         # FREETYPE_INCLUDE: path to FreeType headers directory
+        # The external FreeType must be built like the built-in one (see vendor.json):
+        # - PNG and zlib support enabled (FT_CONFIG_OPTION_USE_PNG / FT_CONFIG_OPTION_USE_ZLIB),
+        #   otherwise PNG color glyphs (CBDT/sbix emoji fonts) fail to load at runtime.
+        # - No HarfBuzz, Brotli or BZip2 dependency, otherwise libtgfx has new unresolved symbols.
         message("FREETYPE_LIB: ${FREETYPE_LIB}")
         message("FREETYPE_INCLUDE: ${FREETYPE_INCLUDE}")
         list(APPEND TGFX_INCLUDES ${FREETYPE_INCLUDE})
