@@ -371,6 +371,9 @@ uint32_t SPIRVShaderBuilder::EnsureVarying(const ProgramIR& program, const IRVal
   writer.Inst(spirv::kOpDecorate, {variableId, spirv::kDecorationLocation, varying->location});
   // A flat varying must say so in both stages: without the decoration SPIR-V interpolates the
   // value, while the GLSL, Metal and WGSL bodies all read the provoking vertex alone.
+  if (varying->flat) {
+    writer.Inst(spirv::kOpDecorate, {variableId, spirv::kDecorationFlat});
+  }
   writer.Sink(saved);
   AddEntryPointInterface(variableId);
   varyingVariables[value.id] = variableId;
