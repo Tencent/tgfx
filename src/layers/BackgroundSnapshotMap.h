@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -52,9 +53,13 @@ struct BackgroundSnapshotEntry {
 struct BackgroundSnapshotKey {
   Layer* layer = nullptr;
   LayerStyle* style = nullptr;
+  // 0 for a non-3D dispatch; otherwise the fragment's traversal index plus one. Only the snapshot
+  // entries and their read cursors are keyed per fragment. Dispatch counts, style output and
+  // visible bounds remain aggregated by layer and style.
+  uint32_t fragmentIndex = 0;
 
   bool operator==(const BackgroundSnapshotKey& other) const {
-    return layer == other.layer && style == other.style;
+    return layer == other.layer && style == other.style && fragmentIndex == other.fragmentIndex;
   }
 };
 
@@ -68,18 +73,20 @@ struct BackgroundSnapshotKeyHash {
     constexpr std::size_t GoldenRatio = sizeof(std::size_t) >= 8
                                             ? static_cast<std::size_t>(0x9e3779b97f4a7c15ULL)
                                             : static_cast<std::size_t>(0x9e3779b9UL);
-    return h1 ^ (h2 + GoldenRatio + (h1 << 6) + (h1 >> 2));
+    auto hash = h1 ^ (h2 + GoldenRatio + (h1 << 6) + (h1 >> 2));
+    auto h3 = std::hash<uint32_t>{}(key.fragmentIndex);
+    return hash ^ (h3 + GoldenRatio + (hash << 6) + (hash >> 2));
   }
 };
 
 /**
  * Carries background snapshots from the capture pass to the consume pass. Each (Layer, LayerStyle)
  * key maps to a vector (not a single entry), since the same pair can be dispatched more than once
- * within one render. A 3D fragment writes its entry at the fragment's stable traversal index, so a
- * tile can skip fragments outside its viewport without shifting another fragment's slot. Non-3D
- * dispatches still push and read entries in dispatch order through a cursor that lives on
- * BackgroundConsumer (per-consumer state), so the same snapshot map can be consumed once per tile
- * or shared by partial-cache and on-screen passes.
+ * within one render. For 3D dispatches, the key includes the stable fragment index, so a tile can
+ * skip fragments outside its viewport without shifting another fragment's snapshot. Every dispatch
+ * still pushes and reads entries through a cursor that lives on BackgroundConsumer (per-consumer
+ * state), so the same snapshot map can be consumed once per tile or shared by partial-cache and
+ * on-screen passes.
  *
  * Also caches LayerStyleSource per layer: capture and consume passes walk the same tree, so
  * each layer's content/contour sources are identical between passes. Building the source once in
@@ -87,16 +94,15 @@ struct BackgroundSnapshotKeyHash {
  * not list-ised because, even when a layer is split into multiple fragments, the source is
  * built at most once and read N times — list semantics would offer no value here.
  *
- * Non-3D consumers read the snapshots vector through their own readCursors state (per-consumer,
- * stored on the consumer itself), not through the map. 3D consumers index the vector directly by
- * fragment and do not advance a cursor.
+ * Consumers read the snapshots vector through their own readCursors state (per-consumer, stored on
+ * the consumer itself), not through the map.
  */
 struct BackgroundSnapshotMap {
   std::unordered_map<BackgroundSnapshotKey, std::vector<BackgroundSnapshotEntry>,
                      BackgroundSnapshotKeyHash>
       snapshots = {};
-  // Number of dispatches per key, including dispatches whose entry stayed empty. Style-output
-  // sharing uses this instead of the vector size, which may contain empty fragment-index slots.
+  // Number of dispatches aggregated by {layer, style}, including dispatches whose entry stayed
+  // empty. Style-output sharing needs the total across all fragment keys.
   std::unordered_map<BackgroundSnapshotKey, size_t, BackgroundSnapshotKeyHash>
       snapshotDispatchCounts = {};
   std::unordered_map<Layer*, std::unique_ptr<LayerStyleSource>> layerStyleSources = {};

@@ -315,23 +315,12 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (contentSource == nullptr) {
     return;
   }
-  // Reserve the slot before any failure can return. Non-3D consumers use dispatch order, while a
-  // 3D consumer indexes the slot by fragment, so an empty entry must still occupy its place.
-  BackgroundSnapshotKey key{layer, style};
+  // Reserve the slot before any failure can return. An empty entry must still occupy its place so
+  // the consumer's cursor stays aligned with the capture dispatch.
+  BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
   auto& entries = snapshots->snapshots[key];
-  snapshots->snapshotDispatchCounts[key]++;
-  size_t entryIndex = 0;
-  if (args.backgroundFragmentIndex != 0) {
-    // A 3D fragment owns a stable slot. Tiles may skip fragments outside their viewport without
-    // shifting the entry another fragment will read.
-    entryIndex = args.backgroundFragmentIndex;
-    if (entries.size() <= entryIndex) {
-      entries.resize(entryIndex + 1);
-    }
-  } else {
-    entryIndex = entries.size();
-    entries.emplace_back();
-  }
+  snapshots->snapshotDispatchCounts[{layer, style}]++;
+  entries.emplace_back();
   auto contentOffset = contentSource->imageOffset();
   auto contentWidth = static_cast<float>(contentSource->image()->width());
   auto contentHeight = static_cast<float>(contentSource->image()->height());
@@ -434,7 +423,7 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (image == nullptr) {
     return;
   }
-  entries[entryIndex] = {std::move(image), offset, contentScale};
+  entries.back() = {std::move(image), offset, contentScale};
 }
 
 const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* layer) const {
@@ -541,29 +530,19 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
   if (snapshots != nullptr) {
-    BackgroundSnapshotKey key{layer, style};
+    BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
     auto it = snapshots->snapshots.find(key);
     if (it == snapshots->snapshots.end()) {
       // Surface path: the map is authoritative, so a miss is a capture-side coverage bug.
       // Silently skip rather than masking the bug with on-the-fly synthesis.
       return;
     }
-    BackgroundSnapshotEntry* entryPtr = nullptr;
-    if (args.backgroundFragmentIndex != 0) {
-      auto index = args.backgroundFragmentIndex;
-      if (index >= it->second.size()) {
-        return;
-      }
-      entryPtr = &it->second[index];
-    } else {
-      auto& cursor = readCursors[key];
-      DEBUG_ASSERT(cursor < it->second.size() && "capture/consume push-pop count mismatch");
-      if (cursor >= it->second.size()) {
-        return;
-      }
-      entryPtr = &it->second[cursor++];
+    auto& cursor = readCursors[key];
+    DEBUG_ASSERT(cursor < it->second.size() && "capture/consume push-pop count mismatch");
+    if (cursor >= it->second.size()) {
+      return;
     }
-    auto& entry = *entryPtr;
+    auto& entry = it->second[cursor++];
     if (entry.image == nullptr) {
       // The capture produced no backdrop for this dispatch, so the style draws nothing here.
       return;
