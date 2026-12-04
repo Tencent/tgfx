@@ -20,6 +20,7 @@
 
 #include "core/filters/TextureImageFilter.h"
 #include "gpu/processors/FragmentProcessor.h"
+#include "gpu/resources/TextureView.h"
 
 namespace tgfx {
 
@@ -27,8 +28,8 @@ class TextureGrainFragmentProcessor : public FragmentProcessor {
  public:
   static PlacementPtr<TextureGrainFragmentProcessor> Make(
       BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
-      PlacementPtr<FragmentProcessor> originalSource, PlacementPtr<FragmentProcessor> noise,
-      const TextureGrainParams& params, bool sourceAlphaOnly);
+      PlacementPtr<FragmentProcessor> originalSource, std::shared_ptr<TextureView> gradientView,
+      const TextureGrainParams& params, bool sourceAlphaOnly, const Matrix& coordMatrix);
 
   std::string name() const override {
     return "TextureGrainFragmentProcessor";
@@ -36,16 +37,25 @@ class TextureGrainFragmentProcessor : public FragmentProcessor {
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
+  size_t onCountTextureSamplers() const override;
+
+  std::shared_ptr<Texture> onTextureAt(size_t index) const override;
+
+  SamplerState onSamplerStateAt(size_t index) const override;
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
   TextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
                                 PlacementPtr<FragmentProcessor> originalSource,
-                                PlacementPtr<FragmentProcessor> noise,
-                                const TextureGrainParams& params, bool sourceAlphaOnly);
+                                std::shared_ptr<TextureView> gradientView,
+                                const TextureGrainParams& params, bool sourceAlphaOnly,
+                                const Matrix& coordMatrix);
 
+  std::shared_ptr<TextureView> gradientView;
   TextureGrainParams params = {};
   bool sourceAlphaOnly = false;
+  CoordTransform coordTransform;
 
   friend class GLSLTextureGrainFragmentProcessor;
 };

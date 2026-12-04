@@ -27,6 +27,7 @@
 #include <vector>
 #include "core/filters/TextureImageFilter.h"
 #include "core/utils/TextureGrainNoise.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
@@ -54,6 +55,71 @@ struct DiffMetrics {
   double meanDifference = 0.0;
   double fractionOverFour = 0.0;
 };
+
+class CountingImage : public Image {
+ public:
+  static std::shared_ptr<CountingImage> Make(std::shared_ptr<Image> source) {
+    auto image = std::make_shared<CountingImage>(std::move(source));
+    image->weakThis = image;
+    return image;
+  }
+
+  int asFragmentProcessorCount() const {
+    return count;
+  }
+
+  int width() const override {
+    return source->width();
+  }
+
+  int height() const override {
+    return source->height();
+  }
+
+  bool isAlphaOnly() const override {
+    return source->isAlphaOnly();
+  }
+
+  const std::shared_ptr<ColorSpace>& colorSpace() const override {
+    return source->colorSpace();
+  }
+
+ protected:
+  Type type() const override {
+    return Type::Picture;
+  }
+
+  std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs&) const override {
+    return nullptr;
+  }
+
+  PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
+                                                      const SamplingArgs& samplingArgs,
+                                                      const Matrix* uvMatrix) const override {
+    count++;
+    return FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+  }
+
+  std::shared_ptr<Image> onMakeMipmapped(bool) const override {
+    return nullptr;
+  }
+
+ private:
+  explicit CountingImage(std::shared_ptr<Image> source) : source(std::move(source)) {
+  }
+
+  std::shared_ptr<Image> source = nullptr;
+  mutable int count = 0;
+};
+
+uint64_t StableHash(const std::vector<uint8_t>& bytes) {
+  uint64_t hash = 14695981039346656037ULL;
+  for (auto byte : bytes) {
+    hash ^= byte;
+    hash *= 1099511628211ULL;
+  }
+  return hash;
+}
 
 void SetPremultipliedPixel(TestImage* image, int x, int y, int red, int green, int blue,
                            int alpha) {
@@ -599,9 +665,41 @@ TGFX_TEST(TextureImageFilterTest, NearestSamplingHasNoCoverageBlend) {
   EXPECT_GT(partialAlphaCount(linear), 0);
 }
 
-TGFX_TEST(TextureImageFilterTest, SeedMappingIsStable) {
+TGFX_TEST(TextureImageFilterTest, PreserveAlphaMaterializesSourceOnce) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  constexpr int width = 96;
+  constexpr int height = 72;
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  Paint paint;
+  paint.setColor(Color::Red());
+  canvas->drawRect(Rect::MakeWH(width, height), paint);
+  paint.setColor(Color::Blue());
+  canvas->drawRect(Rect::MakeXYWH(16.0f, 12.0f, 32.0f, 24.0f), paint);
+  auto pictureImage = Image::MakeFrom(recorder.finishRecordingAsPicture(), width, height);
+  ASSERT_TRUE(pictureImage != nullptr);
+  auto sourceImage = CountingImage::Make(std::move(pictureImage));
+  auto params = MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(width * 0.5f, height * 0.5f),
+                                       3491, 1.0f, true);
+  auto filter = std::make_shared<TextureImageFilter>(params);
+  auto bounds = filter->filterBounds(Rect::MakeWH(width, height));
+  TestImage output = {static_cast<int>(bounds.width()), static_cast<int>(bounds.height()), {}};
+  RenderOnGPU(context, sourceImage, output, filter, bounds);
+
+  EXPECT_EQ(sourceImage->asFragmentProcessorCount(), 1);
+}
+
+TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {
+  EXPECT_EQ(TextureGrainTableSize, 256);
   EXPECT_EQ(TextureGrainOctaveCount, 3);
+  EXPECT_FLOAT_EQ(TextureGrainWeightSum(), 1.75f);
   EXPECT_FLOAT_EQ(TextureGrainMaximumOctaveScale(), 4.0f);
+  EXPECT_EQ(StableHash(TextureGrainGradientTable()), 0x66462086ff97aef0ULL);
+  EXPECT_EQ(TextureGrainSeedOffset(3491, 0), Point::Make(228.0f, 93.0f));
+  EXPECT_EQ(TextureGrainSeedOffset(3491, 2), Point::Make(141.0f, 56.0f));
   EXPECT_EQ(TextureGrainSeed(3491), 7269341U);
   EXPECT_NE(TextureGrainSeed(0), 0U);
   EXPECT_LE(TextureGrainSeed(0xFFFFFFFFU), 0xFFFFFFU);

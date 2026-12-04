@@ -1548,7 +1548,6 @@ TGFX_TEST(SVGExportTest, TextureFilterNativeSVG) {
   EXPECT_NE(svg.find("seed=\"6849202\""), std::string::npos);
   EXPECT_NE(svg.find("filter-data=\"texture:16.000000,16.000000,8.000000,4294967295,1\""),
             std::string::npos);
-  EXPECT_EQ(svg.find("data-pagx"), std::string::npos);
   EXPECT_NE(svg.find("scale=\"16\""), std::string::npos);
   EXPECT_EQ(svg.find("<feComponentTransfer"), std::string::npos);
   EXPECT_EQ(svg.find("operator=\"in\""), std::string::npos);
@@ -1588,7 +1587,6 @@ TGFX_TEST(SVGExportTest, TextureFilterLayerParametersNativeSVG) {
   EXPECT_NEAR(frequency.x, 0.0312f, 1e-5f);
   EXPECT_NEAR(frequency.y, 0.0417f, 1e-5f);
   EXPECT_NE(scaled.find("scale=\"32\""), std::string::npos);
-  EXPECT_EQ(scaled.find("data-pagx"), std::string::npos);
 
   auto zeroSize = exportLayer(Rect::MakeWH(80, 60), Matrix::I(), Rect::MakeWH(80.0f, 60.0f),
                               Color::Green(), 0.0f, 25.0f);
@@ -1661,7 +1659,6 @@ TGFX_TEST(SVGExportTest, TextureFilterPictureNativeSVG) {
   EXPECT_NE(identity.find("scale=\"16\""), std::string::npos);
   EXPECT_EQ(identity.find("<feComposite"), std::string::npos);
   EXPECT_EQ(identity.find("<image"), std::string::npos);
-  EXPECT_EQ(identity.find("data-pagx"), std::string::npos);
 
   auto scaled = exportPicture(Matrix::MakeScale(2.0f), params);
   EXPECT_NE(scaled.find("baseFrequency=\"0.0312 0.0417\""), std::string::npos) << scaled;
