@@ -177,9 +177,10 @@ class TilePool {
 
   /**
    * Removes up to count tiles and returns them. Tiles at a scale that is neither currentScale nor a
-   * tree level's raster scale go first, because only a return to that exact zoom scale can show
-   * them again; the rest follow in least recently used order. Tiles that are referenced outside
-   * the pool are in use by the current frame and stay in the pool.
+   * tree level's raster scale go first: they were rasterized at an earlier zoom scale, which only
+   * shows again as a fallback for cells nothing else covers, and such tiles are held by the frame.
+   * The rest follow in least recently used order. Tiles that are referenced outside the pool are in
+   * use by the current frame and stay in the pool.
    */
   std::vector<std::shared_ptr<Tile>> evict(size_t count, float currentScale);
 

@@ -70,9 +70,10 @@ enum class RenderMode {
 /**
  * TileUpdateMode defines how missing tiles are produced in tiled rendering mode when the
  * zoomScale changes or when the viewport scrolls into uncached regions. A missing tile either
- * shows a fallback, which is a coarser rendering of the same content prepared ahead of time and
- * therefore still usable after the zoom changes, or is rasterized at the current zoomScale. A
- * frame with nothing left to rasterize prepares fallbacks for later zoom instead.
+ * shows a fallback, which is a coarser rendering of the same content prepared ahead of time or the
+ * tile of an earlier zoom scale, and is therefore still usable after the zoom changes, or is
+ * rasterized at the current zoomScale. A frame with nothing left to rasterize prepares fallbacks
+ * for later zoom instead.
  *
  * TileUpdateMode::Smooth and TileUpdateMode::Fast trade memory for zoom smoothness by keeping up to
  * four fallback levels above the current zoom scale; see setTileSize() for how much memory that
@@ -100,9 +101,9 @@ enum class TileUpdateMode {
   /**
    * Same as Smooth, except that rasterizing an area no fallback covers yet comes out of the same
    * setMaxTilesRefinedPerFrame() budget as the refinement, so a zoom that uncovers more cells than
-   * the budget allows keeps the background color under the cells it skips. This keeps the frame
-   * rate stable during heavy zoom or pan at the cost of longer-lasting blur or background-colored
-   * regions.
+   * the budget allows leaves those cells with what covers them, an earlier zoom scale's tiles or
+   * the background color. This keeps the frame rate stable during heavy zoom or pan at the cost of
+   * longer-lasting blur or background-colored regions.
    */
   Fast
 };
@@ -422,6 +423,8 @@ class DisplayList {
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
   int treeLevelCount = 0;
+  // Raster scales of up to four earlier zoom scales whose grid tiles may be displayed as fallbacks.
+  std::vector<float> staleGridScales = {};
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
@@ -460,6 +463,8 @@ class DisplayList {
                              std::vector<DrawTask>* tileTasks);
 
   void invalidateBlankTiles(const std::vector<Rect>& dirtyRegions);
+
+  void trackStaleGridScales();
 
   void recycleCurrentTileTasks(const std::vector<DrawTask>& tileTasks);
 
