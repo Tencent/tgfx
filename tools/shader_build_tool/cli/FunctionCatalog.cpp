@@ -1871,6 +1871,12 @@ bool AppendSpirvSection(const std::string& shaderDir,
                  param.name + "' of type '" + param.type + "', which has no SLType";
         return false;
       }
+      // An external sampler exists on OpenGL ES alone: it has no SPIR-V type, so a Vulkan program
+      // can never call an operator that takes one and the module has nothing to compile.
+      if (type == SLType::TextureExternalSampler) {
+        unsupported = true;
+        break;
+      }
       params.push_back({type, false, 0});
     }
     if (unsupported) {

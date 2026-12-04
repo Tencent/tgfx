@@ -321,7 +321,6 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
                         ShaderModeUsesClamp(sampling.shaderModeY)};
     const auto ids = initUniform(args, textureView, sampling, useClamp);
-    const bool rectSampler = samplerVar.type() == SLType::Texture2DRectSampler;
     const int modeX = AxisModeOf(sampling.shaderModeX);
     const int modeY = AxisModeOf(sampling.shaderModeY);
     // The linear repeat modes need the seam blend whether or not they also carry a mipmap seam,
@@ -451,10 +450,19 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
         const auto colorValue = Value<Float4>::Make(ir, color);
         const auto repeatOnX = repeatX ? 1 : 0;
         const auto repeatOnY = repeatY ? 1 : 0;
-        if (rectSampler) {
+        // The seam blend is the one tiled step that keeps its sampler, so it is also the one
+        // step that picks a body per sampler type. Every other step is type-neutral and the taps
+        // above went through the IR sample node.
+        const auto samplerType = args.programBuilder->samplerVariable(sampler).type();
+        if (samplerType == SLType::Texture2DRectSampler) {
           color = TiledRepeatBlendRectOp::Emit(ir, Value<Texture2DRect>::Make(ir, samplerValue),
                                                colorValue, scaled, repeatCoord, errX, errY,
                                                repeatOnX, repeatOnY)
+                      .id();
+        } else if (samplerType == SLType::TextureExternalSampler) {
+          color = TiledRepeatBlendExternalOp::Emit(ir, Value<TextureExternal>::Make(ir, samplerValue),
+                                                  colorValue, scaled, repeatCoord, errX, errY,
+                                                  repeatOnX, repeatOnY)
                       .id();
         } else {
           color = TiledRepeatBlendOp::Emit(ir, Value<Texture2D>::Make(ir, samplerValue), colorValue,

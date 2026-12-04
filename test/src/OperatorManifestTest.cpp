@@ -83,6 +83,13 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
   EXPECT_EQ(blend->params[0].type, SLType::Texture2DSampler);
   EXPECT_EQ(blend->params[1].type, SLType::Float4);
   EXPECT_EQ(blend->params[7].type, SLType::Int);
+  // The seam blend is the one tiled step with a body per sampler type: OpenGL ES reads an
+  // external (camera or video) texture through its own variant.
+  const auto* external = FindOperator(OperatorID::TiledRepeatBlendExternal);
+  ASSERT_NE(external, nullptr);
+  ASSERT_EQ(external->params.size(), 8u);
+  EXPECT_EQ(external->params[0].type, SLType::TextureExternalSampler);
+  EXPECT_EQ(external->returnType, SLType::Float4);
 }
 
 TEST(OperatorManifestTest, RejectsUnknownOperators) {

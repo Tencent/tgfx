@@ -125,6 +125,9 @@ const char* SLTypeNameOf(const std::string& glslType) {
   if (glslType == "sampler2DRect") {
     return "Texture2DRectSampler";
   }
+  if (glslType == "samplerExternalOES") {
+    return "TextureExternalSampler";
+  }
   return nullptr;
 }
 

@@ -37,6 +37,7 @@ struct Int1 {};     // bakes into a shader constant at the call site, so its C++
 struct IntSlot {};  // a runtime int value (a uniform or a computed value), passed typed
 struct Texture2D {};
 struct Texture2DRect {};  // SLType::Texture2DRectSampler
+struct TextureExternal {};  // SLType::TextureExternalSampler
 
 // The single place a tag maps to its SLType.
 template <typename Tag>
@@ -80,6 +81,10 @@ struct TagTraits<Texture2D> {
 template <>
 struct TagTraits<Texture2DRect> {
   static constexpr SLType kType = SLType::Texture2DRectSampler;
+};
+template <>
+struct TagTraits<TextureExternal> {
+  static constexpr SLType kType = SLType::TextureExternalSampler;
 };
 
 // The C++ parameter type the mirror's Emit takes for a tag: Int1 bakes into a constant, so

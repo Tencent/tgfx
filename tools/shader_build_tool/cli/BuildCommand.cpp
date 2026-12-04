@@ -34,6 +34,7 @@ SLType SLTypeFromName(const std::string& glslType) {
   if (glslType == "mat4") return SLType::Float4x4;
   if (glslType == "sampler2D") return SLType::Texture2DSampler;
   if (glslType == "sampler2DRect") return SLType::Texture2DRectSampler;
+  if (glslType == "samplerExternalOES") return SLType::TextureExternalSampler;
   return SLType::Void;
 }
 

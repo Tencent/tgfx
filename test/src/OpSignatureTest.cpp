@@ -110,6 +110,8 @@ const char* GLSLSpelling(SLType type) {
       return "sampler2D";
     case SLType::Texture2DRectSampler:
       return "sampler2DRect";
+    case SLType::TextureExternalSampler:
+      return "samplerExternalOES";
     default:
       return "";
   }
@@ -166,6 +168,7 @@ const SignatureEntry kSignatureEntries[] = {
     TGFX_OP_SIGNATURE_ENTRY(TiledBorderLinearOp),
     TGFX_OP_SIGNATURE_ENTRY(TiledBorderNearestOp),
     TGFX_OP_SIGNATURE_ENTRY(TiledRepeatBlendOp),
+    TGFX_OP_SIGNATURE_ENTRY(TiledRepeatBlendExternalOp),
     TGFX_OP_SIGNATURE_ENTRY(TiledRepeatBlendRectOp),
     TGFX_OP_SIGNATURE_ENTRY(TiledRepeatCoordOp),
     TGFX_OP_SIGNATURE_ENTRY(UnrolledBinaryGradientOp),
