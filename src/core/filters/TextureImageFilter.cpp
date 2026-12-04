@@ -19,6 +19,7 @@
 #include "core/filters/TextureImageFilter.h"
 #include <cmath>
 #include "core/filters/ComposeImageFilter.h"
+#include "core/shaders/TextureGrainNoiseShader.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
@@ -27,8 +28,6 @@
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/proxies/TextureProxy.h"
-#include "gpu/resources/Resource.h"
-#include "gpu/resources/TextureView.h"
 
 namespace tgfx {
 
@@ -78,22 +77,6 @@ std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Imag
     return nullptr;
   }
   return renderTarget->asTextureProxy();
-}
-
-std::shared_ptr<TextureView> GetTextureGrainGradientView(Context* context) {
-  static const UniqueKey GradientViewKey = UniqueKey::Make();
-  auto gradientView = Resource::Find<TextureView>(context, GradientViewKey);
-  if (gradientView != nullptr) {
-    return gradientView;
-  }
-  const auto& table = TextureGrainGradientTable();
-  gradientView =
-      TextureView::MakeRGBA(context, TextureGrainTableSize, TextureGrainTableSize, table.data(),
-                            static_cast<size_t>(TextureGrainTableSize) * 4);
-  if (gradientView != nullptr) {
-    gradientView->assignUniqueKey(GradientViewKey);
-  }
-  return gradientView;
 }
 
 }  // namespace
@@ -253,14 +236,18 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       return nullptr;
     }
   }
-  auto gradientView = GetTextureGrainGradientView(args.context);
-  if (gradientView == nullptr) {
+  auto noiseShader = TextureGrainNoiseShader::Make(grainParams);
+  if (noiseShader == nullptr) {
+    return nullptr;
+  }
+  auto noiseFragment = FragmentProcessor::Make(noiseShader, args, uvMatrix);
+  if (noiseFragment == nullptr) {
     return nullptr;
   }
   return TextureGrainFragmentProcessor::Make(
       args.context->drawingAllocator(), std::move(sourceFragment),
-      std::move(originalSourceFragment), std::move(gradientView), grainParams,
-      source->isAlphaOnly(), uvMatrix != nullptr ? *uvMatrix : Matrix::I());
+      std::move(originalSourceFragment), std::move(noiseFragment), grainParams,
+      source->isAlphaOnly());
 }
 
 }  // namespace tgfx

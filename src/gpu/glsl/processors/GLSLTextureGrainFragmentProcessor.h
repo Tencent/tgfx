@@ -26,9 +26,8 @@ class GLSLTextureGrainFragmentProcessor : public TextureGrainFragmentProcessor {
  public:
   GLSLTextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
                                     PlacementPtr<FragmentProcessor> originalSource,
-                                    std::shared_ptr<TextureView> gradientView,
-                                    const TextureGrainParams& params, bool sourceAlphaOnly,
-                                    const Matrix& coordMatrix);
+                                    PlacementPtr<FragmentProcessor> noise,
+                                    const TextureGrainParams& params, bool sourceAlphaOnly);
 
   void emitCode(EmitArgs& args) const override;
 
