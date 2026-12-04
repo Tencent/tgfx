@@ -97,9 +97,10 @@ class UniformData {
   }
 
   /**
-   * Sets an external memory buffer for writing uniform data.
-   * On platforms with UBO support, the buffer points to memory mapped from a GPU UBO object.
-   * On platforms without UBO support, the buffer points to CPU memory.
+   * Starts one upload: sets the memory buffer the writes land in and clears the state of the
+   * previous upload, so the members written and the failure recorded here describe this upload
+   * only. On platforms with UBO support the buffer points to memory mapped from a GPU UBO object;
+   * on platforms without UBO support it points to CPU memory.
    */
   void setBuffer(void* buffer);
 
@@ -114,8 +115,17 @@ class UniformData {
   /// uniforms are being written, or NO_UNIFORM_OWNER for the program-level values (RTAdjust).
   void setOwner(uint32_t newOwner);
 
-  /// Whether a write missed its member or overflowed it. The program build fails on either.
+  /// Whether a write missed its member or overflowed it. The draw is skipped on either.
   bool hasUploadError() const;
+
+  /// The first failure of the current upload, empty when no write failed. The caller logs it once
+  /// per program instead of once per store.
+  const std::string& uploadErrorDetail() const {
+    return failureDetail;
+  }
+
+  /// Whether a declared member of the current upload received no write.
+  bool hasUnwrittenMembers() const;
 
   /// One declared member no write has reached, resolved to the owner the upload should have
   /// written under: the processor index, or NO_UNIFORM_OWNER for program-level members.
@@ -146,8 +156,12 @@ class UniformData {
   uint32_t owner = NO_UNIFORM_OWNER;
   std::unordered_map<std::string, std::vector<Field>> byBaseName = {};
   mutable bool uploadError = false;
+  mutable std::string failureDetail = {};
 
   void onSetData(const std::string& baseName, const void* data, size_t size) const;
+
+  /// Records the failure that aborts the current upload, keeping the first one for the log.
+  void recordFailure(std::string detail) const;
 
   /// The member named by the base name and owned by the current owner, or null.
   const Field* findField(const std::string& baseName) const;

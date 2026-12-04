@@ -69,6 +69,31 @@ std::unique_ptr<UniformData> UniformData::Make(const InterfaceIR& interface, Sha
 
 void UniformData::setBuffer(void* buffer) {
   _buffer = static_cast<uint8_t*>(buffer);
+  uploadError = false;
+  failureDetail.clear();
+  for (auto& [baseName, fields] : byBaseName) {
+    for (auto& field : fields) {
+      field.written = false;
+    }
+  }
+}
+
+bool UniformData::hasUnwrittenMembers() const {
+  for (const auto& [baseName, fields] : byBaseName) {
+    for (const auto& field : fields) {
+      if (!field.written) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void UniformData::recordFailure(std::string detail) const {
+  if (!uploadError) {
+    uploadError = true;
+    failureDetail = std::move(detail);
+  }
 }
 
 void UniformData::setOwner(uint32_t newOwner) {
@@ -99,8 +124,7 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
   if (_buffer == nullptr) {
     // No mapped backing store: record the failure instead of writing through a null pointer. The
     // caller checks hasUploadError() and skips the draw.
-    LOGE("UniformData::onSetData() uniform '%s' has no backing store", baseName.c_str());
-    uploadError = true;
+    recordFailure("the uniform '" + baseName + "' has no backing store");
     return;
   }
 
@@ -113,19 +137,25 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
       }
       known += name;
     }
-    LOGE("UniformData::onSetData() uniform '%s' has no member owned by %u! known: %s",
-         baseName.c_str(), owner, known.c_str());
-    uploadError = true;
+    recordFailure("the uniform '" + baseName + "' has no member owned by " + std::to_string(owner) +
+                  " (known: " + known + ")");
     return;
   }
   if (size > field->size) {
     // The old path asserted in Debug and memcpy'd past the block in Release; a hard error here is
     // the only safe behavior, because the destination is a mapped UBO.
-    LOGE("UniformData::onSetData() uniform '%s' wrote %zu bytes into %zu", baseName.c_str(), size,
-         field->size);
-    uploadError = true;
+    recordFailure("the uniform '" + baseName + "' wrote " + std::to_string(size) + " bytes into " +
+                  std::to_string(field->size));
     return;
   }
+#if DEBUG
+  // Test seam: forces a failed store without a malformed uniform name, so the draw-skip behavior
+  // can be exercised on a program that is otherwise valid. Debug builds only, read per store.
+  if (std::getenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE") != nullptr) {
+    recordFailure("the uniform '" + baseName + "' was injected to fail");
+    return;
+  }
+#endif
   memcpy(_buffer + field->offset, data, size);
   field->written = true;
 }

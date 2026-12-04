@@ -3359,6 +3359,18 @@ void SetUniformMapFailure(bool fail) {
   }
 #endif
 }
+
+void SetUniformWriteFailure(bool fail) {
+#if defined(_WIN32)
+  _putenv_s("TGFX_INJECT_UNIFORM_WRITE_FAILURE", fail ? "1" : "");
+#else
+  if (fail) {
+    setenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE", "1", 1);
+  } else {
+    unsetenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE");
+  }
+#endif
+}
 }  // namespace
 
 /**
@@ -3409,6 +3421,48 @@ TGFX_TEST(CanvasTest, UniformStoreFailureSkipsTheDraw) {
   EXPECT_GT(pixel[0], 200);
   EXPECT_LT(pixel[2], 50);
   SetUniformMapFailure(false);
+}
+
+/**
+ * A uniform store that fails on a program the cache already holds must skip that draw: the block
+ * still carries the previous draw's bytes, so drawing with it paints someone else's values. The
+ * injection fails every store, which leaves both the first build (the upload validation) and a
+ * later cache hit with a block no store reached.
+ */
+TGFX_TEST(CanvasTest, UniformWriteFailureSkipsTheDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  Paint paint = {};
+  paint.setColor(Color::Red());
+
+  // The first draw builds and caches the program with every store succeeding.
+  canvas->clear(Color::Transparent());
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  ASSERT_EQ(pixel[3], 255);
+
+  // The same program, now with a failing store: the draw must paint nothing.
+  canvas->clear(Color::Transparent());
+  context->flushAndSubmit();
+  SetUniformWriteFailure(true);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 0);
+
+  SetUniformWriteFailure(false);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 255);
+  EXPECT_GT(pixel[0], 200);
 }
 #endif
 }  // namespace tgfx

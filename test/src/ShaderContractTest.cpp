@@ -97,6 +97,39 @@ TEST_F(ShaderContractTest, WritingEveryMemberClearsTheReport) {
   EXPECT_FALSE(data->hasUploadError());
 }
 
+TEST_F(ShaderContractTest, StartingAnUploadClearsThePreviousFailure) {
+  data->setOwner(2);
+  data->setData("kr", 1.0f);
+  ASSERT_TRUE(data->hasUploadError());
+  ASSERT_FALSE(data->uploadErrorDetail().empty());
+  ASSERT_TRUE(data->hasUnwrittenMembers());
+
+  // The next upload starts from a clean slate: the previous failure and write marks describe that
+  // upload only, so a draw is not skipped because an earlier one failed.
+  data->setBuffer(scratch.data());
+  EXPECT_FALSE(data->hasUploadError());
+  EXPECT_TRUE(data->uploadErrorDetail().empty());
+  EXPECT_TRUE(data->hasUnwrittenMembers());
+
+  data->setOwner(1);
+  data->setData("kr", 0.2126f);
+  EXPECT_FALSE(data->hasUploadError());
+  EXPECT_TRUE(data->hasUnwrittenMembers());
+}
+
+TEST_F(ShaderContractTest, WritingEveryMemberClearsTheUnwrittenFlag) {
+  data->setOwner(1);
+  const float scalars[3] = {0.2126f, 0.7152f, 0.0722f};
+  data->setData("kr", scalars[0]);
+  data->setData("kg", scalars[1]);
+  data->setData("kb", scalars[2]);
+  EXPECT_TRUE(data->hasUnwrittenMembers());
+  data->setOwner(5);
+  std::array<float, 4> subset = {0.0f, 0.0f, 1.0f, 1.0f};
+  data->setData("subset", subset);
+  EXPECT_FALSE(data->hasUnwrittenMembers());
+}
+
 TEST_F(ShaderContractTest, WritingUnderTheWrongOwnerFailsAndStaysUnwritten) {
   // Owner 2 declares nothing: the write must fail the upload, not fall into owner 1's slot.
   data->setOwner(2);

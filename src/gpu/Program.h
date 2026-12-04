@@ -44,6 +44,10 @@ class Program {
     return _sourceDigest;
   }
 
+  /// Whether this is the first failed upload to report for the program: the same program failing on
+  /// every draw is logged once instead of once per draw.
+  bool reportUniformUploadFailure();
+
  private:
   BytesKey programKey = {};
   std::list<Program*>::iterator cachedPosition;
@@ -51,6 +55,7 @@ class Program {
   std::unique_ptr<UniformData> vertexUniformData = nullptr;
   std::unique_ptr<UniformData> fragmentUniformData = nullptr;
   uint64_t _sourceDigest = 0;
+  bool uploadFailureReported = false;
 
   friend class GlobalCache;
 };

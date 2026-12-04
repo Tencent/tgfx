@@ -233,6 +233,16 @@ class ProgramInfo {
 
   /// Builds the blocks on scratch memory and runs one upload: a name that does not resolve or a
   /// write that outgrows its member fails the program build; a member no write reaches is logged.
-  bool validateUniformUpload(const Program* program) const;
+  bool validateUniformUpload(Program* program) const;
+
+  /// Names the members no write reached, grouped by the processor whose upload should have written
+  /// each group.
+  std::string describeUnwrittenMembers(
+      const std::vector<UniformData::UnwrittenMember>& members) const;
+
+  /// Logs one failed upload, once per program: the recorded write failure or the members no write
+  /// reached. Both read the blocks as they stand, so the caller clears them afterwards.
+  void logUniformUploadFailure(Program* program, const UniformData* vertexUniformData,
+                               const UniformData* fragmentUniformData) const;
 };
 }  // namespace tgfx

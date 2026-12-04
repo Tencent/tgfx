@@ -37,4 +37,12 @@ UniformData* Program::getUniformData(ShaderStage stage) const {
   }
   return nullptr;
 }
+
+bool Program::reportUniformUploadFailure() {
+  if (uploadFailureReported) {
+    return false;
+  }
+  uploadFailureReported = true;
+  return true;
+}
 }  // namespace tgfx

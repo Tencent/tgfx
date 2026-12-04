@@ -173,7 +173,7 @@ void ProgramInfo::writeUniformData(UniformData* vertexUniformData,
   applyUniformOwner(vertexUniformData, fragmentUniformData, nullptr);
 }
 
-bool ProgramInfo::validateUniformUpload(const Program* program) const {
+bool ProgramInfo::validateUniformUpload(Program* program) const {
   auto vertexUniformData = program->getUniformData(ShaderStage::Vertex);
   auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
   const size_t vertexSize = vertexUniformData != nullptr ? vertexUniformData->size() : 0;
@@ -189,14 +189,11 @@ bool ProgramInfo::validateUniformUpload(const Program* program) const {
   writeUniformData(vertexUniformData, fragmentUniformData);
   const bool failed = (vertexUniformData != nullptr && vertexUniformData->hasUploadError()) ||
                       (fragmentUniformData != nullptr && fragmentUniformData->hasUploadError());
-  std::vector<UniformData::UnwrittenMember> unwritten = {};
-  if (vertexUniformData != nullptr) {
-    const auto members = vertexUniformData->unwrittenMembers();
-    unwritten.insert(unwritten.end(), members.begin(), members.end());
-  }
-  if (fragmentUniformData != nullptr) {
-    const auto members = fragmentUniformData->unwrittenMembers();
-    unwritten.insert(unwritten.end(), members.begin(), members.end());
+  const bool unwritten = (vertexUniformData != nullptr && vertexUniformData->hasUnwrittenMembers()) ||
+                         (fragmentUniformData != nullptr &&
+                          fragmentUniformData->hasUnwrittenMembers());
+  if (failed || unwritten) {
+    logUniformUploadFailure(program, vertexUniformData, fragmentUniformData);
   }
   if (vertexUniformData != nullptr) {
     vertexUniformData->setBuffer(nullptr);
@@ -204,45 +201,67 @@ bool ProgramInfo::validateUniformUpload(const Program* program) const {
   if (fragmentUniformData != nullptr) {
     fragmentUniformData->setBuffer(nullptr);
   }
-  if (failed) {
-    LOGE("ProgramInfo::getProgram() the uniform upload does not match the program");
-    return false;
+  return !failed && !unwritten;
+}
+
+std::string ProgramInfo::describeUnwrittenMembers(
+    const std::vector<UniformData::UnwrittenMember>& members) const {
+  // Every unwritten member belongs to the processor whose onSetData should have written it; the
+  // group label names that processor, so the missing upload is a one-step lookup instead of a
+  // mangled-name guess.
+  std::string report = {};
+  size_t groupStart = 0;
+  while (groupStart < members.size()) {
+    const uint32_t groupOwner = members[groupStart].owner;
+    std::string names = {};
+    size_t index = groupStart;
+    while (index < members.size() && members[index].owner == groupOwner) {
+      if (!names.empty()) {
+        names += ", ";
+      }
+      names += members[index].baseName;
+      ++index;
+    }
+    std::string ownerLabel = "program";
+    for (const auto& entry : processorIndices) {
+      if (entry.second >= 0 && static_cast<uint32_t>(entry.second) == groupOwner) {
+        ownerLabel = entry.first->name() + "(P" + std::to_string(entry.second) + ")";
+      }
+    }
+    if (!report.empty()) {
+      report += "; ";
+    }
+    report += ownerLabel + ": " + names;
+    groupStart = index;
+  }
+  return report;
+}
+
+void ProgramInfo::logUniformUploadFailure(Program* program, const UniformData* vertexUniformData,
+                                          const UniformData* fragmentUniformData) const {
+  if (program == nullptr || !program->reportUniformUploadFailure()) {
+    return;
+  }
+  const UniformData* blocks[2] = {vertexUniformData, fragmentUniformData};
+  std::vector<UniformData::UnwrittenMember> unwritten = {};
+  std::string detail = {};
+  for (const auto* block : blocks) {
+    if (block == nullptr) {
+      continue;
+    }
+    if (detail.empty()) {
+      detail = block->uploadErrorDetail();
+    }
+    const auto members = block->unwrittenMembers();
+    unwritten.insert(unwritten.end(), members.begin(), members.end());
+  }
+  if (!detail.empty()) {
+    LOGE("ProgramInfo: the uniform upload failed: %s", detail.c_str());
   }
   if (!unwritten.empty()) {
-    // Every unwritten member belongs to the processor whose onSetData should have written it; the
-    // group label names that processor, so the missing upload is a one-step lookup instead of a
-    // mangled-name guess. The declared-but-never-written state reads as zeroed uniforms on the
-    // GPU, so it fails the program build instead of drawing wrong pixels.
-    std::string report = {};
-    size_t groupStart = 0;
-    while (groupStart < unwritten.size()) {
-      const uint32_t groupOwner = unwritten[groupStart].owner;
-      std::string names = {};
-      size_t index = groupStart;
-      while (index < unwritten.size() && unwritten[index].owner == groupOwner) {
-        if (!names.empty()) {
-          names += ", ";
-        }
-        names += unwritten[index].baseName;
-        ++index;
-      }
-      std::string ownerLabel = "program";
-      for (const auto& entry : processorIndices) {
-        if (entry.second >= 0 && static_cast<uint32_t>(entry.second) == groupOwner) {
-          ownerLabel = entry.first->name() + "(P" + std::to_string(entry.second) + ")";
-        }
-      }
-      if (!report.empty()) {
-        report += "; ";
-      }
-      report += ownerLabel + ": " + names;
-      groupStart = index;
-    }
-    LOGE("ProgramInfo::getProgram() %zu uniforms are declared but never written: %s",
-         unwritten.size(), report.c_str());
-    return false;
+    LOGE("ProgramInfo: %zu uniforms are declared but never written: %s", unwritten.size(),
+         describeUnwrittenMembers(unwritten).c_str());
   }
-  return true;
 }
 
 std::vector<SamplerInfo> ProgramInfo::getSamplers() const {
@@ -496,6 +515,25 @@ bool ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* progra
     auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
 
     writeUniformData(vertexUniformData, fragmentUniformData);
+
+    const bool uploadFailed =
+        (vertexUniformData != nullptr &&
+         (vertexUniformData->hasUploadError() || vertexUniformData->hasUnwrittenMembers())) ||
+        (fragmentUniformData != nullptr &&
+         (fragmentUniformData->hasUploadError() || fragmentUniformData->hasUnwrittenMembers()));
+    if (uploadFailed) {
+      // A store that missed its member or a member no store reached leaves the block holding the
+      // previous draw's bytes. Skip the draw rather than bind it.
+      logUniformUploadFailure(program, vertexUniformData, fragmentUniformData);
+      uniformBuffer->unmap();
+      if (vertexUniformData != nullptr) {
+        vertexUniformData->setBuffer(nullptr);
+      }
+      if (fragmentUniformData != nullptr) {
+        fragmentUniformData->setBuffer(nullptr);
+      }
+      return false;
+    }
 
     bindUniformBufferAndUnloadToGPU(program, std::move(uniformBuffer), renderPass, vertexOffset,
                                     fragmentOffset);
