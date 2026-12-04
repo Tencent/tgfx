@@ -40,6 +40,8 @@ class LayerStyle;
 struct BackgroundSnapshotEntry {
   std::shared_ptr<Image> image = nullptr;
   Point offset = Point::Zero();
+  // Image pixels and offset are expressed at this layer-local capture density.
+  float contentScale = 1.0f;
 };
 
 /**

@@ -26,11 +26,15 @@
 #include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/SolidLayer.h"
+#include "tgfx/layers/VectorLayer.h"
 #include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/GlassStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
+#include "tgfx/layers/vectors/FillStyle.h"
+#include "tgfx/layers/vectors/ShapePath.h"
+#include "tgfx/layers/vectors/SolidColor.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -58,6 +62,89 @@ class CaptureCullScope {
  private:
   bool previous = true;
 };
+
+namespace {
+
+Matrix3D FixtureTransform(float x, float y, float w, float h, Vec3 axis, float angle,
+                          float perspective, float depth = 0.0f) {
+  auto projection = Matrix3D::I();
+  projection.setRowColumn(3, 2, -1.0f / perspective);
+  return Matrix3D::MakeTranslate(x + w * 0.5f, y + h * 0.5f, depth) * projection *
+         Matrix3D::MakeRotate(axis, angle) * Matrix3D::MakeTranslate(-w * 0.5f, -h * 0.5f, 0);
+}
+
+std::shared_ptr<Image> MakeCheckerboardImage(int width, int height) {
+  std::vector<uint8_t> pixels(static_cast<size_t>(width * height * 4));
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      auto index = static_cast<size_t>((y * width + x) * 4);
+      auto gray = static_cast<uint8_t>(((x / 24 + y / 24) % 2) ? 210 : 45);
+      auto colored = x > width / 4 && x < width * 3 / 4;
+      pixels[index] = colored ? static_cast<uint8_t>(y < height / 2 ? 15 : 240) : gray;
+      pixels[index + 1] = colored ? static_cast<uint8_t>(y < height / 2 ? 220 : 25) : gray;
+      pixels[index + 2] = colored ? static_cast<uint8_t>(230) : gray;
+      pixels[index + 3] = 255;
+    }
+  }
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  return Image::MakeFrom(info, Data::MakeWithCopy(pixels.data(), pixels.size()));
+}
+
+void MakePerspectiveBlurScene(DisplayList* list, const std::shared_ptr<Image>& source) {
+  list->setContentOffset(786, 463);
+  list->setMaxTileCount(1024);
+  list->setMaxTilesRefinedPerFrame(2);
+  list->setZoomScale(2.81f);
+  auto card = ShapeLayer::Make();
+  Path cardPath;
+  cardPath.addRoundRect(Rect::MakeXYWH(-14, -86, 360, 230), 12, 12);
+  card->setPath(cardPath);
+  card->setFillStyle(ShapeStyle::Make(Color::FromRGBA(26, 33, 48, 255)));
+  card->setMatrix(Matrix::MakeTrans(-166, -29));
+  auto cardMask = ShapeLayer::Make();
+  cardMask->setPath(cardPath);
+  cardMask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  card->addChild(cardMask);
+  auto cardContents = Layer::Make();
+  cardContents->setMask(cardMask);
+  card->addChild(cardContents);
+  list->root()->addChild(card);
+  auto background = ImageLayer::Make();
+  background->setImage(source);
+  auto imageScale = Matrix3D::MakeScale(332.0f / static_cast<float>(source->width()),
+                                        120.0f / static_cast<float>(source->height()), 1);
+  background->setMatrix3D(FixtureTransform(0, 0, 332, 120, {1, 0, 0}, 8, 1200) * imageScale);
+  cardContents->addChild(background);
+  auto stage = VectorLayer::Make();
+  Path stagePath;
+  stagePath.addRoundRect(Rect::MakeWH(332, 120), 6, 6);
+  auto stageShape = ShapePath::Make();
+  stageShape->setPath(stagePath);
+  stage->setContents(
+      {stageShape, FillStyle::Make(SolidColor::Make(Color::FromRGBA(255, 255, 255, 64)))});
+  stage->setMatrix3D(FixtureTransform(0, 0, 332, 120, {0, 1, 0}, 20, 1000));
+  stage->setLayerStyles({BackgroundBlurStyle::Make(7, 7)});
+  cardContents->addChild(stage);
+  auto glass = VectorLayer::Make();
+  Path glassPath;
+  glassPath.addRoundRect(Rect::MakeWH(110, 60), 8, 8);
+  auto glassShape = ShapePath::Make();
+  glassShape->setPath(glassPath);
+  glass->setContents(
+      {glassShape, FillStyle::Make(SolidColor::Make(Color::FromRGBA(255, 255, 255, 51)))});
+  glass->setMatrix3D(FixtureTransform(110, 30, 110, 60, {0, 1, 0}, -15, 700));
+  glass->setLayerStyles({GlassStyle::Make(80, 100, 6, 80, 15, 45, 80)});
+  auto mask = VectorLayer::Make();
+  mask->setContents({stageShape, FillStyle::Make(SolidColor::Make(Color::Black()))});
+  mask->setVisible(false);
+  auto contents = Layer::Make();
+  contents->setMask(mask);
+  contents->addChild(glass);
+  stage->addChild(mask);
+  stage->addChild(contents);
+}
+
+}  // namespace
 
 TGFX_TEST(BackgroundBlurTest, BackgroundBlur) {
   ContextScope scope;
@@ -3265,6 +3352,39 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CaptureSkipsStyleOutsideItsSurface) {
     EXPECT_NEAR(outside.red, 1.0f, 2.0f / 255.0f);
     context->flushAndSubmit();
   });
+}
+
+TGFX_TEST(BackgroundBlurTest, PerspectiveBlurTiles) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 1500, 1000);
+  ASSERT_NE(surface, nullptr);
+  const auto visible = Rect::MakeLTRB(256, 48, 1180, 970);
+  surface->getCanvas()->clipRect(visible, false);
+
+  DisplayList list;
+  list.setBackgroundColor(Color::White());
+  MakePerspectiveBlurScene(&list, MakeCheckerboardImage(1344, 496));
+  list.setTileSize(128);
+  list.setRenderMode(RenderMode::Direct);
+  list.render(surface.get());
+  auto direct = ReadSurfacePixels(surface.get());
+  EXPECT_GT(CountPixelsDifferentFrom(direct, 0), 1000u);
+
+  list.setRenderMode(RenderMode::Tiled);
+  list.setTileUpdateMode(TileUpdateMode::Smooth);
+  list.setZoomScale(1.0f);
+  list.render(surface.get());
+  list.setZoomScale(2.81f);
+  for (int frame = 0; frame < 128 && list.hasContentChanged(); ++frame) {
+    list.render(surface.get());
+  }
+  ASSERT_FALSE(list.hasContentChanged());
+  auto tiled = ReadSurfacePixels(surface.get());
+  // Metal may cross a few antialiasing/quantization boundaries between tile passes. The broken
+  // perspective-density path differed on more than 16000 visible pixels.
+  EXPECT_LT(CountDifferentPixelsBeyond(direct, tiled, 2), 5000u);
 }
 
 }  // namespace tgfx
