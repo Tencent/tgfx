@@ -62,6 +62,15 @@ class DrawingManager {
     ++drawCount;
   }
 
+  /**
+   * Returns how many render tasks recorded so far targeted a different render target than the task
+   * before them, which is what makes the GPU change passes when it encodes them. The value only
+   * grows, so callers measure a span by subtracting two readings.
+   */
+  uint32_t renderTargetSwitchCount() const {
+    return renderTargetSwitches;
+  }
+
   BlockAllocator* drawingAllocator() {
     return &getDrawingBuffer()->drawingAllocator;
   }
@@ -188,6 +197,15 @@ class DrawingManager {
   std::list<std::shared_ptr<OpsCompositor>> compositors = {};
   std::unordered_map<TextureProxy*, AtlasUploadTask*> atlasTaskMap = {};
   uint64_t drawCount = 0;
+  uint32_t renderTargetSwitches = 0;
+  const RenderTargetProxy* lastTaskTarget = nullptr;
+
+  void trackRenderTarget(const RenderTargetProxy* target) {
+    if (target != lastTaskTarget) {
+      ++renderTargetSwitches;
+      lastTaskTarget = target;
+    }
+  }
 
   DrawingBuffer* getDrawingBuffer() {
     return currentBuffer ? currentBuffer.get() : createDrawingBuffer();
