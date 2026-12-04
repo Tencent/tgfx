@@ -159,9 +159,10 @@ std::shared_ptr<VulkanRenderPipeline> VulkanRenderPipeline::Make(
 
 VulkanRenderPipeline::VulkanRenderPipeline(VulkanGPU* gpu,
                                            const RenderPipelineDescriptor& descriptor) {
-  unsigned textureUnit = 0;
+  // The declaration order is the physical order: the draw binds its samplers by sequence number
+  // (ProgramInfo::setUniformsAndSamplers numbers them 0..N-1), and the descriptor set lays the
+  // samplers out in this same order, so the two cannot drift apart.
   for (auto& entry : descriptor.layout.textureSamplers) {
-    textureUnits[entry.binding] = textureUnit++;
     textureBindingSet.insert(entry.binding);
     textureBindingOrder.push_back(entry.binding);
   }
@@ -213,16 +214,6 @@ void VulkanRenderPipeline::onRelease(VulkanGPU* gpu) {
   }
 }
 
-unsigned VulkanRenderPipeline::getTextureIndex(unsigned binding) const {
-  auto result = textureUnits.find(binding);
-  if (result != textureUnits.end()) {
-    return result->second;
-  }
-  // An undeclared binding used to fall back to the binding number itself, which silently
-  // masked numbering mismatches (the generic layer's sequential numbers vs the SPIR-V layout
-  // numbers). It is now an explicit error the caller logs and skips.
-  return 0xFFFFFFFFu;
-}
 
 const UniformSlotMapping* VulkanRenderPipeline::getUniformSlots(unsigned binding) const {
   auto result = uniformSlots.find(binding);

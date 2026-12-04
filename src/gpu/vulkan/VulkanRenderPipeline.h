@@ -73,8 +73,6 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
     return textureSetLayout;
   }
 
-  unsigned getTextureIndex(unsigned binding) const;
-
   /// Returns the per-stage physical UBO slots for the given public logical binding, or nullptr if
   /// the pipeline does not use that binding.
   const UniformSlotMapping* getUniformSlots(unsigned binding) const;
@@ -109,7 +107,6 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
   VkDescriptorSetLayout vertexUboSetLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout fragmentUboSetLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout textureSetLayout = VK_NULL_HANDLE;
-  std::unordered_map<unsigned, unsigned> textureUnits = {};
   std::map<unsigned, UniformSlotMapping> uniformSlots = {};
   std::unordered_set<unsigned> textureBindingSet = {};
   std::vector<unsigned> textureBindingOrder = {};
