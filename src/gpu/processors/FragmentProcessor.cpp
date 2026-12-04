@@ -85,13 +85,23 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Compose(BlockAllocator* alloc
 void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey) const {
   bytesKey->write(classID());
   onComputeProcessorKey(bytesKey);
-  auto textureSamplerCount = onCountTextureSamplers();
+  // Three facts below shape the emitted code but no subclass field names them, so each count is
+  // written before the entries it frames: two trees listing the same processors in the same
+  // pre-order differ in their coordinate transforms, their samplers or their child boundaries
+  // without changing any node's own key.
+  bytesKey->write(static_cast<uint32_t>(coordTransforms.size()));
+  for (const auto& coordTransform : coordTransforms) {
+    bytesKey->write(static_cast<uint32_t>(coordTransform->matrix.hasPerspective() ? 1 : 0));
+  }
+  const auto textureSamplerCount = onCountTextureSamplers();
+  bytesKey->write(static_cast<uint32_t>(textureSamplerCount));
   for (size_t i = 0; i < textureSamplerCount; ++i) {
     auto texture = textureAt(i);
     if (texture != nullptr) {
       TextureView::ComputeTextureKey(texture, bytesKey);
     }
   }
+  bytesKey->write(static_cast<uint32_t>(childProcessors.size()));
   for (const auto& childProcessor : childProcessors) {
     childProcessor->computeProcessorKey(context, bytesKey);
   }

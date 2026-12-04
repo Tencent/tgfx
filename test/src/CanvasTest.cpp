@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #if defined(_WIN32)
 #include <stdlib.h>
@@ -28,6 +29,7 @@
 #include "core/images/SubsetImage.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "core/utils/MathExtra.h"
+#include "gpu/GlobalCache.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/RenderContext.h"
 #include "gpu/ops/RRectDrawOp.h"
@@ -2895,6 +2897,97 @@ TGFX_TEST(CanvasTest, FractalNoiseWithPerspective) {
   canvas->drawRect(Rect::MakeXYWH(50, 50, 100, 100), paint);
 
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/FractalNoiseWithPerspective"));
+}
+
+namespace {
+enum class NoiseSceneMode {
+  PerspectiveOnly,
+  AffineThenPerspective,
+  AffineOnly,
+};
+
+// Renders the noise on a cleared surface. AffineThenPerspective draws and flushes the plain noise
+// shader first, so its program is already cached when the perspective draw looks its program up.
+static void RenderShaderLocalPerspectiveNoise(NoiseSceneMode mode, Bitmap* outBitmap) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_TRUE(surface != nullptr);
+  // The context, and with it the program cache, is shared between the scenes: start each one cold
+  // so the scene's own draw order decides which program fills the entry.
+  context->globalCache()->clearPrograms();
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+  auto noise = Shader::MakeFractalNoise(0.25f, 0.25f, 3, 6903);
+  ASSERT_TRUE(noise != nullptr);
+  if (mode != NoiseSceneMode::PerspectiveOnly) {
+    Paint affinePaint;
+    affinePaint.setShader(noise);
+    canvas->drawRect(Rect::MakeXYWH(50, 50, 100, 100), affinePaint);
+    context->flushAndSubmit(true);
+    if (mode == NoiseSceneMode::AffineOnly) {
+      ASSERT_TRUE(outBitmap->allocPixels(200, 200));
+      auto* affinePixels = outBitmap->lockPixels();
+      ASSERT_TRUE(affinePixels != nullptr);
+      ASSERT_TRUE(surface->readPixels(outBitmap->info(), affinePixels));
+      outBitmap->unlockPixels();
+      return;
+    }
+    canvas->clear(Color::White());
+  }
+  auto projected =
+      noise->makeWithMatrix(Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.002f, 0.0f, 1.0f));
+  Paint paint;
+  paint.setShader(std::move(projected));
+  canvas->drawRect(Rect::MakeXYWH(50, 50, 100, 100), paint);
+  context->flushAndSubmit(true);
+  ASSERT_TRUE(outBitmap->allocPixels(200, 200));
+  auto* pixels = outBitmap->lockPixels();
+  ASSERT_TRUE(pixels != nullptr);
+  ASSERT_TRUE(surface->readPixels(outBitmap->info(), pixels));
+  outBitmap->unlockPixels();
+}
+}  // namespace
+
+// A perspective matrix applied to the shader alone changes only the fragment processor's coordinate
+// transform, so the two draws below differ in nothing but the program key must tell apart: the
+// perspective program divides xy by z and the affine one does not. Drawing the affine noise first
+// must not make the perspective draw reuse its program.
+TGFX_TEST(CanvasTest, FractalNoiseShaderLocalPerspectiveProgramKey) {
+  Bitmap reference = {};
+  RenderShaderLocalPerspectiveNoise(NoiseSceneMode::PerspectiveOnly, &reference);
+  Bitmap afterAffine = {};
+  RenderShaderLocalPerspectiveNoise(NoiseSceneMode::AffineThenPerspective, &afterAffine);
+  Bitmap affineOnly = {};
+  RenderShaderLocalPerspectiveNoise(NoiseSceneMode::AffineOnly, &affineOnly);
+
+  auto* referencePixels = static_cast<const uint8_t*>(reference.lockPixels());
+  auto* afterAffinePixels = static_cast<const uint8_t*>(afterAffine.lockPixels());
+  auto* affineOnlyPixels = static_cast<const uint8_t*>(affineOnly.lockPixels());
+  ASSERT_TRUE(referencePixels != nullptr && afterAffinePixels != nullptr &&
+              affineOnlyPixels != nullptr);
+  auto rowBytes = reference.rowBytes();
+  ASSERT_EQ(rowBytes, afterAffine.rowBytes());
+  ASSERT_EQ(rowBytes, affineOnly.rowBytes());
+  int differentPixels = 0;
+  int affineVersusPerspective = 0;
+  for (size_t y = 0; y < static_cast<size_t>(reference.height()); ++y) {
+    auto* referenceRow = referencePixels + y * rowBytes;
+    auto* afterAffineRow = afterAffinePixels + y * rowBytes;
+    auto* affineOnlyRow = affineOnlyPixels + y * rowBytes;
+    if (memcmp(referenceRow, afterAffineRow, rowBytes) != 0) {
+      ++differentPixels;
+    }
+    if (memcmp(referenceRow, affineOnlyRow, rowBytes) != 0) {
+      ++affineVersusPerspective;
+    }
+  }
+  reference.unlockPixels();
+  afterAffine.unlockPixels();
+  affineOnly.unlockPixels();
+  EXPECT_GT(affineVersusPerspective, 0) << "the two coordinate transforms must differ on screen";
+  EXPECT_EQ(differentPixels, 0);
 }
 
 TGFX_TEST_PRIVATE(CanvasTest, NoiseShaderIsEqual) {

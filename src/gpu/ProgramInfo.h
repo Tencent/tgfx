@@ -220,6 +220,10 @@ class ProgramInfo {
 
   std::vector<SamplerInfo> getSamplers() const;
 
+  /// The cache identity of this draw's program: the processor keys in pre-order and the pipeline
+  /// state.
+  BytesKey computeProgramKey() const;
+
   /// Points both blocks at the processor whose uniforms are about to be written.
   void applyUniformOwner(UniformData* vertexUniformData, UniformData* fragmentUniformData,
                          const Processor* processor) const;

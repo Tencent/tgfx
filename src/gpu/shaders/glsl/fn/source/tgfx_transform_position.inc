@@ -6,7 +6,7 @@
 //@function tgfxTransformPosition
 //@op TransformPosition
 //@vert
-vec2 tgfxTransformPosition(mat3 matrix, highp vec2 position, highp vec2 offset) {
+highp vec2 tgfxTransformPosition(highp mat3 matrix, highp vec2 position, highp vec2 offset) {
   highp vec3 position3 = vec3(position, 1.0);
   return (matrix * position3).xy + offset;
 }

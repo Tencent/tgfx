@@ -28,9 +28,13 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/DefaultGeometryProcessor.h"
+#include "gpu/processors/LumaFragmentProcessor.h"
+#include "gpu/processors/PerlinNoiseFragmentProcessor.h"
 #include "gpu/processors/TextureEffect.h"
+#include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
 #include "tgfx/core/Bitmap.h"
@@ -2189,6 +2193,115 @@ fn main(input: VertexOut) -> @location(0) vec4f {
                                              {{"Tint", 0, ShaderVisibility::Vertex}},
                                              &centrePixel));
   EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the WGSL triangle did not render the tinted colour";
+}
+
+namespace {
+
+PlacementPtr<FragmentProcessor> MakeIgnoredColor(BlockAllocator* allocator, PMColor color) {
+  return ConstColorProcessor::Make(allocator, color, InputMode::Ignore);
+}
+
+// Compose(X(Compose(colors), blendColor), tail...): the blend of a composition with a constant
+// color, followed by the given tail processors.
+PlacementPtr<FragmentProcessor> MakeBlendedComposition(
+    BlockAllocator* allocator, std::vector<PMColor> composedColors, PMColor blendColor,
+    std::vector<PlacementPtr<FragmentProcessor>> tail) {
+  std::vector<PlacementPtr<FragmentProcessor>> composed = {};
+  for (auto color : composedColors) {
+    composed.push_back(MakeIgnoredColor(allocator, color));
+  }
+  auto composition = ComposeFragmentProcessor::Make(allocator, std::move(composed));
+  auto blend = XfermodeFragmentProcessor::MakeFromTwoProcessors(
+      allocator, std::move(composition), MakeIgnoredColor(allocator, blendColor),
+      BlendMode::SrcOver);
+  std::vector<PlacementPtr<FragmentProcessor>> roots = {};
+  roots.push_back(std::move(blend));
+  for (auto& processor : tail) {
+    roots.push_back(std::move(processor));
+  }
+  return ComposeFragmentProcessor::Make(allocator, std::move(roots));
+}
+
+PlacementPtr<FragmentProcessor> MakeNoise(BlockAllocator* allocator, Context* context,
+                                          const Matrix* uvMatrix) {
+  auto paintingData = std::make_unique<PerlinNoiseShader::PaintingData>(6903.0f, 0.25f, 0.25f,
+                                                                       ISize::MakeEmpty());
+  return PerlinNoiseFragmentProcessor::Make(allocator, context, PerlinNoiseType::FractalNoise, 3,
+                                            false, std::move(paintingData), uvMatrix);
+}
+
+}  // namespace
+
+// Two processors that read the same input differently must not share one program key, or the draw
+// that comes second reuses the first one's shader. Each case compares the keys of two processor
+// trees that differ only in the fact named by the test.
+TGFX_TEST(GPURenderTest, ProgramKeySeparatesColorAndCoverageProcessors) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
+  ASSERT_TRUE(proxy != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1,
+                                                         AAType::None, Matrix::I(), Matrix::I());
+  auto color = MakeIgnoredColor(allocator, PMColor::Red());
+  auto coverage = MakeIgnoredColor(allocator, PMColor::Blue());
+  std::vector<FragmentProcessor*> colorOnly = {color.get()};
+  std::vector<FragmentProcessor*> coverageOnly = {coverage.get()};
+  ProgramInfo colorInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), colorOnly,
+                        /*numColorProcessors=*/1, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
+  ProgramInfo coverageInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
+                           /*numColorProcessors=*/0, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
+  ProgramInfo sameBoundaryInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
+                               /*numColorProcessors=*/0, /*xferProcessor=*/nullptr,
+                               BlendMode::SrcOver);
+
+  EXPECT_FALSE(colorInfo.computeProgramKey() == coverageInfo.computeProgramKey());
+  EXPECT_TRUE(coverageInfo.computeProgramKey() == sameBoundaryInfo.computeProgramKey());
+}
+
+TGFX_TEST(GPURenderTest, ProgramKeySeparatesComposeTreeShapes) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  // Compose(X(Compose(a, b), c), d, e) against Compose(X(Compose(a, b, c), d), e): both trees
+  // list the same processors in the same pre-order, but the blend reads c in the first and d in
+  // the second.
+  std::vector<PlacementPtr<FragmentProcessor>> firstTail = {};
+  firstTail.push_back(MakeIgnoredColor(allocator, PMColor(1.0f, 1.0f, 0.0f)));
+  firstTail.push_back(LumaFragmentProcessor::Make(allocator));
+  auto first = MakeBlendedComposition(allocator, {PMColor::Red(), PMColor::Green()}, PMColor::Blue(),
+                                      std::move(firstTail));
+  std::vector<PlacementPtr<FragmentProcessor>> secondTail = {};
+  secondTail.push_back(LumaFragmentProcessor::Make(allocator));
+  auto second = MakeBlendedComposition(
+      allocator, {PMColor::Red(), PMColor::Green(), PMColor::Blue()}, PMColor(1.0f, 1.0f, 0.0f),
+      std::move(secondTail));
+  ASSERT_TRUE(first != nullptr && second != nullptr);
+
+  BytesKey firstKey = {};
+  BytesKey secondKey = {};
+  first->computeProcessorKey(context, &firstKey);
+  second->computeProcessorKey(context, &secondKey);
+  EXPECT_FALSE(firstKey == secondKey);
+}
+
+TGFX_TEST(GPURenderTest, ProgramKeySeparatesShaderLocalPerspective) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto affine = MakeNoise(allocator, context, nullptr);
+  Matrix perspective = Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.002f, 0.0f, 1.0f);
+  auto projected = MakeNoise(allocator, context, &perspective);
+  ASSERT_TRUE(affine != nullptr && projected != nullptr);
+
+  BytesKey affineKey = {};
+  BytesKey projectedKey = {};
+  affine->computeProcessorKey(context, &affineKey);
+  projected->computeProcessorKey(context, &projectedKey);
+  EXPECT_FALSE(affineKey == projectedKey);
 }
 
 }  // namespace tgfx

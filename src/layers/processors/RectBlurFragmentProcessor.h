@@ -49,9 +49,9 @@ class RectBlurFragmentProcessor : public FragmentProcessor {
   DEFINE_PROCESSOR_CLASS_ID
 
   RectBlurFragmentProcessor(const Point& halfSizeOverSigma, PMColor color,
-                            const Matrix& coordMatrix);
+                           const Matrix& coordMatrix);
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
+
 
   Point halfSizeOverSigma = {};
   PMColor color = {};

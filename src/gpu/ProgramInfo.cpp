@@ -339,20 +339,28 @@ static bool ProgramKeyAuditEnabled() {
 }
 #endif
 
+BytesKey ProgramInfo::computeProgramKey() const {
+  auto context = renderTarget->getContext();
+  BytesKey programKey = {};
+  // Where the color processors end and the coverage ones begin decides which chain feeds which
+  // input, so it is part of the program's identity, not just of the pipeline state.
+  programKey.write(static_cast<uint32_t>(numColorProcessors));
+  geometryProcessor->computeProcessorKey(context, &programKey);
+  for (const auto& processor : fragmentProcessors) {
+    processor->computeProcessorKey(context, &programKey);
+  }
+  if (xferProcessor != nullptr) {
+    xferProcessor->computeProcessorKey(context, &programKey);
+  }
+  writePipelineStateKey(&programKey);
+  return programKey;
+}
+
 std::shared_ptr<Program> ProgramInfo::getProgram() {
   auto context = renderTarget->getContext();
   if (geometryProcessor != nullptr) {
-    // The JIT route: the tree's processor keys plus the shared pipeline-state tail key the
-    // program cache; a miss emits the program on the fly through ProgramBuilder.
-    BytesKey programKey = {};
-    geometryProcessor->computeProcessorKey(context, &programKey);
-    for (const auto& processor : fragmentProcessors) {
-      processor->computeProcessorKey(context, &programKey);
-    }
-    if (xferProcessor != nullptr) {
-      xferProcessor->computeProcessorKey(context, &programKey);
-    }
-    writePipelineStateKey(&programKey);
+    // A cache miss emits the program on the fly through ProgramBuilder.
+    auto programKey = computeProgramKey();
     auto program = context->globalCache()->findProgram(programKey);
     if (program == nullptr) {
       program = ProgramBuilder::CreateProgram(context, this);
