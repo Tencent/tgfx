@@ -48,6 +48,24 @@ void WriteIfRequested(const std::vector<uint32_t>& words) {
             static_cast<std::streamsize>(words.size() * sizeof(uint32_t)));
 }
 
+// Counts the OpDecorate instructions that carry the given decoration.
+int CountDecorations(const std::vector<uint32_t>& words, uint32_t decoration) {
+  int count = 0;
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if ((instruction & 0xFFFFu) == spirv::kOpDecorate && wordCount >= 3 &&
+        words[index + 2] == decoration) {
+      ++count;
+    }
+    index += wordCount;
+  }
+  return count;
+}
+
 bool ContainsOpcode(const std::vector<uint32_t>& words, uint16_t opcode) {
   for (size_t index = 5; index < words.size();) {
     const auto instruction = words[index];
@@ -288,6 +306,40 @@ TEST(SPIRVShaderBuilderTest, EmitsVertexPosition) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpEntryPoint));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpDecorate));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpStore));
+}
+
+// The flat flag travels in the interface, and every backend has to spell it: GLSL writes
+// "flat out", Metal writes [[flat]], WGSL writes @interpolate(flat). A SPIR-V module that leaves the
+// decoration out interpolates the value instead, so the two stages disagree with the other backends
+// without any diagnostic.
+TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
+  ProgramIRBuilder program = {};
+  const auto flatVarying = program.AddVarying({"vFlat", SLType::Float4, Precision::High, 0, true});
+  const auto smoothVarying =
+      program.AddVarying({"vSmooth", SLType::Float4, Precision::High, 0, false});
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  const auto color = program.CreateConstruct(SLType::Float4, {one, zero, zero, one});
+  const auto position = program.CreateConstruct(SLType::Float4, {zero, zero, zero, one});
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
+  program.StoreOutput(output, position);
+  program.StoreVarying({flatVarying, ""}, color);
+  program.StoreVarying({smoothVarying, ""}, color);
+
+  SPIRVVertexShaderBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  uint32_t valueId = 0;
+  ASSERT_TRUE(builder.EmitValue(program.IR(), position, &valueId, &error)) << error;
+  ASSERT_TRUE(builder.StoreOutput(program.IR(), position, &error)) << error;
+  ASSERT_TRUE(builder.StoreVarying(program.IR(), {flatVarying, ""}, color, &error)) << error;
+  ASSERT_TRUE(builder.StoreVarying(program.IR(), {smoothVarying, ""}, color, &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  EXPECT_EQ(CountDecorations(words, spirv::kDecorationFlat), 1);
+  EXPECT_EQ(CountDecorations(words, spirv::kDecorationLocation), 2);
 }
 
 TEST(SPIRVShaderBuilderTest, RejectsUnsupportedExpressions) {

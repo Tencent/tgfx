@@ -104,6 +104,7 @@ enum : uint32_t {
   kDecorationArrayStride = 6,
   kDecorationMatrixStride = 7,
   kDecorationBuiltIn = 11,
+  kDecorationFlat = 14,
   kDecorationLocation = 30,
   kDecorationBinding = 33,
   kDecorationDescriptorSet = 34,
