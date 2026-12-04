@@ -25,7 +25,6 @@
 #include "base/TGFXTest.h"
 #include "core/filters/TextureImageFilter.h"
 #include "gtest/gtest.h"
-#include "svg/ElementWriter.h"
 #include "svg/SVGExportContext.h"
 #include "svg/SVGUtils.h"
 #include "tgfx/core/Buffer.h"
@@ -55,7 +54,6 @@
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/svg/SVGExporter.h"
 #include "tgfx/svg/SVGPathParser.h"
-#include "tgfx/svg/xml/XMLDOM.h"
 #include "utils/ProtocolWriter.h"
 #include "utils/TestUtils.h"
 
@@ -1676,40 +1674,6 @@ TGFX_TEST(SVGExportTest, TextureFilterPictureNativeSVG) {
   EXPECT_NE(extremeIdentity.find("<feOffset"), std::string::npos);
   EXPECT_EQ(extremeIdentity.find("<feTurbulence"), std::string::npos);
   EXPECT_EQ(extremeIdentity.find("inf"), std::string::npos);
-}
-
-TGFX_TEST(SVGExportTest, TextureAnchorFollowsTranslation) {
-  const auto bounds = Rect::MakeXYWH(10.0f, 20.0f, 80.0f, 50.0f);
-  auto params = MakeTextureGrainParams(16.0f, 12.0f, 8.0f, Point::Make(40.0f, 25.0f), 3491);
-  auto texture = std::make_shared<TextureImageFilter>(params);
-  auto writeFilters = [&](const Matrix& matrix, bool composed) {
-    auto stream = MemoryWriteStream::Make();
-    std::unique_ptr<XMLWriter> writer = std::make_unique<XMLStreamWriter>(stream);
-    ResourceStore resources;
-    std::shared_ptr<ImageFilter> filter = texture;
-    if (composed) {
-      filter = ImageFilter::Compose(ImageFilter::Blur(3.0f, 3.0f), texture);
-    }
-    {
-      ElementWriter defs("defs", writer, &resources);
-      auto result = defs.addImageFilterChain(filter, bounds, matrix, nullptr, nullptr);
-      auto center = composed ? Point::Make(44.0f, 39.0f) : Point::Make(50.0f, 45.0f);
-      EXPECT_EQ(result.back().origin,
-                Point::Make(center.x * matrix.getScaleX() + matrix.getTranslateX(),
-                            center.y * matrix.getScaleY() + matrix.getTranslateY()));
-    }
-    return stream->readString();
-  };
-  for (bool composed : {false, true}) {
-    auto base = writeFilters(Matrix::MakeScale(2.0f), composed);
-    auto moved = writeFilters(Matrix::MakeTrans(37.0f, 53.0f) * Matrix::MakeScale(2.0f), composed);
-    // The texture primitive and its region stay in anchor-local coordinates.
-    auto textureStart = base.rfind("<filter");
-    auto movedStart = moved.rfind("<filter");
-    ASSERT_NE(textureStart, std::string::npos);
-    ASSERT_NE(movedStart, std::string::npos);
-    EXPECT_EQ(base.substr(textureStart), moved.substr(movedStart));
-  }
 }
 
 TGFX_TEST(SVGExportTest, OversizedTextureRasterPreservesDisplacement) {

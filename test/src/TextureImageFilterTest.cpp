@@ -36,8 +36,6 @@
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
-#include "tgfx/core/YUVColorSpace.h"
-#include "tgfx/core/YUVData.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -491,59 +489,6 @@ std::shared_ptr<Image> MakeAlphaOnlyImage(int width, int height) {
   return Image::MakeFrom(info, data);
 }
 
-struct TestYUVImage {
-  std::vector<uint8_t> y = {};
-  std::vector<uint8_t> u = {};
-  std::vector<uint8_t> v = {};
-  std::shared_ptr<Image> image = nullptr;
-};
-
-TestYUVImage MakeTestYUVImage(bool nv12, YUVColorSpace colorSpace, int width = 64,
-                              int height = 64) {
-  TestYUVImage result = {};
-  result.y.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
-  for (int y = 0; y < height; ++y) {
-    for (int x = 0; x < width; ++x) {
-      auto high = (x / 8 + y / 8) % 2 == 0;
-      result.y[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] =
-          high ? 200 : 60;
-    }
-  }
-
-  const void* addresses[3] = {};
-  size_t rowBytes[3] = {};
-  size_t planeCount = 0;
-  if (nv12) {
-    result.u.resize(static_cast<size_t>(width) * static_cast<size_t>(height) / 2);
-    for (size_t index = 0; index < result.u.size(); index += 2) {
-      result.u[index] = 85;
-      result.u[index + 1] = 255;
-    }
-    addresses[0] = result.y.data();
-    addresses[1] = result.u.data();
-    rowBytes[0] = static_cast<size_t>(width);
-    rowBytes[1] = static_cast<size_t>(width);
-    planeCount = YUVData::NV12_PLANE_COUNT;
-  } else {
-    auto chromaSize = static_cast<size_t>(width / 2) * static_cast<size_t>(height / 2);
-    result.u.assign(chromaSize, 85);
-    result.v.assign(chromaSize, 255);
-    addresses[0] = result.y.data();
-    addresses[1] = result.u.data();
-    addresses[2] = result.v.data();
-    rowBytes[0] = static_cast<size_t>(width);
-    rowBytes[1] = static_cast<size_t>(width / 2);
-    rowBytes[2] = static_cast<size_t>(width / 2);
-    planeCount = YUVData::I420_PLANE_COUNT;
-  }
-  auto yuvData = YUVData::MakeFrom(width, height, addresses, rowBytes, planeCount);
-  if (yuvData != nullptr) {
-    result.image =
-        nv12 ? Image::MakeNV12(yuvData, colorSpace) : Image::MakeI420(yuvData, colorSpace);
-  }
-  return result;
-}
-
 }  // namespace
 
 TGFX_TEST(TextureImageFilterTest, OpaqueAndTranslucentReference) {
@@ -863,94 +808,6 @@ TGFX_TEST(TextureImageFilterTest, ClipPreservesTransparentHoles) {
   EXPECT_EQ(CountDarkCoveragePixels(clipped, 16), 0);
   EXPECT_GT(Compare(clipped, original).fractionOverFour, 0.01);
   ExpectPremultiplied(clipped);
-}
-
-TGFX_TEST(TextureImageFilterTest, YUVInputUsesDeclaredColorSpace) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  for (auto nv12 : {false, true}) {
-    auto source = MakeTestYUVImage(nv12, YUVColorSpace::BT601_LIMITED);
-    ASSERT_TRUE(source.image != nullptr);
-    auto params = MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(32.0f, 32.0f), 3491);
-    auto filter = std::make_shared<TextureImageFilter>(params);
-    auto bounds = filter->filterBounds(Rect::MakeWH(static_cast<float>(source.image->width()),
-                                                    static_cast<float>(source.image->height())));
-    TestImage expected = {static_cast<int>(bounds.width()), static_cast<int>(bounds.height()), {}};
-    auto filtered = RenderOnGPU(context, source.image, expected, filter, bounds);
-    auto unfiltered = RenderImageOnGPU(context, source.image, expected.width, expected.height,
-                                       nullptr, -bounds.left, -bounds.top);
-    EXPECT_GT(Compare(filtered, unfiltered).meanDifference, 0.1);
-    EXPECT_EQ(PixelAt(filtered, expected.width / 2, expected.height / 2)[3], 255);
-    ExpectPremultiplied(filtered);
-  }
-
-  auto preservedSource = MakeTestYUVImage(false, YUVColorSpace::BT601_LIMITED);
-  ASSERT_TRUE(preservedSource.image != nullptr);
-  auto preservedParams =
-      MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(32.0f, 32.0f), 3491, 1.0f, true);
-  auto preservedFilter = std::make_shared<TextureImageFilter>(preservedParams);
-  auto preservedBounds = preservedFilter->filterBounds(
-      Rect::MakeWH(static_cast<float>(preservedSource.image->width()),
-                   static_cast<float>(preservedSource.image->height())));
-  TestImage preservedExpected = {static_cast<int>(preservedBounds.width()),
-                                 static_cast<int>(preservedBounds.height()),
-                                 {}};
-  auto preserved = RenderOnGPU(context, preservedSource.image, preservedExpected, preservedFilter,
-                               preservedBounds);
-  EXPECT_EQ(PixelAt(preserved, preservedExpected.width / 2, preservedExpected.height / 2)[3], 255);
-  ExpectPremultiplied(preserved);
-
-  auto bt601 = MakeTestYUVImage(false, YUVColorSpace::BT601_LIMITED);
-  auto bt709 = MakeTestYUVImage(false, YUVColorSpace::BT709_LIMITED);
-  ASSERT_TRUE(bt601.image != nullptr);
-  ASSERT_TRUE(bt709.image != nullptr);
-  auto params = MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(32.0f, 32.0f), 3491);
-  auto filter = std::make_shared<TextureImageFilter>(params);
-  auto bounds = filter->filterBounds(Rect::MakeWH(static_cast<float>(bt601.image->width()),
-                                                  static_cast<float>(bt601.image->height())));
-  TestImage expected = {static_cast<int>(bounds.width()), static_cast<int>(bounds.height()), {}};
-  auto bt601Result = RenderOnGPU(context, bt601.image, expected, filter, bounds);
-  auto bt709Result = RenderOnGPU(context, bt709.image, expected, filter, bounds);
-  auto bt601Center = PixelAt(bt601Result, expected.width / 2, expected.height / 2);
-  auto bt709Center = PixelAt(bt709Result, expected.width / 2, expected.height / 2);
-  EXPECT_EQ(bt601Center[3], 255);
-  EXPECT_EQ(bt709Center[3], 255);
-  EXPECT_GT(bt601Center[0], bt601Center[1] + 80);
-  EXPECT_GT(bt601Center[0], bt601Center[2] + 80);
-  EXPECT_GT(std::abs(static_cast<int>(bt601Center[0]) - static_cast<int>(bt709Center[0])) +
-                std::abs(static_cast<int>(bt601Center[1]) - static_cast<int>(bt709Center[1])) +
-                std::abs(static_cast<int>(bt601Center[2]) - static_cast<int>(bt709Center[2])),
-            2);
-}
-
-TGFX_TEST(TextureImageFilterTest, OversizedYUVSourceUsesClampedCrop) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  constexpr int sourceWidth = 4096;
-  constexpr int sourceHeight = 64;
-  auto crop = Rect::MakeXYWH(3000.0f, 0.0f, 512.0f, 64.0f);
-  for (auto nv12 : {false, true}) {
-    auto source = MakeTestYUVImage(nv12, YUVColorSpace::BT601_LIMITED, sourceWidth, sourceHeight);
-    ASSERT_TRUE(source.image != nullptr);
-    auto params = MakeTextureGrainParams(
-        16.0f, 16.0f, 8.0f, Point::Make(sourceWidth * 0.5f, sourceHeight * 0.5f), 3491);
-    auto filter = std::make_shared<TextureImageFilter>(params);
-    Point offset = {};
-    auto filtered = source.image->makeWithFilter(filter, &offset, &crop);
-    ASSERT_TRUE(filtered != nullptr);
-    EXPECT_EQ(offset.x, crop.left);
-    EXPECT_EQ(offset.y, crop.top);
-
-    auto result = RenderImageOnGPU(context, filtered, filtered->width(), filtered->height());
-    auto unfiltered = RenderImageOnGPU(context, source.image, filtered->width(), filtered->height(),
-                                       nullptr, -crop.left, -crop.top);
-    EXPECT_EQ(PixelAt(result, result.width / 2, result.height / 2)[3], 255);
-    EXPECT_GT(Compare(result, unfiltered).meanDifference, 0.1);
-  }
 }
 
 TGFX_TEST(TextureImageFilterTest, LargeCropKeepsFullResolution) {

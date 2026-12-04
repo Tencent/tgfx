@@ -417,14 +417,14 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
     auto contentMatrix = GetFilterContentMatrix(filterImage->source, filtBound, matrix);
 
     Resources resources;
-    std::vector<SVGFilterResource> filterIDs;
+    std::vector<std::string> filterIDs;
     if (filter) {
       ElementWriter defs("defs", xmlWriter, resourceBucket.get(), _targetColorSpace,
                          _assignColorSpace);
       filterIDs = defs.addImageFilterChain(filter, bound, contentMatrix, customWriter, context,
                                            _pendingImages);
       if (filterIDs.size() == 1) {
-        resources.filter = "url(#" + filterIDs[0].id + ")";
+        resources.filter = "url(#" + filterIDs[0] + ")";
       }
     }
     auto clipPath = clip.getClipPath();
@@ -438,10 +438,6 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
     currentClipPath = {};
     std::string clipID;
     if (needsClip) {
-      if (!filterIDs.empty()) {
-        const auto& origin = filterIDs.back().origin;
-        clipPath.transform(Matrix::MakeTrans(-origin.x, -origin.y));
-      }
       clipID = defineClipPath(clipPath);
     }
     // Collapse clip-path, filter, mix-blend-mode and opacity onto a single <g>. Wrapping the
@@ -467,14 +463,9 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
       ElementWriter defs("defs", xmlWriter, resourceBucket.get(), _targetColorSpace,
                          _assignColorSpace);
       auto maskBounds = Rect::MakeWH(filterImage->width(), filterImage->height());
-      auto maskMatrix = matrix;
-      if (!filterIDs.empty()) {
-        const auto& origin = filterIDs.back().origin;
-        maskMatrix.postTranslate(-origin.x, -origin.y);
-      }
-      maskID = defs.addMaskResource(brush.maskFilter, context, this, _pendingImages, maskMatrix,
-                                    maskBounds)
-                   .mask;
+      maskID =
+          defs.addMaskResource(brush.maskFilter, context, this, _pendingImages, matrix, maskBounds)
+              .mask;
     }
     {
       auto groupElements =
@@ -497,10 +488,6 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
       // writing it as the group's transform) keeps the source-local offset correctly oriented
       // under any rotation/scale in the layer matrix, matching the raster pipeline in
       // Canvas::drawLayer (which uses drawMatrix.preTranslate(filterOffset)).
-      if (!filterIDs.empty()) {
-        const auto& origin = filterIDs.front().origin;
-        contentMatrix.postTranslate(-origin.x, -origin.y);
-      }
       drawImage(filterImage->source, sampling, contentMatrix,
                 filterIDs.empty() ? clip : ClipStack{}, innerBrush);
       groupElements.clear();
@@ -806,7 +793,7 @@ static void ApplyGroupAttributes(ElementWriter* element, const std::string& clip
 }
 
 std::vector<std::unique_ptr<ElementWriter>> SVGExportContext::buildFilterGroupElements(
-    const std::vector<SVGFilterResource>& filterIDs, const std::string& singleFilterRef,
+    const std::vector<std::string>& filterIDs, const std::string& singleFilterRef,
     const std::string& clipID, const std::string& maskID, const std::string& blendStyle,
     float alpha) {
   std::vector<std::unique_ptr<ElementWriter>> groupElements;
@@ -815,23 +802,15 @@ std::vector<std::unique_ptr<ElementWriter>> SVGExportContext::buildFilterGroupEl
     ApplyGroupAttributes(group.get(), clipID, singleFilterRef, maskID, blendStyle, alpha);
     groupElements.push_back(std::move(group));
   } else {
-    Point parentOrigin = {};
     for (size_t i = filterIDs.size(); i > 0; --i) {
-      const auto& resource = filterIDs[i - 1];
+      const auto& filterID = filterIDs[i - 1];
       auto group = std::make_unique<ElementWriter>("g", xmlWriter, resourceBucket.get());
-      auto relativeOrigin =
-          Point::Make(resource.origin.x - parentOrigin.x, resource.origin.y - parentOrigin.y);
-      if (!relativeOrigin.isZero()) {
-        group->addAttribute("transform",
-                            ToSVGTransform(Matrix::MakeTrans(relativeOrigin.x, relativeOrigin.y)));
-      }
       if (i == filterIDs.size()) {
-        ApplyGroupAttributes(group.get(), clipID, "url(#" + resource.id + ")", maskID, blendStyle,
+        ApplyGroupAttributes(group.get(), clipID, "url(#" + filterID + ")", maskID, blendStyle,
                              alpha);
       } else {
-        group->addAttribute("filter", "url(#" + resource.id + ")");
+        group->addAttribute("filter", "url(#" + filterID + ")");
       }
-      parentOrigin = resource.origin;
       groupElements.push_back(std::move(group));
     }
   }
@@ -873,7 +852,7 @@ void SVGExportContext::drawLayer(std::shared_ptr<Picture> picture,
     drawLayer(picture, nullptr, matrix, clip, brush);
     return;
   }
-  std::vector<SVGFilterResource> filterIDs;
+  std::vector<std::string> filterIDs;
   if (imageFilter) {
     ElementWriter defs("defs", xmlWriter, resourceBucket.get(), _targetColorSpace,
                        _assignColorSpace);
@@ -886,10 +865,6 @@ void SVGExportContext::drawLayer(std::shared_ptr<Picture> picture,
   bool needsClip = !clipPath.isEmpty() && !clipPath.contains(bounds);
   std::string clipID;
   if (needsClip) {
-    if (!filterIDs.empty()) {
-      const auto& origin = filterIDs.back().origin;
-      clipPath.transform(Matrix::MakeTrans(-origin.x, -origin.y));
-    }
     clipID = defineClipPath(clipPath);
   }
   {
@@ -906,15 +881,11 @@ void SVGExportContext::drawLayer(std::shared_ptr<Picture> picture,
     }
     std::string singleFilterRef;
     if (!filterIDs.empty()) {
-      singleFilterRef = "url(#" + filterIDs[0].id + ")";
+      singleFilterRef = "url(#" + filterIDs[0] + ")";
     }
     auto groupElements = buildFilterGroupElements(
         filterIDs, singleFilterRef, needsClip ? clipID : "", "", blendStyle, brush.color.alpha);
     auto contentMatrix = matrix;
-    if (!filterIDs.empty()) {
-      const auto& origin = filterIDs.front().origin;
-      contentMatrix.postTranslate(-origin.x, -origin.y);
-    }
     picture->playback(this, contentMatrix, filterIDs.empty() ? clip : ClipStack{});
     groupElements.clear();
     clipGroupElement = nullptr;

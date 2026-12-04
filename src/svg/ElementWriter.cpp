@@ -539,31 +539,19 @@ static std::shared_ptr<ImageFilter> MapFilterToUserSpace(const std::shared_ptr<I
   }
 }
 
-SVGFilterResource ElementWriter::addImageFilter(
-    const std::shared_ptr<ImageFilter>& imageFilter, const Rect& bound, const Matrix& matrix,
-    const std::shared_ptr<SVGCustomWriter>& exportWriter, Context* context,
-    std::vector<PendingImage>* pendings) {
+std::string ElementWriter::addImageFilter(const std::shared_ptr<ImageFilter>& imageFilter,
+                                          const Rect& bound, const Matrix& matrix,
+                                          const std::shared_ptr<SVGCustomWriter>& exportWriter,
+                                          Context* context, std::vector<PendingImage>* pendings) {
   auto filteredBound = matrix.mapRect(imageFilter->filterBounds(bound));
   auto userSpaceFilter = MapFilterToUserSpace(imageFilter, matrix);
-  Point origin = {};
-  if (Types::Get(imageFilter.get()) == Types::ImageFilterType::Texture) {
-    auto params = static_cast<const TextureImageFilter*>(imageFilter.get())->getParams();
-    origin = params.nodeCenter;
-    origin.x = bound.left + origin.x * params.pixelsPerLocalUnit;
-    origin.y = bound.top + origin.y * params.pixelsPerLocalUnit;
-    matrix.mapPoints(&origin, 1);
-    filteredBound.offset(-origin.x, -origin.y);
-    params.nodeCenter = Point::Zero();
-    userSpaceFilter = std::make_shared<TextureImageFilter>(params);
-  }
   auto textureUserScale =
       IsUniformPositiveScaleTranslate(matrix) ? GetUniformPositiveScale(matrix) : 1.0f;
-  return {emitFilterElement(userSpaceFilter, exportWriter, context, false, filteredBound, pendings,
-                            textureUserScale),
-          origin};
+  return emitFilterElement(userSpaceFilter, exportWriter, context, false, filteredBound, pendings,
+                           textureUserScale);
 }
 
-std::vector<SVGFilterResource> ElementWriter::addImageFilterChain(
+std::vector<std::string> ElementWriter::addImageFilterChain(
     const std::shared_ptr<ImageFilter>& imageFilter, const Rect& bound, const Matrix& matrix,
     const std::shared_ptr<SVGCustomWriter>& exportWriter, Context* context,
     std::vector<PendingImage>* pendings) {
@@ -579,28 +567,17 @@ std::vector<SVGFilterResource> ElementWriter::addImageFilterChain(
     auto composeBound = matrix.mapRect(imageFilter->filterBounds(bound));
     auto textureUserScale =
         IsUniformPositiveScaleTranslate(matrix) ? GetUniformPositiveScale(matrix) : 1.0f;
-    std::vector<SVGFilterResource> filterIDs;
-    auto inputBound = bound;
-    auto inputMatrix = matrix;
+    std::vector<std::string> filterIDs;
     for (const auto& filterItem : composeFilter->filters) {
-      if (Types::Get(filterItem.get()) == Types::ImageFilterType::Texture) {
-        filterIDs.push_back(
-            addImageFilter(filterItem, inputBound, inputMatrix, exportWriter, context, pendings));
-      } else {
-        auto userSpaceFilter = MapFilterToUserSpace(filterItem, matrix);
-        filterIDs.push_back({emitFilterElement(userSpaceFilter, exportWriter, context, true,
-                                               composeBound, pendings, textureUserScale),
-                             {}});
-      }
-      auto outputBound = filterItem->filterBounds(inputBound);
-      inputMatrix.preTranslate(outputBound.left, outputBound.top);
-      inputBound = Rect::MakeWH(outputBound.width(), outputBound.height());
+      auto userSpaceFilter = MapFilterToUserSpace(filterItem, matrix);
+      filterIDs.push_back(emitFilterElement(userSpaceFilter, exportWriter, context, true,
+                                            composeBound, pendings, textureUserScale));
     }
     return filterIDs;
   }
-  auto resource = addImageFilter(imageFilter, bound, matrix, exportWriter, context, pendings);
-  if (!resource.id.empty()) {
-    return {resource};
+  auto id = addImageFilter(imageFilter, bound, matrix, exportWriter, context, pendings);
+  if (!id.empty()) {
+    return {id};
   }
   return {};
 }
