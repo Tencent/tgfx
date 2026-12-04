@@ -46,6 +46,9 @@ EGLGlobals InitializeEGL() {
   if (extensions && strstr(extensions, "EGL_EXT_create_context_robustness")) {
     globals.contextRobustnessSupported = true;
   }
+  if (extensions && strstr(extensions, "EGL_KHR_surfaceless_context")) {
+    globals.surfacelessContextSupported = true;
+  }
   EGLint numConfigs = 0;
   const EGLint configAttribs[] = {EGL_SURFACE_TYPE,
                                   EGL_WINDOW_BIT,

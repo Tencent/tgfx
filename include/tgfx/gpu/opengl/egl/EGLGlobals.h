@@ -49,5 +49,10 @@ class EGLGlobals {
    * which enables GPU reset detection and loss-of-context notification.
    */
   bool contextRobustnessSupported = false;
+  /**
+   * Indicates whether the EGL display supports the EGL_KHR_surfaceless_context extension, which
+   * allows a context to be current without any surface.
+   */
+  bool surfacelessContextSupported = false;
 };
 }  // namespace tgfx

@@ -141,6 +141,54 @@ std::shared_ptr<GLDevice> GLDevice::Make(void* sharedContext) {
   return device;
 }
 
+std::shared_ptr<EGLDevice> EGLDevice::MakeShared(std::shared_ptr<ColorSpace> colorSpace) {
+  auto eglGlobals = EGLGlobals::Get();
+  if (eglGlobals->display == nullptr || eglGlobals->windowConfig == nullptr) {
+    LOGE("EGLDevice::MakeShared() EGL is not initialized.");
+    return nullptr;
+  }
+  // The config is later handed to windows created from this device, so it must support window
+  // surfaces. A 1x1 pbuffer is the idle surface when the display has no surfaceless context
+  // support, and a surface can only be made current with a context created from its own config.
+  auto eglConfig = eglGlobals->windowConfig;
+  if (!eglGlobals->surfacelessContextSupported) {
+    EGLint surfaceType = 0;
+    eglGetConfigAttrib(eglGlobals->display, eglConfig, EGL_SURFACE_TYPE, &surfaceType);
+    if ((surfaceType & EGL_PBUFFER_BIT) == 0) {
+      LOGE("EGLDevice::MakeShared() The window EGLConfig does not support pbuffer surfaces.");
+      return nullptr;
+    }
+  }
+  EGLSurface eglSurface = EGL_NO_SURFACE;
+  if (!eglGlobals->surfacelessContextSupported) {
+    auto attributes = GetValidAttributes(eglGlobals->pbufferSurfaceAttributes);
+    eglSurface = eglCreatePbufferSurface(eglGlobals->display, eglConfig, attributes.data());
+    if (eglSurface == EGL_NO_SURFACE) {
+      LOGE("EGLDevice::MakeShared() eglCreatePbufferSurface error=%d", eglGetError());
+      return nullptr;
+    }
+  }
+  auto eglContext = CreateContext(EGL_NO_CONTEXT, eglGlobals->display, eglConfig,
+                                  eglGlobals->contextRobustnessSupported);
+  if (eglContext == EGL_NO_CONTEXT) {
+    if (eglSurface != EGL_NO_SURFACE) {
+      eglDestroySurface(eglGlobals->display, eglSurface);
+    }
+    return nullptr;
+  }
+  auto device = EGLDevice::Wrap(eglGlobals->display, eglSurface, eglContext, EGL_NO_CONTEXT, false,
+                                std::move(colorSpace));
+  if (device == nullptr) {
+    eglDestroyContext(eglGlobals->display, eglContext);
+    if (eglSurface != EGL_NO_SURFACE) {
+      eglDestroySurface(eglGlobals->display, eglSurface);
+    }
+    return nullptr;
+  }
+  device->eglConfig = eglConfig;
+  return device;
+}
+
 std::shared_ptr<EGLDevice> EGLDevice::MakeFrom(EGLDisplay eglDisplay, EGLSurface eglSurface,
                                                EGLContext eglContext, bool adopted,
                                                std::shared_ptr<ColorSpace> colorSpace) {
