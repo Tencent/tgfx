@@ -3627,23 +3627,23 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuiltOncePerRender) {
 
     DisplayList tiled;
     ConfigureFragmentSequenceScene(&tiled, RenderMode::Tiled);
-    Render3DContext::_sequenceBuildCount = 0;
+    Render3DContext::_sequenceBuildCount.store(0);
     tiled.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
 
     DisplayList direct;
     ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);
-    Render3DContext::_sequenceBuildCount = 0;
+    Render3DContext::_sequenceBuildCount.store(0);
     direct.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
 
     DisplayList layerDraw;
     ConfigureFragmentSequenceScene(&layerDraw, RenderMode::Direct);
     auto stage = layerDraw.root()->children().front();
     ASSERT_NE(stage, nullptr);
-    Render3DContext::_sequenceBuildCount = 0;
+    Render3DContext::_sequenceBuildCount.store(0);
     stage->draw(surface->getCanvas());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
   });
 }
 
@@ -3665,9 +3665,9 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceFallbackWithoutBackgroundS
     ASSERT_NE(panel, nullptr);
     panel->setLayerStyles({});
 
-    Render3DContext::_sequenceBuildCount = 0;
+    Render3DContext::_sequenceBuildCount.store(0);
     list.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
   });
 }
 
@@ -3683,9 +3683,9 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceKeepsSubtreesApart) {
     ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
     MakeSplitFragmentBlurScene(&list);
 
-    Render3DContext::_sequenceBuildCount = 0;
+    Render3DContext::_sequenceBuildCount.store(0);
     list.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 2u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 2u);
   });
 }
 
@@ -3742,12 +3742,12 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceWithoutRenderCacheRebuilds
     auto viewMatrix = list.getViewMatrix();
     auto drawRect = Rect::MakeWH(800, 500);
 
-    Render3DContext::_sequenceBuildCount = 0;
+    Render3DContext::_sequenceBuildCount.store(0);
     auto snapshots = list.captureBackgrounds(surface.get(), {drawRect}, viewMatrix, nullptr);
     ASSERT_NE(snapshots, nullptr);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 1u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
     list.drawRootLayer(surface.get(), drawRect, viewMatrix, true, snapshots.get(), nullptr);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 2u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 2u);
   });
 }
 
@@ -3782,10 +3782,10 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
         cachedList.captureBackgrounds(secondSurface.get(), {cachedRect}, cachedView, &cache);
     ASSERT_NE(cachedSnapshots, nullptr);
 
-    Render3DContext::_sequenceBuildCount = 0;
+    Render3DContext::_sequenceBuildCount.store(0);
     cachedList.drawRootLayer(secondSurface.get(), cachedRect, cachedView, true,
                              cachedSnapshots.get(), &cache);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount, 0u);
+    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 0u);
     auto rebuilt = ReadSurfacePixels(firstSurface.get());
     auto cached = ReadSurfacePixels(secondSurface.get());
     EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 2), 100u);

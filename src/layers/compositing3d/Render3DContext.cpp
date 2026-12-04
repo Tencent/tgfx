@@ -82,7 +82,7 @@ static Rect PolygonScreenBounds(const DrawPolygon3D* polygon) {
 
 }  // namespace
 
-size_t Render3DContext::_sequenceBuildCount = 0;
+std::atomic<size_t> Render3DContext::_sequenceBuildCount = {0};
 
 Render3DContext::Render3DContext(std::shared_ptr<Context3DCompositor> compositor,
                                  const Rect& renderRect, float contentScale,
@@ -194,7 +194,7 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     fragments = &_compositor->adoptTraversal(std::move(polygons));
   } else {
     fragments = &_compositor->prepareTraversal();
-    ++_sequenceBuildCount;
+    _sequenceBuildCount.fetch_add(1, std::memory_order_relaxed);
     if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
       args.fragmentSequenceCache->store(
           _rootLayer,
