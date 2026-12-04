@@ -141,9 +141,10 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
                   " (known: " + known + ")");
     return;
   }
-  if (size > field->size) {
+  if (size != field->size) {
     // The old path asserted in Debug and memcpy'd past the block in Release; a hard error here is
-    // the only safe behavior, because the destination is a mapped UBO.
+    // the only safe behavior, because the destination is a mapped UBO. A short write is rejected
+    // too: the bytes it leaves behind hold the previous draw's values.
     recordFailure("the uniform '" + baseName + "' wrote " + std::to_string(size) + " bytes into " +
                   std::to_string(field->size));
     return;

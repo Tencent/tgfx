@@ -83,7 +83,7 @@ bool FailResultType(std::string* error, ExprID exprId, SLType expected, SLType a
 }
 
 bool ValidateCall(const ProgramIR& program, const IRExpr& expr, const CallData& call,
-                  std::string* error) {
+                  ShaderStage stage, std::string* error) {
   if (call.op == INVALID_OPERATOR_ID) {
     *error = "a call needs an operator id";
     return false;
@@ -95,6 +95,11 @@ bool ValidateCall(const ProgramIR& program, const IRExpr& expr, const CallData& 
   }
   if (expr.type != operatorDesc->returnType) {
     *error = "a call result type does not match the operator manifest";
+    return false;
+  }
+  if (operatorDesc->vertexStage && stage != ShaderStage::Vertex) {
+    *error = "the operator '" + std::string(operatorDesc->debugName) +
+             "' belongs to the vertex stage";
     return false;
   }
   std::vector<SLType> argTypes = {};
@@ -122,6 +127,10 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     *error = "expression " + std::to_string(expr.id) + " has no result value";
     return false;
   }
+  if (program.values[resultId].type != expr.type) {
+    *error = "expression " + std::to_string(expr.id) + " declares a result type its value lacks";
+    return false;
+  }
   for (const auto argument : ExprArgs(expr)) {
     if (!HasValue(program, argument)) {
       *error = "expression " + std::to_string(expr.id) + " references an unknown value";
@@ -135,6 +144,15 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     if (!HasNoStorage(value) && value.stage != program.values[resultId].stage) {
       *error = "expression " + std::to_string(expr.id) + " reads the value '" + value.debugName +
                "' the other stage created";
+      return false;
+    }
+    // An attribute and a uniform exist in the interface of the stage that declared them: reading
+    // one from the other stage would name a resource that shader does not carry.
+    if ((value.kind == IRValueKind::Attribute || value.kind == IRValueKind::Uniform) &&
+        value.stage != program.values[resultId].stage) {
+      *error = "expression " + std::to_string(expr.id) + " reads the " +
+               (value.kind == IRValueKind::Attribute ? "attribute '" : "uniform '") +
+               value.debugName + "' outside the stage that declared it";
       return false;
     }
     if (!HasNoStorage(value) &&
@@ -219,7 +237,7 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
     }
 
     bool operator()(const CallData& data) const {
-      return ValidateCall(program, expr, data, error);
+      return ValidateCall(program, expr, data, program.values[resultId].stage, error);
     }
 
     bool operator()(const SampleData& data) const {
@@ -439,6 +457,12 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement,
           *error = "an output store targets a value that is not a stage output of its stage";
           return false;
         }
+        std::string shapeError = {};
+        if (!TypeCheckAssign(program.values[statement.dst.base].type, statement.dst.swizzle,
+                             program.values[statement.src].type, &shapeError)) {
+          *error = "an output store writes a value of another type: " + shapeError;
+          return false;
+        }
       }
       return CheckOperandStage(program, statement.dst.base, statement.stage, "output", error) &&
              CheckOperandStage(program, statement.src, statement.stage, "source", error) &&
@@ -448,6 +472,10 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement,
     case IRStatementKind::Discard:
       if (!HasValue(program, statement.src)) {
         *error = "a discard references an unknown condition value";
+        return false;
+      }
+      if (statement.stage != ShaderStage::Fragment) {
+        *error = "a discard belongs to the fragment stage";
         return false;
       }
       return CheckOperandStage(program, statement.src, statement.stage, "discard condition",
@@ -462,6 +490,18 @@ bool ValidateStatement(const ProgramIR& program, const IRStatement& statement,
       if (!HasValue(program, statement.dst.base) || !HasValue(program, statement.src)) {
         *error = "a varying store references an unknown value";
         return false;
+      }
+      if (program.values[statement.dst.base].kind != IRValueKind::Varying) {
+        *error = "a varying store targets a value that is not a varying";
+        return false;
+      }
+      {
+        std::string shapeError = {};
+        if (!TypeCheckAssign(program.values[statement.dst.base].type, statement.dst.swizzle,
+                             program.values[statement.src].type, &shapeError)) {
+          *error = "a varying store writes a value of another type: " + shapeError;
+          return false;
+        }
       }
       return CheckOperandStage(program, statement.dst.base, statement.stage, "varying", error) &&
              CheckOperandStage(program, statement.src, statement.stage, "source", error) &&
@@ -579,7 +619,7 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       *error = "uniform '" + uniform.name + "' has no uniform block";
       return false;
     }
-    if (uniform.offset + uniform.size > block->size) {
+    if (uniform.offset > block->size || uniform.size > block->size - uniform.offset) {
       *error = "uniform '" + uniform.name + "' exceeds its uniform block";
       return false;
     }
@@ -594,6 +634,10 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       }
       if (uniform.offset < cursor) {
         *error = "uniform '" + uniform.name + "' overlaps the previous member";
+        return false;
+      }
+      if (uniform.size > block.size - uniform.offset) {
+        *error = "uniform '" + uniform.name + "' does not fit before the block ends";
         return false;
       }
       cursor = uniform.offset + uniform.size;

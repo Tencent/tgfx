@@ -307,8 +307,9 @@ TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {
   ASSERT_NE(first, INVALID_VALUE_ID);
   ASSERT_NE(second, INVALID_VALUE_ID);
   const auto one = builder.CreateConstant(1.0f);
-  builder.Assign({first, ""}, one);
-  builder.Assign({second, ""}, one);
+  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.Assign({first, ""}, splat);
+  builder.Assign({second, ""}, splat);
 
   const auto names = BodyPlanner::BuildNames(builder.IR());
   const auto& firstName = names[first];
@@ -325,8 +326,9 @@ TEST(ProgramIRTest, UniquifySkipsANameAnotherValueKept) {
   ASSERT_NE(kept, INVALID_VALUE_ID);
   ASSERT_NE(nameless, INVALID_VALUE_ID);
   const auto one = builder.CreateConstant(1.0f);
-  builder.Assign({kept, ""}, one);
-  builder.Assign({nameless, ""}, one);
+  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.Assign({kept, ""}, splat);
+  builder.Assign({nameless, ""}, splat);
 
   const auto names = BodyPlanner::BuildNames(builder.IR());
   EXPECT_EQ(names[kept], "v0");
@@ -342,7 +344,8 @@ TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
   ASSERT_NE(uniform, INVALID_VALUE_ID);
   ASSERT_NE(local, INVALID_VALUE_ID);
   const auto one = builder.CreateConstant(1.0f);
-  builder.Assign({local, ""}, one);
+  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.Assign({local, ""}, splat);
 
   const auto names = BodyPlanner::BuildNames(builder.IR());
   EXPECT_EQ(names[uniform], "size");
@@ -355,7 +358,8 @@ TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "alpha");
   ASSERT_NE(local, INVALID_VALUE_ID);
   const auto one = builder.CreateConstant(1.0f);
-  builder.Assign({local, ""}, one);
+  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.Assign({local, ""}, splat);
 
   const auto names = BodyPlanner::BuildNames(builder.IR());
   EXPECT_EQ(names[local], "alpha");
@@ -537,7 +541,8 @@ TEST(ProgramIRTest, RejectsVertexTargetInFragmentStatement) {
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "position");
   builder.SetStage(ShaderStage::Fragment);
   const auto one = builder.CreateConstant(1.0f);
-  builder.Assign({vertexLocal, ""}, one);
+  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.Assign({vertexLocal, ""}, splat);
 
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
@@ -1269,6 +1274,107 @@ TEST(ProgramIRTest, StagesALoopExpressionInsideTheLoop) {
   EXPECT_NE(body.find("highp vec4 first = " + stagedName + ";\n"), std::string::npos);
   EXPECT_NE(body.find("highp vec4 second = " + stagedName + ";\n"), std::string::npos);
   EXPECT_EQ(body.find("pmApplyLuma("), body.rfind("pmApplyLuma("));
+}
+
+// The validator is the last line between a malformed emission and a shader that draws wrong or not
+// at all, so each rule below has a case that must be rejected. The builder rejects most of them
+// while recording; these tests read the validator's own messages, which fire on a tree the builder
+// could not produce.
+TEST(ProgramIRTest, RejectsAnAssignmentOfAnotherWidth) {
+  ProgramIRBuilder builder = {};
+  const auto local =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "value");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto pair = builder.CreateConstruct(SLType::Float2, {one, one});
+  ASSERT_NE(local, INVALID_VALUE_ID);
+  ASSERT_NE(pair, INVALID_VALUE_ID);
+
+  builder.Assign({local, ""}, pair);
+  EXPECT_NE(builder.Failure().find("components into"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAnOutputStoreOfAnotherType) {
+  ProgramIRBuilder builder = {};
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "output");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto rgb = builder.CreateConstruct(SLType::Float3, {one, one, one});
+  ASSERT_NE(rgb, INVALID_VALUE_ID);
+  builder.StoreOutput(output, rgb);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("writes a value of another type"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAVaryingStoreThatTargetsALocal) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto local =
+      builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "local");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto pair = builder.CreateConstruct(SLType::Float2, {one, one});
+  ASSERT_NE(local, INVALID_VALUE_ID);
+  builder.StoreVarying({local, ""}, pair);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("not a varying"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsADiscardInTheVertexStage) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto condition = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  ASSERT_NE(condition, INVALID_VALUE_ID);
+  builder.CreateDiscard(condition);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("belongs to the fragment stage"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAnAttributeReadInTheFragmentStage) {
+  ProgramIRBuilder builder = {};
+  const auto attribute = builder.AddAttribute({"inPosition", SLType::Float2, Precision::High, 0});
+  ASSERT_NE(attribute, INVALID_VALUE_ID);
+  builder.SetStage(ShaderStage::Fragment);
+  const auto coordinate = builder.CreateSwizzle(attribute, "xy");
+  ASSERT_NE(coordinate, INVALID_VALUE_ID);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("outside the stage that declared it"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto matrix = builder.CreateConstruct(
+      SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  const auto position = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto offset = builder.CreateConstruct(SLType::Float2, {one, one});
+  ASSERT_NE(matrix, INVALID_VALUE_ID);
+
+  const auto result =
+      builder.CreateCall(OperatorID::TransformPosition, {matrix, position, offset});
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("belongs to the vertex stage"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAValueWhoseTypeDiffersFromItsExpression) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto sum = builder.CreateBinary(IRBinaryOp::Add, one, one);
+  ASSERT_NE(sum, INVALID_VALUE_ID);
+
+  auto program = builder.IR();
+  program.values[sum].type = SLType::Float2;
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(program, &error));
+  EXPECT_NE(error.find("result type its value lacks"), std::string::npos);
 }
 
 }  // namespace tgfx

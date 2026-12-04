@@ -47,7 +47,15 @@ void AppendFloat(std::string* out, float value) {
   char buffer[kFloatTextSize] = {};
   std::snprintf(buffer, sizeof(buffer), "%.9g", value);
   const auto start = out->size();
-  out->append(buffer);
+  // snprintf follows LC_NUMERIC, so a locale whose decimal separator is not a dot spells a literal
+  // no shader language can read. Only the digits, the sign and the exponent markers are kept.
+  for (const char* character = buffer; *character != '\0'; ++character) {
+    const char c = *character;
+    const bool digit = c >= '0' && c <= '9';
+    const bool sign = c == '-' || c == '+';
+    const bool exponent = c == 'e' || c == 'E';
+    out->push_back(digit || sign || exponent ? c : '.');
+  }
   // A bare integer literal is an int in every text language; the suffix keeps the constant float.
   if (out->find_first_of(".eE", start) == std::string::npos) {
     out->append(".0");

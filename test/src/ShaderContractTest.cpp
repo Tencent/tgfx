@@ -130,6 +130,17 @@ TEST_F(ShaderContractTest, WritingEveryMemberClearsTheUnwrittenFlag) {
   EXPECT_FALSE(data->hasUnwrittenMembers());
 }
 
+TEST_F(ShaderContractTest, RejectsAShortWrite) {
+  // A write shorter than its member would leave the untouched bytes holding the previous draw's
+  // values, so the size must match exactly rather than merely not exceed the member.
+  data->setOwner(5);
+  std::array<float, 2> half = {0.0f, 1.0f};
+  data->setData("subset", half);
+
+  EXPECT_TRUE(data->hasUploadError());
+  EXPECT_NE(data->uploadErrorDetail().find("wrote 8 bytes into 16"), std::string::npos);
+}
+
 TEST_F(ShaderContractTest, WritingUnderTheWrongOwnerFailsAndStaysUnwritten) {
   // Owner 2 declares nothing: the write must fail the upload, not fall into owner 1's slot.
   data->setOwner(2);

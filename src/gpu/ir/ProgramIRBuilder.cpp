@@ -128,6 +128,9 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   attribute.location = nextAttributeLocation++;
   const auto id = InternValue(attribute.name, attribute.type, precision, IRValueKind::Attribute);
   attribute.value = id;
+  // An attribute exists in the vertex stage's input interface whatever stage is emitting when the
+  // declaration is recorded: the fragment stage has no attribute inputs to read it from.
+  ir.values[id].stage = ShaderStage::Vertex;
   ir.interface.attributes.push_back(std::move(attribute));
   return id;
 }
@@ -220,6 +223,10 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   cursor = uniform.offset + uniform.size;
   const auto id = InternValue(uniform.name, uniform.type, uniform.precision, IRValueKind::Uniform);
   uniform.value = id;
+  // The uniform's stage is the declaration's, not the emitter's: a program-level uniform such as
+  // RTAdjust is declared before the vertex stage starts emitting, and its value must still read as
+  // a vertex-stage resource.
+  ir.values[id].stage = uniform.stage;
   auto& block = EnsureUniformBlock(uniform.stage, uniform.binding);
   block.size = Std140AlignUp(cursor, 16);
   ir.interface.uniforms.push_back(std::move(uniform));
@@ -368,6 +375,12 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
   const auto* desc = FindOperator(op);
   if (desc == nullptr) {
     MarkFailed("a call names an operator the manifest does not carry");
+    return INVALID_VALUE_ID;
+  }
+  // A vertex-stage operator's body is only printed into the vertex shell, so calling it from the
+  // fragment stage would name a function the fragment shader does not carry.
+  if (desc->vertexStage && currentStage != ShaderStage::Vertex) {
+    MarkFailed("the operator '" + std::string(desc->debugName) + "' belongs to the vertex stage");
     return INVALID_VALUE_ID;
   }
   std::vector<SLType> argTypes = {};

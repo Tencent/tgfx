@@ -376,6 +376,10 @@ bool TypeCheckAssign(SLType dstType, const std::string& swizzle, SLType srcType,
   if (FamilyOf(selected) != FamilyOf(srcType)) {
     return Fail(error, "an assignment mixes an integer with a float value");
   }
+  if (TypeWidth(selected) != TypeWidth(srcType)) {
+    return Fail(error, "an assignment writes " + std::to_string(TypeWidth(srcType)) +
+                           " components into " + std::to_string(TypeWidth(selected)));
+  }
   return true;
 }
 
