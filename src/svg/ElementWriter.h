@@ -46,6 +46,7 @@
 namespace tgfx {
 
 class SVGExportContext;
+class TextureImageFilter;
 
 class ElementWriter {
  public:
@@ -189,12 +190,14 @@ class ElementWriter {
                                 const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                 Context* context, bool preserveSoftAlpha = false,
                                 const std::optional<Rect>& bound = std::nullopt,
-                                std::vector<PendingImage>* pendings = nullptr);
+                                std::vector<PendingImage>* pendings = nullptr,
+                                float textureUserScale = 1.0f);
   bool writeFilterPrimitives(const std::shared_ptr<ImageFilter>& imageFilter,
                              ElementWriter& filterElement,
                              const std::shared_ptr<SVGCustomWriter>& exportWriter,
                              const std::optional<Rect>& bound, Context* context,
-                             bool preserveSoftAlpha, std::vector<PendingImage>* pendings = nullptr);
+                             bool preserveSoftAlpha, std::vector<PendingImage>* pendings = nullptr,
+                             float textureUserScale = 1.0f);
   void callbackBlurImageFilter(const GaussianBlurImageFilter* filter,
                                const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                ElementWriter& filterElement);
@@ -204,6 +207,9 @@ class ElementWriter {
   void callbackInnerShadowImageFilter(const InnerShadowImageFilter* filter,
                                       const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                       ElementWriter& filterElement);
+  void callbackTextureImageFilter(const TextureImageFilter* filter,
+                                  const std::shared_ptr<SVGCustomWriter>& exportWriter,
+                                  ElementWriter& filterElement);
 
   void addHardAlphaElement();
   void addSoftAlphaElement();

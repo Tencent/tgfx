@@ -139,8 +139,8 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (_density == 0.0f) {
     return input;
   }
-  // contentBounds has already folded in the layer-local content offset, so its center directly
-  // matches the anchor used by NoiseStyle.
+  // contentBounds is the shared logical layer content size; its center matches NoiseStyle without
+  // moving with input clipping or tiling.
   Point shift = {contentBounds.centerX(), contentBounds.centerY()};
   auto noiseShader = buildAtShift(scale, shift);
   if (noiseShader == nullptr) {
