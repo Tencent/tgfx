@@ -59,9 +59,12 @@ class EGLWindow : public Window {
                                              std::shared_ptr<EGLDevice> sharedDevice);
 
   /**
-   * Makes the surface of this window the current draw surface of the shared device and then locks
-   * the device. Windows created from a shared device must be drawn through this method instead of
-   * Device::lockContext(), because one EGLContext is shared by every window.
+   * Locks the device with the surface of this window as the one its context draws into and
+   * presents. Windows created from a shared device must be drawn through this method, because
+   * Device::lockContext() makes the idle surface of the shared device current instead. The surface
+   * is requested for the calling thread only, so windows of one device can be locked from several
+   * threads: a thread that waits for the device still draws into its own window once it gets it.
+   * For a window that owns its device this is the same as locking the device.
    */
   Context* lockContext() override;
 
@@ -88,8 +91,8 @@ class EGLWindow : public Window {
 
  private:
   EGLNativeWindowType nativeWindow;
-  // The surface this window renders into and presents. It is the device's surface when the window
-  // owns its device, and a surface created from the shared device otherwise.
+  // The surface this window created from a shared device. It is null when the window owns its
+  // device and renders into the device's surface, which getEGLSurface() returns instead.
   EGLSurface eglSurface = nullptr;
   // Whether eglSurface was created by this window and must be destroyed with it.
   bool ownsSurface = false;

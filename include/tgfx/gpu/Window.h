@@ -51,17 +51,19 @@ class Window : public std::enable_shared_from_this<Window> {
   }
 
   /**
-   * Locks the Device of this window and returns its Context for drawing, or nullptr if the device
-   * is null or the context cannot be locked. Prefer this over Device::lockContext() when the
-   * window renders into a surface of its own: subclasses that own a presentation surface (for
-   * example an EGLWindow sharing one device with other windows) make that surface current before
-   * the device is locked, and release it again in unlock(). Each call must be paired with a call
-   * to unlock() on the same thread. The base implementation locks the device and does nothing else.
+   * Locks the Device of this window for drawing into the window and returns its Context. Returns
+   * nullptr if the window has no device or the context cannot be locked; the device is then left
+   * unlocked and unlock() must not be called. After a successful call, call unlock() on the same
+   * thread once the drawing is submitted. Prefer this over Device::lockContext() for drawing into
+   * a window: subclasses that present through a surface of their own, such as an EGLWindow created
+   * from a shared device, make that surface current while the device is locked. The base
+   * implementation only locks the device.
    */
   virtual Context* lockContext();
 
   /**
-   * Unlocks the device locked by lockContext(). The base implementation forwards to the device.
+   * Unlocks the device after a successful call to lockContext(). The base implementation unlocks
+   * the device.
    */
   virtual void unlock();
 

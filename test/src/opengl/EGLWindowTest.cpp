@@ -24,6 +24,9 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #endif
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ImageInfo.h"
@@ -148,6 +151,25 @@ class PresentRecordingWindow : public EGLWindow {
       : EGLWindow(std::move(device), nullptr) {
   }
 };
+
+// What a thread saw when it locked a window while another thread was holding the window's device.
+struct WindowLockProbe {
+  std::shared_ptr<EGLWindow> window = nullptr;
+  std::atomic<bool> started{false};
+  bool locked = false;
+  bool drawsIntoWindowSurface = false;
+};
+
+void LockWindowAndCheckSurface(WindowLockProbe* probe) {
+  probe->started = true;
+  auto context = probe->window->lockContext();
+  probe->locked = context != nullptr;
+  if (context == nullptr) {
+    return;
+  }
+  probe->drawsIntoWindowSurface = GetCurrentDrawSurface() == probe->window->eglSurface;
+  probe->window->unlock();
+}
 }  // namespace
 
 // A window created from a shared device only owns its own EGLSurface, created from the device's
@@ -289,7 +311,15 @@ TGFX_TEST(EGLWindowTest, LockDrawPresentUnlockOrder) {
   auto surface = Surface::MakeFrom(context, windowA);
   ASSERT_NE(surface, nullptr);
   surface->getCanvas()->clear(Color::Red());
-  context->flushAndSubmit(true);
+  // Reading pixels back submits the frame, which also presents it, so the pixels come from the
+  // window surface right before it is swapped.
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  uint8_t pixel[4] = {};
+  ASSERT_TRUE(surface->readPixels(info, pixel, 1, 1));
+  EXPECT_EQ(pixel[0], 255);
+  EXPECT_EQ(pixel[1], 0);
+  EXPECT_EQ(pixel[2], 0);
+  EXPECT_EQ(pixel[3], 255);
   EXPECT_TRUE(windowA->presented);
   EXPECT_EQ(windowA->presentedSurface, windowA->eglSurface);
   EXPECT_EQ(windowA->presentedContext, device->eglContext);
@@ -334,6 +364,59 @@ TGFX_TEST(EGLWindowTest, LockContextBindsWindowSurfaceWithPbufferFallback) {
   ASSERT_NE(idleContext, nullptr);
   EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
   device->unlock();
+}
+
+// A window that waits for a device held by another thread still draws into its own surface once it
+// gets the lock: unlocking the device on the holding thread must not change the surface the
+// waiting thread asked for.
+TGFX_TEST(EGLWindowTest, LockWaitingOnAnotherThreadKeepsWindowSurface) {
+  if (MakeTestNativeWindow(1, 1) == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto device = EGLDevice::MakeShared();
+  ASSERT_NE(device, nullptr);
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  auto window = EGLWindow::MakeFrom(nativeWindow, device);
+  ASSERT_NE(window, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  WindowLockProbe probe;
+  probe.window = window;
+  std::thread thread(LockWindowAndCheckSurface, &probe);
+  while (!probe.started) {
+    std::this_thread::yield();
+  }
+  // Gives the thread time to start waiting for the device, so that the unlock below happens while
+  // it waits. If it is late, it simply finds the device unlocked and the test still holds.
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  device->unlock();
+  thread.join();
+  EXPECT_TRUE(probe.locked);
+  EXPECT_TRUE(probe.drawsIntoWindowSurface);
+  probe.window = nullptr;
+  window = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
+}
+
+// A lock that fails because the device is lost must not leave the window surface behind, so the
+// device still makes its idle surface current when it locks itself to release its resources.
+TGFX_TEST(EGLWindowTest, FailedLockLeavesIdleSurface) {
+  if (MakeTestNativeWindow(1, 1) == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto device = EGLDevice::MakeShared();
+  ASSERT_NE(device, nullptr);
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  auto window = EGLWindow::MakeFrom(nativeWindow, device);
+  ASSERT_NE(window, nullptr);
+  device->_contextLost = true;
+  EXPECT_EQ(window->lockContext(), nullptr);
+  // GLDevice::releaseAll() locks the device this way when the device is destroyed.
+  ASSERT_TRUE(device->onLockContext());
+  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+  device->onUnlockContext();
+  window = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
 }
 
 }  // namespace tgfx

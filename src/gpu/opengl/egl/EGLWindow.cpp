@@ -87,13 +87,13 @@ EGLWindow::EGLWindow(std::shared_ptr<Device> device, std::shared_ptr<ColorSpace>
 }
 
 Context* EGLWindow::lockContext() {
-  auto eglDevice = static_cast<EGLDevice*>(getDevice().get());
-  if (eglDevice != nullptr) {
-    // Every window of a shared device draws with the same context, so the surface has to be
-    // chosen before the device is locked; the device restores its idle surface on unlock.
-    eglDevice->setCurrentSurface(getEGLSurface());
+  // A window that owns no surface renders into the surface of its device, which is the one the
+  // device makes current by itself.
+  if (!ownsSurface) {
+    return Window::lockContext();
   }
-  return Window::lockContext();
+  auto eglDevice = static_cast<EGLDevice*>(_device.get());
+  return eglDevice->lockContextWithSurface(eglSurface);
 }
 
 EGLWindow::~EGLWindow() {
