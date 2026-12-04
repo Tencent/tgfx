@@ -118,6 +118,9 @@ static bool IsWindowColorSpaceSupported(const std::shared_ptr<ColorSpace>& color
 #if defined(TGFX_USE_ANGLE)
   return false;
 #else
+  if (!ColorSpace::Equals(colorSpace.get(), ColorSpace::DisplayP3().get())) {
+    return false;
+  }
   auto eglGlobals = EGLGlobals::Get();
   const char* extensions = eglQueryString(eglGlobals->display, EGL_EXTENSIONS);
   return extensions != nullptr &&

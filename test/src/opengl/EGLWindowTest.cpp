@@ -137,6 +137,19 @@ class PresentRecordingWindow : public EGLWindow {
     return window;
   }
 
+  // Builds the window the way EGLWindow::MakeFrom(nativeWindow, sharedContext) does: the window
+  // creates a device of its own and renders into the device's surface.
+  static std::shared_ptr<PresentRecordingWindow> MakeFromSharedContext(
+      EGLNativeWindowType nativeWindow, EGLContext sharedContext) {
+    auto device = EGLDevice::MakeFrom(nativeWindow, sharedContext);
+    if (device == nullptr) {
+      return nullptr;
+    }
+    auto window = std::shared_ptr<PresentRecordingWindow>(new PresentRecordingWindow(device));
+    window->nativeWindow = nativeWindow;
+    return window;
+  }
+
   void onPresent(Context* context) override {
     presented = true;
     presentedSurface = GetCurrentDrawSurface();
@@ -342,6 +355,161 @@ TGFX_TEST(EGLWindowTest, MakeFromSharedContextCreatesIndependentDevice) {
   EXPECT_NE(deviceA->eglContext, shared->eglContext);
   EXPECT_EQ(deviceA->shareContext, shared->eglContext);
   EXPECT_EQ(deviceB->shareContext, shared->eglContext);
+}
+
+// A window from the shared context overload owns no surface: it renders into the window surface of
+// the device it creates, that device cannot be shared with other windows, and the window releases
+// the device with itself.
+TGFX_TEST(EGLWindowTest, MakeFromSharedContextUsesDeviceSurface) {
+  auto globals = EGLGlobals::Get();
+  ASSERT_NE(globals->display, nullptr);
+  auto nativeWindow = MakeTestNativeWindow(64, 48);
+  if (nativeWindow == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto window = EGLWindow::MakeFrom(nativeWindow, nullptr);
+  ASSERT_NE(window, nullptr);
+  EXPECT_FALSE(window->ownsSurface);
+  EXPECT_EQ(window->eglSurface, nullptr);
+  auto device = std::static_pointer_cast<EGLDevice>(window->getDevice());
+  ASSERT_NE(device, nullptr);
+  ASSERT_NE(device->eglSurface, nullptr);
+  EXPECT_EQ(window->getEGLSurface(), device->eglSurface);
+  EXPECT_EQ(GetSurfaceConfig(globals->display, device->eglSurface), globals->windowConfig);
+  auto size = GetSurfaceSize(globals->display, device->eglSurface);
+  EXPECT_EQ(size.width, 64);
+  EXPECT_EQ(size.height, 48);
+  EXPECT_EQ(device->shareContext, nullptr);
+  EXPECT_EQ(device->eglConfig, nullptr);
+  auto otherNativeWindow = MakeTestNativeWindow(32, 32);
+  EXPECT_EQ(EGLWindow::MakeFrom(otherNativeWindow, device), nullptr);
+  ReleaseTestNativeWindow(otherNativeWindow);
+  std::weak_ptr<EGLDevice> weakDevice = device;
+  device = nullptr;
+  window = nullptr;
+  EXPECT_TRUE(weakDevice.expired());
+  ReleaseTestNativeWindow(nativeWindow);
+}
+
+// Locking a window from the shared context overload, through its device as existing callers do or
+// through the window, makes the device's window surface current, whatever shared windows were
+// locked before or around it on the same thread.
+TGFX_TEST(EGLWindowTest, MakeFromSharedContextLocksDeviceSurface) {
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  if (nativeWindow == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto sharedNativeWindow = MakeTestNativeWindow(16, 16);
+  auto window = EGLWindow::MakeFrom(nativeWindow, nullptr);
+  ASSERT_NE(window, nullptr);
+  auto device = std::static_pointer_cast<EGLDevice>(window->getDevice());
+  auto sharedDevice = EGLDevice::MakeShared();
+  ASSERT_NE(sharedDevice, nullptr);
+  auto sharedWindow = EGLWindow::MakeFrom(sharedNativeWindow, sharedDevice);
+  ASSERT_NE(sharedWindow, nullptr);
+
+  ASSERT_NE(device->lockContext(), nullptr);
+  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+  EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+  device->unlock();
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+
+  ASSERT_NE(window->lockContext(), nullptr);
+  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+  EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+  window->unlock();
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+
+  ASSERT_NE(sharedWindow->lockContext(), nullptr);
+  sharedWindow->unlock();
+  ASSERT_NE(device->lockContext(), nullptr);
+  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+  device->unlock();
+
+  ASSERT_NE(sharedWindow->lockContext(), nullptr);
+  auto nestedContext = device->lockContext();
+  EXPECT_NE(nestedContext, nullptr);
+  if (nestedContext != nullptr) {
+    EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+    EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+    device->unlock();
+  }
+  EXPECT_EQ(GetCurrentDrawSurface(), sharedWindow->eglSurface);
+  EXPECT_EQ(eglGetCurrentContext(), sharedDevice->eglContext);
+  sharedWindow->unlock();
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+
+  sharedWindow = nullptr;
+  window = nullptr;
+  device = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
+  ReleaseTestNativeWindow(sharedNativeWindow);
+}
+
+// A window from the shared context overload, locked through its device as existing callers do,
+// draws into the device's window surface and presents that surface while the device is locked.
+// Nothing is asserted while the device is locked: returning early would leave it locked, and
+// destroying a locked device deadlocks.
+TGFX_TEST(EGLWindowTest, MakeFromSharedContextPresentsDeviceSurface) {
+  auto nativeWindow = MakeTestNativeWindow(48, 32);
+  if (nativeWindow == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto window = PresentRecordingWindow::MakeFromSharedContext(nativeWindow, nullptr);
+  ASSERT_NE(window, nullptr);
+  auto device = std::static_pointer_cast<EGLDevice>(window->getDevice());
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  EXPECT_NE(surface, nullptr);
+  if (surface != nullptr) {
+    EXPECT_EQ(surface->width(), 48);
+    EXPECT_EQ(surface->height(), 32);
+    surface->getCanvas()->clear(Color::Red());
+    auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    uint8_t pixel[4] = {};
+    EXPECT_TRUE(surface->readPixels(info, pixel, 1, 1));
+    EXPECT_EQ(pixel[0], 255);
+    EXPECT_EQ(pixel[1], 0);
+    EXPECT_EQ(pixel[2], 0);
+    EXPECT_EQ(pixel[3], 255);
+  }
+  EXPECT_TRUE(window->presented);
+  EXPECT_EQ(window->presentedSurface, device->eglSurface);
+  EXPECT_EQ(window->presentedContext, device->eglContext);
+  device->unlock();
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+  surface = nullptr;
+  window = nullptr;
+  device = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
+}
+
+// While a device made by the shared context overload is locked, EGLWindow::Current() returns a
+// window on that device that renders into its window surface. Once the device is unlocked nothing
+// is current, and it returns nullptr.
+TGFX_TEST(EGLWindowTest, CurrentReturnsWindowOfLockedDevice) {
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  if (nativeWindow == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto window = EGLWindow::MakeFrom(nativeWindow, nullptr);
+  ASSERT_NE(window, nullptr);
+  auto device = std::static_pointer_cast<EGLDevice>(window->getDevice());
+  ASSERT_NE(device->lockContext(), nullptr);
+  auto current = EGLWindow::Current();
+  EXPECT_NE(current, nullptr);
+  if (current != nullptr) {
+    EXPECT_EQ(current->getDevice(), device);
+    EXPECT_FALSE(current->ownsSurface);
+    EXPECT_EQ(current->getEGLSurface(), device->eglSurface);
+  }
+  device->unlock();
+  EXPECT_EQ(EGLWindow::Current(), nullptr);
+  current = nullptr;
+  window = nullptr;
+  device = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
 }
 
 // A window locks its own surface, draws into it, presents it while the device is still locked and
