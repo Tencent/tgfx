@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "BufferImage.h"
+#include <algorithm>
 #include "core/PixelBuffer.h"
 #include "core/PixelBufferCodec.h"
 #include "core/ScaledImageGenerator.h"
@@ -50,6 +51,9 @@ ISize BufferImage::getRasterizedSize(float scale) const {
   if (imageBuffer->isPixelBuffer()) {
     auto codec = PixelBufferCodec::Make(std::static_pointer_cast<PixelBuffer>(imageBuffer));
     auto [scaleWidth, scaleHeight] = codec->getScaledDimensions(scale);
+    // Rounding at a small scale can reduce a nonempty image's shorter edge to zero.
+    scaleWidth = std::max(1, scaleWidth);
+    scaleHeight = std::max(1, scaleHeight);
     if (scaleWidth < imageBuffer->width() && scaleHeight < imageBuffer->height()) {
       return ISize::Make(scaleWidth, scaleHeight);
     }
