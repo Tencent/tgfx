@@ -3772,8 +3772,10 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     referencePanel->setLayerStyles({});
     referenceList.render(referenceSurface.get());
     auto referenceRect = Rect::MakeWH(800, 500);
-    referenceList.drawRootLayer(referenceSurface.get(), referenceRect, Matrix::MakeScale(1.5f),
-                                true, nullptr, nullptr);
+    auto referenceView = Matrix::MakeScale(1.5f);
+    referenceView.postTranslate(30.0f, -20.0f);
+    referenceList.drawRootLayer(referenceSurface.get(), referenceRect, referenceView, true, nullptr,
+                                nullptr);
 
     DisplayList cachedList;
     ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
@@ -3792,8 +3794,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     cachedList.drawRootLayer(cachedSurface.get(), cachedRect, Matrix::MakeScale(1.0f), true,
                              nullptr, &cache);
     EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
-    cachedList.drawRootLayer(cachedSurface.get(), cachedRect, Matrix::MakeScale(1.5f), true,
-                             nullptr, &cache);
+    cachedList.drawRootLayer(cachedSurface.get(), cachedRect, referenceView, true, nullptr, &cache);
     EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
 
     auto rebuilt = ReadSurfacePixels(referenceSurface.get());
