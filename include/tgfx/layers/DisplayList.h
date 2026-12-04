@@ -480,7 +480,8 @@ class DisplayList {
    * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
    * `viewMatrix`, which maps the layer space to those pixels; a tile passes its own raster scale so
    * the snapshot density matches the tile it is drawn into. The layers drawn are culled to the
-   * footprints those styles sample inside it.
+   * footprints those styles sample inside it. `cache` carries one 3D fragment sequence across the
+   * capture and consume passes of a render.
    */
   std::unique_ptr<BackgroundSnapshotMap> captureBackgrounds(Surface* surface,
                                                             const std::vector<Rect>& renderRects,

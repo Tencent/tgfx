@@ -66,9 +66,7 @@ class Compositor3DBackgroundSource : public BackgroundSource {
 
 static Rect PolygonScreenBounds(const DrawPolygon3D* polygon) {
   const auto& points = polygon->points();
-  if (points.empty()) {
-    return {};
-  }
+  DEBUG_ASSERT(!points.empty());
   auto left = points.front().x;
   auto top = points.front().y;
   auto right = left;
@@ -120,16 +118,18 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   // samples.
   const Rect compositorViewport = Rect::MakeWH(static_cast<float>(_compositor->width()),
                                                static_cast<float>(_compositor->height()));
+  struct PassNodeState {
+    const PendingNode* pendingNode = nullptr;
+    Matrix3D localToCompositor = {};
+    RasterInfo rasterInfo = {};
+    bool hasRasterInfo = false;
+  };
   const FragmentSequence* sequence = nullptr;
   if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
     sequence = args.fragmentSequenceCache->find(_rootLayer);
   }
-  std::unordered_map<Layer*, RasterInfo> layerRasterInfo;
-  std::unordered_map<Layer*, const PendingNode*> currentNodes;
-  std::unordered_map<Layer*, Matrix3D> localToCompositorMap;
-  layerRasterInfo.reserve(_pendingNodes.size());
-  currentNodes.reserve(_pendingNodes.size());
-  localToCompositorMap.reserve(_pendingNodes.size());
+  std::unordered_map<Layer*, PassNodeState> passNodes;
+  passNodes.reserve(_pendingNodes.size());
   for (const auto& node : _pendingNodes) {
     Matrix3D localToCompositor = node.transform;
     localToCompositor.postScale(_contentScale, _contentScale, 1.0f);
@@ -137,19 +137,20 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     if (Matrix3DUtils::IsRectBehindCamera(node.localBounds, localToCompositor)) {
       continue;
     }
-    currentNodes.emplace(node.layer, &node);
-    localToCompositorMap.emplace(node.layer, localToCompositor);
+    auto& passNode = passNodes[node.layer];
+    passNode.pendingNode = &node;
+    passNode.localToCompositor = localToCompositor;
     RasterInfo info;
-    Rect rasterBounds = {};
     if (ComputeRasterInfo(localToCompositor, node.localBounds, compositorViewport, _contentScale,
                           &info)) {
-      layerRasterInfo.emplace(node.layer, info);
-      rasterBounds = info.visibleLocal;
+      passNode.rasterInfo = info;
+      passNode.hasRasterInfo = true;
     }
     if (sequence == nullptr) {
       // BSP geometry must not depend on the compositor viewport. Clipping a polygon to a tile
       // changes which finite edges exist, so the same layer can split in a different order per
       // tile. Only the raster image is clipped to the visible footprint.
+      auto rasterBounds = passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : Rect{};
       _compositor->addPolygon(node.layer, node.localBounds, rasterBounds, localToCompositor,
                               node.depth, node.alpha, node.antialiasing);
     }
@@ -161,19 +162,16 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     polygons.reserve(sequence->fragments.size());
     auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
     for (const auto& fragment : sequence->fragments) {
-      auto nodeIt = currentNodes.find(fragment.layer());
-      if (nodeIt == currentNodes.end()) {
+      auto nodeIt = passNodes.find(fragment.layer());
+      if (nodeIt == passNodes.end() || !nodeIt->second.hasRasterInfo) {
         polygons.emplace_back();
         continue;
       }
-      auto matrixIt = localToCompositorMap.find(fragment.layer());
-      DEBUG_ASSERT(matrixIt != localToCompositorMap.end());
-      auto infoIt = layerRasterInfo.find(fragment.layer());
-      auto rasterBounds = infoIt != layerRasterInfo.end() ? infoIt->second.visibleLocal : Rect{};
-      const auto& node = *nodeIt->second;
-      polygons.push_back(fragment.forPass(matrixIt->second, rasterBounds, node.alpha,
-                                          node.antialiasing, _contentScale, renderOrigin,
-                                          sequence->baseScale, sequence->baseOrigin));
+      const auto& passNode = nodeIt->second;
+      polygons.push_back(
+          fragment.forPass(passNode.localToCompositor, passNode.rasterInfo.visibleLocal,
+                           passNode.pendingNode->alpha, passNode.pendingNode->antialiasing,
+                           _contentScale, renderOrigin, sequence->baseScale, sequence->baseOrigin));
     }
     fragments = &_compositor->adoptTraversal(std::move(polygons));
   } else {
@@ -241,6 +239,10 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
       continue;
     }
     auto* layer = fragment->layer();
+    auto nodeIt = passNodes.find(layer);
+    if (nodeIt == passNodes.end() || !nodeIt->second.hasRasterInfo) {
+      continue;
+    }
     // Layers carrying BackgroundBlur must raster per-fragment because each BSP slice samples a
     // different mid-traversal compositor state; cached images would drift from what the consume
     // pass expects. Plain layers keep the shared cache for cheap re-use across split fragments.
@@ -249,17 +251,13 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     float rasterAlpha = fragment->rasterAlpha();
     auto worldIt = layerLocalToWorld.find(layer);
     Matrix localToWorld = worldIt != layerLocalToWorld.end() ? worldIt->second : Matrix::I();
-    auto infoIt = layerRasterInfo.find(layer);
-    if (infoIt == layerRasterInfo.end()) {
-      continue;
-    }
     auto fragmentBounds = PolygonScreenBounds(fragment);
     if (!fragmentBounds.intersect(compositorViewport)) {
-      // The fragment is outside this compositor target. Its snapshot entry stays empty and no
-      // later fragment can sample it because its pixels are outside the target.
+      // This target cannot display the fragment, so it records no raster or snapshot. The stable
+      // fragment index keeps the snapshots of all other fragments aligned.
       continue;
     }
-    const RasterInfo& info = infoIt->second;
+    const RasterInfo& info = nodeIt->second.rasterInfo;
     leafArgs.backgroundFragmentIndex = static_cast<uint32_t>(fragmentIndex + 1);
     auto blendMode = layer->blendMode();
     std::shared_ptr<Image> image;

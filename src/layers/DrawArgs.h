@@ -75,9 +75,10 @@ class DrawArgs {
   // layer style source, 3D entry). nullptr falls back to NoOp in DispatchOrSkip.
   BackgroundHandler* backgroundHandler = nullptr;
 
-  // Set while rasterizing one BSP fragment of a 3D subtree. Fragments use stable traversal indices
-  // so a tiled consumer can skip fragments outside its viewport without shifting the snapshot
-  // entry another fragment reads. Zero means the normal dispatch-order path used outside 3D.
+  // Set while rasterizing one BSP fragment of a 3D subtree. When a render-level sequence cache is
+  // present, its fragment index stays stable across passes, so a tile can skip fragments outside
+  // its viewport without shifting another fragment's snapshot. Zero means the normal dispatch-order
+  // path used outside 3D.
   uint32_t backgroundFragmentIndex = 0;
 
   // Fragment sequences built in the current render. Null when these args were not created by a

@@ -31,7 +31,7 @@ class Layer;
 
 /**
  * DrawPolygon3D represents a splittable 3D polygon for BSP tree processing.
- * It stores transformed 3D vertices in screen space and supports splitting by other polygons.
+ * It stores transformed 3D vertices in compositor space and supports splitting by other polygons.
  * The polygon references a Layer* whose rasterized image is supplied externally during compositing
  * — the polygon itself does not own the image.
  */

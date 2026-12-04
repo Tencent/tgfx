@@ -143,7 +143,7 @@ void Context3DCompositor::addPolygon(Layer* layer, const Rect& localBounds,
 
 void Context3DCompositor::drawPolygon(const DrawPolygon3D* polygon,
                                       const std::shared_ptr<Image>& image) {
-  if (polygon == nullptr || image == nullptr) {
+  if (image == nullptr) {
     return;
   }
   if (!polygon->isSplit()) {

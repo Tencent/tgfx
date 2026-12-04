@@ -18,8 +18,7 @@
 
 #pragma once
 
-#include <deque>
-#include <utility>
+#include <unordered_map>
 #include <vector>
 #include "DrawPolygon3D.h"
 #include "tgfx/core/Point.h"
@@ -48,8 +47,8 @@ class FragmentSequenceCache {
   void store(const Layer* root, FragmentSequence sequence);
 
  private:
-  // A deque keeps references stable while a nested 3D context appends another sequence.
-  std::deque<std::pair<const Layer*, FragmentSequence>> _sequences = {};
+  // References to unordered_map values remain stable while nested contexts insert other sequences.
+  std::unordered_map<const Layer*, FragmentSequence> _sequences = {};
 };
 
 }  // namespace tgfx

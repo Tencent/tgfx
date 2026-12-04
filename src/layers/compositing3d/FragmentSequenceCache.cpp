@@ -21,19 +21,12 @@
 namespace tgfx {
 
 const FragmentSequence* FragmentSequenceCache::find(const Layer* root) const {
-  for (const auto& sequence : _sequences) {
-    if (sequence.first == root) {
-      return &sequence.second;
-    }
-  }
-  return nullptr;
+  auto it = _sequences.find(root);
+  return it == _sequences.end() ? nullptr : &it->second;
 }
 
 void FragmentSequenceCache::store(const Layer* root, FragmentSequence sequence) {
-  if (find(root) != nullptr) {
-    return;
-  }
-  _sequences.emplace_back(root, std::move(sequence));
+  _sequences.try_emplace(root, std::move(sequence));
 }
 
 }  // namespace tgfx

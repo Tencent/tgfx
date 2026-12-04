@@ -290,8 +290,8 @@ class BackgroundConsumer : public BackgroundHandler {
  private:
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
-  // Per-consumer read cursors. The key includes the 3D fragment index, so a shared map can be
-  // consumed by multiple tile consumers without cursor interference.
+  // Per-consumer read cursors. The key includes the 3D fragment index, so skipping a fragment
+  // outside a tile does not advance another fragment's cursor.
   std::unordered_map<BackgroundSnapshotKey, std::size_t, BackgroundSnapshotKeyHash> readCursors;
 };
 

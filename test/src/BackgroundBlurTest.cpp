@@ -96,22 +96,10 @@ Matrix3D MatrixFromRows(float m00, float m01, float m02, float m03, float m10, f
                         float m13, float m20, float m21, float m22, float m23, float m30, float m31,
                         float m32, float m33) {
   Matrix3D matrix = {};
-  matrix.setRowColumn(0, 0, m00);
-  matrix.setRowColumn(0, 1, m01);
-  matrix.setRowColumn(0, 2, m02);
-  matrix.setRowColumn(0, 3, m03);
-  matrix.setRowColumn(1, 0, m10);
-  matrix.setRowColumn(1, 1, m11);
-  matrix.setRowColumn(1, 2, m12);
-  matrix.setRowColumn(1, 3, m13);
-  matrix.setRowColumn(2, 0, m20);
-  matrix.setRowColumn(2, 1, m21);
-  matrix.setRowColumn(2, 2, m22);
-  matrix.setRowColumn(2, 3, m23);
-  matrix.setRowColumn(3, 0, m30);
-  matrix.setRowColumn(3, 1, m31);
-  matrix.setRowColumn(3, 2, m32);
-  matrix.setRowColumn(3, 3, m33);
+  matrix.setRow(0, {m00, m01, m02, m03});
+  matrix.setRow(1, {m10, m11, m12, m13});
+  matrix.setRow(2, {m20, m21, m22, m23});
+  matrix.setRow(3, {m30, m31, m32, m33});
   return matrix;
 }
 
@@ -3545,15 +3533,16 @@ struct FragmentBlurRender {
   PMColor anchor = {};
 };
 
+static Point FragmentBlurOffset(float scale) {
+  constexpr Point Anchor = {200, 180};
+  return Point::Make(Anchor.x / scale - Anchor.x + 40.0f, Anchor.y / scale - Anchor.y + 40.0f);
+}
+
 static FragmentBlurRender RenderFragmentBlur(Surface* surface, float zoom, bool tiled,
                                              const std::vector<float>& zoomSteps) {
   DisplayList list;
   list.setBackgroundColor(Color::FromRGBA(15, 20, 30, 255));
   MakeSplitFragmentBlurScene(&list);
-  const Point anchor = Point::Make(200, 180);
-  auto offsetFor = [&](float scale) {
-    return Point::Make(anchor.x / scale - anchor.x + 40.0f, anchor.y / scale - anchor.y + 40.0f);
-  };
   list.setRenderMode(tiled ? RenderMode::Tiled : RenderMode::Direct);
   if (tiled) {
     list.setTileUpdateMode(TileUpdateMode::Smooth);
@@ -3568,7 +3557,7 @@ static FragmentBlurRender RenderFragmentBlur(Surface* surface, float zoom, bool 
       if (step <= 1.0f || step > zoom + 0.001f) {
         continue;
       }
-      auto offset = offsetFor(step);
+      auto offset = FragmentBlurOffset(step);
       list.setZoomScale(step);
       list.setContentOffset(offset.x, offset.y);
       for (int frame = 0; frame < 128 && (frame < 2 || list.hasContentChanged()); ++frame) {
@@ -3576,7 +3565,7 @@ static FragmentBlurRender RenderFragmentBlur(Surface* surface, float zoom, bool 
       }
     }
   } else {
-    auto offset = offsetFor(zoom);
+    auto offset = FragmentBlurOffset(zoom);
     list.setZoomScale(zoom);
     list.setContentOffset(offset.x, offset.y);
     list.render(surface);
@@ -3648,6 +3637,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
     DisplayList tiled;
     ConfigureFragmentSequenceScene(&tiled, RenderMode::Tiled);
     EXPECT_EQ(RenderFragmentSequenceBuilds(&tiled, surface.get()), 1u);
+    EXPECT_GT(tiled.totalTileCount, 1);
 
     DisplayList direct;
     ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);
