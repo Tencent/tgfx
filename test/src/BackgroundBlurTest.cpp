@@ -1294,6 +1294,71 @@ TGFX_TEST(BackgroundBlurTest, BackgroundBlur3DLayer) {
   EXPECT_TRUE(Baseline::Compare(surface, "BackgroundBlurTest/BackgroundBlur3DLayer_Nested3D"));
 }
 
+TGFX_TEST(BackgroundBlurTest, DirectPreserve3DBackdropCapture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 500, 400);
+  ASSERT_NE(surface, nullptr);
+
+  auto root = Layer::Make();
+  root->setPreserve3D(true);
+
+  auto background = SolidLayer::Make();
+  background->setColor(Color::FromRGBA(59, 130, 246, 255));
+  background->setWidth(300);
+  background->setHeight(200);
+  root->addChild(background);
+
+  auto accent = SolidLayer::Make();
+  accent->setColor(Color::FromRGBA(239, 68, 68, 255));
+  accent->setWidth(60);
+  accent->setHeight(60);
+  accent->setMatrix3D(Matrix3D::MakeTranslate(120, 70, 5));
+  root->addChild(accent);
+
+  Path panelPath;
+  panelPath.addRoundRect(Rect::MakeWH(150, 80), 10, 10);
+  auto panel = ShapeLayer::Make();
+  panel->setPath(panelPath);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 255, 255, 51)));
+  panel->setMatrix3D(Matrix3D::MakeTranslate(80, 60, 20));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(8, 8)});
+  root->addChild(panel);
+
+  DisplayList list;
+  list.root()->addChild(root);
+
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::FromRGBA(15, 20, 30, 255));
+  canvas->scale(2.0f, 2.0f);
+  root->draw(canvas, 1.0f);
+
+  Bitmap bitmap(500, 400, false, false, surface->colorSpace());
+  Pixmap pixmap(bitmap);
+  ASSERT_TRUE(surface->readPixels(pixmap.info(), pixmap.writablePixels()));
+  const auto* pixels = static_cast<const uint8_t*>(pixmap.pixels());
+  auto sample = [&](int x, int y) {
+    auto offset = static_cast<size_t>((y * 500 + x) * 4);
+    return std::array<uint8_t, 4>{pixels[offset], pixels[offset + 1], pixels[offset + 2],
+                                  pixels[offset + 3]};
+  };
+
+  // The panel crosses the accent's left edge. Direct 3D drawing must capture the backdrop, or
+  // the panel samples nothing and leaves a hard red edge.
+  const auto blendedEdge = sample(240, 200);
+  EXPECT_GT(blendedEdge[2], 140);
+  EXPECT_LT(blendedEdge[0], 225);
+
+  const auto accentCenter = sample(300, 200);
+  EXPECT_GT(accentCenter[0], 220);
+  EXPECT_LT(accentCenter[1], 150);
+
+  const auto backgroundFill = sample(480, 200);
+  EXPECT_LT(backgroundFill[0], 100);
+  EXPECT_GT(backgroundFill[2], 200);
+}
+
 TGFX_TEST(BackgroundBlurTest, BackgroundBlurWithDropShadow) {
   ContextScope scope;
   auto context = scope.getContext();

@@ -942,12 +942,13 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
     }
   }
 
-  // Capture pass — only when this layer or descendants have Background-sourced styles. Disabled
-  // in 3D subtrees. Requires a GPU context; on picture-canvas paths the capture is skipped and
-  // the consumer falls back to on-the-fly synthesis (signalled by passing a null snapshot map).
+  // Capture pass — only when this layer or descendants have Background-sourced styles. Requires
+  // a GPU context; on picture-canvas paths the capture is skipped and the consumer falls back to
+  // on-the-fly synthesis (signalled by passing a null snapshot map). Preserve-3D layers use the
+  // same path; the per-fragment 3D compositor consumes the captured snapshots.
   BackgroundSnapshotMap snapshotMap = {};
   BackgroundSnapshotMap* snapshotsPtr = nullptr;
-  bool needBackground = canInvert && !canPreserve3D() && hasBackgroundStyle(alpha);
+  bool needBackground = canInvert && hasBackgroundStyle(alpha);
   if (needBackground && context != nullptr) {
     auto rectForDraw = maxBackgroundOutset > 0.0f ? clippedBounds : bounds;
     Matrix backgroundMatrix = canvas->getMatrix();
