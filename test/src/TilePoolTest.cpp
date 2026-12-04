@@ -1237,4 +1237,140 @@ TGFX_TEST(TilePoolTest, FallbackLevelCountFollowsTheBudget) {
   EXPECT_EQ(ComputeTreeLevelCount(100, 120, 10), 0);
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, TileBudgetZeroDrawsEveryPickedGridTile) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->setTileBudget(0, 0);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->render(surface.get());
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(
+      EXPECT_EQ(CountTilesAtScale(displayList->tilePool.get(), displayList->zoomScale()), 4u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, TileBudgetDrawsOneGridTilePerFrame) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->render(surface.get());
+  displayList->setTileBudget(0, 0);
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  ASSERT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+
+  // Every tile exceeds this budget, so each still frame only draws the grid tile it always draws,
+  // and the cells of the dropped ones keep showing the tree levels.
+  displayList->setTileBudget(0.0001f, 0);
+  size_t gridCount = 0;
+  TGFX_PRIVATE_ACCESS(gridCount =
+                          CountTilesAtScale(displayList->tilePool.get(), displayList->zoomScale()));
+  for (int i = 0; i < 4; ++i) {
+    displayList->render(surface.get());
+    EXPECT_TRUE(displayList->hasContentChanged());
+    EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+    TGFX_PRIVATE_ACCESS(
+        auto count = CountTilesAtScale(displayList->tilePool.get(), displayList->zoomScale());
+        EXPECT_EQ(count, gridCount + 1); gridCount = count);
+  }
+  for (int i = 0; i < 300 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+  }
+  EXPECT_FALSE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(
+      EXPECT_EQ(CountTilesAtScale(displayList->tilePool.get(), displayList->zoomScale()), 4u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, TileBudgetLeavesUnaffordableBaseTilesToTheBackground) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->setTileBudget(0.0001f, 0);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  // The first frame has no atlas to fall back on, so its tiles are always drawn.
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+
+  // Nothing covers the cells after the zoom, and the coarsest level does not fit the budget, so
+  // the cells show the background until the still frames fill the grid.
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_WHITE);
+  EXPECT_TRUE(displayList->hasContentChanged());
+  for (int i = 0; i < 4; ++i) {
+    displayList->render(surface.get());
+  }
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_RED);
+}
+
+// Renders a red backdrop under `panelCount` background blur panels, then zooms out so the cells are
+// covered by nothing but the coarsest level, and returns the pixel at the center of the surface.
+static uint32_t RenderBaseTileUnderBlurPanels(Context* context, int panelCount) {
+  auto surface = Surface::Make(context, 512, 512);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  // Only the switch limit applies, so the footprint estimate alone decides.
+  displayList->setTileBudget(0, 250);
+  displayList->setBackgroundColor(Color::White());
+  auto root = displayList->root();
+  root->addChild(MakeSolid(4096, 4096, Color::Red()));
+  for (int i = 0; i < panelCount; ++i) {
+    auto shape = ShapeLayer::Make();
+    Path path = {};
+    path.addRect(Rect::MakeWH(40, 40));
+    shape->setPath(path);
+    shape->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 2)));
+    shape->setMatrix(Matrix::MakeTrans(static_cast<float>(20 + (i % 8) * 60),
+                                       static_cast<float>(20 + (i / 8) * 60)));
+    shape->setLayerStyles({BackgroundBlurStyle::Make(40, 40)});
+    auto group = Layer::Make();
+    group->addChild(shape);
+    root->addChild(group);
+  }
+  displayList->render(surface.get());
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  return ReadPixel(surface, 256, 256);
+}
+
+TGFX_TEST(TilePoolTest, TileBudgetEstimatesBaseTilesFromFootprints) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  // One footprint fits the switch limit, so the coarsest level is drawn.
+  EXPECT_EQ(RenderBaseTileUnderBlurPanels(context, 1), OPAQUE_RED);
+  // Forty footprints are estimated at far more switches than the limit, so the tile is dropped
+  // before it captures anything, and the cells keep the background color.
+  EXPECT_EQ(RenderBaseTileUnderBlurPanels(context, 40), OPAQUE_WHITE);
+}
+
 }  // namespace tgfx

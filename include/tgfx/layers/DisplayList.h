@@ -19,6 +19,8 @@
 #pragma once
 
 #include <deque>
+#include <unordered_map>
+#include <utility>
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/Layer.h"
 
@@ -410,6 +412,10 @@ class DisplayList {
   int _maxTilesRefinedPerFrame = 5;
   float _tileBudgetTimeMs = 5.0f;
   int _tileBudgetRTSwitches = 250;
+  // Frames in a row that had optional tiles other than base tiles but drew none of them.
+  int budgetStarveFrames = 0;
+  // Last measured cost of a base tile by tree level: milliseconds and render target switches.
+  std::unordered_map<int, std::pair<double, double>> baseCosts = {};
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;
@@ -452,8 +458,12 @@ class DisplayList {
   std::vector<DrawTask> collectScreenTasks(const Surface* surface, std::vector<DrawTask>* tileTasks,
                                            std::vector<Rect>* skippedRects);
 
+  std::vector<DrawTask> assembleScreenTasks(const Surface* surface,
+                                            std::vector<Rect>* skippedRects);
+
   size_t rasterizeTreeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
-                            TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks);
+                            TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
+                            bool base = false);
 
   std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
 
@@ -469,11 +479,13 @@ class DisplayList {
   bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const;
 
   void captureBackgroundsByScale(Surface* surface, const std::vector<DrawTask>& tileTasks,
-                                 std::vector<ScaleCapture>* scaleCaptures) const;
+                                 std::vector<ScaleCapture>* scaleCaptures,
+                                 bool skipOptional = false) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
                                   const std::vector<ScaleCapture>& scaleCaptures, Surface* surface,
-                                  float zoomScale);
+                                  float zoomScale, const TileBudgetClock& budget,
+                                  std::vector<DrawTask>* droppedTasks);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
@@ -505,6 +517,12 @@ class DisplayList {
 
   static bool HasVisibleBackgroundStyle(const Layer* layer, const Rect& unionRect,
                                         const std::vector<Rect>& rects, float scale);
+
+  /**
+   * Returns the footprints captureBackgrounds() culls against when it captures drawRect alone, or
+   * an empty list when that capture would produce nothing.
+   */
+  std::vector<Rect> collectCaptureFootprints(const Rect& drawRect, const Matrix& viewMatrix) const;
 
   /**
    * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
