@@ -82,12 +82,6 @@ struct TagTraits<Texture2DRect> {
   static constexpr SLType kType = SLType::Texture2DRectSampler;
 };
 
-// The tag's precision, for the mirror table's third column.
-template <typename Tag>
-struct TagPrecision {
-  static constexpr Precision value = Precision::Default;
-};
-
 // The C++ parameter type the mirror's Emit takes for a tag: Int1 bakes into a constant, so
 // its parameter is a plain int; every other tag passes a typed value.
 template <typename Tag>
@@ -266,7 +260,6 @@ inline std::array<Value<Tag>, N> TypedValues(ProgramIRBuilder* ir, const ValueID
 struct OpParam {
   const char* name = "";
   SLType type = SLType::Void;
-  Precision precision = Precision::Default;
 };
 
 // The body side of one parameter: a typed value passes its id; an int bakes into a constant.
@@ -286,7 +279,7 @@ inline ValueID EmitArg(ProgramIRBuilder* ir, int value) {
 #define TGFX_OP_PARAM(Tag, Name) , CppArgType<Tag>::Type Name
 #define TGFX_OP_ARG(Tag, Name) EmitArg(ir, Name),
 #define TGFX_OP_NAME(Tag, Name) static constexpr char Name[] = #Name;
-#define TGFX_OP_ENTRY(Tag, Name) {Name, TagTraits<Tag>::kType, TagPrecision<Tag>::value},
+#define TGFX_OP_ENTRY(Tag, Name) {Name, TagTraits<Tag>::kType},
 
 // The whole operator declaration, derived from one parameter list. List is the name of the
 // operator's X-macro list. The comma placement is deliberate: parameters are comma-prefixed
