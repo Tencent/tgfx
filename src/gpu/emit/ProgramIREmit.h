@@ -27,6 +27,7 @@
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ops/KernelWeight2Op.h"
+#include "gpu/ops/TransformPositionOp.h"
 #include "gpu/ops/KernelWeightOp.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/GeometryProcessor.h"
@@ -131,20 +132,18 @@ inline ValueID identityMatrixIR(ProgramIRBuilder* ir) {
   return ir->CreateConstruct(SLType::Float3x3, {one, zero, zero, zero, one, zero, zero, zero, one});
 }
 
-/// Emits the whole vertex position path:
-///   position3 = vec3(position.xy, 1);  transformed = matrixValue * position3;
-///   ndc = transformed.xy (+ offsetAttribute) * RTAdjust.xz + RTAdjust.yw;
-///   gl_Position = vec4(ndc, 0, 1);
-/// Pass offsetAttribute for the instanced-offset variant; pass an invalid matrixValue for the
-/// pass-through variant (the position goes straight to the RTAdjust step).
+/// Emits the vertex position path: the model-view product and the per-instance offset come from
+/// tgfxTransformPosition, the RTAdjust viewport mapping stays in the IR. The multiply-add may not
+/// cross into an operator module: the module compiler contracts it differently from the SPIR-V
+/// route's separate ops, which moves the Vulkan pixels.
+/// Pass offsetName for the instanced-offset variant; pass an invalid matrixValue for the
+/// pass-through variant (the call then takes the identity matrix, an exact multiply for it).
 inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& positionName,
                                     SLType positionType, ValueID matrixValue,
                                     const std::string* offsetName = nullptr) {
   if (ir == nullptr) {
     return;
   }
-  const auto one = ir->CreateConstant(1.0f);
-  const auto zero = ir->CreateConstant(0.0f);
   ValueID positionValue = ir->FindAttribute(positionName);
   if (positionValue == INVALID_VALUE_ID) {
     ir->MarkFailed("the position '" + positionName + "' is not a declared attribute");
@@ -153,30 +152,32 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   if (positionType != SLType::Float2) {
     positionValue = ir->CreateSwizzle(positionValue, "xy");
   }
-  ValueID ndc = INVALID_VALUE_ID;
-  if (matrixValue != INVALID_VALUE_ID) {
-    const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
-    const auto transformed = ir->CreateBinary(IRBinaryOp::Mul, matrixValue, position3);
-    ndc = ir->CreateSwizzle(transformed, "xy");
-  } else {
-    ndc = positionValue;
-  }
+  const auto matrix = matrixValue != INVALID_VALUE_ID ? matrixValue : identityMatrixIR(ir);
+  ValueID offset = INVALID_VALUE_ID;
   if (offsetName != nullptr) {
-    const auto offsetValue = ir->FindAttribute(*offsetName);
-    if (offsetValue == INVALID_VALUE_ID) {
+    offset = ir->FindAttribute(*offsetName);
+    if (offset == INVALID_VALUE_ID) {
       ir->MarkFailed("the offset '" + *offsetName + "' is not a declared attribute");
       return;
     }
-    ndc = ir->CreateBinary(IRBinaryOp::Add, ndc, offsetValue);
   }
   const auto rtAdjust = ir->FindUniform(RTAdjustName);
   if (rtAdjust == INVALID_VALUE_ID) {
     ir->MarkFailed("the RTAdjust uniform is not declared");
     return;
   }
+  // A processor without an offset passes a zero vector: the addition is exact, so the emitted
+  // math stays bit-identical to the offset-free spelling.
+  const auto zero = ir->CreateConstant(0.0f);
+  const auto offsetValue =
+      offset != INVALID_VALUE_ID ? offset : ir->CreateConstruct(SLType::Float2, {zero, zero});
+  const auto ndc = TransformPositionOp::Emit(
+      ir, Value<Float3x3>::Make(ir, matrix), Value<Float2>::Make(ir, positionValue),
+      Value<Float2>::Make(ir, offsetValue));
+  const auto one = ir->CreateConstant(1.0f);
   const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
   const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, ndc, adjustXZ);
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, ndc.id(), adjustXZ);
   const auto shifted = ir->CreateBinary(IRBinaryOp::Add, scaled, adjustYW);
   const auto position4 = ir->CreateConstruct(SLType::Float4, {shifted, zero, one});
   const auto output =

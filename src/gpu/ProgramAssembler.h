@@ -34,16 +34,18 @@ class ProgramAssembler {
   explicit ProgramAssembler(ProgramBuilder* builder);
 
   /**
-   * Assembles both stage bodies and the library text. The library text carries the operator
-   * sources in the dialect's language: the fragment stage's functions when the dialect keeps the
-   * library fragment-only, or one embedded text for both stages otherwise. Returns false when a
-   * called operator is missing from the bundle or the bodies cannot be printed.
+   * Assembles both stage bodies and the library texts. The text carries the operator sources in
+   * the dialect's language, split by the stage each operator declares: the vertex shell may not
+   * carry the fragment operators' bodies, since those may read fragment-only builtins. Returns
+   * false when a called operator is missing from the bundle or the bodies cannot be printed.
    * @param vertexBody The printed vertex statements, without an entry point.
    * @param fragmentBody The printed fragment statements, without an entry point.
-   * @param functions The operator library text the stage shells embed.
+   * @param functions The fragment-stage operator library text the fragment shell embeds.
+   * @param vertexFunctions The vertex-stage operator text the vertex shell embeds. A dialect
+   *        that embeds one library in both shells appends its share to functions instead.
    */
   bool assemble(const TextDialect& dialect, std::string* vertexBody, std::string* fragmentBody,
-                std::string* functions);
+                std::string* functions, std::string* vertexFunctions);
 
  private:
   ProgramBuilder* builder = nullptr;

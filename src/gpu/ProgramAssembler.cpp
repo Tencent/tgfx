@@ -47,7 +47,8 @@ ProgramAssembler::ProgramAssembler(ProgramBuilder* builder) : builder(builder) {
 }
 
 bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexBody,
-                                std::string* fragmentBody, std::string* functions) {
+                                std::string* fragmentBody, std::string* functions,
+                                std::string* vertexFunctions) {
   builder->finalizeShaders();
   auto& ir = builder->programIRBuilder().IR();
   std::set<std::string> emitted = {};
@@ -63,6 +64,7 @@ bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexB
   }
   for (const auto& expr : ir.exprs) {
     const char* symbol = nullptr;
+    bool vertexStage = false;
     const auto* sample = ExprData<SampleData>(expr);
     if (sample != nullptr) {
       if (embedsLibrary) {
@@ -93,6 +95,7 @@ bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexB
         continue;
       }
       symbol = desc->glslSymbol;
+      vertexStage = desc->vertexStage;
       if (notedOperators.insert(symbol).second) {
         operatorNotes.push_back(DescribeOperatorLine(desc));
       }
@@ -110,10 +113,13 @@ bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexB
       return false;
     }
     if (!functionText.empty()) {
-      if (!functions->empty()) {
-        functions->append("\n");
+      // One embedded library goes to both shells; otherwise the vertex stage's operators travel
+      // to the vertex shell alone and everything else to the fragment shell.
+      std::string* target = embedsLibrary || !vertexStage ? functions : vertexFunctions;
+      if (!target->empty()) {
+        target->append("\n");
       }
-      functions->append(functionText);
+      target->append(functionText);
     }
   }
   if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody)) {

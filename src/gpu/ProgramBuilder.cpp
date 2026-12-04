@@ -136,7 +136,8 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
   std::string vertexBody = {};
   std::string fragmentBody = {};
   std::string functions = {};
-  if (!assembler.assemble(dialect, &vertexBody, &fragmentBody, &functions)) {
+  std::string vertexFunctions = {};
+  if (!assembler.assemble(dialect, &vertexBody, &fragmentBody, &functions, &vertexFunctions)) {
     return nullptr;
   }
   if (!WritesVertexPosition(programIRBuilder().IR())) {
@@ -156,7 +157,13 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     inputs.interface = &programIRBuilder().IR().interface;
     inputs.body = *bodies[index];
     inputs.readsDestinationColor = index != 0 && readsDestinationColor;
-    if (index != 0 || !dialect.fragmentOnlyLibrary) {
+    // One embedded library goes to both shells; otherwise the vertex shell carries the
+    // vertex-stage operators alone, since the fragment ones may read fragment-only builtins.
+    if (!dialect.fragmentOnlyLibrary) {
+      inputs.functions = functions;
+    } else if (index == 0) {
+      inputs.functions = vertexFunctions;
+    } else {
       inputs.functions = functions;
     }
     if (dialect.language == ShaderLibraryLanguage::GLSL) {

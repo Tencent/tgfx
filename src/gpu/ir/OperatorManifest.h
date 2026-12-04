@@ -47,6 +47,10 @@ struct OperatorDesc {
   SLType returnType = SLType::Void;
   std::vector<OperatorParam> params = {};
   std::vector<const char*> includes = {};
+  /// The stage the operator's body may be called from. The text route hands a vertex-stage
+  /// operator's body to the vertex shell alone, since the fragment operators may read
+  /// fragment-only builtins.
+  bool vertexStage = false;
 };
 
 /// Returns the manifest entry for an operator, or null when the id is unknown.

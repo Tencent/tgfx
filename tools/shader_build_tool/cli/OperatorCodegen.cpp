@@ -287,7 +287,9 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
       *text += include;
       *text += "\"";
     }
-    *text += "}},\n";
+    *text += "}, ";
+    *text += signature->stage == "vertex" ? "true" : "false";
+    *text += "},\n";
   }
   if (sorted.empty()) {
     *text +=

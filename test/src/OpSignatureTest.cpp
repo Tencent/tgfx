@@ -29,6 +29,7 @@
 #include "gpu/ops/AlphaThresholdOp.h"
 #include "gpu/ops/ClampedGradientOp.h"
 #include "gpu/ops/RGBAAACombineOp.h"
+#include "gpu/ops/TransformPositionOp.h"
 #include "gpu/ops/ColorMatrixOp.h"
 #include "gpu/ops/ColorSpaceXformOp.h"
 #include "gpu/ops/ComplexEllipseCoverageOp.h"
@@ -145,6 +146,7 @@ const SignatureEntry kSignatureEntries[] = {
     TGFX_OP_SIGNATURE_ENTRY(PerlinNoiseKernelOp),
     TGFX_OP_SIGNATURE_ENTRY(RRectCoverageOp),
     TGFX_OP_SIGNATURE_ENTRY(RGBAAACombineOp),
+    TGFX_OP_SIGNATURE_ENTRY(TransformPositionOp),
     TGFX_OP_SIGNATURE_ENTRY(RadialGradientOp),
     TGFX_OP_SIGNATURE_ENTRY(RectCoverageOp),
     TGFX_OP_SIGNATURE_ENTRY(RoundStrokeRectCoverageOp),
