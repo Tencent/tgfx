@@ -73,5 +73,10 @@ class DrawArgs {
   // BackgroundHandler::NoOp() on intermediate-artifact paths (mask prep, contour, subtree cache,
   // layer style source, 3D entry). nullptr falls back to NoOp in DispatchOrSkip.
   BackgroundHandler* backgroundHandler = nullptr;
+
+  // Set while rasterizing one BSP fragment of a 3D subtree. Fragments use stable traversal indices
+  // so a tiled consumer can skip fragments outside its viewport without shifting the snapshot
+  // entry another fragment reads. Zero means the normal dispatch-order path used outside 3D.
+  uint32_t backgroundFragmentIndex = 0;
 };
 }  // namespace tgfx

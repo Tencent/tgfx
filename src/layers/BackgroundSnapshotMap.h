@@ -75,12 +75,11 @@ struct BackgroundSnapshotKeyHash {
 /**
  * Carries background snapshots from the capture pass to the consume pass. Each (Layer, LayerStyle)
  * key maps to a vector (not a single entry), since the same pair can be dispatched more than once
- * within one render — e.g. a BackgroundBlur layer that gets split into multiple fragments by a
- * 3D subtree's BSP. Capture pushes entries in dispatch order; consume reads them in the same
- * order through a cursor that lives on BackgroundConsumer (per-consumer state), so that the same
- * shared snapshot map can be consumed multiple times — once per tile in tiled rendering, or twice
- * when partial-cache and on-screen passes share a cache. Normal 2D paths only ever push and read a
- * single entry, which is equivalent to the previous single-value behaviour.
+ * within one render. A 3D fragment writes its entry at the fragment's stable traversal index, so a
+ * tile can skip fragments outside its viewport without shifting another fragment's slot. Non-3D
+ * dispatches still push and read entries in dispatch order through a cursor that lives on
+ * BackgroundConsumer (per-consumer state), so the same snapshot map can be consumed once per tile
+ * or shared by partial-cache and on-screen passes.
  *
  * Also caches LayerStyleSource per layer: capture and consume passes walk the same tree, so
  * each layer's content/contour sources are identical between passes. Building the source once in
@@ -88,19 +87,18 @@ struct BackgroundSnapshotKeyHash {
  * not list-ised because, even when a layer is split into multiple fragments, the source is
  * built at most once and read N times — list semantics would offer no value here.
  *
- * Consumers (BackgroundConsumer) read the snapshots vector through their own readCursors state
- * (per-consumer, stored on the consumer itself), not through the map. This is why callers that
- * only need to hand a snapshot map to a consumer can pass a const pointer to the map while the
- * consumer still advances its non-const cursor — the cursor is not on the map. It also explains
- * why some call sites (e.g. DisplayList::drawTileTask) pass BackgroundSnapshotMap* as non-const
- * despite not writing snapshots: the consumer's cursor state is co-located with the consumer,
- * not the map, but the consumer is constructed with a mutable pointer so it can read the vector
- * contents through a non-const path.
+ * Non-3D consumers read the snapshots vector through their own readCursors state (per-consumer,
+ * stored on the consumer itself), not through the map. 3D consumers index the vector directly by
+ * fragment and do not advance a cursor.
  */
 struct BackgroundSnapshotMap {
   std::unordered_map<BackgroundSnapshotKey, std::vector<BackgroundSnapshotEntry>,
                      BackgroundSnapshotKeyHash>
       snapshots = {};
+  // Number of dispatches per key, including dispatches whose entry stayed empty. Style-output
+  // sharing uses this instead of the vector size, which may contain empty fragment-index slots.
+  std::unordered_map<BackgroundSnapshotKey, size_t, BackgroundSnapshotKeyHash>
+      snapshotDispatchCounts = {};
   std::unordered_map<Layer*, std::unique_ptr<LayerStyleSource>> layerStyleSources = {};
   // True when this frame renders through multiple passes (tiles or dirty rects), which is
   // when caching the style output pays for its rasterization.

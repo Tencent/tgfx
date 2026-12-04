@@ -40,14 +40,17 @@ class DrawPolygon3D {
    * Constructs a polygon from a layer's local bounds and a 3D transformation matrix.
    * The transform is applied immediately to convert vertices to screen space.
    * @param layer The source layer; rasterized lazily during compositing.
-   * @param localBounds Layer-local bounds used to derive 3D polygon corners and quad UVs.
+   * @param localBounds Full layer-local bounds used to derive the 3D polygon corners and AA edges.
+   * It is not clipped to the render viewport, so BSP ordering stays viewport-independent.
+   * @param rasterBounds Layer-local bounds covered by the raster image. Quad UVs are derived from
+   * this rect, which may be smaller than localBounds when the layer extends outside the viewport.
    * @param matrix The 3D transformation applied to the local-space corners.
    * @param depth The depth level in the layer tree (used for sorting coplanar polygons).
    * @param sequenceIndex The sequence index within the same depth level.
    * @param alpha Accumulated alpha through the layer's parent chain.
    */
-  DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix, int depth,
-                int sequenceIndex, float alpha, bool antiAlias);
+  DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
+                const Matrix3D& matrix, int depth, int sequenceIndex, float alpha, bool antiAlias);
 
   /**
    * Splits the given polygon by this polygon's plane.
@@ -95,6 +98,10 @@ class DrawPolygon3D {
     return _localBounds;
   }
 
+  const Rect& rasterBounds() const {
+    return _rasterBounds;
+  }
+
   const Matrix3D& matrix() const {
     return _matrix;
   }
@@ -123,9 +130,9 @@ class DrawPolygon3D {
 
  private:
   // Constructs a polygon from already-transformed 3D points (used for split polygons).
-  DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                std::vector<Vec3> points, const Vec3& normal, int depth, int sequenceIndex,
-                float alpha, bool antiAlias);
+  DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
+                const Matrix3D& matrix, std::vector<Vec3> points, const Vec3& normal, int depth,
+                int sequenceIndex, float alpha, bool antiAlias);
 
   void constructNormal();
 
@@ -139,6 +146,7 @@ class DrawPolygon3D {
   bool _antiAlias = true;
   Layer* _layer = nullptr;
   Rect _localBounds = {};
+  Rect _rasterBounds = {};
   Matrix3D _matrix = {};
 };
 

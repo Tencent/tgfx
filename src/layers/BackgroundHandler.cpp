@@ -315,11 +315,23 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (contentSource == nullptr) {
     return;
   }
-  // From here on the consumer reads one entry for this dispatch, so reserve it up front: any
-  // failure below leaves it empty, which keeps the read cursor in step when the style is
-  // dispatched more than once and the consumer then skips the style for this dispatch.
-  auto& entries = snapshots->snapshots[BackgroundSnapshotKey{layer, style}];
-  entries.emplace_back();
+  // Reserve the slot before any failure can return. Non-3D consumers use dispatch order, while a
+  // 3D consumer indexes the slot by fragment, so an empty entry must still occupy its place.
+  BackgroundSnapshotKey key{layer, style};
+  auto& entries = snapshots->snapshots[key];
+  snapshots->snapshotDispatchCounts[key]++;
+  size_t entryIndex = 0;
+  if (args.backgroundFragmentIndex != 0) {
+    // A 3D fragment owns a stable slot. Tiles may skip fragments outside their viewport without
+    // shifting the entry another fragment will read.
+    entryIndex = args.backgroundFragmentIndex;
+    if (entries.size() <= entryIndex) {
+      entries.resize(entryIndex + 1);
+    }
+  } else {
+    entryIndex = entries.size();
+    entries.emplace_back();
+  }
   auto contentOffset = contentSource->imageOffset();
   auto contentWidth = static_cast<float>(contentSource->image()->width());
   auto contentHeight = static_cast<float>(contentSource->image()->height());
@@ -422,7 +434,7 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (image == nullptr) {
     return;
   }
-  entries.back() = {std::move(image), offset, contentScale};
+  entries[entryIndex] = {std::move(image), offset, contentScale};
 }
 
 const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* layer) const {
@@ -536,12 +548,22 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
       // Silently skip rather than masking the bug with on-the-fly synthesis.
       return;
     }
-    auto& cursor = readCursors[key];
-    DEBUG_ASSERT(cursor < it->second.size() && "capture/consume push-pop count mismatch");
-    if (cursor >= it->second.size()) {
-      return;
+    BackgroundSnapshotEntry* entryPtr = nullptr;
+    if (args.backgroundFragmentIndex != 0) {
+      auto index = args.backgroundFragmentIndex;
+      if (index >= it->second.size()) {
+        return;
+      }
+      entryPtr = &it->second[index];
+    } else {
+      auto& cursor = readCursors[key];
+      DEBUG_ASSERT(cursor < it->second.size() && "capture/consume push-pop count mismatch");
+      if (cursor >= it->second.size()) {
+        return;
+      }
+      entryPtr = &it->second[cursor++];
     }
-    auto& entry = it->second[cursor++];
+    auto& entry = *entryPtr;
     if (entry.image == nullptr) {
       // The capture produced no backdrop for this dispatch, so the style draws nothing here.
       return;
@@ -612,12 +634,12 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     BackgroundSnapshotKey key{layer, style};
     auto output = snapshots->styleOutputs.find(key);
     if (output == snapshots->styleOutputs.end()) {
-      // Capture pushes one entry per dispatch, so more than one entry for this key means the style
-      // was dispatched repeatedly in this frame, which a 3D subtree does by splitting the layer
-      // across BSP fragments. Each dispatch sampled a different backdrop, and one texture cannot
-      // serve them all, so let the null placeholder below force the direct path.
-      auto entryIt = snapshots->snapshots.find(key);
-      auto singleDispatch = entryIt == snapshots->snapshots.end() || entryIt->second.size() <= 1;
+      // More than one dispatch for this key means a 3D subtree split the layer across BSP
+      // fragments. Each dispatch sampled a different backdrop, and one texture cannot serve them
+      // all, so let the null placeholder below force the direct path.
+      auto countIt = snapshots->snapshotDispatchCounts.find(key);
+      auto singleDispatch =
+          countIt == snapshots->snapshotDispatchCounts.end() || countIt->second <= 1;
       if (singleDispatch) {
         auto visibleStyle = GetVisibleStyle(snapshots, layer, style);
         auto picture = RecordStyleOutput(style, styleInput, alpha, visibleStyle);

@@ -59,10 +59,11 @@ static void CollectSplitPoints(const std::vector<Vec3>& points, const Vec3& star
   }
 }
 
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                             int depth, int sequenceIndex, float alpha, bool antiAlias)
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
+                             const Matrix3D& matrix, int depth, int sequenceIndex, float alpha,
+                             bool antiAlias)
     : _depth(depth), _sequenceIndex(sequenceIndex), _alpha(alpha), _antiAlias(antiAlias),
-      _layer(layer), _localBounds(localBounds), _matrix(matrix) {
+      _layer(layer), _localBounds(localBounds), _rasterBounds(rasterBounds), _matrix(matrix) {
   Vec3 corners[4] = {
       Vec3(localBounds.left, localBounds.top, 0.0f),
       Vec3(localBounds.right, localBounds.top, 0.0f),
@@ -79,12 +80,12 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix
   constructNormal();
 }
 
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                             std::vector<Vec3> points, const Vec3& normal, int depth,
-                             int sequenceIndex, float alpha, bool antiAlias)
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
+                             const Matrix3D& matrix, std::vector<Vec3> points, const Vec3& normal,
+                             int depth, int sequenceIndex, float alpha, bool antiAlias)
     : _points(std::move(points)), _normal(normal), _depth(depth), _sequenceIndex(sequenceIndex),
       _isSplit(true), _alpha(alpha), _antiAlias(antiAlias), _layer(layer),
-      _localBounds(localBounds), _matrix(matrix) {
+      _localBounds(localBounds), _rasterBounds(rasterBounds), _matrix(matrix) {
 }
 
 // Computes the normal by averaging cross products of opposite vertex pairs from the first vertex.
@@ -198,12 +199,12 @@ void DrawPolygon3D::splitAnother(std::unique_ptr<DrawPolygon3D> polygon,
                      frontBegin, &backPoints);
 
   *front = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
-                        std::move(frontPoints), polygon->_normal, polygon->_depth,
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_rasterBounds,
+                        polygon->_matrix, std::move(frontPoints), polygon->_normal, polygon->_depth,
                         polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
   *back = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
-                        std::move(backPoints), polygon->_normal, polygon->_depth,
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_rasterBounds,
+                        polygon->_matrix, std::move(backPoints), polygon->_normal, polygon->_depth,
                         polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
 
   DEBUG_ASSERT((*front)->_points.size() >= 3);

@@ -62,6 +62,24 @@ class Compositor3DBackgroundSource : public BackgroundSource {
   Context3DCompositor* _compositor = nullptr;
 };
 
+static Rect PolygonScreenBounds(const DrawPolygon3D* polygon) {
+  const auto& points = polygon->points();
+  if (points.empty()) {
+    return {};
+  }
+  auto left = points.front().x;
+  auto top = points.front().y;
+  auto right = left;
+  auto bottom = top;
+  for (const auto& point : points) {
+    left = std::min(left, point.x);
+    top = std::min(top, point.y);
+    right = std::max(right, point.x);
+    bottom = std::max(bottom, point.y);
+  }
+  return Rect::MakeLTRB(left, top, right, bottom);
+}
+
 }  // namespace
 
 Render3DContext::Render3DContext(std::shared_ptr<Context3DCompositor> compositor,
@@ -104,14 +122,23 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     Matrix3D localToCompositor = node.transform;
     localToCompositor.postScale(_contentScale, _contentScale, 1.0f);
     localToCompositor.postTranslate(-_renderRect.left, -_renderRect.top, 0);
-    RasterInfo info;
-    if (!ComputeRasterInfo(localToCompositor, node.localBounds, compositorViewport, _contentScale,
-                           &info)) {
+    if (Matrix3DUtils::IsRectBehindCamera(node.localBounds, localToCompositor)) {
       continue;
     }
-    layerRasterInfo.emplace(node.layer, info);
-    _compositor->addPolygon(node.layer, info.visibleLocal, localToCompositor, node.depth,
-                            node.alpha, node.antialiasing);
+    RasterInfo info;
+    Rect rasterBounds = {};
+    if (ComputeRasterInfo(localToCompositor, node.localBounds, compositorViewport, _contentScale,
+                          &info)) {
+      layerRasterInfo.emplace(node.layer, info);
+      rasterBounds = info.visibleLocal;
+    }
+    // BSP geometry must not depend on the compositor viewport. Clipping a polygon to a tile
+    // changes which finite edges exist, so the same layer can split in a different order per tile.
+    // Background snapshots are stored by fragment dispatch; a different order would pair a tile
+    // with another fragment's backdrop. Only the raster image is clipped to the visible footprint,
+    // which keeps texture sizes bounded.
+    _compositor->addPolygon(node.layer, node.localBounds, rasterBounds, localToCompositor,
+                            node.depth, node.alpha, node.antialiasing);
   }
 
   const auto& fragments = _compositor->prepareTraversal();
@@ -159,7 +186,8 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   }
   DrawArgs leafArgs = args;
 
-  for (const auto* fragment : fragments) {
+  for (size_t fragmentIndex = 0; fragmentIndex < fragments.size(); ++fragmentIndex) {
+    const auto* fragment = fragments[fragmentIndex];
     auto* layer = fragment->layer();
     // Layers carrying BackgroundBlur must raster per-fragment because each BSP slice samples a
     // different mid-traversal compositor state; cached images would drift from what the consume
@@ -173,7 +201,14 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     if (infoIt == layerRasterInfo.end()) {
       continue;
     }
+    auto fragmentBounds = PolygonScreenBounds(fragment);
+    if (!fragmentBounds.intersect(compositorViewport)) {
+      // The fragment is outside this compositor target. Its snapshot entry stays empty and no
+      // later fragment can sample it because its pixels are outside the target.
+      continue;
+    }
     const RasterInfo& info = infoIt->second;
+    leafArgs.backgroundFragmentIndex = static_cast<uint32_t>(fragmentIndex + 1);
     auto blendMode = layer->blendMode();
     std::shared_ptr<Image> image;
     if (perFragmentRaster) {

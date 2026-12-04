@@ -90,6 +90,86 @@ std::shared_ptr<Image> MakeCheckerboardImage(int width, int height) {
   return Image::MakeFrom(info, Data::MakeWithCopy(pixels.data(), pixels.size()));
 }
 
+Matrix3D MatrixFromRows(float m00, float m01, float m02, float m03, float m10, float m11, float m12,
+                        float m13, float m20, float m21, float m22, float m23, float m30, float m31,
+                        float m32, float m33) {
+  Matrix3D matrix = {};
+  matrix.setRowColumn(0, 0, m00);
+  matrix.setRowColumn(0, 1, m01);
+  matrix.setRowColumn(0, 2, m02);
+  matrix.setRowColumn(0, 3, m03);
+  matrix.setRowColumn(1, 0, m10);
+  matrix.setRowColumn(1, 1, m11);
+  matrix.setRowColumn(1, 2, m12);
+  matrix.setRowColumn(1, 3, m13);
+  matrix.setRowColumn(2, 0, m20);
+  matrix.setRowColumn(2, 1, m21);
+  matrix.setRowColumn(2, 2, m22);
+  matrix.setRowColumn(2, 3, m23);
+  matrix.setRowColumn(3, 0, m30);
+  matrix.setRowColumn(3, 1, m31);
+  matrix.setRowColumn(3, 2, m32);
+  matrix.setRowColumn(3, 3, m33);
+  return matrix;
+}
+
+Matrix3D RelativeToParent(const Matrix3D& parentInverse, const Matrix3D& absolute) {
+  auto relative = parentInverse;
+  relative.preConcat(absolute);
+  return relative;
+}
+
+void MakeSplitFragmentBlurScene(DisplayList* list) {
+  // Perspective transforms from the I06 component: the stage, tilted background rectangle and
+  // blurred panel intersect, so BSP splits the panel into several fragments.
+  const auto stageAbsolute =
+      MatrixFromRows(1.006935f, 0, 0.072476f, 12.848724f, 0.023350f, 1, -0.109853f, 82.123886f,
+                     -0.207912f, 0, 0.978148f, 34.513344f, 0.000160f, 0, -0.000752f, 0.973451f);
+  Matrix3D stageInverse = {};
+  auto inverted = stageAbsolute.invert(&stageInverse);
+  DEBUG_ASSERT(inverted);
+  (void)inverted;
+
+  Path stagePath;
+  stagePath.addRoundRect(Rect::MakeWH(332, 120), 6, 6);
+  auto stage = ShapeLayer::Make();
+  stage->setPath(stagePath);
+  stage->setFillStyle(ShapeStyle::Make(Color::FromRGBA(237, 242, 250, 255)));
+  stage->setMatrix3D(stageAbsolute);
+  stage->setPreserve3D(true);
+  stage->setPassThroughBackground(true);
+
+  auto contents = Layer::Make();
+  contents->setPreserve3D(true);
+  contents->setPassThroughBackground(true);
+  stage->addChild(contents);
+
+  Path rectanglePath;
+  rectanglePath.addRoundRect(Rect::MakeWH(110, 70), 8, 8);
+  const auto rectangleAbsolute =
+      MatrixFromRows(0.752345f, 0, -0.710770f, 208.099548f, -0.123837f, 1, -0.261192f, 114.422188f,
+                     0.317983f, 0, 0.966586f, -31.834984f, -0.000870f, 0, -0.001826f, 1.058863f);
+  auto rectangle = ShapeLayer::Make();
+  rectangle->setPath(rectanglePath);
+  rectangle->setFillStyle(ShapeStyle::Make(Color::FromRGBA(236, 72, 153, 255)));
+  rectangle->setMatrix3D(RelativeToParent(stageInverse, rectangleAbsolute));
+  contents->addChild(rectangle);
+
+  Path panelPath;
+  panelPath.addRoundRect(Rect::MakeWH(200, 50), 8, 8);
+  const auto panelAbsolute =
+      MatrixFromRows(1.012616f, 0, 0.055877f, 72.696739f, 0.070214f, 1, -0.263734f, 113.838524f,
+                     -0.374366f, 0, 0.925819f, 38.684063f, 0.000481f, 0, -0.001806f, 0.950949f);
+  auto panel = ShapeLayer::Make();
+  panel->setPath(panelPath);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 255, 255, 51)));
+  panel->setMatrix3D(RelativeToParent(stageInverse, panelAbsolute));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(4, 4)});
+  contents->addChild(panel);
+
+  list->root()->addChild(stage);
+}
+
 void MakePerspectiveBlurScene(DisplayList* list, const std::shared_ptr<Image>& source) {
   list->setContentOffset(786, 463);
   list->setMaxTileCount(1024);
@@ -3450,6 +3530,77 @@ TGFX_TEST(BackgroundBlurTest, PerspectiveBlurTiles) {
   // Metal may cross a few antialiasing/quantization boundaries between tile passes. The broken
   // perspective-density path differed on more than 16000 visible pixels.
   EXPECT_LT(CountDifferentPixelsBeyond(direct, tiled, 2), 5000u);
+}
+
+struct FragmentBlurRender {
+  std::vector<uint8_t> pixels = {};
+  PMColor anchor = {};
+};
+
+static FragmentBlurRender RenderFragmentBlur(Surface* surface, float zoom, bool tiled,
+                                             const std::vector<float>& zoomSteps) {
+  DisplayList list;
+  list.setBackgroundColor(Color::FromRGBA(15, 20, 30, 255));
+  MakeSplitFragmentBlurScene(&list);
+  const Point anchor = Point::Make(200, 180);
+  auto offsetFor = [&](float scale) {
+    return Point::Make(anchor.x / scale - anchor.x + 40.0f, anchor.y / scale - anchor.y + 40.0f);
+  };
+  list.setRenderMode(tiled ? RenderMode::Tiled : RenderMode::Direct);
+  if (tiled) {
+    list.setTileUpdateMode(TileUpdateMode::Smooth);
+    list.setTileSize(256);
+    list.setMaxTileCount(1024);
+    list.setMaxTilesRefinedPerFrame(2);
+    list.setZoomScale(1.0f);
+    list.setContentOffset(40.0f, 40.0f);
+    list.render(surface);
+    list.render(surface);
+    for (auto step : zoomSteps) {
+      if (step <= 1.0f || step > zoom + 0.001f) {
+        continue;
+      }
+      auto offset = offsetFor(step);
+      list.setZoomScale(step);
+      list.setContentOffset(offset.x, offset.y);
+      for (int frame = 0; frame < 128 && (frame < 2 || list.hasContentChanged()); ++frame) {
+        list.render(surface);
+      }
+    }
+  } else {
+    auto offset = offsetFor(zoom);
+    list.setZoomScale(zoom);
+    list.setContentOffset(offset.x, offset.y);
+    list.render(surface);
+  }
+  return {ReadSurfacePixels(surface), surface->getColor(200, 180)};
+}
+
+TGFX_TEST(BackgroundBlurTest, PerspectiveBlurFragmentBackdrop) {
+  // The blur panel and its 3D siblings split across several BSP fragments. Tiled rendering must
+  // pair each tile's fragments with their own captured backdrop rather than a fragment from another
+  // tile.
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 800, 500);
+  ASSERT_NE(surface, nullptr);
+
+  const std::vector<float> zoomSteps = {1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.16f};
+  for (auto zoom : zoomSteps) {
+    auto direct = RenderFragmentBlur(surface.get(), zoom, false, zoomSteps);
+    auto tiled = RenderFragmentBlur(surface.get(), zoom, true, zoomSteps);
+    auto different = CountDifferentPixelsBeyond(direct.pixels, tiled.pixels, 2);
+    // The broken fragment pairing differs by 8k-11k pixels at 1.25x and above. Tile AA stays far
+    // below that boundary.
+    EXPECT_LT(different, 6000u) << "zoom=" << zoom;
+    if (zoom == 1.5f) {
+      EXPECT_NEAR(tiled.anchor.red, direct.anchor.red, 4.0f / 255.0f);
+      EXPECT_NEAR(tiled.anchor.green, direct.anchor.green, 4.0f / 255.0f);
+      EXPECT_NEAR(tiled.anchor.blue, direct.anchor.blue, 4.0f / 255.0f);
+      EXPECT_GT(tiled.anchor.red, 0.5f);
+    }
+  }
 }
 
 }  // namespace tgfx
