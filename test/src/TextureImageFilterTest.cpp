@@ -665,7 +665,7 @@ TGFX_TEST(TextureImageFilterTest, NearestSamplingHasNoCoverageBlend) {
   EXPECT_GT(partialAlphaCount(linear), 0);
 }
 
-TGFX_TEST(TextureImageFilterTest, PreserveAlphaMaterializesSourceOnce) {
+TGFX_TEST(TextureImageFilterTest, PreserveAlphaUsesIndependentSourceFragments) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -689,7 +689,9 @@ TGFX_TEST(TextureImageFilterTest, PreserveAlphaMaterializesSourceOnce) {
   TestImage output = {static_cast<int>(bounds.width()), static_cast<int>(bounds.height()), {}};
   RenderOnGPU(context, sourceImage, output, filter, bounds);
 
-  EXPECT_EQ(sourceImage->asFragmentProcessorCount(), 1);
+  // The two source samples are intentionally independent child processors, matching the other
+  // image filters that consume a source twice.
+  EXPECT_EQ(sourceImage->asFragmentProcessorCount(), 2);
 }
 
 TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {

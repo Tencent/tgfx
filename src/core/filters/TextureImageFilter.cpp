@@ -217,22 +217,14 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     // this processor has one coordinate basis for the displaced sample.
     return makeCroppedSourceFragment();
   };
-  PlacementPtr<FragmentProcessor> sourceFragment = nullptr;
+  auto sourceFragment = makeSourceFragment();
+  if (sourceFragment == nullptr) {
+    return nullptr;
+  }
   PlacementPtr<FragmentProcessor> originalSourceFragment = nullptr;
   if (params.preserveInputAlpha) {
-    // This path samples the source twice with different coordinates. Share one materialized crop so
-    // non-caching sources such as PictureImage are rendered once.
-    sourceFragment = makeCroppedSourceFragment();
-    if (sourceFragment == nullptr) {
-      return nullptr;
-    }
-    originalSourceFragment = makeCroppedSourceFragment();
+    originalSourceFragment = makeSourceFragment();
     if (originalSourceFragment == nullptr) {
-      return nullptr;
-    }
-  } else {
-    sourceFragment = makeSourceFragment();
-    if (sourceFragment == nullptr) {
       return nullptr;
     }
   }
