@@ -23,8 +23,8 @@
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/AlphaModulateOp.h"
 #include "gpu/ops/MulAlphaOp.h"
-#include "gpu/ops/tiled/TiledReadOp.h"
-#include "gpu/ops/tiled/TiledReadRectOp.h"
+#include "gpu/ops/tiled/ClampSubsetOp.h"
+#include "gpu/ops/tiled/TiledOps.h"
 #include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {
@@ -54,6 +54,33 @@ int AxisModeOf(TiledTextureEffect::ShaderMode mode) {
       return 3;
   }
   return 0;
+}
+
+// The axis mode that carries the mipmap seam and reads a second tap per axis.
+constexpr int kAxisModeMipmapSeam = 2;
+
+Value<Float1> Component(ProgramIRBuilder* ir, ValueID value, const char* channel) {
+  return Value<Float1>::Make(ir, ir->CreateSwizzle(value, channel));
+}
+
+Value<Float2> MakeVec2(ProgramIRBuilder* ir, Value<Float1> x, Value<Float1> y) {
+  return Value<Float2>::Make(ir, ir->CreateConstruct(SLType::Float2, {x.id(), y.id()}));
+}
+
+// A unorm coordinate becomes a pixel coordinate once the texture dimensions are known; a read
+// that never normalizes leaves its coordinate alone.
+Value<Float2> ScaledByDimensions(ProgramIRBuilder* ir, Value<Float2> coord, ValueID dimensions,
+                                 bool hasDimensions) {
+  if (!hasDimensions) {
+    return coord;
+  }
+  return Value<Float2>::Make(ir, ir->CreateBinary(IRBinaryOp::Mul, coord.id(), dimensions));
+}
+
+// One tap of the tiled read. It goes through the IR sample node, which picks the 2D, rectangle or
+// external reader from the sampler value's own type: no other tiled step names a sampler type.
+Value<Float4> TiledTap(ProgramIRBuilder* ir, ValueID sampler, Value<Float2> coord) {
+  return Value<Float4>::Make(ir, ir->CreateTextureSample(sampler, coord.id(), "tiledTap", 0));
 }
 }  // namespace
 
@@ -311,22 +338,16 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
         sampling.shaderModeX == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
     const bool borderNearestY =
         sampling.shaderModeY == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
+    auto ir = args.irBuilder;
+    const auto subsetValue = ids.subset != INVALID_VALUE_ID ? ids.subset : zeroColorIR(ir);
+    const auto clampValue = ids.clamp != INVALID_VALUE_ID ? ids.clamp : zeroColorIR(ir);
+    const bool hasDimensions = ids.dimensions != INVALID_VALUE_ID;
     if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
-      auto ir = args.irBuilder;
-      // The whole tiled read is one call: the axis map, the draw-level clamp, the strict subset,
-      // the mipmap seam taps, the repeat seam blend and the border passes all live in
-      // tgfxTiledRead. The optional uniforms arrive as zeros with their presence flag at zero,
-      // so the math they gate never runs.
-      const auto subsetValue = ids.subset != INVALID_VALUE_ID ? ids.subset : zeroColorIR(ir);
-      const auto clampValue = ids.clamp != INVALID_VALUE_ID ? ids.clamp : zeroColorIR(ir);
-      const bool hasDimensions = ids.dimensions != INVALID_VALUE_ID;
-      const auto zero = ir->CreateConstant(0.0f);
-      const auto dimensionsValue =
-          hasDimensions ? ids.dimensions : ir->CreateConstruct(SLType::Float2, {zero, zero});
+      const auto samplerValue = args.samplerValue(sampler);
       auto strictSubset = INVALID_VALUE_ID;
       if (constraint == SrcRectConstraint::Strict) {
         strictSubset = args.inputSubsetValue;
-        if (strictSubset != INVALID_VALUE_ID && ids.dimensions != INVALID_VALUE_ID) {
+        if (strictSubset != INVALID_VALUE_ID && hasDimensions) {
           const auto low =
               ir->CreateBinary(IRBinaryOp::Div, ir->CreateSwizzle(strictSubset, "xy"),
                                ids.dimensions);
@@ -336,28 +357,125 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
           strictSubset = ir->CreateConstruct(SLType::Float4, {low, high});
         }
       }
-      const auto strictValue = strictSubset != INVALID_VALUE_ID ? strictSubset : zeroColorIR(ir);
-      const auto hasStrict = strictSubset != INVALID_VALUE_ID ? 1 : 0;
-      const auto coord = Value<Float2>::Make(ir, texCoordValue);
-      Value<Float4> color = {};
-      if (rectSampler) {
-        color = TiledReadRectOp::Emit(
-            ir, Value<Texture2DRect>::Make(ir, args.samplerValue(sampler)), coord,
-            Value<Float4>::Make(ir, subsetValue), Value<Float4>::Make(ir, clampValue),
-            Value<Float2>::Make(ir, dimensionsValue), Value<Float4>::Make(ir, strictValue), modeX,
-            modeY, useClamp[0] ? 1 : 0, useClamp[1] ? 1 : 0, repeatX ? 1 : 0, repeatY ? 1 : 0,
-            borderLinearX ? 1 : 0, borderLinearY ? 1 : 0, borderNearestX ? 1 : 0,
-            borderNearestY ? 1 : 0, hasDimensions ? 1 : 0, hasStrict);
-      } else {
-        color = TiledReadOp::Emit(
-            ir, Value<Texture2D>::Make(ir, args.samplerValue(sampler)), coord,
-            Value<Float4>::Make(ir, subsetValue), Value<Float4>::Make(ir, clampValue),
-            Value<Float2>::Make(ir, dimensionsValue), Value<Float4>::Make(ir, strictValue), modeX,
-            modeY, useClamp[0] ? 1 : 0, useClamp[1] ? 1 : 0, repeatX ? 1 : 0, repeatY ? 1 : 0,
-            borderLinearX ? 1 : 0, borderLinearY ? 1 : 0, borderNearestX ? 1 : 0,
-            borderNearestY ? 1 : 0, hasDimensions ? 1 : 0, hasStrict);
+      // Every branch the read takes on a literal flag is decided here, so the shader only carries
+      // the arithmetic the IR cannot spell: the axis map with its mod and step, the mixes, and the
+      // seam blend that samples on a runtime condition.
+      auto inCoord = Value<Float2>::Make(ir, texCoordValue);
+      if (hasDimensions) {
+        inCoord = Value<Float2>::Make(
+            ir, ir->CreateBinary(IRBinaryOp::Div, texCoordValue, ids.dimensions));
       }
-      textureValue = color.id();
+      const auto axisX =
+          TiledAxisCoordOp::Emit(ir, Component(ir, inCoord.id(), "x"),
+                                 Component(ir, subsetValue, "x"), Component(ir, subsetValue, "z"),
+                                 modeX);
+      const auto axisY =
+          TiledAxisCoordOp::Emit(ir, Component(ir, inCoord.id(), "y"),
+                                 Component(ir, subsetValue, "y"), Component(ir, subsetValue, "w"),
+                                 modeY);
+      auto clampedX = TiledAxisClampOp::Emit(ir, Component(ir, axisX.id(), "x"),
+                                             Component(ir, clampValue, "x"),
+                                             Component(ir, clampValue, "z"),
+                                             useClamp[0] ? 1 : 0);
+      auto clampedY = TiledAxisClampOp::Emit(ir, Component(ir, axisY.id(), "x"),
+                                             Component(ir, clampValue, "y"),
+                                             Component(ir, clampValue, "w"),
+                                             useClamp[1] ? 1 : 0);
+      auto clamped = MakeVec2(ir, clampedX, clampedY);
+      if (strictSubset != INVALID_VALUE_ID) {
+        clamped = ClampSubsetOp::Emit(ir, clamped, Value<Float4>::Make(ir, strictSubset));
+      }
+      const auto scaled = ScaledByDimensions(ir, clamped, ids.dimensions, hasDimensions);
+      // The mipmap seam (axis mode 2) reads a second tap at the seam center, clamped like the
+      // primary one.
+      auto extraX = Component(ir, axisX.id(), "y");
+      if (modeX == kAxisModeMipmapSeam) {
+        extraX = TiledAxisClampOp::Emit(ir, extraX, Component(ir, clampValue, "x"),
+                                        Component(ir, clampValue, "z"), useClamp[0] ? 1 : 0);
+      }
+      auto extraY = Component(ir, axisY.id(), "y");
+      if (modeY == kAxisModeMipmapSeam) {
+        extraY = TiledAxisClampOp::Emit(ir, extraY, Component(ir, clampValue, "y"),
+                                        Component(ir, clampValue, "w"), useClamp[1] ? 1 : 0);
+      }
+      const auto weightX = Component(ir, axisX.id(), "z");
+      const auto weightY = Component(ir, axisY.id(), "z");
+      const auto base = TiledTap(ir, samplerValue, scaled);
+      auto color = base.id();
+      const auto clampedXValue = Component(ir, clamped.id(), "x");
+      const auto clampedYValue = Component(ir, clamped.id(), "y");
+      if (modeX == kAxisModeMipmapSeam && modeY == kAxisModeMipmapSeam) {
+        const auto tapX =
+            ScaledByDimensions(ir, MakeVec2(ir, extraX, clampedYValue), ids.dimensions, hasDimensions);
+        const auto tapY =
+            ScaledByDimensions(ir, MakeVec2(ir, clampedXValue, extraY), ids.dimensions, hasDimensions);
+        const auto tapXY =
+            ScaledByDimensions(ir, MakeVec2(ir, extraX, extraY), ids.dimensions, hasDimensions);
+        color = TiledBlend4Op::Emit(ir, base, TiledTap(ir, samplerValue, tapX),
+                                    TiledTap(ir, samplerValue, tapY),
+                                    TiledTap(ir, samplerValue, tapXY), weightX, weightY)
+                    .id();
+      } else if (modeX == kAxisModeMipmapSeam) {
+        const auto tapX =
+            ScaledByDimensions(ir, MakeVec2(ir, extraX, clampedYValue), ids.dimensions, hasDimensions);
+        color = TiledBlend2Op::Emit(ir, base, TiledTap(ir, samplerValue, tapX), weightX).id();
+      } else if (modeY == kAxisModeMipmapSeam) {
+        const auto tapY =
+            ScaledByDimensions(ir, MakeVec2(ir, clampedXValue, extraY), ids.dimensions, hasDimensions);
+        color = TiledBlend2Op::Emit(ir, base, TiledTap(ir, samplerValue, tapY), weightY).id();
+      }
+      // The seam blend and the linear border read the clamp overshoot.
+      const auto errX = Value<Float1>::Make(ir, ir->CreateBinary(IRBinaryOp::Sub,
+                                                               Component(ir, axisX.id(), "x").id(),
+                                                               clampedXValue.id()));
+      const auto errY = Value<Float1>::Make(ir, ir->CreateBinary(IRBinaryOp::Sub,
+                                                               Component(ir, axisY.id(), "x").id(),
+                                                               clampedYValue.id()));
+      if (repeatX || repeatY) {
+        const auto zero = ir->CreateConstant(0.0f);
+        const auto repeatCoordX =
+            repeatX ? TiledRepeatCoordOp::Emit(ir, errX, Component(ir, clampValue, "x"),
+                                               Component(ir, clampValue, "z"))
+                        .id()
+                    : zero;
+        const auto repeatCoordY =
+            repeatY ? TiledRepeatCoordOp::Emit(ir, errY, Component(ir, clampValue, "y"),
+                                               Component(ir, clampValue, "w"))
+                        .id()
+                    : zero;
+        const auto repeatCoord = ScaledByDimensions(
+            ir,
+            Value<Float2>::Make(
+                ir, ir->CreateConstruct(SLType::Float2, {repeatCoordX, repeatCoordY})),
+            ids.dimensions, hasDimensions);
+        const auto colorValue = Value<Float4>::Make(ir, color);
+        const auto repeatOnX = repeatX ? 1 : 0;
+        const auto repeatOnY = repeatY ? 1 : 0;
+        if (rectSampler) {
+          color = TiledRepeatBlendRectOp::Emit(ir, Value<Texture2DRect>::Make(ir, samplerValue),
+                                               colorValue, scaled, repeatCoord, errX, errY,
+                                               repeatOnX, repeatOnY)
+                      .id();
+        } else {
+          color = TiledRepeatBlendOp::Emit(ir, Value<Texture2D>::Make(ir, samplerValue), colorValue,
+                                           scaled, repeatCoord, errX, errY, repeatOnX, repeatOnY)
+                      .id();
+        }
+      }
+      if (borderLinearX || borderLinearY) {
+        color = TiledBorderLinearOp::Emit(ir, Value<Float4>::Make(ir, color), errX, errY,
+                                          borderLinearX ? 1 : 0, borderLinearY ? 1 : 0)
+                    .id();
+      }
+      if (borderNearestX || borderNearestY) {
+        color =
+            TiledBorderNearestOp::Emit(ir, Value<Float4>::Make(ir, color),
+                                       Value<Float2>::Make(ir, inCoord.id()),
+                                       Value<Float4>::Make(ir, subsetValue),
+                                       borderNearestX ? 1 : 0, borderNearestY ? 1 : 0)
+                .id();
+      }
+      textureValue = color;
       const auto swizzle = args.programBuilder->samplerSwizzle(sampler);
       if (textureValue != INVALID_VALUE_ID && swizzle != Swizzle::RGBA()) {
         textureValue = ir->CreateSwizzle(textureValue, swizzle.c_str());

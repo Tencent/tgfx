@@ -56,21 +56,33 @@ TEST(OperatorManifestTest, ExposesKernelWeightSignature) {
   EXPECT_EQ(desc->params[17].type, SLType::Float);
 }
 
-TEST(OperatorManifestTest, ExposesTiledReadSignature) {
-  const auto* desc = FindOperator(OperatorID::TiledRead);
-  ASSERT_NE(desc, nullptr);
-  EXPECT_EQ(desc->returnType, SLType::Float4);
-  // The one-call tiled read: the sampler, the coordinate, the three sampling uniforms, the modes
-  // and the presence flags. The micro tiling functions are no longer operators: they travel as
-  // this call's include closure.
-  ASSERT_EQ(desc->params.size(), 18u);
-  EXPECT_EQ(desc->params[0].type, SLType::Texture2DSampler);
-  EXPECT_EQ(desc->params[1].type, SLType::Float2);
-  EXPECT_EQ(desc->params[2].type, SLType::Float4);
-  EXPECT_EQ(desc->params[4].type, SLType::Float2);
-  EXPECT_EQ(desc->params[5].type, SLType::Float4);
-  EXPECT_EQ(desc->params[6].type, SLType::Int);
-  EXPECT_EQ(desc->params[17].type, SLType::Int);
+TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
+  // The tiled read is a chain of small operators: the coordinate steps carry no sampler, so one
+  // body serves every sampler type, and the seam blend is the only step that takes one.
+  const auto* coord = FindOperator(OperatorID::TiledAxisCoord);
+  ASSERT_NE(coord, nullptr);
+  EXPECT_EQ(coord->returnType, SLType::Float4);
+  ASSERT_EQ(coord->params.size(), 4u);
+  EXPECT_EQ(coord->params[0].type, SLType::Float);
+  EXPECT_EQ(coord->params[3].type, SLType::Int);
+  for (const auto op : {OperatorID::TiledAxisClamp, OperatorID::TiledRepeatCoord,
+                        OperatorID::TiledBorderLinear, OperatorID::TiledBorderNearest,
+                        OperatorID::TiledBlend2, OperatorID::TiledBlend4}) {
+    const auto* desc = FindOperator(op);
+    ASSERT_NE(desc, nullptr);
+    for (const auto& param : desc->params) {
+      EXPECT_NE(param.type, SLType::Texture2DSampler);
+      EXPECT_NE(param.type, SLType::Texture2DRectSampler);
+      EXPECT_NE(param.type, SLType::TextureExternalSampler);
+    }
+  }
+  const auto* blend = FindOperator(OperatorID::TiledRepeatBlend);
+  ASSERT_NE(blend, nullptr);
+  EXPECT_EQ(blend->returnType, SLType::Float4);
+  ASSERT_EQ(blend->params.size(), 8u);
+  EXPECT_EQ(blend->params[0].type, SLType::Texture2DSampler);
+  EXPECT_EQ(blend->params[1].type, SLType::Float4);
+  EXPECT_EQ(blend->params[7].type, SLType::Int);
 }
 
 TEST(OperatorManifestTest, RejectsUnknownOperators) {

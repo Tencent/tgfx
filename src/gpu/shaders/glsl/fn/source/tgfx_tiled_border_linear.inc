@@ -1,5 +1,7 @@
 // The linear border fade: the seam error weights the transparent border color in.
 //@function tgfxTiledBorderLinear
+//@op TiledBorderLinear
+//@frag
 vec4 tgfxTiledBorderLinear(highp vec4 color, highp float errX, highp float errY, int onX,
                            int onY) {
   vec4 result = color;
