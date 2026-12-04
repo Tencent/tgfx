@@ -145,13 +145,13 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
         const auto result =
             GaussianBlur1DOp::Emit(
                 args.irBuilder, Value<Texture2D>::Make(args.irBuilder, samplerValue),
-                Value<HighpFloat2>::Make(args.irBuilder, coordValue),
-                Value<HighpFloat2>::Make(args.irBuilder, tapStepValue),
+                Value<Float2>::Make(args.irBuilder, coordValue),
+                Value<Float2>::Make(args.irBuilder, tapStepValue),
                 Value<IntSlot>::Make(args.irBuilder, tapRadiusValue),
                 Value<Float4>::Make(args.irBuilder, subsetValue), 0, tiledSource, modeX, modeY,
                 Value<Float4>::Make(args.irBuilder, subsetValue),
                 Value<Float4>::Make(args.irBuilder, clampValue),
-                Value<HighpFloat2>::Make(args.irBuilder, dimensionValue), seamBlend, borderPass,
+                Value<Float2>::Make(args.irBuilder, dimensionValue), seamBlend, borderPass,
                 kernel[0], kernel[1], kernel[2], kernel[3], kernel[4], kernel[5], kernel[6],
                 kernel[7], kernel[8], kernel[9], kernel[10], kernel[11], kernel[12], kernel[13],
                 kernel[14], kernel[15], kernel[16])

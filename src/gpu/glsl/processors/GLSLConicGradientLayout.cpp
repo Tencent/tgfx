@@ -37,7 +37,7 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     const auto coord =
-        Value<HighpFloat2>::Make(ir, fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]));
+        Value<Float2>::Make(ir, fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]));
     const auto t =
         ConicGradientOp::Emit(ir, coord, FragmentUniform<Float1>(ir, ConicGradientOp::bias),
                               FragmentUniform<Float1>(ir, ConicGradientOp::scale));

@@ -65,14 +65,14 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   const auto maskHalf = maskHalfOverSigmaValue;
   const auto shadowHalf = shadowHalfSizeValue;
-  const auto blur = ShapeBlurRectCoverageOp::Emit(ir, Value<HighpFloat2>::Make(ir, maskCoord),
-                                                  Value<HighpFloat2>::Make(ir, maskHalf))
+  const auto blur = ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
+                                                  Value<Float2>::Make(ir, maskHalf))
                         .id();
   const auto oneVec = ConstantVec4(ir, 1.0f);
   const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
   const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, oneVec, blurVec);
-  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, Value<HighpFloat2>::Make(ir, shadowCoord),
-                                            Value<HighpFloat2>::Make(ir, shadowHalf))
+  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, Value<Float2>::Make(ir, shadowCoord),
+                                            Value<Float2>::Make(ir, shadowHalf))
                        .id();
   const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, Value<Float1>::Make(ir, sdf)).id();
   const auto maskCoverageVec =

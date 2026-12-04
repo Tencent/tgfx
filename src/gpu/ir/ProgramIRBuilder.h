@@ -25,6 +25,9 @@ namespace tgfx {
 
 /// Linear SSA builder for the backend-neutral program IR. Every expression creates its result
 /// value; callers cannot mutate an existing value's type or defining expression.
+template <typename Tag>
+class Value;
+
 class ProgramIRBuilder {
  public:
   ProgramIRBuilder() = default;
@@ -153,6 +156,11 @@ class ProgramIRBuilder {
   /// framebuffer color (with the output swizzle applied), VertexPosition the clip-space position,
   /// and any other value an ordinary local store.
   void StoreOutput(ValueID dst, ValueID src);
+
+  /// Stores a typed value into the output slot: the processor tail's common form, so a typed
+  /// operator result needs no id extraction at the call site.
+  template <typename Tag>
+  void StoreOutput(ValueID dst, const Value<Tag>& src);
 
   /// Marks the structural role a value plays in its stage (see IRStageRole). The emitters call
   /// this right after creating the value; the backends' semantic decisions read the role

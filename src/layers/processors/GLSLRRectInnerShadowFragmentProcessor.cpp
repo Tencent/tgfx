@@ -83,20 +83,20 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto shadowCorner = shadowCornerRadiusValue;
   const auto blur =
       highQuadrature
-          ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<HighpFloat2>::Make(ir, maskCoord),
-                                               Value<HighpFloat2>::Make(ir, maskHalf),
-                                               Value<HighpFloat2>::Make(ir, maskCorner))
+          ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
+                                               Value<Float2>::Make(ir, maskHalf),
+                                               Value<Float2>::Make(ir, maskCorner))
                 .id()
-          : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<HighpFloat2>::Make(ir, maskCoord),
-                                              Value<HighpFloat2>::Make(ir, maskHalf),
-                                              Value<HighpFloat2>::Make(ir, maskCorner))
+          : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<Float2>::Make(ir, maskCoord),
+                                              Value<Float2>::Make(ir, maskHalf),
+                                              Value<Float2>::Make(ir, maskCorner))
                 .id();
   const auto oneVec = ConstantVec4(ir, 1.0f);
   const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
   const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, oneVec, blurVec);
-  const auto sdf = ShapeMaskRRectSDFOp::Emit(ir, Value<HighpFloat2>::Make(ir, shadowCoord),
-                                             Value<HighpFloat2>::Make(ir, shadowHalf),
-                                             Value<HighpFloat2>::Make(ir, shadowCorner))
+  const auto sdf = ShapeMaskRRectSDFOp::Emit(ir, Value<Float2>::Make(ir, shadowCoord),
+                                             Value<Float2>::Make(ir, shadowHalf),
+                                             Value<Float2>::Make(ir, shadowCorner))
                        .id();
   const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, Value<Float1>::Make(ir, sdf)).id();
   const auto maskCoverageVec =

@@ -148,7 +148,7 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
       UniformOrZero(ir, biasSlots[5]), UniformOrZero(ir, biasSlots[6]),
       UniformOrZero(ir, biasSlots[7]), UniformOrZero(ir, thresholds1_7),
       UniformOrZero(ir, thresholds9_13));
-  ir->StoreOutput(args.outputValue, result.id());
+  ir->StoreOutput(args.outputValue, result);
 }
 
 void GLSLUnrolledBinaryGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,

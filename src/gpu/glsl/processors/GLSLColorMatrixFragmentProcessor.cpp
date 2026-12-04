@@ -40,7 +40,7 @@ void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
       ColorMatrixOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, args.inputValue),
                           FragmentUniform<Float4x4>(args.irBuilder, ColorMatrixOp::matrix),
                           FragmentUniform<Float4>(args.irBuilder, ColorMatrixOp::vector));
-  args.irBuilder->StoreOutput(args.outputValue, result.id());
+  args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

@@ -34,7 +34,7 @@ struct PerlinNoiseKernelOp {
 #define TGXX_PERLIN_INPUTS(X) \
   X(Texture2D, permSampler)   \
   X(Texture2D, noiseSampler)  \
-  X(HighpFloat2, texCoord)    \
+  X(Float2, texCoord)    \
   X(Float2, baseFrequency)    \
   X(Float2, stitchData)       \
   X(Int1, numOctaves)         \

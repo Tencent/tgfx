@@ -45,7 +45,7 @@ void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
   const auto result = ConstColorOp::Emit(
       args.irBuilder, FragmentUniform<Float4>(args.irBuilder, ConstColorOp::constColor),
       Value<Float4>::Make(args.irBuilder, inputValue), static_cast<int>(inputMode));
-  args.irBuilder->StoreOutput(args.outputValue, result.id());
+  args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLConstColorProcessor::onSetData(UniformData* /*vertexUniformData*/,

@@ -34,7 +34,7 @@ void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto result =
       AlphaThresholdOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, args.inputValue),
                              FragmentUniform<Float1>(args.irBuilder, AlphaThresholdOp::threshold));
-  args.irBuilder->StoreOutput(args.outputValue, result.id());
+  args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLAlphaThresholdFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

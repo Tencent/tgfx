@@ -29,9 +29,9 @@ namespace tgfx {
 /// Consumed by GLSLRRectBlurFragmentProcessor.
 struct ShapeBlurRRectCoverageHighOp {
 #define TGXX_SHAPEBLURRRECTCOVERAGEHIGH_INPUTS(X) \
-  X(HighpFloat2, coord) \
-  X(HighpFloat2, halfSize) \
-  X(HighpFloat2, corner)
+  X(Float2, coord) \
+  X(Float2, halfSize) \
+  X(Float2, corner)
 
   TGFX_OP_DEFINE(TGXX_SHAPEBLURRRECTCOVERAGEHIGH_INPUTS, Float1, ShapeBlurRRectCoverageHigh, "shapeBlurRRectCoverageHigh", "fn/effects/shape_blur_rrect_high.inc")
 };

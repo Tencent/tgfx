@@ -36,7 +36,7 @@ void GLSLRadialGradientLayout::emitCode(EmitArgs& args) const {
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-    const auto t = RadialGradientOp::Emit(ir, Value<HighpFloat2>::Make(ir, coord));
+    const auto t = RadialGradientOp::Emit(ir, Value<Float2>::Make(ir, coord));
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
     const auto position = ir->CreateConstruct(SLType::Float4, {t.id(), one, zero, zero});

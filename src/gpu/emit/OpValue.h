@@ -29,15 +29,14 @@ namespace tgfx {
 // Extend the set per migrated operator; do not add a tag that nothing uses yet.
 struct Float1 {};
 struct Float2 {};
-struct HighpFloat2 {};  // SLType::Float2 at Precision::High; distinct from Float2 on purpose
 struct Float3 {};
 struct Float4 {};
 struct Float3x3 {};
 struct Float4x4 {};
-struct Int1 {};    // bakes into a shader constant at the call site, so its C++ slot is an int
+struct Int1 {};     // bakes into a shader constant at the call site, so its C++ slot is an int
 struct IntSlot {};  // a runtime int value (a uniform or a computed value), passed typed
 struct Texture2D {};
-struct Texture2DRect {};   // SLType::Texture2DRectSampler
+struct Texture2DRect {};  // SLType::Texture2DRectSampler
 
 // The single place a tag maps to its SLType.
 template <typename Tag>
@@ -48,10 +47,6 @@ struct TagTraits<Float1> {
 };
 template <>
 struct TagTraits<Float2> {
-  static constexpr SLType kType = SLType::Float2;
-};
-template <>
-struct TagTraits<HighpFloat2> {
   static constexpr SLType kType = SLType::Float2;
 };
 template <>
@@ -91,10 +86,6 @@ struct TagTraits<Texture2DRect> {
 template <typename Tag>
 struct TagPrecision {
   static constexpr Precision value = Precision::Default;
-};
-template <>
-struct TagPrecision<HighpFloat2> {
-  static constexpr Precision value = Precision::High;
 };
 
 // The C++ parameter type the mirror's Emit takes for a tag: Int1 bakes into a constant, so
@@ -141,7 +132,9 @@ class Value {
     return Value(ir, id);
   }
 
-  // For results whose type the IR itself just checked (CreateCall's return value).
+  // Only for a value whose tag a runtime branch decided (the rect/2D sampler split) or whose
+  // invalid form is meaningful at the boundary. Everywhere else use Make, which checks the
+  // IR value's SLType against the tag.
   static Value Unchecked(ProgramIRBuilder* ir, ValueID id) {
     return Value(ir, id);
   }
@@ -152,6 +145,11 @@ class Value {
   ProgramIRBuilder* builder_ = nullptr;
   ValueID id_ = INVALID_VALUE_ID;
 };
+
+template <typename Tag>
+inline void ProgramIRBuilder::StoreOutput(ValueID dst, const Value<Tag>& src) {
+  StoreOutput(dst, src.id());
+}
 
 // The result tag of an arithmetic operation. Only the listed pairs are legal: a vector with its
 // own type or with the scalar, both orders. A missing specialization makes the mispaired
@@ -199,14 +197,13 @@ struct BinaryTag<Float4, Float1> {
   using Type = Float4;
 };
 
-#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                 \
-  template <typename A, typename B>                                                        \
-  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,       \
-                                                               const Value<B>& right) {    \
-    using Result = typename BinaryTag<A, B>::Type;                                         \
-    return Value<Result>::Make(left.builder(),                                             \
-                               left.builder()->CreateBinary(IRBinaryOp::irOp, left.id(),   \
-                                                            right.id()));                  \
+#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                      \
+  template <typename A, typename B>                                                             \
+  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,            \
+                                                               const Value<B>& right) {         \
+    using Result = typename BinaryTag<A, B>::Type;                                              \
+    return Value<Result>::Make(                                                                 \
+        left.builder(), left.builder()->CreateBinary(IRBinaryOp::irOp, left.id(), right.id())); \
   }
 
 TGFX_VALUE_BINARY_OP(+, Add)
@@ -233,9 +230,8 @@ template <typename Tag>
 class Local {
  public:
   Local(ProgramIRBuilder* ir, const char* name)
-      : ir_(ir), value_(Value<Tag>::Make(
-                        ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High,
-                                            IRValueKind::Local, name))) {
+      : ir_(ir), value_(Value<Tag>::Make(ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High,
+                                                             IRValueKind::Local, name))) {
   }
 
   Local(ProgramIRBuilder* ir, const char* name, const Value<Tag>& initial) : Local(ir, name) {
@@ -298,14 +294,14 @@ inline ValueID EmitArg(ProgramIRBuilder* ir, int value) {
 // trailing comma is legal in a braced initializer list). The class name is the //@op name
 // plus Op; the generator skips the glue class for listed operators, so a class here and a
 // generated class can never coexist for one name.
-#define TGFX_OP_DEFINE(List, Return, OpId, Symbol, Source)                                  \
-  static constexpr char kOpName[] = #OpId;                                                  \
-  static constexpr char kSymbol[] = Symbol;                                                 \
-  static constexpr char kSource[] = Source;                                                 \
-  List(TGFX_OP_NAME) static constexpr OpParam kParams[] = {List(TGFX_OP_ENTRY)};            \
-  static constexpr uint32_t kParamCount = sizeof(kParams) / sizeof(kParams[0]);             \
-  static Value<Return> Emit(ProgramIRBuilder* ir List(TGFX_OP_PARAM)) {                     \
-    return Value<Return>::Unchecked(ir, ir->CreateCall(OperatorID::OpId, {List(TGFX_OP_ARG)})); \
+#define TGFX_OP_DEFINE(List, Return, OpId, Symbol, Source)                                 \
+  static constexpr char kOpName[] = #OpId;                                                 \
+  static constexpr char kSymbol[] = Symbol;                                                \
+  static constexpr char kSource[] = Source;                                                \
+  List(TGFX_OP_NAME) static constexpr OpParam kParams[] = {List(TGFX_OP_ENTRY)};           \
+  static constexpr uint32_t kParamCount = sizeof(kParams) / sizeof(kParams[0]);            \
+  static Value<Return> Emit(ProgramIRBuilder* ir List(TGFX_OP_PARAM)) {                    \
+    return Value<Return>::Make(ir, ir->CreateCall(OperatorID::OpId, {List(TGFX_OP_ARG)})); \
   }
 
 }  // namespace tgfx

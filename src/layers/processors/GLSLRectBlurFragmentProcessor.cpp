@@ -57,8 +57,8 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
   const auto halfSize = halfSizeOverSigmaValue;
   const auto coverage =
-      ShapeBlurRectCoverageOp::Emit(ir, Value<HighpFloat2>::Make(ir, coord),
-                                    Value<HighpFloat2>::Make(ir, halfSize))
+      ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, coord),
+                                    Value<Float2>::Make(ir, halfSize))
           .id();
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the

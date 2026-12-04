@@ -96,8 +96,7 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   // The affine/perspective choice lives in ProjectCoord2D; the kernel always receives a Float2.
-  const auto texCoord =
-      Value<HighpFloat2>::Make(ir, ProjectCoord2D(ir, (*args.transformedCoords)[0]));
+  const auto texCoord = Value<Float2>::Make(ir, ProjectCoord2D(ir, (*args.transformedCoords)[0]));
   if (texCoord.id() == INVALID_VALUE_ID) {
     ir->MarkFailed("the perlin noise coordinate has no IR value");
     return;

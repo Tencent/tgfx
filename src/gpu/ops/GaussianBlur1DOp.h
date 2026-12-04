@@ -30,8 +30,8 @@ namespace tgfx {
 struct GaussianBlur1DOp {
 #define TGXX_GAUSSIANBLUR1D_INPUTS(X) \
   X(Texture2D, sourceSampler)         \
-  X(HighpFloat2, baseCoord)           \
-  X(HighpFloat2, tapStep)             \
+  X(Float2, baseCoord)           \
+  X(Float2, tapStep)             \
   X(IntSlot, tapRadius)               \
   X(Float4, sourceSubset)             \
   X(Int1, subsetEnabled)              \
@@ -40,7 +40,7 @@ struct GaussianBlur1DOp {
   X(Int1, tiledModeY)                 \
   X(Float4, tiledSubset)              \
   X(Float4, tiledClamp)               \
-  X(HighpFloat2, tiledDimension)      \
+  X(Float2, tiledDimension)      \
   X(Int1, seamBlend)                  \
   X(Int1, borderPass)                 \
   X(Float4, kernelSlot0)              \

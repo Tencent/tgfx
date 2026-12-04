@@ -29,9 +29,9 @@ namespace tgfx {
 /// Consumed by GLSLRRectInnerShadowFragmentProcessor.
 struct ShapeMaskRRectSDFOp {
 #define TGXX_SHAPEMASKRRECTSDF_INPUTS(X) \
-  X(HighpFloat2, p) \
-  X(HighpFloat2, halfSize) \
-  X(HighpFloat2, corner)
+  X(Float2, p) \
+  X(Float2, halfSize) \
+  X(Float2, corner)
 
   TGFX_OP_DEFINE(TGXX_SHAPEMASKRRECTSDF_INPUTS, Float1, ShapeMaskRRectSDF, "shapeMaskRRectSDF", "fn/effects/shape_mask_rrect_sdf.inc")
 };

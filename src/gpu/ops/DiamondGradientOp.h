@@ -28,7 +28,7 @@ namespace tgfx {
 ///   highp float tgfxDiamondGradientT(highp vec2 coord)
 /// Consumed by GLSLDiamondGradientLayout.
 struct DiamondGradientOp {
-#define TGXX_DIAMOND_GRADIENT_INPUTS(X) X(HighpFloat2, coord)
+#define TGXX_DIAMOND_GRADIENT_INPUTS(X) X(Float2, coord)
 
   TGFX_OP_DEFINE(TGXX_DIAMOND_GRADIENT_INPUTS, Float1, DiamondGradient, "tgfxDiamondGradientT",
                  "fn/source/tgfx_diamond_gradient_t.inc")

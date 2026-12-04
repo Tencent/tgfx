@@ -64,7 +64,7 @@ void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
       FragmentUniform<Float4>(args.irBuilder, DualGradientColorOp::scale23),
       FragmentUniform<Float4>(args.irBuilder, DualGradientColorOp::bias23),
       FragmentUniform<Float1>(args.irBuilder, DualGradientColorOp::threshold));
-  args.irBuilder->StoreOutput(args.outputValue, result.id());
+  args.irBuilder->StoreOutput(args.outputValue, result);
   if (result.id() == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the dual-interval colorizer could not be emitted");
     return;

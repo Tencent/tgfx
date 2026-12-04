@@ -72,13 +72,13 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const bool highQuadrature = quadratureCount >= 8;
   const auto coverage =
       highQuadrature
-          ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<HighpFloat2>::Make(ir, coord),
-                                               Value<HighpFloat2>::Make(ir, halfSize),
-                                               Value<HighpFloat2>::Make(ir, corner))
+          ? ShapeBlurRRectCoverageHighOp::Emit(ir, Value<Float2>::Make(ir, coord),
+                                               Value<Float2>::Make(ir, halfSize),
+                                               Value<Float2>::Make(ir, corner))
                 .id()
-          : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<HighpFloat2>::Make(ir, coord),
-                                              Value<HighpFloat2>::Make(ir, halfSize),
-                                              Value<HighpFloat2>::Make(ir, corner))
+          : ShapeBlurRRectCoverageLowOp::Emit(ir, Value<Float2>::Make(ir, coord),
+                                              Value<Float2>::Make(ir, halfSize),
+                                              Value<Float2>::Make(ir, corner))
                 .id();
   const auto color = colorValue;
   // A chain head has no input color; the text route treats that as white, so the IR names the

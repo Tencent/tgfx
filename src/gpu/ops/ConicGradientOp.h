@@ -29,7 +29,7 @@ namespace tgfx {
 /// Consumed by GLSLConicGradientLayout; bias and scale come from its onSetData uploads.
 struct ConicGradientOp {
 #define TGXX_CONIC_GRADIENT_INPUTS(X) \
-  X(HighpFloat2, coord)               \
+  X(Float2, coord)               \
   X(Float1, bias)                     \
   X(Float1, scale)
 

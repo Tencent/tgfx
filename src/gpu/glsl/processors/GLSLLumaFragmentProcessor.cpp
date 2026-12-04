@@ -36,7 +36,7 @@ void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
                    FragmentUniform<Float1>(args.irBuilder, LumaOp::kr),
                    FragmentUniform<Float1>(args.irBuilder, LumaOp::kg),
                    FragmentUniform<Float1>(args.irBuilder, LumaOp::kb));
-  args.irBuilder->StoreOutput(args.outputValue, result.id());
+  args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLLumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
