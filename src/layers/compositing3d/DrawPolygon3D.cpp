@@ -89,6 +89,13 @@ std::unique_ptr<DrawPolygon3D> DrawPolygon3D::forPass(const Matrix3D& matrix,
     return std::make_unique<DrawPolygon3D>(_layer, _localBounds, rasterBounds, matrix, _depth,
                                            _sequenceIndex, alpha, antiAlias);
   }
+  if (contentScale == baseScale && renderOrigin.x == baseOrigin.x &&
+      renderOrigin.y == baseOrigin.y) {
+    // Keep cached geometry bit-identical when this pass already uses the same compositor space.
+    return std::unique_ptr<DrawPolygon3D>(new DrawPolygon3D(_layer, _localBounds, rasterBounds,
+                                                            matrix, _points, _normal, _depth,
+                                                            _sequenceIndex, alpha, antiAlias));
+  }
   DEBUG_ASSERT(!FloatNearlyZero(baseScale));
   auto ratio = contentScale / baseScale;
   std::vector<Vec3> points = {};
