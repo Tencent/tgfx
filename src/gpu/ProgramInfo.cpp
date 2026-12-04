@@ -239,6 +239,7 @@ std::string ProgramInfo::describeUnwrittenMembers(
 
 void ProgramInfo::logUniformUploadFailure(Program* program, const UniformData* vertexUniformData,
                                           const UniformData* fragmentUniformData) const {
+#if DEBUG
   if (program == nullptr || !program->reportUniformUploadFailure()) {
     return;
   }
@@ -262,6 +263,11 @@ void ProgramInfo::logUniformUploadFailure(Program* program, const UniformData* v
     LOGE("ProgramInfo: %zu uniforms are declared but never written: %s", unwritten.size(),
          describeUnwrittenMembers(unwritten).c_str());
   }
+#else
+  (void)program;
+  (void)vertexUniformData;
+  (void)fragmentUniformData;
+#endif
 }
 
 std::vector<SamplerInfo> ProgramInfo::getSamplers() const {
@@ -507,7 +513,9 @@ bool ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* progra
     size_t fragmentOffset = 0;
     std::shared_ptr<GPUBuffer> uniformBuffer = nullptr;
     if (!getUniformBuffer(program, &vertexOffset, &fragmentOffset, &uniformBuffer)) {
+#if DEBUG
       LOGE("ProgramInfo::setUniformsAndSamplers() no writable uniform buffer; skipping the draw");
+#endif
       return false;
     }
 
