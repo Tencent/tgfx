@@ -56,9 +56,47 @@ std::shared_ptr<EGLWindow> EGLWindow::MakeFrom(EGLNativeWindowType nativeWindow,
   return eglWindow;
 }
 
+std::shared_ptr<EGLWindow> EGLWindow::MakeFrom(EGLNativeWindowType nativeWindow,
+                                               std::shared_ptr<EGLDevice> sharedDevice) {
+  if (!nativeWindow || sharedDevice == nullptr) {
+    return nullptr;
+  }
+  // The device must come from EGLDevice::MakeShared(); a device created for a single window has no
+  // EGLConfig to create more surfaces from.
+  if (sharedDevice->eglConfig == nullptr) {
+    LOGE("EGLWindow::MakeFrom() The device was not created by EGLDevice::MakeShared().");
+    return nullptr;
+  }
+  auto eglSurface = EGLDevice::CreateWindowSurface(nativeWindow, sharedDevice->eglConfig,
+                                                   sharedDevice->colorSpace);
+  if (eglSurface == nullptr) {
+    LOGE("EGLWindow::MakeFrom() eglCreateWindowSurface error=%d", eglGetError());
+    return nullptr;
+  }
+  auto eglWindow =
+      std::shared_ptr<EGLWindow>(new EGLWindow(sharedDevice, sharedDevice->colorSpace));
+  eglWindow->nativeWindow = nativeWindow;
+  eglWindow->eglSurface = eglSurface;
+  eglWindow->ownsSurface = true;
+  return eglWindow;
+}
+
 EGLWindow::EGLWindow(std::shared_ptr<Device> device, std::shared_ptr<ColorSpace> colorSpace,
                      bool vsyncEnabled)
     : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
+}
+
+EGLWindow::~EGLWindow() {
+  if (!ownsSurface || eglSurface == nullptr) {
+    return;
+  }
+  auto eglDevice = static_cast<EGLDevice*>(_device.get());
+  eglDestroySurface(eglDevice->eglDisplay, eglSurface);
+}
+
+EGLSurface EGLWindow::getEGLSurface() const {
+  auto eglDevice = static_cast<EGLDevice*>(_device.get());
+  return eglSurface != nullptr ? eglSurface : eglDevice->eglSurface;
 }
 
 ISize GetNativeWindowSize(EGLNativeWindowType nativeWindow) {
@@ -93,8 +131,9 @@ std::shared_ptr<RenderTargetProxy> EGLWindow::onCreateRenderTarget(Context* cont
     size = GetNativeWindowSize(nativeWindow);
   }
   if (size.width <= 0 || size.height <= 0) {
-    eglQuerySurface(eglDevice->eglDisplay, eglDevice->eglSurface, EGL_WIDTH, &size.width);
-    eglQuerySurface(eglDevice->eglDisplay, eglDevice->eglSurface, EGL_HEIGHT, &size.height);
+    auto surface = getEGLSurface();
+    eglQuerySurface(eglDevice->eglDisplay, surface, EGL_WIDTH, &size.width);
+    eglQuerySurface(eglDevice->eglDisplay, surface, EGL_HEIGHT, &size.height);
   }
   if (size.width <= 0 || size.height <= 0) {
     return nullptr;
@@ -114,7 +153,7 @@ void EGLWindow::onPresent(Context*) {
   auto device = std::static_pointer_cast<EGLDevice>(getDevice());
   auto eglDisplay = device->eglDisplay;
   // eglSurface cannot be nullptr in EGLWindow.
-  auto eglSurface = device->eglSurface;
+  auto eglSurface = getEGLSurface();
   // The context is current here, so eglSwapInterval applies to this window's surface. The vsync
   // setting is fixed at creation, so apply it once on the first present.
   if (!swapIntervalApplied) {

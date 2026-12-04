@@ -87,6 +87,7 @@ static EGLContext CreateContext(EGLContext sharedContext, EGLDisplay eglDisplay,
 // Create a fixed-size window surface for ANGLE, as ANGLE can only detect resizes during a swap.
 // https://groups.google.com/g/angleproject/c/j3SF7nVIpD8
 static EGLSurface CreateFixedSizeSurfaceForAngle(EGLNativeWindowType nativeWindow,
+                                                 EGLConfig eglConfig,
                                                  const EGLGlobals* eglGlobals) {
   if (nativeWindow == nullptr) {
     return nullptr;
@@ -100,10 +101,45 @@ static EGLSurface CreateFixedSizeSurfaceForAngle(EGLNativeWindowType nativeWindo
   attributes.insert(attributes.end(), eglGlobals->windowSurfaceAttributes.begin(),
                     eglGlobals->windowSurfaceAttributes.end());
   attributes = GetValidAttributes(attributes);
-  return eglCreateWindowSurface(eglGlobals->display, eglGlobals->windowConfig, nativeWindow,
-                                attributes.data());
+  return eglCreateWindowSurface(eglGlobals->display, eglConfig, nativeWindow, attributes.data());
 }
 #endif
+
+// Returns whether the platform can present the color space without loss.
+static bool IsWindowColorSpaceSupported(const std::shared_ptr<ColorSpace>& colorSpace) {
+  if (colorSpace == nullptr || ColorSpace::Equals(colorSpace.get(), ColorSpace::SRGB().get())) {
+    return true;
+  }
+#if defined(TGFX_USE_ANGLE)
+  return false;
+#else
+  auto eglGlobals = EGLGlobals::Get();
+  const char* extensions = eglQueryString(eglGlobals->display, EGL_EXTENSIONS);
+  return extensions != nullptr &&
+         strstr(extensions, "EGL_EXT_gl_colorspace_display_p3_passthrough") != nullptr;
+#endif
+}
+
+static EGLSurface MakeWindowSurface(EGLNativeWindowType nativeWindow, EGLConfig eglConfig,
+                                    const std::shared_ptr<ColorSpace>& colorSpace) {
+  auto eglGlobals = EGLGlobals::Get();
+#if defined(TGFX_USE_ANGLE)
+  (void)colorSpace;
+  return CreateFixedSizeSurfaceForAngle(nativeWindow, eglConfig, eglGlobals);
+#else
+  std::vector<EGLint> attributes = {};
+  if (ColorSpace::Equals(colorSpace.get(), ColorSpace::DisplayP3().get())) {
+    const char* extensions = eglQueryString(eglGlobals->display, EGL_EXTENSIONS);
+    if (extensions && strstr(extensions, "EGL_EXT_gl_colorspace_display_p3_passthrough")) {
+      attributes = {EGL_GL_COLORSPACE_KHR, EGL_GL_COLORSPACE_DISPLAY_P3_PASSTHROUGH_EXT};
+    }
+  }
+  attributes.insert(attributes.end(), eglGlobals->windowSurfaceAttributes.begin(),
+                    eglGlobals->windowSurfaceAttributes.end());
+  attributes = GetValidAttributes(attributes);
+  return eglCreateWindowSurface(eglGlobals->display, eglConfig, nativeWindow, attributes.data());
+#endif
+}
 
 void* GLDevice::CurrentNativeHandle() {
   return eglGetCurrentContext();
@@ -200,35 +236,7 @@ std::shared_ptr<EGLDevice> EGLDevice::MakeFrom(EGLNativeWindowType nativeWindow,
                                                EGLContext sharedContext,
                                                std::shared_ptr<ColorSpace> colorSpace) {
   auto eglGlobals = EGLGlobals::Get();
-#if defined(TGFX_USE_ANGLE)
-  auto eglSurface = CreateFixedSizeSurfaceForAngle(nativeWindow, eglGlobals);
-  if (colorSpace != nullptr && !ColorSpace::Equals(colorSpace.get(), ColorSpace::SRGB().get())) {
-    LOGE(
-        "EGLDevice::MakeFrom() The specified ColorSpace is not supported on this platform. "
-        "Rendering may have color inaccuracies.");
-  }
-#else
-  std::vector<EGLint> attributes = {};
-  bool isDisplayP3Supported = false;
-  if (ColorSpace::Equals(colorSpace.get(), ColorSpace::DisplayP3().get())) {
-    const char* extensions = eglQueryString(eglGlobals->display, EGL_EXTENSIONS);
-    if (extensions && strstr(extensions, "EGL_EXT_gl_colorspace_display_p3_passthrough")) {
-      attributes = {EGL_GL_COLORSPACE_KHR, EGL_GL_COLORSPACE_DISPLAY_P3_PASSTHROUGH_EXT};
-      isDisplayP3Supported = true;
-    }
-  }
-  if (colorSpace != nullptr && !ColorSpace::Equals(colorSpace.get(), ColorSpace::SRGB().get()) &&
-      !isDisplayP3Supported) {
-    LOGE(
-        "EGLDevice::MakeFrom() The specified ColorSpace is not supported on this platform. "
-        "Rendering may have color inaccuracies.");
-  }
-  attributes.insert(attributes.end(), eglGlobals->windowSurfaceAttributes.begin(),
-                    eglGlobals->windowSurfaceAttributes.end());
-  attributes = GetValidAttributes(attributes);
-  auto eglSurface = eglCreateWindowSurface(eglGlobals->display, eglGlobals->windowConfig,
-                                           nativeWindow, attributes.data());
-#endif
+  auto eglSurface = CreateWindowSurface(nativeWindow, eglGlobals->windowConfig, colorSpace);
   if (eglSurface == nullptr) {
     LOGE("EGLDevice::MakeFrom() eglCreateWindowSurface error=%d", eglGetError());
     return nullptr;
@@ -400,6 +408,16 @@ bool EGLDevice::checkGraphicsResetStatus() {
   return true;
 }
 
+EGLSurface EGLDevice::CreateWindowSurface(EGLNativeWindowType nativeWindow, EGLConfig eglConfig,
+                                          const std::shared_ptr<ColorSpace>& colorSpace) {
+  if (!IsWindowColorSpaceSupported(colorSpace)) {
+    LOGE(
+        "EGLDevice::CreateWindowSurface() The specified ColorSpace is not supported on this "
+        "platform. Rendering may have color inaccuracies.");
+  }
+  return MakeWindowSurface(nativeWindow, eglConfig, colorSpace);
+}
+
 bool EGLDevice::recreateSurfaceIfNeeded(EGLNativeWindowType nativeWindow) {
 #if defined(TGFX_USE_ANGLE)
   if (nativeWindow == nullptr) {
@@ -417,7 +435,8 @@ bool EGLDevice::recreateSurfaceIfNeeded(EGLNativeWindowType nativeWindow) {
     return true;
   }
   eglDestroySurface(eglDisplay, eglSurface);
-  eglSurface = CreateFixedSizeSurfaceForAngle(nativeWindow, EGLGlobals::Get());
+  eglSurface = CreateFixedSizeSurfaceForAngle(nativeWindow, EGLGlobals::Get()->windowConfig,
+                                              EGLGlobals::Get());
   if (eglSurface == nullptr) {
     LOGE("EGLDevice::recreateSurfaceIfNeeded() CreateFixedSizeSurfaceForAngle error=%d",
          eglGetError());

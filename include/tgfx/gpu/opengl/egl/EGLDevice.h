@@ -94,6 +94,13 @@ class EGLDevice : public GLDevice {
 
   bool checkGraphicsResetStatus();
 
+  /**
+   * Creates a window surface from the given config, adding the surface attributes the color space
+   * requires. Returns EGL_NO_SURFACE on failure.
+   */
+  static EGLSurface CreateWindowSurface(EGLNativeWindowType nativeWindow, EGLConfig eglConfig,
+                                        const std::shared_ptr<ColorSpace>& colorSpace);
+
   friend class GLDevice;
 
   friend class EGLWindow;

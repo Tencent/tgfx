@@ -45,6 +45,18 @@ class EGLWindow : public Window {
                                              bool vsyncEnabled = true);
 
   /**
+   * Creates a new window from an EGL native window that renders with an existing device, so that
+   * several windows share one EGLContext and one set of GPU resources. The window owns only its
+   * own EGLSurface, which is created from the device's EGLConfig; the device and its context stay
+   * owned by the caller. Use EGLDevice::MakeShared() to create the device.
+   * @param nativeWindow The native window to render into.
+   * @param sharedDevice The device all windows of the group render with. Returns nullptr if it is
+   * null, or if it was created by EGLDevice::MakeFrom() and therefore has no EGLConfig.
+   */
+  static std::shared_ptr<EGLWindow> MakeFrom(EGLNativeWindowType nativeWindow,
+                                             std::shared_ptr<EGLDevice> sharedDevice);
+
+  /**
    * Sets the presentation time for the next frame in microseconds. This is only applicable on
    * Android. The presentation time will be forwarded to the SurfaceTexture.getTimestamp() method.
    * If not specified, a system timestamp will be used by default.
@@ -55,12 +67,23 @@ class EGLWindow : public Window {
     return true;
   }
 
+  /**
+   * Destroys the surface the window created from a shared device. Windows always live in a
+   * std::shared_ptr, so this must stay public for the deleter to reach it.
+   */
+  ~EGLWindow() override;
+
  protected:
   std::shared_ptr<RenderTargetProxy> onCreateRenderTarget(Context* context) override;
   void onPresent(Context* context) override;
 
  private:
   EGLNativeWindowType nativeWindow;
+  // The surface this window renders into and presents. It is the device's surface when the window
+  // owns its device, and a surface created from the shared device otherwise.
+  EGLSurface eglSurface = nullptr;
+  // Whether eglSurface was created by this window and must be destroyed with it.
+  bool ownsSurface = false;
   std::optional<int64_t> presentationTime = std::nullopt;
   // eglSwapInterval requires the context to be current, which is only guaranteed at present time,
   // so the fixed vsync setting is applied once on the first present.
@@ -68,5 +91,7 @@ class EGLWindow : public Window {
 
   explicit EGLWindow(std::shared_ptr<Device> device,
                      std::shared_ptr<ColorSpace> colorSpace = nullptr, bool vsyncEnabled = true);
+
+  EGLSurface getEGLSurface() const;
 };
 }  // namespace tgfx
