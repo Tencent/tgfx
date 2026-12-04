@@ -97,7 +97,7 @@ void Opaque3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
 
   Paint paint = {};
   AutoCanvasRestore outerRestore(canvas);
-  // The caller's canvas is already scaled by contentScale (see getContentContourImage / mask
+  // The caller's canvas is already scaled by contentScale (see getContentContourSource / mask
   // recording paths), so polygon vertices computed below stay in layer-local coordinates and the
   // existing canvas scale takes them to scaled-canvas pixels.
   for (const auto& entry : opaqueImages) {

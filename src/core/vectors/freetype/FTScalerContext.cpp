@@ -27,6 +27,7 @@
 #include "FTUtil.h"
 #include "core/utils/ClearPixels.h"
 #include "core/utils/ColorSpaceHelper.h"
+#include "core/utils/FauxBoldScale.h"
 #include "core/utils/GammaCorrection.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -34,6 +35,7 @@
 #include "skcms.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/core/Pixmap.h"
+#include "tgfx/core/Stroke.h"
 #include "tgfx/core/UTF.h"
 
 #if defined(__ANDROID__) || defined(ANDROID)
@@ -517,7 +519,16 @@ bool FTScalerContext::generatePath(GlyphID glyphID, bool fauxBold, bool fauxItal
     // Fall through to normal path generation if no color layers found
   }
 
-  if (!loadOutlineGlyph(face, glyphID, fauxBold, fauxItalic)) {
+  const bool pathFauxBold = fauxBold && !FT_HAS_COLOR(face);
+  // Synthetic bold thickens the unhinted outline instead of stroking and unioning it. Both moves
+  // offset the contour by half the desired width, but emboldening avoids a boolean path op per
+  // glyph. The strength is the stroke width used by the other backends, so no empirical factor is
+  // involved.
+  if (!loadOutlineGlyph(face, glyphID, false, fauxItalic, pathFauxBold)) {
+    path->reset();
+    return false;
+  }
+  if (pathFauxBold && !EmboldenOutline(face, textSize * FauxBoldScale(textSize))) {
     path->reset();
     return false;
   }
@@ -602,6 +613,29 @@ void FTScalerContext::getBBoxForCurrentGlyph(FT_BBox* bbox) const {
 }
 
 Rect FTScalerContext::getBounds(tgfx::GlyphID glyphID, bool fauxBold, bool fauxItalic) const {
+  // Measure the same thickened outline that generatePath() produces, so bounds stay exact without
+  // paying for a full path decomposition and boolean op on every query.
+  if (fauxBold && !hasColor() && hasOutlines()) {
+    std::lock_guard<std::mutex> autoLock(ftTypeface()->locker);
+    auto face = ftTypeface()->face;
+    if (!loadOutlineGlyph(face, glyphID, false, fauxItalic, true) ||
+        !EmboldenOutline(face, textSize * FauxBoldScale(textSize))) {
+      return {};
+    }
+    if (face->glyph->outline.n_contours <= 0) {
+      return {};
+    }
+    FT_BBox bbox = {};
+    FT_Outline_Get_CBox(&face->glyph->outline, &bbox);
+    if (bbox.xMin == bbox.xMax && bbox.yMin == bbox.yMax) {
+      return {};
+    }
+    Rect bounds =
+        Rect::MakeXYWH(FDot6ToFloat(bbox.xMin), -FDot6ToFloat(bbox.yMax),
+                       FDot6ToFloat(bbox.xMax - bbox.xMin), FDot6ToFloat(bbox.yMax - bbox.yMin));
+    bounds.roundOut();
+    return bounds;
+  }
 #if defined(__ANDROID__) || defined(ANDROID)
   if (ftTypeface()->hasColor() && ftTypeface()->hasOutlines() && GlyphRenderer::IsAvailable()) {
     Rect rect = {};
@@ -781,7 +815,9 @@ Point FTScalerContext::getVerticalOffset(GlyphID glyphID) const {
 
 Rect FTScalerContext::getImageTransform(GlyphID glyphID, bool fauxBold, const Stroke* stroke,
                                         Matrix* matrix) const {
-  if (!hasColor() && stroke != nullptr) {
+  // Only outline fonts can be re-rendered from the stroked path; bitmap-only faces keep the
+  // bitmap metrics and image path they had before.
+  if (!hasColor() && (stroke != nullptr || (fauxBold && hasOutlines()))) {
     return {};
   }
   if (!hasColor()) {
@@ -820,9 +856,8 @@ Rect FTScalerContext::getImageTransform(GlyphID glyphID, bool fauxBold, const St
   return {};
 }
 
-bool FTScalerContext::readPixels(GlyphID glyphID, bool fauxBold, const Stroke*,
-                                 const ImageInfo& dstInfo, void* dstPixels,
-                                 const Point& glyphOffset) const {
+bool FTScalerContext::readPixels(GlyphID glyphID, bool, const Stroke*, const ImageInfo& dstInfo,
+                                 void* dstPixels, const Point& glyphOffset) const {
   if (dstInfo.isEmpty() || dstPixels == nullptr) {
     return false;
   }
@@ -865,7 +900,8 @@ bool FTScalerContext::readPixels(GlyphID glyphID, bool fauxBold, const Stroke*,
   std::lock_guard<std::mutex> autoLock(ftTypeface()->locker);
   if (!colorFont) {
     auto face = ftTypeface()->face;
-    if (!loadOutlineGlyph(face, glyphID, fauxBold, false)) {
+    // Non-color synthetic bold outlines use path rendering instead of this glyph rasterizer.
+    if (!loadOutlineGlyph(face, glyphID, false, false)) {
       return false;
     }
     ClearPixels(dstInfo, dstPixels);
@@ -930,8 +966,28 @@ FTTypeface* FTScalerContext::ftTypeface() const {
   return static_cast<FTTypeface*>(typeface.get());
 }
 
+bool FTScalerContext::EmboldenOutline(FT_Face face, float strength) const {
+  if (strength <= 0.0f || face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) {
+    return true;
+  }
+  // FT_Outline_Embolden takes a 26.6 distance and moves every contour outwards by half of it, so
+  // passing the stroke width keeps the same total thickness as the stroked path used elsewhere.
+  auto distance = static_cast<FT_Pos>(strength * 64.0f + 0.5f);
+  if (FT_Outline_Embolden(&face->glyph->outline, distance) != FT_Err_Ok) {
+    return false;
+  }
+  // The same routine also shifts every point by (distance / 2, distance / 2) on top of that
+  // offset, which the stroked path used by the other backends does not do. Undo it so synthetic
+  // bold stays centred on the original advance instead of drifting right and down.
+  auto offset = distance / 2;
+  if (offset != 0) {
+    FT_Outline_Translate(&face->glyph->outline, -offset, -offset);
+  }
+  return true;
+}
+
 bool FTScalerContext::loadOutlineGlyph(FT_Face face, GlyphID glyphID, bool fauxBold,
-                                       bool fauxItalic) const {
+                                       bool fauxItalic, bool noHinting) const {
   // FT_IS_SCALABLE is documented to mean the face contains outline glyphs.
   if (!FT_IS_SCALABLE(face) || setupSize(fauxItalic)) {
     return false;
@@ -939,6 +995,9 @@ bool FTScalerContext::loadOutlineGlyph(FT_Face face, GlyphID glyphID, bool fauxB
   auto flags = loadGlyphFlags;
   flags |= FT_LOAD_NO_BITMAP;  // ignore embedded bitmaps so we're sure to get the outline
   flags &= ~FT_LOAD_RENDER;    // don't scan convert (we just want the outline)
+  if (noHinting) {
+    flags |= FT_LOAD_NO_HINTING;
+  }
   auto err = FT_Load_Glyph(face, glyphID, flags);
   if (err != FT_Err_Ok || face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) {
     return false;

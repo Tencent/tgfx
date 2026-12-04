@@ -966,8 +966,8 @@ TGFX_TEST(LayerMaskTest, solidLayerWithTwoFillMask) {
   contentLayer->setMatrix(Matrix::MakeTrans(50, 50));
   root->addChild(contentLayer);
 
-  // Mask layer: ShapeLayer with two opaque solid-color fills, oval shape covering center of content.
-  // fill1: opaque white, fill2: opaque red, both SrcOver.
+  // Mask layer: ShapeLayer with two opaque solid-color fills, oval shape covering center of
+  // content. fill1: opaque white, fill2: opaque red, both SrcOver.
   // Mask coordinates are in root space; oval at (100,100)-(300,300) covers center of contentLayer.
   auto maskLayer = ShapeLayer::Make();
   Path maskPath = {};
@@ -1077,6 +1077,208 @@ TGFX_TEST(LayerMaskTest, MaskUnderPreserve3DParent) {
   ASSERT_TRUE(surface->readPixels(info, &outsidePixel, 175, 100));
   EXPECT_EQ(insidePixel, 0xFF0000FFu);
   EXPECT_EQ(outsidePixel, 0xFFFFFFFFu);
+}
+
+// A mask under a hidden ancestor still applies, so culling must not drop its children even though
+// the layer tree never computes render bounds below a hidden layer.
+TGFX_TEST(LayerMaskTest, MaskUnderHiddenAncestor) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Partial);
+  Path contentPath;
+  contentPath.addRect(Rect::MakeWH(100, 100));
+  auto content = ShapeLayer::Make();
+  content->setPath(contentPath);
+  content->setFillStyle(ShapeStyle::Make(Color::Red()));
+  auto hidden = Layer::Make();
+  hidden->setVisible(false);
+  auto mask = Layer::Make();
+  auto maskChild = ShapeLayer::Make();
+  Path maskPath;
+  maskPath.addRect(Rect::MakeWH(50, 100));
+  maskChild->setPath(maskPath);
+  maskChild->setFillStyle(ShapeStyle::Make(Color::Black()));
+  mask->addChild(maskChild);
+  hidden->addChild(mask);
+  content->setMask(mask);
+  list.root()->addChild(content);
+  list.root()->addChild(hidden);
+  list.render(surface.get());
+  auto inside = surface->getColor(25, 50);
+  EXPECT_NEAR(inside.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(inside.alpha, 1.0f, 2.0f / 255.0f);
+  auto outside = surface->getColor(75, 50);
+  EXPECT_NEAR(outside.alpha, 0.0f, 2.0f / 255.0f);
+}
+
+// A mask is recorded without culling, so after its ancestor gets hidden, moving the mask's content
+// still masks the new area under tiled rendering.
+TGFX_TEST(LayerMaskTest, MaskMovedUnderHiddenAncestor) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 300, 100);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Tiled);
+  list.setTileSize(64);
+  Path contentPath;
+  contentPath.addRect(Rect::MakeWH(300, 100));
+  auto content = ShapeLayer::Make();
+  content->setPath(contentPath);
+  content->setFillStyle(ShapeStyle::Make(Color::Red()));
+  auto hidden = Layer::Make();
+  auto mask = Layer::Make();
+  auto maskChild = ShapeLayer::Make();
+  Path maskPath;
+  maskPath.addRect(Rect::MakeWH(50, 100));
+  maskChild->setPath(maskPath);
+  maskChild->setFillStyle(ShapeStyle::Make(Color::Black()));
+  mask->addChild(maskChild);
+  hidden->addChild(mask);
+  content->setMask(mask);
+  list.root()->addChild(content);
+  list.root()->addChild(hidden);
+  list.render(surface.get());
+  hidden->setVisible(false);
+  list.render(surface.get());
+  maskChild->setMatrix(Matrix::MakeTrans(250, 0));
+  list.render(surface.get());
+  auto moved = surface->getColor(275, 50);
+  EXPECT_NEAR(moved.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(moved.alpha, 1.0f, 2.0f / 255.0f);
+  auto old = surface->getColor(25, 50);
+  EXPECT_NEAR(old.alpha, 0.0f, 2.0f / 255.0f);
+}
+
+// Same as above, but the mask sits under a layer whose scroll rect and mask no longer overlap,
+// which updateRenderBounds() skips the same way it skips a hidden layer.
+TGFX_TEST(LayerMaskTest, MaskMovedUnderFullyClippedAncestor) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 300, 100);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Tiled);
+  list.setTileSize(64);
+  Path contentPath;
+  contentPath.addRect(Rect::MakeWH(300, 100));
+  auto content = ShapeLayer::Make();
+  content->setPath(contentPath);
+  content->setFillStyle(ShapeStyle::Make(Color::Red()));
+  auto clipped = Layer::Make();
+  clipped->setScrollRect(Rect::MakeWH(300, 100));
+  auto clipMask = ShapeLayer::Make();
+  clipMask->setPath(contentPath);
+  clipMask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  clipped->setMask(clipMask);
+  auto mask = Layer::Make();
+  auto maskChild = ShapeLayer::Make();
+  Path maskPath;
+  maskPath.addRect(Rect::MakeWH(50, 100));
+  maskChild->setPath(maskPath);
+  maskChild->setFillStyle(ShapeStyle::Make(Color::Black()));
+  mask->addChild(maskChild);
+  clipped->addChild(mask);
+  content->setMask(mask);
+  list.root()->addChild(content);
+  list.root()->addChild(clipped);
+  list.root()->addChild(clipMask);
+  list.render(surface.get());
+  clipMask->setMatrix(Matrix::MakeTrans(1000, 0));
+  list.render(surface.get());
+  maskChild->setMatrix(Matrix::MakeTrans(250, 0));
+  list.render(surface.get());
+  auto moved = surface->getColor(275, 50);
+  EXPECT_NEAR(moved.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(moved.alpha, 1.0f, 2.0f / 255.0f);
+  auto old = surface->getColor(25, 50);
+  EXPECT_NEAR(old.alpha, 0.0f, 2.0f / 255.0f);
+}
+
+// A mask is drawn without its ancestors' scroll rects, so a part of the mask an ancestor's scroll
+// rect hides still masks.
+TGFX_TEST(LayerMaskTest, MaskUnderScrollRectAncestor) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 300, 100);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Tiled);
+  list.setTileSize(64);
+  Path contentPath;
+  contentPath.addRect(Rect::MakeWH(300, 100));
+  auto content = ShapeLayer::Make();
+  content->setPath(contentPath);
+  content->setFillStyle(ShapeStyle::Make(Color::Red()));
+  auto clipped = Layer::Make();
+  clipped->setScrollRect(Rect::MakeWH(50, 100));
+  auto mask = Layer::Make();
+  Path maskPath;
+  maskPath.addRect(Rect::MakeWH(50, 100));
+  auto insideMask = ShapeLayer::Make();
+  insideMask->setPath(maskPath);
+  insideMask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  mask->addChild(insideMask);
+  auto outsideMask = ShapeLayer::Make();
+  outsideMask->setPath(maskPath);
+  outsideMask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  outsideMask->setMatrix(Matrix::MakeTrans(200, 0));
+  mask->addChild(outsideMask);
+  clipped->addChild(mask);
+  content->setMask(mask);
+  list.root()->addChild(content);
+  list.root()->addChild(clipped);
+  list.render(surface.get());
+  auto inside = surface->getColor(25, 50);
+  EXPECT_NEAR(inside.alpha, 1.0f, 2.0f / 255.0f);
+  auto hidden = surface->getColor(225, 50);
+  EXPECT_NEAR(hidden.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(hidden.alpha, 1.0f, 2.0f / 255.0f);
+  auto between = surface->getColor(125, 50);
+  EXPECT_NEAR(between.alpha, 0.0f, 2.0f / 255.0f);
+}
+
+// A mask is drawn without its own scroll rect, so the part of the mask outside it still masks.
+TGFX_TEST(LayerMaskTest, MaskIgnoresOwnScrollRect) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 300, 100);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Tiled);
+  list.setTileSize(64);
+  Path contentPath;
+  contentPath.addRect(Rect::MakeWH(300, 100));
+  auto content = ShapeLayer::Make();
+  content->setPath(contentPath);
+  content->setFillStyle(ShapeStyle::Make(Color::Red()));
+  auto mask = Layer::Make();
+  mask->setScrollRect(Rect::MakeWH(50, 100));
+  Path maskPath;
+  maskPath.addRect(Rect::MakeWH(50, 100));
+  auto insideMask = ShapeLayer::Make();
+  insideMask->setPath(maskPath);
+  insideMask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  mask->addChild(insideMask);
+  auto outsideMask = ShapeLayer::Make();
+  outsideMask->setPath(maskPath);
+  outsideMask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  outsideMask->setMatrix(Matrix::MakeTrans(200, 0));
+  mask->addChild(outsideMask);
+  content->setMask(mask);
+  list.root()->addChild(content);
+  list.root()->addChild(mask);
+  list.render(surface.get());
+  auto inside = surface->getColor(25, 50);
+  EXPECT_NEAR(inside.alpha, 1.0f, 2.0f / 255.0f);
+  auto outside = surface->getColor(225, 50);
+  EXPECT_NEAR(outside.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(outside.alpha, 1.0f, 2.0f / 255.0f);
+  auto between = surface->getColor(125, 50);
+  EXPECT_NEAR(between.alpha, 0.0f, 2.0f / 255.0f);
 }
 
 }  // namespace tgfx

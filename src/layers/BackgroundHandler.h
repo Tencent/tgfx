@@ -63,6 +63,42 @@ class BackgroundHandler {
     return nullptr;
   }
 
+  /**
+   * A background blur whose radius, measured in the pixels of the tile it is drawn into, is at or
+   * below this value moves an edge by about 10/255 at most (the neighbour weight of a gaussian with
+   * sigma 0.4 is 0.044), so drawing it costs a pass and a texture for a change that is hard to see
+   * at a normal zoom.
+   */
+  static constexpr float NegligibleBlurRadius = 0.4f;
+
+  /**
+   * Whether background blurs no larger than NegligibleBlurRadius are skipped. Enabled by default;
+   * the tests switch it off to compare the picture and the cost with and without the skip.
+   */
+  static bool IsSkippingNegligibleBlur();
+
+  /**
+   * Sets whether background blurs no larger than NegligibleBlurRadius are skipped.
+   */
+  static void SetSkippingNegligibleBlur(bool enabled);
+
+  /**
+   * Returns true if drawing the style at the given density barely changes the picture, so the
+   * capture pass, the consume pass and the style source creation can all leave it out. The density
+   * must be the one the consumer draws with, which the capturer derives with
+   * consumerContentScale(). Every caller has to use this one function, because a style that is
+   * captured but not consumed (or the other way round) unbalances the snapshot queue.
+   */
+  static bool IsNegligibleBackgroundStyle(const LayerStyle* style, float densityScale);
+
+  /**
+   * Converts the content scale seen by this handler into the one the consumer draws with. They
+   * differ only when the capture surface was down-sampled.
+   */
+  virtual float consumerContentScale(float contentScale) const {
+    return contentScale;
+  }
+
   // Returns true when descendants of `layer` should render onto a real Surface so a sub
   // background source can sample them back. Capturer returns true only when `layer` actually has
   // descendant background-sourced styles AND a GPU context is available; Consumer / NoOp always
@@ -104,7 +140,7 @@ class BackgroundHandler {
 
   // Returns a previously cached LayerStyleSource for the given layer, or nullptr if none. Capture
   // and consume passes walk the same tree, so the source built in capture is reused in consume —
-  // avoiding redundant content/contour image renders. Default implementation returns nullptr so
+  // avoiding redundant content/contour source recordings. Default implementation returns nullptr so
   // NoOp handlers don't engage caching.
   virtual const LayerStyleSource* getCachedLayerStyleSource(Layer* /*layer*/) const {
     return nullptr;
@@ -143,6 +179,8 @@ class BackgroundCapturer : public BackgroundHandler {
   void drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer, float alpha,
                            LayerStyle* style, const LayerStyleSource* source) override;
 
+  float consumerContentScale(float contentScale) const override;
+
   BackgroundCapturer* asCapturer() override {
     return this;
   }
@@ -180,7 +218,9 @@ class BackgroundCapturer : public BackgroundHandler {
 
   // Runs a capture pass: replays captureRoot onto bgSource's canvas, populating snapshots. The
   // replay walks the tree exactly once with renderRects set to the rects the capture actually
-  // samples, so drawLayer culls each layer whose renderBounds does not intersect any of them.
+  // samples, so drawChildren culls each child whose renderBounds are empty or do not intersect any
+  // of them. A captureRoot outside a display list has no render bounds, so its replay is not
+  // culled.
   // styleSourceRects covers the whole captured area: the layer style sources it caches are reused
   // outside those cull rects, so they are recorded against this wider set instead.
   // alpha is the draw alpha of the consume pass: both sides push and read the same snapshots only

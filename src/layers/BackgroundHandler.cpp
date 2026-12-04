@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "BackgroundHandler.h"
+#include <algorithm>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -28,6 +29,7 @@
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/Layer.h"
+#include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/LayerStyle.h"
 
 namespace tgfx {
@@ -200,6 +202,30 @@ BackgroundHandler* BackgroundHandler::NoOp() {
   return &instance;
 }
 
+static bool skippingNegligibleBlur = true;
+
+bool BackgroundHandler::IsSkippingNegligibleBlur() {
+  return skippingNegligibleBlur;
+}
+
+void BackgroundHandler::SetSkippingNegligibleBlur(bool enabled) {
+  skippingNegligibleBlur = enabled;
+}
+
+bool BackgroundHandler::IsNegligibleBackgroundStyle(const LayerStyle* style, float densityScale) {
+  if (!IsSkippingNegligibleBlur() || style == nullptr ||
+      style->Type() != LayerStyleType::BackgroundBlur) {
+    return false;
+  }
+  auto* blur = static_cast<const BackgroundBlurStyle*>(style);
+  // A style without any blur is already ignored when drawn, leave it on that path.
+  if (blur->blurrinessX() <= 0.0f && blur->blurrinessY() <= 0.0f) {
+    return false;
+  }
+  auto radius = std::max(blur->blurrinessX(), blur->blurrinessY()) * densityScale;
+  return radius <= NegligibleBlurRadius;
+}
+
 void BackgroundHandler::DispatchOrSkip(const DrawArgs& args, Canvas* canvas, Layer* layer,
                                        float alpha, LayerStyle* style,
                                        const LayerStyleSource* source) {
@@ -260,6 +286,14 @@ std::unique_ptr<BackgroundHandler> BackgroundCapturer::createSubHandler(
   return buildSubCapturer(parentArgs, std::move(subSource));
 }
 
+float BackgroundCapturer::consumerContentScale(float contentScale) const {
+  auto surfaceScale = bgSource != nullptr ? bgSource->surfaceScale() : 1.0f;
+  if (!FloatNearlyZero(surfaceScale) && surfaceScale != 1.0f) {
+    return contentScale / surfaceScale;
+  }
+  return contentScale;
+}
+
 void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
                                              float /*alpha*/, LayerStyle* style,
                                              const LayerStyleSource* source) {
@@ -304,6 +338,10 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     contentScale /= surfaceScale;
   }
   if (FloatNearlyZero(contentScale)) {
+    return;
+  }
+  // Mirrors the consumer's gate below; both sides must skip exactly the same styles.
+  if (IsNegligibleBackgroundStyle(style, contentScale)) {
     return;
   }
   // The background must cover exactly the rect of the recording this style resolves (the style's
@@ -384,7 +422,7 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (image == nullptr) {
     return;
   }
-  entries.back() = {std::move(image), offset};
+  entries.back() = {std::move(image), offset, contentScale};
 }
 
 const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* layer) const {
@@ -419,20 +457,31 @@ const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     if (group == nullptr) {
       continue;
     }
-    if (group->content != nullptr && group->content->image() != nullptr) {
-      group->content = std::make_shared<StyleInputSource>(group->content->image()->makeRasterized(),
-                                                          group->content->imageOffset());
-    }
-    if (group->contour != nullptr && group->contour->image() != nullptr) {
-      group->contour = std::make_shared<ContourInputSource>(
-          group->contour->image()->makeRasterized(), group->contour->imageOffset());
+    // A matching contour may also stand in as content. Wrap that one source once so both roles
+    // sample the same GPU image instead of creating two caches for one recording.
+    if (group->content != nullptr && group->content == group->contour &&
+        group->content->image() != nullptr) {
+      auto rasterizedSource =
+          std::static_pointer_cast<ContourInputSource>(group->content->makeRasterized());
+      group->content = rasterizedSource;
+      group->contour = std::move(rasterizedSource);
+    } else if (group->content != nullptr && group->content->image() != nullptr) {
+      group->content = group->content->makeRasterized();
+      if (group->contour != nullptr && group->contour->image() != nullptr) {
+        group->contour =
+            std::static_pointer_cast<ContourInputSource>(group->contour->makeRasterized());
+      }
+    } else if (group->contour != nullptr && group->contour->image() != nullptr) {
+      group->contour =
+          std::static_pointer_cast<ContourInputSource>(group->contour->makeRasterized());
     }
     if (group->geometry == nullptr || group->geometry->image() == nullptr) {
       continue;
     }
     if (geometryRecording != group->geometry->image()) {
       geometryRecording = group->geometry->image();
-      rasterizedGeometry = group->geometry->makeRasterized();
+      rasterizedGeometry =
+          std::static_pointer_cast<GeometryInputSource>(group->geometry->makeRasterized());
     }
     group->geometry = rasterizedGeometry;
   }
@@ -456,6 +505,10 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
                                              float alpha, LayerStyle* style,
                                              const LayerStyleSource* source) {
   if (source == nullptr || FloatNearlyZero(source->contentScale)) {
+    return;
+  }
+  // Mirrors the capturer's gate; a style skipped there never pushed a snapshot to read back here.
+  if (IsNegligibleBackgroundStyle(style, source->contentScale)) {
     return;
   }
   auto groupIndex = static_cast<int>(style->excludeChildEffects());
@@ -495,6 +548,20 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     }
     bgImage = entry.image;
     bgOffset = entry.offset;
+    // Downsampled captures cannot share LayerStyleSource with consumers. Perspective and tile
+    // placement can then change the consumer density, so remap both snapshot pixels and offset.
+    DEBUG_ASSERT(!FloatNearlyZero(entry.contentScale));
+    if (!FloatNearlyEqual(entry.contentScale, source->contentScale)) {
+      auto scale = source->contentScale / entry.contentScale;
+      auto width = FloatCeilToInt(static_cast<float>(bgImage->width()) * scale);
+      auto height = FloatCeilToInt(static_cast<float>(bgImage->height()) * scale);
+      bgImage = bgImage->makeScaled(width, height, SamplingOptions(FilterMode::Linear));
+      if (bgImage == nullptr) {
+        return;
+      }
+      bgOffset.x *= scale;
+      bgOffset.y *= scale;
+    }
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the
     // backdrop on the fly by walking ancestors and prior siblings via PictureRecorder.
@@ -521,14 +588,15 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   styleInput.extraSources.push_back(
       std::make_shared<StyleInputSource>(std::move(bgImage), backgroundOffset));
   if ((sourceFlags & static_cast<uint32_t>(LayerStyleExtraSourceType::Contour)) != 0) {
-    std::shared_ptr<Image> contourImage = nullptr;
-    Point contourOffset = {};
-    if (group->contour != nullptr) {
-      contourImage = group->contour->image();
-      contourOffset = group->contour->imageOffset() - contentOffset;
+    auto* contourSource = group->contour.get();
+    if (contourSource != nullptr) {
+      auto contourOffset = contourSource->imageOffset() - contentOffset;
+      styleInput.extraSources.push_back(
+          contourSource->makeWithOffset(contourOffset, source->contentShape));
+    } else {
+      styleInput.extraSources.push_back(
+          std::make_shared<ContourInputSource>(nullptr, Point::Zero(), source->contentShape));
     }
-    styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-        std::move(contourImage), contourOffset, source->contentShape));
   }
 
   // On the first pass that needs it, rasterize the style's output once and cache it; every
@@ -605,7 +673,8 @@ void BackgroundCapturer::Run(Layer* captureRoot, const DrawArgs& baseArgs,
   AutoCanvasRestore autoRestore(bgCanvas);
   DrawArgs captureArgs = baseArgs;
   captureArgs.backgroundHandler = &capturer;
-  captureArgs.renderRects = &renderRects;
+  // A layer outside a display list has no render bounds to cull by.
+  captureArgs.renderRects = captureRoot->root() != nullptr ? &renderRects : nullptr;
   captureRoot->drawLayer(captureArgs, bgCanvas, alpha, BlendMode::SrcOver);
 }
 

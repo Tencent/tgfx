@@ -171,7 +171,7 @@ class LayerStyle : public LayerProperty {
   }
 
   /**
-   * Returns where this layer style takes its content image from.
+   * Returns where this layer style takes its content from.
    * Default is LayerStyleContentSource::All.
    */
   virtual LayerStyleContentSource contentSource() const {
