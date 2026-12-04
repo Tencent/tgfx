@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -109,6 +110,7 @@ class Render3DContext : public Layer3DContext {
   // OR of hasBackgroundStyle across every collected node; gates outer-canvas priming and
   // capturer setup in finishAndDrawTo.
   bool _subtreeNeedsBackdrop = false;
+  static std::atomic<size_t> _sequenceBuildCount;
 };
 
 }  // namespace tgfx

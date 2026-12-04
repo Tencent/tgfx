@@ -58,14 +58,17 @@ class Context3DCompositor {
   /**
    * Adds a polygon for compositing. Geometry only — the layer's image is not produced here.
    * @param layer The layer this polygon represents (used as image cache key during traversal).
-   * @param localBounds Layer-local bounds used to derive the polygon's corners.
+   * @param localBounds Full layer-local bounds used to derive the polygon's corners. BSP ordering
+   * must not depend on the render viewport.
+   * @param rasterBounds Layer-local bounds covered by the raster image, used for texture UVs. It may
+   * be smaller than localBounds when the layer extends outside the compositor viewport.
    * @param matrix The 3D transformation applied to the local-space corners.
    * @param depth The depth level in the layer tree (used for sorting coplanar polygons).
    * @param alpha The layer alpha for transparency.
    * @param antiAlias Whether to enable edge antialiasing when MSAA is unavailable.
    */
-  void addPolygon(Layer* layer, const Rect& localBounds, const Matrix3D& matrix, int depth,
-                  float alpha, bool antiAlias);
+  void addPolygon(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
+                  const Matrix3D& matrix, int depth, float alpha, bool antiAlias);
 
   /**
    * Builds the BSP tree from added polygons and returns fragments in back-to-front paint order.
@@ -74,6 +77,13 @@ class Context3DCompositor {
    * passed back via drawPolygon.
    */
   const std::vector<const DrawPolygon3D*>& prepareTraversal();
+
+  /**
+   * Uses an already ordered fragment sequence from a previous pass. Positions are fragment
+   * identities: null entries preserve empty positions and must not be removed.
+   */
+  const std::vector<const DrawPolygon3D*>& adoptTraversal(
+      std::vector<std::unique_ptr<DrawPolygon3D>> polygons);
 
   /**
    * Draws a single fragment (returned by prepareTraversal) with its supplied raster image.

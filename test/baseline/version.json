@@ -2,7 +2,7 @@
     "BackgroundBlurTest": {
         "BackgroundBlur3DLayer_DirectDraw": "01b91b2a9",
         "BackgroundBlur3DLayer_Flat": "01b91b2a9",
-        "BackgroundBlur3DLayer_Nested3D": "01b91b2a9",
+        "BackgroundBlur3DLayer_Nested3D": "76fa46ac6",
         "BackgroundBlur3DLayer_NestedOffscreen": "01b91b2a9",
         "BackgroundBlur3DLayer_Preserve3D": "01b91b2a9",
         "BackgroundBlur3DLayer_Preserve3DFallback": "01b91b2a9",
@@ -352,7 +352,7 @@
         "PassThoughAndNormal": "43cd416",
         "PassThrough_Test": "7fa7fcb8",
         "PerspectiveFloor10To210": "4e22a3749",
-        "PerspectiveFloorPartiallyClipped": "200dffffa",
+        "PerspectiveFloorPartiallyClipped": "76fa46ac6",
         "Preserve3DNestedLayers": "4e22a3749",
         "RootLayerBackgroundColorWithBlurBackground": "9f1da371b",
         "ShapeLayerSmallOvalScaledUp": "cb7406af1",

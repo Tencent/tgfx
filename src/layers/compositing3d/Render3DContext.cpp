@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cmath>
 #include "Context3DCompositor.h"
+#include "DrawPolygon3D.h"
+#include "FragmentSequenceCache.h"
 #include "core/Matrix3DUtils.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -62,7 +64,25 @@ class Compositor3DBackgroundSource : public BackgroundSource {
   Context3DCompositor* _compositor = nullptr;
 };
 
+static Rect PolygonScreenBounds(const DrawPolygon3D* polygon) {
+  const auto& points = polygon->points();
+  DEBUG_ASSERT(!points.empty());
+  auto left = points.front().x;
+  auto top = points.front().y;
+  auto right = left;
+  auto bottom = top;
+  for (const auto& point : points) {
+    left = std::min(left, point.x);
+    top = std::min(top, point.y);
+    right = std::max(right, point.x);
+    bottom = std::max(bottom, point.y);
+  }
+  return Rect::MakeLTRB(left, top, right, bottom);
+}
+
 }  // namespace
+
+std::atomic<size_t> Render3DContext::_sequenceBuildCount = {0};
 
 Render3DContext::Render3DContext(std::shared_ptr<Context3DCompositor> compositor,
                                  const Rect& renderRect, float contentScale,
@@ -98,23 +118,77 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   // samples.
   const Rect compositorViewport = Rect::MakeWH(static_cast<float>(_compositor->width()),
                                                static_cast<float>(_compositor->height()));
-  std::unordered_map<Layer*, RasterInfo> layerRasterInfo;
-  layerRasterInfo.reserve(_pendingNodes.size());
+  struct PassNodeState {
+    const PendingNode* pendingNode = nullptr;
+    Matrix3D localToCompositor = {};
+    RasterInfo rasterInfo = {};
+    bool hasRasterInfo = false;
+  };
+  const FragmentSequence* sequence = nullptr;
+  if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
+    sequence = args.fragmentSequenceCache->find(_rootLayer);
+  }
+  std::unordered_map<Layer*, PassNodeState> passNodes;
+  passNodes.reserve(_pendingNodes.size());
   for (const auto& node : _pendingNodes) {
     Matrix3D localToCompositor = node.transform;
     localToCompositor.postScale(_contentScale, _contentScale, 1.0f);
     localToCompositor.postTranslate(-_renderRect.left, -_renderRect.top, 0);
-    RasterInfo info;
-    if (!ComputeRasterInfo(localToCompositor, node.localBounds, compositorViewport, _contentScale,
-                           &info)) {
+    if (Matrix3DUtils::IsRectBehindCamera(node.localBounds, localToCompositor)) {
       continue;
     }
-    layerRasterInfo.emplace(node.layer, info);
-    _compositor->addPolygon(node.layer, info.visibleLocal, localToCompositor, node.depth,
-                            node.alpha, node.antialiasing);
+    auto& passNode = passNodes[node.layer];
+    passNode.pendingNode = &node;
+    passNode.localToCompositor = localToCompositor;
+    RasterInfo info;
+    if (ComputeRasterInfo(localToCompositor, node.localBounds, compositorViewport, _contentScale,
+                          &info)) {
+      passNode.rasterInfo = info;
+      passNode.hasRasterInfo = true;
+    }
+    if (sequence == nullptr) {
+      // BSP geometry must not depend on the compositor viewport. Clipping a polygon to a tile
+      // changes which finite edges exist, so the same layer can split in a different order per
+      // tile. Only the raster image is clipped to the visible footprint.
+      auto rasterBounds = passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : Rect{};
+      _compositor->addPolygon(node.layer, node.localBounds, rasterBounds, localToCompositor,
+                              node.depth, node.alpha, node.antialiasing);
+    }
   }
 
-  const auto& fragments = _compositor->prepareTraversal();
+  const std::vector<const DrawPolygon3D*>* fragments = nullptr;
+  if (sequence != nullptr) {
+    std::vector<std::unique_ptr<DrawPolygon3D>> polygons = {};
+    polygons.reserve(sequence->fragments.size());
+    auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
+    for (const auto& fragment : sequence->fragments) {
+      auto nodeIt = passNodes.find(fragment.layer());
+      if (nodeIt == passNodes.end() || !nodeIt->second.hasRasterInfo) {
+        polygons.emplace_back();
+        continue;
+      }
+      const auto& passNode = nodeIt->second;
+      polygons.push_back(
+          fragment.forPass(passNode.localToCompositor, passNode.rasterInfo.visibleLocal,
+                           passNode.pendingNode->alpha, passNode.pendingNode->antialiasing,
+                           _contentScale, renderOrigin, sequence->baseScale, sequence->baseOrigin));
+    }
+    fragments = &_compositor->adoptTraversal(std::move(polygons));
+  } else {
+    fragments = &_compositor->prepareTraversal();
+    _sequenceBuildCount.fetch_add(1, std::memory_order_relaxed);
+    if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
+      FragmentSequence builtSequence = {};
+      builtSequence.baseScale = _contentScale;
+      builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
+      builtSequence.fragments.reserve(fragments->size());
+      for (const auto* fragment : *fragments) {
+        DEBUG_ASSERT(fragment != nullptr);
+        builtSequence.fragments.push_back(*fragment);
+      }
+      args.fragmentSequenceCache->store(_rootLayer, std::move(builtSequence));
+    }
+  }
 
   // BackgroundBlur dispatches inside the subtree see two layers of backdrop: outer-canvas content
   // (primed once before the BSP loop into the compositor target) and intra-subtree fragments
@@ -159,8 +233,16 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   }
   DrawArgs leafArgs = args;
 
-  for (const auto* fragment : fragments) {
+  for (size_t fragmentIndex = 0; fragmentIndex < fragments->size(); ++fragmentIndex) {
+    const auto* fragment = (*fragments)[fragmentIndex];
+    if (fragment == nullptr) {
+      continue;
+    }
     auto* layer = fragment->layer();
+    auto nodeIt = passNodes.find(layer);
+    if (nodeIt == passNodes.end() || !nodeIt->second.hasRasterInfo) {
+      continue;
+    }
     // Layers carrying BackgroundBlur must raster per-fragment because each BSP slice samples a
     // different mid-traversal compositor state; cached images would drift from what the consume
     // pass expects. Plain layers keep the shared cache for cheap re-use across split fragments.
@@ -169,11 +251,14 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     float rasterAlpha = fragment->rasterAlpha();
     auto worldIt = layerLocalToWorld.find(layer);
     Matrix localToWorld = worldIt != layerLocalToWorld.end() ? worldIt->second : Matrix::I();
-    auto infoIt = layerRasterInfo.find(layer);
-    if (infoIt == layerRasterInfo.end()) {
+    auto fragmentBounds = PolygonScreenBounds(fragment);
+    if (!fragmentBounds.intersect(compositorViewport)) {
+      // This target cannot display the fragment, so it records no raster or snapshot. The stable
+      // fragment index keeps the snapshots of all other fragments aligned.
       continue;
     }
-    const RasterInfo& info = infoIt->second;
+    const RasterInfo& info = nodeIt->second.rasterInfo;
+    leafArgs.backgroundFragmentIndex = static_cast<uint32_t>(fragmentIndex + 1);
     auto blendMode = layer->blendMode();
     std::shared_ptr<Image> image;
     if (perFragmentRaster) {

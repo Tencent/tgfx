@@ -106,6 +106,7 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
   float _contentScale = 1.0f;
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
   LayerDrawFunc _drawFunc = nullptr;
+  Layer* _rootLayer = nullptr;
 
  private:
   void collectNodes(Layer* layer, const Matrix3D& transform, float alpha, int depth);
