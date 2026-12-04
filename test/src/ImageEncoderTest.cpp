@@ -112,18 +112,44 @@ TEST(ImageEncoderTest, StreamingAndWholeImageAgree) {
 }
 
 #if defined(TGFX_USE_PNG_ENCODE) && defined(TGFX_USE_PNG_DECODE)
+namespace {
+constexpr int StreamWidth = 256;
+constexpr int StreamHeight = 256;
+constexpr int FirstBandRows = 200;
+constexpr int SecondBandRows = StreamHeight - FirstBandRows;
+constexpr size_t BandPadding = 16;
+
+std::shared_ptr<Data> EncodeBanded(const ImageInfo& info, const uint8_t* pixels) {
+  auto stream = MemoryWriteStream::Make();
+  auto encoder = ImageEncoder::Make(stream, info, EncodedFormat::PNG);
+  EXPECT_NE(encoder, nullptr);
+  if (encoder == nullptr) {
+    return std::shared_ptr<Data>{};
+  }
+  EXPECT_TRUE(encoder->appendRows(Pixmap(info.makeWH(StreamWidth, FirstBandRows), pixels)));
+  const size_t rowBytes = static_cast<size_t>(StreamWidth) * 4 + BandPadding;
+  std::vector<uint8_t> tail(rowBytes * SecondBandRows, 0xEE);
+  const auto* second = pixels + static_cast<size_t>(FirstBandRows) * StreamWidth * 4;
+  for (int row = 0; row < SecondBandRows; ++row) {
+    std::memcpy(tail.data() + static_cast<size_t>(row) * rowBytes,
+                second + static_cast<size_t>(row) * StreamWidth * 4,
+                static_cast<size_t>(StreamWidth) * 4);
+  }
+  auto tailInfo = ImageInfo::Make(StreamWidth, SecondBandRows, info.colorType(), info.alphaType(),
+                                  rowBytes, info.colorSpace());
+  EXPECT_TRUE(encoder->appendRows(Pixmap(tailInfo, tail.data())));
+  EXPECT_TRUE(encoder->finish());
+  return stream->readData();
+}
+}  // namespace
+
 TEST(ImageEncoderTest, PremultipliedRGBAStreamingMatchesUnpremultipliedReference) {
-  constexpr int width = 256;
-  constexpr int height = 256;
-  constexpr int firstRows = 200;
-  constexpr int secondRows = height - firstRows;
-  constexpr size_t padding = 16;
   // Cover every channel/alpha pair, including values that clamp after unpremultiplication.
-  std::vector<uint8_t> source(static_cast<size_t>(width) * height * 4);
-  for (int row = 0; row < height; ++row) {
-    for (int column = 0; column < width; ++column) {
-      auto* pixel =
-          source.data() + (static_cast<size_t>(row) * width + static_cast<size_t>(column)) * 4;
+  std::vector<uint8_t> source(static_cast<size_t>(StreamWidth) * StreamHeight * 4);
+  for (int row = 0; row < StreamHeight; ++row) {
+    for (int column = 0; column < StreamWidth; ++column) {
+      auto* pixel = source.data() +
+                    (static_cast<size_t>(row) * StreamWidth + static_cast<size_t>(column)) * 4;
       pixel[0] = static_cast<uint8_t>(row);
       pixel[1] = static_cast<uint8_t>(column);
       pixel[2] = static_cast<uint8_t>(255 - row);
@@ -134,35 +160,15 @@ TEST(ImageEncoderTest, PremultipliedRGBAStreamingMatchesUnpremultipliedReference
   const std::vector<std::shared_ptr<ColorSpace>> colorSpaces = {nullptr, ColorSpace::SRGB(),
                                                                 ColorSpace::DisplayP3()};
   for (const auto& colorSpace : colorSpaces) {
-    auto sourceInfo = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied,
-                                      0, colorSpace);
-    auto unpremulInfo = ImageInfo::Make(width, height, ColorType::RGBA_8888,
+    auto sourceInfo = ImageInfo::Make(StreamWidth, StreamHeight, ColorType::RGBA_8888,
+                                      AlphaType::Premultiplied, 0, colorSpace);
+    auto unpremulInfo = ImageInfo::Make(StreamWidth, StreamHeight, ColorType::RGBA_8888,
                                         AlphaType::Unpremultiplied, 0, colorSpace);
     std::vector<uint8_t> reference(unpremulInfo.byteSize());
     ASSERT_TRUE(Pixmap(sourceInfo, source.data()).readPixels(unpremulInfo, reference.data()));
 
-    auto encode = [&](const ImageInfo& info, const uint8_t* pixels) {
-      auto stream = MemoryWriteStream::Make();
-      auto encoder = ImageEncoder::Make(stream, info, EncodedFormat::PNG);
-      EXPECT_NE(encoder, nullptr);
-      if (encoder == nullptr) return std::shared_ptr<Data>{};
-      EXPECT_TRUE(encoder->appendRows(Pixmap(info.makeWH(width, firstRows), pixels)));
-      const size_t rowBytes = static_cast<size_t>(width) * 4 + padding;
-      std::vector<uint8_t> tail(rowBytes * secondRows, 0xEE);
-      const auto* second = pixels + static_cast<size_t>(firstRows) * width * 4;
-      for (int row = 0; row < secondRows; ++row) {
-        std::memcpy(tail.data() + static_cast<size_t>(row) * rowBytes,
-                    second + static_cast<size_t>(row) * width * 4, static_cast<size_t>(width) * 4);
-      }
-      auto tailInfo = ImageInfo::Make(width, secondRows, info.colorType(), info.alphaType(),
-                                      rowBytes, info.colorSpace());
-      EXPECT_TRUE(encoder->appendRows(Pixmap(tailInfo, tail.data())));
-      EXPECT_TRUE(encoder->finish());
-      return stream->readData();
-    };
-
-    auto premultiplied = encode(sourceInfo, source.data());
-    auto unpremultiplied = encode(unpremulInfo, reference.data());
+    auto premultiplied = EncodeBanded(sourceInfo, source.data());
+    auto unpremultiplied = EncodeBanded(unpremulInfo, reference.data());
     ASSERT_NE(premultiplied, nullptr);
     ASSERT_NE(unpremultiplied, nullptr);
     ASSERT_EQ(premultiplied->size(), unpremultiplied->size());

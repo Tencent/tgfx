@@ -26,7 +26,6 @@
 #include "core/utils/Log.h"
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Data.h"
-#include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Pixmap.h"

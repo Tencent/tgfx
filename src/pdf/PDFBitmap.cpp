@@ -30,7 +30,6 @@
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/ColorType.h"
 #include "tgfx/core/Data.h"
-#include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/Pixmap.h"
 #include "tgfx/core/Rect.h"

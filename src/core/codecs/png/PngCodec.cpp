@@ -19,7 +19,7 @@
 #include "core/codecs/png/PngCodec.h"
 #include "core/codecs/ScanlineEncoder.h"
 #include "core/utils/ColorSpaceHelper.h"
-#include "platform/PrintMessage.h"
+#include "core/utils/Log.h"
 #include "png.h"
 #include "skcms.h"
 #include "tgfx/core/Buffer.h"
@@ -458,11 +458,11 @@ std::shared_ptr<Data> PngCodec::Encode(const Pixmap& pixmap, int) {
 
 namespace {
 static void PngWarning(png_structp, png_const_charp message) {
-  PrintMessage(LogLevel::Warning, "libpng", message);
+  LOGE("libpng warning: %s", message);
 }
 
 static void PngError(png_structp png, png_const_charp message) {
-  PrintMessage(LogLevel::Error, "libpng", message);
+  LOGE("libpng error: %s", message);
   png_longjmp(png, 1);
 }
 
