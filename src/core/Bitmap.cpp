@@ -18,7 +18,7 @@
 
 #include "tgfx/core/Bitmap.h"
 #include "core/PixelRef.h"
-#include "tgfx/core/ImageCodec.h"
+#include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/Pixmap.h"
 
 namespace tgfx {
@@ -100,7 +100,7 @@ std::shared_ptr<ColorSpace> Bitmap::colorSpace() const {
 
 std::shared_ptr<Data> Bitmap::encode(EncodedFormat format, int quality) const {
   Pixmap pixmap(*this);
-  return ImageCodec::Encode(pixmap, format, quality);
+  return ImageEncoder::Encode(pixmap, format, quality);
 }
 
 Color Bitmap::getColor(int x, int y) const {
