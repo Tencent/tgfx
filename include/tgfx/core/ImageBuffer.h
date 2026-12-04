@@ -125,6 +125,13 @@ class ImageBuffer {
   virtual bool isAlphaOnly() const = 0;
 
   /**
+   * Returns true if the pixels use a multi-plane YUV format.
+   */
+  virtual bool isYUV() const {
+    return false;
+  }
+
+  /**
    * Returns true if the ImageBuffer is expired, indicating that it cannot create any new textures.
    * Expiration does not prevent metadata queries, which keep their original synchronization rules.
    */

@@ -76,12 +76,7 @@ std::string FrequencyToString(float value) {
 }
 
 uint32_t ToSVGTextureSeed(uint32_t seed) {
-  seed ^= seed >> 16;
-  seed *= 0x7feb352dU;
-  seed ^= seed >> 15;
-  seed *= 0x846ca68bU;
-  seed ^= seed >> 16;
-  return 1U + seed % 16777215U;
+  return TextureGrainSeed(seed);
 }
 
 void WriteTextureImageFilter(XMLWriter* writer, const TextureImageFilter* filter,
@@ -108,11 +103,6 @@ void WriteTextureImageFilter(XMLWriter* writer, const TextureImageFilter* filter
                                                         FrequencyToString(baseFrequencyY));
     turbulenceElement.addAttribute("numOctaves", TextureGrainOctaveCount);
     turbulenceElement.addAttribute("seed", std::to_string(ToSVGTextureSeed(params.seed)));
-    turbulenceElement.addAttribute("data-pagx-seed", std::to_string(params.seed));
-    turbulenceElement.addAttribute("data-pagx-size-x", FloatToString(1.0f / params.frequencyX));
-    turbulenceElement.addAttribute("data-pagx-size-y", FloatToString(1.0f / params.frequencyY));
-    turbulenceElement.addAttribute("data-pagx-clip-to-shape",
-                                   params.preserveInputAlpha ? "true" : "false");
     turbulenceElement.addAttribute("result", "textureNoise");
   }
   {
@@ -442,6 +432,7 @@ bool ElementWriter::writeFilterPrimitives(const std::shared_ptr<ImageFilter>& im
     }
     case Types::ImageFilterType::Texture: {
       const auto textureFilter = static_cast<const TextureImageFilter*>(imageFilter.get());
+      callbackTextureImageFilter(textureFilter, exportWriter, filterElement);
       WriteTextureImageFilter(writer, textureFilter, bound.value_or(Rect::MakeEmpty()),
                               textureUserScale);
       break;
@@ -666,6 +657,24 @@ void ElementWriter::callbackInnerShadowImageFilter(
   }
   auto attribute = exportWriter->writeInnerShadowImageFilter(
       filter->dx, filter->dy, blurrinessX, blurrinessY, filter->color, filter->shadowOnly);
+  if (!attribute.name.empty() && !attribute.value.empty()) {
+    filterElement.addAttribute(attribute.name, attribute.value);
+  }
+}
+
+void ElementWriter::callbackTextureImageFilter(const TextureImageFilter* filter,
+                                               const std::shared_ptr<SVGCustomWriter>& exportWriter,
+                                               ElementWriter& filterElement) {
+  if (!exportWriter) {
+    return;
+  }
+  const auto& params = filter->getParams();
+  if (params.frequencyX <= 0.0f || params.frequencyY <= 0.0f) {
+    return;
+  }
+  auto attribute =
+      exportWriter->writeTextureImageFilter(1.0f / params.frequencyX, 1.0f / params.frequencyY,
+                                            params.radius, params.seed, params.preserveInputAlpha);
   if (!attribute.name.empty() && !attribute.value.empty()) {
     filterElement.addAttribute(attribute.name, attribute.value);
   }

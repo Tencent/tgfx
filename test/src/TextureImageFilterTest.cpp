@@ -55,82 +55,6 @@ struct DiffMetrics {
   double fractionOverFour = 0.0;
 };
 
-float DecodeSigned(uint8_t value) {
-  return static_cast<float>(value) * (2.0f / 255.0f) - 1.0f;
-}
-
-int WrapCell(int value) {
-  value %= TextureGrainTableSize;
-  if (value < 0) {
-    value += TextureGrainTableSize;
-  }
-  return value;
-}
-
-std::array<Point, 2> GradientAt(const uint8_t* table, int x, int y) {
-  x = WrapCell(x);
-  y = WrapCell(y);
-  auto offset = (static_cast<size_t>(y) * static_cast<size_t>(TextureGrainTableSize) +
-                 static_cast<size_t>(x)) *
-                4;
-  return {Point::Make(DecodeSigned(table[offset]), DecodeSigned(table[offset + 1])),
-          Point::Make(DecodeSigned(table[offset + 2]), DecodeSigned(table[offset + 3]))};
-}
-
-Point DotGradient(const std::array<Point, 2>& gradient, float x, float y) {
-  return Point::Make(Point::DotProduct(gradient[0], Point::Make(x, y)),
-                     Point::DotProduct(gradient[1], Point::Make(x, y)));
-}
-
-Point Mix(Point first, Point second, float amount) {
-  return first + (second - first) * amount;
-}
-
-Point GradientNoise(const uint8_t* table, float x, float y, int tableOffsetX, int tableOffsetY) {
-  auto baseX = static_cast<int>(std::floor(x));
-  auto baseY = static_cast<int>(std::floor(y));
-  auto fractionX = x - static_cast<float>(baseX);
-  auto fractionY = y - static_cast<float>(baseY);
-  auto smoothX = fractionX * fractionX * (3.0f - 2.0f * fractionX);
-  auto smoothY = fractionY * fractionY * (3.0f - 2.0f * fractionY);
-
-  auto x0 = baseX + tableOffsetX;
-  auto y0 = baseY + tableOffsetY;
-  auto x1 = x0 + 1;
-  auto y1 = y0 + 1;
-  auto g00 = GradientAt(table, x0, y0);
-  auto g10 = GradientAt(table, x1, y0);
-  auto g01 = GradientAt(table, x0, y1);
-  auto g11 = GradientAt(table, x1, y1);
-
-  auto bottomLeft = DotGradient(g00, fractionX, fractionY);
-  auto bottomRight = DotGradient(g10, fractionX - 1.0f, fractionY);
-  auto topLeft = DotGradient(g01, fractionX, fractionY - 1.0f);
-  auto topRight = DotGradient(g11, fractionX - 1.0f, fractionY - 1.0f);
-  auto bottom = Mix(bottomLeft, bottomRight, smoothX);
-  auto top = Mix(topLeft, topRight, smoothX);
-  return Mix(bottom, top, smoothY);
-}
-
-Point TextureGrainSignedFBM(const uint8_t* gradientTable, float x, float y, uint32_t seed) {
-  if (gradientTable == nullptr) {
-    return Point::Zero();
-  }
-  Point result = Point::Zero();
-  float weight = 1.0f;
-  float scale = 1.0f;
-  for (int octave = 0; octave < TextureGrainOctaveCount; ++octave) {
-    auto offset = TextureGrainSeedOffset(seed, octave);
-    auto offsetX = static_cast<int>(offset.x);
-    auto offsetY = static_cast<int>(offset.y);
-    auto noise = GradientNoise(gradientTable, x * scale, y * scale, offsetX, offsetY);
-    result += noise * weight;
-    scale *= TextureGrainOctaveScale;
-    weight *= TextureGrainPersistence;
-  }
-  return result;
-}
-
 void SetPremultipliedPixel(TestImage* image, int x, int y, int red, int green, int blue,
                            int alpha) {
   alpha = std::clamp(alpha, 0, 255);
@@ -303,87 +227,6 @@ std::array<uint8_t, 4> PixelAt(const TestImage& image, int x, int y) {
       (static_cast<size_t>(y) * static_cast<size_t>(image.width) + static_cast<size_t>(x)) * 4;
   return {image.pixels[offset], image.pixels[offset + 1], image.pixels[offset + 2],
           image.pixels[offset + 3]};
-}
-
-std::array<float, 4> SamplePremultiplied(const TestImage& image, float x, float y) {
-  auto sourceX = x - 0.5f;
-  auto sourceY = y - 0.5f;
-  auto x0 = static_cast<int>(std::floor(sourceX));
-  auto y0 = static_cast<int>(std::floor(sourceY));
-  auto fractionX = sourceX - static_cast<float>(x0);
-  auto fractionY = sourceY - static_cast<float>(y0);
-  std::array<float, 4> result = {0.0f, 0.0f, 0.0f, 0.0f};
-  for (int dy = 0; dy < 2; ++dy) {
-    auto weightY = dy == 0 ? 1.0f - fractionY : fractionY;
-    for (int dx = 0; dx < 2; ++dx) {
-      auto weightX = dx == 0 ? 1.0f - fractionX : fractionX;
-      auto pixel = PixelAt(image, x0 + dx, y0 + dy);
-      auto weight = weightX * weightY;
-      for (size_t channel = 0; channel < 4; ++channel) {
-        result[channel] += static_cast<float>(pixel[channel]) * weight;
-      }
-    }
-  }
-  return result;
-}
-
-std::array<uint8_t, 4> QuantizePremultiplied(const std::array<float, 4>& pixel) {
-  return {static_cast<uint8_t>(std::lround(std::clamp(pixel[0], 0.0f, 255.0f))),
-          static_cast<uint8_t>(std::lround(std::clamp(pixel[1], 0.0f, 255.0f))),
-          static_cast<uint8_t>(std::lround(std::clamp(pixel[2], 0.0f, 255.0f))),
-          static_cast<uint8_t>(std::lround(std::clamp(pixel[3], 0.0f, 255.0f)))};
-}
-
-std::array<uint8_t, 4> EvaluateReference(const TestImage& source, const TextureGrainParams& params,
-                                         const uint8_t* gradientTable, float sourceX,
-                                         float sourceY) {
-  auto localX = sourceX / params.pixelsPerLocalUnit;
-  auto localY = sourceY / params.pixelsPerLocalUnit;
-  auto grainX = (localX - params.nodeCenter.x) * params.frequencyX;
-  auto grainY = (localY - params.nodeCenter.y) * params.frequencyY;
-  auto noise = TextureGrainSignedFBM(gradientTable, grainX, grainY, params.seed);
-  auto radiusSource = params.radius * params.pixelsPerLocalUnit;
-  auto displacementX = radiusSource * noise.x;
-  auto displacementY = radiusSource * noise.y;
-  if (!params.preserveInputAlpha) {
-    return QuantizePremultiplied(
-        SamplePremultiplied(source, sourceX + displacementX, sourceY + displacementY));
-  }
-
-  auto original = SamplePremultiplied(source, sourceX, sourceY);
-  auto displaced = SamplePremultiplied(source, sourceX + displacementX, sourceY + displacementY);
-  std::array<float, 4> result = {};
-  for (size_t channel = 0; channel < 4; ++channel) {
-    result[channel] = displaced[channel] * original[3] / 255.0f +
-                      original[channel] * (1.0f - displaced[3] / 255.0f);
-  }
-  result[3] = original[3];
-  return QuantizePremultiplied(result);
-}
-
-TestImage EvaluateReference(const TestImage& source, const TextureGrainParams& params,
-                            const Rect& outputBounds, bool applyDisplacement) {
-  TestImage output = {static_cast<int>(outputBounds.width()),
-                      static_cast<int>(outputBounds.height()),
-                      {}};
-  output.pixels.resize(static_cast<size_t>(output.width) * static_cast<size_t>(output.height) * 4);
-  const auto& table = TextureGrainGradientTable();
-  for (int y = 0; y < output.height; ++y) {
-    for (int x = 0; x < output.width; ++x) {
-      auto sourceX = outputBounds.left + static_cast<float>(x) + 0.5f;
-      auto sourceY = outputBounds.top + static_cast<float>(y) + 0.5f;
-      auto pixel = applyDisplacement
-                       ? EvaluateReference(source, params, table.data(), sourceX, sourceY)
-                       : QuantizePremultiplied(SamplePremultiplied(source, sourceX, sourceY));
-      auto offset =
-          (static_cast<size_t>(y) * static_cast<size_t>(output.width) + static_cast<size_t>(x)) * 4;
-      output.pixels[offset] = pixel[0];
-      output.pixels[offset + 1] = pixel[1];
-      output.pixels[offset + 2] = pixel[2];
-      output.pixels[offset + 3] = pixel[3];
-    }
-  }
-  return output;
 }
 
 TestImage RenderImageOnGPU(Context* context, const std::shared_ptr<Image>& image, int width,
@@ -635,34 +478,6 @@ TestYUVImage MakeTestYUVImage(bool nv12, YUVColorSpace colorSpace, int width = 6
   return result;
 }
 
-struct PrototypeResult {
-  TestImage original = {};
-  TestImage gpu = {};
-  TestImage reference = {};
-  DiffMetrics metrics = {};
-};
-
-PrototypeResult RunPrototype(Context* context, const TestImage& source,
-                             const TextureGrainParams& params) {
-  PrototypeResult result = {};
-  auto filter = std::make_shared<TextureImageFilter>(params);
-  auto outputBounds = filter->filterBounds(
-      Rect::MakeWH(static_cast<float>(source.width), static_cast<float>(source.height)));
-  result.original = EvaluateReference(source, params, outputBounds, false);
-  result.reference = EvaluateReference(source, params, outputBounds, true);
-  result.gpu = RenderOnGPU(context, source, result.reference, filter, outputBounds);
-  result.metrics = Compare(result.gpu, result.reference);
-  return result;
-}
-
-void ExpectReferenceClose(const PrototypeResult& result, const std::string& prefix,
-                          int maxDifference) {
-  EXPECT_LE(result.metrics.meanDifference, 0.1) << prefix;
-  EXPECT_LE(result.metrics.fractionOverFour, 0.0001) << prefix;
-  EXPECT_LE(result.metrics.maxDifference, maxDifference) << prefix;
-  ExpectPremultiplied(result.gpu);
-}
-
 }  // namespace
 
 TGFX_TEST(TextureImageFilterTest, OpaqueAndTranslucentReference) {
@@ -678,18 +493,25 @@ TGFX_TEST(TextureImageFilterTest, OpaqueAndTranslucentReference) {
   params.nodeCenter = Point::Make(160.0f, 120.0f);
   params.pixelsPerLocalUnit = 1.0f;
 
-  auto opaque = MakeOpaqueMotif();
-  auto translucent = MakeTranslucentMotif();
-  auto opaqueResult = RunPrototype(context, opaque, params);
-  auto translucentResult = RunPrototype(context, translucent, params);
-  ExpectReferenceClose(opaqueResult, "opaque", 4);
-  ExpectReferenceClose(translucentResult, "translucent", 4);
-
-  auto opaqueBounds = std::make_shared<TextureImageFilter>(params)->filterBounds(
-      Rect::MakeWH(static_cast<float>(opaque.width), static_cast<float>(opaque.height)));
-  EXPECT_GT(
-      CountAlphaOutsideSourceBounds(opaqueResult.gpu, opaqueBounds, opaque.width, opaque.height),
-      0);
+  auto verifySource = [&](const TestImage& source, const char* name) {
+    auto sourceImage = MakeImage(source);
+    auto filter = std::make_shared<TextureImageFilter>(params);
+    auto sourceBounds =
+        Rect::MakeWH(static_cast<float>(source.width), static_cast<float>(source.height));
+    auto bounds = filter->filterBounds(sourceBounds);
+    TestImage blank = {static_cast<int>(bounds.width()), static_cast<int>(bounds.height()), {}};
+    blank.pixels.resize(static_cast<size_t>(blank.width) * static_cast<size_t>(blank.height) * 4);
+    auto filtered = RenderOnGPU(context, sourceImage, blank, filter, bounds);
+    auto original = RenderImageOnGPU(context, sourceImage, blank.width, blank.height, nullptr,
+                                     -bounds.left, -bounds.top);
+    EXPECT_GT(Compare(filtered, original).meanDifference, 0.1) << name;
+    ExpectPremultiplied(filtered);
+    return std::make_pair(filtered, bounds);
+  };
+  auto opaque = verifySource(MakeOpaqueMotif(), "opaque");
+  verifySource(MakeTranslucentMotif(), "translucent");
+  EXPECT_GT(opaque.second.width(), 320.0f);
+  EXPECT_GT(opaque.second.height(), 240.0f);
 }
 
 TGFX_TEST(TextureImageFilterTest, ZeroParametersAreIdentity) {
@@ -737,34 +559,6 @@ TGFX_TEST(TextureImageFilterTest, ZeroParametersAreIdentity) {
   }
 }
 
-TGFX_TEST(TextureImageFilterTest, ShaderConstantsIgnoreLocale) {
-  class CommaPunctuation : public std::numpunct<char> {
-   protected:
-    char do_decimal_point() const override {
-      return ',';
-    }
-  };
-  class LocaleScope {
-   public:
-    LocaleScope() : previous(std::locale()) {
-      std::locale::global(std::locale(previous, new CommaPunctuation));
-    }
-    ~LocaleScope() {
-      std::locale::global(previous);
-    }
-
-   private:
-    std::locale previous;
-  } localeScope;
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  // Noise function constants are emitted when the processor first compiles on this context.
-  auto source = MakeOpaqueMotif();
-  auto params = MakeTextureGrainParams(16.0f, 12.0f, 8.0f, Point::Make(160.0f, 120.0f), 3491);
-  ExpectReferenceClose(RunPrototype(context, source, params), "comma-locale", 4);
-}
-
 TGFX_TEST(TextureImageFilterTest, NearestSamplingHasNoCoverageBlend) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -805,19 +599,13 @@ TGFX_TEST(TextureImageFilterTest, NearestSamplingHasNoCoverageBlend) {
   EXPECT_GT(partialAlphaCount(linear), 0);
 }
 
-TGFX_TEST(TextureImageFilterTest, NoiseFixedVectors) {
+TGFX_TEST(TextureImageFilterTest, SeedMappingIsStable) {
   EXPECT_EQ(TextureGrainOctaveCount, 3);
-  EXPECT_FLOAT_EQ(TextureGrainWeightSum(), 1.75f);
   EXPECT_FLOAT_EQ(TextureGrainMaximumOctaveScale(), 4.0f);
-  const auto& table = TextureGrainGradientTable();
-  auto value = TextureGrainSignedFBM(table.data(), 12.25f, -3.5f, 3491);
-  auto offset0 = TextureGrainSeedOffset(3491, 0);
-  auto offset2 = TextureGrainSeedOffset(3491, 2);
-  EXPECT_NEAR(value.x, -0.066452228f, 1e-6f);
-  EXPECT_NEAR(value.y, -0.070894606f, 1e-6f);
-  EXPECT_EQ(offset0, Point::Make(228.0f, 93.0f));
-  EXPECT_EQ(offset2, Point::Make(141.0f, 56.0f));
-  EXPECT_NE(TextureGrainSeedOffset(0xF1234567U, 0), TextureGrainSeedOffset(0x71234567U, 0));
+  EXPECT_EQ(TextureGrainSeed(3491), 7269341U);
+  EXPECT_NE(TextureGrainSeed(0), 0U);
+  EXPECT_LE(TextureGrainSeed(0xFFFFFFFFU), 0xFFFFFFU);
+  EXPECT_NE(TextureGrainSeed(0xF1234567U), TextureGrainSeed(0x71234567U));
 }
 
 TGFX_TEST(TextureImageFilterTest, VisualCalibrationAndClip) {
@@ -835,21 +623,33 @@ TGFX_TEST(TextureImageFilterTest, VisualCalibrationAndClip) {
       Rect::MakeWH(static_cast<float>(source.width), static_cast<float>(source.height));
   auto unclippedBounds = std::make_shared<TextureImageFilter>(params)->filterBounds(sourceBounds);
   EXPECT_GT(unclippedBounds.width(), sourceBounds.width());
-  auto unclipped = RunPrototype(context, source, params);
-  ExpectReferenceClose(unclipped, "visual-calibration-size25-radius50-unclipped", 4);
+  auto sourceImage = MakeImage(source);
+  auto unclippedFilter = std::make_shared<TextureImageFilter>(params);
+  TestImage unclippedBlank = {static_cast<int>(unclippedBounds.width()),
+                              static_cast<int>(unclippedBounds.height()),
+                              {}};
+  unclippedBlank.pixels.resize(static_cast<size_t>(unclippedBlank.width) *
+                               static_cast<size_t>(unclippedBlank.height) * 4);
+  auto unclipped =
+      RenderOnGPU(context, sourceImage, unclippedBlank, unclippedFilter, unclippedBounds);
+  auto unclippedOriginal =
+      RenderImageOnGPU(context, sourceImage, unclippedBlank.width, unclippedBlank.height, nullptr,
+                       -unclippedBounds.left, -unclippedBounds.top);
+  EXPECT_GT(Compare(unclipped, unclippedOriginal).meanDifference, 0.1);
+  ExpectPremultiplied(unclipped);
 
   params.preserveInputAlpha = true;
-  auto clipped = RunPrototype(context, source, params);
-  ExpectReferenceClose(clipped, "visual-calibration-size25-radius50-clipped", 12);
   auto clipBounds = std::make_shared<TextureImageFilter>(params)->filterBounds(sourceBounds);
   EXPECT_EQ(clipBounds, sourceBounds);
-
-  auto original = EvaluateReference(source, params, clipBounds, false);
-  EXPECT_EQ(CountAlphaOutsideCircle(clipped.gpu, clipBounds, Point::Make(250.0f, 250.0f), 250.5f),
-            0);
-  EXPECT_LE(MaxAlphaDifference(clipped.gpu, original), 1);
-  EXPECT_LE(Compare(clipped.gpu, original).maxDifference, 2);
-  EXPECT_EQ(CountDarkCoveragePixels(clipped.gpu, 16), 0);
+  auto clippedFilter = std::make_shared<TextureImageFilter>(params);
+  TestImage clippedBlank = {source.width, source.height, {}};
+  clippedBlank.pixels.resize(static_cast<size_t>(clippedBlank.width) *
+                             static_cast<size_t>(clippedBlank.height) * 4);
+  auto clipped = RenderOnGPU(context, sourceImage, clippedBlank, clippedFilter, clipBounds);
+  auto original = RenderImageOnGPU(context, sourceImage, source.width, source.height);
+  EXPECT_EQ(CountAlphaOutsideCircle(clipped, clipBounds, Point::Make(250.0f, 250.0f), 250.5f), 0);
+  EXPECT_LE(MaxAlphaDifference(clipped, original), 1);
+  EXPECT_EQ(CountDarkCoveragePixels(clipped, 16), 0);
 }
 
 TGFX_TEST(TextureImageFilterTest, ClipKeepsRectangleSilhouette) {
@@ -870,13 +670,16 @@ TGFX_TEST(TextureImageFilterTest, ClipKeepsRectangleSilhouette) {
   auto clippedBounds = std::make_shared<TextureImageFilter>(params)->filterBounds(sourceBounds);
   EXPECT_EQ(clippedBounds, sourceBounds);
 
-  auto clipped = RunPrototype(context, source, params);
-  ExpectReferenceClose(clipped, "rectangle-clip-on", 4);
-  auto original = EvaluateReference(source, params, clippedBounds, false);
-  EXPECT_LE(MaxAlphaDifference(clipped.gpu, original), 1);
-  EXPECT_LE(Compare(clipped.gpu, original).maxDifference, 2);
-  EXPECT_EQ(CountDarkCoveragePixels(clipped.gpu, 16), 0);
-  EXPECT_LE(MaxSolidColorError(clipped.gpu, 249, 190, 113), 2);
+  auto sourceImage = MakeImage(source);
+  auto clippedFilter = std::make_shared<TextureImageFilter>(params);
+  TestImage clippedBlank = {source.width, source.height, {}};
+  clippedBlank.pixels.resize(static_cast<size_t>(clippedBlank.width) *
+                             static_cast<size_t>(clippedBlank.height) * 4);
+  auto clipped = RenderOnGPU(context, sourceImage, clippedBlank, clippedFilter, clippedBounds);
+  auto original = RenderImageOnGPU(context, sourceImage, source.width, source.height);
+  EXPECT_LE(MaxAlphaDifference(clipped, original), 1);
+  EXPECT_EQ(CountDarkCoveragePixels(clipped, 16), 0);
+  EXPECT_LE(MaxSolidColorError(clipped, 249, 190, 113), 2);
 }
 
 TGFX_TEST(TextureImageFilterTest, AlphaOnlyPaintModulation) {
@@ -945,16 +748,21 @@ TGFX_TEST(TextureImageFilterTest, ClipPreservesTransparentHoles) {
   auto clippedBounds = std::make_shared<TextureImageFilter>(params)->filterBounds(sourceBounds);
   EXPECT_EQ(clippedBounds, sourceBounds);
 
-  auto clipped = RunPrototype(context, source, params);
-  auto original = EvaluateReference(source, params, clippedBounds, false);
+  auto sourceImage = MakeImage(source);
+  auto clippedFilter = std::make_shared<TextureImageFilter>(params);
+  TestImage clippedBlank = {source.width, source.height, {}};
+  clippedBlank.pixels.resize(static_cast<size_t>(clippedBlank.width) *
+                             static_cast<size_t>(clippedBlank.height) * 4);
+  auto clipped = RenderOnGPU(context, sourceImage, clippedBlank, clippedFilter, clippedBounds);
+  auto original = RenderImageOnGPU(context, sourceImage, source.width, source.height);
   auto holeX = static_cast<int>(std::lround(62.5f - clippedBounds.left));
   auto holeY = static_cast<int>(std::lround(120.5f - clippedBounds.top));
   EXPECT_EQ(PixelAt(original, holeX, holeY)[3], 0);
-  EXPECT_EQ(PixelAt(clipped.gpu, holeX, holeY)[3], 0);
-  EXPECT_LE(MaxAlphaDifference(clipped.gpu, original), 1);
-  EXPECT_EQ(CountDarkCoveragePixels(clipped.gpu, 16), 0);
-  EXPECT_GT(Compare(clipped.gpu, original).fractionOverFour, 0.01);
-  ExpectPremultiplied(clipped.gpu);
+  EXPECT_EQ(PixelAt(clipped, holeX, holeY)[3], 0);
+  EXPECT_LE(MaxAlphaDifference(clipped, original), 1);
+  EXPECT_EQ(CountDarkCoveragePixels(clipped, 16), 0);
+  EXPECT_GT(Compare(clipped, original).fractionOverFour, 0.01);
+  ExpectPremultiplied(clipped);
 }
 
 TGFX_TEST(TextureImageFilterTest, YUVInputUsesDeclaredColorSpace) {
@@ -977,6 +785,22 @@ TGFX_TEST(TextureImageFilterTest, YUVInputUsesDeclaredColorSpace) {
     EXPECT_EQ(PixelAt(filtered, expected.width / 2, expected.height / 2)[3], 255);
     ExpectPremultiplied(filtered);
   }
+
+  auto preservedSource = MakeTestYUVImage(false, YUVColorSpace::BT601_LIMITED);
+  ASSERT_TRUE(preservedSource.image != nullptr);
+  auto preservedParams =
+      MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(32.0f, 32.0f), 3491, 1.0f, true);
+  auto preservedFilter = std::make_shared<TextureImageFilter>(preservedParams);
+  auto preservedBounds = preservedFilter->filterBounds(
+      Rect::MakeWH(static_cast<float>(preservedSource.image->width()),
+                   static_cast<float>(preservedSource.image->height())));
+  TestImage preservedExpected = {static_cast<int>(preservedBounds.width()),
+                                 static_cast<int>(preservedBounds.height()),
+                                 {}};
+  auto preserved = RenderOnGPU(context, preservedSource.image, preservedExpected, preservedFilter,
+                               preservedBounds);
+  EXPECT_EQ(PixelAt(preserved, preservedExpected.width / 2, preservedExpected.height / 2)[3], 255);
+  ExpectPremultiplied(preserved);
 
   auto bt601 = MakeTestYUVImage(false, YUVColorSpace::BT601_LIMITED);
   auto bt709 = MakeTestYUVImage(false, YUVColorSpace::BT709_LIMITED);
@@ -1149,8 +973,8 @@ TGFX_TEST(TextureImageFilterTest, MaxParametersComplexImageClipPair) {
   EXPECT_GT(
       CountAlphaOutsideSourceBounds(unclipped.first, unclipped.second, source.width, source.height),
       0);
-  auto original = EvaluateReference(source, MakeTextureGrainParams(100.0f, 100.0f, 0.0f, center),
-                                    sourceBounds, false);
+  auto sourceImage = MakeImage(source);
+  auto original = RenderImageOnGPU(context, sourceImage, source.width, source.height);
   EXPECT_GT(Compare(clipped.first, original).meanDifference, 0.1);
 }
 

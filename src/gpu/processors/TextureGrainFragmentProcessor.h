@@ -20,21 +20,15 @@
 
 #include "core/filters/TextureImageFilter.h"
 #include "gpu/processors/FragmentProcessor.h"
-#include "gpu/proxies/TextureProxy.h"
-#include "gpu/resources/TextureView.h"
-#include "gpu/resources/YUVTextureView.h"
 
 namespace tgfx {
 
 class TextureGrainFragmentProcessor : public FragmentProcessor {
  public:
-  static PlacementPtr<TextureGrainFragmentProcessor> Make(BlockAllocator* allocator,
-                                                          std::shared_ptr<TextureProxy> source,
-                                                          std::shared_ptr<TextureView> gradientView,
-                                                          const TextureGrainParams& params,
-                                                          const SamplingOptions& sampling,
-                                                          bool useHardwareDecal,
-                                                          const Matrix& coordMatrix = Matrix::I());
+  static PlacementPtr<TextureGrainFragmentProcessor> Make(
+      BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
+      PlacementPtr<FragmentProcessor> originalSource, PlacementPtr<FragmentProcessor> noise,
+      const TextureGrainParams& params, bool sourceAlphaOnly);
 
   std::string name() const override {
     return "TextureGrainFragmentProcessor";
@@ -42,32 +36,16 @@ class TextureGrainFragmentProcessor : public FragmentProcessor {
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
-  size_t onCountTextureSamplers() const override;
-
-  std::shared_ptr<Texture> onTextureAt(size_t index) const override;
-
-  SamplerState onSamplerStateAt(size_t index) const override;
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
-  TextureGrainFragmentProcessor(std::shared_ptr<TextureProxy> source,
-                                std::shared_ptr<TextureView> gradientView,
-                                const TextureGrainParams& params, const SamplingOptions& sampling,
-                                bool useHardwareDecal, const Matrix& coordMatrix);
+  TextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
+                                PlacementPtr<FragmentProcessor> originalSource,
+                                PlacementPtr<FragmentProcessor> noise,
+                                const TextureGrainParams& params, bool sourceAlphaOnly);
 
-  TextureView* getTextureView() const;
-
-  YUVTextureView* getYUVTexture() const;
-
-  size_t sourceSamplerCount() const;
-
-  std::shared_ptr<TextureProxy> sourceProxy;
-  std::shared_ptr<TextureView> gradientView;
   TextureGrainParams params = {};
-  SamplingOptions sampling = {};
-  bool useHardwareDecal = false;
-  CoordTransform coordTransform;
+  bool sourceAlphaOnly = false;
 
   friend class GLSLTextureGrainFragmentProcessor;
 };

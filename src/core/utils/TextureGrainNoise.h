@@ -19,38 +19,23 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
-#include "tgfx/core/Point.h"
 
 namespace tgfx {
 
-static constexpr int TextureGrainTableSize = 256;
 constexpr int TextureGrainOctaveCount = 3;
-constexpr float TextureGrainPersistence = 0.5f;
-constexpr float TextureGrainOctaveScale = 2.0f;
-constexpr float TextureGrainDisplacementScale = 2.5f;
-
-constexpr float TextureGrainWeightSum() {
-  float sum = 0.0f;
-  float weight = 1.0f;
-  for (int octave = 0; octave < TextureGrainOctaveCount; ++octave) {
-    sum += weight;
-    weight *= TextureGrainPersistence;
-  }
-  return sum;
-}
+// FractalNoise clamps each output channel to [0, 1], making the signed displacement [-1, 1].
+constexpr float TextureGrainDisplacementScale = 1.0f;
 
 constexpr float TextureGrainMaximumOctaveScale() {
   float scale = 1.0f;
   for (int octave = 1; octave < TextureGrainOctaveCount; ++octave) {
-    scale *= TextureGrainOctaveScale;
+    scale *= 2.0f;
   }
   return scale;
 }
 
-const std::vector<uint8_t>& TextureGrainGradientTable();
-
-// Components are in [0, 255].
-Point TextureGrainSeedOffset(uint32_t seed, int octave);
+// Maps the public uint32 seed to [1, 0xFFFFFF] so Shader's float seed preserves every value
+// exactly and SVG receives a non-zero seed in the same range.
+uint32_t TextureGrainSeed(uint32_t seed);
 
 }  // namespace tgfx

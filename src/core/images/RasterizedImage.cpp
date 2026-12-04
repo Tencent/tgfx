@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RasterizedImage.h"
+#include "BufferImage.h"
+#include "core/utils/Types.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/TPArgs.h"
@@ -68,6 +70,10 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
 
 PlacementPtr<FragmentProcessor> RasterizedImage::asFragmentProcessor(
     const FPArgs& args, const SamplingArgs& samplingArgs, const Matrix* uvMatrix) const {
+  if (Types::Get(source.get()) == Type::Buffer &&
+      static_cast<const BufferImage*>(source.get())->isYUV()) {
+    return FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+  }
   auto textureProxy = lockTextureProxy(
       TPArgs(args.context, args.renderFlags, hasMipmaps(), args.drawScale, BackingFit::Exact));
   if (textureProxy == nullptr) {
@@ -100,9 +106,8 @@ PlacementPtr<FragmentProcessor> RasterizedImage::asFragmentProcessor(
   if (uvMatrix) {
     fpMatrix.preConcat(*uvMatrix);
   }
-  auto allocator = args.context->drawingAllocator();
-  return TiledTextureEffect::Make(allocator, std::move(textureProxy), newSamplingArgs, &fpMatrix,
-                                  isAlphaOnly());
+  return MakeTextureFragmentProcessor(args, std::move(textureProxy), newSamplingArgs, &fpMatrix,
+                                      false, isAlphaOnly());
 }
 
 std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight,

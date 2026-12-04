@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
@@ -54,6 +55,8 @@
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/svg/SVGExporter.h"
 #include "tgfx/svg/SVGPathParser.h"
+#include "tgfx/svg/xml/XMLDOM.h"
+#include "utils/ProtocolWriter.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -101,6 +104,17 @@ Point ParseBaseFrequency(const std::string& svg) {
   }
   return Point::Make(frequencyX, frequencyY);
 }
+
+class TextureProtocolWriter : public ProtocolWriter {
+ public:
+  DOMAttribute writeTextureImageFilter(float sizeX, float sizeY, float radius, uint32_t seed,
+                                       bool preserveInputAlpha) override {
+    auto value = "texture:" + std::to_string(sizeX) + "," + std::to_string(sizeY) + "," +
+                 std::to_string(radius) + "," + std::to_string(seed) + "," +
+                 (preserveInputAlpha ? "1" : "0");
+    return {"filter-data", value};
+  }
+};
 
 }  // namespace
 
@@ -1512,7 +1526,8 @@ TGFX_TEST(SVGExportTest, TextureFilterNativeSVG) {
   ASSERT_TRUE(context != nullptr);
 
   auto SVGStream = MemoryWriteStream::Make();
-  auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(240, 240));
+  auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(240, 240), 0,
+                                    std::make_shared<TextureProtocolWriter>());
   auto displayList = std::make_unique<DisplayList>();
   auto layer = ShapeLayer::Make();
   Path path = {};
@@ -1531,7 +1546,9 @@ TGFX_TEST(SVGExportTest, TextureFilterNativeSVG) {
   EXPECT_NE(svg.find("<feTurbulence"), std::string::npos);
   EXPECT_NE(svg.find("<feDisplacementMap"), std::string::npos);
   EXPECT_NE(svg.find("seed=\"6849202\""), std::string::npos);
-  EXPECT_NE(svg.find("data-pagx-seed=\"4294967295\""), std::string::npos);
+  EXPECT_NE(svg.find("filter-data=\"texture:16.000000,16.000000,8.000000,4294967295,1\""),
+            std::string::npos);
+  EXPECT_EQ(svg.find("data-pagx"), std::string::npos);
   EXPECT_NE(svg.find("scale=\"16\""), std::string::npos);
   EXPECT_EQ(svg.find("<feComponentTransfer"), std::string::npos);
   EXPECT_EQ(svg.find("operator=\"in\""), std::string::npos);
@@ -1571,8 +1588,7 @@ TGFX_TEST(SVGExportTest, TextureFilterLayerParametersNativeSVG) {
   EXPECT_NEAR(frequency.x, 0.0312f, 1e-5f);
   EXPECT_NEAR(frequency.y, 0.0417f, 1e-5f);
   EXPECT_NE(scaled.find("scale=\"32\""), std::string::npos);
-  EXPECT_NE(scaled.find("data-pagx-size-x=\"16\""), std::string::npos);
-  EXPECT_NE(scaled.find("data-pagx-size-y=\"12\""), std::string::npos);
+  EXPECT_EQ(scaled.find("data-pagx"), std::string::npos);
 
   auto zeroSize = exportLayer(Rect::MakeWH(80, 60), Matrix::I(), Rect::MakeWH(80.0f, 60.0f),
                               Color::Green(), 0.0f, 25.0f);
@@ -1645,6 +1661,7 @@ TGFX_TEST(SVGExportTest, TextureFilterPictureNativeSVG) {
   EXPECT_NE(identity.find("scale=\"16\""), std::string::npos);
   EXPECT_EQ(identity.find("<feComposite"), std::string::npos);
   EXPECT_EQ(identity.find("<image"), std::string::npos);
+  EXPECT_EQ(identity.find("data-pagx"), std::string::npos);
 
   auto scaled = exportPicture(Matrix::MakeScale(2.0f), params);
   EXPECT_NE(scaled.find("baseFrequency=\"0.0312 0.0417\""), std::string::npos) << scaled;

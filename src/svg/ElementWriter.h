@@ -46,6 +46,7 @@
 namespace tgfx {
 
 class SVGExportContext;
+class TextureImageFilter;
 
 struct SVGFilterResource {
   std::string id;
@@ -211,6 +212,9 @@ class ElementWriter {
   void callbackInnerShadowImageFilter(const InnerShadowImageFilter* filter,
                                       const std::shared_ptr<SVGCustomWriter>& exportWriter,
                                       ElementWriter& filterElement);
+  void callbackTextureImageFilter(const TextureImageFilter* filter,
+                                  const std::shared_ptr<SVGCustomWriter>& exportWriter,
+                                  ElementWriter& filterElement);
 
   void addHardAlphaElement();
   void addSoftAlphaElement();

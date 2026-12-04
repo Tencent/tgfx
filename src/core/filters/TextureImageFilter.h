@@ -31,8 +31,6 @@ struct TextureGrainParams {
   float radius = 8.0f;
   uint32_t seed = 0;
   Point nodeCenter = Point::Zero();
-  // Source image crop in source-image coordinates.
-  Rect sourceRect = {};
   // Source-image pixels per layer-local unit.
   float pixelsPerLocalUnit = 1.0f;
   bool preserveInputAlpha = false;

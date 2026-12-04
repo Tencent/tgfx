@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/filters/TextureImageFilter.h"
+#include <array>
 #include <cmath>
 #include "core/filters/ComposeImageFilter.h"
 #include "core/utils/MathExtra.h"
@@ -24,24 +25,15 @@
 #include "core/utils/Types.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
+#include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/proxies/TextureProxy.h"
-#include "gpu/resources/Resource.h"
-#include "gpu/resources/TextureView.h"
-#include "tgfx/gpu/GPU.h"
+#include "tgfx/core/ColorFilter.h"
+#include "tgfx/core/Shader.h"
 
 namespace tgfx {
 
 namespace {
-
-// A quantized stored gradient has magnitude at most about 1.008. Its dot with a unit-square offset
-// is therefore at most sqrt(2) * 1.008. The FBM weights sum to about 1.75, keeping the
-// displacement magnitude below 2.5.
-constexpr float QuantizedGradientMagnitudeBound = 1.008f;
-constexpr float FractionDiagonalMagnitudeBound = 1.41421356f;
-static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
-                  TextureGrainWeightSum() <
-              TextureGrainDisplacementScale);
 
 bool HasRepresentableGrainCoordinates(const TextureGrainParams& params, const Rect& sourceBounds) {
   auto checkAxis = [](float low, float high, float center, float frequency) {
@@ -81,22 +73,6 @@ std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Imag
     return nullptr;
   }
   return renderTarget->asTextureProxy();
-}
-
-std::shared_ptr<TextureView> GetTextureGrainGradientView(Context* context) {
-  static const UniqueKey GradientViewKey = UniqueKey::Make();
-  auto gradientView = Resource::Find<TextureView>(context, GradientViewKey);
-  if (gradientView != nullptr) {
-    return gradientView;
-  }
-  const auto& table = TextureGrainGradientTable();
-  gradientView =
-      TextureView::MakeRGBA(context, TextureGrainTableSize, TextureGrainTableSize, table.data(),
-                            static_cast<size_t>(TextureGrainTableSize) * 4);
-  if (gradientView != nullptr) {
-    gradientView->assignUniqueKey(GradientViewKey);
-  }
-  return gradientView;
 }
 
 }  // namespace
@@ -209,21 +185,63 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   }
 
   auto grainParams = params;
-  auto sourceProxy = MakeCroppedTextureProxy(source, args, crop);
-  grainParams.sourceRect = crop;
-  if (sourceProxy == nullptr) {
+  SamplingArgs samplingArgs(TileMode::Decal, TileMode::Decal, sampling, constraint);
+  auto makeSourceFragment = [&]() -> PlacementPtr<FragmentProcessor> {
+    auto sourceFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+    if (sourceFragment == nullptr) {
+      return nullptr;
+    }
+    if (sourceFragment->numCoordTransforms() == 1) {
+      return sourceFragment;
+    }
+    // A composed child may own several coordinate transforms. Materialize the required crop so
+    // this processor has one coordinate basis for the displaced sample.
+    auto sourceProxy = MakeCroppedTextureProxy(source, args, crop);
+    if (sourceProxy == nullptr) {
+      return PlacementPtr<FragmentProcessor>();
+    }
+    auto cropMatrix = Matrix::MakeTrans(-crop.left, -crop.top);
+    if (uvMatrix != nullptr) {
+      cropMatrix.preConcat(*uvMatrix);
+    }
+    return TiledTextureEffect::Make(args.context->drawingAllocator(), std::move(sourceProxy),
+                                    samplingArgs, &cropMatrix);
+  };
+  auto sourceFragment = makeSourceFragment();
+  if (sourceFragment == nullptr) {
     return nullptr;
   }
-  auto gradientView = GetTextureGrainGradientView(args.context);
-  if (gradientView == nullptr) {
+  PlacementPtr<FragmentProcessor> originalSourceFragment = nullptr;
+  if (params.preserveInputAlpha) {
+    originalSourceFragment = makeSourceFragment();
+    if (originalSourceFragment == nullptr) {
+      return nullptr;
+    }
+  }
+  auto frequencyX = params.frequencyX / params.pixelsPerLocalUnit;
+  auto frequencyY = params.frequencyY / params.pixelsPerLocalUnit;
+  auto noiseShader = Shader::MakeFractalNoise(frequencyX, frequencyY, TextureGrainOctaveCount,
+                                              static_cast<float>(TextureGrainSeed(params.seed)));
+  if (noiseShader == nullptr) {
     return nullptr;
   }
-
-  auto coordMatrix = uvMatrix != nullptr ? *uvMatrix : Matrix::I();
-  auto useHardwareDecal = args.context->gpu()->features()->clampToBorder;
-  return TextureGrainFragmentProcessor::Make(args.context->drawingAllocator(),
-                                             std::move(sourceProxy), std::move(gradientView),
-                                             grainParams, sampling, useHardwareDecal, coordMatrix);
+  noiseShader = noiseShader->makeWithMatrix(
+      Matrix::MakeTrans(params.nodeCenter.x * params.pixelsPerLocalUnit,
+                        params.nodeCenter.y * params.pixelsPerLocalUnit));
+  // Keep R/G as the signed displacement channels and preserve alpha for later unpremultiplication.
+  const std::array<float, 20> noiseMatrix = {
+      1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+  };
+  noiseShader = noiseShader->makeWithColorFilter(ColorFilter::Matrix(noiseMatrix));
+  auto noiseFragment = FragmentProcessor::Make(noiseShader, args, uvMatrix);
+  if (noiseFragment == nullptr) {
+    return nullptr;
+  }
+  return TextureGrainFragmentProcessor::Make(
+      args.context->drawingAllocator(), std::move(sourceFragment),
+      std::move(originalSourceFragment), std::move(noiseFragment), grainParams,
+      source->isAlphaOnly());
 }
 
 }  // namespace tgfx

@@ -24,11 +24,10 @@ namespace tgfx {
 
 class GLSLTextureGrainFragmentProcessor : public TextureGrainFragmentProcessor {
  public:
-  GLSLTextureGrainFragmentProcessor(std::shared_ptr<TextureProxy> source,
-                                    std::shared_ptr<TextureView> gradientView,
-                                    const TextureGrainParams& params,
-                                    const SamplingOptions& sampling, bool useHardwareDecal,
-                                    const Matrix& coordMatrix);
+  GLSLTextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
+                                    PlacementPtr<FragmentProcessor> originalSource,
+                                    PlacementPtr<FragmentProcessor> noise,
+                                    const TextureGrainParams& params, bool sourceAlphaOnly);
 
   void emitCode(EmitArgs& args) const override;
 

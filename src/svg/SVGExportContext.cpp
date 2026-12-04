@@ -105,6 +105,21 @@ static const PictureImage* GetContentPictureImage(const MaskFilter* maskFilter,
   return nullptr;
 }
 
+static Matrix GetFilterContentMatrix(const std::shared_ptr<Image>& source, const Rect& filterBounds,
+                                     const Matrix& matrix) {
+  // Filter images carry their outset bounds; translate the source back to its original position
+  // inside those bounds.
+  auto sourceBounds =
+      Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height()));
+  auto outer = Point::Make((filterBounds.width() - sourceBounds.width()) / 2,
+                           (filterBounds.height() - sourceBounds.height()) / 2);
+  auto offset = Point::Make(filterBounds.centerX() - sourceBounds.centerX(),
+                            filterBounds.centerY() - sourceBounds.centerY());
+  auto contentMatrix = matrix;
+  contentMatrix.preTranslate(outer.x - offset.x, outer.y - offset.y);
+  return contentMatrix;
+}
+
 SVGExportContext::SVGExportContext(Context* context, const Rect& viewBox,
                                    std::unique_ptr<XMLWriter> inputXmlWriter, uint32_t exportFlags,
                                    std::shared_ptr<SVGCustomWriter> customWriter,
@@ -294,6 +309,11 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
         return;
       }
       LOGE("SVGExportContext: failed to rasterize texture image filter.");
+      clipGroupElement = nullptr;
+      currentClipPath = {};
+      drawImage(filterImage->source, sampling,
+                GetFilterContentMatrix(filterImage->source, filterImage->bounds, matrix), clip,
+                brush);
       return;
     }
 
@@ -385,20 +405,16 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
       // Fall through to the default FilterImage rasterization path.
     }
 
-    auto bound = Rect::MakeWH(filterImage->source->width(), filterImage->source->height());
+    auto bound = Rect::MakeWH(static_cast<float>(filterImage->source->width()),
+                              static_cast<float>(filterImage->source->height()));
     auto filtBound = filterImage->bounds;
-    auto outer = Point::Make((filtBound.width() - bound.width()) / 2,
-                             (filtBound.height() - bound.height()) / 2);
-    auto offset =
-        Point::Make((filtBound.centerX() - bound.centerX()), filtBound.centerY() - bound.centerY());
-    // Source is drawn with the matrix preTranslated by (outer - offset) below (see innerMatrix).
+    // Source is drawn with the matrix preTranslated by (outer - offset) below (see contentMatrix).
     // The filter region must follow the same matrix to stay aligned in user space; using the raw
     // `matrix` here would place the <filter> region at the pre-compensation location while the
     // content renders at the compensated location, leaving the filter region clipped on one side
     // (cutting off the blur halo) and extending into empty sandbox space on the other (creating
     // hard-edged banding from the implicit source edge at the sandbox boundary).
-    auto contentMatrix = matrix;
-    contentMatrix.preTranslate(outer.x - offset.x, outer.y - offset.y);
+    auto contentMatrix = GetFilterContentMatrix(filterImage->source, filtBound, matrix);
 
     Resources resources;
     std::vector<SVGFilterResource> filterIDs;
@@ -852,6 +868,9 @@ void SVGExportContext::drawLayer(std::shared_ptr<Picture> picture,
     if (!pictureBounds.isEmpty()) {
       LOGE("SVGExportContext: failed to rasterize texture image filter.");
     }
+    clipGroupElement = nullptr;
+    currentClipPath = {};
+    drawLayer(picture, nullptr, matrix, clip, brush);
     return;
   }
   std::vector<SVGFilterResource> filterIDs;

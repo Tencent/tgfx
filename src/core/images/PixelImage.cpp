@@ -17,10 +17,47 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PixelImage.h"
+#include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
+#include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 
 namespace tgfx {
+
+PlacementPtr<FragmentProcessor> MakeTextureFragmentProcessor(
+    const FPArgs& args, std::shared_ptr<TextureProxy> textureProxy,
+    const SamplingArgs& samplingArgs, const Matrix* uvMatrix, bool isYUV, bool forceAsMask) {
+  if (!isYUV) {
+    auto textureView = textureProxy->getTextureView();
+    isYUV = textureView != nullptr && textureView->isYUV();
+  }
+  if (isYUV &&
+      (samplingArgs.tileModeX != TileMode::Clamp || samplingArgs.tileModeY != TileMode::Clamp)) {
+    // TiledTextureEffect samples a single plane. Decode the Y/U/V planes into RGBA, then apply the
+    // requested non-clamp tile mode to that texture.
+    auto renderTarget =
+        RenderTargetProxy::Make(args.context, textureProxy->width(), textureProxy->height(), false,
+                                1, false, ImageOrigin::TopLeft, BackingFit::Exact);
+    if (renderTarget == nullptr) {
+      return nullptr;
+    }
+    auto clampArgs = samplingArgs;
+    clampArgs.tileModeX = TileMode::Clamp;
+    clampArgs.tileModeY = TileMode::Clamp;
+    auto sourceProcessor =
+        TextureEffect::Make(args.context->drawingAllocator(), textureProxy, clampArgs);
+    if (sourceProcessor == nullptr ||
+        !args.context->drawingManager()->fillRTWithFP(renderTarget, std::move(sourceProcessor),
+                                                      args.renderFlags)) {
+      return nullptr;
+    }
+    textureProxy = renderTarget->asTextureProxy();
+  }
+  auto allocator = args.context->drawingAllocator();
+  return TiledTextureEffect::Make(allocator, std::move(textureProxy), samplingArgs, uvMatrix,
+                                  forceAsMask);
+}
 
 PlacementPtr<FragmentProcessor> PixelImage::asFragmentProcessor(const FPArgs& args,
                                                                 const SamplingArgs& samplingArgs,
@@ -37,7 +74,7 @@ PlacementPtr<FragmentProcessor> PixelImage::asFragmentProcessor(const FPArgs& ar
   if (uvMatrix) {
     fpMatrix.preConcat(*uvMatrix);
   }
-  auto allocator = args.context->drawingAllocator();
-  return TiledTextureEffect::Make(allocator, textureProxy, samplingArgs, &fpMatrix, isAlphaOnly());
+  return MakeTextureFragmentProcessor(args, std::move(textureProxy), samplingArgs, &fpMatrix,
+                                      isYUV(), isAlphaOnly());
 }
 }  // namespace tgfx

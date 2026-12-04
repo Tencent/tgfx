@@ -21,22 +21,32 @@
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
+PlacementPtr<FragmentProcessor> MakeTextureFragmentProcessor(
+    const FPArgs& args, std::shared_ptr<TextureProxy> textureProxy,
+    const SamplingArgs& samplingArgs, const Matrix* uvMatrix, bool isYUV, bool forceAsMask);
+
 /**
  * The base class for all images that are directly backed by a block of pixels and can lock a
  * texture proxy.
  */
 class PixelImage : public Image {
+ public:
+  virtual bool isYUV() const {
+    return false;
+  }
+
+ protected:
   bool hasMipmaps() const final {
     return mipmapped;
   }
 
- protected:
   explicit PixelImage(bool mipmapped) : mipmapped(mipmapped) {
   }
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                       const SamplingArgs& samplingArgs,
                                                       const Matrix* uvMatrix) const override;
+
   bool mipmapped = false;
 };
 }  // namespace tgfx

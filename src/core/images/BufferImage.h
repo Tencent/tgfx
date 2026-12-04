@@ -39,6 +39,10 @@ class BufferImage : public PixelImage {
     return imageBuffer->isAlphaOnly();
   }
 
+  bool isYUV() const override {
+    return imageBuffer->isYUV();
+  }
+
   const std::shared_ptr<ColorSpace>& colorSpace() const override {
     return imageBuffer->colorSpace();
   }
