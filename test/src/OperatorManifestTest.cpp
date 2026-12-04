@@ -43,28 +43,34 @@ TEST(OperatorManifestTest, ExposesDeviceCoordSignature) {
   EXPECT_EQ(desc->params[1].type, SLType::Float2);
 }
 
-TEST(OperatorManifestTest, ExposesGaussianBlurSignature) {
-  const auto* desc = FindOperator(OperatorID::GaussianBlur1D);
+TEST(OperatorManifestTest, ExposesKernelWeightSignature) {
+  const auto* desc = FindOperator(OperatorID::KernelWeight);
   ASSERT_NE(desc, nullptr);
-  EXPECT_EQ(desc->returnType, SLType::Float4);
-  // The manifest spells the kernel's exact signature: 14 logical parameters followed by the 17
-  // named kernel slots (no array crosses the module boundary).
-  ASSERT_EQ(desc->params.size(), 31u);
-  EXPECT_EQ(desc->params[0].type, SLType::Texture2DSampler);
-  EXPECT_EQ(desc->params[3].type, SLType::Int);
-  EXPECT_EQ(desc->params[13].type, SLType::Int);
-  EXPECT_EQ(desc->params[14].type, SLType::Float4);
-  EXPECT_FALSE(desc->params[14].isArray);
-  EXPECT_EQ(desc->params[30].type, SLType::Float4);
+  EXPECT_EQ(desc->returnType, SLType::Float);
+  // The manifest spells the weight function's exact signature: the 17 named kernel slots
+  // followed by the offset (no array crosses the module boundary).
+  ASSERT_EQ(desc->params.size(), 18u);
+  EXPECT_EQ(desc->params[0].type, SLType::Float4);
+  EXPECT_FALSE(desc->params[0].isArray);
+  EXPECT_EQ(desc->params[16].type, SLType::Float4);
+  EXPECT_EQ(desc->params[17].type, SLType::Float);
 }
 
-TEST(OperatorManifestTest, ExposesTiledSampleSignature) {
-  const auto* desc = FindOperator(OperatorID::TiledSample1);
+TEST(OperatorManifestTest, ExposesTiledReadSignature) {
+  const auto* desc = FindOperator(OperatorID::TiledRead);
   ASSERT_NE(desc, nullptr);
   EXPECT_EQ(desc->returnType, SLType::Float4);
-  ASSERT_EQ(desc->params.size(), 2u);
+  // The one-call tiled read: the sampler, the coordinate, the three sampling uniforms, the modes
+  // and the presence flags. The micro tiling functions are no longer operators: they travel as
+  // this call's include closure.
+  ASSERT_EQ(desc->params.size(), 18u);
   EXPECT_EQ(desc->params[0].type, SLType::Texture2DSampler);
   EXPECT_EQ(desc->params[1].type, SLType::Float2);
+  EXPECT_EQ(desc->params[2].type, SLType::Float4);
+  EXPECT_EQ(desc->params[4].type, SLType::Float2);
+  EXPECT_EQ(desc->params[5].type, SLType::Float4);
+  EXPECT_EQ(desc->params[6].type, SLType::Int);
+  EXPECT_EQ(desc->params[17].type, SLType::Int);
 }
 
 TEST(OperatorManifestTest, RejectsUnknownOperators) {

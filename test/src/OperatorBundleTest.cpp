@@ -51,14 +51,15 @@ TEST(OperatorBundleTest, FindsBackendArtifactsByOperatorAndBackend) {
 }
 
 TEST(OperatorBundleTest, KeepsLogicalArrayParameterInManifest) {
-  const auto* desc = FindOperator(OperatorID::GaussianBlur1D);
+  const auto* desc = FindOperator(OperatorID::KernelWeight);
   ASSERT_NE(desc, nullptr);
-  // The kernel slots arrive as 17 named vec4 parameters: the manifest must match the module's
-  // compiled signature, or the linked call's argument list no longer type-checks.
-  ASSERT_EQ(desc->params.size(), 31u);
-  EXPECT_FALSE(desc->params[14].isArray);
-  EXPECT_EQ(desc->params[14].type, SLType::Float4);
-  EXPECT_EQ(desc->params[30].type, SLType::Float4);
+  // The kernel slots arrive as 17 named vec4 parameters plus the offset: the manifest must match
+  // the module's compiled signature, or the linked call's argument list no longer type-checks.
+  ASSERT_EQ(desc->params.size(), 18u);
+  EXPECT_FALSE(desc->params[0].isArray);
+  EXPECT_EQ(desc->params[0].type, SLType::Float4);
+  EXPECT_EQ(desc->params[16].type, SLType::Float4);
+  EXPECT_EQ(desc->params[17].type, SLType::Float);
 }
 
 }  // namespace tgfx

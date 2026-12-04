@@ -1,8 +1,6 @@
 // The repeat seam blend: the extra taps land on the mirrored edge, so a zero error keeps the base
 // tap. The per-axis flags are the call site's literals.
 //@function tgfxTiledRepeatBlend
-//@op TiledRepeatBlend
-//@frag
 vec4 tgfxTiledRepeatBlend(sampler2D tex, highp vec4 color, highp vec2 clampedCoord,
                           highp vec2 repeatCoord, highp float errX, highp float errY, int repeatX,
                           int repeatY) {

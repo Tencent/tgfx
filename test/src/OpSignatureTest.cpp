@@ -28,6 +28,7 @@
 #include "gpu/ops/AlphaModulateOp.h"
 #include "gpu/ops/AlphaThresholdOp.h"
 #include "gpu/ops/ClampedGradientOp.h"
+#include "gpu/ops/RGBAAACombineOp.h"
 #include "gpu/ops/ColorMatrixOp.h"
 #include "gpu/ops/ColorSpaceXformOp.h"
 #include "gpu/ops/ComplexEllipseCoverageOp.h"
@@ -37,7 +38,6 @@
 #include "gpu/ops/DiamondGradientOp.h"
 #include "gpu/ops/DualGradientColorOp.h"
 #include "gpu/ops/EllipseCoverageOp.h"
-#include "gpu/ops/GaussianBlur1DOp.h"
 #include "gpu/ops/GlassRefractionOp.h"
 #include "gpu/ops/GlassSDFRoundedOp.h"
 #include "gpu/ops/GlassSFDEllipseOp.h"
@@ -69,6 +69,7 @@
 #include "gpu/ops/YUVToRGBOp.h"
 #include "gpu/ops/blend/XpBlendOps.h"
 #include "gpu/ops/tiled/TiledOps.h"
+#include "gpu/ops/tiled/ClampSubsetOp.h"
 
 namespace tgfx {
 namespace {
@@ -116,8 +117,8 @@ const char* GLSLSpelling(SLType type) {
 const SignatureEntry kSignatureEntries[] = {
     TGFX_OP_SIGNATURE_ENTRY(AlphaModulateOp),
     TGFX_OP_SIGNATURE_ENTRY(AlphaThresholdOp),
-    TGFX_OP_SIGNATURE_ENTRY(ClampSubsetOp),
     TGFX_OP_SIGNATURE_ENTRY(ClampedGradientOp),
+    TGFX_OP_SIGNATURE_ENTRY(ClampSubsetOp),
     TGFX_OP_SIGNATURE_ENTRY(ColorMatrixOp),
     TGFX_OP_SIGNATURE_ENTRY(ColorSpaceXformOp),
     TGFX_OP_SIGNATURE_ENTRY(ComplexEllipseCoverageOp),
@@ -128,7 +129,6 @@ const SignatureEntry kSignatureEntries[] = {
     TGFX_OP_SIGNATURE_ENTRY(DiamondGradientOp),
     TGFX_OP_SIGNATURE_ENTRY(DualGradientColorOp),
     TGFX_OP_SIGNATURE_ENTRY(EllipseCoverageOp),
-    TGFX_OP_SIGNATURE_ENTRY(GaussianBlur1DOp),
     TGFX_OP_SIGNATURE_ENTRY(GlassRefractionOp),
     TGFX_OP_SIGNATURE_ENTRY(GlassSDFRoundedOp),
     TGFX_OP_SIGNATURE_ENTRY(GlassSFDEllipseOp),
@@ -144,6 +144,7 @@ const SignatureEntry kSignatureEntries[] = {
     TGFX_OP_SIGNATURE_ENTRY(NonAARRectCoverageOp),
     TGFX_OP_SIGNATURE_ENTRY(PerlinNoiseKernelOp),
     TGFX_OP_SIGNATURE_ENTRY(RRectCoverageOp),
+    TGFX_OP_SIGNATURE_ENTRY(RGBAAACombineOp),
     TGFX_OP_SIGNATURE_ENTRY(RadialGradientOp),
     TGFX_OP_SIGNATURE_ENTRY(RectCoverageOp),
     TGFX_OP_SIGNATURE_ENTRY(RoundStrokeRectCoverageOp),
@@ -156,19 +157,8 @@ const SignatureEntry kSignatureEntries[] = {
     TGFX_OP_SIGNATURE_ENTRY(SingleGradientColorOp),
     TGFX_OP_SIGNATURE_ENTRY(TextColorUnpremulOp),
     TGFX_OP_SIGNATURE_ENTRY(TextCoverageFromAlphaOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledAxisClampOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledAxisCoordOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledBorderLinearOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledBorderNearestOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledRepeatBlendOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledRepeatBlendRectOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledRepeatCoordOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledSample1Op),
-    TGFX_OP_SIGNATURE_ENTRY(TiledSample1RectOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledSample2Op),
-    TGFX_OP_SIGNATURE_ENTRY(TiledSample2RectOp),
-    TGFX_OP_SIGNATURE_ENTRY(TiledSample4Op),
-    TGFX_OP_SIGNATURE_ENTRY(TiledSample4RectOp),
+    TGFX_OP_SIGNATURE_ENTRY(TiledReadOp),
+    TGFX_OP_SIGNATURE_ENTRY(TiledReadRectOp),
     TGFX_OP_SIGNATURE_ENTRY(UnrolledBinaryGradientOp),
     TGFX_OP_SIGNATURE_ENTRY(XpBlendClearOp),
     TGFX_OP_SIGNATURE_ENTRY(XpBlendColorBurnOp),

@@ -117,13 +117,10 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto subsetValue = tiled.subset != INVALID_VALUE_ID ? tiled.subset : zero4;
   const auto clampValue = tiled.clamp != INVALID_VALUE_ID ? tiled.clamp : zero4;
   const auto dimensionValue = tiled.dimensions != INVALID_VALUE_ID ? tiled.dimensions : one2;
-  // The flags mirror TiledReadDescription's own derivation (GLSLTiledTextureEffect.cpp): seam
-  // blend for the repeat modes, border pass for the linear border modes only.
-  const auto seamFlags = TiledFlags(TiledReadFlag::RepeatX) | TiledFlags(TiledReadFlag::RepeatY);
-  const auto borderFlags =
-      TiledFlags(TiledReadFlag::BorderLinearX) | TiledFlags(TiledReadFlag::BorderLinearY);
-  const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
-  const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
+  // The two passes the kernel runs per merged tap: the seam blend for the linear repeat modes
+  // and the border pass for the linear border modes only.
+  const int32_t seamBlend = tiled.seamBlend ? 1 : 0;
+  const int32_t borderPass = tiled.borderPass ? 1 : 0;
   const auto result =
       GlassUDFTentBlurOp::Emit(
           ir, Value<Texture2D>::Make(ir, samplerValue), Value<Float2>::Make(ir, texCoord),

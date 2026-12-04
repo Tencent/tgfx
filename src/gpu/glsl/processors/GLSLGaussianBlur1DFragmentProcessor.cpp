@@ -20,17 +20,16 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
-#include <string_view>
-#include "gpu/ops/GaussianBlur1DOp.h"
-
-namespace {
-// The mirror's parameter index of the first kernel slot: the sampler, the coordinates, the tiled
-// read inputs and the baked flags come before it, in signature order.
-constexpr uint32_t kKernelSlotBase = 14;
-}  // namespace
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
+namespace {
+// The uniform names the IR registers and the uploads write: one spelling per name, so the
+// declaration and the upload can never drift apart.
+constexpr char TAP_STEP[] = "tapStep";
+constexpr char TAP_RADIUS[] = "tapRadius";
+constexpr char KERNEL_SLOT[] = "kernelSlot";
+}  // namespace
 
 // Returns the shader expression for sampling the child at a coord offset by the gaussian kernel.
 // "offset" is a shader variable declared in the emitted code and "i" is the loop index.
@@ -67,125 +66,40 @@ GLSLGaussianBlur1DFragmentProcessor::GLSLGaussianBlur1DFragmentProcessor(
 }
 
 void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
-  auto irForUniforms = args.irBuilder;
+  auto ir = args.irBuilder;
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
-  // processor's own uniform slots. The set registers for every program form (the linked call and
-  // the inline loop both read it through tgfxKernelWeight), so it runs before the path split.
-  const auto tapStepValue = FragmentUniform<Float2>(irForUniforms, GaussianBlur1DOp::tapStep);
-  const auto tapRadiusValue = FragmentUniform<IntSlot>(irForUniforms, GaussianBlur1DOp::tapRadius);
+  // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The
+  // slots arrive as named vec4 values rather than an array: the modules the bytecode routes link
+  // carry no array type, and the slot and lane are picked with compile-time index chains because
+  // SwiftShader miscompiles a dynamic index into a std140 block array and silently reads zeros.
+  const auto tapStepValue = FragmentUniform<Float2>(ir, TAP_STEP);
+  const auto tapRadiusValue = FragmentUniform<IntSlot>(ir, TAP_RADIUS);
   ValueID kernelSlots[KERNEL_VEC4_COUNT] = {};
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
-    kernelSlots[index] = FragmentUniform(
-        irForUniforms,
-        GaussianBlur1DOp::kParams[kKernelSlotBase + static_cast<uint32_t>(index)].name,
-        SLType::Float4);
+    kernelSlots[index] =
+        FragmentUniform(ir, std::string(KERNEL_SLOT) + std::to_string(index), SLType::Float4);
   }
 
-  // The tap loop expresses itself as one call when the child's whole composition is a single
-  // shader-tiled texture read: gaussianBlur1D reproduces exactly that read through the same shared
-  // mapping functions, so nothing of the child's semantics is dropped. Every other child keeps the
-  // inline loop below. The function text is pulled only on the call path: its body reads the
-  // generated uniforms, which only that path declares, so a pulled-but-unused body would not
-  // compile.
-  if (args.textureSamplers != nullptr && args.transformedCoords != nullptr) {
-    const auto* child = childProcessor(0);
-    auto childSamplers = args.textureSamplers->childInputs(0);
+  // The tap loop: a runtime loop over one child evaluation per tap, the same shape the text route
+  // always had. The child fires once inside the loop body; its coordinate resolves through the
+  // tap coordinate local the loop updates each iteration, so every sampling mode the child
+  // carries (repeat, mirror, mipmap, border) applies per tap without this parent knowing about
+  // it.
+  if (args.transformedCoords != nullptr) {
     auto childCoords = args.transformedCoords->childInputs(0);
-    if (child != nullptr && child->numChildProcessors() == 0 && childSamplers.count() == 1 &&
-        childCoords.count() >= 1) {
-      fragBuilder->onBeforeChildProcEmitCode(child);
-      FragmentProcessor::TiledReadDescription tiled = {};
-      // The gaussian kernel keeps a clamp-to-border child on its per-tap path: that is the route
-      // it has always taken, and changing it would move pixels on every backend.
-      const bool described =
-          child->describeTiledRead(args, childSamplers[0], &tiled) && !tiled.borderPass;
-      fragBuilder->onAfterChildProcEmitCode();
-      const bool tiledRead = described && !tiled.plainRead;
-      if (described &&
-          (!tiledRead || (tiled.subset != INVALID_VALUE_ID && tiled.clamp != INVALID_VALUE_ID))) {
-        if (args.outputValue == INVALID_VALUE_ID || childCoords[0].type() != SLType::Float2) {
-          args.irBuilder->MarkFailed("the gaussian blur coordinate is not a vec2");
-          return;
-        }
-        const auto samplerValue = args.samplerValue(childSamplers[0]);
-        if (samplerValue == INVALID_VALUE_ID) {
-          args.irBuilder->MarkFailed("the gaussian blur sampler has no IR value");
-          return;
-        }
-        const auto zero = args.irBuilder->CreateConstant(0.0f);
-        const auto one = args.irBuilder->CreateConstant(1.0f);
-        const auto zero4 =
-            args.irBuilder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-        const auto one2 = args.irBuilder->CreateConstruct(SLType::Float2, {one, one});
-        // The child coordinate is the fragment input the coord transform declared; the value
-        // travels with it.
-        const auto coordValue = childCoords[0].value();
-        const auto subsetValue =
-            tiledRead && tiled.subset != INVALID_VALUE_ID ? tiled.subset : zero4;
-        const auto clampValue = tiledRead && tiled.clamp != INVALID_VALUE_ID ? tiled.clamp : zero4;
-        const auto dimensionValue =
-            tiledRead && tiled.dimensions != INVALID_VALUE_ID ? tiled.dimensions : one2;
-        const int32_t modeX = tiledRead ? static_cast<int32_t>(tiled.shaderModeX) : 0;
-        const int32_t modeY = tiledRead ? static_cast<int32_t>(tiled.shaderModeY) : 0;
-        const int32_t tiledSource = modeX != 0 || modeY != 0 ? 1 : 0;
-        // The flags mirror TiledReadDescription's own derivation (GLSLTiledTextureEffect.cpp):
-        // seam blend for the repeat modes, border pass for the linear border modes only (nearest
-        // reads happen in the shading path, not the border pass).
-        const auto seamFlags =
-            TiledFlags(TiledReadFlag::RepeatX) | TiledFlags(TiledReadFlag::RepeatY);
-        const auto borderFlags =
-            TiledFlags(TiledReadFlag::BorderLinearX) | TiledFlags(TiledReadFlag::BorderLinearY);
-        const int32_t seamBlend = (tiled.flags & seamFlags) != 0 ? 1 : 0;
-        const int32_t borderPass = (tiled.flags & borderFlags) != 0 ? 1 : 0;
-        const auto kernel = TypedValues<Float4>(args.irBuilder, kernelSlots);
-        const auto result =
-            GaussianBlur1DOp::Emit(
-                args.irBuilder, Value<Texture2D>::Make(args.irBuilder, samplerValue),
-                Value<Float2>::Make(args.irBuilder, coordValue), tapStepValue, tapRadiusValue,
-                Value<Float4>::Make(args.irBuilder, subsetValue), 0, tiledSource, modeX, modeY,
-                Value<Float4>::Make(args.irBuilder, subsetValue),
-                Value<Float4>::Make(args.irBuilder, clampValue),
-                Value<Float2>::Make(args.irBuilder, dimensionValue), seamBlend, borderPass,
-                kernel[0], kernel[1], kernel[2], kernel[3], kernel[4], kernel[5], kernel[6],
-                kernel[7], kernel[8], kernel[9], kernel[10], kernel[11], kernel[12], kernel[13],
-                kernel[14], kernel[15], kernel[16])
-                .id();
-        if (result == INVALID_VALUE_ID) {
-          args.irBuilder->MarkFailed("the gaussian blur call could not be recorded");
-          return;
-        }
-        args.irBuilder->StoreOutput(args.outputValue, result);
+    if (childCoords.count() >= 1 && childCoords[0].type() == SLType::Float2) {
+      const auto baseCoord = childCoords[0].value();
+      const auto sumValue = emitWeightedTapLoop(ir, baseCoord, tapStepValue.id(),
+                                                 tapRadiusValue.id(), kernelSlots,
+                                                 TapChildEvaluator{this, &args, 0, "blurTapChild"});
+      if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
+        ir->StoreOutput(args.outputValue, sumValue);
         return;
       }
     }
   }
-
-  // The slow path (any child that is not a single tiled read): a runtime loop over one child
-  // evaluation, the same shape the text loop had. The child fires once inside the loop body;
-  // its coordinate resolves through the tap coordinate local the loop updates each iteration.
-  {
-
-    if (args.transformedCoords != nullptr) {
-      auto childCoords = args.transformedCoords->childInputs(0);
-      if (childCoords.count() >= 1 && childCoords[0].type() == SLType::Float2) {
-        auto ir = args.irBuilder;
-        // The slow path reads the same uniforms the pre-split registration declared: the
-        // step and radius values flow in as arguments.
-        const auto baseCoord = childCoords[0].value();
-        const auto sumValue =
-            emitWeightedTapLoop(ir, baseCoord, tapStepValue.id(), tapRadiusValue.id(), kernelSlots,
-                                TapChildEvaluator{this, &args, 0, "blurTapChild"});
-        if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
-          ir->StoreOutput(args.outputValue, sumValue);
-          return;
-        }
-      }
-    }
-    args.irBuilder->MarkFailed("the gaussian blur slow path cannot express this child");
-    return;
-  }
+  ir->MarkFailed("the gaussian blur loop cannot express this child");
 }
 
 void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
@@ -202,17 +116,16 @@ void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   matrix.mapPoints(stepVectors, 2);
   Point step = stepVectors[1] - stepVectors[0];
 
-  // One uniform set serves both program forms: the kernel slots the shared weight function reads,
-  // plus the step and radius.
+  // The kernel slots the shared weight function reads, plus the step and radius.
   const auto packed = packedKernel();
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
     const size_t offset = static_cast<size_t>(index) * 4;
     fragmentUniformData->setData(
-        GaussianBlur1DOp::kParams[kKernelSlotBase + static_cast<uint32_t>(index)].name,
+        std::string(KERNEL_SLOT) + std::to_string(index),
         std::array<float, 4>{packed[offset], packed[offset + 1], packed[offset + 2],
                              packed[offset + 3]});
   }
-  fragmentUniformData->setData(GaussianBlur1DOp::tapStep, std::array<float, 2>{step.x, step.y});
-  fragmentUniformData->setData(GaussianBlur1DOp::tapRadius, getKernelRadius());
+  fragmentUniformData->setData(TAP_STEP, std::array<float, 2>{step.x, step.y});
+  fragmentUniformData->setData(TAP_RADIUS, getKernelRadius());
 }
 }  // namespace tgfx

@@ -1,7 +1,5 @@
 // The repeat seam blend for rectangle samplers.
 //@function tgfxTiledRepeatBlendRect
-//@op TiledRepeatBlendRect
-//@frag
 vec4 tgfxTiledRepeatBlendRect(sampler2DRect tex, highp vec4 color, highp vec2 clampedCoord,
                               highp vec2 repeatCoord, highp float errX, highp float errY,
                               int repeatX, int repeatY) {

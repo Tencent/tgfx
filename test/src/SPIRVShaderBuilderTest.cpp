@@ -246,12 +246,12 @@ TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
 }
 
 TEST(SPIRVShaderBuilderTest, ImportsTheNamedSlotParameters) {
-  const auto* desc = FindOperator(OperatorID::GaussianBlur1D);
+  const auto* desc = FindOperator(OperatorID::KernelWeight);
   ASSERT_NE(desc, nullptr);
   OperatorArtifact artifact = {};
-  artifact.id = OperatorID::GaussianBlur1D;
+  artifact.id = OperatorID::KernelWeight;
   artifact.backend = OperatorBackend::SPIRV;
-  artifact.symbol = "gaussianBlur1D";
+  artifact.symbol = "tgfxKernelWeight";
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};

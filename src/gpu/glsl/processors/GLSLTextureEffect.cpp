@@ -22,6 +22,7 @@
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/AlphaModulateOp.h"
 #include "gpu/ops/MulAlphaOp.h"
+#include "gpu/ops/RGBAAACombineOp.h"
 #include "gpu/ops/YUVToRGBOp.h"
 
 namespace tgfx {
@@ -237,19 +238,10 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
             ? args.irBuilder->CreateBinary(IRBinaryOp::Add, finalCoordValue, alphaStartValue,
                                            "alphaVertexColor")
             : INVALID_VALUE_ID;
-    const auto colorValue =
-        args.irBuilder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
     if (alphaSampler == INVALID_VALUE_ID || coordValue == INVALID_VALUE_ID) {
       args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
       return;
     }
-    args.irBuilder->Assign({colorValue, ""}, readValue);
-    const auto alphaValue =
-        args.irBuilder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "alpha");
-    const auto zero = args.irBuilder->CreateConstant(0.0f);
-    const auto one = args.irBuilder->CreateConstant(1.0f);
-    const auto clampedColor =
-        args.irBuilder->CreateTernary(IRTernaryOp::Clamp, colorValue, zero, one);
     // The alpha plane lives in the same texture, so the read names the sampler's own reader and
     // carries the same channel selection the color read does.
     const auto samplerVar = programBuilder->samplerVariable(textureSampler);
@@ -259,15 +251,12 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
             : -1;
     const auto alphaSample = args.irBuilder->CreateTextureSample(alphaSampler, coordValue,
                                                                  "alphaRead", alphaSwizzleCode);
-    args.irBuilder->Assign({alphaValue, ""}, alphaSample);
-    const auto clampedAlpha =
-        args.irBuilder->CreateTernary(IRTernaryOp::Clamp, alphaValue, zero, one);
-    args.irBuilder->Assign({colorValue, ""}, clampedColor);
-    args.irBuilder->Assign({alphaValue, ""}, clampedAlpha);
-    const auto alphaR = args.irBuilder->CreateSwizzle(alphaValue, "r");
-    const auto colorRgb = args.irBuilder->CreateSwizzle(colorValue, "rgb");
-    const auto premultiplied = Mul(args.irBuilder, colorRgb, alphaR);
-    const auto result = args.irBuilder->CreateConstruct(SLType::Float4, {premultiplied, alphaR});
+    // The combine lives in one call: both reads clamp into range, and the color premultiplies by
+    // the alpha plane's red channel.
+    const auto result =
+        RGBAAACombineOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, readValue),
+                              Value<Float4>::Make(args.irBuilder, alphaSample))
+            .id();
     if (result == INVALID_VALUE_ID) {
       args.irBuilder->MarkFailed("the alpha modulation could not be recorded");
       return;

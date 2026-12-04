@@ -58,46 +58,15 @@ TEST(ExprPrinterTest, FormatsFloatConstants) {
 
 TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {
   ProgramIRBuilder builder = {};
-  const auto sampler = builder.InternValue("sampler", SLType::Texture2DSampler, Precision::Default,
-                                           IRValueKind::Sampler);
-  const auto coord =
-      builder.InternValue("coord", SLType::Float2, Precision::High, IRValueKind::Local);
-  const auto texel =
-      builder.InternValue("texel", SLType::Float2, Precision::High, IRValueKind::Uniform);
-  const auto radius =
-      builder.InternValue("radius", SLType::Int, Precision::High, IRValueKind::Uniform);
-  const auto subset =
-      builder.InternValue("subset", SLType::Float4, Precision::High, IRValueKind::Uniform);
-  const auto clamp =
-      builder.InternValue("clamp", SLType::Float4, Precision::High, IRValueKind::Uniform);
-  const auto dimension =
-      builder.InternValue("dimension", SLType::Float2, Precision::High, IRValueKind::Uniform);
   std::vector<ValueID> kernelSlotValues = {};
   for (int slot = 0; slot < 17; ++slot) {
     kernelSlotValues.push_back(builder.InternValue("kernelSlot" + std::to_string(slot),
                                                    SLType::Float4, Precision::High,
                                                    IRValueKind::Uniform));
   }
-  const auto modeX = builder.CreateIntConstant(1);
-  const auto modeY = builder.CreateIntConstant(0);
-  const auto seam = builder.CreateIntConstant(0);
-  const auto border = builder.CreateIntConstant(0);
-  std::vector<ValueID> args = {sampler,
-                               coord,
-                               texel,
-                               radius,
-                               subset,
-                               builder.CreateIntConstant(0),
-                               builder.CreateIntConstant(1),
-                               modeX,
-                               modeY,
-                               subset,
-                               clamp,
-                               dimension,
-                               seam,
-                               border};
-  args.insert(args.end(), kernelSlotValues.begin(), kernelSlotValues.end());
-  const auto result = builder.CreateCall(OperatorID::GaussianBlur1D, args);
+  const auto offset = builder.CreateConstant(2.0f);
+  kernelSlotValues.push_back(offset);
+  const auto result = builder.CreateCall(OperatorID::KernelWeight, kernelSlotValues);
 
   std::string expression = {};
   std::string error = {};
@@ -106,10 +75,9 @@ TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {
                       &expression, &error))
       << error;
   EXPECT_EQ(expression,
-            "gaussianBlur1D(sampler, coord, texel, radius, subset, 0, 1, 1, 0, subset, clamp, "
-            "dimension, 0, 0, kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
+            "tgfxKernelWeight(kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
             "kernelSlot5, kernelSlot6, kernelSlot7, kernelSlot8, kernelSlot9, kernelSlot10, "
-            "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16)");
+            "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16, 2.0)");
 }
 
 TEST(ExprPrinterTest, RejectsAnInvalidValue) {
