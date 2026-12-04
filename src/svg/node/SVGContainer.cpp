@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/svg/node/SVGContainer.h"
+#include "core/PathRef.h"
 #include "core/utils/Log.h"
 #include "tgfx/core/Path.h"
 #include "tgfx/core/PathTypes.h"
@@ -54,7 +55,7 @@ Path SVGContainer::onAsPath(const SVGRenderContext& context) const {
 
   for (const auto& child : children) {
     const Path childPath = child->asPath(context);
-    if (!path.addPath(childPath, PathOp::Union)) {
+    if (!PathRef::AccumulateUnion(path, childPath)) {
       // A failed union leaves the children collected so far behind, and that is still the closest
       // answer available: the alternative is to drop the whole subtree this container contributes.
       LOGE("SVGContainer::onAsPath() Failed to union a child path; skipping it.");

@@ -131,6 +131,12 @@ std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool try
 
 std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
   auto newSource = source->makeMipmapped(enabled);
+  // A null newSource means the wrapped image cannot reach the requested mipmap state (texture
+  // backed images reject mipmaps). Wrapping it anyway would hand back a non-null image whose source
+  // is empty, and the next width()/height() dispatch dereferences null through the image vtable.
+  if (newSource == nullptr) {
+    return nullptr;
+  }
   auto image = std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource));
   image->weakThis = image;
   return image;

@@ -44,9 +44,9 @@ struct LayerStyleSourceGroup {
   // field keeps the concrete type: it is the only place a shape can be read from.
   std::shared_ptr<GeometryInputSource> geometry = nullptr;
 
-  // The shared subtree's contour, standing in for a missing geometry. It carries no contentShape:
-  // that shape exists only on the Contour extra source a consumer builds from it, for spread.
-  std::shared_ptr<StyleInputSource> contour = nullptr;
+  // The shared subtree's contour, standing in for a missing geometry. Its recording is kept so a
+  // consumer can rebase the offset without discarding picture-backed bounds.
+  std::shared_ptr<ContourInputSource> contour = nullptr;
 };
 
 /**
