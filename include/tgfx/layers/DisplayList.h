@@ -31,6 +31,7 @@ class DrawTask;
 struct BackgroundSnapshotMap;
 struct ScaleCapture;
 struct TreeLevelCoverage;
+struct TileBudgetClock;
 
 /**
  * RenderMode defines the different modes of rendering a DisplayList.
@@ -300,6 +301,40 @@ class DisplayList {
   }
 
   /**
+   * Returns the CPU recording time, in milliseconds, that a tiled frame may spend before it stops
+   * drawing optional tiles. A value of 0 disables the time limit.
+   */
+  float tileBudgetTimeMs() const {
+    return _tileBudgetTimeMs;
+  }
+
+  /**
+   * Returns the number of render target switches a tiled frame may record before it stops drawing
+   * optional tiles. A value of 0 disables the switch limit.
+   */
+  int tileBudgetRTSwitches() const {
+    return _tileBudgetRTSwitches;
+  }
+
+  /**
+   * Sets the per-frame cost limit of tiled rendering. The cost is counted from the start of the
+   * frame and includes every tile and background capture recorded so far. Tiles invalidated by
+   * dirty regions and the continuous tiles of a frame without any cached tile are always drawn.
+   * The other tiles are optional and are checked one by one after the previous tile is drawn: once
+   * either limit is exceeded, the optional tiles left in the frame are dropped and selected again
+   * by the next frame, and their cells show the fallback tiles that cover them, or the background
+   * color when there are none. A tile is never interrupted, so a single tile can exceed the limits.
+   * The limits only apply when tileUpdateMode() is not TileUpdateMode::Immediate. Passing 0 for
+   * both disables the budget.
+   * @param timeMs CPU recording time limit in milliseconds, or 0 for no time limit.
+   * @param rtSwitches render target switch limit, or 0 for no switch limit.
+   */
+  void setTileBudget(float timeMs, int rtSwitches) {
+    _tileBudgetTimeMs = timeMs;
+    _tileBudgetRTSwitches = rtSwitches;
+  }
+
+  /**
    * Returns the background color of the display list. The background is an infinite rectangle that
    * covers the entire display area and is drawn using the SrcOver blend mode during rendering.
    * It is only drawn in the DisplayList::render() path, not when calling Layer::draw() directly.
@@ -373,6 +408,8 @@ class DisplayList {
   int _maxTileCount = 0;
   TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
   int _maxTilesRefinedPerFrame = 5;
+  float _tileBudgetTimeMs = 5.0f;
+  int _tileBudgetRTSwitches = 250;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;

@@ -18,6 +18,7 @@
 
 #include "tgfx/layers/DisplayList.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <unordered_map>
@@ -182,6 +183,38 @@ static BackgroundSnapshotMap* FindScaleSnapshots(const std::vector<ScaleCapture>
   }
   return nullptr;
 }
+
+/**
+ * Cost spent by the current tiled frame, counted from the start of the frame.
+ */
+struct TileBudgetClock {
+  using Clock = std::chrono::steady_clock;
+
+  const DrawingManager* manager = nullptr;
+  Clock::time_point start = {};
+  uint32_t startSwitches = 0;
+  float timeMs = 0;
+  int rtSwitches = 0;
+  bool enabled = false;
+
+  double elapsedMs() const {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  }
+
+  uint32_t usedSwitches() const {
+    return manager->renderTargetSwitchCount() - startSwitches;
+  }
+
+  bool exceeded() const {
+    if (!enabled) {
+      return false;
+    }
+    if (timeMs > 0 && elapsedMs() > static_cast<double>(timeMs)) {
+      return true;
+    }
+    return rtSwitches > 0 && usedSwitches() > static_cast<uint32_t>(rtSwitches);
+  }
+};
 
 static std::vector<Rect> GetNonIntersectingRects(const Rect& a, const Rect& b) {
   std::vector<Rect> rects = {};
