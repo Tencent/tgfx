@@ -121,7 +121,12 @@ Matrix3D RelativeToParent(const Matrix3D& parentInverse, const Matrix3D& absolut
   return relative;
 }
 
-void MakeSplitFragmentBlurScene(DisplayList* list) {
+struct SplitFragmentBlurScene {
+  std::shared_ptr<Layer> stage = nullptr;
+  std::shared_ptr<Layer> panel = nullptr;
+};
+
+SplitFragmentBlurScene MakeSplitFragmentBlurScene(DisplayList* list) {
   // Perspective transforms from the I06 component: the stage, tilted background rectangle and
   // blurred panel intersect, so BSP splits the panel into several fragments.
   const auto stageAbsolute =
@@ -170,6 +175,7 @@ void MakeSplitFragmentBlurScene(DisplayList* list) {
   contents->addChild(panel);
 
   list->root()->addChild(stage);
+  return {std::move(stage), std::move(panel)};
 }
 
 void MakePerspectiveBlurScene(DisplayList* list, const std::shared_ptr<Image>& source) {
@@ -3605,9 +3611,9 @@ TGFX_TEST(BackgroundBlurTest, PerspectiveBlurFragmentBackdrop) {
   }
 }
 
-static void ConfigureFragmentSequenceScene(DisplayList* list, RenderMode mode) {
+static SplitFragmentBlurScene ConfigureFragmentSequenceScene(DisplayList* list, RenderMode mode) {
   list->setBackgroundColor(Color::FromRGBA(15, 20, 30, 255));
-  MakeSplitFragmentBlurScene(list);
+  auto scene = MakeSplitFragmentBlurScene(list);
   list->setRenderMode(mode);
   list->setTileUpdateMode(TileUpdateMode::Smooth);
   list->setTileSize(64);
@@ -3615,9 +3621,23 @@ static void ConfigureFragmentSequenceScene(DisplayList* list, RenderMode mode) {
   list->setMaxTilesRefinedPerFrame(8);
   list->setZoomScale(1.5f);
   list->setContentOffset(-26.6667f, -20.0f);
+  return scene;
 }
 
-TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuiltOncePerRender) {
+TGFX_PRIVATE_ACCESS(
+    static size_t RenderFragmentSequenceBuilds(DisplayList* list, Surface* surface) {
+      Render3DContext::_sequenceBuildCount.store(0);
+      list->render(surface);
+      return Render3DContext::_sequenceBuildCount.load();
+    }
+
+    static size_t DrawFragmentSequenceBuilds(Layer* layer, Canvas* canvas) {
+      Render3DContext::_sequenceBuildCount.store(0);
+      layer->draw(canvas);
+      return Render3DContext::_sequenceBuildCount.load();
+    })
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
     auto context = scope.getContext();
@@ -3627,47 +3647,22 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuiltOncePerRender) {
 
     DisplayList tiled;
     ConfigureFragmentSequenceScene(&tiled, RenderMode::Tiled);
-    Render3DContext::_sequenceBuildCount.store(0);
-    tiled.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+    EXPECT_EQ(RenderFragmentSequenceBuilds(&tiled, surface.get()), 1u);
 
     DisplayList direct;
     ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);
-    Render3DContext::_sequenceBuildCount.store(0);
-    direct.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+    EXPECT_EQ(RenderFragmentSequenceBuilds(&direct, surface.get()), 1u);
 
     DisplayList layerDraw;
-    ConfigureFragmentSequenceScene(&layerDraw, RenderMode::Direct);
-    auto stage = layerDraw.root()->children().front();
-    ASSERT_NE(stage, nullptr);
-    Render3DContext::_sequenceBuildCount.store(0);
-    stage->draw(surface->getCanvas());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
-  });
-}
+    auto layerScene = ConfigureFragmentSequenceScene(&layerDraw, RenderMode::Direct);
+    ASSERT_NE(layerScene.stage, nullptr);
+    EXPECT_EQ(DrawFragmentSequenceBuilds(layerScene.stage.get(), surface->getCanvas()), 1u);
 
-TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceFallbackWithoutBackgroundStyle) {
-  TGFX_PRIVATE_ACCESS({
-    ContextScope scope;
-    auto context = scope.getContext();
-    ASSERT_NE(context, nullptr);
-    auto surface = Surface::Make(context, 800, 500);
-    ASSERT_NE(surface, nullptr);
-
-    DisplayList list;
-    ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
-    auto stage = list.root()->children().front();
-    ASSERT_NE(stage, nullptr);
-    auto contents = stage->children().front();
-    ASSERT_NE(contents, nullptr);
-    auto panel = contents->children().back();
-    ASSERT_NE(panel, nullptr);
-    panel->setLayerStyles({});
-
-    Render3DContext::_sequenceBuildCount.store(0);
-    list.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+    DisplayList fallback;
+    auto fallbackScene = ConfigureFragmentSequenceScene(&fallback, RenderMode::Tiled);
+    ASSERT_NE(fallbackScene.panel, nullptr);
+    fallbackScene.panel->setLayerStyles({});
+    EXPECT_EQ(RenderFragmentSequenceBuilds(&fallback, surface.get()), 1u);
   });
 }
 
@@ -3680,8 +3675,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
     ASSERT_NE(surface, nullptr);
 
     DisplayList list;
-    ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
-    MakeSplitFragmentBlurScene(&list);
+    auto firstScene = ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    auto secondScene = MakeSplitFragmentBlurScene(&list);
     Render3DContext::_sequenceBuildCount.store(0);
     list.render(surface.get());
     EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 2u);
@@ -3689,13 +3684,9 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
     auto map = list.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)},
                                        list.getViewMatrix(), nullptr);
     ASSERT_NE(map, nullptr);
-    ASSERT_GE(list.root()->children().size(), 2u);
-    for (size_t index = 0; index < 2; ++index) {
-      auto stage = list.root()->children()[index];
-      ASSERT_NE(stage, nullptr);
-      auto contents = stage->children().front();
-      ASSERT_NE(contents, nullptr);
-      auto panel = contents->children().back();
+    const SplitFragmentBlurScene* scenes[] = {&firstScene, &secondScene};
+    for (auto* scene : scenes) {
+      auto& panel = scene->panel;
       ASSERT_NE(panel, nullptr);
       ASSERT_FALSE(panel->layerStyles().empty());
 
@@ -3726,43 +3717,31 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     ASSERT_NE(referenceSurface, nullptr);
     ASSERT_NE(cachedSurface, nullptr);
 
-    DisplayList rebuildList;
-    ConfigureFragmentSequenceScene(&rebuildList, RenderMode::Direct);
-    rebuildList.render(referenceSurface.get());
+    DisplayList referenceList;
+    auto referenceScene = ConfigureFragmentSequenceScene(&referenceList, RenderMode::Direct);
+    referenceList.render(referenceSurface.get());
     auto referenceRect = Rect::MakeWH(800, 500);
     auto referenceView = Matrix::MakeScale(1.5f);
     referenceView.postTranslate(30.0f, -20.0f);
     Render3DContext::_sequenceBuildCount.store(0);
-    auto snapshots = rebuildList.captureBackgrounds(referenceSurface.get(), {referenceRect},
-                                                    referenceView, nullptr);
+    auto snapshots = referenceList.captureBackgrounds(referenceSurface.get(), {referenceRect},
+                                                      referenceView, nullptr);
     ASSERT_NE(snapshots, nullptr);
     EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
-    rebuildList.drawRootLayer(referenceSurface.get(), referenceRect, referenceView, true,
-                              snapshots.get(), nullptr);
+    referenceList.drawRootLayer(referenceSurface.get(), referenceRect, referenceView, true,
+                                snapshots.get(), nullptr);
     EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 2u);
 
-    DisplayList referenceList;
-    ConfigureFragmentSequenceScene(&referenceList, RenderMode::Direct);
-    auto referenceStage = referenceList.root()->children().front();
-    ASSERT_NE(referenceStage, nullptr);
-    auto referenceContents = referenceStage->children().front();
-    ASSERT_NE(referenceContents, nullptr);
-    auto referencePanel = referenceContents->children().back();
-    ASSERT_NE(referencePanel, nullptr);
-    referencePanel->setLayerStyles({});
+    ASSERT_NE(referenceScene.panel, nullptr);
+    referenceScene.panel->setLayerStyles({});
     referenceList.render(referenceSurface.get());
     referenceList.drawRootLayer(referenceSurface.get(), referenceRect, referenceView, true, nullptr,
                                 nullptr);
 
     DisplayList cachedList;
-    ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
-    auto cachedStage = cachedList.root()->children().front();
-    ASSERT_NE(cachedStage, nullptr);
-    auto cachedContents = cachedStage->children().front();
-    ASSERT_NE(cachedContents, nullptr);
-    auto cachedPanel = cachedContents->children().back();
-    ASSERT_NE(cachedPanel, nullptr);
-    cachedPanel->setLayerStyles({});
+    auto cachedScene = ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
+    ASSERT_NE(cachedScene.panel, nullptr);
+    cachedScene.panel->setLayerStyles({});
     cachedList.render(cachedSurface.get());
 
     FragmentSequenceCache cache;
