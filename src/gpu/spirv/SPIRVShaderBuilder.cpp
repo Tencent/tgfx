@@ -1269,35 +1269,6 @@ struct SPIRVPayloadEmitter {
     return self->EmitFunctionCall(resultId, expr.type, arguments, functionId, error);
   }
 
-  uint32_t operator()(const TernaryData& data) const {
-    if (data.args.size() != 3) {
-      Fail(error, "a clamp needs a value and two bounds");
-      return 0;
-    }
-    uint32_t value = 0;
-    uint32_t low = 0;
-    uint32_t high = 0;
-    if (!self->LoadCallArgument(program, data.args[0], &value, error) ||
-        !self->LoadCallArgument(program, data.args[1], &low, error) ||
-        !self->LoadCallArgument(program, data.args[2], &high, error)) {
-      return 0;
-    }
-    // SPIR-V compares operands of one type, so a scalar bound against a vector value widens
-    // first: the language-level overloads do not exist as instructions.
-    if (program.values[data.args[1]].type == SLType::Float && expr.type != SLType::Float) {
-      low = self->SplatScalar(low, expr.type, error);
-      high = self->SplatScalar(high, expr.type, error);
-      if (low == 0 || high == 0) {
-        return 0;
-      }
-    }
-    const auto lower = self->EmitFloatMinMax(expr.type, IRBinaryOp::Max, value, low, error);
-    if (lower == 0) {
-      return 0;
-    }
-    return self->EmitFloatMinMax(expr.type, IRBinaryOp::Min, lower, high, error);
-  }
-
   uint32_t operator()(const ConstructData& data) const {
     std::vector<uint32_t> args = {};
     for (const auto argument : data.args) {

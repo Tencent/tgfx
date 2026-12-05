@@ -267,11 +267,4 @@ inline std::string SamplerCallArguments(ShaderLibraryLanguage language, const st
   }
 }
 
-/// Whether the language lacks the scalar-bounds overloads of the GLSL builtin set: a clamp on
-/// vector values with scalar bounds must cast the bounds up to the vector type or the call does
-/// not compile.
-inline bool CastsScalarBoundsToVector(ShaderLibraryLanguage language) {
-  return language == ShaderLibraryLanguage::WGSL;
-}
-
 }  // namespace tgfx

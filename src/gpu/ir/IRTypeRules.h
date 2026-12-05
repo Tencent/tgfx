@@ -55,11 +55,6 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error);
 /// Checks a texture read and writes its result type.
 bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::string* error);
 
-/// Checks a clamp: a float scalar or vector bounded by its own type or the family scalar. Writes
-/// the value's type as the result.
-bool TypeCheckTernary(IRTernaryOp op, SLType value, SLType low, SLType high, SLType* result,
-                      std::string* error);
-
 /// Checks a call's argument types against the operator's declared parameters.
 bool TypeCheckCall(const OperatorDesc& desc, const std::vector<SLType>& argTypes,
                    std::string* error);

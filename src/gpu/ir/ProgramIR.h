@@ -218,24 +218,11 @@ struct IndexData {
   std::vector<ValueID> args = {};
 };
 
-/// The three-operand operations the IR spells itself; a text language prints its builtin and the
-/// SPIR-V path composes the arithmetic, so neither needs an operator module for them.
-enum class IRTernaryOp : uint8_t {
-  Clamp,
-};
-
-/// The clamp of a value between its low and high bound, in that order. Each bound is either the
-/// value's own type or the scalar of its family, the overloads the GLSL builtin set carries.
-struct TernaryData {
-  IRTernaryOp op = IRTernaryOp::Clamp;
-  std::vector<ValueID> args = {};
-};
-
 /// One payload type per expression kind. An expression always carries exactly one, so there is no
 /// empty expression and no kind stored beside the payload.
 using ExprPayload =
     std::variant<FloatConstantData, IntConstantData, SwizzleData, ConstructData, BinaryData,
-                 CallData, SampleData, BuiltinData, ConvertData, IndexData, TernaryData>;
+                 CallData, SampleData, BuiltinData, ConvertData, IndexData>;
 
 struct IRExpr {
   IRExpr(SLType exprType, ExprPayload payload) : type(exprType), data(std::move(payload)) {

@@ -675,39 +675,6 @@ TEST(ProgramIRTest, DerivesTheBinaryResultType) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, DerivesTheCallReturnTypeFromTheManifest) {
-  ProgramIRBuilder builder = {};
-  const auto color = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
-  const auto low = builder.CreateConstant(0.0f);
-  const auto high = builder.CreateConstant(1.0f);
-  const auto clamped = builder.CreateTernary(IRTernaryOp::Clamp, color, low, high);
-
-  ASSERT_NE(clamped, INVALID_VALUE_ID);
-  EXPECT_EQ(builder.IR().values[clamped].type, SLType::Float4);
-  std::string error;
-  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-}
-
-TEST(ProgramIRTest, RejectsAClampWithAnIntegerBound) {
-  ProgramIRBuilder builder = {};
-  const auto color = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
-  const auto bound = builder.CreateIntConstant(0);
-  const auto result = builder.CreateTernary(IRTernaryOp::Clamp, color, bound, bound);
-
-  EXPECT_EQ(result, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("mixes an integer"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsAClampedValueOfTheOtherFamily) {
-  ProgramIRBuilder builder = {};
-  const auto value = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local);
-  const auto low = builder.CreateIntConstant(0);
-  const auto result = builder.CreateTernary(IRTernaryOp::Clamp, value, low, low);
-
-  EXPECT_EQ(result, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("needs a float value"), std::string::npos);
-}
-
 TEST(ProgramIRTest, FixesTheBuiltinTypeAndStage) {
   ProgramIRBuilder builder = {};
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);

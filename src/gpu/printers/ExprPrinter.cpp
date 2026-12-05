@@ -277,42 +277,6 @@ struct ExpressionPrinter {
     return true;
   }
 
-  bool operator()(const TernaryData& data) const {
-    if (data.op != IRTernaryOp::Clamp || data.args.size() != 3) {
-      return Fail(error, "the ternary operation has no spelling");
-    }
-    // The languages without the scalar-bounds overloads of the clamp builtin cast each bound up
-    // to the value's type, the widening GLSL carries for free.
-    const bool castBounds = CastsScalarBoundsToVector(language) &&
-                            program.values[data.args[1]].type == SLType::Float &&
-                            expr.type != SLType::Float;
-    const char* typeName = ValueTypeName(language, expr.type);
-    if (castBounds && typeName == nullptr) {
-      return Fail(error, "a clamp has no bound type in the target language");
-    }
-    out->append("clamp(");
-    if (!append(data.args[0])) {
-      return false;
-    }
-    for (size_t index = 1; index < 3; ++index) {
-      if (!appendComma()) {
-        return false;
-      }
-      if (castBounds) {
-        out->append(typeName);
-        out->append("(");
-      }
-      if (!append(data.args[index])) {
-        return false;
-      }
-      if (castBounds) {
-        out->append(")");
-      }
-    }
-    out->append(")");
-    return true;
-  }
-
   bool operator()(const CallData& data) const {
     const auto* desc = FindOperator(data.op);
     if (desc == nullptr || desc->glslSymbol == nullptr) {
