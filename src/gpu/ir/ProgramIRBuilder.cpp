@@ -29,6 +29,13 @@ bool CanAppend(size_t count) {
   return count < static_cast<size_t>(INVALID_VALUE_ID);
 }
 
+// The stage outputs and the framebuffer-fetched destination color are written by the emitter that
+// owns their stage, so an assignment through one of them would bypass the stage contract.
+bool IsReadOnlyRole(IRStageRole role) {
+  return role == IRStageRole::VertexPosition || role == IRStageRole::DestinationColor ||
+         role == IRStageRole::FragmentOutput;
+}
+
 }  // namespace
 
 void ProgramIRBuilder::ReportMissing(const char* what) {
@@ -587,7 +594,7 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
     return;
   }
   const auto role = ir.values[dst.base].role;
-  if (role == IRStageRole::FragmentOutput || role == IRStageRole::VertexPosition) {
+  if (IsReadOnlyRole(role)) {
     MarkFailed("an assignment cannot write a stage output");
     return;
   }
@@ -647,6 +654,10 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
   if (!CheckVisible(condition, "discard condition")) {
     return;
   }
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("a discard belongs to the fragment stage");
+    return;
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::Discard;
   statement.src = condition;
@@ -656,6 +667,10 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
 
 void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
   if (!CheckVisible(dst.base, "varying store") || !CheckVisible(src, "varying source")) {
+    return;
+  }
+  if (currentStage != ShaderStage::Vertex) {
+    MarkFailed("a varying is only written from the vertex stage");
     return;
   }
   IRStatement statement = {};

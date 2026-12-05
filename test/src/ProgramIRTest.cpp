@@ -1331,9 +1331,39 @@ TEST(ProgramIRTest, RejectsADiscardInTheVertexStage) {
   ASSERT_NE(condition, INVALID_VALUE_ID);
   builder.CreateDiscard(condition);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("belongs to the fragment stage"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAVaryingStoreFromTheFragmentStage) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto varying =
+      builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  ASSERT_NE(varying, INVALID_VALUE_ID);
+  ASSERT_NE(color, INVALID_VALUE_ID);
+  builder.SetStage(ShaderStage::Fragment);
+  builder.StoreVarying({varying, ""}, color);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("only written from the vertex stage"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAnAssignmentToTheDestinationColor) {
+  ProgramIRBuilder builder = {};
+  const auto destination =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "destination");
+  ASSERT_NE(destination, INVALID_VALUE_ID);
+  builder.MarkStageRole(destination, IRStageRole::DestinationColor);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  ASSERT_NE(color, INVALID_VALUE_ID);
+  builder.Assign({destination, ""}, color);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("cannot write a stage output"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsAnAttributeReadInTheFragmentStage) {
