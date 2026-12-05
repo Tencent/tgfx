@@ -94,22 +94,38 @@ ShaderLibraryBundle ShaderLibraryBundle::CreateEmbedded() {
 }
 
 ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
-  if (data == nullptr || size < SHADER_LIBRARY_BUNDLE_HEADER_SIZE ||
-      std::memcmp(data, SHADER_LIBRARY_BUNDLE_MAGIC, sizeof(SHADER_LIBRARY_BUNDLE_MAGIC) - 1) !=
-          0) {
+  if (data == nullptr || size == 0) {
+    _status = Status::Missing;
+    return;
+  }
+  if (size < SHADER_LIBRARY_BUNDLE_HEADER_SIZE) {
+    _status = Status::Truncated;
+    return;
+  }
+  if (std::memcmp(data, SHADER_LIBRARY_BUNDLE_MAGIC, sizeof(SHADER_LIBRARY_BUNDLE_MAGIC) - 1) !=
+      0) {
+    _status = Status::BadMagic;
     return;
   }
   bool ok = true;
   const uint32_t version = ReadU32(data, size, 8, &ok);
+  if (!ok) {
+    _status = Status::Truncated;
+    return;
+  }
+  if (version != SHADER_LIBRARY_BUNDLE_VERSION) {
+    _status = Status::VersionMismatch;
+    return;
+  }
   const uint32_t headerSize = ReadU32(data, size, 12, &ok);
   const uint32_t sectionCount = ReadU32(data, size, 16, &ok);
   const uint32_t languageMask = ReadU32(data, size, 20, &ok);
   const uint64_t sourceHash = ReadU64(data, size, 24, &ok);
   (void)sourceHash;
-  if (!ok || version != SHADER_LIBRARY_BUNDLE_VERSION ||
-      headerSize != SHADER_LIBRARY_BUNDLE_HEADER_SIZE || sectionCount == 0 ||
+  if (!ok || headerSize != SHADER_LIBRARY_BUNDLE_HEADER_SIZE || sectionCount == 0 ||
       sectionCount > (size - headerSize) / SHADER_LIBRARY_BUNDLE_SECTION_SIZE ||
       languageMask == 0) {
+    _status = Status::Truncated;
     return;
   }
   size_t sectionOffset = headerSize;
@@ -124,6 +140,7 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
         functionCount > (size - entryOffset) / SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE ||
         poolOffset > size || poolSize > size - poolOffset) {
       _sections.clear();
+      _status = Status::Truncated;
       return;
     }
     Section section = {};
@@ -139,12 +156,14 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
       const uint32_t requiresOffset = ReadU32(data, size, entryOffsetInBundle + 12, &ok);
       if (!ok || sourceOffset > poolSize || sourceSize > poolSize - sourceOffset) {
         _sections.clear();
+        _status = Status::Truncated;
         return;
       }
       const char* name = FindString(data, poolOffset, poolSize, nameOffset, &ok);
       const char* requires = FindString(data, poolOffset, poolSize, requiresOffset, &ok);
       if (!ok || name == nullptr || requires == nullptr) {
         _sections.clear();
+        _status = Status::Truncated;
         return;
       }
       Function function = {};
@@ -158,6 +177,7 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
     _sections.push_back(std::move(section));
     sectionOffset += SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
   }
+  _status = Status::Valid;
 }
 
 const ShaderLibraryBundle& ShaderLibraryBundle::Get() {
@@ -213,11 +233,24 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
                                              const char* backendName) {
   const auto& bundle = Get();
   if (!bundle.valid()) {
+    const char* reason = "was not embedded in this build";
+    switch (bundle.status()) {
+      case ShaderLibraryBundle::Status::BadMagic:
+        reason = "does not start with the shader library magic number";
+        break;
+      case ShaderLibraryBundle::Status::VersionMismatch:
+        reason = "carries a format version this build does not read";
+        break;
+      case ShaderLibraryBundle::Status::Truncated:
+        reason = "is truncated or structurally invalid";
+        break;
+      default:
+        break;
+    }
     LOGE(
-        "ShaderLibraryBundle: the embedded shader library is missing or unreadable, so backend %s "
-        "has no shaders. It is generated at build time — rebuild tgfx (target "
-        "shader_library_bundle).",
-        backendName);
+        "ShaderLibraryBundle: the embedded shader library %s, so backend %s has no shaders. It is "
+        "generated at build time — rebuild tgfx (target shader_library_bundle).",
+        reason, backendName);
     return false;
   }
   if (!bundle.hasLanguage(required)) {

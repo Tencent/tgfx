@@ -92,6 +92,15 @@ std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std
   return result;
 }
 
+namespace {
+
+// The SPIR-V environment every translated section is compiled for. SPIRV-Cross takes one target
+// version for every language, and the runtime validates the linked Vulkan modules against 1.0, so
+// a higher version here would let a translation rely on what that validator rejects.
+constexpr auto SPIRV_TARGET_ENV = shaderc_env_version_vulkan_1_0;
+
+}  // namespace
+
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
                                   const std::string& shaderName, uint32_t variantIndex,
                                   bool optimize, std::string* error) {
@@ -99,7 +108,7 @@ std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType sta
   shaderc::CompileOptions options;
   options.SetOptimizationLevel(optimize ? shaderc_optimization_level_performance
                                         : shaderc_optimization_level_zero);
-  options.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_0);
+  options.SetTargetEnvironment(shaderc_target_env_vulkan, SPIRV_TARGET_ENV);
 
   auto shaderKind =
       (stage == ShaderStageType::Vertex) ? shaderc_vertex_shader : shaderc_fragment_shader;
@@ -295,7 +304,7 @@ static std::vector<uint32_t> compileSPIRVForWGSL(const std::string& source, Shad
   // catalog function into the dummy entry and the slice loses its name. Zero keeps every
   // function as written, which both the library slicing and the runtime call sites rely on.
   options.SetOptimizationLevel(shaderc_optimization_level_zero);
-  options.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_1);
+  options.SetTargetEnvironment(shaderc_target_env_vulkan, SPIRV_TARGET_ENV);
   auto shaderKind =
       (stage == ShaderStageType::Vertex) ? shaderc_vertex_shader : shaderc_fragment_shader;
   auto spvResult = compiler.CompileGlslToSpv(source, shaderKind, "shader", "main", options);

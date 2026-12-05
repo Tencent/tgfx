@@ -33,7 +33,9 @@ constexpr uint32_t SHADER_LIBRARY_BUNDLE_VERSION = 2;
 constexpr uint32_t SHADER_LIBRARY_BUNDLE_HEADER_SIZE = 32;
 constexpr uint32_t SHADER_LIBRARY_BUNDLE_SECTION_SIZE = 24;
 constexpr uint32_t SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE = 16;
-constexpr char SHADER_LIBRARY_BUNDLE_MAGIC[] = "TGFXSLB1";
+/// The format identifier only: the version lives in its own header field, so bumping it must not
+/// touch the magic.
+constexpr char SHADER_LIBRARY_BUNDLE_MAGIC[] = "TGFXSLIB";
 
 /// The output language of one section. The values are part of the file format, so new languages
 /// append instead of renumbering.

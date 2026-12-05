@@ -98,36 +98,66 @@ const TextStage& StageCompiler::compileWgsl(const std::string& source, ShaderSta
 
 const TextStage& StageCompiler::translateMSL(const std::vector<uint32_t>& spirv,
                                              ShaderStageType stage) {
-  // The translation input is the whole module plus the stage, so the key carries both; the
-  // Metal compiler options are fixed process-wide and need no key share.
-  std::string key = "msl:";
-  key += static_cast<char>(stage);
-  key.append(reinterpret_cast<const char*>(spirv.data()), spirv.size() * sizeof(uint32_t));
+  // The translation input is the whole module plus the stage; the key carries the tool identity
+  // exactly like compileSpirv, so a rebuild of SPIRV-Cross invalidates the stored text instead of
+  // resurfacing a translation the new code would not produce.
+  auto key = StageCacheKey("msl", persistentCache->toolIdentity())
+                 .add(static_cast<uint64_t>(stage))
+                 .add(spirv.data(), spirv.size() * sizeof(uint32_t))
+                 .finish();
+  auto& stats = persistentCache->stats("msl");
+  stats.requests++;
   auto it = mslCache.find(key);
-  if (it == mslCache.end()) {
-    TextStage entry = {};
+  if (it != mslCache.end()) {
+    stats.memoryHits++;
+    return it->second;
+  }
+  TextStage entry = {};
+  std::vector<uint8_t> payload;
+  if (persistentCache->load(key, &payload, &stats)) {
+    entry.text.assign(payload.begin(), payload.end());
+    entry.success = !entry.text.empty();
+  } else {
+    stats.executed++;
     entry.text = TranslateToMSL(spirv, stage, &entry.error);
     entry.success = !entry.text.empty();
-    it = mslCache.emplace(std::move(key), std::move(entry)).first;
+    if (entry.success) {
+      persistentCache->store(key, std::vector<uint8_t>(entry.text.begin(), entry.text.end()),
+                             &stats);
+    }
   }
-  return it->second;
+  return mslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 
 const TextStage& StageCompiler::translateHLSL(const std::vector<uint32_t>& spirv,
                                               ShaderStageType stage) {
-  // Same key shape as translateMSL: the translation input is the whole module plus the stage, and
-  // the HLSL options are fixed process-wide.
-  std::string key = "hlsl:";
-  key += static_cast<char>(stage);
-  key.append(reinterpret_cast<const char*>(spirv.data()), spirv.size() * sizeof(uint32_t));
+  // Same key shape as translateMSL: the translation input is the whole module plus the stage.
+  auto key = StageCacheKey("hlsl", persistentCache->toolIdentity())
+                 .add(static_cast<uint64_t>(stage))
+                 .add(spirv.data(), spirv.size() * sizeof(uint32_t))
+                 .finish();
+  auto& stats = persistentCache->stats("hlsl");
+  stats.requests++;
   auto it = hlslCache.find(key);
-  if (it == hlslCache.end()) {
-    TextStage entry = {};
+  if (it != hlslCache.end()) {
+    stats.memoryHits++;
+    return it->second;
+  }
+  TextStage entry = {};
+  std::vector<uint8_t> payload;
+  if (persistentCache->load(key, &payload, &stats)) {
+    entry.text.assign(payload.begin(), payload.end());
+    entry.success = !entry.text.empty();
+  } else {
+    stats.executed++;
     entry.text = TranslateToHLSL(spirv, stage, &entry.error);
     entry.success = !entry.text.empty();
-    it = hlslCache.emplace(std::move(key), std::move(entry)).first;
+    if (entry.success) {
+      persistentCache->store(key, std::vector<uint8_t>(entry.text.begin(), entry.text.end()),
+                             &stats);
+    }
   }
-  return it->second;
+  return hlslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 
 }  // namespace tgfx

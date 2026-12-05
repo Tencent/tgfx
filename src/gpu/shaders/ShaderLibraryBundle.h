@@ -49,8 +49,22 @@ class ShaderLibraryBundle {
   /// Returns the bundle embedded into this build, or an invalid bundle when none was embedded.
   static const ShaderLibraryBundle& Get();
 
+  /// Why the embedded bundle could not be read. The failure names its cause instead of reporting
+  /// the whole bundle as unreadable, so a stale generated file and a corrupted one read apart.
+  enum class Status {
+    Valid,
+    Missing,
+    BadMagic,
+    VersionMismatch,
+    Truncated,
+  };
+
   bool valid() const {
     return !_sections.empty();
+  }
+
+  Status status() const {
+    return _status;
   }
 
   bool hasLanguage(ShaderLibraryLanguage language) const;
@@ -119,6 +133,7 @@ class ShaderLibraryBundle {
                        std::string* out) const;
 
   std::vector<Section> _sections = {};
+  Status _status = Status::Missing;
 };
 
 }  // namespace tgfx
