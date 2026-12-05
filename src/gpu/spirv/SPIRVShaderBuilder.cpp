@@ -678,6 +678,12 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   if (memberId == 0) {
     return 0;
   }
+  if (uniformArrayTypeIds.count(value.debugName) != 0) {
+    // Indexing the block with the member alone leaves a pointer to the whole array, not to one
+    // element, and the load would then claim the element type. Only the index route may read it.
+    Fail(error, "an array uniform is read through an index, not as a whole");
+    return 0;
+  }
   std::vector<uint32_t> indices = {uniformBlockVariableId, memberId};
   writer.Sink(&writer.func);
   const auto accessId = writer.NewId();
@@ -705,14 +711,7 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
   if (known != valueIds.end()) {
     counterVariable = known->second;
   } else {
-    const auto pointer = PointerTypeId(SLType::Int, spirv::kStorageFunction, error);
-    if (pointer == 0) {
-      return false;
-    }
-    writer.Sink(&writer.func);
-    counterVariable = writer.NewId();
-    writer.Inst(spirv::kOpVariable, {pointer, counterVariable, spirv::kStorageFunction});
-    valueIds[counterValueId] = counterVariable;
+    return Fail(error, "the for loop counter must be declared with the function locals");
   }
   uint32_t initId = 0;
   uint32_t boundId = 0;
@@ -1585,9 +1584,11 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
       return existing.id;
     }
   }
-  if (artifact.spirvCount > 5 && artifact.spirv[0] == 0x07230203u) {
-    importedModules.emplace_back(artifact.spirv, artifact.spirv + artifact.spirvCount);
+  if (artifact.spirvCount <= 5 || artifact.spirv[0] != 0x07230203u) {
+    Fail(error, "the operator bundle carries no SPIR-V image for this operator");
+    return 0;
   }
+  importedModules.emplace_back(artifact.spirv, artifact.spirv + artifact.spirvCount);
 
   ImportedFunction imported = {};
   imported.symbol = artifact.symbol;
@@ -1691,6 +1692,11 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
     Fail(error, "the SPIR-V shader builder is not in a finishable state");
     return {};
   }
+  if (!loopStack.empty()) {
+    Fail(error, "a for loop is still open when the function ends, so its blocks would be "
+                "unreachable");
+    return {};
+  }
   writer.Sink(&writer.func);
   writer.Inst(spirv::kOpReturn, {});
   writer.Inst(spirv::kOpFunctionEnd, {});
@@ -1728,6 +1734,10 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
       return {};
     }
     out = std::move(linked);
+  } else if (!ValidateSPIRVModule(out, error)) {
+    // The link-free route validates here: LinkChainSPIRV checks its own result, so this is the
+    // only path that would otherwise hand an unchecked module to the pipeline.
+    return {};
   }
 #endif
   finished = true;

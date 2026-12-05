@@ -224,7 +224,7 @@ TEST(SPIRVShaderBuilderTest, EmitsUniformBlockLoad) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
 }
 
-TEST(SPIRVShaderBuilderTest, EmitsUniformArrayLoad) {
+TEST(SPIRVShaderBuilderTest, RejectsAWholeArrayUniformRead) {
   ProgramIRBuilder program = {};
   const auto kernel =
       program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
@@ -233,14 +233,8 @@ TEST(SPIRVShaderBuilderTest, EmitsUniformArrayLoad) {
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
   uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), kernel, &valueId, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
-  WriteIfRequested(words);
-
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpTypeArray));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpAccessChain));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
+  EXPECT_FALSE(builder.EmitValue(program.IR(), kernel, &valueId, &error));
+  EXPECT_NE(error.find("through an index"), std::string::npos);
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
@@ -259,11 +253,16 @@ TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
 
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpTypeArray));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpAccessChain));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
 }
 
-TEST(SPIRVShaderBuilderTest, ImportsTheNamedSlotParameters) {
+// An import whose module the bundle never carried used to declare the function anyway, so the
+// module shipped with an unresolved import and no definition. The named-parameter shape this test
+// used to read back from that declaration is covered by OpSignatureTest, which compares the
+// manifest against the scanned GLSL signature.
+TEST(SPIRVShaderBuilderTest, RejectsAnOperatorWithoutAModuleImage) {
   const auto* desc = FindOperator(OperatorID::KernelWeight);
   ASSERT_NE(desc, nullptr);
   OperatorArtifact artifact = {};
@@ -274,14 +273,8 @@ TEST(SPIRVShaderBuilderTest, ImportsTheNamedSlotParameters) {
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
-  EXPECT_NE(builder.ImportFunction(*desc, artifact, &error), 0u) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
-  WriteIfRequested(words);
-
-  // The kernel slots arrive as 17 named parameters: the imported module carries no array type.
-  EXPECT_FALSE(ContainsOpcode(words, spirv::kOpTypeArray));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFunctionParameter));
+  EXPECT_EQ(builder.ImportFunction(*desc, artifact, &error), 0u);
+  EXPECT_NE(error.find("no SPIR-V image"), std::string::npos);
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsVertexPosition) {
@@ -340,6 +333,27 @@ TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
 
   EXPECT_EQ(CountDecorations(words, spirv::kDecorationFlat), 1);
   EXPECT_EQ(CountDecorations(words, spirv::kDecorationLocation), 2);
+}
+
+TEST(SPIRVShaderBuilderTest, RejectsAnUnterminatedForLoop) {
+  ProgramIRBuilder program = {};
+  const auto start = program.CreateIntConstant(0);
+  const auto bound = program.CreateIntConstant(4);
+  const auto step = program.CreateIntConstant(1);
+  ASSERT_NE(program.BeginForLoop(start, bound, step, "index"), INVALID_VALUE_ID);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  for (const auto& statement : program.IR().statements) {
+    if (statement.kind == IRStatementKind::ForLoopBegin) {
+      ASSERT_TRUE(builder.BeginForLoop(program.IR(), statement, &error)) << error;
+    }
+  }
+  const auto words = builder.Finish(&error);
+  EXPECT_TRUE(words.empty());
+  EXPECT_NE(error.find("still open"), std::string::npos);
 }
 
 TEST(SPIRVShaderBuilderTest, RejectsUnsupportedExpressions) {
