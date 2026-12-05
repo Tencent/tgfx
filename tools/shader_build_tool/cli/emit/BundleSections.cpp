@@ -1,0 +1,184 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+#include "cli/catalog/CatalogScan.h"
+#include "cli/catalog/Dependency.h"
+#include "cli/catalog/OperatorSignature.h"
+#include "cli/emit/BundleSections.h"
+#include "cli/emit/HlslCatalog.h"
+#include "cli/emit/MslCatalog.h"
+#include "cli/emit/SpirvSection.h"
+#include "cli/emit/WgslCatalog.h"
+#include "compile/StageCompiler.h"
+
+namespace tgfx {
+
+bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withWgsl,
+                          bool withHlsl, bool withSpirv, std::vector<LibrarySection>* sections,
+                          std::vector<OperatorSignature>* signatures, std::string* error) {
+  std::vector<CatalogEntry> entries = {};
+  if (!CollectCatalogEntries(shaderDir, &entries, error)) {
+    return false;
+  }
+  std::vector<const CatalogEntry*> sorted = {};
+  for (const auto& entry : entries) {
+    sorted.push_back(&entry);
+  }
+  std::sort(sorted.begin(), sorted.end(), [](const CatalogEntry* left, const CatalogEntry* right) {
+    return left->name < right->name;
+  });
+
+  if (!CollectOperatorSignatures(shaderDir, signatures, error)) {
+    return false;
+  }
+
+  LibrarySection glsl = {};
+  glsl.language = ShaderLibraryLanguage::GLSL;
+  glsl.entries.reserve(sorted.size());
+  for (const CatalogEntry* entry : sorted) {
+    AppendLibraryEntry(&glsl, entry->name, entry->source, RequiresOf(*entry));
+  }
+
+  LibrarySection msl = {};
+  msl.language = ShaderLibraryLanguage::MSL;
+  if (compiler != nullptr) {
+    std::map<std::string, std::string> mslByName = {};
+    std::set<std::string> mslSkipped = {};
+    std::string support = {};
+    if (!BuildCatalogMsl(entries, compiler, &mslByName, &mslSkipped, &support, error)) {
+      return false;
+    }
+    msl.entries.reserve(sorted.size() + 2);
+    for (const CatalogEntry* entry : sorted) {
+      if (mslSkipped.count(entry->name) != 0) {
+        continue;
+      }
+      const auto found = mslByName.find(entry->name);
+      if (found == mslByName.end()) {
+        *error = "MSL section: '" + entry->name + "' was never translated";
+        return false;
+      }
+      AppendLibraryEntry(&msl, entry->name, found->second, RequiresOf(*entry));
+    }
+    // The support types the translator emitted travel once, under a name no catalog function can
+    // claim; the assembling shader appends them ahead of the functions.
+    const auto samplerEntry = mslByName.find("__msl_samplers__");
+    if (samplerEntry != mslByName.end() && !samplerEntry->second.empty()) {
+      AppendLibraryEntry(&msl, "__msl_samplers__", samplerEntry->second, "");
+    }
+    AppendLibraryEntry(&msl, "__msl_support__", support, "");
+  }
+
+  LibrarySection wgsl = {};
+  wgsl.language = ShaderLibraryLanguage::WGSL;
+  if (withWgsl) {
+    if (compiler == nullptr) {
+      *error = "the WGSL section needs the stage compiler";
+      return false;
+    }
+    std::map<std::string, std::string> wgslByName = {};
+    std::set<std::string> wgslSkipped = {};
+    std::string support = {};
+    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &wgslSkipped, &support, error)) {
+      return false;
+    }
+    wgsl.entries.reserve(sorted.size() + 1);
+    for (const CatalogEntry* entry : sorted) {
+      if (wgslSkipped.count(entry->name) != 0) {
+        continue;
+      }
+      const auto found = wgslByName.find(entry->name);
+      if (found == wgslByName.end()) {
+        *error = "WGSL section: '" + entry->name + "' was never translated";
+        return false;
+      }
+      AppendLibraryEntry(&wgsl, entry->name, found->second, RequiresOf(*entry));
+    }
+    AppendLibraryEntry(&wgsl, "__wgsl_support__", support, "");
+  }
+
+  LibrarySection spirv = {};
+  spirv.language = ShaderLibraryLanguage::SPIRV;
+  if (withSpirv) {
+    if (!AppendSpirvSection(shaderDir, *signatures, &spirv, error)) {
+      return false;
+    }
+  }
+
+  LibrarySection hlsl = {};
+  hlsl.language = ShaderLibraryLanguage::HLSL;
+  if (withHlsl) {
+    if (compiler == nullptr) {
+      *error = "the HLSL section needs the stage compiler";
+      return false;
+    }
+    std::map<std::string, std::string> hlslByName = {};
+    std::set<std::string> hlslSkipped = {};
+    std::string hlslSupport = {};
+    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslSkipped, &hlslSupport, error)) {
+      return false;
+    }
+    hlsl.entries.reserve(sorted.size() + 1);
+    for (const CatalogEntry* entry : sorted) {
+      if (hlslSkipped.count(entry->name) != 0) {
+        continue;
+      }
+      const auto found = hlslByName.find(entry->name);
+      if (found == hlslByName.end()) {
+        *error = "HLSL section: '" + entry->name + "' was never translated";
+        return false;
+      }
+      AppendLibraryEntry(&hlsl, entry->name, found->second, RequiresOf(*entry));
+    }
+    AppendLibraryEntry(&hlsl, "__hlsl_support__", hlslSupport, "");
+  }
+
+  sections->push_back(std::move(glsl));
+  if (compiler != nullptr) {
+    sections->push_back(std::move(msl));
+  }
+  if (withWgsl) {
+    sections->push_back(std::move(wgsl));
+  }
+  if (withHlsl) {
+    sections->push_back(std::move(hlsl));
+  }
+  if (withSpirv) {
+    sections->push_back(std::move(spirv));
+  }
+  // An entry without text would let the runtime assemble a call the driver can never resolve, and
+  // the failure would surface as an undefined function long after this build. Every entry carries
+  // a body: the two OpenGL-only readers are left out of the sections instead of stored empty.
+  for (const auto& section : *sections) {
+    for (const auto& entry : section.entries) {
+      if (entry.sourceSize == 0) {
+        *error = "the shader library bundle has an empty function in section " +
+                 std::to_string(static_cast<uint32_t>(section.language));
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+}  // namespace tgfx

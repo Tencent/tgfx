@@ -1,0 +1,42 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace tgfx {
+
+/// One annotated function of the shader catalog: its own text, the file it came from and the
+/// dependencies the body calls.
+struct CatalogEntry {
+  std::string name = {};
+  /// The file's path relative to the shader directory — the manifest's module source.
+  std::string path = {};
+  std::string source = {};
+  std::vector<std::string>
+  requires = {};
+  /// The operator name of a `//@op <Name>` annotation; empty for helpers. The stage is a separate
+  /// `//@vert` or `//@frag` line, never a suffix of the name line.
+  std::string opName = {};
+  /// The stage the annotation declares ("vertex" or "fragment").
+  std::string opStage = {};
+};
+
+}  // namespace tgfx

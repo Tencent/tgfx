@@ -1,0 +1,138 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <cstdint>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "cli/emit/SpirvSection.h"
+#include "compile/SPIRVLibrary.h"
+#include "core/GlslTypeTable.h"
+#include "core/ShaderSources.h"
+
+namespace tgfx {
+namespace {
+
+/// Reads one operator dependency and expands its includes against the shader directory, so the
+/// wrapper the SPIR-V module compiles sees the same text a stage build would.
+std::string ReadExpandedOperatorSource(const std::string& shaderDir, const std::string& path) {
+  std::ifstream file(shaderDir + "/" + path, std::ios::binary);
+  if (!file.is_open()) {
+    return "";
+  }
+  std::ostringstream buffer;
+  buffer << file.rdbuf();
+  std::string error = {};
+  return ExpandStageIncludes(buffer.str(), shaderDir, &error);
+}
+
+}  // namespace
+
+bool AppendSpirvSection(const std::string& shaderDir,
+                        const std::vector<OperatorSignature>& signatures, LibrarySection* section,
+                        std::string* error) {
+  for (const auto& signature : signatures) {
+    if (signature.includes.empty()) {
+      continue;
+    }
+    std::vector<OperatorModuleParam> params = {};
+    bool unsupported = false;
+    for (const auto& param : signature.params) {
+      if (param.arrayCount > 0) {
+        unsupported = true;
+        break;
+      }
+      const auto type = SLTypeFromName(param.type);
+      if (type == SLType::Void) {
+        *error = "SPIR-V section: '" + signature.functionName + "' has the parameter '" +
+                 param.name + "' of type '" + param.type + "', which has no SLType";
+        return false;
+      }
+      // An external sampler exists on OpenGL ES alone: it has no SPIR-V type, so a Vulkan program
+      // can never call an operator that takes one and the module has nothing to compile.
+      if (type == SLType::TextureExternalSampler) {
+        unsupported = true;
+        break;
+      }
+      params.push_back({type, false, 0});
+    }
+    if (unsupported) {
+      continue;
+    }
+    const auto returnType = SLTypeFromName(signature.returnType);
+    if (returnType == SLType::Void) {
+      *error = "SPIR-V section: '" + signature.functionName + "' returns '" + signature.returnType +
+               "', which has no SLType";
+      return false;
+    }
+    std::vector<std::string> includeSources = {};
+    includeSources.reserve(signature.includes.size());
+    for (const auto& include : signature.includes) {
+      auto source = ReadExpandedOperatorSource(shaderDir, include);
+      if (source.empty()) {
+        *error = "SPIR-V section: cannot read the dependency '" + include + "'";
+        return false;
+      }
+      includeSources.push_back(std::move(source));
+    }
+    const auto wrapper = BuildOperatorWrapperSource(signature.functionName.c_str(), returnType,
+                                                    params, includeSources);
+    std::string compileError = {};
+    const auto words = CompileSPIRVLibraryModule(wrapper, signature.functionName.c_str(),
+                                                 signature.functionName.c_str(), &compileError);
+    if (words.empty()) {
+      *error = "SPIR-V section: '" + signature.functionName + "' did not compile: " + compileError;
+      return false;
+    }
+    // The module is linked at runtime against the manifest's parameter table, so the compiled
+    // function type and that table must agree before the module enters the bundle. The wrapper
+    // synthesis alone cannot prove this: GLSL implicit conversions let a mis-parsed parameter
+    // compile while the callee keeps its real type.
+    std::string reflectError = {};
+    const auto reflected =
+        ReflectFunctionSignature(words, signature.functionName.c_str(), &reflectError);
+    if (!reflectError.empty()) {
+      *error = "SPIR-V section: cannot reflect '" + signature.functionName + "': " + reflectError;
+      return false;
+    }
+    if (!MatchesDeclaredAbi(params, reflected)) {
+      *error = "SPIR-V section: '" + signature.functionName +
+               "' compiles to a different ABI than the manifest declares (module: " +
+               DescribeAbi(reflected) + "; manifest: " + DescribeAbi(params) + ")";
+      return false;
+    }
+    LibrarySectionEntry entry = {};
+    entry.name = static_cast<uint32_t>(section->pool.size());
+    section->pool += signature.functionName;
+    section->pool.push_back('\0');
+    while (section->pool.size() % sizeof(uint32_t) != 0) {
+      section->pool.push_back('\0');
+    }
+    entry.source = static_cast<uint32_t>(section->pool.size());
+    entry.sourceSize = static_cast<uint32_t>(words.size() * sizeof(uint32_t));
+    const auto* bytes = reinterpret_cast<const char*>(words.data());
+    section->pool.append(bytes, entry.sourceSize);
+    entry.requires = static_cast<uint32_t>(section->pool.size());
+    section->pool.push_back('\0');
+    section->entries.push_back(entry);
+  }
+  return true;
+}
+
+}  // namespace tgfx
