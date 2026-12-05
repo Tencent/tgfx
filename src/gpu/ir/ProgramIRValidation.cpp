@@ -98,8 +98,8 @@ bool ValidateCall(const ProgramIR& program, const IRExpr& expr, const CallData& 
     return false;
   }
   if (operatorDesc->vertexStage && stage != ShaderStage::Vertex) {
-    *error = "the operator '" + std::string(operatorDesc->debugName) +
-             "' belongs to the vertex stage";
+    *error =
+        "the operator '" + std::string(operatorDesc->debugName) + "' belongs to the vertex stage";
     return false;
   }
   std::vector<SLType> argTypes = {};
@@ -345,10 +345,17 @@ bool ValidateExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId
         return false;
       }
       const auto& indexValue = program.values[data.args[1]];
-      if (indexValue.kind == IRValueKind::Constant &&
-          indexValue.definingExpr < program.exprs.size()) {
+      if (indexValue.kind == IRValueKind::Constant) {
+        if (indexValue.definingExpr >= program.exprs.size()) {
+          *error = "an array element index constant has no definition";
+          return false;
+        }
         const auto* constant = ExprData<IntConstantData>(program.exprs[indexValue.definingExpr]);
-        if (constant != nullptr && constant->bits >= uniform->count) {
+        if (constant == nullptr) {
+          *error = "an array element index constant is not an int constant";
+          return false;
+        }
+        if (constant->bits >= uniform->count) {
           *error = "an array element index is outside the uniform array";
           return false;
         }

@@ -27,8 +27,9 @@
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ops/KernelWeight2Op.h"
-#include "gpu/ops/TransformPositionOp.h"
 #include "gpu/ops/KernelWeightOp.h"
+#include "gpu/ops/TransformPositionOp.h"
+#include "gpu/processors/Blur1DFragmentProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/GeometryProcessor.h"
 
@@ -171,9 +172,9 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   const auto zero = ir->CreateConstant(0.0f);
   const auto offsetValue =
       offset != INVALID_VALUE_ID ? offset : ir->CreateConstruct(SLType::Float2, {zero, zero});
-  const auto ndc = TransformPositionOp::Emit(
-      ir, Value<Float3x3>::Make(ir, matrix), Value<Float2>::Make(ir, positionValue),
-      Value<Float2>::Make(ir, offsetValue));
+  const auto ndc = TransformPositionOp::Emit(ir, Value<Float3x3>::Make(ir, matrix),
+                                             Value<Float2>::Make(ir, positionValue),
+                                             Value<Float2>::Make(ir, offsetValue));
   const auto one = ir->CreateConstant(1.0f);
   const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
   const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
@@ -236,9 +237,19 @@ struct TapChildEvaluator {
   }
 };
 
+// The vec4 slots tgfxKernelWeight declares: every parameter but the trailing offset. The loop
+// below spells one slot per parameter, so the caller's table and these spellings must agree.
+inline constexpr size_t TapKernelSlotCount = 17;
+
+static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
+              "the blur kernel table and tgfxKernelWeight must carry the same vec4 slot count");
+
+template <size_t SlotCount>
 inline ValueID emitWeightedTapLoop(ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep,
-                                   ValueID radiusValue, const ValueID* kernelSlots,
+                                   ValueID radiusValue, const ValueID (&kernelSlots)[SlotCount],
                                    const TapChildEvaluator& childEvaluator) {
+  static_assert(SlotCount == TapKernelSlotCount,
+                "the blur tap loop passes one kernel slot per tgfxKernelWeight parameter");
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }

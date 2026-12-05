@@ -213,10 +213,11 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
                                              const char* backendName) {
   const auto& bundle = Get();
   if (!bundle.valid()) {
-    LOGE("ShaderLibraryBundle: the embedded shader library is missing or unreadable, so backend %s "
-         "has no shaders. It is generated at build time — rebuild tgfx (target "
-         "shader_library_bundle).",
-         backendName);
+    LOGE(
+        "ShaderLibraryBundle: the embedded shader library is missing or unreadable, so backend %s "
+        "has no shaders. It is generated at build time — rebuild tgfx (target "
+        "shader_library_bundle).",
+        backendName);
     return false;
   }
   if (!bundle.hasLanguage(required)) {
@@ -227,10 +228,11 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
       }
       carried += LanguageName(section.language);
     }
-    LOGE("ShaderLibraryBundle: backend %s assembles its shaders from the %s section, which the "
-         "bundle does not carry (it carries: %s). Rebuild tgfx with the backend enabled (target "
-         "shader_library_bundle).",
-         backendName, LanguageName(required), carried.c_str());
+    LOGE(
+        "ShaderLibraryBundle: backend %s assembles its shaders from the %s section, which the "
+        "bundle does not carry (it carries: %s). Rebuild tgfx with the backend enabled (target "
+        "shader_library_bundle).",
+        backendName, LanguageName(required), carried.c_str());
     return false;
   }
   return true;
@@ -261,6 +263,12 @@ bool ShaderLibraryBundle::appendInSection(const Section& section, const char* na
     return false;
   }
   const auto& function = section.functions[found->second];
+  if (function.source.empty()) {
+    // The build asserts every entry carries text; an empty one would let the program assemble
+    // with a call to a function the driver never sees.
+    LOGE("ShaderLibraryBundle: '%s' has no source in this section!", name);
+    return false;
+  }
   size_t start = 0;
   while (start <= function.requires.size()) {
     const size_t comma = function.requires.find(',', start);

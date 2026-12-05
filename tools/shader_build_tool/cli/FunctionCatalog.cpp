@@ -534,6 +534,12 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
       return false;
     }
   }
+  // The file system decides the iteration order, so every consumer downstream (the sections, the
+  // support text, the operator signatures) is ordered by name here instead of by directory entry.
+  // Without this the same sources produce different bundle bytes on different machines.
+  std::sort(
+      entries.begin(), entries.end(),
+      [](const CatalogEntry& left, const CatalogEntry& right) { return left.name < right.name; });
   *collected = std::move(entries);
   return true;
 }
@@ -933,13 +939,22 @@ std::string BlockName(const std::string& block) {
   return block.substr(begin, end - begin);
 }
 
-// Functions the MSL section cannot own. The ...Rect variants and the external-sampler read are GL
-// text only: sampler2DRect and samplerExternalOES have no Metal equivalent and no Vulkan GLSL form.
-bool IsMslSkippedFunction(const CatalogEntry& entry) {
-  if (entry.name.size() > 4 && entry.name.compare(entry.name.size() - 4, 4, "Rect") == 0) {
-    return true;
+// Whether a function takes a sampler type the MSL/HLSL/WGSL sections cannot carry:
+// sampler2DRect and samplerExternalOES exist on OpenGL alone. The decision reads the parameter
+// list, not the function's name, so a helper that merely ends in "Rect" keeps its module.
+bool TakesOpenGLOnlySampler(const CatalogEntry& entry) {
+  const auto nameAt = entry.source.find(entry.name + "(");
+  if (nameAt == std::string::npos) {
+    return false;
   }
-  return entry.source.find("samplerExternalOES") != std::string::npos;
+  const auto open = entry.source.find('(', nameAt);
+  const auto close = entry.source.find(')', open);
+  if (open == std::string::npos || close == std::string::npos) {
+    return false;
+  }
+  const auto params = entry.source.substr(open + 1, close - open - 1);
+  return params.find("sampler2DRect") != std::string::npos ||
+         params.find("samplerExternalOES") != std::string::npos;
 }
 
 // The array wrapper MSLPrinter declares every array uniform with. The translator only emits it
@@ -984,8 +999,8 @@ struct spvUnsafeArray
 // alone so the runtime assembles a shader the same way it assembles GLSL, and the support types the
 // translator emitted land in one shared prelude entry.
 bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                     std::map<std::string, std::string>* mslByName, std::string* support,
-                     std::string* error) {
+                     std::map<std::string, std::string>* mslByName, std::set<std::string>* skipped,
+                     std::string* support, std::string* error) {
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
@@ -996,9 +1011,8 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
   }
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
-    if (IsMslSkippedFunction(entry)) {
-      // An empty entry keeps the two sections aligned by name; nothing looks the name up.
-      mslByName->insert({entry.name, ""});
+    if (TakesOpenGLOnlySampler(entry)) {
+      skipped->insert(entry.name);
       continue;
     }
     std::set<std::string> done = {};
@@ -1051,6 +1065,9 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     }
   }
   for (const auto& name : catalogNames) {
+    if (skipped->count(name) != 0) {
+      continue;
+    }
     if (mslByName->find(name) == mslByName->end()) {
       *error = "MSL section: '" + name + "' was never translated";
       return false;
@@ -1470,16 +1487,16 @@ bool CollectHlslBlocks(const std::string& hlsl, std::vector<std::string>* blocks
 // the HLSL writer in place of the MSL one. The skip list is the MSL one: the rect and external
 // samplers and the entry-coupled readers have no Direct3D form either.
 bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* hlslByName, std::string* support,
-                      std::string* error) {
+                      std::map<std::string, std::string>* hlslByName,
+                      std::set<std::string>* skipped, std::string* support, std::string* error) {
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
   }
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
-    if (IsMslSkippedFunction(entry)) {
-      hlslByName->insert({entry.name, ""});
+    if (TakesOpenGLOnlySampler(entry)) {
+      skipped->insert(entry.name);
       continue;
     }
     std::set<std::string> done = {};
@@ -1534,6 +1551,9 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     }
   }
   for (const auto& name : catalogNames) {
+    if (skipped->count(name) != 0) {
+      continue;
+    }
     if (hlslByName->find(name) == hlslByName->end()) {
       *error = "HLSL section: '" + name + "' was never translated";
       return false;
@@ -1543,8 +1563,8 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
 }
 
 bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* wgslByName, std::string* support,
-                      std::string* error) {
+                      std::map<std::string, std::string>* wgslByName,
+                      std::set<std::string>* skipped, std::string* support, std::string* error) {
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
@@ -1552,8 +1572,8 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
   std::set<std::string> supportSeen = {};
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
-    if (IsMslSkippedFunction(entry)) {
-      wgslByName->insert({entry.name, ""});
+    if (TakesOpenGLOnlySampler(entry)) {
+      skipped->insert(entry.name);
       continue;
     }
     std::set<std::string> done = {};
@@ -1633,6 +1653,9 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     }
   }
   for (const auto& name : catalogNames) {
+    if (skipped->count(name) != 0) {
+      continue;
+    }
     if (wgslByName->find(name) == wgslByName->end()) {
       *error = "WGSL section: '" + name + "' was never translated";
       return false;
@@ -1978,12 +2001,16 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   msl.language = ShaderLibraryLanguage::MSL;
   if (compiler != nullptr) {
     std::map<std::string, std::string> mslByName = {};
+    std::set<std::string> mslSkipped = {};
     std::string support = {};
-    if (!BuildCatalogMsl(entries, compiler, &mslByName, &support, error)) {
+    if (!BuildCatalogMsl(entries, compiler, &mslByName, &mslSkipped, &support, error)) {
       return false;
     }
     msl.entries.reserve(sorted.size() + 2);
     for (const CatalogEntry* entry : sorted) {
+      if (mslSkipped.count(entry->name) != 0) {
+        continue;
+      }
       const auto found = mslByName.find(entry->name);
       if (found == mslByName.end()) {
         *error = "MSL section: '" + entry->name + "' was never translated";
@@ -2008,12 +2035,16 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
       return false;
     }
     std::map<std::string, std::string> wgslByName = {};
+    std::set<std::string> wgslSkipped = {};
     std::string support = {};
-    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &support, error)) {
+    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &wgslSkipped, &support, error)) {
       return false;
     }
     wgsl.entries.reserve(sorted.size() + 1);
     for (const CatalogEntry* entry : sorted) {
+      if (wgslSkipped.count(entry->name) != 0) {
+        continue;
+      }
       const auto found = wgslByName.find(entry->name);
       if (found == wgslByName.end()) {
         *error = "WGSL section: '" + entry->name + "' was never translated";
@@ -2040,12 +2071,16 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
       return false;
     }
     std::map<std::string, std::string> hlslByName = {};
+    std::set<std::string> hlslSkipped = {};
     std::string hlslSupport = {};
-    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslSupport, error)) {
+    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslSkipped, &hlslSupport, error)) {
       return false;
     }
     hlsl.entries.reserve(sorted.size() + 1);
     for (const CatalogEntry* entry : sorted) {
+      if (hlslSkipped.count(entry->name) != 0) {
+        continue;
+      }
       const auto found = hlslByName.find(entry->name);
       if (found == hlslByName.end()) {
         *error = "HLSL section: '" + entry->name + "' was never translated";
@@ -2068,6 +2103,18 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   }
   if (withSpirv) {
     sections.push_back(&spirv);
+  }
+  // An entry without text would let the runtime assemble a call the driver can never resolve, and
+  // the failure would surface as an undefined function long after this build. Every entry carries
+  // a body: the two OpenGL-only readers are left out of the sections instead of stored empty.
+  for (const auto* section : sections) {
+    for (const auto& entry : section->entries) {
+      if (entry.sourceSize == 0) {
+        *error = "the shader library bundle has an empty function in section " +
+                 std::to_string(static_cast<uint32_t>(section->language));
+        return false;
+      }
+    }
   }
   const uint32_t sectionCount = static_cast<uint32_t>(sections.size());
   std::vector<uint32_t> entryOffsets(sectionCount);

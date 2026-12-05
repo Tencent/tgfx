@@ -22,6 +22,19 @@
 namespace tgfx {
 namespace {
 
+// Whether an operator's signature names a sampler type only OpenGL provides. The sections of the
+// other languages cannot carry such a function, so they leave it out instead of storing an empty
+// entry, and no program of those backends can reach the symbol.
+bool TakesOpenGLOnlySampler(const OperatorDesc& desc) {
+  for (const auto& param : desc.params) {
+    if (param.type == SLType::Texture2DRectSampler ||
+        param.type == SLType::TextureExternalSampler) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void ExpectSectionResolvesSymbols(ShaderLibraryLanguage language) {
   const auto& bundle = ShaderLibraryBundle::Get();
   if (!bundle.hasLanguage(language)) {
@@ -35,12 +48,14 @@ void ExpectSectionResolvesSymbols(ShaderLibraryLanguage language) {
       // language builtin directly and never pulls from the bundle.
       continue;
     }
+    if (language != ShaderLibraryLanguage::GLSL && TakesOpenGLOnlySampler(*desc)) {
+      continue;
+    }
     // The assembling path pulls every operator by its symbol: the section must resolve it, or
-    // the draw fails at the driver with an undefined function. A skipped function keeps an empty
-    // entry under the same name, so the resolution holds for the skipped set as well.
+    // the draw fails at the driver with an undefined function.
     EXPECT_TRUE(bundle.containsFunction(language, desc->glslSymbol))
-        << "operator '" << (desc->debugName != nullptr ? desc->debugName : "?")
-        << "' symbol '" << desc->glslSymbol << "' is not carried by the section for language "
+        << "operator '" << (desc->debugName != nullptr ? desc->debugName : "?") << "' symbol '"
+        << desc->glslSymbol << "' is not carried by the section for language "
         << static_cast<unsigned>(language);
   }
 }
@@ -68,10 +83,9 @@ TEST(ShaderLibraryClosureTest, BackendValidationReportsWhatTheBundleCarries) {
   const auto& bundle = ShaderLibraryBundle::Get();
   ASSERT_TRUE(bundle.valid());
   EXPECT_TRUE(ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage::GLSL, "OpenGL"));
-  const ShaderLibraryLanguage languages[] = {ShaderLibraryLanguage::MSL,
-                                             ShaderLibraryLanguage::WGSL,
-                                             ShaderLibraryLanguage::HLSL,
-                                             ShaderLibraryLanguage::SPIRV};
+  const ShaderLibraryLanguage languages[] = {
+      ShaderLibraryLanguage::MSL, ShaderLibraryLanguage::WGSL, ShaderLibraryLanguage::HLSL,
+      ShaderLibraryLanguage::SPIRV};
   for (const auto language : languages) {
     EXPECT_EQ(ShaderLibraryBundle::ValidateForBackend(language, "test"),
               bundle.hasLanguage(language));

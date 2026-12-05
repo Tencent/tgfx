@@ -16,6 +16,7 @@
 //
 //////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -100,10 +101,11 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   ASSERT_EQ(sections.size(), 2u);
   EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::GLSL));
   EXPECT_EQ(sections[1].language, static_cast<uint32_t>(ShaderLibraryLanguage::MSL));
-  // Every GLSL function has an MSL counterpart; the section also carries the support type entry
-  // and the sampler-argument list, which the GLSL section has no equivalent of.
-  EXPECT_GE(sections[1].functionCount, sections[0].functionCount);
-  EXPECT_LE(sections[1].functionCount, sections[0].functionCount + 2);
+  // The OpenGL-only readers (sampler2DRect) have no MSL form, so the section leaves them out
+  // instead of storing an empty entry; every other GLSL function keeps its translated body.
+  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTextureSampleRect").empty());
+  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRect").empty());
+  EXPECT_FALSE(SourceOf(data, sections[1], "__msl_support__").empty());
 
   const std::string source = SourceOf(data, sections[1], "transferTF");
   ASSERT_FALSE(source.empty());
@@ -132,6 +134,57 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   const std::string support = SourceOf(data, sections[1], "__msl_support__");
   EXPECT_EQ(support.find("main0"), std::string::npos);
   EXPECT_EQ(support.find("#include"), std::string::npos);
+}
+
+std::vector<uint8_t> ReadBundle(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+std::vector<std::string> NamesOf(const std::vector<uint8_t>& data, const SectionView& section) {
+  std::vector<std::string> names = {};
+  for (uint32_t index = 0; index < section.functionCount; ++index) {
+    const size_t entry = section.entryOffset + index * SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
+    const uint32_t nameOffset = ReadU32(data, entry);
+    names.emplace_back(
+        reinterpret_cast<const char*>(data.data() + section.poolOffset + nameOffset));
+  }
+  return names;
+}
+
+// The bundle is a build artifact other machines and the CI cache key on: the same sources must
+// produce the same bytes, and every section must be ordered by name so the directory iteration
+// order of the file system cannot reach it.
+TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
+  ScratchDir scratch("library_order");
+  StageCache cache;
+  StageCompiler compiler(&cache);
+  std::string error;
+  const std::string firstPath = scratch.dir() + "/first.bundle";
+  const std::string secondPath = scratch.dir() + "/second.bundle";
+  ASSERT_TRUE(
+      WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler, false, false, true, &error))
+      << error;
+  ASSERT_TRUE(
+      WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler, false, false, true, &error))
+      << error;
+  const auto first = ReadBundle(firstPath);
+  const auto second = ReadBundle(secondPath);
+  ASSERT_FALSE(first.empty());
+  EXPECT_EQ(first.size(), second.size());
+  EXPECT_TRUE(first == second) << "two runs of the same sources produced different bundle bytes";
+  const auto sections = SectionsOf(first);
+  ASSERT_FALSE(sections.empty());
+  for (const auto& section : sections) {
+    auto names = NamesOf(first, section);
+    // The support prelude entries trail the catalog functions by design; the functions them-
+    // selves are the part the iteration order used to reach.
+    names.erase(std::remove_if(names.begin(), names.end(),
+                               [](const std::string& name) { return name.rfind("__", 0) == 0; }),
+                names.end());
+    EXPECT_TRUE(std::is_sorted(names.begin(), names.end()))
+        << "section " << section.language << " is not in name order";
+  }
 }
 
 }  // namespace

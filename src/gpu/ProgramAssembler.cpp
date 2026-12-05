@@ -57,7 +57,7 @@ bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexB
   const bool embedsLibrary = !dialect.fragmentOnlyLibrary;
   if (embedsLibrary) {
     if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__", &emitted,
-                                                    functions)) {
+                                                   functions)) {
       LOGE("ProgramAssembler: the WGSL section carries no support prelude");
       return false;
     }
@@ -91,7 +91,14 @@ bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexB
         continue;
       }
       const auto* desc = FindOperator(call->op);
-      if (desc == nullptr || desc->glslSymbol == nullptr || desc->includes.empty()) {
+      if (desc == nullptr) {
+        LOGE("ProgramAssembler: the operator %u has no manifest entry",
+             static_cast<unsigned>(call->op));
+        return false;
+      }
+      // An operator without module sources is emitted inline by the printers; only a linked one
+      // carries library text this assembler has to pull in.
+      if (desc->glslSymbol == nullptr || desc->includes.empty()) {
         continue;
       }
       symbol = desc->glslSymbol;
@@ -107,7 +114,7 @@ bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexB
     // never carry the GLSL text the bundle also stores.
     std::string functionText = {};
     if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, symbol, &emitted,
-                                                    &functionText)) {
+                                                   &functionText)) {
       LOGE("ProgramAssembler: the %u section is missing '%s'",
            static_cast<unsigned>(dialect.language), symbol);
       return false;
