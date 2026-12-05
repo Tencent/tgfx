@@ -51,12 +51,15 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto shapeP1 = FragmentUniform<Float4>(ir, GlassSDFRoundedOp::GlassShapeP1);
   const auto lightDir = FragmentUniform<Float2>(ir, GlassSDFRoundedOp::GlassLightDir);
   const auto inputValue = Value<Float4>::Make(ir, args.inputValue);
+  const auto edgeOn = params.enableEdgeLighting ? 1 : 0;
   if (shapeType == GlassShapeType::RoundedRect) {
-    ir->StoreOutput(args.outputValue,
-                    GlassSDFRoundedOp::Emit(ir, inputValue, shapeP0, shapeP1, lightDir).id());
+    ir->StoreOutput(
+        args.outputValue,
+        GlassSDFRoundedOp::Emit(ir, inputValue, shapeP0, shapeP1, lightDir, edgeOn).id());
   } else {
-    ir->StoreOutput(args.outputValue,
-                    GlassSFDEllipseOp::Emit(ir, inputValue, shapeP0, shapeP1, lightDir).id());
+    ir->StoreOutput(
+        args.outputValue,
+        GlassSFDEllipseOp::Emit(ir, inputValue, shapeP0, shapeP1, lightDir, edgeOn).id());
   }
 }
 

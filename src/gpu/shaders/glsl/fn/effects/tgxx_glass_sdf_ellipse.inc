@@ -6,7 +6,7 @@
 //@op GlassSFDEllipse
 //@frag
 vec4 tgxxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
-                         vec2 GlassLightDir) {
+                         vec2 GlassLightDir, int edgeOn) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -41,14 +41,19 @@ vec4 tgxxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   vec2 refractDir = mix(gradientDir, centerDir, effectiveSplay);
   float refractLength = length(refractDir);
   refractDir = refractLength < 0.000001 ? gradientDir : refractDir / refractLength;
-  vec2 ellipseNormal = vec2(px / (halfW * halfW), py / (halfH * halfH));
-  float ellipseLen = length(ellipseNormal);
-  float faceLight = 0.0;
-  if (ellipseLen > 0.000001) {
-    float nDotL = dot(ellipseNormal / ellipseLen, GlassLightDir);
-    faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
+  // The edge light is the only consumer of the light direction, so a program drawn with the light
+  // off stops shading it; the enable arrives as an int constant so its branch folds in the driver.
+  float lightResponse = 0.0;
+  if (edgeOn != 0) {
+    vec2 ellipseNormal = vec2(px / (halfW * halfW), py / (halfH * halfH));
+    float ellipseLen = length(ellipseNormal);
+    float faceLight = 0.0;
+    if (ellipseLen > 0.000001) {
+      float nDotL = dot(ellipseNormal / ellipseLen, GlassLightDir);
+      faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
+    }
+    lightResponse =
+        edgeWeight * faceLight + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
   }
-  float lightResponse =
-      edgeWeight * faceLight + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
   return vec4(refractDir, offsetDist, lightResponse);
 }

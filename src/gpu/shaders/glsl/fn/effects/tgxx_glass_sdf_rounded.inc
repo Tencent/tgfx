@@ -6,7 +6,7 @@
 //@op GlassSDFRounded
 //@frag
 vec4 tgxxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
-                         vec2 GlassLightDir) {
+                         vec2 GlassLightDir, int edgeOn) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -54,27 +54,33 @@ vec4 tgxxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   vec2 refractDir = mix(gradientDir, centerDir, effectiveSplay);
   float refractLength = length(refractDir);
   refractDir = refractLength < 0.000001 ? gradientDir : refractDir / refractLength;
-  // The face light blends axis-aligned normals with the corner arc's normal, so straight edges
-  // light like flat faces and corners light like the quarter circle they follow.
-  float lightCornerRadius = min(min(halfW, halfH), cornerRadius);
-  float lightQx = abs(px) - (halfW - lightCornerRadius);
-  float lightQy = abs(py) - (halfH - lightCornerRadius);
-  float faceMix = smoothstep(-0.5 * edgeBand, 0.5 * edgeBand, lightQx - lightQy);
-  float nDotX = dot(vec2(sign(px), 0.0), GlassLightDir);
-  float faceX = smoothstep(0.35, 1.0, nDotX) + 0.6 * smoothstep(0.35, 1.0, -nDotX);
-  float nDotY = dot(vec2(0.0, sign(py)), GlassLightDir);
-  float faceY = smoothstep(0.35, 1.0, nDotY) + 0.6 * smoothstep(0.35, 1.0, -nDotY);
-  float faceResponse = faceMix * faceX + (1.0 - faceMix) * faceY;
-  vec2 arcVec = sign(vec2(px, py)) * vec2(lightQx, lightQy);
-  float arcLen = length(arcVec);
-  float arcResponse = 0.0;
-  if (arcLen > 0.000001) {
-    float nDotA = dot(arcVec / arcLen, GlassLightDir);
-    arcResponse = smoothstep(0.35, 1.0, nDotA) + 0.6 * smoothstep(0.35, 1.0, -nDotA);
+  // The edge light is the only consumer of the light direction, so a program drawn with the light
+  // off stops shading it; the enable arrives as an int constant so its branch folds in the driver.
+  float lightResponse = 0.0;
+  if (edgeOn != 0) {
+    // The face light blends axis-aligned normals with the corner arc's normal, so straight edges
+    // light like flat faces and corners light like the quarter circle they follow.
+    float lightCornerRadius = min(min(halfW, halfH), cornerRadius);
+    float lightQx = abs(px) - (halfW - lightCornerRadius);
+    float lightQy = abs(py) - (halfH - lightCornerRadius);
+    float faceMix = smoothstep(-0.5 * edgeBand, 0.5 * edgeBand, lightQx - lightQy);
+    float nDotX = dot(vec2(sign(px), 0.0), GlassLightDir);
+    float faceX = smoothstep(0.35, 1.0, nDotX) + 0.6 * smoothstep(0.35, 1.0, -nDotX);
+    float nDotY = dot(vec2(0.0, sign(py)), GlassLightDir);
+    float faceY = smoothstep(0.35, 1.0, nDotY) + 0.6 * smoothstep(0.35, 1.0, -nDotY);
+    float faceResponse = faceMix * faceX + (1.0 - faceMix) * faceY;
+    vec2 arcVec = sign(vec2(px, py)) * vec2(lightQx, lightQy);
+    float arcLen = length(arcVec);
+    float arcResponse = 0.0;
+    if (arcLen > 0.000001) {
+      float nDotA = dot(arcVec / arcLen, GlassLightDir);
+      arcResponse = smoothstep(0.35, 1.0, nDotA) + 0.6 * smoothstep(0.35, 1.0, -nDotA);
+    }
+    float arcWeight =
+        smoothstep(0.0, 0.5 * edgeBand, lightQx) * smoothstep(0.0, 0.5 * edgeBand, lightQy);
+    float faceLightValue = mix(faceResponse, arcResponse, arcWeight);
+    lightResponse =
+        edgeWeight * faceLightValue + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
   }
-  float arcWeight = smoothstep(0.0, 0.5 * edgeBand, lightQx) * smoothstep(0.0, 0.5 * edgeBand, lightQy);
-  float faceLightValue = mix(faceResponse, arcResponse, arcWeight);
-  float lightResponse =
-      edgeWeight * faceLightValue + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
   return vec4(refractDir, offsetDist, lightResponse);
 }

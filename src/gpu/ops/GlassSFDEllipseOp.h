@@ -25,14 +25,15 @@ namespace tgfx {
 
 /// The C++ declaration of the elliptical shape-SDF shader
 /// (src/gpu/shaders/glsl/fn/effects/tgxx_glass_sdf_ellipse.inc):
-///   vec4 tgxxGlassSFDEllipse(inputColor, GlassShapeP0, GlassShapeP1, GlassLightDir)
+///   vec4 tgxxGlassSFDEllipse(inputColor, GlassShapeP0, GlassShapeP1, GlassLightDir, edgeOn)
 /// Consumed by GLSLGlassSDFGeometryFragmentProcessor.
 struct GlassSFDEllipseOp {
 #define TGFX_GLASSSFDELLIPSE_INPUTS(X) \
   X(Float4, inputColor)                \
   X(Float4, GlassShapeP0)              \
   X(Float4, GlassShapeP1)              \
-  X(Float2, GlassLightDir)
+  X(Float2, GlassLightDir)             \
+  X(Int1, edgeOn)
 
   TGFX_OP_DEFINE(TGFX_GLASSSFDELLIPSE_INPUTS, Float4, GlassSFDEllipse, "tgxxGlassSFDEllipse",
                  "fn/effects/tgxx_glass_sdf_ellipse.inc")

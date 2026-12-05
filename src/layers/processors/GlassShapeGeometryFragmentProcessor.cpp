@@ -52,6 +52,7 @@ SamplerState GlassUDFGeometryFragmentProcessor::onSamplerStateAt(size_t) const {
 
 void GlassSDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   bytesKey->write(static_cast<uint32_t>(shapeType));
+  bytesKey->write(static_cast<uint32_t>(params.enableEdgeLighting));
 }
 
 void GlassUDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

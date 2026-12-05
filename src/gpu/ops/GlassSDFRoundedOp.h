@@ -25,14 +25,15 @@ namespace tgfx {
 
 /// The C++ declaration of the rounded shape-SDF shader
 /// (src/gpu/shaders/glsl/fn/effects/tgxx_glass_sdf_rounded.inc):
-///   vec4 tgxxGlassSDFRounded(inputColor, GlassShapeP0, GlassShapeP1, GlassLightDir)
+///   vec4 tgxxGlassSDFRounded(inputColor, GlassShapeP0, GlassShapeP1, GlassLightDir, edgeOn)
 /// Consumed by GLSLGlassSDFGeometryFragmentProcessor.
 struct GlassSDFRoundedOp {
 #define TGFX_GLASSSDFROUNDED_INPUTS(X) \
   X(Float4, inputColor)                \
   X(Float4, GlassShapeP0)              \
   X(Float4, GlassShapeP1)              \
-  X(Float2, GlassLightDir)
+  X(Float2, GlassLightDir)             \
+  X(Int1, edgeOn)
 
   TGFX_OP_DEFINE(TGFX_GLASSSDFROUNDED_INPUTS, Float4, GlassSDFRounded, "tgxxGlassSDFRounded",
                  "fn/effects/tgxx_glass_sdf_rounded.inc")
