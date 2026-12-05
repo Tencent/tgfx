@@ -36,6 +36,13 @@ constexpr uint32_t SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE = 16;
 /// The format identifier only: the version lives in its own header field, so bumping it must not
 /// touch the magic.
 constexpr char SHADER_LIBRARY_BUNDLE_MAGIC[] = "TGFXSLIB";
+/// The content digest: a 64-bit FNV-1a over the whole bundle with these eight bytes left out, so
+/// the field covers every section and cannot hash itself. The writer and the reader compute the
+/// same range.
+constexpr uint32_t SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET = 24;
+constexpr uint32_t SHADER_LIBRARY_BUNDLE_DIGEST_SIZE = 8;
+constexpr uint64_t SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS = 1469598103934665603ull;
+constexpr uint64_t SHADER_LIBRARY_BUNDLE_DIGEST_PRIME = 1099511628211ull;
 
 /// The output language of one section. The values are part of the file format, so new languages
 /// append instead of renumbering.

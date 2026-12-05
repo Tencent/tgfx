@@ -558,12 +558,21 @@ void AppendU64(std::string* out, uint64_t value) {
   AppendU32(out, static_cast<uint32_t>(value >> 32));
 }
 
-uint64_t HashSource(const std::string& text) {
-  uint64_t hash = 1469598103934665603ull;
-  for (const char character : text) {
-    hash ^= static_cast<uint64_t>(static_cast<unsigned char>(character));
-    hash *= 1099511628211ull;
+void MixBytes(uint64_t* hash, const char* data, size_t size) {
+  for (size_t index = 0; index < size; ++index) {
+    *hash ^= static_cast<uint64_t>(static_cast<unsigned char>(data[index]));
+    *hash *= SHADER_LIBRARY_BUNDLE_DIGEST_PRIME;
   }
+}
+
+// The digest covers every section — all the function tables and all the language pools — with its
+// own eight bytes left out. Hashing one pool left the rest of the bundle unverified, and an
+// embedded copy that drifted from the generated file went unnoticed.
+uint64_t HashBundle(const std::string& bundle) {
+  uint64_t hash = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS;
+  const size_t digestEnd = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET + SHADER_LIBRARY_BUNDLE_DIGEST_SIZE;
+  MixBytes(&hash, bundle.data(), SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET);
+  MixBytes(&hash, bundle.data() + digestEnd, bundle.size() - digestEnd);
   return hash;
 }
 
@@ -2186,7 +2195,8 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
     languageMask |= ShaderLibraryLanguageMask(section->language);
   }
   AppendU32(&bundle, languageMask);
-  AppendU64(&bundle, HashSource(glsl.pool));
+  // A placeholder: the digest covers the sections written below, so it is filled in afterwards.
+  AppendU64(&bundle, 0);
   for (size_t index = 0; index < sections.size(); ++index) {
     const auto* section = sections[index];
     AppendU32(&bundle, static_cast<uint32_t>(section->language));
@@ -2207,6 +2217,11 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
       AppendU32(&bundle, entry.requires);
     }
     bundle += section->pool;
+  }
+  const uint64_t digest = HashBundle(bundle);
+  for (size_t index = 0; index < SHADER_LIBRARY_BUNDLE_DIGEST_SIZE; ++index) {
+    bundle[SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET + index] =
+        static_cast<char>((digest >> (index * 8)) & 0xFFull);
   }
   std::ofstream out(outPath, std::ios::binary);
   if (!out.is_open()) {

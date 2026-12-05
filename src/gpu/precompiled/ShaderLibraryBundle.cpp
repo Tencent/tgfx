@@ -120,12 +120,27 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
   const uint32_t headerSize = ReadU32(data, size, 12, &ok);
   const uint32_t sectionCount = ReadU32(data, size, 16, &ok);
   const uint32_t languageMask = ReadU32(data, size, 20, &ok);
-  const uint64_t sourceHash = ReadU64(data, size, 24, &ok);
-  (void)sourceHash;
+  const uint64_t sourceHash = ReadU64(data, size, SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET, &ok);
   if (!ok || headerSize != SHADER_LIBRARY_BUNDLE_HEADER_SIZE || sectionCount == 0 ||
       sectionCount > (size - headerSize) / SHADER_LIBRARY_BUNDLE_SECTION_SIZE ||
       languageMask == 0) {
     _status = Status::Truncated;
+    return;
+  }
+  // The digest covers everything but its own eight bytes. A copy that drifted from the generated
+  // file — a half-finished incremental build, an edited embedded array — is refused here instead
+  // of serving shaders that no longer match the source it claims to be.
+  uint64_t digest = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS;
+  const size_t digestEnd = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET + SHADER_LIBRARY_BUNDLE_DIGEST_SIZE;
+  for (size_t index = 0; index < size; ++index) {
+    if (index >= SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET && index < digestEnd) {
+      continue;
+    }
+    digest ^= static_cast<uint64_t>(data[index]);
+    digest *= SHADER_LIBRARY_BUNDLE_DIGEST_PRIME;
+  }
+  if (digest != sourceHash) {
+    _status = Status::DigestMismatch;
     return;
   }
   size_t sectionOffset = headerSize;
@@ -243,6 +258,9 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
         break;
       case ShaderLibraryBundle::Status::Truncated:
         reason = "is truncated or structurally invalid";
+        break;
+      case ShaderLibraryBundle::Status::DigestMismatch:
+        reason = "does not match its own content digest, so it is stale or was edited by hand";
         break;
       default:
         break;

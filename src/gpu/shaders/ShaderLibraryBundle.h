@@ -57,6 +57,7 @@ class ShaderLibraryBundle {
     BadMagic,
     VersionMismatch,
     Truncated,
+    DigestMismatch,
   };
 
   bool valid() const {
