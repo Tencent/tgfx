@@ -40,11 +40,11 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   const auto result = SingleGradientColorOp::Emit(
       args.irBuilder, t, FragmentUniform<Float4>(args.irBuilder, SingleGradientColorOp::start),
       FragmentUniform<Float4>(args.irBuilder, SingleGradientColorOp::end));
-  args.irBuilder->StoreOutput(args.outputValue, result);
   if (result.id() == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the single-interval colorizer could not be emitted");
     return;
   }
+  args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
 void GLSLSingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
