@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLFragmentShaderBuilder.h"
-#include "gpu/glsl/GLSLProgramBuilder.h"
+#include "gpu/ProgramBuilder.h"
 
 namespace tgfx {
 

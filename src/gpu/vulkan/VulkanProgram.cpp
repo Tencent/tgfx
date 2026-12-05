@@ -2,28 +2,24 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2023 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except in
-//  compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "VulkanProgramBuilder.h"
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <map>
 #include "core/utils/Log.h"
 #include "gpu/Program.h"
-#include "gpu/ShaderCaps.h"
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
@@ -82,18 +78,15 @@ const OperatorBundle& BuildOperatorBundle() {
   return OperatorModules().bundle;
 }
 
+std::vector<uint8_t> ToBytes(const std::vector<uint32_t>& words) {
+  std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
+  std::memcpy(bytes.data(), words.data(), bytes.size());
+  return bytes;
+}
+
 }  // namespace
 
-VulkanProgramBuilder::VulkanProgramBuilder(Context* context, const ProgramInfo* programInfo)
-    : ProgramBuilder(context, programInfo), _varyingHandler(this), _vertexBuilder(this),
-      _fragBuilder(this) {
-}
-
-bool VulkanProgramBuilder::checkSamplerCounts() {
-  return true;
-}
-
-std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
+std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   // The printed bodies only exist for the dump, so the printer calls stay behind the switch.
   if (ShaderDumpDirectory() != nullptr) {
     std::string vertexBody = {};
@@ -116,7 +109,7 @@ std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
     }
   }
   if (vertexCount == 0 || fragmentCount == 0) {
-    LOGE("VulkanProgramBuilder: the IR is empty (%zu vertex statements, %zu fragment statements)",
+    LOGE("VulkanProgram: the IR is empty (%zu vertex statements, %zu fragment statements)",
          vertexCount, fragmentCount);
     return nullptr;
   }
@@ -124,23 +117,18 @@ std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
   std::string error = {};
   const auto& operatorBundle = BuildOperatorBundle();
   if (!SPIRVProgramBuilder::Build(validatedIR(), &modules, &error, &operatorBundle)) {
-    LOGE("VulkanProgramBuilder: the SPIR-V IR route failed: %s", error.c_str());
+    LOGE("VulkanProgram: the SPIR-V IR route failed: %s", error.c_str());
     return nullptr;
   }
   auto* gpu = context->gpu();
-  auto toBytes = [](const std::vector<uint32_t>& words) {
-    std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
-    std::memcpy(bytes.data(), words.data(), bytes.size());
-    return bytes;
-  };
   ShaderModuleDescriptor vertexDesc = {};
   vertexDesc.format = ShaderCodeFormat::SPIRV;
   vertexDesc.stage = ShaderStage::Vertex;
-  vertexDesc.binaryData = toBytes(modules.vertex);
+  vertexDesc.binaryData = ToBytes(modules.vertex);
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
   fragmentDesc.stage = ShaderStage::Fragment;
-  fragmentDesc.binaryData = toBytes(modules.fragment);
+  fragmentDesc.binaryData = ToBytes(modules.fragment);
   for (const auto& binding : modules.layout.bindings()) {
     if (binding.type != SLType::Void) {
       continue;
@@ -154,13 +142,13 @@ std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
   auto vertexShader = gpu->createShaderModule(vertexDesc);
   auto fragmentShader = gpu->createShaderModule(fragmentDesc);
   if (vertexShader == nullptr || fragmentShader == nullptr) {
-    LOGE("VulkanProgramBuilder: the IR shader modules could not be created");
+    LOGE("VulkanProgram: the IR shader modules could not be created");
     return nullptr;
   }
 
   BindingLayout bindingLayout = {};
   if (!modules.layout.BuildBindingLayout(&bindingLayout, &error)) {
-    LOGE("VulkanProgramBuilder: %s", error.c_str());
+    LOGE("VulkanProgram: %s", error.c_str());
     return nullptr;
   }
   RenderPipelineDescriptor descriptor =
@@ -168,27 +156,14 @@ std::shared_ptr<Program> VulkanProgramBuilder::buildIRProgram() {
                              AttributeBinding::ByLocation, &bindingLayout);
   auto pipeline = gpu->createRenderPipeline(descriptor);
   if (pipeline == nullptr) {
-    LOGE("VulkanProgramBuilder: the IR render pipeline could not be created");
+    LOGE("VulkanProgram: the IR render pipeline could not be created");
     return nullptr;
   }
   auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
   auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  LOGI("VulkanProgramBuilder: built an IR program (%zu bindings)",
-       modules.layout.bindings().size());
+  LOGI("VulkanProgram: built an IR program (%zu bindings)", modules.layout.bindings().size());
   return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
                                    std::move(fragmentUniformData));
 }
 
-std::shared_ptr<Program> VulkanProgramBuilder::finalize() {
-  return buildIRProgram();
-}
-
-std::shared_ptr<Program> VulkanProgramBuilder::Create(Context* context,
-                                                      const ProgramInfo* programInfo) {
-  VulkanProgramBuilder builder(context, programInfo);
-  if (!builder.emitAndInstallProcessors()) {
-    return nullptr;
-  }
-  return builder.finalize();
-}
 }  // namespace tgfx

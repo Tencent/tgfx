@@ -23,21 +23,36 @@
 #include "UniformData.h"
 #include "VaryingHandler.h"
 #include "VertexShaderBuilder.h"
+#include "gpu/glsl/GLSLFragmentShaderBuilder.h"
+#include "gpu/glsl/GLSLVertexShaderBuilder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
 #include "gpu/processors/GeometryProcessor.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
 class ProgramBuilder {
+ private:
+  /// One backend's row in the program-build table: the bundle section its shaders come from, how
+  /// the shared processor walk ends, and whether the sampler ceiling applies to it. The table is
+  /// what replaces the per-backend ProgramBuilder subclasses.
+  struct BackendProgramConfig {
+    Backend backend = Backend::OpenGL;
+    const char* name = "OpenGL";
+    ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
+    std::shared_ptr<Program> (ProgramBuilder::*finalize)() = nullptr;
+    bool checksSamplerCount = true;
+  };
+
  public:
   /**
    * Generates a shader program.
    */
   static std::shared_ptr<Program> CreateProgram(Context* context, const ProgramInfo* programInfo);
 
-  virtual ~ProgramBuilder() = default;
+  ~ProgramBuilder() = default;
 
   Context* getContext() const {
     return context;
@@ -77,18 +92,25 @@ class ProgramBuilder {
     return samplerSwizzles[handle.toIndex()];
   }
 
-  virtual VaryingHandler* varyingHandler() = 0;
+  VaryingHandler* varyingHandler() {
+    return &_varyingHandler;
+  }
 
-  virtual VertexShaderBuilder* vertexShaderBuilder() = 0;
+  VertexShaderBuilder* vertexShaderBuilder() {
+    return &_vertexBuilder;
+  }
 
-  virtual FragmentShaderBuilder* fragmentShaderBuilder() = 0;
+  FragmentShaderBuilder* fragmentShaderBuilder() {
+    return &_fragBuilder;
+  }
 
  protected:
   Context* context = nullptr;
   const ProgramInfo* programInfo = nullptr;
   int numFragmentSamplers = 0;
 
-  ProgramBuilder(Context* context, const ProgramInfo* programInfo);
+  ProgramBuilder(Context* context, const ProgramInfo* programInfo,
+                 const BackendProgramConfig& config);
 
   ProgramIRBuilder& programIRBuilder() {
     return programIR;
@@ -146,9 +168,23 @@ class ProgramBuilder {
 
   void finalizeShaders();
 
-  virtual bool checkSamplerCounts() = 0;
+  bool checkSamplerCounts() const;
 
  private:
+  /// The table row this build runs under, looked up once from the context's backend.
+  static const BackendProgramConfig& ConfigFor(Backend backend);
+
+  std::shared_ptr<Program> finalizeGLSLText();
+  std::shared_ptr<Program> finalizeMetalText();
+  std::shared_ptr<Program> finalizeWebGPUText();
+  std::shared_ptr<Program> finalizeHLSLText();
+  std::shared_ptr<Program> finalizeVulkanIR();
+
+  BackendProgramConfig backendConfig = {};
+  VaryingHandler _varyingHandler;
+  GLSLVertexShaderBuilder _vertexBuilder;
+  GLSLFragmentShaderBuilder _fragBuilder;
+
   std::vector<const Processor*> currentProcessors = {};
   std::vector<CoordValue> transformedCoordVars = {};
   ValueID subsetValue = INVALID_VALUE_ID;

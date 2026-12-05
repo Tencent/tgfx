@@ -33,8 +33,8 @@ struct SPIRVProgramModules {
   SPIRVInterfaceLayout layout = {};
 };
 
-/// The SPIR-V counterpart of GLSLProgramBuilder. It owns the two stage modules and the
-/// descriptor binding contract shared by them.
+/// The SPIR-V counterpart of the text routes. It owns the two stage modules and the descriptor
+/// binding contract shared by them.
 class SPIRVProgramBuilder {
  public:
   static bool Build(const ValidatedIR& vertexProgram, const ValidatedIR& fragmentProgram,

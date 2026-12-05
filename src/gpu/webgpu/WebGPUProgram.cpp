@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2023 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -16,42 +16,15 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#pragma once
-
-#include "GLSLVertexShaderBuilder.h"
-#include "gpu/Program.h"
 #include "gpu/ProgramBuilder.h"
-#include "gpu/glsl/GLSLFragmentShaderBuilder.h"
+#include "gpu/webgpu/WGSLPrinter.h"
 
 namespace tgfx {
-class GLSLProgramBuilder : public ProgramBuilder {
- public:
- private:
-  GLSLProgramBuilder(Context* context, const ProgramInfo* programInfo);
 
-  std::shared_ptr<Program> finalize();
+/// The WebGPU route: the same processor walk as the GLSL route, with the records printed as WGSL
+/// instead of GLSL, plus the render pipeline the browser compiles.
+std::shared_ptr<Program> ProgramBuilder::finalizeWebGPUText() {
+  return buildTextProgram(WGSLPrinter::Dialect(), WGSLPrinter::PrintStage);
+}
 
-
-
-  VaryingHandler* varyingHandler() override {
-    return &_varyingHandler;
-  }
-
-  VertexShaderBuilder* vertexShaderBuilder() override {
-    return &_vertexBuilder;
-  }
-
-  FragmentShaderBuilder* fragmentShaderBuilder() override {
-    return &_fragBuilder;
-  }
-
-  bool checkSamplerCounts() override;
-
-  VaryingHandler _varyingHandler;
-  GLSLVertexShaderBuilder _vertexBuilder;
-  GLSLFragmentShaderBuilder _fragBuilder;
-  size_t vertexStride = 0;
-
-  friend class ProgramBuilder;
-};
 }  // namespace tgfx

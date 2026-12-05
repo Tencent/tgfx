@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLVertexShaderBuilder.h"
-#include "gpu/glsl/GLSLProgramBuilder.h"
+#include "gpu/ProgramBuilder.h"
 
 namespace tgfx {
 GLSLVertexShaderBuilder::GLSLVertexShaderBuilder(ProgramBuilder* program)

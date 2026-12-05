@@ -24,6 +24,7 @@
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
@@ -56,8 +57,73 @@ class ProcessorGuard {
   ProgramBuilder* builder = nullptr;
 };
 
-ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo)
-    : context(context), programInfo(programInfo) {
+ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo,
+                               const BackendProgramConfig& config)
+    : context(context), programInfo(programInfo), backendConfig(config), _varyingHandler(this),
+      _vertexBuilder(this), _fragBuilder(this) {
+}
+
+const ProgramBuilder::BackendProgramConfig& ProgramBuilder::ConfigFor(Backend backend) {
+  // One row per backend: the bundle section, the shared walk's ending, and whether the sampler
+  // ceiling applies. Only the entries this binary was built for exist, because each finalize body
+  // lives in its backend's conditionally compiled directory.
+  static const BackendProgramConfig backends[] = {
+    {Backend::OpenGL, "OpenGL", ShaderLibraryLanguage::GLSL, &ProgramBuilder::finalizeGLSLText,
+     true},
+#if defined(TGFX_USE_VULKAN)
+    // The SPIR-V route never counted fragment samplers; its descriptor layout is the place that
+    // rejects an oversized set.
+    {Backend::Vulkan, "Vulkan", ShaderLibraryLanguage::SPIRV, &ProgramBuilder::finalizeVulkanIR,
+     false},
+#endif
+#if defined(TGFX_USE_METAL)
+    {Backend::Metal, "Metal", ShaderLibraryLanguage::MSL, &ProgramBuilder::finalizeMetalText, true},
+#endif
+#if defined(TGFX_USE_WEBGPU)
+    {Backend::WebGPU, "WebGPU", ShaderLibraryLanguage::WGSL, &ProgramBuilder::finalizeWebGPUText,
+     true},
+#endif
+#if defined(TGFX_USE_D3D12)
+    {Backend::D3D12, "D3D12", ShaderLibraryLanguage::HLSL, &ProgramBuilder::finalizeHLSLText, true},
+#endif
+  };
+  for (const auto& config : backends) {
+    if (config.backend == backend) {
+      return config;
+    }
+  }
+  // A context only carries a backend this binary was built for, so a miss means the two disagree.
+  // Falling through to the OpenGL row would print another language's shaders and fail later at
+  // module creation with no hint about the cause.
+  LOGE("ProgramBuilder: backend %d has no program-build configuration",
+       static_cast<int>(backend));
+  return backends[0];
+}
+
+std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
+                                                       const ProgramInfo* programInfo) {
+  auto backend = context != nullptr ? context->backend() : Backend::OpenGL;
+  const auto& config = ConfigFor(backend);
+  if (!ShaderLibraryBundle::ValidateForBackend(config.language, config.name)) {
+    return nullptr;
+  }
+  ProgramBuilder builder(context, programInfo, config);
+  if (!builder.emitAndInstallProcessors()) {
+    return nullptr;
+  }
+  return (builder.*(config.finalize))();
+}
+
+bool ProgramBuilder::checkSamplerCounts() const {
+  if (!backendConfig.checksSamplerCount) {
+    return true;
+  }
+  auto shaderCaps = context->shaderCaps();
+  if (numFragmentSamplers > shaderCaps->maxFragmentSamplers) {
+    LOGE("Program would use too many fragment samplers.");
+    return false;
+  }
+  return true;
 }
 
 std::unique_ptr<UniformData> ProgramBuilder::makeUniformData(ShaderStage stage) {
