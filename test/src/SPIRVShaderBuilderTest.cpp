@@ -200,6 +200,23 @@ TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpDecorate));
 }
 
+TEST(SPIRVShaderBuilderTest, NamesTheSamplerTypeTheVulkanPathCannotSample) {
+  ProgramIRBuilder program = {};
+  const auto sampler = program.AddSampler({"RectSampler", SLType::Texture2DRectSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto zero = program.CreateConstant(0.0f);
+  const auto coord = program.CreateConstruct(SLType::Float2, {zero, zero});
+  const auto sample = program.CreateTextureSample(sampler, coord, "rectColor");
+  ASSERT_NE(sample, INVALID_VALUE_ID);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  uint32_t valueId = 0;
+  EXPECT_FALSE(builder.EmitValue(program.IR(), sample, &valueId, &error));
+  EXPECT_NE(error.find("sampler2DRect"), std::string::npos);
+}
+
 TEST(SPIRVShaderBuilderTest, EmitsUniformBlockLoad) {
   ProgramIRBuilder program = {};
   const auto uniform =

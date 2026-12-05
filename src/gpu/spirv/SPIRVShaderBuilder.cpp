@@ -45,6 +45,19 @@ bool IsFloatVector(SLType type) {
          type == SLType::Float4;
 }
 
+// The GLSL spelling of the sampler types this backend cannot sample, so a rejected program says
+// which type it asked for instead of only "not supported".
+const char* SamplerTypeName(SLType type) {
+  switch (type) {
+    case SLType::Texture2DRectSampler:
+      return "sampler2DRect";
+    case SLType::TextureExternalSampler:
+      return "samplerExternalOES";
+    default:
+      return "an unsupported sampler type";
+  }
+}
+
 /// The float types that actually have components. IsFloatVector also takes the scalar, which is
 /// what the arithmetic dispatch wants, but a vector-times-scalar opcode must not see a scalar on
 /// both sides.
@@ -495,8 +508,14 @@ uint32_t SPIRVShaderBuilder::LoadSampler(const ProgramIR& program, ValueID sampl
     return 0;
   }
   const auto& samplerValue = program.values[sampler];
-  if (samplerValue.kind != IRValueKind::Sampler || samplerValue.type != SLType::Texture2DSampler) {
-    Fail(error, "the SPIR-V builder only supports sampler2D");
+  if (samplerValue.kind != IRValueKind::Sampler) {
+    Fail(error, "the sample operand is not a sampler");
+    return 0;
+  }
+  if (samplerValue.type != SLType::Texture2DSampler) {
+    Fail(error, std::string("the Vulkan path declares every image as a 2D image, so it cannot "
+                            "sample a ") +
+                     SamplerTypeName(samplerValue.type));
     return 0;
   }
   const auto variableId = EnsureSamplerVariable(program, samplerValue, error);
@@ -546,8 +565,14 @@ uint32_t SPIRVShaderBuilder::FunctionParamTypeId(const OperatorParam& param, std
   // storage pointers: a UniformConstant pointer for a sampler (the descriptor slot), a Function
   // pointer for every plain value. The declared types must match the module's exports word for
   // word or the linker reports a type mismatch on the symbol.
-  if (param.type == SLType::Texture2DSampler || param.type == SLType::Texture2DRectSampler) {
+  if (param.type == SLType::Texture2DSampler) {
     return PointerTypeId(param.type, spirv::kStorageUniformConstant, error);
+  }
+  if (param.type == SLType::Texture2DRectSampler || param.type == SLType::TextureExternalSampler) {
+    Fail(error, std::string("the Vulkan path declares every image as a 2D image, so an operator "
+                            "cannot take a ") +
+                     SamplerTypeName(param.type));
+    return 0;
   }
   const auto valueType = param.isArray ? ArrayTypeId(param.type, param.arrayCount, 0, false, error)
                                        : TypeId(param.type, error);
