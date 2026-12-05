@@ -48,7 +48,9 @@ bool ValidateSPIRVModule(const std::vector<uint32_t>& words, std::string* error)
         }
       });
   if (!tools.Validate(words)) {
-    *error = diagnostic.empty() ? "the module failed validation" : diagnostic;
+    if (error != nullptr) {
+      *error = diagnostic.empty() ? "the module failed validation" : diagnostic;
+    }
     return false;
   }
   return true;
