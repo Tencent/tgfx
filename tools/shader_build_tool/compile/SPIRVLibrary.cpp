@@ -166,10 +166,17 @@ struct Instruction {
   size_t wordCount = 0;
 };
 
+constexpr uint32_t kSpirvMagicNumber = 0x07230203u;
+
 // Walks the module's instructions, skipping the five-word header. An unparseable word count ends
-// the walk with an empty result, which the caller treats as a failure.
+// the walk with an empty result, which the caller treats as a failure. The header is checked
+// first: the surgery indexes words[4] as the schema word and treats everything after it as
+// instructions, so a non-SPIR-V byte blob must not be walked at all.
 std::vector<Instruction> Parse(const std::vector<uint32_t>& words) {
   std::vector<Instruction> instructions = {};
+  if (words.size() < 5 || words[0] != kSpirvMagicNumber || words[4] != 0) {
+    return instructions;
+  }
   size_t offset = 5;
   while (offset < words.size()) {
     Instruction instruction = {};
@@ -329,6 +336,12 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
   // The header's five words carry the id bound, which the surgery does not change: no id is
   // created, and the removed ids simply fall out of use.
   out.insert(out.begin(), words.begin(), words.begin() + 5);
+  // The result must still frame as instructions; a mis-sliced word count would otherwise leave a
+  // module the runtime linker could only reject with a message that points nowhere.
+  if (Parse(out).empty()) {
+    *error = "the patched module no longer parses as SPIR-V instructions";
+    return {};
+  }
   return out;
 }
 

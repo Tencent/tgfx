@@ -1074,10 +1074,25 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
   // The translator splits a sampler parameter into the texture and the sampler state, so a
   // function that reads a texture would need two arguments at every call site while the GLSL call
   // shape passes one. Each such function is renamed <name>Impl and a macro rejoins the pair.
+  constexpr char MSL_TEXTURE_MARKER[] = "texture2d<float>";
+  constexpr char MSL_TEXTURE_FAMILY[] = "texture2d";
   std::set<std::string> samplerFunctions = {};
   for (const auto& pair : *mslByName) {
-    if (pair.second.find("texture2d<float>") != std::string::npos) {
+    if (pair.second.find(MSL_TEXTURE_MARKER) != std::string::npos) {
       samplerFunctions.insert(pair.first);
+    }
+  }
+  // The marker is spirv-cross's spelling, not ours. If a translation carries a texture but the
+  // marker matched nothing, the translator's output changed shape and every sampler call site
+  // would silently keep the single-argument form.
+  if (samplerFunctions.empty()) {
+    for (const auto& pair : *mslByName) {
+      if (pair.second.find(MSL_TEXTURE_FAMILY) != std::string::npos) {
+        *error = "MSL section, " + pair.first +
+                 ": the translated function declares a texture but is not a sampler function; the "
+                 "translator's texture spelling changed";
+        return false;
+      }
     }
   }
   for (const auto& name : samplerFunctions) {
@@ -1086,6 +1101,15 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     for (auto& pair : *mslByName) {
       size_t offset = 0;
       while ((offset = pair.second.find(from, offset)) != std::string::npos) {
+        // A whole identifier only: a longer name that merely ends with this one is another
+        // function, and renaming it would break every call to it.
+        const bool wholeWord =
+            offset == 0 || (std::isalnum(static_cast<unsigned char>(pair.second[offset - 1])) == 0 &&
+                            pair.second[offset - 1] != '_');
+        if (!wholeWord) {
+          offset += from.size();
+          continue;
+        }
         pair.second.replace(offset, from.size(), to);
         offset += to.size();
       }
@@ -1249,7 +1273,7 @@ static void RenameWgslWords(std::string* text, const std::map<std::string, std::
 // with its dereference and address-of forms. A function with real `out` parameters cannot be
 // repaired this way: the writes would land on the removed copies, so shaders that need more than
 // one result return a struct instead.
-static void StripWgslPointers(std::string* text) {
+static bool StripWgslPointers(std::string* text, std::string* error) {
   static const std::regex parameterRegex(R"((\w+)\s*:\s*ptr<function,\s*([^>]+)>)");
   *text = std::regex_replace(*text, parameterRegex, "$1 : $2");
   static const std::regex parenthesizedDereference(R"(\(\*\((\w+)\)\))");
@@ -1268,6 +1292,30 @@ static void StripWgslPointers(std::string* text) {
     }
   }
   *text = std::move(stripped);
+  // The pass is a text rewrite, so it cannot tell an address-of from a bitwise and. The two
+  // leftovers below are the forms it is supposed to have removed; seeing either means the
+  // translator emitted a shape the rewrite does not cover, and the section would otherwise ship
+  // text the runtime cannot compile.
+  if (text->find("ptr<") != std::string::npos) {
+    *error = "a WGSL parameter still carries the translator's pointer form";
+    return false;
+  }
+  // A dereference can only stand where a value may start; a `*` right after a value is a
+  // multiplication and must not be reported.
+  for (size_t index = 0; index + 1 < text->size(); ++index) {
+    if ((*text)[index] != '*' || (*text)[index + 1] != '(') {
+      continue;
+    }
+    const bool valueBefore =
+        index > 0 && (std::isalnum(static_cast<unsigned char>((*text)[index - 1])) != 0 ||
+                      (*text)[index - 1] == '_' || (*text)[index - 1] == ')' ||
+                      (*text)[index - 1] == ']');
+    if (!valueBefore) {
+      *error = "a WGSL body still dereferences a translator pointer";
+      return false;
+    }
+  }
+  return true;
 }
 
 static std::vector<std::string> SplitWgslArguments(const std::string& arguments) {
@@ -1605,12 +1653,16 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     }
     for (auto& function : functions) {
       RenameWgslWords(&function, renames);
-      StripWgslPointers(&function);
+      if (!StripWgslPointers(&function, error)) {
+        return false;
+      }
       MakeWgslParametersMutable(&function);
     }
     for (auto& block : supportBlocks) {
       RenameWgslWords(&block, renames);
-      StripWgslPointers(&block);
+      if (!StripWgslPointers(&block, error)) {
+        return false;
+      }
       MakeWgslParametersMutable(&block);
     }
     for (const auto& block : supportBlocks) {
