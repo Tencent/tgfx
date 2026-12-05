@@ -16,135 +16,51 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <cstdlib>
 #include <set>
 #include <string>
 #include <vector>
 #include "cli/catalog/CatalogScan.h"
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/OperatorSignature.h"
+#include "cli/catalog/Signature.h"
 #include "core/GlslTypeTable.h"
 
 namespace tgfx {
 
 bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
                           std::vector<OperatorParamInfo>* params, std::string* error) {
-  // The signature is parsed here rather than through SignatureParams: that helper's contract
-  // (the marker folded into the type tail, the name stripped) serves the dummy-main call
-  // builder, and its last-space split mis-splits the real files' trailing-marker spelling
-  // ("sampler2D tex /*@in*/" becomes an empty name). The operator pipeline reads the raw
-  // parameter list itself: split on commas, strip every marker wherever it sits, split type
-  // and name on the first space.
-  const auto nameAt = entry.source.find(entry.name + "(");
-  const auto open = entry.source.find('(', nameAt);
-  const auto close = entry.source.find(')', open);
-  if (nameAt == std::string::npos || open == std::string::npos || close == std::string::npos) {
-    *error = entry.name + ": the signature is unreadable";
+  // The syntax comes from the shared parser; the checks below are the operator ABI's, not the
+  // grammar's. A helper may take a bool or return a struct, but an operator's parameters are
+  // passed as single values whose types the offline SPIR-V modules can declare, so anything else
+  // fails here with the function named.
+  ParsedSignature signature = {};
+  if (!ParseSignature(entry.source, entry.name, &signature, error)) {
     return false;
   }
-  // The return type: the last token before the function name.
-  const auto typeEnd = entry.source.find_last_not_of(" \t\n", nameAt - 1);
-  if (typeEnd != std::string::npos) {
-    const auto typeBegin = entry.source.find_last_of(" \t\n", typeEnd);
-    *returnType = entry.source.substr(typeBegin + 1, typeEnd - typeBegin);
-  }
-  if (returnType->empty()) {
-    *error = entry.name + ": the return type is unreadable";
-    return false;
-  }
-  const std::string list = entry.source.substr(open + 1, close - open - 1);
-  size_t start = 0;
-  while (start <= list.size()) {
-    size_t end = list.find(',', start);
-    if (end == std::string::npos) {
-      end = list.size();
-    }
-    std::string item = list.substr(start, end - start);
-    start = end + 1;
-    // A stray parameter annotation from the retired role model is dropped rather than read: the
-    // signature carries no roles, the call site decides every parameter's source.
-    size_t markerAt = item.find("/*@in*/");
-    while (markerAt != std::string::npos) {
-      item.erase(markerAt, 7);
-      markerAt = item.find("/*@in*/");
-    }
-    const auto first = item.find_first_not_of(" \t\n");
-    const auto last = item.find_last_not_of(" \t\n");
-    if (first == std::string::npos) {
-      continue;
-    }
-    item = item.substr(first, last - first + 1);
-    uint32_t arrayCount = 0;
-    if (!item.empty() && item.back() == ']') {
-      const auto bracket = item.rfind('[');
-      if (bracket == std::string::npos) {
-        *error = entry.name + ": the parameter '" + item + "' has an unreadable array length";
-        return false;
-      }
-      arrayCount = static_cast<uint32_t>(std::atoi(item.c_str() + bracket + 1));
-      if (arrayCount == 0) {
-        *error = entry.name + ": the parameter '" + item + "' has an invalid array length";
-        return false;
-      }
-      item = item.substr(0, bracket);
-      const auto trim = item.find_last_not_of(" \t");
-      item = trim == std::string::npos ? "" : item.substr(0, trim + 1);
-    }
-    // Split on the last space: the type may carry a precision qualifier ("highp vec2"), which
-    // stays part of the type; the name is always the final token.
-    const auto space = item.find_last_of(" \t");
-    if (space == std::string::npos || space == 0 || space + 1 >= item.size()) {
-      *error = entry.name + ": the parameter '" + item + "' needs a type and a name";
+  *returnType = signature.returnType;
+  for (const auto& param : signature.params) {
+    if (param.isOutput) {
+      *error = entry.name + ": the parameter '" + param.name +
+               "' is an output, which an operator signature cannot carry";
       return false;
     }
-    std::string type = item.substr(0, space);
-    const std::string name = item.substr(space + 1);
-    if (name.find(' ') != std::string::npos || name.find('\t') != std::string::npos) {
-      *error = entry.name + ": the parameter name '" + name + "' must be one token";
-      return false;
-    }
-    // The array length may sit on the type ("vec4[17] kernelSlots") instead of the name.
-    const auto typeBracket = type.find('[');
-    if (typeBracket != std::string::npos) {
-      if (arrayCount != 0) {
-        *error = entry.name + ": the parameter '" + name + "' declares its array length twice";
-        return false;
-      }
-      arrayCount = static_cast<uint32_t>(std::atoi(type.c_str() + typeBracket + 1));
-      type = type.substr(0, typeBracket);
-      const auto trim = type.find_last_not_of(" \t");
-      type = trim == std::string::npos ? "" : type.substr(0, trim + 1);
-    }
-    // The precision qualifier is not part of the SLType spelling.
-    for (const char* qualifier : {"highp ", "mediump ", "lowp "}) {
-      if (type.rfind(qualifier, 0) == 0) {
-        type = type.substr(std::string(qualifier).size());
-        break;
-      }
-    }
-    if (arrayCount > 0) {
+    if (param.arrayCount > 0) {
       // Every parameter is passed as one value; a fixed-length array argument needs the
       // per-element lowering that lands with the blur batch.
-      *error = entry.name + ": the array parameter '" + name + "' is not supported";
+      *error = entry.name + ": the array parameter '" + param.name + "' is not supported";
       return false;
     }
-    // Every parameter travels as one value argument later, so the type set is checked here and
-    // fails closed with the function named.
-    if (SLTypeFromName(type) == SLType::Void) {
-      const char* reason = UnsupportedGlslTypeReason(type);
-      *error = entry.name + ": the parameter '" + name + "' has the type '" + type +
+    if (SLTypeFromName(param.type) == SLType::Void) {
+      const char* reason = UnsupportedGlslTypeReason(param.type);
+      *error = entry.name + ": the parameter '" + param.name + "' has the type '" + param.type +
                (reason != nullptr ? std::string("', which this tool does not carry: ") + reason
                                   : std::string("', which is not a shader type this tool knows"));
       return false;
     }
-    OperatorParamInfo param = {};
-    param.type = type;
-    param.name = name;
-    param.arrayCount = arrayCount;
-    params->push_back(std::move(param));
-    if (end == list.size()) {
-      break;
-    }
+    OperatorParamInfo info = {};
+    info.type = param.type;
+    info.name = param.name;
+    params->push_back(std::move(info));
   }
   return true;
 }

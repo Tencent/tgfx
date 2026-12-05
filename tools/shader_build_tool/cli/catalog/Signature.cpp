@@ -23,20 +23,70 @@
 #include "cli/catalog/Signature.h"
 
 namespace tgfx {
+namespace {
 
-std::vector<std::pair<std::string, std::string>> SignatureParams(const std::string& source,
-                                                                const std::string& name) {
-  std::vector<std::pair<std::string, std::string>> params = {};
+bool IsQualifier(const std::string& word) {
+  return word == "highp" || word == "mediump" || word == "lowp" || word == "in" || word == "out" ||
+         word == "inout";
+}
+
+std::string Trim(const std::string& text) {
+  const auto first = text.find_first_not_of(" \t\n");
+  if (first == std::string::npos) {
+    return {};
+  }
+  const auto last = text.find_last_not_of(" \t\n");
+  return text.substr(first, last - first + 1);
+}
+
+/// Reads the trailing "[N]" of a parameter or type spelling. Returns false when the bracket carries
+/// no positive length.
+bool ReadArrayLength(const std::string& text, size_t bracket, uint32_t* length) {
+  const auto close = text.find(']', bracket + 1);
+  if (close == std::string::npos || close + 1 != text.size()) {
+    return false;
+  }
+  const auto count = static_cast<uint32_t>(std::atoi(text.c_str() + bracket + 1));
+  if (count == 0) {
+    return false;
+  }
+  *length = count;
+  return true;
+}
+
+}  // namespace
+
+bool ParseSignature(const std::string& source, const std::string& name, ParsedSignature* signature,
+                    std::string* error) {
   const auto nameAt = source.find(name + "(");
   if (nameAt == std::string::npos) {
-    return params;
+    *error = name + ": the signature is unreadable";
+    return false;
   }
+  // The return type: the last token before the function name, precision qualifiers dropped.
+  const size_t lineStart = source.rfind('\n', nameAt);
+  const size_t begin = lineStart == std::string::npos ? 0 : lineStart + 1;
+  std::istringstream head(source.substr(begin, nameAt - begin));
+  std::string word;
+  std::string returnType;
+  while (head >> word) {
+    if (word == "highp" || word == "mediump" || word == "lowp") {
+      continue;
+    }
+    returnType = word;
+  }
+  if (returnType.empty()) {
+    *error = name + ": the return type is unreadable";
+    return false;
+  }
+  signature->returnType = returnType;
   const auto open = source.find('(', nameAt);
   const auto close = source.find(')', open);
   if (open == std::string::npos || close == std::string::npos) {
-    return params;
+    *error = name + ": the parameter list is unreadable";
+    return false;
   }
-  std::string list = source.substr(open + 1, close - open - 1);
+  const std::string list = source.substr(open + 1, close - open - 1);
   size_t start = 0;
   while (start <= list.size()) {
     size_t end = list.find(',', start);
@@ -44,119 +94,78 @@ std::vector<std::pair<std::string, std::string>> SignatureParams(const std::stri
       end = list.size();
     }
     std::string item = list.substr(start, end - start);
-    const auto first = item.find_first_not_of(" \t\n");
-    const auto last = item.find_last_not_of(" \t\n");
-    if (first != std::string::npos) {
-      item = item.substr(first, last - first + 1);
-      const auto space = item.find_last_of(" \t\n");
-      if (space != std::string::npos) {
-        std::string name = item.substr(space + 1);
-        std::string type = item.substr(0, space);
-        // An array parameter: the name may carry the count ("scales[8]") or the type may
-        // ("vec4[8]"). Extract the count and normalize both.
-        size_t arrayCount = 0;
-        const auto nameBracket = name.find('[');
-        if (nameBracket != std::string::npos) {
-          arrayCount = static_cast<size_t>(std::atoi(name.c_str() + nameBracket + 1));
-          name = name.substr(0, nameBracket);
-        }
-        const auto typeBracket = type.find('[');
-        if (typeBracket != std::string::npos && arrayCount == 0) {
-          arrayCount = static_cast<size_t>(std::atoi(type.c_str() + typeBracket + 1));
-        }
-        type = type.substr(0, typeBracket == std::string::npos ? type.size() : typeBracket);
-        if (arrayCount > 0) {
-          type += "[" + std::to_string(arrayCount) + "]";
-        }
-        // A trailing /*@in*/ marks a call argument; strip it and remember it as a prefix.
-        const auto marker = name.find("/*@in*/");
-        if (marker != std::string::npos) {
-          name = name.substr(0, marker);
-          const auto trim = name.find_last_not_of(" \t");
-          name = (trim == std::string::npos) ? "" : name.substr(0, trim + 1);
-          type += " /*@in*/";
-        }
-        params.emplace_back(type, name);
-      }
+    start = end + 1;
+    // A stray parameter annotation from the retired role model is dropped rather than read: the
+    // signature carries no roles, the call site decides every parameter's source.
+    size_t markerAt = item.find("/*@in*/");
+    while (markerAt != std::string::npos) {
+      item.erase(markerAt, 7);
+      markerAt = item.find("/*@in*/");
     }
+    item = Trim(item);
+    if (item.empty()) {
+      continue;
+    }
+    ParsedParam param = {};
+    // The array length may sit on the name ("scales[8]") or on the type ("vec4[8] scales").
+    if (item.back() == ']') {
+      const auto bracket = item.rfind('[');
+      if (bracket == std::string::npos || !ReadArrayLength(item, bracket, &param.arrayCount)) {
+        *error = name + ": the parameter '" + item + "' has an unreadable array length";
+        return false;
+      }
+      item = Trim(item.substr(0, bracket));
+    }
+    // The name is the final token; every token before it belongs to the type.
+    const auto space = item.find_last_of(" \t");
+    if (space == std::string::npos || space == 0) {
+      *error = name + ": the parameter '" + item + "' needs a type and a name";
+      return false;
+    }
+    param.name = item.substr(space + 1);
+    std::istringstream typeWords(item.substr(0, space));
+    std::string type;
+    while (typeWords >> word) {
+      if (IsQualifier(word)) {
+        param.isOutput = param.isOutput || word == "out" || word == "inout";
+        continue;
+      }
+      if (!type.empty()) {
+        type += ' ';
+      }
+      type += word;
+    }
+    const auto typeBracket = type.find('[');
+    if (typeBracket != std::string::npos) {
+      if (param.arrayCount != 0) {
+        *error = name + ": the parameter '" + param.name + "' declares its array length twice";
+        return false;
+      }
+      if (!ReadArrayLength(type, typeBracket, &param.arrayCount)) {
+        *error = name + ": the parameter '" + param.name + "' has an unreadable array length";
+        return false;
+      }
+      type = Trim(type.substr(0, typeBracket));
+    }
+    if (type.empty()) {
+      *error = name + ": the parameter '" + param.name + "' has no type";
+      return false;
+    }
+    param.type = type;
+    signature->params.push_back(std::move(param));
     if (end == list.size()) {
       break;
     }
-    start = end + 1;
   }
-  return params;
+  return true;
 }
 
-std::string ReturnTypeOf(const std::string& source, const std::string& name) {
-  const auto nameAt = source.find(name + "(");
-  if (nameAt == std::string::npos) {
-    return "";
-  }
-  const size_t lineStart = source.rfind('\n', nameAt);
-  const size_t begin = lineStart == std::string::npos ? 0 : lineStart + 1;
-  std::istringstream words(source.substr(begin, nameAt - begin));
-  std::string word;
-  std::string type;
-  while (words >> word) {
-    if (word == "highp" || word == "mediump" || word == "lowp") {
-      continue;
-    }
-    type = word;
-  }
-  return type;
-}
-
-bool DummyCallArgument(const std::string& typeWithMarker, const std::string& name,
-                       std::vector<std::string>* samplerNames, std::vector<std::string>* locals,
-                       std::string* argument, std::string* error) {
-  std::string raw = typeWithMarker;
-  const auto marker = raw.find("/*@in*/");
-  if (marker != std::string::npos) {
-    raw = raw.substr(0, marker);
-  }
-  const auto trimEnd = raw.find_last_not_of(" \t");
-  if (trimEnd == std::string::npos) {
-    *error = name + ": unreadable parameter type";
-    return false;
-  }
-  raw = raw.substr(0, trimEnd + 1);
-  // The marker form may leave the parameter name glued to the type ("sampler2D planeY"), and a
-  // precision qualifier may precede the type; the type is the first token and the name the last.
-  std::string type = raw;
-  std::string argumentName = name;
-  bool writesOutput = false;
-  std::vector<std::string> tokens = {};
-  std::istringstream words(raw);
-  std::string word;
-  while (words >> word) {
-    if (word == "highp" || word == "mediump" || word == "lowp") {
-      continue;
-    }
-    if (word == "out" || word == "inout") {
-      writesOutput = true;
-      continue;
-    }
-    if (word == "in") {
-      continue;
-    }
-    tokens.push_back(word);
-  }
-  if (!tokens.empty()) {
-    type = tokens.front();
-    if (tokens.size() > 1) {
-      argumentName = tokens.back();
-    }
-  }
-  size_t arrayCount = 0;
-  const auto bracket = type.find('[');
-  std::string base = type;
-  if (bracket != std::string::npos) {
-    arrayCount = static_cast<size_t>(std::atoi(type.c_str() + bracket + 1));
-    base = type.substr(0, bracket);
-  }
+bool DummyCallArgument(const ParsedParam& param, std::vector<std::string>* samplerNames,
+                       std::vector<std::string>* locals, std::string* argument, std::string* error) {
+  const std::string& base = param.type;
   if (base.rfind("sampler", 0) == 0) {
-    samplerNames->push_back(argumentName);
-    *argument = argumentName;
+    samplerNames->push_back(param.name);
+    *argument = param.name;
     return true;
   }
   std::string scalar;
@@ -170,24 +179,28 @@ bool DummyCallArgument(const std::string& typeWithMarker, const std::string& nam
   } else if (base == "bvec2" || base == "bvec3" || base == "bvec4") {
     scalar = base + "(false)";
   } else {
-    *error = name + ": unsupported parameter type " + base;
+    *error = param.name + ": unsupported parameter type " + base;
     return false;
   }
   std::string value = scalar;
-  if (arrayCount > 0) {
+  if (param.arrayCount > 0) {
     std::string elements = {};
-    for (size_t index = 0; index < arrayCount; ++index) {
+    for (uint32_t index = 0; index < param.arrayCount; ++index) {
       if (index > 0) {
         elements += ", ";
       }
       elements += scalar;
     }
-    value = base + "[" + std::to_string(arrayCount) + "](" + elements + ")";
+    value = base + "[" + std::to_string(param.arrayCount) + "](" + elements + ")";
   }
-  if (writesOutput) {
+  if (param.isOutput) {
     // An out parameter needs an lvalue: the dummy main declares one local per such parameter.
-    locals->push_back(type + " " + argumentName + " = " + value + ";");
-    *argument = argumentName;
+    std::string declared = base;
+    if (param.arrayCount > 0) {
+      declared += "[" + std::to_string(param.arrayCount) + "]";
+    }
+    locals->push_back(declared + " " + param.name + " = " + value + ";");
+    *argument = param.name;
     return true;
   }
   *argument = value;

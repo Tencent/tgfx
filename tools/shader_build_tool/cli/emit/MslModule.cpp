@@ -26,18 +26,16 @@ namespace tgfx {
 std::string BuildMslModuleGLSL(const CatalogEntry& entry,
                                const std::vector<const CatalogEntry*>& ordered,
                                std::string* error) {
-  const auto params = SignatureParams(entry.source, entry.name);
-  if (params.empty() && entry.source.find(entry.name + "()") == std::string::npos) {
-    *error = entry.name + ": the signature is unreadable";
+  ParsedSignature signature = {};
+  if (!ParseSignature(entry.source, entry.name, &signature, error)) {
     return "";
   }
   std::vector<std::string> samplers = {};
   std::vector<std::string> locals = {};
   std::string arguments = {};
-  for (size_t index = 0; index < params.size(); ++index) {
+  for (size_t index = 0; index < signature.params.size(); ++index) {
     std::string argument;
-    if (!DummyCallArgument(params[index].first, params[index].second, &samplers, &locals, &argument,
-                           error)) {
+    if (!DummyCallArgument(signature.params[index], &samplers, &locals, &argument, error)) {
       return "";
     }
     if (index > 0) {
@@ -54,7 +52,7 @@ std::string BuildMslModuleGLSL(const CatalogEntry& entry,
     text += dependency->source;
     text += "\n";
   }
-  const std::string returnType = ReturnTypeOf(entry.source, entry.name);
+  const std::string& returnType = signature.returnType;
   std::string prefix;
   std::string suffix;
   // A struct-returning operator (the multi-result form WGSL needs) has no vec4 spelling, so the

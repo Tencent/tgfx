@@ -18,25 +18,37 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace tgfx {
 
-/// The parameters of the function's signature, in order, as (type, name).
-std::vector<std::pair<std::string, std::string>> SignatureParams(const std::string& source,
-                                                                const std::string& name);
+/// One parameter of a parsed signature. The parser only reads the spelling: the base type with
+/// the precision and direction qualifiers and the array suffix removed, the name, the array length
+/// and whether the parameter is written back.
+struct ParsedParam {
+  std::string type = {};
+  std::string name = {};
+  uint32_t arrayCount = 0;
+  bool isOutput = false;
+};
 
-/// The GLSL return type of the annotated function, precision qualifiers dropped. Empty when the
-/// signature before the opening parenthesis carries no type token.
-std::string ReturnTypeOf(const std::string& source, const std::string& name);
+struct ParsedSignature {
+  std::string returnType = {};
+  std::vector<ParsedParam> params = {};
+};
 
-/// One dummy value for a parameter type; a sampler parameter takes a module-level uniform instead
+/// Reads one function signature: the return type and the parameter list, in order. The parse is
+/// deliberately permissive — a helper may take a bool or a struct return the operator ABI cannot
+/// carry — so the callers that need a narrower set of types check it themselves.
+bool ParseSignature(const std::string& source, const std::string& name, ParsedSignature* signature,
+                    std::string* error);
+
+/// One dummy value for a parsed parameter; a sampler parameter takes a module-level uniform instead
 /// of a literal. The catalog is pure GLSL arithmetic over scalars and vectors, so the table is
 /// closed and an unknown type fails the build.
-bool DummyCallArgument(const std::string& typeWithMarker, const std::string& name,
-                       std::vector<std::string>* samplerNames, std::vector<std::string>* locals,
-                       std::string* argument, std::string* error);
+bool DummyCallArgument(const ParsedParam& param, std::vector<std::string>* samplerNames,
+                       std::vector<std::string>* locals, std::string* argument, std::string* error);
 
 }  // namespace tgfx
