@@ -19,9 +19,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include "gpu/ContextInternal.h"
 #include "gpu/GlobalCache.h"
-#include "gpu/ShaderCache.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Clock.h"
 #include "tgfx/core/Font.h"
@@ -137,70 +135,6 @@ TGFX_TEST(ShaderBundleBenchmark, DISABLED_FirstFrame) {
     auto micros = Clock::Now() - start;
     auto label = "frame" + std::to_string(frame);
     PrintStats(label.c_str(), micros / 1000.0, context->globalCache()->programStats());
-  }
-  auto& modules = ContextCacheAccess::ShaderCacheOf(context)->stats();
-  std::printf("[Bench] modules requests=%llu hits=%llu created=%llu createMs=%.2f\n",
-              static_cast<unsigned long long>(modules.moduleRequests),
-              static_cast<unsigned long long>(modules.moduleHits),
-              static_cast<unsigned long long>(modules.moduleCreations),
-              modules.moduleCreationMicros / 1000.0);
-  std::printf("[Bench] pipelines requests=%llu hits=%llu created=%llu createMs=%.2f\n",
-              static_cast<unsigned long long>(modules.pipelineRequests),
-              static_cast<unsigned long long>(modules.pipelineHits),
-              static_cast<unsigned long long>(modules.pipelineCreations),
-              modules.pipelineCreationMicros / 1000.0);
-  std::fflush(stdout);
-}
-
-// Draws the scene repeatedly, emptying the program cache and the shader cache before every round,
-// so each round is a real cold start. A cost that is paid once per process (decompressing or
-// parsing the bundle) shows up only in the first round; a cost paid per program shows up in every
-// round. TGFX_BENCH_KEEP_SHADER_CACHE=1 keeps the shader cache, to measure how much a warm shader
-// cache saves when programs are evicted and created again.
-TGFX_TEST(ShaderBundleBenchmark, DISABLED_ColdFrames) {
-  auto image = Image::MakeFromFile(ProjectPath::Absolute("resources/apitest/checker_128.png"));
-  ASSERT_TRUE(image != nullptr);
-  auto typeface =
-      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoSerifSC-Regular.otf"));
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  auto surface = Surface::Make(context, 700, 520);
-  ASSERT_TRUE(surface != nullptr);
-  for (int round = 1; round <= 6; round++) {
-    // Two frames per round: the second one creates the programs a first frame leaves for later.
-    auto* shaderCache = ContextCacheAccess::ShaderCacheOf(context);
-    context->globalCache()->clearPrograms();
-    if (std::getenv("TGFX_BENCH_KEEP_SHADER_CACHE") == nullptr) {
-      shaderCache->clear();
-    }
-    auto before = context->globalCache()->programStats();
-    auto modulesBefore = shaderCache->stats();
-    auto start = Clock::Now();
-    DrawScene(surface->getCanvas(), image, typeface);
-    context->flushAndSubmit(true);
-    auto firstMicros = Clock::Now() - start;
-    start = Clock::Now();
-    DrawScene(surface->getCanvas(), image, typeface);
-    context->flushAndSubmit(true);
-    auto secondMicros = Clock::Now() - start;
-    auto after = context->globalCache()->programStats();
-    auto modulesAfter = shaderCache->stats();
-    std::printf(
-        "[Bench] mode=%s coldRound%d firstMs=%.2f secondMs=%.2f newPrograms=%llu "
-        "moduleRequests=%llu moduleHits=%llu modulesCreated=%llu moduleCreateMs=%.2f "
-        "pipelineHits=%llu pipelinesCreated=%llu pipelineCreateMs=%.2f\n",
-        "cold", round, firstMicros / 1000.0, secondMicros / 1000.0,
-        static_cast<unsigned long long>(after.cacheMisses - before.cacheMisses),
-        static_cast<unsigned long long>(modulesAfter.moduleRequests - modulesBefore.moduleRequests),
-        static_cast<unsigned long long>(modulesAfter.moduleHits - modulesBefore.moduleHits),
-        static_cast<unsigned long long>(modulesAfter.moduleCreations -
-                                        modulesBefore.moduleCreations),
-        (modulesAfter.moduleCreationMicros - modulesBefore.moduleCreationMicros) / 1000.0,
-        static_cast<unsigned long long>(modulesAfter.pipelineHits - modulesBefore.pipelineHits),
-        static_cast<unsigned long long>(modulesAfter.pipelineCreations -
-                                        modulesBefore.pipelineCreations),
-        (modulesAfter.pipelineCreationMicros - modulesBefore.pipelineCreationMicros) / 1000.0);
   }
   std::fflush(stdout);
 }

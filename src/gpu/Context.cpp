@@ -25,12 +25,10 @@
 #include "core/utils/Log.h"
 #include "core/utils/SingleOwner.h"
 #include "core/utils/SlidingWindowTracker.h"
-#include "gpu/ContextInternal.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ResourceCache.h"
-#include "gpu/ShaderCache.h"
 #include "gpu/ShaderCaps.h"
 #include "tgfx/core/Clock.h"
 #include "tgfx/gpu/GPU.h"
@@ -50,7 +48,6 @@ Context::Context(Device* device, GPU* gpu) : _device(device), _gpu(gpu) {
   _proxyProvider = new ProxyProvider(this);
   _atlasManager = new AtlasManager(this);
   _atlasStrikeCache = new AtlasStrikeCache();
-  _shaderCache = new ShaderCache(this);
 }
 
 Context::~Context() {
@@ -61,7 +58,6 @@ Context::~Context() {
   delete _resourceCache;
   delete _shaderCaps;
   delete _atlasStrikeCache;
-  delete _shaderCache;
 }
 
 Backend Context::backend() const {
@@ -211,10 +207,6 @@ void Context::purgeResourcesNotUsedSince(std::chrono::steady_clock::time_point p
 bool Context::purgeResourcesUntilMemoryTo(size_t bytesLimit) {
   ASSERT_OWNER_THREAD;
   return _resourceCache->purgeUntilMemoryTo(bytesLimit);
-}
-
-ShaderCache* ContextCacheAccess::ShaderCacheOf(const Context* context) {
-  return context == nullptr ? nullptr : context->_shaderCache;
 }
 
 }  // namespace tgfx

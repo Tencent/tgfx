@@ -22,7 +22,6 @@
 #include <fstream>
 #include "ProjectPath.h"
 #include "core/utils/Log.h"
-#include "gpu/ContextInternal.h"
 #include "gpu/GlobalCache.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/Buffer.h"

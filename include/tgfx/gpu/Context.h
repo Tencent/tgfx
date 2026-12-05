@@ -39,9 +39,6 @@ class AtlasManager;
 class CommandBuffer;
 class ShaderCaps;
 class AtlasStrikeCache;
-// Declared only because Context owns the cache by pointer; the type is internal and this header
-// exposes no way to reach the object (see ContextCacheAccess in gpu/ContextInternal.h).
-class ShaderCache;
 class SingleOwner;
 
 /**
@@ -216,13 +213,7 @@ class Context {
   ProxyProvider* _proxyProvider = nullptr;
   AtlasManager* _atlasManager = nullptr;
   AtlasStrikeCache* _atlasStrikeCache = nullptr;
-  ShaderCache* _shaderCache = nullptr;
   std::deque<std::shared_ptr<DrawingBuffer>> pendingDrawingBuffers = {};
-
-  // The GPU-object cache is internal and deliberately not part of the public surface: internal code
-  // and the tests reach it through ContextCacheAccess, so no user-facing declaration hands out an
-  // internal object.
-  friend class ContextCacheAccess;
 
 #if DEBUG
   std::unique_ptr<SingleOwner> singleOwner;
