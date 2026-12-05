@@ -17,13 +17,13 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
 #include "cli/emit/BundleSections.h"
 #include "cli/emit/BundleSerialize.h"
 #include "cli/emit/LibrarySection.h"
+#include "core/FileWriter.h"
 
 namespace tgfx {
 
@@ -41,14 +41,7 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   }
   std::string bundle = {};
   SerializeBundle(sections, &bundle);
-  std::ofstream out(outPath, std::ios::binary);
-  if (!out.is_open()) {
-    *error = "cannot write " + outPath;
-    return false;
-  }
-  out.write(bundle.data(), static_cast<std::streamsize>(bundle.size()));
-  if (!out) {
-    *error = "cannot write " + outPath;
+  if (!WriteIfChanged(outPath, bundle, error)) {
     return false;
   }
   const std::filesystem::path outputPath(outPath);

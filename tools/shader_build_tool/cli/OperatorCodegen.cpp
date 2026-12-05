@@ -18,13 +18,13 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <fstream>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
 #include "compile/GlslTypeTable.h"
+#include "core/FileWriter.h"
 
 namespace tgfx {
 namespace {
@@ -98,31 +98,6 @@ bool IsPascalIdentifier(const std::string& text) {
 const char* SLTypeNameOf(const std::string& glslType) {
   const auto* info = FindGlslType(glslType);
   return info != nullptr ? info->slTypeName : nullptr;
-}
-
-/// Writes text only when it differs from the file's current content, so an unchanged input leaves
-/// the timestamp alone and the build does not recompile consumers for nothing.
-bool WriteIfChanged(const std::string& path, const std::string& text, std::string* error) {
-  std::ifstream existing(path, std::ios::binary);
-  if (existing.is_open()) {
-    std::string current((std::istreambuf_iterator<char>(existing)),
-                        std::istreambuf_iterator<char>());
-    existing.close();
-    if (current == text) {
-      return true;
-    }
-  }
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out.is_open()) {
-    *error = "cannot write " + path;
-    return false;
-  }
-  out.write(text.data(), static_cast<std::streamsize>(text.size()));
-  if (!out) {
-    *error = "cannot write " + path;
-    return false;
-  }
-  return true;
 }
 
 void AppendHeaderTypes(std::string* text) {

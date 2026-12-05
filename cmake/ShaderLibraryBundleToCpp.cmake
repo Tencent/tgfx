@@ -12,46 +12,35 @@ if(NOT INPUT_FILE OR NOT OUTPUT_FILE)
 endif()
 
 file(SIZE "${INPUT_FILE}" BYTE_COUNT)
+# The header names the input by basename alone: the absolute path differs per build directory,
+# and the generated source must be identical wherever it is produced.
+get_filename_component(INPUT_NAME "${INPUT_FILE}" NAME)
 
 set(ARRAY_CONTENT "")
-find_program(XXD_EXECUTABLE xxd)
-if(XXD_EXECUTABLE)
-    execute_process(
-        COMMAND ${XXD_EXECUTABLE} -i "${INPUT_FILE}"
-        OUTPUT_VARIABLE XXD_OUTPUT
-        RESULT_VARIABLE XXD_RESULT
-    )
-    if(XXD_RESULT EQUAL 0)
-        string(REGEX REPLACE ".*\\{([^}]*)\\}.*" "\\1" ARRAY_CONTENT "${XXD_OUTPUT}")
-    endif()
-endif()
-
-if(ARRAY_CONTENT STREQUAL "")
-    file(READ "${INPUT_FILE}" BINARY_DATA HEX)
-    string(LENGTH "${BINARY_DATA}" HEX_LENGTH)
-    math(EXPR LAST_INDEX "${HEX_LENGTH} - 1")
-    set(LINE "")
-    set(COL 0)
-    foreach(INDEX RANGE 0 ${LAST_INDEX} 2)
-        string(SUBSTRING "${BINARY_DATA}" ${INDEX} 2 BYTE)
-        if(COL GREATER 0)
-            string(APPEND LINE ",")
-        endif()
-        string(APPEND LINE "0x${BYTE}")
-        math(EXPR COL "${COL} + 1")
-        if(COL EQUAL 16)
-            string(APPEND ARRAY_CONTENT "\n  ${LINE},")
-            set(LINE "")
-            set(COL 0)
-        endif()
-    endforeach()
+file(READ "${INPUT_FILE}" BINARY_DATA HEX)
+string(LENGTH "${BINARY_DATA}" HEX_LENGTH)
+math(EXPR LAST_INDEX "${HEX_LENGTH} - 1")
+set(LINE "")
+set(COL 0)
+foreach(INDEX RANGE 0 ${LAST_INDEX} 2)
+    string(SUBSTRING "${BINARY_DATA}" ${INDEX} 2 BYTE)
     if(COL GREATER 0)
-        string(APPEND ARRAY_CONTENT "\n  ${LINE}")
+        string(APPEND LINE ",")
     endif()
+    string(APPEND LINE "0x${BYTE}")
+    math(EXPR COL "${COL} + 1")
+    if(COL EQUAL 16)
+        string(APPEND ARRAY_CONTENT "\n  ${LINE},")
+        set(LINE "")
+        set(COL 0)
+    endif()
+endforeach()
+if(COL GREATER 0)
+    string(APPEND ARRAY_CONTENT "\n  ${LINE}")
 endif()
 
 file(WRITE "${OUTPUT_FILE}"
-"// Auto-generated from ${INPUT_FILE}; do not edit.
+"// Auto-generated from ${INPUT_NAME}; do not edit.
 #include <cstddef>
 #include <cstdint>
 
