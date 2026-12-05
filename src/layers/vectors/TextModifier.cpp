@@ -264,9 +264,9 @@ void TextModifier::apply(VectorContext* context) {
   bool firstTrackedGlyph = true;
   for (auto* geometry : glyphGeometries) {
     for (auto& glyph : geometry->glyphs) {
-      float factor = hasTracking ? factors[globalIndex]
-                                 : TextSelector::CalculateCombinedFactor(_selectors, globalIndex,
-                                                                          totalCount);
+      float factor =
+          hasTracking ? factors[globalIndex]
+                      : TextSelector::CalculateCombinedFactor(_selectors, globalIndex, totalCount);
       if (hasTracking) {
         auto y = glyphYs[globalIndex];
         if (firstTrackedGlyph || y != currentLineY) {
