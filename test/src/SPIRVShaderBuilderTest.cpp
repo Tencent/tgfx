@@ -505,6 +505,10 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   const auto positionOutput =
       vertexProgram.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
   vertexProgram.StoreOutput(positionOutput, position);
+  // Every draw program carries the vertex block, so the fragment block is the second logical
+  // binding. Declaring it here keeps the layout ordered the way the draw side writes it.
+  vertexProgram.AddUniform(
+      {"RTAdjust", SLType::Float4, Precision::High, ShaderStage::Vertex, 1});
 
   ProgramIRBuilder fragmentProgram = {};
   const auto tint = fragmentProgram.AddUniform(
@@ -528,6 +532,7 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   vertexDesc.format = ShaderCodeFormat::SPIRV;
   vertexDesc.stage = ShaderStage::Vertex;
   vertexDesc.binaryData = WordsToBytes(modules.vertex);
+  vertexDesc.uniformSlots = {{VertexUniformBlockName, VERTEX_UBO_BINDING_POINT}};
   auto vertexModule = gpu->createShaderModule(vertexDesc);
   ASSERT_TRUE(vertexModule != nullptr);
 
@@ -535,7 +540,7 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
   fragmentDesc.stage = ShaderStage::Fragment;
   fragmentDesc.binaryData = WordsToBytes(modules.fragment);
-  fragmentDesc.uniformSlots = {{FragmentUniformBlockName, 0}};
+  fragmentDesc.uniformSlots = {{FragmentUniformBlockName, FRAGMENT_UBO_BINDING_POINT}};
   auto fragmentModule = gpu->createShaderModule(fragmentDesc);
   ASSERT_TRUE(fragmentModule != nullptr);
 

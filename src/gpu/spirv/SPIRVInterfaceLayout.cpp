@@ -80,13 +80,36 @@ bool SPIRVInterfaceLayout::BuildBindingLayout(BindingLayout* layout, std::string
   }
   layout->uniformBlocks.clear();
   layout->textureSamplers.clear();
+  // The logical bindings are assigned in declaration order, so the order carries the contract:
+  // the two uniform blocks come first and land on the fixed per-stage binding points the draw
+  // side writes to (ShaderBindingLayout.h), and the samplers follow. A layout that breaks either
+  // half would still build, and every draw would then bind its uniforms to the wrong slot.
   unsigned logicalBinding = 0;
+  bool samplerSeen = false;
   for (const auto& binding : descriptorBindings) {
     const uint32_t visibility = binding.stage == ShaderStage::Vertex ? ShaderVisibility::Vertex
                                                                      : ShaderVisibility::Fragment;
     if (binding.type == SLType::Void) {
+      if (samplerSeen) {
+        if (error != nullptr) {
+          *error = "the uniform block " + binding.name +
+                   " follows a sampler, so the fixed block bindings no longer hold";
+        }
+        return false;
+      }
+      const auto expected = static_cast<unsigned>(binding.stage == ShaderStage::Vertex
+                                                    ? VERTEX_UBO_BINDING_POINT
+                                                    : FRAGMENT_UBO_BINDING_POINT);
+      if (logicalBinding != expected) {
+        if (error != nullptr) {
+          *error = "the uniform block " + binding.name + " landed on binding " +
+                   std::to_string(logicalBinding) + " instead of " + std::to_string(expected);
+        }
+        return false;
+      }
       layout->uniformBlocks.emplace_back(binding.name, logicalBinding++, visibility);
     } else {
+      samplerSeen = true;
       layout->textureSamplers.emplace_back(binding.name, logicalBinding++,
                                            ShaderVisibility::Fragment);
     }
