@@ -143,7 +143,6 @@ constexpr uint16_t kOpDecorate = 71;
 constexpr uint16_t kOpCapability = 17;
 constexpr uint16_t kOpFunction = 54;
 constexpr uint16_t kOpVariable = 59;
-constexpr uint16_t kOpFunctionParameter = 55;
 constexpr uint16_t kOpTypeInt = 21;
 constexpr uint16_t kOpTypeFloat = 22;
 constexpr uint16_t kOpTypeVector = 23;
@@ -158,7 +157,6 @@ constexpr uint16_t kOpFunctionEnd = 56;
 constexpr uint16_t kCapabilityLinkage = 5;
 constexpr uint16_t kDecorationLinkageAttributes = 41;
 constexpr uint16_t kLinkageTypeExport = 0;
-constexpr uint16_t kLinkageTypeImport = 1;
 
 struct Instruction {
   uint16_t opcode = 0;
@@ -435,122 +433,6 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(const std::string& wrapperSource
     return {};
   }
   return patched;
-}
-
-std::vector<uint32_t> ImportSPIRVFunction(const std::vector<uint32_t>& words,
-                                          const char* functionName, std::string* error) {
-  if (error == nullptr || words.size() <= 5) {
-    if (error != nullptr) {
-      *error = "the module is too small to patch";
-    }
-    return {};
-  }
-  const auto instructions = Parse(words);
-  if (instructions.empty()) {
-    *error = "the module's instructions do not parse";
-    return {};
-  }
-  // The stub is named by glslang as "chainBody(...)" with its parameter types; the entry stays —
-  // this is the frame's shape, where main calls the imported body.
-  const std::string mangledPrefix = std::string(functionName) + "(";
-  uint32_t targetId = 0;
-  for (const auto& instruction : instructions) {
-    if (instruction.opcode != kOpName || instruction.wordCount < 3) {
-      continue;
-    }
-    const std::string name = LiteralStringAt(words, instruction.offset + 2);
-    if (name == functionName || name.rfind(mangledPrefix, 0) == 0) {
-      targetId = words[instruction.offset + 1];
-      break;
-    }
-  }
-  if (targetId == 0) {
-    *error = "the module does not declare the function to import";
-    return {};
-  }
-  // The stubbed function's extent: header through OpFunctionEnd, its body dropped. The whole
-  // declaration (header, parameters, end) is replayed before any definition, because glslang may
-  // emit the stub after main and SPIR-V requires declarations first.
-  size_t functionStart = 0;
-  size_t functionEnd = 0;
-  size_t bodyStart = 0;
-  for (const auto& instruction : instructions) {
-    if (instruction.opcode == kOpFunction && instruction.wordCount >= 3 &&
-        words[instruction.offset + 2] == targetId) {
-      functionStart = instruction.offset;
-      bodyStart = instruction.offset + instruction.wordCount;
-      break;
-    }
-  }
-  if (functionStart == 0) {
-    *error = "the stub's function was not found";
-    return {};
-  }
-  for (const auto& instruction : instructions) {
-    if (instruction.offset < functionStart) {
-      continue;
-    }
-    if (instruction.opcode == kOpFunctionParameter) {
-      bodyStart = instruction.offset + instruction.wordCount;
-    }
-    if (instruction.opcode == kOpFunctionEnd) {
-      functionEnd = instruction.offset + instruction.wordCount;
-      break;
-    }
-  }
-  if (functionEnd == 0 || bodyStart > functionEnd) {
-    *error = "the stub's body extent was not found";
-    return {};
-  }
-  std::vector<uint32_t> declaration(words.begin() + static_cast<std::ptrdiff_t>(functionStart),
-                                    words.begin() + static_cast<std::ptrdiff_t>(functionEnd));
-  std::vector<uint32_t> out = {};
-  out.reserve(words.size());
-  bool linkageCapabilityAdded = false;
-  bool importDecorationAdded = false;
-  bool declarationEmitted = false;
-  auto flushDeclaration = [&]() {
-    if (!declarationEmitted) {
-      out.insert(out.end(), declaration.begin(), declaration.end());
-      declarationEmitted = true;
-    }
-  };
-  for (const auto& instruction : instructions) {
-    // Drop the stub entirely (its declaration is replayed before the first function).
-    if (instruction.offset >= functionStart && instruction.offset < functionEnd) {
-      continue;
-    }
-    if (instruction.opcode == kOpCapability) {
-      AppendWords(&out, words, instruction.offset, instruction.wordCount);
-      if (!linkageCapabilityAdded) {
-        linkageCapabilityAdded = true;
-        // OpCapability carries the capability as its one operand: two words.
-        const uint32_t linkage[] = {(2u << 16) | kOpCapability, kCapabilityLinkage};
-        out.insert(out.end(), linkage, linkage + 2);
-      }
-      continue;
-    }
-    if (!importDecorationAdded &&
-        (instruction.opcode == kOpDecorate || instruction.opcode == kOpTypeVoid)) {
-      importDecorationAdded = true;
-      const std::vector<uint32_t> nameWords = EncodeStringWords(functionName);
-      out.push_back(static_cast<uint32_t>((3 + nameWords.size() + 1) << 16 | kOpDecorate));
-      out.push_back(targetId);
-      out.push_back(kDecorationLinkageAttributes);
-      out.insert(out.end(), nameWords.begin(), nameWords.end());
-      out.push_back(kLinkageTypeImport);
-    }
-    if (instruction.opcode == kOpFunction) {
-      flushDeclaration();
-    }
-    AppendWords(&out, words, instruction.offset, instruction.wordCount);
-  }
-  if (!importDecorationAdded) {
-    *error = "the module has no annotation or type section to hold the import decoration";
-    return {};
-  }
-  out.insert(out.begin(), words.begin(), words.begin() + 5);
-  return out;
 }
 
 std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t>& words,

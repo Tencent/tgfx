@@ -26,11 +26,6 @@
         "dir": "third_party/zlib"
       },
       {
-        "url": "https://github.com/facebook/zstd.git",
-        "commit": "ac66b19e6bd6b83238bf008eecc1298105298532",
-        "dir": "third_party/zstd"
-      },
-      {
         "url": "https://github.com/glennrp/libpng.git",
         "commit": "3061454d980de7d53608f594194cfac722721d2a",
         "dir": "third_party/libpng"

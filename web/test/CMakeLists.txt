@@ -244,7 +244,6 @@ target_include_directories(tgfx-test PRIVATE
     ${TGFX_ROOT}/test/src
     ${TGFX_ROOT}/hello2d/include
     ${TGFX_ROOT}/third_party/json/include
-    ${TGFX_ROOT}/third_party/zstd/lib
     ${TGFX_ROOT}/third_party/harfbuzz/src
     ${TGFX_ROOT}/third_party/googletest/googletest
     ${TGFX_ROOT}/third_party/googletest/googletest/include

@@ -168,7 +168,16 @@ GLCaps::GLCaps(const GLInfo& info) {
 }
 
 const GLTextureFormat& GLCaps::getTextureFormat(PixelFormat pixelFormat) const {
-  return pixelFormatMap.at(pixelFormat).format;
+  auto result = pixelFormatMap.find(pixelFormat);
+  if (result == pixelFormatMap.end()) {
+    // Every caller reaches here through a texture allocation that already accepted the format, so
+    // a miss is a table/caller disagreement rather than a supported fallback. Report it instead
+    // of letting at() throw out_of_range, which is fatal on the exception-free builds.
+    DEBUG_ASSERT(false);
+    static const GLTextureFormat unsupported = {};
+    return unsupported;
+  }
+  return result->second.format;
 }
 
 bool GLCaps::isFormatRenderable(PixelFormat pixelFormat) const {

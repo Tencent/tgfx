@@ -741,13 +741,6 @@ elseif (CMAKE_HOST_SYSTEM_NAME MATCHES "Linux")
     endif ()
 endif ()
 
-# zstd (vendored, build-from-source): the bundle data pool is compressed with it. The runtime
-# only references the decoder, so the compressor objects drop out at static link time.
-file(GLOB ZSTD_SOURCES third_party/zstd/lib/common/*.c third_party/zstd/lib/compress/*.c
-        third_party/zstd/lib/decompress/*.c)
-add_library(tgfx_zstd STATIC ${ZSTD_SOURCES})
-target_include_directories(tgfx_zstd PUBLIC third_party/zstd/lib)
-
 add_vendor_target(tgfx-vendor STATIC_VENDORS ${TGFX_STATIC_VENDORS} SHARED_VENDORS ${TGFX_SHARED_VENDORS}
         CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 find_vendor_libraries(tgfx-vendor STATIC TGFX_VENDOR_STATIC_LIBRARIES SHARED TGFX_VENDOR_SHARED_LIBRARIES)
@@ -773,11 +766,11 @@ endif ()
 
 
 add_library(tgfx STATIC ${TGFX_FILES})
-add_dependencies(tgfx tgfx-vendor tgfx_zstd)
+add_dependencies(tgfx tgfx-vendor)
 target_compile_definitions(tgfx PRIVATE ${TGFX_DEFINES})
 target_compile_options(tgfx PRIVATE ${TGFX_COMPILE_OPTIONS})
 target_include_directories(tgfx PUBLIC include PRIVATE src)
-target_include_directories(tgfx PRIVATE ${TGFX_INCLUDES} third_party/zstd/lib)
+target_include_directories(tgfx PRIVATE ${TGFX_INCLUDES})
 if (TGFX_USE_VULKAN)
     target_include_directories(tgfx SYSTEM PRIVATE third_party/VulkanMemoryAllocator/include)
 endif ()
@@ -794,7 +787,7 @@ if (TGFX_USE_VULKAN AND NOT TGFX_USE_WEBGPU)
     target_link_libraries(tgfx PRIVATE SPIRV-Tools-link SPIRV-Tools-opt SPIRV-Tools)
     target_include_directories(tgfx SYSTEM PRIVATE third_party/shaderc/third_party/spirv-tools/include)
 endif ()
-merge_libraries_into(tgfx ${TGFX_STATIC_LIBS} "$<TARGET_FILE:tgfx_zstd>")
+merge_libraries_into(tgfx ${TGFX_STATIC_LIBS})
 target_link_libraries(tgfx PUBLIC ${TGFX_SHARED_LIBS})
 set_target_properties(tgfx PROPERTIES PREFIX "")
 
@@ -905,7 +898,7 @@ if (NOT CMAKE_CROSSCOMPILING)
           third_party/SPIRV-Cross)
   target_compile_options(shader_build_tool_core PRIVATE ${TGFX_COMPILE_OPTIONS})
   # Keep build-time compiler dependencies isolated from the runtime tgfx archive. No zlib here:
-  # the bundle codec compresses with zstd and the tool has no zlib caller left.
+  # the tool has no zlib caller left.
   if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
     add_vendor_target(shader-tool-vendor STATIC_VENDORS shaderc SPIRV-Cross
             CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
@@ -916,7 +909,6 @@ if (NOT CMAKE_CROSSCOMPILING)
     # translation entry points into loud failures otherwise.
     target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)
   endif ()
-  target_link_libraries(shader_build_tool_core PUBLIC tgfx_zstd)
 
   add_executable(shader_build_tool tools/shader_build_tool/main.cpp)
   target_link_libraries(shader_build_tool PRIVATE shader_build_tool_core)
@@ -1148,8 +1140,7 @@ if (TGFX_BUILD_TESTS)
     list(APPEND TGFX_TEST_LIBS tgfx-hello2d tgfx ${TGFX_SHARED_LIBS})
     # Bundle objects reside in tgfx itself; tests use the same registration chain as consumers,
     # without explicit bundle linking or whole-archive options.
-    list(APPEND TGFX_TEST_INCLUDES src test/src hello2d/include third_party/json/include
-            third_party/zstd/lib)
+    list(APPEND TGFX_TEST_INCLUDES src test/src hello2d/include third_party/json/include)
 
     add_vendor_target(test-vendor STATIC_VENDORS googletest
             CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
