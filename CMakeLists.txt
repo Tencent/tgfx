@@ -209,7 +209,6 @@ file(GLOB_RECURSE SRC_FILES
         src/gpu/hlsl/*.*
         src/gpu/ir/*.*
         src/gpu/precompiled/*.*
-        src/gpu/spirv/*.*
         src/gpu/ops/*.*
         src/gpu/emit/*.*
         src/gpu/operators/*.*
@@ -227,12 +226,11 @@ file(GLOB PLATFORM_COMMON_FILES
         src/core/vectors/*.*
         src/platform/*.*)
 list(APPEND TGFX_FILES ${PLATFORM_COMMON_FILES})
-
-# ShaderCompiler.cpp serves the build tool only (the variant and module compilation); the runtime
-# never compiles GLSL text, so it stays out of the tgfx archive on every backend.
-file(GLOB SHADER_COMPILER_FILES src/gpu/ShaderCompiler.cpp)
-if (SHADER_COMPILER_FILES)
-    list(REMOVE_ITEM TGFX_FILES ${SHADER_COMPILER_FILES})
+if (TGFX_USE_VULKAN)
+    # The SPIR-V stitching route belongs to the Vulkan backend alone: no other backend or runtime
+    # layer references these sources, so a build without Vulkan does not compile them.
+    file(GLOB_RECURSE SPIRV_FILES src/gpu/spirv/*.*)
+    list(APPEND TGFX_FILES ${SPIRV_FILES})
 endif ()
 
 if (TGFX_BUILD_SVG)
@@ -880,8 +878,9 @@ if (NOT TGFX_HOST_CAN_BUILD_SHADER_TOOL AND TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
   message(FATAL_ERROR
           "This build needs a translated shader bundle, but shader_build_tool cannot be built on "
           "the host (${CMAKE_HOST_SYSTEM_NAME}) without vendored shaderc/SPIRV-Cross, and "
-          "TGFX_HOST_CAN_BUILD_SHADER_TOOL is OFF. Add the host platform to the shaderc and "
-          "SPIRV-Cross entries in vendor.json.")
+          "TGFX_HOST_CAN_BUILD_SHADER_TOOL is OFF. The tool runs on the build host alone, so "
+          "vendor.json lists host platforms only: add the host platform to the shaderc and "
+          "SPIRV-Cross entries.")
 endif ()
 if (NOT CMAKE_CROSSCOMPILING)
   # The include root exposed to the tool is `src` — every shared header spells its path as
@@ -913,7 +912,7 @@ if (NOT CMAKE_CROSSCOMPILING)
     add_dependencies(shader_build_tool_core shader-tool-vendor)
     find_vendor_libraries(shader-tool-vendor STATIC SHADER_TOOL_VENDOR_LIBS)
     target_link_libraries(shader_build_tool_core PUBLIC ${SHADER_TOOL_VENDOR_LIBS})
-    # Defined exactly when the translation layer is linked; ShaderCompiler.cpp turns the
+    # Defined exactly when the translation layer is linked; the tool's ShaderCompiler turns the
     # translation entry points into loud failures otherwise.
     target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)
   endif ()
@@ -926,7 +925,7 @@ endif ()
 
   if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "wgsl" AND NOT CMAKE_CROSSCOMPILING)
       tgfx_setup_tint()
-      # Tint is used by ShaderCompiler.cpp, which is part of the core library.
+      # Tint is used by the shader tool's compile layer, never by the runtime archive.
       target_include_directories(shader_build_tool_core SYSTEM PRIVATE
               third_party/tint third_party/tint/include)
       target_link_libraries(shader_build_tool_core PUBLIC libtint)
@@ -937,6 +936,9 @@ endif ()
 
   set(TGFX_SHADER_BUNDLE_DIR "${CMAKE_BINARY_DIR}/generated/shaders")
   file(MAKE_DIRECTORY ${TGFX_SHADER_BUNDLE_DIR})
+  # The in-tree tests compile the archive's own headers (OperatorManifest.h includes the generated
+  # id header), so they need the directory even though the library keeps it private.
+  list(APPEND TGFX_INCLUDES ${TGFX_SHADER_BUNDLE_DIR})
   file(GLOB_RECURSE TGFX_SHADER_SOURCES CONFIGURE_DEPENDS
           src/gpu/shaders/glsl/*.frag
           src/gpu/shaders/glsl/*.vert
@@ -993,10 +995,10 @@ endif ()
   set(TGFX_SHADER_LIBRARY_BUNDLE "${TGFX_SHADER_BUNDLE_DIR}/shader_library.bundle")
   add_custom_command(
           OUTPUT ${TGFX_SHADER_LIBRARY_BUNDLE}
-          BYPRODUCTS ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
-                     ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
-                     ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.h
-                     ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp
+                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
+                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
+                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.h
+                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp
           COMMAND ${TGFX_SHADER_TOOL_COMMAND}
                   --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}
@@ -1005,9 +1007,10 @@ endif ()
           COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})")
   add_custom_target(shader_library_bundle DEPENDS ${TGFX_SHADER_LIBRARY_BUNDLE})
   add_dependencies(tgfx shader_library_bundle)
-  # The generated operator ids are compiled into every consumer through OperatorManifest.h, so
-  # the bundle directory is part of the library's public include surface.
-  target_include_directories(tgfx PUBLIC ${TGFX_SHADER_BUNDLE_DIR})
+  # The generated operator ids are included by the archive's own sources alone (OperatorManifest.h
+  # and the processor glue); nothing under include/ reaches them, so the directory stays a private
+  # build include path instead of an absolute path leaking into the interface.
+  target_include_directories(tgfx PRIVATE ${TGFX_SHADER_BUNDLE_DIR})
 
   # Embed the single bundle as bytes. The generated source is the only bridge into the library;
   # no runtime file lookup, and a platform package can ship a trimmed bundle by dropping the
