@@ -18,6 +18,7 @@
 
 #include "GLSLVertexShaderBuilder.h"
 #include "gpu/ProgramBuilder.h"
+#include "gpu/ShaderCaps.h"
 
 namespace tgfx {
 GLSLVertexShaderBuilder::GLSLVertexShaderBuilder(ProgramBuilder* program)

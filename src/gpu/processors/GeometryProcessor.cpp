@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GeometryProcessor.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/emit/CoordinateBinder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"

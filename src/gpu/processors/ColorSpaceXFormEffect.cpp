@@ -79,19 +79,19 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
   auto ir = args.irBuilder;
   const auto color = Value<Float4>::Make(ir, InputColorIR(args));
   const auto srcTF0 =
-      Value<Float4>::Make(ir, helper.applySrcTF() ? helper.srcTFUniform0() : zeroColorIR(ir));
+      Value<Float4>::Make(ir, helper.applySrcTF() ? helper.srcTFUniform0() : ZeroColorIR(ir));
   const auto srcTF1 =
-      Value<Float4>::Make(ir, helper.applySrcTF() ? helper.srcTFUniform1() : zeroColorIR(ir));
+      Value<Float4>::Make(ir, helper.applySrcTF() ? helper.srcTFUniform1() : ZeroColorIR(ir));
   const auto srcOOTF =
-      Value<Float4>::Make(ir, helper.applySrcOOTF() ? helper.srcOOTFUniform() : zeroColorIR(ir));
+      Value<Float4>::Make(ir, helper.applySrcOOTF() ? helper.srcOOTFUniform() : ZeroColorIR(ir));
   const auto gamutXform = Value<Float3x3>::Make(
-      ir, helper.applyGamutXform() ? helper.gamutXformUniform() : identityMatrixIR(ir));
+      ir, helper.applyGamutXform() ? helper.gamutXformUniform() : IdentityMatrixIR(ir));
   const auto dstOOTF =
-      Value<Float4>::Make(ir, helper.applyDstOOTF() ? helper.dstOOTFUniform() : zeroColorIR(ir));
+      Value<Float4>::Make(ir, helper.applyDstOOTF() ? helper.dstOOTFUniform() : ZeroColorIR(ir));
   const auto dstTF0 =
-      Value<Float4>::Make(ir, helper.applyDstTF() ? helper.dstTFUniform0() : zeroColorIR(ir));
+      Value<Float4>::Make(ir, helper.applyDstTF() ? helper.dstTFUniform0() : ZeroColorIR(ir));
   const auto dstTF1 =
-      Value<Float4>::Make(ir, helper.applyDstTF() ? helper.dstTFUniform1() : zeroColorIR(ir));
+      Value<Float4>::Make(ir, helper.applyDstTF() ? helper.dstTFUniform1() : ZeroColorIR(ir));
   const auto result = ColorSpaceXformOp::Emit(ir, color, static_cast<int>(flags), srcTF0, srcTF1,
                                               static_cast<int>(srcTFType), srcOOTF, gamutXform,
                                               dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType))

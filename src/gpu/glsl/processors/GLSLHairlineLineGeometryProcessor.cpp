@@ -19,12 +19,12 @@
 #include "GLSLHairlineLineGeometryProcessor.h"
 #include "gpu/AAType.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/HairlineLineCoverageOp.h"
 
 namespace tgfx {
-
 
 PlacementPtr<HairlineLineGeometryProcessor> HairlineLineGeometryProcessor::Make(
     BlockAllocator* allocator, const PMColor& color, const Matrix& viewMatrix,

@@ -19,19 +19,24 @@
 #pragma once
 
 #include <vector>
-#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/ShaderVar.h"
-#include "gpu/UniformData.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/VertexShaderBuilder.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/Processor.h"
 #include "tgfx/gpu/Attribute.h"
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
+// The subclasses include the stages they emit into; this header only names them, so it stays off
+// the builder headers' include graph.
+struct CoordTransform;
+class FragmentShaderBuilder;
+class ProgramBuilder;
 class ProgramIRBuilder;
+class ShaderVar;
+class UniformData;
+class Varying;
+class VaryingHandler;
+class VertexShaderBuilder;
 
 class GeometryProcessor : public Processor {
  public:

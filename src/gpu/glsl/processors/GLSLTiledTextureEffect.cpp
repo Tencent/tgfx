@@ -294,7 +294,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     // The view is not ready: the read contributes nothing, but the stage still owes its output a
     // value, or the next link reads a local no statement writes.
     if (args.outputValue != INVALID_VALUE_ID) {
-      args.irBuilder->StoreOutput(args.outputValue, zeroColorIR(args.irBuilder));
+      args.irBuilder->StoreOutput(args.outputValue, ZeroColorIR(args.irBuilder));
     }
     return;
   }
@@ -336,8 +336,8 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     const bool borderNearestY =
         sampling.shaderModeY == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
     auto ir = args.irBuilder;
-    const auto subsetValue = ids.subset != INVALID_VALUE_ID ? ids.subset : zeroColorIR(ir);
-    const auto clampValue = ids.clamp != INVALID_VALUE_ID ? ids.clamp : zeroColorIR(ir);
+    const auto subsetValue = ids.subset != INVALID_VALUE_ID ? ids.subset : ZeroColorIR(ir);
+    const auto clampValue = ids.clamp != INVALID_VALUE_ID ? ids.clamp : ZeroColorIR(ir);
     const bool hasDimensions = ids.dimensions != INVALID_VALUE_ID;
     if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
       const auto samplerValue = args.samplerValue(sampler);

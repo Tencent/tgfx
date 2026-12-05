@@ -55,9 +55,6 @@ class TiledTextureEffect : public FragmentProcessor {
     const GPUFeatures* features = nullptr;
   };
 
-  /// Returns the immutable sampling snapshot shared by runtime shader setup and AOT lowering.
-  const ResolvedSampling* resolveSampling() const;
-
   /// The texture proxy this effect samples; the IR-driven bind matches its leaf by it.
   std::shared_ptr<TextureProxy> getTextureProxy() const {
     return textureProxy;
@@ -115,6 +112,5 @@ class TiledTextureEffect : public FragmentProcessor {
   CoordTransform coordTransform;
   Rect subset = Rect::MakeEmpty();
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
-  mutable std::optional<ResolvedSampling> resolvedSampling = std::nullopt;
 };
 }  // namespace tgfx

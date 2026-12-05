@@ -1225,11 +1225,11 @@ struct SPIRVPayloadEmitter {
         type != self->TypeId(SLType::Float4, error)) {
       return id;
     }
-    static constexpr uint32_t swizzleIndices[6][4] = {
+    static constexpr uint32_t SWIZZLE_INDICES[6][4] = {
         {0, 1, 2, 3}, {0, 0, 0, 0}, {0, 0, 0, 3}, {0, 1, 0, 1}, {3, 3, 3, 3}, {2, 1, 0, 3},
     };
     const auto swizzled = self->writer.NewId();
-    const auto& indices = swizzleIndices[data.swizzleCode];
+    const auto& indices = SWIZZLE_INDICES[data.swizzleCode];
     self->writer.Inst(spirv::kOpVectorShuffle,
                       {type, swizzled, id, id, indices[0], indices[1], indices[2], indices[3]});
     return swizzled;

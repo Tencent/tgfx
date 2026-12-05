@@ -18,6 +18,7 @@
 
 #include "GLSLQuadPerEdgeAAGeometryProcessor.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
@@ -92,7 +93,7 @@ void GLSLQuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
   if (commonColor.has_value()) {
     fragmentUniformData->setData(
         COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
-                                      commonColor->alpha});
+                                    commonColor->alpha});
   }
 }
 

@@ -18,6 +18,7 @@
 
 #include "GLSLEllipseGeometryProcessor.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/EllipseCoverageOp.h"
 
@@ -110,7 +111,7 @@ void GLSLEllipseGeometryProcessor::setData(UniformData* vertexUniformData,
   if (commonColor.has_value()) {
     fragmentUniformData->setData(
         COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
-                                      commonColor->alpha});
+                                    commonColor->alpha});
   }
 }
 }  // namespace tgfx

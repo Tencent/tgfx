@@ -130,7 +130,7 @@ inline Value<Float2> FragCoord2D(ProgramIRBuilder* ir) {
 }
 
 /// The zero vec4 an absent optional operator argument takes.
-inline ValueID zeroColorIR(ProgramIRBuilder* ir) {
+inline ValueID ZeroColorIR(ProgramIRBuilder* ir) {
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }
@@ -138,7 +138,7 @@ inline ValueID zeroColorIR(ProgramIRBuilder* ir) {
 }
 
 /// The identity mat3 an absent gamut transform takes.
-inline ValueID identityMatrixIR(ProgramIRBuilder* ir) {
+inline ValueID IdentityMatrixIR(ProgramIRBuilder* ir) {
   if (ir == nullptr) {
     return INVALID_VALUE_ID;
   }
@@ -167,7 +167,7 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   if (positionType != SLType::Float2) {
     positionValue = ir->CreateSwizzle(positionValue, "xy");
   }
-  const auto matrix = matrixValue != INVALID_VALUE_ID ? matrixValue : identityMatrixIR(ir);
+  const auto matrix = matrixValue != INVALID_VALUE_ID ? matrixValue : IdentityMatrixIR(ir);
   ValueID offset = INVALID_VALUE_ID;
   if (offsetName != nullptr) {
     offset = ir->FindAttribute(*offsetName);

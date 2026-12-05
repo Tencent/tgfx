@@ -18,6 +18,7 @@
 
 #include "GLSLFragmentShaderBuilder.h"
 #include "gpu/ProgramBuilder.h"
+#include "gpu/ShaderCaps.h"
 
 namespace tgfx {
 

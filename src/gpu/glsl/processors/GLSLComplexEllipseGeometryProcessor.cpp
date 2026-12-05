@@ -18,6 +18,7 @@
 
 #include "GLSLComplexEllipseGeometryProcessor.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/ComplexEllipseCoverageOp.h"
 

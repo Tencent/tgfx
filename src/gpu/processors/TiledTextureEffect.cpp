@@ -240,23 +240,9 @@ TiledTextureEffect::ResolvedSampling TiledTextureEffect::makeResolvedSampling(
   return resolved;
 }
 
-const TiledTextureEffect::ResolvedSampling* TiledTextureEffect::resolveSampling() const {
-  if (resolvedSampling.has_value()) {
-    return &*resolvedSampling;
-  }
-  SamplingSource source = {};
-  if (!getSamplingSource(&source)) {
-    return nullptr;
-  }
-  resolvedSampling = makeResolvedSampling(source);
-  return &*resolvedSampling;
-}
-
 bool TiledTextureEffect::isAlphaOnly() const {
   return textureProxy->isAlphaOnly();
 }
-
-
 
 size_t TiledTextureEffect::onCountTextureSamplers() const {
   auto textureView = getTextureView();
@@ -272,8 +258,8 @@ std::shared_ptr<Texture> TiledTextureEffect::onTextureAt(size_t) const {
 }
 
 SamplerState TiledTextureEffect::onSamplerStateAt(size_t) const {
-  // Main-form linkage: compute from the live view on every call, no caching — the cached
-  // resolveSampling() deferred sampler decisions to first-view timing, which main never does.
+  // Computed from the live view on every call: the view (and its mipmap state) can change after
+  // the effect is built, so a snapshot taken at first use would go stale.
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     return {};

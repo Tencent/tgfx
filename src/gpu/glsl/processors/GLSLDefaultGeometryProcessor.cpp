@@ -18,6 +18,7 @@
 
 #include "GLSLDefaultGeometryProcessor.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 

@@ -72,7 +72,7 @@ enum class IRStageRole : uint8_t {
 };
 
 /// The scope of a value created outside every loop: the function body.
-constexpr uint32_t NO_SCOPE = 0xFFFFFFFFu;
+inline constexpr uint32_t NO_SCOPE = 0xFFFFFFFFu;
 
 struct IRValue {
   ValueID id = INVALID_VALUE_ID;
@@ -262,8 +262,8 @@ struct OperandList {
     if constexpr (HasOperands<T>::value) {
       return payload.args;
     } else {
-      static const std::vector<ValueID> kNoOperands = {};
-      return kNoOperands;
+      static const std::vector<ValueID> NO_OPERANDS = {};
+      return NO_OPERANDS;
     }
   }
 };

@@ -160,7 +160,7 @@ void GLSLTextureEffect::emitCode(EmitArgs& args) const {
   if (textureView == nullptr) {
     // emit a transparent color as the output color.
     if (args.outputValue != INVALID_VALUE_ID) {
-      const auto transparent = zeroColorIR(args.irBuilder);
+      const auto transparent = ZeroColorIR(args.irBuilder);
       if (transparent != INVALID_VALUE_ID) {
         args.irBuilder->StoreOutput(args.outputValue, transparent);
       }

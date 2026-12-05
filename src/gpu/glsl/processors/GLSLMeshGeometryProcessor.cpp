@@ -18,11 +18,11 @@
 
 #include "GLSLMeshGeometryProcessor.h"
 #include "gpu/ShaderBindingLayout.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
-
 
 PlacementPtr<MeshGeometryProcessor> MeshGeometryProcessor::Make(BlockAllocator* allocator,
                                                                 bool hasTexCoords, bool hasColors,
@@ -112,9 +112,8 @@ void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
 
   if (!hasColors) {
-    fragmentUniformData->setData(
-        COLOR, std::array<float, 4>{commonColor.red, commonColor.green, commonColor.blue,
-                                      commonColor.alpha});
+    fragmentUniformData->setData(COLOR, std::array<float, 4>{commonColor.red, commonColor.green,
+                                                             commonColor.blue, commonColor.alpha});
   }
 }
 
