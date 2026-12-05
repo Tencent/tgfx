@@ -59,12 +59,11 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
     auto ir = args.irBuilder;
     const auto one = ir->CreateConstant(1.0f);
-    const auto* positionEntry = ir->FindValue(position.name());
-    if (positionEntry == nullptr) {
+    const auto positionValue = ir->FindValue(position.name());
+    if (positionValue == INVALID_VALUE_ID) {
       ir->MarkFailed("the instanced position has no attribute value");
       return;
     }
-    const auto positionValue = positionEntry->id;
     const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
     const auto uvMatrixValue = uvMatrixUniform;
     const auto localTrans = Mul(ir, uvMatrixValue, position3);

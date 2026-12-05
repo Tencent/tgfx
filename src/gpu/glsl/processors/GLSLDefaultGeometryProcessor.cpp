@@ -62,12 +62,11 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
 
       const auto coverageVarying =
           args.irBuilder->AddVarying({coverageVar.name(), coverageVar.type(), Precision::High, 0});
-      const auto* coverageEntry = args.irBuilder->FindValue(coverage.name());
-      if (coverageEntry == nullptr) {
+      const auto coverageValue = args.irBuilder->FindValue(coverage.name());
+      if (coverageValue == INVALID_VALUE_ID) {
         args.irBuilder->MarkFailed("the geometry coverage has no attribute value");
         return;
       }
-      const auto coverageValue = coverageEntry->id;
       args.irBuilder->StoreVarying({coverageVarying, ""}, coverageValue);
       args.irBuilder->SetStage(ShaderStage::Fragment);
       const auto coverageInput = coverageVar.value();

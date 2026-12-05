@@ -39,7 +39,9 @@ class ProgramIRBuilder {
   /// after processor mangling, so this keeps the interface and the dual-write path on one ID.
   ValueID InternValue(const std::string& name, SLType type, Precision precision, IRValueKind kind);
 
-  const IRValue* FindValue(const std::string& name) const;
+  /// The value registered under a name, or INVALID_VALUE_ID. The id is the lookup result on
+  /// purpose: a pointer into the growing value table would dangle after the next CreateValue.
+  ValueID FindValue(const std::string& name) const;
 
   ValueID AddAttribute(AttributeIR attribute);
 

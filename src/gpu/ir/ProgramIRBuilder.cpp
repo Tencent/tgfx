@@ -117,12 +117,12 @@ ValueID ProgramIRBuilder::InternValue(const std::string& name, SLType type, Prec
   return CreateValue(type, precision, kind, name);
 }
 
-const IRValue* ProgramIRBuilder::FindValue(const std::string& name) const {
+ValueID ProgramIRBuilder::FindValue(const std::string& name) const {
   const auto found = valuesByName.find(name);
   if (found == valuesByName.end()) {
-    return nullptr;
+    return INVALID_VALUE_ID;
   }
-  return &ir.values[found->second];
+  return found->second;
 }
 
 ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {

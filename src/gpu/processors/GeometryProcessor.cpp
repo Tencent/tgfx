@@ -94,9 +94,9 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
         // The coordinate is not a declared attribute: the shader builder registers it as a local
         // or a varying input under this name. Reuse that value; minting a twin would print a name
         // nothing ever writes.
-        const auto* existing = args.irBuilder->FindValue(uvCoordsVar.name());
-        source = existing != nullptr
-                     ? existing->id
+        const auto existing = args.irBuilder->FindValue(uvCoordsVar.name());
+        source = existing != INVALID_VALUE_ID
+                     ? existing
                      : args.irBuilder->CreateValue(uvCoordsVar.type(), Precision::High,
                                                    IRValueKind::Local, uvCoordsVar.name());
       }

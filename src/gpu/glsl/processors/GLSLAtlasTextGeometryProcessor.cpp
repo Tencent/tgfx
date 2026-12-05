@@ -84,12 +84,11 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
     const auto atlasValue = atlasUniform;
-    const auto* maskCoordEntry = ir->FindValue(maskCoord.name());
-    if (maskCoordEntry == nullptr) {
+    const auto maskCoordValue = ir->FindValue(maskCoord.name());
+    if (maskCoordValue == INVALID_VALUE_ID) {
       ir->MarkFailed("the atlas text mask coordinate has no attribute value");
       return;
     }
-    const auto maskCoordValue = maskCoordEntry->id;
     const auto atlasCoord = Mul(ir, maskCoordValue, atlasValue);
     const auto textureCoordsVarying =
         ir->AddVarying({samplerVarying.name(), SLType::Float2, Precision::High, 0, false});
@@ -112,8 +111,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
       ir->StoreOutput(colorOutput, colorValue);
     }
     const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
-    const auto* samplerEntry = ir->FindValue(samplerVariableName);
-    const auto samplerValue = samplerEntry != nullptr ? samplerEntry->id : INVALID_VALUE_ID;
+    const auto samplerValue = ir->FindValue(samplerVariableName);
     if (samplerValue != INVALID_VALUE_ID) {
       const auto textureCoordsIn = samplerVarying.value();
       const auto textTexel =

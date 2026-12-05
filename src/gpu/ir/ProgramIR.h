@@ -46,7 +46,6 @@ enum class Precision : uint8_t {
 /// The owner of a uniform that no processor registered (RTAdjust and other program-level values).
 inline constexpr uint32_t NO_UNIFORM_OWNER = 0xFFFFFFFFu;
 
-
 enum class IRValueKind : uint8_t {
   Constant,
   Attribute,
@@ -262,8 +261,11 @@ decltype(auto) VisitExpr(const IRExpr& expr, Handler&& handler) {
 template <typename T, typename = void>
 struct HasOperands : std::false_type {};
 
+/// Only a payload whose operand list is exactly the shared type counts: ExprArgs returns that
+/// list by reference, so a payload carrying any other args type would silently bind a temporary.
 template <typename T>
-struct HasOperands<T, std::void_t<decltype(std::declval<const T&>().args)>> : std::true_type {};
+struct HasOperands<T, std::void_t<decltype(std::declval<const T&>().args)>>
+    : std::is_same<decltype(std::declval<const T&>().args), std::vector<ValueID>> {};
 
 /// The operand list of an expression, whichever payload kind carries it. A constant or a builtin
 /// has none.
@@ -313,7 +315,7 @@ struct IRStatement {
   /// so the printers and validators walk a single sequence.
   ShaderStage stage = ShaderStage::Fragment;
   LValue dst = {};
-  ValueID src = INVALID_EXPR_ID;
+  ValueID src = INVALID_VALUE_ID;
   /// ForLoopBegin: init, bound (counter <= bound), step, and the counter value the body reads.
   /// The counter is one IR value, so its printed name lives on that value and no statement field
   /// repeats it.
