@@ -397,20 +397,28 @@ std::shared_ptr<Program> ProgramInfo::getProgram() {
   if (geometryProcessor != nullptr) {
     // A cache miss emits the program on the fly through ProgramBuilder.
     auto programKey = computeProgramKey();
-    auto program = context->globalCache()->findProgram(programKey);
+    auto globalCache = context->globalCache();
+    // A key that already failed is not retried: a permanent failure would otherwise compile and
+    // log on every draw. clearPrograms() and onDeviceLost() drop the negative entries.
+    if (globalCache->isProgramFailed(programKey)) {
+      return nullptr;
+    }
+    auto program = globalCache->findProgram(programKey);
     if (program == nullptr) {
       program = ProgramBuilder::CreateProgram(context, this);
       if (program == nullptr) {
         LOGE("ProgramInfo::getProgram() Failed to create the program!");
+        globalCache->markProgramFailed(programKey);
         return nullptr;
       }
       // One upload against scratch memory proves the processor tree and the IR agree before the
       // program is cached: a name that does not resolve fails here instead of silently dropping
       // values on every draw.
       if (!validateUniformUpload(program.get())) {
+        globalCache->markProgramFailed(programKey);
         return nullptr;
       }
-      context->globalCache()->addProgram(programKey, program);
+      globalCache->addProgram(programKey, program);
     }
 #if DEBUG
     else if (ProgramKeyAuditEnabled()) {

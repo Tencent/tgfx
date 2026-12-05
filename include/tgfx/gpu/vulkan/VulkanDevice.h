@@ -55,6 +55,9 @@ class VulkanDevice : public Device {
 
   ~VulkanDevice() override;
 
+ protected:
+  bool onLockContext() override;
+
  private:
   explicit VulkanDevice(std::unique_ptr<class VulkanGPU> gpu);
 };

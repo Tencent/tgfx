@@ -202,6 +202,13 @@ class Context {
   }
 
  private:
+  /**
+   * Drops the caches that hold objects the lost GPU device produced. Device::markContextLost()
+   * calls this once per loss: a cached program owns a native pipeline the lost device will never
+   * execute again.
+   */
+  void onDeviceLost();
+
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
 
   Device* _device = nullptr;
@@ -215,9 +222,10 @@ class Context {
   AtlasStrikeCache* _atlasStrikeCache = nullptr;
   std::deque<std::shared_ptr<DrawingBuffer>> pendingDrawingBuffers = {};
 
+  friend class Device;
+
 #if DEBUG
   std::unique_ptr<SingleOwner> singleOwner;
-  friend class Device;
 #endif
 };
 

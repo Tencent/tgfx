@@ -101,6 +101,15 @@ std::vector<std::shared_ptr<Device>> Device::GetAllNative() {
   return devices;
 }
 
+void Device::markContextLost() {
+  if (_contextLost.exchange(true)) {
+    return;
+  }
+  if (context != nullptr) {
+    context->onDeviceLost();
+  }
+}
+
 Context* Device::lockContext() {
   locker.lock();
   if (_contextLost) {

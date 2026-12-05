@@ -31,6 +31,10 @@
 
 namespace tgfx {
 static constexpr size_t MAX_PROGRAM_COUNT = 256;
+// A failed build is remembered so a permanently failing draw does not recompile every frame. The
+// set is cleared wholesale when it fills: a wrong key is a bug, not a workload, so a hard bound is
+// enough to keep the memory cost flat.
+static constexpr size_t MAX_FAILED_PROGRAM_COUNT = 128;
 static constexpr size_t MAX_NUM_CACHED_GRADIENT_BITMAPS = 32;
 static constexpr uint16_t VERTICES_PER_NON_AA_QUAD = 4;
 static constexpr uint16_t VERTICES_PER_AA_QUAD = 8;
@@ -84,6 +88,21 @@ std::shared_ptr<Program> GlobalCache::findProgram(const BytesKey& programKey) {
   }
   _programStats.cacheMisses++;
   return nullptr;
+}
+
+bool GlobalCache::isProgramFailed(const BytesKey& programKey) {
+  if (failedProgramKeys.find(programKey) == failedProgramKeys.end()) {
+    return false;
+  }
+  _programStats.failedHits++;
+  return true;
+}
+
+void GlobalCache::markProgramFailed(const BytesKey& programKey) {
+  if (failedProgramKeys.size() >= MAX_FAILED_PROGRAM_COUNT) {
+    failedProgramKeys.clear();
+  }
+  failedProgramKeys.insert(programKey);
 }
 
 std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferSize,
@@ -208,6 +227,15 @@ void GlobalCache::addProgram(const BytesKey& programKey, std::shared_ptr<Program
   if (program == nullptr) {
     return;
   }
+  // A key that is already cached means the caller skipped findProgram (or lost a race). Drop the
+  // old entry before inserting: leaving it in the LRU would keep a pointer the map no longer owns,
+  // and the eviction below would then erase the new entry instead of the old one.
+  auto existing = programMap.find(programKey);
+  if (existing != programMap.end()) {
+    programLRU.erase(existing->second->cachedPosition);
+    programMap.erase(existing);
+  }
+  failedProgramKeys.erase(programKey);
   program->programKey = programKey;
   programLRU.push_front(program.get());
   program->cachedPosition = programLRU.begin();
@@ -222,6 +250,14 @@ void GlobalCache::addProgram(const BytesKey& programKey, std::shared_ptr<Program
 void GlobalCache::clearPrograms() {
   programLRU.clear();
   programMap.clear();
+  failedProgramKeys.clear();
+}
+
+void GlobalCache::onDeviceLost() {
+  clearPrograms();
+  // The dummy objects were created on the lost device; the next draw rebuilds them.
+  dummyTexture = nullptr;
+  dummySampler = nullptr;
 }
 
 std::shared_ptr<TextureProxy> GlobalCache::getGradient(const Color* colors, const float* positions,

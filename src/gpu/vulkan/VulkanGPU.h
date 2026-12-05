@@ -94,6 +94,14 @@ class VulkanGPU : public GPU {
     return caps->isFormatRenderable(format);
   }
 
+  /**
+   * Whether a fatal device error (e.g. VK_ERROR_DEVICE_LOST) was observed. Once set, the device
+   * never submits again, so the caches holding pipelines must be dropped.
+   */
+  bool isContextLost() const {
+    return contextLost;
+  }
+
   int getSampleCount(int requestedCount, PixelFormat pixelFormat) const override;
   std::shared_ptr<GPUBuffer> createBuffer(size_t size, uint32_t usage) override;
   std::shared_ptr<Texture> createTexture(const TextureDescriptor& descriptor) override;

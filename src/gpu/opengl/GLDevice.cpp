@@ -65,7 +65,7 @@ GLDevice::~GLDevice() {
 void GLDevice::MarkAllContextsLost() {
   auto devices = Device::GetAllNative();
   for (auto& device : devices) {
-    static_cast<GLDevice*>(device.get())->_contextLost = true;
+    static_cast<GLDevice*>(device.get())->markContextLost();
   }
   LOGE("GLDevice::MarkAllContextsLost() All %zu GL contexts have been marked as lost.",
        devices.size());

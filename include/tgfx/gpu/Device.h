@@ -73,6 +73,13 @@ class Device {
   virtual void onUnlockContext();
 
   /**
+   * Marks the device as irreversibly lost and drops the context caches that hold GPU objects. A
+   * backend calls this the first time it observes a loss; later calls are ignored. Once set,
+   * lockContext() always returns nullptr.
+   */
+  void markContextLost();
+
+  /**
    * Registers the given device under the specified native key. If a live device has already been
    * registered under the same key, that device is returned and the given one is not adopted
    * (the caller can safely let it go out of scope). Otherwise the given device is registered

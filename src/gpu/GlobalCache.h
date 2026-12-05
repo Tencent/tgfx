@@ -22,6 +22,7 @@
 #include <list>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include "core/utils/SlidingWindowTracker.h"
 #include "gpu/AAType.h"
 #include "gpu/Program.h"
@@ -36,6 +37,8 @@ struct ProgramCacheStats {
   uint64_t requests = 0;
   uint64_t cacheHits = 0;
   uint64_t cacheMisses = 0;
+  /// Requests answered by a remembered failed build instead of compiling again.
+  uint64_t failedHits = 0;
 };
 
 /**
@@ -64,6 +67,18 @@ class GlobalCache {
   std::shared_ptr<Program> findProgram(const BytesKey& programKey);
 
   /**
+   * Returns true when the program key already failed to build. The negative entry answers the
+   * request until clearPrograms() or onDeviceLost() drops it, so a permanently failing draw does
+   * not recompile on every frame.
+   */
+  bool isProgramFailed(const BytesKey& programKey);
+
+  /**
+   * Records that the program key cannot be built. Cleared by clearPrograms() and onDeviceLost().
+   */
+  void markProgramFailed(const BytesKey& programKey);
+
+  /**
    * Find or creates a uniform GPUBuffer with specified size. If a suitable buffer already exists,
    * it will be reused. If no suitable buffer exists, a new buffer will be created.
    * The buffer will be kept alive for the lifetime of the GlobalCache.
@@ -81,16 +96,22 @@ class GlobalCache {
   void resetUniformBuffer();
 
   /**
-   * Adds a program to the cache with the specified key. The caller must ensure that the key does
-   * not already exist in the cache, otherwise the LRU tracking will be corrupted.
+   * Adds a program to the cache under the specified key. An existing entry for the same key is
+   * dropped first: keeping it would leave the LRU pointing at a program the map no longer owns.
    */
   void addProgram(const BytesKey& programKey, std::shared_ptr<Program> program);
 
   /**
-   * Removes all cached programs. Intended for testing scenarios where a fresh program compilation
-   * path needs to be exercised.
+   * Removes all cached programs and the remembered failures. Intended for testing scenarios where a
+   * fresh program compilation path needs to be exercised.
    */
   void clearPrograms();
+
+  /**
+   * Drops every cached program, the remembered failures and the dummy GPU objects. Called when the
+   * GPU device is lost: the cached pipelines and textures belong to the device that is gone.
+   */
+  void onDeviceLost();
 
   /**
    * Returns program request and initial-creation counters. These counters are independent from
@@ -186,6 +207,7 @@ class GlobalCache {
   std::shared_ptr<Sampler> dummySampler = nullptr;
   std::list<Program*> programLRU = {};
   BytesKeyMap<std::shared_ptr<Program>> programMap = {};
+  std::unordered_set<BytesKey, BytesKeyHasher> failedProgramKeys = {};
   ProgramCacheStats _programStats = {};
   std::atomic<bool> _programStatsPaused{false};
   std::list<GradientTexture*> gradientLRU = {};

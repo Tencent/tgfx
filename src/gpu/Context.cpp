@@ -169,6 +169,10 @@ bool Context::flushAndSubmit(bool syncCpu) {
   return hasRecording;
 }
 
+void Context::onDeviceLost() {
+  _globalCache->onDeviceLost();
+}
+
 size_t Context::memoryUsage() const {
   ASSERT_OWNER_THREAD;
   return _resourceCache->getResourceBytes();
