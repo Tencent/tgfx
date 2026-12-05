@@ -42,8 +42,9 @@ static constexpr unsigned MaxVertexAttributes = 31;
 /**
  * Metal shader module implementation. It loads a precompiled metallib binary or compiles MSL text,
  * and both paths use `main0` as the entry function name (the offline toolchain's naming, which
- * MetalRenderPipeline looks up). Per-pipeline sample masks are not supported: expressing one would
- * require recompiling the shader with an injected constant, which the precompiled route removed.
+ * MetalRenderPipeline looks up). A per-pipeline sample mask reaches the shader through a function
+ * constant, so it only works when the fragment source declares the `[[sample_mask]]` output; a
+ * binary library carries no source to inspect and reports false.
  */
 class MetalShaderModule : public VaryingShaderModule, public MetalResource {
  public:
@@ -64,6 +65,14 @@ class MetalShaderModule : public VaryingShaderModule, public MetalResource {
     return _stage;
   }
 
+  /**
+   * Whether the fragment source declares the `[[sample_mask]]` output the pipeline writes its
+   * sample mask through. See SampleMaskFunctionConstantIndex.
+   */
+  bool hasSampleMaskOutput() const {
+    return sampleMaskOutput;
+  }
+
  protected:
   void onRelease(MetalGPU* gpu) override;
 
@@ -73,6 +82,7 @@ class MetalShaderModule : public VaryingShaderModule, public MetalResource {
 
   id<MTLLibrary> library = nil;
   ShaderStage _stage = ShaderStage::Vertex;
+  bool sampleMaskOutput = false;
 
   friend class MetalGPU;
 };

@@ -1025,10 +1025,6 @@ TGFX_TEST(GPURenderTest, MultisampleMask) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  if (context->backend() == Backend::Metal) {
-    GTEST_SKIP() << "per-pipeline sample masks need shader injection, which the Metal route no "
-                    "longer compiles at runtime";
-  }
   auto image = MakeImage("resources/apitest/imageReplacement.png");
   ASSERT_TRUE(image != nullptr);
 
@@ -2224,8 +2220,8 @@ PlacementPtr<FragmentProcessor> MakeBlendedComposition(
 
 PlacementPtr<FragmentProcessor> MakeNoise(BlockAllocator* allocator, Context* context,
                                           const Matrix* uvMatrix) {
-  auto paintingData = std::make_unique<PerlinNoiseShader::PaintingData>(6903.0f, 0.25f, 0.25f,
-                                                                       ISize::MakeEmpty());
+  auto paintingData =
+      std::make_unique<PerlinNoiseShader::PaintingData>(6903.0f, 0.25f, 0.25f, ISize::MakeEmpty());
   return PerlinNoiseFragmentProcessor::Make(allocator, context, PerlinNoiseType::FractalNoise, 3,
                                             false, std::move(paintingData), uvMatrix);
 }
@@ -2243,7 +2239,7 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesColorAndCoverageProcessors) {
   ASSERT_TRUE(proxy != nullptr);
   auto allocator = context->drawingAllocator();
   auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1,
-                                                         AAType::None, Matrix::I(), Matrix::I());
+                                                          AAType::None, Matrix::I(), Matrix::I());
   auto color = MakeIgnoredColor(allocator, PMColor::Red());
   auto coverage = MakeIgnoredColor(allocator, PMColor::Blue());
   std::vector<FragmentProcessor*> colorOnly = {color.get()};
@@ -2252,9 +2248,9 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesColorAndCoverageProcessors) {
                         /*numColorProcessors=*/1, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
   ProgramInfo coverageInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
                            /*numColorProcessors=*/0, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
-  ProgramInfo sameBoundaryInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
-                               /*numColorProcessors=*/0, /*xferProcessor=*/nullptr,
-                               BlendMode::SrcOver);
+  ProgramInfo sameBoundaryInfo(
+      proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
+      /*numColorProcessors=*/0, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
 
   EXPECT_FALSE(colorInfo.computeProgramKey() == coverageInfo.computeProgramKey());
   EXPECT_TRUE(coverageInfo.computeProgramKey() == sameBoundaryInfo.computeProgramKey());
@@ -2271,13 +2267,13 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesComposeTreeShapes) {
   std::vector<PlacementPtr<FragmentProcessor>> firstTail = {};
   firstTail.push_back(MakeIgnoredColor(allocator, PMColor(1.0f, 1.0f, 0.0f)));
   firstTail.push_back(LumaFragmentProcessor::Make(allocator));
-  auto first = MakeBlendedComposition(allocator, {PMColor::Red(), PMColor::Green()}, PMColor::Blue(),
-                                      std::move(firstTail));
+  auto first = MakeBlendedComposition(allocator, {PMColor::Red(), PMColor::Green()},
+                                      PMColor::Blue(), std::move(firstTail));
   std::vector<PlacementPtr<FragmentProcessor>> secondTail = {};
   secondTail.push_back(LumaFragmentProcessor::Make(allocator));
-  auto second = MakeBlendedComposition(
-      allocator, {PMColor::Red(), PMColor::Green(), PMColor::Blue()}, PMColor(1.0f, 1.0f, 0.0f),
-      std::move(secondTail));
+  auto second =
+      MakeBlendedComposition(allocator, {PMColor::Red(), PMColor::Green(), PMColor::Blue()},
+                             PMColor(1.0f, 1.0f, 0.0f), std::move(secondTail));
   ASSERT_TRUE(first != nullptr && second != nullptr);
 
   BytesKey firstKey = {};

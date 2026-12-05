@@ -16,10 +16,11 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/metal/MSLPrinter.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/metal/MSLPrinter.h"
 #include "gtest/gtest.h"
+#include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
 namespace {
@@ -73,11 +74,19 @@ TEST(MSLShellTest, PrintsTheFragmentShell) {
   EXPECT_NE(text.find("struct FragmentUniformBlock {"), std::string::npos);
   EXPECT_NE(text.find("spvUnsafeArray<float4, 4> Kernel;"), std::string::npos);
   EXPECT_NE(text.find("spvUnsafeArray<float4, 4> Kernel = fb.Kernel;"), std::string::npos);
-  EXPECT_NE(text.find("fragment float4 main0("), std::string::npos);
+  EXPECT_NE(text.find("fragment main0_out main0("), std::string::npos);
   EXPECT_NE(text.find("texture2d<float> TextureSampler_t [[texture(0)]]"), std::string::npos);
   EXPECT_NE(text.find("float4 tgfx_FragColor = float4(0.0);"), std::string::npos);
   EXPECT_NE(text.find("float4 vTexSubset = in.vTexSubset;"), std::string::npos);
-  EXPECT_NE(text.find("return tgfx_FragColor;"), std::string::npos);
+  // The coverage output is what carries the pipeline's sample mask: Metal has no fixed-function
+  // alternative, and the value arrives as the named function constant.
+  EXPECT_NE(text.find("constant uint tgfxSampleMask [[function_constant(" +
+                      std::to_string(SampleMaskFunctionConstantIndex) + ")]];"),
+            std::string::npos);
+  EXPECT_NE(text.find("uint sample_mask [[sample_mask]];"), std::string::npos);
+  EXPECT_NE(text.find("out.tgfx_FragColor = tgfx_FragColor;"), std::string::npos);
+  EXPECT_NE(text.find("out.sample_mask = tgfxSampleMask;"), std::string::npos);
+  EXPECT_NE(text.find("return out;"), std::string::npos);
 }
 
 TEST(MSLShellTest, PrintsTheDestinationColorShell) {

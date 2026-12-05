@@ -80,8 +80,20 @@ struct VertexOut {
   float4 vertexColor;
 };
 
-fragment float4 main0(VertexOut in [[stage_in]]) {
-  return in.vertexColor;
+// Metal applies a per-pipeline sample mask through the shader's coverage output; the value itself
+// arrives as the function constant tgfx's SampleMaskFunctionConstantIndex names.
+constant uint tgfxSampleMask [[function_constant(1024)]];
+
+struct FragmentOut {
+  float4 color [[color(0)]];
+  uint sample_mask [[sample_mask]];
+};
+
+fragment FragmentOut main0(VertexOut in [[stage_in]]) {
+  FragmentOut out = {};
+  out.color = in.vertexColor;
+  out.sample_mask = tgfxSampleMask;
+  return out;
 }
 )";
 

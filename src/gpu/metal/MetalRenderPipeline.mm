@@ -30,9 +30,12 @@ namespace tgfx {
 // SpecId-decorated constant of the precompiled fragment became an MSL function constant whose
 // index carries the SpecId, and the descriptor's entries key by that id. A constant without a
 // matching entry keeps its compiled default (0, the generic form's value), so a partial table
-// degrades to the un-specialized behavior rather than a wrong value.
+// degrades to the un-specialized behavior rather than a wrong value. The sample mask is one such
+// constant: a shader that declares the coverage output declares the constant too, so the value is
+// always supplied (an unset one reads as 0 and would discard every fragment).
 static id<MTLFunction> NewFragmentFunction(id<MTLLibrary> library,
-                                           const RenderPipelineDescriptor& descriptor) {
+                                           const RenderPipelineDescriptor& descriptor,
+                                           bool writesSampleMask) {
   // Metal resolves a function that declares constants only through the constantValues entry
   // point, even for the generic form: an empty table leaves every constant at its compiled
   // default (0, the un-specialized value), so the generic path and the specialized path share
@@ -46,6 +49,12 @@ static id<MTLFunction> NewFragmentFunction(id<MTLLibrary> library,
     }
     int value = static_cast<int>(entry.second);
     [constantValues setConstantValue:&value type:MTLDataTypeInt atIndex:index];
+  }
+  if (writesSampleMask) {
+    uint32_t mask = descriptor.multisample.mask;
+    [constantValues setConstantValue:&mask
+                                type:MTLDataTypeUInt
+                             atIndex:SampleMaskFunctionConstantIndex];
   }
   NSError* error = nil;
   id<MTLFunction> function = [library newFunctionWithName:@"main0"
@@ -151,21 +160,22 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
     metalDescriptor.vertexFunction = [vertexShader->metalLibrary() newFunctionWithName:@"main0"];
   }
 
-  // Create fragment function from library, with optional sample mask injection
+  // Create fragment function from library, with the sample mask as a function constant.
   if (descriptor.fragment.module) {
     auto fragmentShader = std::static_pointer_cast<MetalShaderModule>(descriptor.fragment.module);
-    bool needsSampleMask = descriptor.multisample.mask != 0xFFFFFFFF;
-    if (needsSampleMask) {
-      // Sample-mask injection requires compiling modified GLSL, which is only possible with the
-      // removed runtime compiler. Precompiled metallibs cannot express a per-pipeline mask, so
-      // fail loudly instead of silently ignoring it.
-      LOGE("Metal pipeline creation error: sample mask requires runtime shader compilation");
+    const bool writesSampleMask = fragmentShader->hasSampleMaskOutput();
+    if (descriptor.multisample.mask != 0xFFFFFFFF && !writesSampleMask) {
+      // Metal has no fixed-function per-pipeline mask: the value only reaches a shader that
+      // declares the coverage output, so a module without one cannot honor it. Fail loudly
+      // instead of silently drawing with every sample enabled.
+      LOGE("Metal pipeline creation error: the fragment shader has no [[sample_mask]] output for "
+           "a non-default sample mask");
       [metalDescriptor.vertexFunction release];
       [metalDescriptor release];
       return false;
     }
     metalDescriptor.fragmentFunction =
-        NewFragmentFunction(fragmentShader->metalLibrary(), descriptor);
+        NewFragmentFunction(fragmentShader->metalLibrary(), descriptor, writesSampleMask);
   }
 
   if (metalDescriptor.vertexFunction == nil || metalDescriptor.fragmentFunction == nil) {

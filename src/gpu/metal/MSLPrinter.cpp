@@ -24,6 +24,7 @@
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
+#include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
 namespace {
@@ -40,7 +41,6 @@ const char* TypeName(SLType type) {
 void AppendUniformBlockOpen(std::string* out, const char* blockName, int) {
   StageText::AppendParts(out, {"struct ", blockName, " {\n"});
 }
-
 
 void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
   out->append(dialect.indent);
@@ -125,7 +125,8 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   const auto& uniforms = declarations.uniforms;
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  const char* uniformSource = isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
+  const char* uniformSource =
+      isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
 
   std::string out = {};
   out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
@@ -142,9 +143,9 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     if (!declarations.attributes.empty()) {
       StageText::AppendParts(&out, {"struct VertexAttributes {\n"});
       for (const auto& attribute : declarations.attributes) {
-        StageText::AppendParts(&out, {dialect.indent, TypeName(attribute.type), " ",
-                                      attribute.name, " [[attribute(",
-                                      std::to_string(attribute.location), ")]];\n"});
+        StageText::AppendParts(
+            &out, {dialect.indent, TypeName(attribute.type), " ", attribute.name, " [[attribute(",
+                   std::to_string(attribute.location), ")]];\n"});
       }
       out.append("};\n\n");
     }
@@ -186,12 +187,14 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
 
   // Metal's programmable blending wants the color as an output struct member and the fetched
   // destination as a separate [[color(0)]] input (the shape SPIRV-Cross emits); a single inout
-  // parameter compiles but its write never lands.
-  if (inputs.readsDestinationColor) {
-    StageText::AppendParts(&out, {"struct main0_out {\n", dialect.indent, "float4 ",
-                                  CUSTOM_COLOR_OUTPUT_NAME, " [[color(0)]];\n", "};\n\n"});
-  }
-  out.append(inputs.readsDestinationColor ? "fragment main0_out main0(" : "fragment float4 main0(");
+  // parameter compiles but its write never lands. The coverage member carries the pipeline's
+  // sample mask: Metal has no fixed-function alternative, so every fragment shader writes it.
+  StageText::AppendParts(&out, {"constant uint tgfxSampleMask [[function_constant(",
+                                std::to_string(SampleMaskFunctionConstantIndex), ")]];\n\n"});
+  StageText::AppendParts(
+      &out, {"struct main0_out {\n", dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME,
+             " [[color(0)]];\n", dialect.indent, "uint sample_mask [[sample_mask]];\n", "};\n\n"});
+  out.append("fragment main0_out main0(");
   out.append("FragmentIn in [[stage_in]]");
   if (!uniforms.empty() || !declarations.samplers.empty()) {
     out.append(", ");
@@ -207,23 +210,21 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     out.append(", float4 tgfx_DstColor [[color(0)]]");
   }
   out.append(") {\n");
+  StageText::AppendParts(&out, {dialect.indent, "main0_out out = {};\n"});
   if (inputs.readsDestinationColor) {
-    StageText::AppendParts(&out, {dialect.indent, "main0_out out = {};\n", dialect.indent,
-                                  "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = tgfx_DstColor;\n"});
+    StageText::AppendParts(
+        &out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = tgfx_DstColor;\n"});
   } else {
-    StageText::AppendParts(&out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME,
-                                  " = float4(0.0);\n"});
+    StageText::AppendParts(
+        &out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = float4(0.0);\n"});
   }
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
   StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
   out.append(inputs.body);
-  if (inputs.readsDestinationColor) {
-    StageText::AppendParts(&out, {dialect.indent, "out.", CUSTOM_COLOR_OUTPUT_NAME, " = ",
-                                  CUSTOM_COLOR_OUTPUT_NAME, ";\n", dialect.indent,
-                                  "return out;\n"});
-  } else {
-    StageText::AppendParts(&out, {dialect.indent, "return ", CUSTOM_COLOR_OUTPUT_NAME, ";\n"});
-  }
+  StageText::AppendParts(
+      &out,
+      {dialect.indent, "out.", CUSTOM_COLOR_OUTPUT_NAME, " = ", CUSTOM_COLOR_OUTPUT_NAME, ";\n",
+       dialect.indent, "out.sample_mask = tgfxSampleMask;\n", dialect.indent, "return out;\n"});
   out.append("}\n");
   return out;
 }
