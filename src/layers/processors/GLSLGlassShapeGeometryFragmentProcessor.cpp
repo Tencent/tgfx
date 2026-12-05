@@ -43,7 +43,7 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the whole shape computation (SDF, edge band, offset
   // distance, corner compensation, direction blend) lives in the two shared functions, and the
   // compile-time shape choice picks the one this draw uses.
-  if (!RequireInputOutput(args)) {
+  if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
   auto ir = args.irBuilder;

@@ -58,7 +58,7 @@ GLSLRectEffect::GLSLRectEffect(const Rect& localRect, const Matrix& deviceToLoca
 }
 
 void GLSLRectEffect::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(args)) {
+  if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
   auto ir = args.irBuilder;

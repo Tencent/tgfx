@@ -108,7 +108,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
                             &offsetName);
     ir->SetStage(ShaderStage::Fragment);
     if (hasColors) {
-      emitOutputColorIR(args, colorVar.value());
+      emitOutputColorIR(args.irBuilder, args.colorOutput, colorVar.value());
     } else {
       const auto color4 = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
       const auto colorOutput = args.colorOutput;
@@ -116,9 +116,9 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     if (aa == AAType::Coverage) {
       const auto coverageIn = coverageVar.value();
-      emitOutputCoverageIR(args, coverageIn, false);
+      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, coverageIn, false);
     } else {
-      emitOutputCoverageIR(args, one, false);
+      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, one, false);
     }
   }
 }

@@ -19,6 +19,7 @@
 #include "GLSLGlassRefractionFragmentProcessor.h"
 #include <cmath>
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/GlassRefractionOp.h"
 
 namespace tgfx {
@@ -52,7 +53,7 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   auto ir = args.irBuilder;
   const auto sampler = args.samplerValue((*args.textureSamplers)[0]);
-  const auto texCoordValue = args.fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  const auto texCoordValue = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
   if (sampler == INVALID_VALUE_ID || texCoordValue == INVALID_VALUE_ID) {
     ir->MarkFailed("the glass refraction inputs have no IR values");
     return;

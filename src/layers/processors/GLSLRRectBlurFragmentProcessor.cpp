@@ -21,6 +21,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/ShapeBlurRRectCoverageHighOp.h"
 #include "gpu/ops/ShapeBlurRRectCoverageLowOp.h"
 
@@ -56,7 +57,6 @@ GLSLRRectBlurFragmentProcessor::GLSLRRectBlurFragmentProcessor(const Point& half
 }
 
 void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   const auto halfSizeOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, HALF_SIZE_OVER_SIGMA);
@@ -72,7 +72,7 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  const auto coord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
   const auto halfSize = halfSizeOverSigmaValue;
   const auto corner = cornerOverSigmaValue;
   const bool highQuadrature = quadratureCount >= 8;

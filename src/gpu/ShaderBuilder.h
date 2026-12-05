@@ -22,11 +22,11 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "gpu/SamplerHandle.h"
 #include "gpu/SLType.h"
-#include "gpu/ir/ProgramIR.h"
+#include "gpu/SamplerHandle.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
+#include "gpu/ir/ProgramIR.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/ShaderStage.h"
 
@@ -105,17 +105,7 @@ class ShaderBuilder {
    */
   void addFeature(uint32_t featureBit, const std::string& extensionName);
 
-
-  /**
-   * Defines the clamped coordinate in the IR, statement for statement with the clamps the text
-   * emits. Without it a sampler that consumes the clamped name resolves nothing.
-   */
-  ValueID recordClampSubsetsIR(ValueID coordValue, ValueID strictSubset, ValueID drawSubset,
-                            const std::string& out);
-
   std::vector<std::string> shaderStrings;
-  int tempCallIndex = 0;
-  int clampedCoordIndex = 0;
   ProgramBuilder* programBuilder = nullptr;
   std::vector<ShaderVar> inputs;
   std::vector<ShaderVar> outputs;

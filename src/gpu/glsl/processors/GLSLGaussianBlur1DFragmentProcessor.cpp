@@ -21,6 +21,8 @@
 #include <cmath>
 #include <string>
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/ops/KernelWeightOp.h"
+#include "gpu/processors/Blur1DFragmentProcessor.h"
 #include "gpu/processors/ChildCoordTransform.h"
 
 namespace tgfx {
@@ -30,6 +32,77 @@ namespace {
 constexpr char TAP_STEP[] = "tapStep";
 constexpr char TAP_RADIUS[] = "tapRadius";
 constexpr char KERNEL_SLOT[] = "kernelSlot";
+
+// The vec4 slots tgfxKernelWeight declares: every parameter but the trailing offset. The loop
+// below spells one slot per parameter, so the caller's table and these spellings must agree.
+constexpr size_t TapKernelSlotCount = 17;
+
+static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
+              "the blur kernel table and tgfxKernelWeight must carry the same vec4 slot count");
+
+// The child evaluation the tap loop runs inside its loop body: one child emission at build time.
+struct TapChildEvaluator {
+  const FragmentProcessor* processor = nullptr;
+  FragmentProcessor::EmitArgs* args = nullptr;
+  size_t childIndex = 0;
+  const char* name = nullptr;
+
+  ValueID Emit(ValueID tapCoord) const {
+    return processor->emitChildIR(childIndex, name, *args, INVALID_VALUE_ID, tapCoord);
+  }
+};
+
+// The weighted tap loop: the gaussian blur family's slow path, expressed as a runtime loop over
+// one child evaluation. The loop body holds a single child emission (the child evaluator
+// callback fires once at build time inside the loop), so the IR stays as compact as the text
+// route's for loop.
+template <size_t SlotCount>
+ValueID emitWeightedTapLoop(ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep,
+                            ValueID radiusValue, const ValueID (&kernelSlots)[SlotCount],
+                            const TapChildEvaluator& childEvaluator) {
+  static_assert(SlotCount == TapKernelSlotCount,
+                "the blur tap loop passes one kernel slot per tgfxKernelWeight parameter");
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  // sum: the accumulator (a local, Load/Store semantics on both backends).
+  const auto sumVar =
+      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "blurTapSum");
+  const auto zero4 = ConstantVec4(ir, 0.0f);
+  ir->Assign({sumVar, ""}, zero4);
+  // i runs from -radius to +radius; the bound (radius uniform) is a float, the counter is int.
+  const auto radiusInt = ir->CreateConvert(radiusValue, SLType::Int);
+  const auto intZero = ir->CreateIntConstant(0);
+  const auto intOne = ir->CreateIntConstant(1);
+  const auto initValue = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusInt);
+  ProgramIRBuilder::ForScope tapLoop(ir, initValue, radiusInt, intOne, "blurTapIndex");
+  const auto indexValue = tapLoop.counter();
+  // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
+  const auto indexFloat = ir->CreateConvert(indexValue, SLType::Float);
+  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, tapStep, indexFloat);
+  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, baseCoord, scaled);
+  // The child evaluates once, at the tap coordinate.
+  const auto childValue = childEvaluator.Emit(tapCoordValue);
+  // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
+  // offset parameter is a float, so the loop counter converts first.
+  const auto weight =
+      KernelWeightOp::Emit(
+          ir, Value<Float4>::Make(ir, kernelSlots[0]), Value<Float4>::Make(ir, kernelSlots[1]),
+          Value<Float4>::Make(ir, kernelSlots[2]), Value<Float4>::Make(ir, kernelSlots[3]),
+          Value<Float4>::Make(ir, kernelSlots[4]), Value<Float4>::Make(ir, kernelSlots[5]),
+          Value<Float4>::Make(ir, kernelSlots[6]), Value<Float4>::Make(ir, kernelSlots[7]),
+          Value<Float4>::Make(ir, kernelSlots[8]), Value<Float4>::Make(ir, kernelSlots[9]),
+          Value<Float4>::Make(ir, kernelSlots[10]), Value<Float4>::Make(ir, kernelSlots[11]),
+          Value<Float4>::Make(ir, kernelSlots[12]), Value<Float4>::Make(ir, kernelSlots[13]),
+          Value<Float4>::Make(ir, kernelSlots[14]), Value<Float4>::Make(ir, kernelSlots[15]),
+          Value<Float4>::Make(ir, kernelSlots[16]), Value<Float1>::Make(ir, indexFloat))
+          .id();
+  const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
+  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
+  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);
+  ir->Assign({sumVar, ""}, newSum);
+  return sumVar;
+}
 }  // namespace
 
 // Returns the shader expression for sampling the child at a coord offset by the gaussian kernel.

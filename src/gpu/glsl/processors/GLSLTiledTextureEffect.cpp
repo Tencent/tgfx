@@ -21,6 +21,7 @@
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/AlphaModulateOp.h"
 #include "gpu/ops/MulAlphaOp.h"
 #include "gpu/ops/tiled/ClampSubsetOp.h"
@@ -290,7 +291,6 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
 }
 
 void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // The view is not ready: the read contributes nothing, but the stage still owes its output a
@@ -300,7 +300,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     }
     return;
   }
-  auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto texCoordValue = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
   if (args.coordinateOverride != INVALID_VALUE_ID) {
     texCoordValue = args.coordinateOverride;
   }

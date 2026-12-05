@@ -18,30 +18,44 @@
 
 #pragma once
 
-#include <functional>
 #include <string>
-#include "gpu/ShaderVar.h"
+#include "core/utils/Log.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/ops/KernelWeight2Op.h"
-#include "gpu/ops/KernelWeightOp.h"
 #include "gpu/ops/TransformPositionOp.h"
-#include "gpu/processors/Blur1DFragmentProcessor.h"
-#include "gpu/processors/FragmentProcessor.h"
-#include "gpu/processors/GeometryProcessor.h"
 
 namespace tgfx {
 
 /// The shared IR emission templates: the statement shapes every processor used to copy by hand.
 /// One place per template, so a change (a new uniform, a type fix) lands once instead of N times.
 
+/// The IR-side view of one emission: the builder and the input/output values a processor must have
+/// before its body runs. The text builder and the program builder are absent on purpose, so a
+/// template that only produces IR does not need the emission arguments of a processor class.
+struct IRInputs {
+  ProgramIRBuilder* ir = nullptr;
+  ValueID input = INVALID_VALUE_ID;
+  ValueID output = INVALID_VALUE_ID;
+};
+
+/// The IR view of an emission's arguments: any type carrying the three fields works, so the
+/// templates here never need a processor's argument class.
+template <typename Args>
+inline IRInputs InputsOf(const Args& args) {
+  return {args.irBuilder, args.inputValue, args.outputValue};
+}
+
 /// The shared entry guard of a fragment processor's emission: the input and output values must be
 /// present before the body can run.
-inline bool RequireInputOutput(FragmentProcessor::EmitArgs& args) {
-  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("input or output value");
+inline bool RequireInputOutput(const IRInputs& inputs) {
+  if (inputs.ir == nullptr) {
+    LOGE("the emission has no IR builder");
+    return false;
+  }
+  if (inputs.input == INVALID_VALUE_ID || inputs.output == INVALID_VALUE_ID) {
+    inputs.ir->ReportMissing("input or output value");
     return false;
   }
   return true;
@@ -188,8 +202,7 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
 
 /// Emits the fragment color output: the source (a uniform or a varying name) becomes the stage's
 /// output color. The caller selects the source kind; the shape is identical either way.
-inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceValue) {
-  auto ir = args.irBuilder;
+inline void emitOutputColorIR(ProgramIRBuilder* ir, ValueID outputValue, ValueID sourceValue) {
   if (ir == nullptr) {
     return;
   }
@@ -197,13 +210,12 @@ inline void emitOutputColorIR(GeometryProcessor::EmitArgs& args, ValueID sourceV
     ir->ReportMissing("geometry color output value");
     return;
   }
-  ir->StoreOutput(args.colorOutput, sourceValue);
+  ir->StoreOutput(outputValue, sourceValue);
 }
 
 /// Emits the fragment coverage output as vec4: a scalar source is splatted, a vec4 passes through.
-inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID value,
+inline void emitOutputCoverageIR(ProgramIRBuilder* ir, ValueID outputValue, ValueID value,
                                  bool valueIsFloat4) {
-  auto ir = args.irBuilder;
   if (ir == nullptr) {
     return;
   }
@@ -215,130 +227,8 @@ inline void emitOutputCoverageIR(GeometryProcessor::EmitArgs& args, ValueID valu
   if (!valueIsFloat4) {
     coverage4 = ir->CreateConstruct(SLType::Float4, {value, value, value, value});
   }
-  ir->StoreOutput(args.coverageOutput, coverage4);
+  ir->StoreOutput(outputValue, coverage4);
 }
 
-// The weighted tap loop: the gaussian blur family's slow path, expressed as a runtime loop over
-// one child evaluation. The loop body holds a single child emission (the child evaluator
-// callback fires once at build time inside the loop), so the IR stays as compact as the text
-// route's for loop.
-/// The child evaluation a tap loop runs inside its loop body: one child emission at build time.
-/// The context carries the owning processor because the child emission is a member call, and it
-/// describes the child by index and debug name so both blur paths share one definition.
-struct TapChildEvaluator {
-  const FragmentProcessor* processor = nullptr;
-  FragmentProcessor::EmitArgs* args = nullptr;
-  size_t childIndex = 0;
-  const char* name = nullptr;
-
-  ValueID Emit(ValueID tapCoord) const {
-    return processor->emitChildIR(childIndex, name, *args, INVALID_VALUE_ID, tapCoord);
-  }
-};
-
-// The vec4 slots tgfxKernelWeight declares: every parameter but the trailing offset. The loop
-// below spells one slot per parameter, so the caller's table and these spellings must agree.
-inline constexpr size_t TapKernelSlotCount = 17;
-
-static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
-              "the blur kernel table and tgfxKernelWeight must carry the same vec4 slot count");
-
-template <size_t SlotCount>
-inline ValueID emitWeightedTapLoop(ProgramIRBuilder* ir, ValueID baseCoord, ValueID tapStep,
-                                   ValueID radiusValue, const ValueID (&kernelSlots)[SlotCount],
-                                   const TapChildEvaluator& childEvaluator) {
-  static_assert(SlotCount == TapKernelSlotCount,
-                "the blur tap loop passes one kernel slot per tgfxKernelWeight parameter");
-  if (ir == nullptr) {
-    return INVALID_VALUE_ID;
-  }
-  // sum: the accumulator (a local, Load/Store semantics on both backends).
-  const auto sumVar =
-      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "blurTapSum");
-  const auto zero4 = ConstantVec4(ir, 0.0f);
-  ir->Assign({sumVar, ""}, zero4);
-  // i runs from -radius to +radius; the bound (radius uniform) is a float, the counter is int.
-  const auto radiusInt = ir->CreateConvert(radiusValue, SLType::Int);
-  const auto intZero = ir->CreateIntConstant(0);
-  const auto intOne = ir->CreateIntConstant(1);
-  const auto initValue = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusInt);
-  ProgramIRBuilder::ForScope tapLoop(ir, initValue, radiusInt, intOne, "blurTapIndex");
-  const auto indexValue = tapLoop.counter();
-  // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
-  const auto indexFloat = ir->CreateConvert(indexValue, SLType::Float);
-  const auto scaled = ir->CreateBinary(IRBinaryOp::Mul, tapStep, indexFloat);
-  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, baseCoord, scaled);
-  // The child evaluates once, at the tap coordinate.
-  const auto childValue = childEvaluator.Emit(tapCoordValue);
-  // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
-  // offset parameter is a float, so the loop counter converts first.
-  const auto weight =
-      KernelWeightOp::Emit(
-          ir, Value<Float4>::Make(ir, kernelSlots[0]), Value<Float4>::Make(ir, kernelSlots[1]),
-          Value<Float4>::Make(ir, kernelSlots[2]), Value<Float4>::Make(ir, kernelSlots[3]),
-          Value<Float4>::Make(ir, kernelSlots[4]), Value<Float4>::Make(ir, kernelSlots[5]),
-          Value<Float4>::Make(ir, kernelSlots[6]), Value<Float4>::Make(ir, kernelSlots[7]),
-          Value<Float4>::Make(ir, kernelSlots[8]), Value<Float4>::Make(ir, kernelSlots[9]),
-          Value<Float4>::Make(ir, kernelSlots[10]), Value<Float4>::Make(ir, kernelSlots[11]),
-          Value<Float4>::Make(ir, kernelSlots[12]), Value<Float4>::Make(ir, kernelSlots[13]),
-          Value<Float4>::Make(ir, kernelSlots[14]), Value<Float4>::Make(ir, kernelSlots[15]),
-          Value<Float4>::Make(ir, kernelSlots[16]), Value<Float1>::Make(ir, indexFloat))
-          .id();
-  const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
-  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
-  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);
-  ir->Assign({sumVar, ""}, newSum);
-  return sumVar;
-}
-
-/// The gaussian blur 2D slow path: two nested runtime loops over one child evaluation. The child
-/// fires once inside the double loop body (its coordinate is the tap the loops update); the
-/// weights come from the caller's kernel axis uniforms, so the call is built directly rather than
-/// through the generated Emit (which would declare its own slot uniforms).
-inline ValueID emitWeightedTapLoop2D(ProgramIRBuilder* ir, ValueID radiusXValue,
-                                     ValueID radiusYValue, ValueID stepXValue, ValueID stepYValue,
-                                     ValueID originValue, ValueID kernelX0, ValueID kernelX1,
-                                     ValueID kernelY0, ValueID kernelY1,
-                                     const TapChildEvaluator& childEvaluator) {
-  if (ir == nullptr) {
-    return INVALID_VALUE_ID;
-  }
-  const auto sumVar =
-      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "blur2DTapSum");
-  const auto zero4 = ConstantVec4(ir, 0.0f);
-  ir->Assign({sumVar, ""}, zero4);
-  const auto intZero = ir->CreateIntConstant(0);
-  const auto intOne = ir->CreateIntConstant(1);
-  // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
-  // j form plus early break folds to the same taps: out-of-range weights read as zero).
-  const auto initY = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusYValue);
-  ProgramIRBuilder::ForScope yLoop(ir, initY, radiusYValue, intOne, "blur2DY");
-  const auto yIndex = yLoop.counter();
-  const auto yFloat = ir->CreateConvert(yIndex, SLType::Float);
-  const auto weightY =
-      KernelWeight2Op::Emit(ir, Value<Float4>::Make(ir, kernelY0),
-                            Value<Float4>::Make(ir, kernelY1), Value<Float1>::Make(ir, yFloat))
-          .id();
-  const auto initX = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusXValue);
-  ProgramIRBuilder::ForScope xLoop(ir, initX, radiusXValue, intOne, "blur2DX");
-  const auto xIndex = xLoop.counter();
-  const auto xFloat = ir->CreateConvert(xIndex, SLType::Float);
-  const auto weightX =
-      KernelWeight2Op::Emit(ir, Value<Float4>::Make(ir, kernelX0),
-                            Value<Float4>::Make(ir, kernelX1), Value<Float1>::Make(ir, xFloat))
-          .id();
-  // tapCoord = origin + stepX * float(x) + stepY * float(y) — updated each iteration.
-  const auto xStep = ir->CreateBinary(IRBinaryOp::Mul, stepXValue, xFloat);
-  const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, stepYValue, yFloat);
-  const auto stepped = ir->CreateBinary(IRBinaryOp::Add, xStep, yStep);
-  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, originValue, stepped);
-  const auto childValue = childEvaluator.Emit(tapCoordValue);
-  const auto weight = ir->CreateBinary(IRBinaryOp::Mul, weightX, weightY);
-  const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
-  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
-  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);
-  ir->Assign({sumVar, ""}, newSum);
-  return sumVar;
-}
 
 }  // namespace tgfx

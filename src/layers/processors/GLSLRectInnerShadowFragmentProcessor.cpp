@@ -20,6 +20,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/ShapeBlurRectCoverageOp.h"
 #include "gpu/ops/ShapeMaskCoverageOp.h"
 #include "gpu/ops/ShapeMaskRectSDFOp.h"
@@ -50,7 +51,6 @@ GLSLRectInnerShadowFragmentProcessor::GLSLRectInnerShadowFragmentProcessor(
 }
 
 void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
 
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
@@ -58,8 +58,8 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto shadowHalfSizeValue = FragmentUniform<Float2>(args.irBuilder, SHADOW_HALF_SIZE);
   const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
 
-  const auto shadowCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  const auto maskCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[1]);
+  const auto shadowCoord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
+  const auto maskCoord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[1]);
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.

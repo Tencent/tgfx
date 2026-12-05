@@ -19,7 +19,9 @@
 #include "GLSLTextureEffect.h"
 #include <unordered_map>
 #include "gpu/ProgramBuilder.h"
+#include "gpu/ShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/AlphaModulateOp.h"
 #include "gpu/ops/MulAlphaOp.h"
 #include "gpu/ops/RGBAAACombineOp.h"
@@ -175,7 +177,6 @@ void GLSLTextureEffect::emitCode(EmitArgs& args) const {
 }
 
 void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   auto programBuilder = args.programBuilder;
   if (args.textureSamplers == nullptr || args.textureSamplers->count() == 0) {
     // The sampler the processor declares was not registered by the install walk: the tree and
@@ -186,7 +187,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     return;
   }
   auto& textureSampler = (*args.textureSamplers)[0];
-  auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto texCoordValue = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
   if (args.coordinateOverride != INVALID_VALUE_ID) {
     texCoordValue = args.coordinateOverride;
   }
@@ -200,11 +201,12 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     // The clamps are composed before the read, strict first and then the draw subset, the order the
     // text route applied them. The sample itself only ever sees the final coordinate.
     const auto finalCoordValue =
-        fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
+        ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     bool recorded = false;
-    const auto readValue =
-        fragBuilder->readTexture(textureSampler, finalCoordValue, &recorded, args.irBuilder,
-                                 args.samplerValue(textureSampler));
+    const auto readValue = ReadTextureIR(
+        args.irBuilder,
+        ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(textureSampler)),
+        finalCoordValue, args.samplerValue(textureSampler), &recorded);
     if (args.outputValue != INVALID_VALUE_ID && readValue != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
       // IR must record the same call or the printed body skips the modulation entirely.
@@ -221,11 +223,12 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     return;
   }
   const auto finalCoordValue =
-      fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
+      ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
   bool recorded = false;
-  const auto readValue =
-      fragBuilder->readTexture(textureSampler, finalCoordValue, &recorded, args.irBuilder,
-                               args.samplerValue(textureSampler));
+  const auto readValue = ReadTextureIR(
+      args.irBuilder,
+      ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(textureSampler)),
+      finalCoordValue, args.samplerValue(textureSampler), &recorded);
   if (alphaStart != Point::Zero()) {
     if (args.outputValue == INVALID_VALUE_ID || readValue == INVALID_VALUE_ID) {
       args.irBuilder->ReportMissing("output value");
@@ -280,11 +283,10 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
 }
 
 void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   auto programBuilder = args.programBuilder;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  auto texCoordValue = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto texCoordValue = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
   // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
   if (args.coordinateOverride != INVALID_VALUE_ID) {
     texCoordValue = args.coordinateOverride;
@@ -296,7 +298,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
   const auto finalCoordValue =
-      fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
+      ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
   // The plane samples accumulate into two shared locals created here: the three-channel yuv and
   // the alpha plane. Every plane write and the operator read share these values, so the names
   // stay printing labels only.
@@ -307,12 +309,12 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   const YUVPlaneReader reader{&args, &textureSamplers, programBuilder};
   reader.Record(0, finalCoordValue, yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
+    auto chromaCoord = ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(1, chromaCoord, yuvBase, "r", "y");
-    chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
+    chromaCoord = ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(2, chromaCoord, yuvBase, "r", "z");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    auto chromaCoord = fragBuilder->clampToSubsets(texCoordValue, strictSubsetValue, subsetValue);
+    auto chromaCoord = ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(1, chromaCoord, yuvBase, "ra", "yz");
   }
   const auto mat3Uniform = FragmentUniform(args.irBuilder, MAT3_COLOR_CONVERSION, SLType::Float3x3);

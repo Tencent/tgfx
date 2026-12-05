@@ -53,7 +53,7 @@ GLSLDualIntervalGradientColorizer::GLSLDualIntervalGradientColorizer(Color scale
 }
 
 void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(args)) {
+  if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
   const auto t =

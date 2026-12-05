@@ -40,33 +40,6 @@ void FragmentShaderBuilder::declareCustomOutputColor() {
   outputs.emplace_back(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, typeModifier);
 }
 
-ValueID FragmentShaderBuilder::clampToSubsets(ValueID coordValue, ValueID strictSubset,
-                                              ValueID drawSubset) {
-  if (strictSubset == INVALID_VALUE_ID && drawSubset == INVALID_VALUE_ID) {
-    return coordValue;
-  }
-  const std::string out = "clampedCoord" + std::to_string(clampedCoordIndex++);
-  return recordClampSubsetsIR(coordValue, strictSubset, drawSubset, out);
-}
-
-ValueID FragmentShaderBuilder::readTexture(SamplerHandle handle, ValueID coordValue, bool* recorded,
-                                           ProgramIRBuilder* irBuilder, ValueID samplerValue) {
-  if (recorded != nullptr) {
-    *recorded = false;
-  }
-  auto sampler = programBuilder->samplerVariable(handle);
-  const int swizzleCode = ReadSwizzleCode(programBuilder->samplerSwizzle(handle));
-  const std::string temp = "tgfxRead" + std::to_string(tempCallIndex++);
-  if (irBuilder == nullptr || samplerValue == INVALID_VALUE_ID || coordValue == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  const auto value = irBuilder->CreateTextureSample(samplerValue, coordValue, temp, swizzleCode);
-  if (recorded != nullptr) {
-    *recorded = value != INVALID_VALUE_ID;
-  }
-  return value;
-}
-
 void FragmentShaderBuilder::onBeforeChildProcEmitCode(const FragmentProcessor* child) const {
   programBuilder->enterProcessorScope(child);
 }
@@ -75,31 +48,4 @@ void FragmentShaderBuilder::onAfterChildProcEmitCode() const {
   programBuilder->leaveProcessorScope();
 }
 
-ValueID FragmentShaderBuilder::emitPerspTextCoord(const CoordValue& coordVar) {
-  if (coordVar.type() == SLType::Float2) {
-    return coordVar.value();
-  }
-  if (coordVar.type() == SLType::Float3) {
-    const std::string perspCoordName = "persp_" + coordVar.name();
-    // The IR definition of the projection: without it a sampler that consumes this coordinate
-    // registers an undefined value (the class of unresolved-name failures).
-    const auto sourceValue = coordVar.value();
-    if (sourceValue == INVALID_VALUE_ID) {
-      return INVALID_VALUE_ID;
-    }
-    auto& ir = programBuilder->programIRBuilder();
-    const auto xy = ir.CreateSwizzle(sourceValue, "xy");
-    const auto z = ir.CreateSwizzle(sourceValue, "z");
-    const auto projected = ir.CreateBinary(IRBinaryOp::Div, xy, z);
-    const auto perspValue =
-        ir.InternValue(perspCoordName, SLType::Float2, Precision::High, IRValueKind::Local);
-    if (perspValue == INVALID_VALUE_ID) {
-      return INVALID_VALUE_ID;
-    }
-    ir.Assign({perspValue, ""}, projected);
-    return perspValue;
-  }
-  DEBUG_ASSERT(false);
-  return INVALID_VALUE_ID;
-}
 }  // namespace tgfx

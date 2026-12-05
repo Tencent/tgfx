@@ -32,7 +32,7 @@ GLSLSingleIntervalGradientColorizer::GLSLSingleIntervalGradientColorizer(Color s
 }
 
 void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(args)) {
+  if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
   const auto t =

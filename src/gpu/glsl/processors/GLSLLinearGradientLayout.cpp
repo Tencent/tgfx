@@ -18,6 +18,7 @@
 
 #include "GLSLLinearGradientLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/LinearGradientOp.h"
 
 namespace tgfx {
@@ -30,12 +31,11 @@ GLSLLinearGradientLayout::GLSLLinearGradientLayout(Matrix matrix) : LinearGradie
 }
 
 void GLSLLinearGradientLayout::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
-    const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+    const auto coord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
     const auto t = LinearGradientOp::Emit(ir, Value<Float2>::Make(ir, coord));
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);

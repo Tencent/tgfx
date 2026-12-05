@@ -28,7 +28,7 @@ PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::M
 }
 
 void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(args)) {
+  if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
   const auto result =

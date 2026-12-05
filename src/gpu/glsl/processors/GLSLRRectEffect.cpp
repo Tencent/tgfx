@@ -60,7 +60,7 @@ GLSLRRectEffect::GLSLRRectEffect(const Rect& localRect, const std::array<Point, 
 }
 
 void GLSLRRectEffect::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(args)) {
+  if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
   auto ir = args.irBuilder;

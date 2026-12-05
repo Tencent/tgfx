@@ -60,8 +60,8 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     const auto one = ir->CreateConstant(1.0f);
     ir->SetStage(ShaderStage::Fragment);
-    emitOutputColorIR(args, colorUniform);
-    emitOutputCoverageIR(args, one, false);
+    emitOutputColorIR(args.irBuilder, args.colorOutput, colorUniform);
+    emitOutputCoverageIR(args.irBuilder, args.coverageOutput, one, false);
   }
 }
 

@@ -117,7 +117,7 @@ GLSLUnrolledBinaryGradientColorizer::GLSLUnrolledBinaryGradientColorizer(
 }
 
 void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(args)) {
+  if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
   auto* ir = args.irBuilder;

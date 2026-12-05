@@ -38,33 +38,11 @@ class FragmentShaderBuilder : public ShaderBuilder {
     addFeature(PrivateFeature::FramebufferFetch, extensionName);
   }
 
-  /**
-   * Reads one sampler at the coordinate value. The read becomes a typed TextureSample value in the
-   * IR and its id is returned. The coordinate must already be clamped to the draw and strict
-   * subsets; this call does not compose any clamp of its own.
-   */
-  ValueID readTexture(SamplerHandle handle, ValueID coordValue, bool* recorded,
-                      ProgramIRBuilder* irBuilder = nullptr,
-                      ValueID samplerValue = INVALID_VALUE_ID);
-
   void onBeforeChildProcEmitCode(const FragmentProcessor* child) const;
 
   void onAfterChildProcEmitCode() const;
 
   void declareCustomOutputColor();
-
-  /**
-   * Registers the perspective divide of a projective texture coordinate in the IR and returns the
-   * resulting 2D coordinate value. A Float2 coordinate needs no division and is returned unchanged.
-   */
-  ValueID emitPerspTextCoord(const CoordValue& coordVar);
-
-  /**
-   * Registers the subset clamps that precede a texture read: the strict-constraint clamp when
-   * extraSubset names a variable, then the draw-level subset clamp when subset names one.
-   * Returns the clamped coordinate value (the input value when no clamp applies).
-   */
-  ValueID clampToSubsets(ValueID coordValue, ValueID strictSubset, ValueID drawSubset);
 
  protected:
   virtual std::string colorOutputName() = 0;

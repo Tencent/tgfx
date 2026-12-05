@@ -18,6 +18,7 @@
 
 #include "GLSLConicGradientLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/ConicGradientOp.h"
 
 namespace tgfx {
@@ -32,12 +33,11 @@ GLSLConicGradientLayout::GLSLConicGradientLayout(Matrix matrix, float bias, floa
 }
 
 void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   // The IR route: the angle position through the shared function, splatted to vec4.
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
     const auto coord =
-        Value<Float2>::Make(ir, fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]));
+        Value<Float2>::Make(ir, EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]));
     const auto t =
         ConicGradientOp::Emit(ir, coord, FragmentUniform<Float1>(ir, ConicGradientOp::bias),
                               FragmentUniform<Float1>(ir, ConicGradientOp::scale));

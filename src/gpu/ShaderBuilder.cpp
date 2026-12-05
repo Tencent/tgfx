@@ -44,27 +44,6 @@ void ShaderBuilder::setPrecisionQualifier(const std::string& precision) {
   shaderStrings[Type::PrecisionQualifier] = precision;
 }
 
-ValueID ShaderBuilder::recordClampSubsetsIR(ValueID coordValue, ValueID strictSubset,
-                                            ValueID drawSubset, const std::string& out) {
-  auto& ir = programBuilder->programIRBuilder();
-  if (coordValue == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  const auto outValue = ir.InternValue(out, SLType::Float2, Precision::High, IRValueKind::Local);
-  if (outValue == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  ValueID current = coordValue;
-  if (strictSubset != INVALID_VALUE_ID) {
-    current = ir.CreateCall(OperatorID::ClampSubset, {current, strictSubset}, out);
-  }
-  if (drawSubset != INVALID_VALUE_ID) {
-    current = ir.CreateCall(OperatorID::ClampSubset, {current, drawSubset}, out);
-  }
-  ir.Assign({outValue, ""}, current);
-  return outValue;
-}
-
 int ShaderBuilder::ReadSwizzleCode(const Swizzle& swizzle) {
   if (swizzle == Swizzle::RGBA()) {
     return 0;
@@ -107,6 +86,5 @@ void ShaderBuilder::finalize() {
   shaderStrings[Type::VersionDecl] = shaderCaps->versionDeclString;
   finalized = true;
 }
-
 
 }  // namespace tgfx

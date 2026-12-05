@@ -20,6 +20,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/ShapeBlurRectCoverageOp.h"
 
 namespace tgfx {
@@ -45,7 +46,6 @@ GLSLRectBlurFragmentProcessor::GLSLRectBlurFragmentProcessor(const Point& halfSi
 }
 
 void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   const auto halfSizeOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, HALF_SIZE_OVER_SIGMA);
@@ -60,7 +60,7 @@ void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto coord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  const auto coord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
   const auto halfSize = halfSizeOverSigmaValue;
   const auto coverage =
       ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, coord), halfSize).id();

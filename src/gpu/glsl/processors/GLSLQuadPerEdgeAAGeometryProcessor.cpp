@@ -75,15 +75,15 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->SetStage(ShaderStage::Fragment);
     if (aa == AAType::Coverage) {
       const auto coverageIn = coverageVar.value();
-      emitOutputCoverageIR(args, coverageIn, false);
+      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, coverageIn, false);
     } else {
       const auto one = ir->CreateConstant(1.0f);
-      emitOutputCoverageIR(args, one, false);
+      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, one, false);
     }
     if (commonColor.has_value()) {
       ir->StoreOutput(args.colorOutput, colorUniformValue);
     } else {
-      emitOutputColorIR(args, colorVar.value());
+      emitOutputColorIR(args.irBuilder, args.colorOutput, colorVar.value());
     }
   }
 }
