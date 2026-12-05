@@ -49,10 +49,6 @@ class GlobalCache {
   explicit GlobalCache(Context* context);
 
   /**
-   * Finds a program in the cache by its key. Returns nullptr if no program is found. The program
-   * will be kept alive for the lifetime of the GlobalCache.
-   */
-  /**
    * Returns a shared 1x1 white texture used to pad texture bindings a precompiled kernel declares
    * but the draw does not supply (e.g. an absent device mask). The guarded shader path never
    * samples it, so the content is irrelevant.
@@ -64,6 +60,10 @@ class GlobalCache {
    */
   std::shared_ptr<Sampler> getOrCreateDummySampler();
 
+  /**
+   * Finds a program in the cache by its key. Returns nullptr if no program is found. The program
+   * will be kept alive for the lifetime of the GlobalCache.
+   */
   std::shared_ptr<Program> findProgram(const BytesKey& programKey);
 
   /**

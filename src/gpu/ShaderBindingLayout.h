@@ -38,11 +38,12 @@ inline constexpr char FragmentUniformBlockName[] = "FragmentUniformBlock";
 inline constexpr char COLOR[] = "Color";
 inline constexpr char MATRIX[] = "Matrix";
 
-// Descriptor set indices. The runtime pipelines build exactly three descriptor sets / bind groups
-// (one per uniform block plus one for the textures), so every shader form must declare its
-// resources in the same three sets: vertex UBO in set 0, fragment UBO in set 1, textures in set 2.
-// Changing a value changes the resource layout every compiled shader was built against, so it is
-// a bundle format change too: bump the bundle version when that happens.
+// Descriptor set indices. The runtime pipelines build the same three descriptor sets / bind groups
+// for every shader form (one per uniform block plus one for the textures): vertex UBO in set 0,
+// fragment UBO in set 1, textures in set 2. The framebuffer-fetch variants add the subpass input
+// in a fourth set (see FBF_INPUT_ATTACHMENT_SET below). Changing a value changes the resource
+// layout every compiled shader was built against, so it is a bundle format change too: bump the
+// bundle version when that happens.
 inline constexpr int VERTEX_UBO_DESCRIPTOR_SET = 0;
 inline constexpr int FRAGMENT_UBO_DESCRIPTOR_SET = 1;
 inline constexpr int TEXTURE_DESCRIPTOR_SET = 2;

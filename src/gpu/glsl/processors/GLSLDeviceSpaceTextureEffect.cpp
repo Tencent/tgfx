@@ -26,8 +26,6 @@
 
 namespace tgfx {
 namespace {
-// The uniform names the IR registers and the uploads write: one spelling per name, so the
-// declaration and the upload can never drift apart.
 constexpr char DEVICE_COORD_MATRIX[] = "DeviceCoordMatrix";
 }  // namespace
 

@@ -27,8 +27,6 @@
 
 namespace tgfx {
 namespace {
-// The uniform names the IR registers and the uploads write: one spelling per name, so the
-// declaration and the upload can never drift apart.
 constexpr char HALF_SIZE_OVER_SIGMA[] = "HalfSizeOverSigma";
 constexpr char CORNER_OVER_SIGMA[] = "CornerOverSigma";
 }  // namespace

@@ -312,7 +312,7 @@ class FragmentProcessor : public Processor {
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;
 
   /**
-   * The IR-aware child emission: same child scoping and mangling as emitChild above, plus the
+   * The IR-aware child emission: same child scoping and mangling as internalEmitChild, plus the
    * value wiring. inputColorValue is the parent-side value the child's input resolves to;
    * INVALID_VALUE_ID uses the parent's input value. coordinateOverride replaces the child's own
    * first transformed coordinate; INVALID_VALUE_ID keeps it. Returns the child's output value id.

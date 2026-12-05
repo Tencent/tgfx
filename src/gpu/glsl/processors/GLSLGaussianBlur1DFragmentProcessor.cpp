@@ -27,8 +27,6 @@
 
 namespace tgfx {
 namespace {
-// The uniform names the IR registers and the uploads write: one spelling per name, so the
-// declaration and the upload can never drift apart.
 constexpr char TAP_STEP[] = "tapStep";
 constexpr char TAP_RADIUS[] = "tapRadius";
 constexpr char KERNEL_SLOT[] = "kernelSlot";

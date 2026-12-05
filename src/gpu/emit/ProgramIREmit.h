@@ -71,7 +71,8 @@ inline ValueID Add(ProgramIRBuilder* ir, ValueID left, ValueID right) {
   return ir->CreateBinary(IRBinaryOp::Add, left, right);
 }
 
-/// The product of two values; a vector times a scalar splats the scalar first.
+/// The product of two values. A vector times a scalar keeps its operand order: the text backends
+/// spell it `*` and SPIR-V selects OpVectorTimesScalar, so neither side is splatted.
 inline ValueID Mul(ProgramIRBuilder* ir, ValueID left, ValueID right) {
   return ir->CreateBinary(IRBinaryOp::Mul, left, right);
 }

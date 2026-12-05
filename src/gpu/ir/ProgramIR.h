@@ -156,10 +156,10 @@ inline std::string SwizzleText(const SwizzleMask& mask) {
   return text;
 }
 
-/// One typed expression. Values are always referenced by ValueID; the constant payload is kept as
-/// IEEE-754 bits so text backends cannot lose precision before they format it.
 // ---- The per-kind payloads: each expression kind carries its operands and only its own facts.
 // ----
+// Values are always referenced by ValueID; the constant payload keeps IEEE-754 bits so a text
+// backend cannot lose precision before it formats them.
 /// The bit pattern of a float constant (FloatBits of the value). The float and int constants are
 /// separate payload types so the expression kind follows from the payload alone.
 struct FloatConstantData {

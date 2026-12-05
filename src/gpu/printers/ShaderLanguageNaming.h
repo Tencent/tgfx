@@ -189,8 +189,6 @@ inline std::map<std::string, std::string> LoadMSLImplCallNames() {
         list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
     // The bundle stores each function with a trailing newline, so the last entry arrives with it:
     // a name carrying whitespace would never match the call site's spelling.
-    // The bundle stores each function with a trailing newline, so the last entry arrives with it:
-    // a name carrying whitespace would never match the call site's spelling.
     const auto first = entry.find_first_not_of(" \t\r\n");
     const auto last = entry.find_last_not_of(" \t\r\n");
     if (first != std::string::npos) {

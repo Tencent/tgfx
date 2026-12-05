@@ -24,8 +24,6 @@
 
 namespace tgfx {
 namespace {
-// The uniform names the IR registers and the uploads write: one spelling per name, so the
-// declaration and the upload can never drift apart.
 constexpr char LEFT_BORDER_COLOR[] = "leftBorderColor";
 constexpr char RIGHT_BORDER_COLOR[] = "rightBorderColor";
 }  // namespace

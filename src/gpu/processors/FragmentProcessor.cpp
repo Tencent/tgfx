@@ -163,42 +163,27 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
   const auto childProc = childProcessor(childIndex);
   fragBuilder->onBeforeChildProcEmitCode(childProc);  // call first so mangleString is updated
   auto programInfo = fragBuilder->getProgramInfo();
-  // Prepare a mangled input color variable if the default is not used,
-  // inputName remains the empty string if no variable is needed.
-  std::string inputName;
-  if (inputColorValue != INVALID_VALUE_ID) {
-    // The input name is based off of the current mangle string, and
-    // since this is called after onBeforeChildProcEmitCode(), it will be
-    // unique to the child processor (exactly what we want for its input).
-    inputName += "_childInput";
-    inputName += programInfo->getMangledSuffix(childProc);
-  }
 
-  // emit the code for the child in its own scope
   TransformedCoordVars coordVars = args.transformedCoords->childInputs(childIndex);
   TextureSamplers textureSamplers = args.textureSamplers->childInputs(childIndex);
 
+  // A non-default input becomes a local minted after onBeforeChildProcEmitCode(), so its mangled
+  // name is unique to the child. The local must carry the parent-side value: without the
+  // assignment the IR printer sees an unresolved name (the text route's aliasValue did this job
+  // before).
   ValueID childInputValue = args.inputValue;
-  if (!inputName.empty()) {
-    childInputValue =
-        args.irBuilder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, inputName);
-    // The child input local must carry the parent-side value: without the assignment the IR
-    // printer sees an unresolved name (the text route's aliasValue did this job before).
-    const auto source = inputColorValue != INVALID_VALUE_ID ? inputColorValue : args.inputValue;
-    if (source != INVALID_VALUE_ID) {
-      args.irBuilder->Assign({childInputValue, ""}, source);
-    }
+  if (inputColorValue != INVALID_VALUE_ID) {
+    std::string inputName = "_childInput";
+    inputName += programInfo->getMangledSuffix(childProc);
+    childInputValue = args.irBuilder->CreateValue(SLType::Float4, Precision::High,
+                                                  IRValueKind::Local, inputName);
+    args.irBuilder->Assign({childInputValue, ""}, inputColorValue);
   }
-  ValueID irChildOutputValue = INVALID_VALUE_ID;
-  {
-
-    // The interned lookup dedupes by name: when the parent already registered this name (the
-    // chain's output value), the child's store lands on that exact value instead of minting a
-    // same-named twin the registry never sees. The children-as-functions project replaces this
-    // name handoff with an explicit output value passed down.
-    irChildOutputValue = args.irBuilder->CreateValue(SLType::Float4, Precision::High,
-                                                     IRValueKind::Local, outputColor);
-  }
+  // The interned lookup dedupes by name: when the parent already registered this name (the
+  // chain's output value), the child's store lands on that exact value instead of minting a
+  // same-named twin the registry never sees.
+  const auto irChildOutputValue = args.irBuilder->CreateValue(
+      SLType::Float4, Precision::High, IRValueKind::Local, outputColor);
   EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
                      &coordVars, &textureSamplers, args.irBuilder, childInputValue,
                      irChildOutputValue, args.samplerValues);

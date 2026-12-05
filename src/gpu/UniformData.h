@@ -39,6 +39,9 @@ struct InterfaceIR;
  * The layout is read from the program IR, the single place the offsets are assigned. A write names
  * the uniform by its base name and is resolved against the owner the upload is currently writing
  * for, so two processors that declare the same base name cannot land in each other's slot.
+ *
+ * Every name a processor writes must be spelled exactly as the IR registers it: one spelling per
+ * name, so the declaration and the upload can never drift apart.
  */
 class UniformData {
  public:

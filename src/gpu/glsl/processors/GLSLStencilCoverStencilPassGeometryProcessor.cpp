@@ -34,26 +34,8 @@ GLSLStencilCoverStencilPassGeometryProcessor::GLSLStencilCoverStencilPassGeometr
 }
 
 void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
-  // Stencil pass shader, the GPU half of the Loop-Blinn quadratic fill (Loop & Blinn,
-  // SIGGRAPH 2005 — see StencilCoverPathTessellator.h for the full reference). Ported from
-  // demo/fillRenderer.js Pass 1:
-  //   - Vertex: forward the position through the view matrix and emit normalized device
-  //     coords via the project's standard helper (which also handles the Y-flip for
-  //     BottomLeft origin render targets). The per-vertex KLM coefficients written by the
-  //     tessellator are forwarded unchanged to the fragment stage as a varying — hardware
-  //     linear interpolation across the curve triangle is exactly what makes the Loop-Blinn
-  //     mapping work (the locus `k*k = l` of the interpolated values traces the bezier).
-  //   - Fragment: run the Loop-Blinn implicit-curve test. For a quadratic the discriminant
-  //     is `f(k, l) = k*k - l`:
-  //         f < 0 → fragment on the concave (interior) side of the bezier — keep
-  //         f = 0 → fragment lies on the bezier curve itself          — keep
-  //         f > 0 → fragment on the convex (exterior) side             — discard
-  //     Pixels that survive the test go on to update the stencil buffer per the configured
-  //     stencil op. The third KLM channel (klm.z, paper's `m`) is reserved for the cubic
-  //     extension and unused here.
-  //   - Colour output is a placeholder. The bound pipeline disables colour writes via
-  //     ColorWriteMask = 0, so the values written here are dropped before reaching the
-  //     colour attachment.
+  // The Loop-Blinn test and the placeholder colour output are documented on the base class; this
+  // body only emits the transform, the RTAdjust mapping and the KLM varying store.
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
