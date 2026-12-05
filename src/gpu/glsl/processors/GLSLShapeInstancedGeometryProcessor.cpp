@@ -18,7 +18,6 @@
 
 #include "GLSLShapeInstancedGeometryProcessor.h"
 #include "gpu/VaryingHandler.h"
-#include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {

@@ -20,11 +20,10 @@
 
 #include "FragmentShaderBuilder.h"
 #include "ProgramInfo.h"
+#include "ShaderBuilder.h"
 #include "UniformData.h"
 #include "VaryingHandler.h"
-#include "VertexShaderBuilder.h"
 #include "gpu/glsl/GLSLFragmentShaderBuilder.h"
-#include "gpu/glsl/GLSLVertexShaderBuilder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
@@ -96,7 +95,7 @@ class ProgramBuilder {
     return &_varyingHandler;
   }
 
-  VertexShaderBuilder* vertexShaderBuilder() {
+  ShaderBuilder* vertexShaderBuilder() {
     return &_vertexBuilder;
   }
 
@@ -182,7 +181,7 @@ class ProgramBuilder {
 
   BackendProgramConfig backendConfig = {};
   VaryingHandler _varyingHandler;
-  GLSLVertexShaderBuilder _vertexBuilder;
+  ShaderBuilder _vertexBuilder;
   GLSLFragmentShaderBuilder _fragBuilder;
 
   std::vector<const Processor*> currentProcessors = {};

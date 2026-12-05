@@ -401,7 +401,7 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   }
   GeometryProcessor::FPCoordTransformHandler transformHandler(programInfo, &transformedCoordVars);
 
-  GeometryProcessor::EmitArgs args(vertexShaderBuilder(), fragmentShaderBuilder(), varyingHandler(),
+  GeometryProcessor::EmitArgs args(fragmentShaderBuilder(), varyingHandler(),
                                    this, getContext()->shaderCaps(), *outputColor, *outputCoverage,
                                    &transformHandler, &subsetValue, &programIRBuilder());
   // The fragment outputs exist before the geometry emits: the emission stores into these values

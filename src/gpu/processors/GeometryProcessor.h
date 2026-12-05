@@ -36,7 +36,6 @@ class ShaderVar;
 class UniformData;
 class Varying;
 class VaryingHandler;
-class VertexShaderBuilder;
 
 class GeometryProcessor : public Processor {
  public:
@@ -75,17 +74,15 @@ class GeometryProcessor : public Processor {
   };
 
   struct EmitArgs {
-    EmitArgs(VertexShaderBuilder* vertBuilder, FragmentShaderBuilder* fragBuilder,
-             VaryingHandler* varyingHandler, ProgramBuilder* programBuilder, const ShaderCaps* caps,
-             std::string outputColor, std::string outputCoverage,
-             FPCoordTransformHandler* transformHandler, ValueID* outputSubsetValue,
-             ProgramIRBuilder* irBuilder = nullptr)
-        : vertBuilder(vertBuilder), fragBuilder(fragBuilder), varyingHandler(varyingHandler),
+    EmitArgs(FragmentShaderBuilder* fragBuilder, VaryingHandler* varyingHandler,
+             ProgramBuilder* programBuilder, const ShaderCaps* caps, std::string outputColor,
+             std::string outputCoverage, FPCoordTransformHandler* transformHandler,
+             ValueID* outputSubsetValue, ProgramIRBuilder* irBuilder = nullptr)
+        : fragBuilder(fragBuilder), varyingHandler(varyingHandler),
           programBuilder(programBuilder), caps(caps), outputColor(std::move(outputColor)),
           outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
           outputSubsetValue(outputSubsetValue), irBuilder(irBuilder) {
     }
-    VertexShaderBuilder* vertBuilder;
     FragmentShaderBuilder* fragBuilder;
     VaryingHandler* varyingHandler;
     ProgramBuilder* programBuilder;

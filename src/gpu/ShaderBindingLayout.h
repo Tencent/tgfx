@@ -33,6 +33,10 @@ inline constexpr char VertexUniformBlockName[] = "VertexUniformBlock";
 /// The name of the uniform block every fragment stage declares.
 inline constexpr char FragmentUniformBlockName[] = "FragmentUniformBlock";
 
+/// The vertex uniform that maps positions to clip space. It is registered before the processor
+/// guard so it is never mangled.
+inline constexpr char RTAdjustName[] = "tgfx_RTAdjust";
+
 /// The uniform names the geometry and layer processors register their color and coordinate
 /// transform under; the declaration side and the upload side both spell them from here.
 inline constexpr char COLOR[] = "Color";

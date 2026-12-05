@@ -24,10 +24,6 @@ namespace tgfx {
 
 GLSLFragmentShaderBuilder::GLSLFragmentShaderBuilder(ProgramBuilder* program)
     : FragmentShaderBuilder(program) {
-  auto shaderCaps = program->getContext()->shaderCaps();
-  if (shaderCaps->usesPrecisionModifiers) {
-    setPrecisionQualifier("precision mediump float;");
-  }
 }
 
 std::string GLSLFragmentShaderBuilder::colorOutputName() {

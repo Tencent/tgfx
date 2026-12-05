@@ -19,6 +19,7 @@
 #include "ShaderBuilder.h"
 #include "ProgramBuilder.h"
 #include "Swizzle.h"
+#include "gpu/ShaderCaps.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "stdarg.h"
 
@@ -29,6 +30,9 @@ static constexpr size_t ShaderBufferSize = 1024;
 ShaderBuilder::ShaderBuilder(ProgramBuilder* builder) : programBuilder(builder) {
   for (int i = 0; i <= Type::PrecisionQualifier; ++i) {
     shaderStrings.emplace_back("");
+  }
+  if (shaderCaps()->usesPrecisionModifiers) {
+    setPrecisionQualifier("precision mediump float;");
   }
 }
 
