@@ -1335,6 +1335,22 @@ TEST(ProgramIRTest, RejectsADiscardInTheVertexStage) {
   EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
 }
 
+TEST(ProgramIRTest, ForLoopEndTakesTheStageOfItsBegin) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  ASSERT_NE(builder.BeginForLoop(start, bound, step, "index"), INVALID_VALUE_ID);
+  builder.SetStage(ShaderStage::Fragment);
+  builder.EndForLoop();
+
+  const auto& statements = builder.IR().statements;
+  ASSERT_FALSE(statements.empty());
+  EXPECT_EQ(statements.back().kind, IRStatementKind::ForLoopEnd);
+  EXPECT_EQ(statements.back().stage, ShaderStage::Vertex);
+}
+
 TEST(ProgramIRTest, RejectsAVaryingStoreFromTheFragmentStage) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);

@@ -566,10 +566,13 @@ void ProgramIRBuilder::EndForLoop() {
     MarkFailed("a for loop end has no matching begin");
     return;
   }
+  // The end belongs to the stage of its own begin, which is the only stage that may have emitted
+  // the body, rather than to whatever stage the caller stands in now.
+  const auto loopStage = ir.statements[openLoops.back()].stage;
   openLoops.pop_back();
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopEnd;
-  statement.stage = currentStage;
+  statement.stage = loopStage;
   ir.statements.push_back(std::move(statement));
 }
 
