@@ -18,6 +18,7 @@
 
 #include "GLSLRectInnerShadowFragmentProcessor.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/ShapeBlurRectCoverageOp.h"
 #include "gpu/ops/ShapeMaskCoverageOp.h"
@@ -29,7 +30,6 @@ namespace {
 // declaration and the upload can never drift apart.
 constexpr char MASK_HALF_OVER_SIGMA[] = "MaskHalfOverSigma";
 constexpr char SHADOW_HALF_SIZE[] = "ShadowHalfSize";
-constexpr char COLOR[] = "Color";
 }  // namespace
 
 

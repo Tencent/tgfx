@@ -33,6 +33,11 @@ inline constexpr char VertexUniformBlockName[] = "VertexUniformBlock";
 /// The name of the uniform block every fragment stage declares.
 inline constexpr char FragmentUniformBlockName[] = "FragmentUniformBlock";
 
+/// The uniform names the geometry and layer processors register their color and coordinate
+/// transform under; the declaration side and the upload side both spell them from here.
+inline constexpr char COLOR[] = "Color";
+inline constexpr char MATRIX[] = "Matrix";
+
 // Descriptor set indices. The runtime pipelines build exactly three descriptor sets / bind groups
 // (one per uniform block plus one for the textures), so every shader form must declare its
 // resources in the same three sets: vertex UBO in set 0, fragment UBO in set 1, textures in set 2.

@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <array>
 #include <string>
 #include "gpu/ir/ProgramIRBuilder.h"
 
@@ -113,7 +112,8 @@ class Value {
   }
 
   // The builder the value was created with; the expression operators below create their nodes
-  // through it. A handle copied from another program is the caller's error to avoid.
+  // through it. Nothing validates the handle against this builder: a handle copied from another
+  // program is undefined, so only values returned by this builder's own operators are usable.
   ProgramIRBuilder* builder() const {
     return builder_;
   }
@@ -133,7 +133,8 @@ class Value {
 
   // Only for a value whose tag a runtime branch decided (the rect/2D sampler split) or whose
   // invalid form is meaningful at the boundary. Everywhere else use Make, which checks the
-  // IR value's SLType against the tag.
+  // IR value's SLType against the tag. This one checks nothing, so a mismatched tag surfaces
+  // later as an operand-type error rather than at the call.
   static Value Unchecked(ProgramIRBuilder* ir, ValueID id) {
     return Value(ir, id);
   }
@@ -255,17 +256,6 @@ class Local {
   ProgramIRBuilder* ir_;
   Value<Tag> value_;
 };
-
-/// Wraps a fixed array of IR values with one tag: the call sites of the long operators (the blur
-/// kernel slots) read k[i] instead of repeating Value<T>::Make per argument.
-template <typename Tag, size_t N>
-inline std::array<Value<Tag>, N> TypedValues(ProgramIRBuilder* ir, const ValueID (&slots)[N]) {
-  std::array<Value<Tag>, N> values = {};
-  for (size_t i = 0; i < N; ++i) {
-    values[i] = Value<Tag>::Make(ir, slots[i]);
-  }
-  return values;
-}
 
 // One parameter of an operator declaration: the C++ side of one .inc signature line.
 struct OpParam {

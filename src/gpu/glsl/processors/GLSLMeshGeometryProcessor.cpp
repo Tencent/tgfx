@@ -17,16 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLMeshGeometryProcessor.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
-namespace {
-// The uniform names the IR registers and the uploads write: one spelling per name, so the
-// declaration and the upload can never drift apart.
-constexpr char MATRIX[] = "Matrix";
-constexpr char COLOR[] = "Color";
-}  // namespace
 
 
 PlacementPtr<MeshGeometryProcessor> MeshGeometryProcessor::Make(BlockAllocator* allocator,

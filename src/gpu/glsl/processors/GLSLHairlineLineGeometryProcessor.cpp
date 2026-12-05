@@ -18,17 +18,12 @@
 
 #include "GLSLHairlineLineGeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/HairlineLineCoverageOp.h"
 
 namespace tgfx {
-namespace {
-// The uniform names the IR registers and the uploads write: one spelling per name, so the
-// declaration and the upload can never drift apart.
-constexpr char MATRIX[] = "Matrix";
-constexpr char COLOR[] = "Color";
-}  // namespace
 
 
 PlacementPtr<HairlineLineGeometryProcessor> HairlineLineGeometryProcessor::Make(

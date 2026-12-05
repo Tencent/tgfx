@@ -80,9 +80,13 @@ GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
 }
 
 void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.outputValue == INVALID_VALUE_ID || args.irBuilder == nullptr ||
-      args.textureSamplers == nullptr || args.transformedCoords == nullptr ||
-      args.textureSamplers->count() < 2 || args.transformedCoords->count() < 1) {
+  if (args.irBuilder == nullptr) {
+    LOGE("GLSLPerlinNoiseFragmentProcessor::emitCode() no IR builder is available");
+    return;
+  }
+  if (args.outputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr ||
+      args.transformedCoords == nullptr || args.textureSamplers->count() < 2 ||
+      args.transformedCoords->count() < 1) {
     args.irBuilder->ReportMissing("output value");
     return;
   }

@@ -155,18 +155,6 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
   onSetData(vertexUniformData, fragmentUniformData);
 }
 
-void FragmentProcessor::emitChild(size_t childIndex, std::string* outputColor,
-                                  EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
-  auto programInfo = fragBuilder->getProgramInfo();
-  outputColor->append(programInfo->getMangledSuffix(this));
-  internalEmitChild(childIndex, *outputColor, args);
-}
-
-void FragmentProcessor::emitChild(size_t childIndex, EmitArgs& parentArgs) const {
-  internalEmitChild(childIndex, parentArgs.outputColor, parentArgs);
-}
-
 void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& outputColor,
                                           EmitArgs& args, ValueID inputColorValue,
                                           ValueID coordinateOverride,
@@ -190,11 +178,6 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
   TransformedCoordVars coordVars = args.transformedCoords->childInputs(childIndex);
   TextureSamplers textureSamplers = args.textureSamplers->childInputs(childIndex);
 
-  // The IR route can carry the child's input override directly: the child's IR emission reads
-  // EmitArgs.inputValue, which needs no text alias to exist first.
-  if (inputName.empty() && inputColorValue != INVALID_VALUE_ID) {
-    inputName = "_childInput" + programInfo->getMangledSuffix(childProc);
-  }
   ValueID childInputValue = args.inputValue;
   if (!inputName.empty()) {
     childInputValue =

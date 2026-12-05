@@ -312,12 +312,6 @@ class FragmentProcessor : public Processor {
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;
 
   /**
-   * Emits the child with the parent's output color as its input; the child's output lands in
-   * `outputColor` (mangled here).
-   */
-  void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs) const;
-
-  /**
    * The IR-aware child emission: same child scoping and mangling as emitChild above, plus the
    * value wiring. inputColorValue is the parent-side value the child's input resolves to;
    * INVALID_VALUE_ID uses the parent's input value. coordinateOverride replaces the child's own
@@ -326,12 +320,7 @@ class FragmentProcessor : public Processor {
   ValueID emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
                       ValueID inputColorValue, ValueID coordinateOverride = INVALID_VALUE_ID) const;
 
-  /**
-   * Variation that uses the parent's output color variable to hold the child's output.
-   */
-  void emitChild(size_t childIndex, EmitArgs& parentArgs) const;
-
- protected:
+protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
 
   explicit FragmentProcessor(uint32_t classID) : Processor(classID) {

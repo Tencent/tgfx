@@ -19,6 +19,7 @@
 #include "GLSLRRectBlurFragmentProcessor.h"
 #include "GLSLShapeBlurFunctions.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/ShapeBlurRRectCoverageHighOp.h"
 #include "gpu/ops/ShapeBlurRRectCoverageLowOp.h"
@@ -29,7 +30,6 @@ namespace {
 // declaration and the upload can never drift apart.
 constexpr char HALF_SIZE_OVER_SIGMA[] = "HalfSizeOverSigma";
 constexpr char CORNER_OVER_SIGMA[] = "CornerOverSigma";
-constexpr char COLOR[] = "Color";
 }  // namespace
 
 

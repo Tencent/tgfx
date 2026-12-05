@@ -62,15 +62,8 @@ void GLSLComposeFragmentProcessor::emitCode(EmitArgs& args) const {
     ir->StoreOutput(args.outputValue, lastValue);
     return;
   }
-  std::string temp = "out0";
-  emitChild(0, &temp, args);
-  std::string input = temp;
-  for (size_t i = 1; i < numChildProcessors() - 1; ++i) {
-    temp = "out" + std::to_string(i);
-    emitChild(i, &temp, args);
-    input = temp;
-  }
-  // The last guy writes to our output variable.
-  emitChild(numChildProcessors() - 1, args);
+  // Every draw supplies the IR output value, so this branch is unreachable; failing it beats
+  // emitting a compose whose output nothing writes.
+  args.irBuilder->MarkFailed("a compose needs the IR output value");
 }
 }  // namespace tgfx

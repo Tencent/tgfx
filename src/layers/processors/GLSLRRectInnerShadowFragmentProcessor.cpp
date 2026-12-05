@@ -19,6 +19,7 @@
 #include "GLSLRRectInnerShadowFragmentProcessor.h"
 #include "GLSLShapeBlurFunctions.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/ShapeBlurRRectCoverageHighOp.h"
 #include "gpu/ops/ShapeBlurRRectCoverageLowOp.h"
@@ -33,7 +34,6 @@ constexpr char MASK_HALF_OVER_SIGMA[] = "MaskHalfOverSigma";
 constexpr char MASK_CORNER_OVER_SIGMA[] = "MaskCornerOverSigma";
 constexpr char SHADOW_HALF_SIZE[] = "ShadowHalfSize";
 constexpr char SHADOW_CORNER_RADIUS[] = "ShadowCornerRadius";
-constexpr char COLOR[] = "Color";
 }  // namespace
 
 

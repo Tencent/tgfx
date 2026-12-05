@@ -17,15 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLEllipseGeometryProcessor.h"
+#include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/EllipseCoverageOp.h"
 
 namespace tgfx {
-namespace {
-// The uniform names the IR registers and the uploads write: one spelling per name, so the
-// declaration and the upload can never drift apart.
-constexpr char COLOR[] = "Color";
-}  // namespace
 
 PlacementPtr<EllipseGeometryProcessor> EllipseGeometryProcessor::Make(
     BlockAllocator* allocator, int width, int height, bool stroke,

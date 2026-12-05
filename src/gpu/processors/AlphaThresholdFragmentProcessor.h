@@ -29,7 +29,7 @@ class AlphaThresholdFragmentProcessor : public FragmentProcessor {
                                                             float threshold);
 
   std::string name() const override {
-    return "AlphaStepFragmentProcessor";
+    return "AlphaThresholdFragmentProcessor";
   }
 
 
