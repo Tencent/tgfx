@@ -290,12 +290,6 @@ const T* ExprData(const IRExpr& expr) {
   return std::get_if<T>(&expr.data);
 }
 
-/// The mutable counterpart, for the two spots that rebuild a constant in place.
-template <typename T>
-T* ExprData(IRExpr& expr) {
-  return std::get_if<T>(&expr.data);
-}
-
 /// A destination value, optionally narrowed to a swizzle such as yuv.x.
 struct LValue {
   ValueID base = INVALID_VALUE_ID;

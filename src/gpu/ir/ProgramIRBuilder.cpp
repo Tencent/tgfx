@@ -67,7 +67,11 @@ bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
 
 ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueKind kind,
                                       std::string debugName) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   if (!CanAppend(ir.values.size())) {
+    MarkFailed("the IR value table is full");
     return INVALID_VALUE_ID;
   }
   IRValue value = {};
@@ -122,6 +126,9 @@ const IRValue* ProgramIRBuilder::FindValue(const std::string& name) const {
 }
 
 ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   for (const auto& existing : ir.interface.attributes) {
     if (existing.name == attribute.name) {
       if (existing.type != attribute.type) {
@@ -146,6 +153,9 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
 }
 
 ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   for (const auto& existing : ir.interface.varyings) {
     if (existing.name == varying.name) {
       if (existing.type != varying.type) {
@@ -181,6 +191,9 @@ UniformBlockIR& ProgramIRBuilder::EnsureUniformBlock(ShaderStage stage, uint32_t
 }
 
 ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   for (const auto& existing : ir.interface.uniforms) {
     if (existing.name != uniform.name) {
       continue;
@@ -273,6 +286,9 @@ ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type,
 }
 
 ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   for (const auto& existing : ir.interface.samplers) {
     if (existing.name == sampler.name) {
       if (existing.type != sampler.type) {
@@ -293,7 +309,11 @@ ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
 }
 
 ValueID ProgramIRBuilder::AddExpr(IRExpr expr, const std::string& debugName) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   if (!CanAppend(ir.exprs.size())) {
+    MarkFailed("the IR expression table is full");
     return INVALID_VALUE_ID;
   }
   const auto result = CreateValue(expr.type, Precision::High, IRValueKind::Expr, debugName);
@@ -506,6 +526,9 @@ void ProgramIRBuilder::SetStage(ShaderStage stage) {
 }
 
 void ProgramIRBuilder::MarkStageRole(ValueID value, IRStageRole role) {
+  if (Failed()) {
+    return;
+  }
   if (value == INVALID_VALUE_ID || value >= ir.values.size()) {
     MarkFailed("a stage role was marked on an invalid value");
     return;
@@ -515,6 +538,9 @@ void ProgramIRBuilder::MarkStageRole(ValueID value, IRStageRole role) {
 
 ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step,
                                        const std::string& counterName) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   if (!CheckVisible(init, "loop initial value") || !CheckVisible(bound, "loop bound") ||
       !CheckVisible(step, "loop step")) {
     return INVALID_VALUE_ID;
@@ -526,6 +552,7 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
     return INVALID_VALUE_ID;
   }
   if (!CanAppend(ir.statements.size())) {
+    MarkFailed("the IR statement table is full");
     return INVALID_VALUE_ID;
   }
   IRStatement statement = {};
@@ -562,8 +589,15 @@ ProgramIRBuilder::ForScope::~ForScope() {
 }
 
 void ProgramIRBuilder::EndForLoop() {
+  if (Failed()) {
+    return;
+  }
   if (openLoops.empty()) {
     MarkFailed("a for loop end has no matching begin");
+    return;
+  }
+  if (!CanAppend(ir.statements.size())) {
+    MarkFailed("the IR statement table is full");
     return;
   }
   // The end belongs to the stage of its own begin, which is the only stage that may have emitted
@@ -592,6 +626,9 @@ ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
 }
 
 void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
+  if (Failed()) {
+    return;
+  }
   if (!CheckVisible(dst.base, "assignment destination") ||
       !CheckVisible(src, "assignment source")) {
     return;
@@ -619,6 +656,9 @@ void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
 }
 
 void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
+  if (Failed()) {
+    return;
+  }
   if (!CheckVisible(dst, "output store destination") || !CheckVisible(src, "output store source")) {
     return;
   }
@@ -654,6 +694,9 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
 }
 
 void ProgramIRBuilder::CreateDiscard(ValueID condition) {
+  if (Failed()) {
+    return;
+  }
   if (!CheckVisible(condition, "discard condition")) {
     return;
   }
@@ -674,6 +717,9 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
 }
 
 void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
+  if (Failed()) {
+    return;
+  }
   if (!CheckVisible(dst.base, "varying store") || !CheckVisible(src, "varying source")) {
     return;
   }

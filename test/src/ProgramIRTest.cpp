@@ -1347,6 +1347,22 @@ TEST(ProgramIRTest, RejectsADiscardWithANarrowCondition) {
   EXPECT_NE(builder.Failure().find("three or four component"), std::string::npos);
 }
 
+TEST(ProgramIRTest, StopsWritingAfterAFailure) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto narrow = builder.CreateConstruct(SLType::Float2, {one, one});
+  ASSERT_NE(narrow, INVALID_VALUE_ID);
+  builder.CreateDiscard(narrow);
+  ASSERT_TRUE(builder.Failed());
+
+  const auto valueCount = builder.IR().values.size();
+  const auto statementCount = builder.IR().statements.size();
+  EXPECT_EQ(builder.CreateConstant(2.0f), INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values.size(), valueCount);
+  EXPECT_EQ(builder.IR().statements.size(), statementCount);
+}
+
 TEST(ProgramIRTest, ForLoopEndTakesTheStageOfItsBegin) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
