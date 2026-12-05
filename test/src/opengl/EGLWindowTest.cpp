@@ -567,10 +567,12 @@ TGFX_TEST(EGLWindowTest, CurrentDoesNotFindSharedWindows) {
       if (overridden.surfacelessContextSupported) {
         EXPECT_EQ(current, nullptr);
       } else {
-        ASSERT_NE(current, nullptr);
-        EXPECT_EQ(current->getDevice(), device);
-        EXPECT_EQ(current->getEGLSurface(), device->eglSurface);
-        EXPECT_NE(current->getEGLSurface(), window->eglSurface);
+        EXPECT_NE(current, nullptr);
+        if (current != nullptr) {
+          EXPECT_EQ(current->getDevice(), device);
+          EXPECT_EQ(current->getEGLSurface(), device->eglSurface);
+          EXPECT_NE(current->getEGLSurface(), window->eglSurface);
+        }
       }
       current = nullptr;
       window->unlock();
@@ -584,9 +586,11 @@ TGFX_TEST(EGLWindowTest, CurrentDoesNotFindSharedWindows) {
       if (overridden.surfacelessContextSupported) {
         EXPECT_EQ(current, nullptr);
       } else {
-        ASSERT_NE(current, nullptr);
-        EXPECT_EQ(current->getDevice(), device);
-        EXPECT_NE(current->getEGLSurface(), window->eglSurface);
+        EXPECT_NE(current, nullptr);
+        if (current != nullptr) {
+          EXPECT_EQ(current->getDevice(), device);
+          EXPECT_NE(current->getEGLSurface(), window->eglSurface);
+        }
       }
       current = nullptr;
       device->unlock();
