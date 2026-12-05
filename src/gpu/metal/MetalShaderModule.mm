@@ -30,7 +30,11 @@ std::shared_ptr<MetalShaderModule> MetalShaderModule::Make(
     return nullptr;
   }
 
-  return gpu->makeResource<MetalShaderModule>(gpu, descriptor);
+  auto module = gpu->makeResource<MetalShaderModule>(gpu, descriptor);
+  if (module->metalLibrary() == nil) {
+    return nullptr;
+  }
+  return module;
 }
 
 MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor& descriptor)

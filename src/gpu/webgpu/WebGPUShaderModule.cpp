@@ -28,7 +28,11 @@ std::shared_ptr<WebGPUShaderModule> WebGPUShaderModule::Make(
   if (gpu == nullptr) {
     return nullptr;
   }
-  return gpu->makeResource<WebGPUShaderModule>(gpu, descriptor);
+  auto module = gpu->makeResource<WebGPUShaderModule>(gpu, descriptor);
+  if (module->webgpuShaderModule() == nullptr) {
+    return nullptr;
+  }
+  return module;
 }
 
 WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescriptor& descriptor)
