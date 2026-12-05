@@ -1092,21 +1092,46 @@ LayerContent* Layer::getContent() {
   return layerContent.get();
 }
 
+std::shared_ptr<Picture> Layer::makeContentPicture() {
+  // Records the layer's own content plus its child layers in the layer's local space (the
+  // layer's own matrix excluded), mirroring how mask pictures capture a referenced layer.
+  PictureRecorder recorder = {};
+  auto* canvas = recorder.beginRecording();
+  auto* content = getContent();
+  if (content != nullptr) {
+    auto hasForeground = content->drawDefault(canvas, 1.0f, true);
+    if (hasForeground) {
+      content->drawForeground(canvas, 1.0f, true);
+    }
+  }
+  DrawArgs args = {};
+  for (const auto& child : _children) {
+    if (child != nullptr && child->visible()) {
+      child->drawLayer(args, canvas, child->alpha(), BlendMode::SrcOver);
+    }
+  }
+  auto picture = recorder.finishRecordingAsPicture();
+  return picture;
+}
+
 std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float contentScale,
-                                           const Rect& contentBounds, Point* offset) {
+                                           const Rect& contentBounds, Point* offset,
+                                           const Point& inputOrigin) {
   if (!image || _filters.empty()) {
     return image;
   }
   // Each filter may shift the output image origin by filterOffset. Subsequent filters receive an
   // image in the shifted coordinate system, so contentBounds must be translated by -filterOffset
   // before being passed to the next filter, otherwise geometry-anchored filters would sample in a
-  // stale coordinate system.
+  // stale coordinate system. The input origin shifts along with it so the next filter still maps
+  // its input pixel (0, 0) back to the right layer-local point.
   Rect currentContentBounds = contentBounds;
+  Point currentInputOrigin = inputOrigin;
   for (const auto& layerFilter : _filters) {
     DEBUG_ASSERT(layerFilter != nullptr);
     Point filterOffset = {};
     image = layerFilter->filterImage(std::move(image), contentScale, currentContentBounds,
-                                     &filterOffset);
+                                     &filterOffset, currentInputOrigin);
     if (!image) {
       return nullptr;
     }
@@ -1114,6 +1139,7 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
       offset->offset(filterOffset.x, filterOffset.y);
     }
     currentContentBounds.offset(-filterOffset.x, -filterOffset.y);
+    currentInputOrigin.offset(filterOffset.x / contentScale, filterOffset.y / contentScale);
   }
   return image;
 }
@@ -1438,7 +1464,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
     auto contentBounds = mapContentBoundsToImage(contentScale, pictureBounds);
     contentBounds.offset(-(contentBounds.left + pictureBounds.left),
                          -(contentBounds.top + pictureBounds.top));
-    image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
+    image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset, offset);
     offset += filterOffset;
   }
 

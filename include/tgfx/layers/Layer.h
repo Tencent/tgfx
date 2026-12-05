@@ -488,6 +488,14 @@ class Layer : public std::enable_shared_from_this<Layer> {
   Rect getBounds(const Layer* targetCoordinateSpace = nullptr, bool computeTightBounds = false);
 
   /**
+   * Records the layer's own content (the part below any child layers, without the layer's
+   * matrix) into a Picture. Returns nullptr if the layer has no drawable content. This allows
+   * callers such as layer filters to composite the content of another layer offscreen.
+   * @return A Picture holding the layer's content drawing commands, or nullptr when empty.
+   */
+  std::shared_ptr<Picture> makeContentPicture();
+
+  /**
    * Converts the point from the root's (global) coordinates to the layer's (local) coordinates.
    * @param globalPoint A point with coordinates relative to the root layer.
    * @return A Point with coordinates relative to the calling layer.
@@ -635,7 +643,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
   Rect mapOutputBoundsToInput(const Rect& srcRect, float contentScale);
 
   std::shared_ptr<Image> applyFilters(std::shared_ptr<Image> image, float contentScale,
-                                      const Rect& contentBounds, Point* offset);
+                                      const Rect& contentBounds, Point* offset,
+                                      const Point& inputOrigin);
 
   virtual bool drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMode blendMode);
 

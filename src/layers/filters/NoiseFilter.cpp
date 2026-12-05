@@ -137,7 +137,8 @@ std::shared_ptr<Shader> NoiseFilter::buildAtShift(float scale, const Point& shif
 }
 
 std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, float scale,
-                                                  const Rect& contentBounds, Point* offset) {
+                                                  const Rect& contentBounds, Point* offset,
+                                                  const Point&) {
   if (input == nullptr) {
     return nullptr;
   }

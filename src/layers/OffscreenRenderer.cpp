@@ -91,8 +91,13 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
     return result;
   }
   Point filterOffset = {};
+  // The image matrix is a pure scale followed by the image's layer-local anchor translation (the
+  // density is forced isotropic when filters are active), so its translation is exactly where the
+  // input image's pixel (0, 0) lands in layer space.
+  auto inputOrigin =
+      Point(result.imageMatrix.getTranslateX(), result.imageMatrix.getTranslateY());
   result.image = layer->applyFilters(std::move(result.image), density.getMaxScale(),
-                                     inputContentBounds, &filterOffset);
+                                     inputContentBounds, &filterOffset, inputOrigin);
   if (result.image == nullptr) {
     return {};
   }

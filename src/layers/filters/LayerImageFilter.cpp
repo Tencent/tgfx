@@ -22,7 +22,7 @@
 namespace tgfx {
 
 std::shared_ptr<Image> LayerImageFilter::onFilterImage(std::shared_ptr<Image> input, float scale,
-                                                       const Rect&, Point* offset) {
+                                                       const Rect&, Point* offset, const Point&) {
   auto filter = getImageFilter(scale);
   if (!filter) {
     return input;
