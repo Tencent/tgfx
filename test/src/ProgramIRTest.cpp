@@ -1335,6 +1335,18 @@ TEST(ProgramIRTest, RejectsADiscardInTheVertexStage) {
   EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
 }
 
+TEST(ProgramIRTest, RejectsADiscardWithANarrowCondition) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto condition = builder.CreateConstruct(SLType::Float2, {one, one});
+  ASSERT_NE(condition, INVALID_VALUE_ID);
+  builder.CreateDiscard(condition);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("three or four component"), std::string::npos);
+}
+
 TEST(ProgramIRTest, ForLoopEndTakesTheStageOfItsBegin) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);

@@ -661,6 +661,11 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
     MarkFailed("a discard belongs to the fragment stage");
     return;
   }
+  const auto conditionType = ir.values[condition].type;
+  if (conditionType != SLType::Float3 && conditionType != SLType::Float4) {
+    MarkFailed("a discard condition must be a three or four component float value");
+    return;
+  }
   IRStatement statement = {};
   statement.kind = IRStatementKind::Discard;
   statement.src = condition;

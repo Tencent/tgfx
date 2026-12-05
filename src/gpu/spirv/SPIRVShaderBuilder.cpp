@@ -960,6 +960,12 @@ bool SPIRVShaderBuilder::EmitDiscard(const ProgramIR& program, ValueID condition
   if (coverage == 0) {
     return false;
   }
+  // The three-channel early-out below extracts components 0 to 2, so a narrower condition would
+  // read past the value's components.
+  const auto conditionType = program.values[condition].type;
+  if (conditionType != SLType::Float3 && conditionType != SLType::Float4) {
+    return Fail(error, "a discard condition must be a three or four component float value");
+  }
   const auto floatType = TypeId(SLType::Float, error);
   const auto boolType = BoolTypeId(error);
   const auto zero = FloatConstantId(0.0f, error);
