@@ -137,7 +137,8 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
   std::string fragmentBody = {};
   std::string functions = {};
   std::string vertexFunctions = {};
-  if (!assembler.assemble(dialect, &vertexBody, &fragmentBody, &functions, &vertexFunctions)) {
+  if (!assembler.assemble(validatedIR(), dialect, &vertexBody, &fragmentBody, &functions,
+                          &vertexFunctions)) {
     return nullptr;
   }
   if (!WritesVertexPosition(programIRBuilder().IR())) {
@@ -297,12 +298,19 @@ bool ProgramBuilder::emitAndInstallProcessors() {
     LOGE("ProgramBuilder: %s", programIR.Failure().c_str());
     return false;
   }
-  std::string validationError;
-  if (!ValidateProgramIR(programIR.IR(), &validationError)) {
+  std::string validationError = {};
+  auto validated = ValidatedIR::Create(programIR.IR(), &validationError);
+  if (!validated) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
     return false;
   }
+  validatedProgram = std::move(validated);
   return checkSamplerCounts();
+}
+
+const ValidatedIR& ProgramBuilder::validatedIR() const {
+  DEBUG_ASSERT(validatedProgram.has_value());
+  return *validatedProgram;
 }
 
 void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string* outputCoverage) {

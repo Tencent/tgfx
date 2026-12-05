@@ -21,6 +21,7 @@
 #include <vector>
 #include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/BodyPlanner.h"
 #include "gpu/printers/ExprPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
@@ -307,8 +308,9 @@ class StageBodyWriter {
 
 }  // namespace
 
-bool ProgramBodyPrinter::Print(const ProgramIR& program, const TextDialect& dialect,
+bool ProgramBodyPrinter::Print(const ValidatedIR& validated, const TextDialect& dialect,
                                std::string* vertexBody, std::string* fragmentBody) {
+  const auto& program = validated.program();
   const BodyPlanner planner(program, dialect);
   return StageBodyWriter(program, dialect, planner, vertexBody).write(ShaderStage::Vertex) &&
          StageBodyWriter(program, dialect, planner, fragmentBody).write(ShaderStage::Fragment);

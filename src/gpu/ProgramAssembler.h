@@ -23,6 +23,7 @@
 
 namespace tgfx {
 class ProgramBuilder;
+class ValidatedIR;
 
 /**
  * The first half of the text route: pulls the operator sources the program calls and prints both
@@ -44,8 +45,8 @@ class ProgramAssembler {
    * @param vertexFunctions The vertex-stage operator text the vertex shell embeds. A dialect
    *        that embeds one library in both shells appends its share to functions instead.
    */
-  bool assemble(const TextDialect& dialect, std::string* vertexBody, std::string* fragmentBody,
-                std::string* functions, std::string* vertexFunctions);
+  bool assemble(const ValidatedIR& program, const TextDialect& dialect, std::string* vertexBody,
+                std::string* fragmentBody, std::string* functions, std::string* vertexFunctions);
 
  private:
   ProgramBuilder* builder = nullptr;

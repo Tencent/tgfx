@@ -26,11 +26,17 @@
 
 namespace tgfx {
 
-// Prints one program's fragment body in the GLSL spelling the desktop tests dump with.
+// Prints one program's fragment body in the GLSL spelling the desktop tests dump with. The printer
+// only takes a validated program, so a malformed one prints nothing here.
 static std::string PrintFragmentBody(const ProgramIR& program) {
+  const auto validated = ValidatedIR::Create(program, nullptr);
+  if (!validated) {
+    return {};
+  }
   std::string vertexBody = {};
   std::string fragmentBody = {};
-  if (!ProgramBodyPrinter::Print(program, GLSLPrinter::Dialect(false), &vertexBody, &fragmentBody)) {
+  if (!ProgramBodyPrinter::Print(*validated, GLSLPrinter::Dialect(false), &vertexBody,
+                                 &fragmentBody)) {
     return {};
   }
   return fragmentBody;

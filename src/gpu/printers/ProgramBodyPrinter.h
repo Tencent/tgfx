@@ -19,10 +19,12 @@
 #pragma once
 
 #include <string>
-#include "gpu/printers/TextDialect.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/printers/TextDialect.h"
 
 namespace tgfx {
+
+class ValidatedIR;
 
 /// Writes the items the planner ordered as the stage bodies. The printer decides nothing: every
 /// name, every declaration and their order come from the planner, and every expression is spelled
@@ -33,7 +35,7 @@ class ProgramBodyPrinter {
   /// program in one pass over the IR. The bodies carry no entry point and no closing brace; the
   /// stage shells add them. Returns false when an item cannot be spelled or the fragment stage
   /// never stores its color output, so the caller reports the gap.
-  static bool Print(const ProgramIR& program, const TextDialect& dialect, std::string* vertexBody,
+  static bool Print(const ValidatedIR& program, const TextDialect& dialect, std::string* vertexBody,
                     std::string* fragmentBody);
 };
 

@@ -45,11 +45,11 @@ std::string DescribeOperatorLine(const OperatorDesc* desc) {
 ProgramAssembler::ProgramAssembler(ProgramBuilder* builder) : builder(builder) {
 }
 
-bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexBody,
-                                std::string* fragmentBody, std::string* functions,
-                                std::string* vertexFunctions) {
+bool ProgramAssembler::assemble(const ValidatedIR& validated, const TextDialect& dialect,
+                                std::string* vertexBody, std::string* fragmentBody,
+                                std::string* functions, std::string* vertexFunctions) {
   builder->finalizeShaders();
-  auto& ir = builder->programIRBuilder().IR();
+  const auto& ir = validated.program();
   std::set<std::string> emitted = {};
   std::set<const char*> notedOperators = {};
   std::vector<std::string> operatorNotes = {};
@@ -128,7 +128,7 @@ bool ProgramAssembler::assemble(const TextDialect& dialect, std::string* vertexB
       target->append(functionText);
     }
   }
-  if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody)) {
+  if (!ProgramBodyPrinter::Print(validated, dialect, vertexBody, fragmentBody)) {
     LOGE("ProgramAssembler: the stage bodies cannot be printed from the IR");
     return false;
   }

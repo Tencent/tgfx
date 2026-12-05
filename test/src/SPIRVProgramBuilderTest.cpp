@@ -39,6 +39,7 @@ void WriteIfRequested(const char* env, const std::vector<uint32_t>& words) {
 
 TEST(SPIRVProgramBuilderTest, BuildsVertexAndFragmentModules) {
   ProgramIRBuilder vertex = {};
+  vertex.SetStage(ShaderStage::Vertex);
   const auto attribute = vertex.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
   const auto varying = vertex.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
   const auto zero = vertex.CreateConstant(0.0f);
@@ -54,11 +55,17 @@ TEST(SPIRVProgramBuilderTest, BuildsVertexAndFragmentModules) {
   const auto fragmentVarying = fragment.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
   const auto colorOutput =
       fragment.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  fragment.MarkStageRole(colorOutput, IRStageRole::FragmentOutput);
   fragment.StoreOutput(colorOutput, fragmentVarying);
 
   SPIRVProgramModules modules = {};
   std::string error = {};
-  ASSERT_TRUE(SPIRVProgramBuilder::Build(vertex.IR(), fragment.IR(), &modules, &error)) << error;
+  const auto vertexValidated = ValidatedIR::Create(vertex.IR(), &error);
+  ASSERT_TRUE(vertexValidated.has_value()) << error;
+  const auto fragmentValidated = ValidatedIR::Create(fragment.IR(), &error);
+  ASSERT_TRUE(fragmentValidated.has_value()) << error;
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(*vertexValidated, *fragmentValidated, &modules, &error))
+      << error;
   EXPECT_FALSE(modules.vertex.empty());
   EXPECT_FALSE(modules.fragment.empty());
   EXPECT_EQ(modules.vertex[0], 0x07230203u);
@@ -85,11 +92,14 @@ TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
   program.SetStage(ShaderStage::Fragment);
   const auto colorOutput =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(colorOutput, IRStageRole::FragmentOutput);
   program.StoreOutput(colorOutput, varying);
 
   SPIRVProgramModules modules = {};
   std::string error = {};
-  ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
+  const auto validated = ValidatedIR::Create(program.IR(), &error);
+  ASSERT_TRUE(validated.has_value()) << error;
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(*validated, &modules, &error)) << error;
   EXPECT_FALSE(modules.vertex.empty());
   EXPECT_FALSE(modules.fragment.empty());
   WriteIfRequested("TGFX_SPIRV_VERTEX_OUT", modules.vertex);

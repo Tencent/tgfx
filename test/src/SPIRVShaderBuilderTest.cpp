@@ -516,11 +516,13 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
 
   std::string error = {};
   ProgramIRBuilder vertexProgram = {};
+  vertexProgram.SetStage(ShaderStage::Vertex);
   const auto zero = vertexProgram.CreateConstant(0.0f);
   const auto one = vertexProgram.CreateConstant(1.0f);
   const auto position = vertexProgram.CreateConstruct(SLType::Float4, {zero, zero, zero, one});
   const auto positionOutput =
       vertexProgram.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
+  vertexProgram.MarkStageRole(positionOutput, IRStageRole::VertexPosition);
   vertexProgram.StoreOutput(positionOutput, position);
   // Every draw program carries the vertex block, so the fragment block is the second logical
   // binding. Declaring it here keeps the layout ordered the way the draw side writes it.
@@ -538,11 +540,15 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   const auto color = fragmentProgram.CreateBinary(IRBinaryOp::Mul, sample, tint);
   const auto output = fragmentProgram.CreateValue(SLType::Float4, Precision::High,
                                                   IRValueKind::Local, "outputColor");
+  fragmentProgram.MarkStageRole(output, IRStageRole::FragmentOutput);
   fragmentProgram.StoreOutput(output, color);
 
+  const auto vertexValidated = ValidatedIR::Create(vertexProgram.IR(), &error);
+  ASSERT_TRUE(vertexValidated.has_value()) << error;
+  const auto fragmentValidated = ValidatedIR::Create(fragmentProgram.IR(), &error);
+  ASSERT_TRUE(fragmentValidated.has_value()) << error;
   SPIRVProgramModules modules = {};
-  ASSERT_TRUE(
-      SPIRVProgramBuilder::Build(vertexProgram.IR(), fragmentProgram.IR(), &modules, &error))
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(*vertexValidated, *fragmentValidated, &modules, &error))
       << error;
 
   ShaderModuleDescriptor vertexDesc = {};
