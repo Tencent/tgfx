@@ -20,6 +20,7 @@
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ops/GlassUDFTentBlurOp.h"
+#include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -138,14 +139,14 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                   UniformData* fragmentUniformData) const {
-  auto processor = childProcessor(0);
+  auto transform = GetChildCoordTransform(childProcessor(0), "GlassUDFTentBlurFragmentProcessor");
+  if (transform == nullptr) {
+    return;
+  }
   Point stepVectors[] = {{0, 0}, {1, 0}};
   if (direction == GlassUDFBlurDirection::Vertical) {
     stepVectors[1] = {0, 1};
   }
-
-  DEBUG_ASSERT(processor->numCoordTransforms() == 1);
-  auto transform = processor->coordTransform(0);
   auto matrix = transform->getTotalMatrix();
   matrix.mapPoints(stepVectors, 2);
   Point step = stepVectors[1] - stepVectors[0];

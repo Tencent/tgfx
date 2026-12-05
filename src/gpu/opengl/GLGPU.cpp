@@ -254,7 +254,7 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
   auto vertexModule = static_cast<GLShaderModule*>(descriptor.vertex.module.get());
   auto fragmentModule = static_cast<GLShaderModule*>(descriptor.fragment.module.get());
-  if (vertexModule == nullptr || vertexModule->shader() == 0 || vertexModule == nullptr ||
+  if (vertexModule == nullptr || vertexModule->shader() == 0 || fragmentModule == nullptr ||
       fragmentModule->shader() == 0) {
     LOGE("GLGPU::createRenderPipeline() invalid shader module!");
     return nullptr;

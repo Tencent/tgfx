@@ -125,8 +125,11 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
     }
   }
   const auto precision = attribute.precision;
-  attribute.location = nextAttributeLocation++;
   const auto id = InternValue(attribute.name, attribute.type, precision, IRValueKind::Attribute);
+  if (id == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  attribute.location = nextAttributeLocation++;
   attribute.value = id;
   // An attribute exists in the vertex stage's input interface whatever stage is emitting when the
   // declaration is recorded: the fragment stage has no attribute inputs to read it from.
@@ -146,8 +149,11 @@ ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
     }
   }
   const auto precision = varying.precision;
-  varying.location = nextVaryingLocation++;
   const auto id = InternValue(varying.name, varying.type, precision, IRValueKind::Varying);
+  if (id == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  varying.location = nextVaryingLocation++;
   varying.value = id;
   ir.interface.varyings.push_back(std::move(varying));
   return id;
@@ -220,8 +226,11 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
     MarkFailed("the uniform '" + uniform.name + "' does not fit before the block wraps");
     return INVALID_VALUE_ID;
   }
-  cursor = uniform.offset + uniform.size;
   const auto id = InternValue(uniform.name, uniform.type, uniform.precision, IRValueKind::Uniform);
+  if (id == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  cursor = uniform.offset + uniform.size;
   uniform.value = id;
   // The uniform's stage is the declaration's, not the emitter's: a program-level uniform such as
   // RTAdjust is declared before the vertex stage starts emitting, and its value must still read as
@@ -266,8 +275,11 @@ ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
       return InternValue(existing.name, existing.type, Precision::Default, IRValueKind::Sampler);
     }
   }
-  sampler.binding = nextSamplerBinding++;
   const auto id = InternValue(sampler.name, sampler.type, Precision::Default, IRValueKind::Sampler);
+  if (id == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  sampler.binding = nextSamplerBinding++;
   sampler.value = id;
   ir.interface.samplers.push_back(std::move(sampler));
   return id;

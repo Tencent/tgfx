@@ -21,6 +21,7 @@
 #include <cmath>
 #include <string>
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/processors/ChildCoordTransform.h"
 
 namespace tgfx {
 namespace {
@@ -90,9 +91,9 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
     auto childCoords = args.transformedCoords->childInputs(0);
     if (childCoords.count() >= 1 && childCoords[0].type() == SLType::Float2) {
       const auto baseCoord = childCoords[0].value();
-      const auto sumValue = emitWeightedTapLoop(ir, baseCoord, tapStepValue.id(),
-                                                 tapRadiusValue.id(), kernelSlots,
-                                                 TapChildEvaluator{this, &args, 0, "blurTapChild"});
+      const auto sumValue =
+          emitWeightedTapLoop(ir, baseCoord, tapStepValue.id(), tapRadiusValue.id(), kernelSlots,
+                              TapChildEvaluator{this, &args, 0, "blurTapChild"});
       if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
         ir->StoreOutput(args.outputValue, sumValue);
         return;
@@ -104,14 +105,14 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  auto processor = childProcessor(0);
+  auto transform = GetChildCoordTransform(childProcessor(0), "GLSLGaussianBlur1DFragmentProcessor");
+  if (transform == nullptr) {
+    return;
+  }
   Point stepVectors[] = {{0, 0}, {stepLength, 0}};
   if (direction == GaussianBlurDirection::Vertical) {
     stepVectors[1] = {0, stepLength};
   }
-
-  DEBUG_ASSERT(processor->numCoordTransforms() == 1);
-  auto transform = processor->coordTransform(0);
   auto matrix = transform->getTotalMatrix();
   matrix.mapPoints(stepVectors, 2);
   Point step = stepVectors[1] - stepVectors[0];
@@ -120,10 +121,9 @@ void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   const auto packed = packedKernel();
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
     const size_t offset = static_cast<size_t>(index) * 4;
-    fragmentUniformData->setData(
-        std::string(KERNEL_SLOT) + std::to_string(index),
-        std::array<float, 4>{packed[offset], packed[offset + 1], packed[offset + 2],
-                             packed[offset + 3]});
+    fragmentUniformData->setData(std::string(KERNEL_SLOT) + std::to_string(index),
+                                 std::array<float, 4>{packed[offset], packed[offset + 1],
+                                                      packed[offset + 2], packed[offset + 3]});
   }
   fragmentUniformData->setData(TAP_STEP, std::array<float, 2>{step.x, step.y});
   fragmentUniformData->setData(TAP_RADIUS, getKernelRadius());

@@ -24,6 +24,7 @@
 #include <string_view>
 #include "gpu/UniformData.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/processors/ChildCoordTransform.h"
 
 namespace tgfx {
 namespace {
@@ -37,7 +38,6 @@ constexpr char STEP_X[] = "StepX";
 constexpr char STEP_Y[] = "StepY";
 constexpr char ORIGIN[] = "Origin";
 }  // namespace
-
 
 namespace {
 
@@ -111,10 +111,12 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLGaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  auto processor = childProcessor(0);
-  DEBUG_ASSERT(processor->numCoordTransforms() == 1);
+  auto transform = GetChildCoordTransform(childProcessor(0), "GLSLGaussianBlur2DFragmentProcessor");
+  if (transform == nullptr) {
+    return;
+  }
   // Steps and origin are given in target pixels; the child samples in its own coordinate space.
-  auto matrix = processor->coordTransform(0)->getTotalMatrix();
+  auto matrix = transform->getTotalMatrix();
   Point points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, origin};
   matrix.mapPoints(points, 4);
   const auto stepX = points[1] - points[0];
