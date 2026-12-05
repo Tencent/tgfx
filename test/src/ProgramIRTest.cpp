@@ -22,6 +22,7 @@
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -1367,6 +1368,36 @@ TEST(ProgramIRTest, StopsWritingAfterAFailure) {
   EXPECT_EQ(builder.CreateConstant(2.0f), INVALID_VALUE_ID);
   EXPECT_EQ(builder.IR().values.size(), valueCount);
   EXPECT_EQ(builder.IR().statements.size(), statementCount);
+}
+
+TEST(ProgramIRTest, DescribesEverySLType) {
+  for (size_t index = 0; index < kSLTypeCount; ++index) {
+    const auto& info = kSLTypeInfos[index];
+    EXPECT_EQ(info.type, static_cast<SLType>(index));
+    EXPECT_EQ(&SLTypeInfoOf(info.type), &info);
+    EXPECT_EQ(SLTypeComponentCount(info.type), info.components);
+  }
+  // A body spells every numeric type except half; the shells spell every type but void.
+  for (const auto& info : kSLTypeInfos) {
+    const bool numeric = info.family != TypeFamily::None;
+    const bool half = info.type == SLType::Half || info.type == SLType::Half2 ||
+                      info.type == SLType::Half3 || info.type == SLType::Half4;
+    EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric && !half)
+        << static_cast<int>(info.type);
+    EXPECT_EQ(ShellTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr,
+              info.type != SLType::Void)
+        << static_cast<int>(info.type);
+  }
+}
+
+TEST(ProgramIRTest, SwizzlesAHalfValueToItsFloatVector) {
+  ProgramIRBuilder builder = {};
+  const auto halfValue =
+      builder.InternValue("halfValue", SLType::Half2, Precision::High, IRValueKind::Local);
+  ASSERT_NE(halfValue, INVALID_VALUE_ID);
+  const auto selected = builder.CreateSwizzle(halfValue, "xy");
+  ASSERT_NE(selected, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[selected].type, SLType::Float2);
 }
 
 TEST(ProgramIRTest, ForLoopEndTakesTheStageOfItsBegin) {

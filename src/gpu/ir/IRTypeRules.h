@@ -26,14 +26,6 @@
 
 namespace tgfx {
 
-/// The scalar family a numeric type composes from. The types a shader body never treats as
-/// numbers (samplers, void) report None.
-enum class TypeFamily : uint8_t {
-  None,
-  Float,
-  Int,
-};
-
 /// The component count the type rules reason about: one to four for a scalar or vector, the
 /// element count for a matrix, and zero for the types that never take part in component arithmetic.
 size_t TypeWidth(SLType type);

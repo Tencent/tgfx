@@ -30,16 +30,7 @@ bool Fail(std::string* error, std::string message) {
 }
 
 size_t MatrixDimensionOf(SLType type) {
-  switch (type) {
-    case SLType::Float2x2:
-      return 2;
-    case SLType::Float3x3:
-      return 3;
-    case SLType::Float4x4:
-      return 4;
-    default:
-      return 0;
-  }
+  return SLTypeInfoOf(type).dimension;
 }
 
 std::string NumberOf(SLType type) {
@@ -47,8 +38,7 @@ std::string NumberOf(SLType type) {
 }
 
 bool IsSampler(SLType type) {
-  return type == SLType::Texture2DSampler || type == SLType::Texture2DRectSampler ||
-         type == SLType::TextureExternalSampler;
+  return SLTypeInfoOf(type).sampler;
 }
 
 }  // namespace
@@ -63,27 +53,7 @@ size_t TypeWidth(SLType type) {
 }
 
 TypeFamily FamilyOf(SLType type) {
-  switch (type) {
-    case SLType::Float:
-    case SLType::Float2:
-    case SLType::Float3:
-    case SLType::Float4:
-    case SLType::Float2x2:
-    case SLType::Float3x3:
-    case SLType::Float4x4:
-    case SLType::Half:
-    case SLType::Half2:
-    case SLType::Half3:
-    case SLType::Half4:
-      return TypeFamily::Float;
-    case SLType::Int:
-    case SLType::Int2:
-    case SLType::Int3:
-    case SLType::Int4:
-      return TypeFamily::Int;
-    default:
-      return TypeFamily::None;
-  }
+  return SLTypeInfoOf(type).family;
 }
 
 SLType VectorTypeOf(TypeFamily family, size_t width) {
@@ -235,10 +205,9 @@ bool TypeCheckSwizzle(SLType source, const SwizzleMask& mask, SLType* result, st
       return Fail(error, "a swizzle reads a component the operand does not have");
     }
   }
+  // A half operand selects into the float vector of the same width: the body spellings carry the
+  // float and int families only, so the expression cannot stay half typed.
   *result = VectorTypeOf(FamilyOf(source), mask.count);
-  if (*result == SLType::Void) {
-    return Fail(error, "a swizzle of a half value has no body type");
-  }
   return true;
 }
 
