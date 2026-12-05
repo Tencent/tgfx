@@ -17,11 +17,19 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VulkanShaderModule.h"
+#include <cstring>
+#include <vector>
 #include "VulkanGPU.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderInterface.h"
 
 namespace tgfx {
+namespace {
+
+// The first word of every SPIR-V module; the schema word after the id bound must be zero.
+constexpr uint32_t SPIRV_MAGIC_NUMBER = 0x07230203u;
+
+}  // namespace
 
 std::shared_ptr<VulkanShaderModule> VulkanShaderModule::Make(
     VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor) {
@@ -50,12 +58,20 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
     LOGE("VulkanShaderModule: SPIR-V binary is empty or not a multiple of 4 bytes.");
     return;
   }
+  // The binary arrives as bytes, so copy it into word storage: reading the string's buffer through
+  // a uint32_t pointer is not defined for a buffer that carries no alignment promise.
+  std::vector<uint32_t> words(descriptor.binaryData.size() / sizeof(uint32_t));
+  std::memcpy(words.data(), descriptor.binaryData.data(), descriptor.binaryData.size());
+  if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {
+    LOGE("VulkanShaderModule: the binary is not a SPIR-V module (bad magic number or schema).");
+    return;
+  }
   // Precompiled SPIR-V carries no parseable GLSL for the runtime slot collection, so the baked
   // block bindings arrive via the descriptor (filled by the pipeline creator from the offline
   // templates' declared bindings).
   setUniformSlots(descriptor.uniformSlots);
   createInfo.codeSize = descriptor.binaryData.size();
-  createInfo.pCode = reinterpret_cast<const uint32_t*>(descriptor.binaryData.data());
+  createInfo.pCode = words.data();
 
   auto result = vkCreateShaderModule(gpu->device(), &createInfo, nullptr, &shaderModule);
   if (result != VK_SUCCESS) {
