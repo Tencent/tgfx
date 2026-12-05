@@ -43,7 +43,6 @@ GLSLShapeInstancedGeometryProcessor::GLSLShapeInstancedGeometryProcessor(int wid
 }
 
 void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
   // The two matrices register here in the declaration order the hand-written registration used.
@@ -76,7 +75,7 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     ir->Assign({local, ""}, localXY);
   }
   ShaderVar localVar("local", SLType::Float2);
-  emitTransforms(args, vertBuilder, varyingHandler, localVar);
+  emitTransforms(args, varyingHandler, localVar);
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {

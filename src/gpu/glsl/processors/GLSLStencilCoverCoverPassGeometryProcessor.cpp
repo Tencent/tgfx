@@ -39,13 +39,12 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   // draw op, and write the brush colour as the fragment output. Upstream FPs in the chain run
   // before this processor and composite against outputColor via the standard ProgramBuilder
   // wiring — when there are no FPs, the brush colour is the final colour.
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
   ValueID matrixUniform = INVALID_VALUE_ID;
   { matrixUniform = args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex); }
 
-  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
+  emitTransforms(args, varyingHandler, ShaderVar(position));
 
   // Brush colour uniform — matches GLSLDefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.

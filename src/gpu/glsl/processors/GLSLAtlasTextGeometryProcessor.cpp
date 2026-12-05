@@ -44,7 +44,6 @@ GLSLAtlasTextGeometryProcessor::GLSLAtlasTextGeometryProcessor(
 }
 
 void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
   auto programBuilder = args.programBuilder;
 
@@ -56,7 +55,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
-  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
+  emitTransforms(args, varyingHandler, ShaderVar(position));
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {

@@ -41,7 +41,6 @@ GLSLHairlineQuadGeometryProcessor::GLSLHairlineQuadGeometryProcessor(const PMCol
 }
 
 void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
   const auto matrixUniform =
@@ -53,7 +52,7 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   const auto coverageScaleValue =
       FragmentUniform<Float1>(args.irBuilder, HairlineQuadCoverageOp::coverageScale);
   const std::string positionName = "transformedPosition";
-  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(positionName, SLType::Float2));
+  emitTransforms(args, varyingHandler, ShaderVar(positionName, SLType::Float2));
 
   // The IR route: the transformed position, the edge varying and the coverage call as SSA values.
   {

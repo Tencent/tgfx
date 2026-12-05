@@ -36,8 +36,7 @@ class GLSLQuadPerEdgeAAGeometryProcessor : public QuadPerEdgeAAGeometryProcessor
   void onSetTransformData(UniformData* uniformData, const CoordTransform* coordTransform,
                           int index) const override;
 
-  void onEmitTransform(EmitArgs& args, VertexShaderBuilder* vertexBuilder,
-                       VaryingHandler* varyingHandler, ValueID transformUniform,
+  void onEmitTransform(EmitArgs& args, VaryingHandler* varyingHandler, ValueID transformUniform,
                        bool hasPerspective, int index) const override;
 
  private:

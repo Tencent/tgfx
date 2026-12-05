@@ -39,7 +39,6 @@ GLSLDefaultGeometryProcessor::GLSLDefaultGeometryProcessor(PMColor color, int wi
 }
 
 void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
   // The declaration order (Matrix, then Color) keeps the uniform block layout the hand-written
@@ -49,7 +48,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
 
-  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(position));
+  emitTransforms(args, varyingHandler, ShaderVar(position));
 
   if (aa == AAType::Coverage) {
     auto coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);

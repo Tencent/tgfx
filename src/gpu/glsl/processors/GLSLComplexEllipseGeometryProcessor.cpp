@@ -35,7 +35,6 @@ GLSLComplexEllipseGeometryProcessor::GLSLComplexEllipseGeometryProcessor(
 }
 
 void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
   // Emit attributes
@@ -62,7 +61,7 @@ void GLSLComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // Setup position
   // Emit transforms
-  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(inPosition));
+  emitTransforms(args, varyingHandler, ShaderVar(inPosition));
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.

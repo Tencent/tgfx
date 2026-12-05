@@ -41,11 +41,10 @@ GLSLQuadPerEdgeAAGeometryProcessor::GLSLQuadPerEdgeAAGeometryProcessor(
 }
 
 void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto vertBuilder = args.vertBuilder;
   auto varyingHandler = args.varyingHandler;
 
   auto& uvCoordsVar = uvCoord.empty() ? position : uvCoord;
-  emitTransforms(args, vertBuilder, varyingHandler, ShaderVar(uvCoordsVar));
+  emitTransforms(args, varyingHandler, ShaderVar(uvCoordsVar));
 
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
@@ -122,7 +121,6 @@ static ValueID TransformSubsetCorner(ProgramIRBuilder* ir, ValueID corner, Value
 }
 
 void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
-                                                         VertexShaderBuilder* vertexBuilder,
                                                          VaryingHandler* varyingHandler,
                                                          ValueID transformUniform,
                                                          bool hasPerspective, int index) const {
@@ -159,7 +157,6 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
           ir->AddVarying({varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});
       ir->StoreVarying({varyingValue, ""}, normalized);
     }
-    (void)vertexBuilder;
     *args.outputSubsetValue = varying.value();
   }
 }

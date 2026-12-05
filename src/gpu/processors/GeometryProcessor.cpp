@@ -68,10 +68,8 @@ void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformDa
   }
 }
 
-void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vertexBuilder,
-                                       VaryingHandler* varyingHandler,
+void GeometryProcessor::emitTransforms(EmitArgs& args, VaryingHandler* varyingHandler,
                                        const ShaderVar& uvCoordsVar) const {
-  (void)vertexBuilder;
   int i = 0;
   auto transformHandler = args.fpCoordTransformHandler;
   while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
@@ -108,7 +106,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
           hasPerspective ? transformed : args.irBuilder->CreateSwizzle(transformed, "xy");
       args.irBuilder->StoreVarying({varying.value(), ""}, coord);
     }
-    onEmitTransform(args, vertexBuilder, varyingHandler, uniValue, hasPerspective, i);
+    onEmitTransform(args, varyingHandler, uniValue, hasPerspective, i);
     ++i;
   }
 }
