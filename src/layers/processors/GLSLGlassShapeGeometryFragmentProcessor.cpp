@@ -133,6 +133,11 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
                                                       UniformData* fragmentUniformData) const {
+  // Without the mask the UDF sizes below cannot be derived; leaving the uniforms unwritten makes
+  // the uniform upload check drop this draw instead of dereferencing a missing proxy.
+  if (maskProxy == nullptr) {
+    return;
+  }
   fragmentUniformData->setData(
       GlassUDFGeometryOp::GlassShapeP0,
       std::array<float, 4>{params.halfW, params.halfH, params.udfPixelToLayerPixelX,
