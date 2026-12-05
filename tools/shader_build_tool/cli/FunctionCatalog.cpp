@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 #include "cli/BuildCommand.h"
+#include "core/GlslTypeTable.h"
 #include "compile/SPIRVLibrary.h"
 #include "compile/StageCompiler.h"
 #include "core/ShaderSources.h"
@@ -1753,7 +1754,10 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
     // Every parameter travels as one value argument later, so the type set is checked here and
     // fails closed with the function named.
     if (SLTypeFromName(type) == SLType::Void) {
-      *error = entry.name + ": the parameter '" + name + "' has an unknown type '" + type + "'";
+      const char* reason = UnsupportedGlslTypeReason(type);
+      *error = entry.name + ": the parameter '" + name + "' has the type '" + type +
+               (reason != nullptr ? std::string("', which this tool does not carry: ") + reason
+                                  : std::string("', which is not a shader type this tool knows"));
       return false;
     }
     OperatorParamInfo param = {};
@@ -1788,6 +1792,13 @@ bool CollectOperatorSignatures(const std::string& shaderDir,
     signature.functionName = entry.name;
     signature.stage = entry.opStage;
     if (!DeriveOperatorParams(entry, &signature.returnType, &signature.params, error)) {
+      return false;
+    }
+    // The generated parameter table is a C array, and a zero-length one is ill-formed: an operator
+    // with no parameters would emit a header that cannot compile. Reject it while the .inc line is
+    // still known.
+    if (signature.params.empty()) {
+      *error = entry.name + ": an operator needs at least one parameter";
       return false;
     }
     // The module sources: the dependency closure in compile order (callees before callers), the

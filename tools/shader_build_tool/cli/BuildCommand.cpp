@@ -20,22 +20,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include "core/GlslTypeTable.h"
 
 namespace tgfx {
 
 SLType SLTypeFromName(const std::string& glslType) {
-  if (glslType == "float") return SLType::Float;
-  if (glslType == "int") return SLType::Int;
-  if (glslType == "vec2") return SLType::Float2;
-  if (glslType == "vec3") return SLType::Float3;
-  if (glslType == "vec4") return SLType::Float4;
-  if (glslType == "ivec4") return SLType::Int4;
-  if (glslType == "mat3") return SLType::Float3x3;
-  if (glslType == "mat4") return SLType::Float4x4;
-  if (glslType == "sampler2D") return SLType::Texture2DSampler;
-  if (glslType == "sampler2DRect") return SLType::Texture2DRectSampler;
-  if (glslType == "samplerExternalOES") return SLType::TextureExternalSampler;
-  return SLType::Void;
+  const auto* info = FindGlslType(glslType);
+  return info != nullptr ? info->type : SLType::Void;
 }
 
 std::string UsageText() {

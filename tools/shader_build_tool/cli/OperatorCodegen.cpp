@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
+#include "core/GlslTypeTable.h"
 
 namespace tgfx {
 namespace {
@@ -95,40 +96,8 @@ bool IsPascalIdentifier(const std::string& text) {
 
 /// The SLType spelling of one GLSL type, or nullptr outside the supported set.
 const char* SLTypeNameOf(const std::string& glslType) {
-  if (glslType == "float") {
-    return "Float";
-  }
-  if (glslType == "int") {
-    return "Int";
-  }
-  if (glslType == "vec2") {
-    return "Float2";
-  }
-  if (glslType == "vec3") {
-    return "Float3";
-  }
-  if (glslType == "vec4") {
-    return "Float4";
-  }
-  if (glslType == "ivec4") {
-    return "Int4";
-  }
-  if (glslType == "mat3" || glslType == "mat3row") {
-    return "Float3x3";
-  }
-  if (glslType == "mat4") {
-    return "Float4x4";
-  }
-  if (glslType == "sampler2D") {
-    return "Texture2DSampler";
-  }
-  if (glslType == "sampler2DRect") {
-    return "Texture2DRectSampler";
-  }
-  if (glslType == "samplerExternalOES") {
-    return "TextureExternalSampler";
-  }
-  return nullptr;
+  const auto* info = FindGlslType(glslType);
+  return info != nullptr ? info->slTypeName : nullptr;
 }
 
 /// Writes text only when it differs from the file's current content, so an unchanged input leaves

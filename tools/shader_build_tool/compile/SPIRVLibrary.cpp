@@ -22,6 +22,7 @@
 #include <unordered_map>
 #include <vector>
 #include "compile/StageCompiler.h"
+#include "core/GlslTypeTable.h"
 #include "gpu/ShaderBindingLayout.h"
 
 namespace tgfx {
@@ -607,6 +608,12 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         reflected.push_back(OperatorABIType::Float);
         break;
       case kOpTypeInt:
+        // OpTypeInt carries its signedness; an unsigned parameter has no SLType to lower to, so it
+        // is rejected here rather than silently read as a signed int.
+        if (type->second.operands.size() > 2 && type->second.operands[2] == 0) {
+          *error = "an unsigned integer parameter is not supported";
+          return {};
+        }
         reflected.push_back(OperatorABIType::Int);
         break;
       case kOpTypeVector: {
@@ -616,11 +623,16 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         const bool isFloat =
             componentType != types.end() && componentType->second.opcode == kOpTypeFloat;
         if (!isFloat) {
-          if (count != 4) {
+          if (count == 2) {
+            reflected.push_back(OperatorABIType::IVec2);
+          } else if (count == 3) {
+            reflected.push_back(OperatorABIType::IVec3);
+          } else if (count == 4) {
+            reflected.push_back(OperatorABIType::IVec4);
+          } else {
             *error = "an unsupported integer vector parameter";
             return {};
           }
-          reflected.push_back(OperatorABIType::IVec4);
           break;
         }
         if (count == 2) {
@@ -656,7 +668,9 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
       case kOpTypeMatrix: {
         const uint32_t column = type->second.operands[1];
         const uint32_t count = type->second.operands[2];
-        if (count == 3) {
+        if (count == 2) {
+          reflected.push_back(OperatorABIType::Mat2);
+        } else if (count == 3) {
           reflected.push_back(OperatorABIType::Mat3);
         } else if (count == 4) {
           reflected.push_back(OperatorABIType::Mat4);
@@ -693,10 +707,16 @@ const char* AbiTypeName(OperatorABIType type) {
       return "vec3";
     case OperatorABIType::Vec4:
       return "vec4";
+    case OperatorABIType::Mat2:
+      return "mat2";
     case OperatorABIType::Mat3:
       return "mat3";
     case OperatorABIType::Mat4:
       return "mat4";
+    case OperatorABIType::IVec2:
+      return "ivec2";
+    case OperatorABIType::IVec3:
+      return "ivec3";
     case OperatorABIType::IVec4:
       return "ivec4";
     case OperatorABIType::Vec4Array8:
@@ -712,30 +732,7 @@ const char* AbiTypeName(OperatorABIType type) {
 }  // namespace
 
 OperatorABIType AbiOf(SLType type) {
-  switch (type) {
-    case SLType::Float:
-      return OperatorABIType::Float;
-    case SLType::Int:
-      return OperatorABIType::Int;
-    case SLType::Float2:
-      return OperatorABIType::Vec2;
-    case SLType::Float3:
-      return OperatorABIType::Vec3;
-    case SLType::Float4:
-      return OperatorABIType::Vec4;
-    case SLType::Float3x3:
-      return OperatorABIType::Mat3;
-    case SLType::Float4x4:
-      return OperatorABIType::Mat4;
-    case SLType::Int4:
-      return OperatorABIType::IVec4;
-    case SLType::Texture2DSampler:
-    case SLType::Texture2DRectSampler:
-    case SLType::TextureExternalSampler:
-      return OperatorABIType::SampledImage;
-    default:
-      return OperatorABIType::Unknown;
-  }
+  return AbiTypeOf(type);
 }
 
 OperatorABIType AbiOf(const OperatorModuleParam& param) {
