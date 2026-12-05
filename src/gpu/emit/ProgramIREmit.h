@@ -20,7 +20,6 @@
 
 #include <functional>
 #include <string>
-#include "GeneratedOperators.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VertexShaderBuilder.h"
 #include "gpu/emit/OpValue.h"

@@ -19,7 +19,6 @@
 #include "ProgramAssembler.h"
 #include <set>
 #include <vector>
-#include "GeneratedOperators.h"
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
