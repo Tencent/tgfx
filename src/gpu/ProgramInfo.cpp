@@ -38,16 +38,27 @@ namespace tgfx {
 // The render-target adjust vector (2/width, -1, ±2/height, ±1): the vertex stage's uniform.
 static std::array<float, 4> GetRTAdjustArray(const RenderTarget* renderTarget) {
   std::array<float, 4> result = {};
-  result[0] = 2.f / static_cast<float>(renderTarget->width());
-  result[2] = 2.f / static_cast<float>(renderTarget->height());
+  DEBUG_ASSERT(renderTarget != nullptr);
+  if (renderTarget == nullptr) {
+    return result;
+  }
+  const int width = renderTarget->width();
+  const int height = renderTarget->height();
+  DEBUG_ASSERT(width > 0 && height > 0);
+  if (width <= 0 || height <= 0) {
+    return result;
+  }
+  result[0] = 2.f / static_cast<float>(width);
+  result[2] = 2.f / static_cast<float>(height);
   result[1] = -1.f;
   result[3] = -1.f;
   // A WebGPU framebuffer is always top-left: the surface's logical origin is applied by the canvas
   // mapping and by readPixels, so it must not reach the vertex mapping. The single
   // viewport-direction negate lives in the body printers (WGSL/MSL/HLSL); a second negate here
   // would mirror every draw on a bottom-left WebGPU surface.
-  if (renderTarget->origin() == ImageOrigin::BottomLeft &&
-      renderTarget->getContext()->backend() != Backend::WebGPU) {
+  auto context = renderTarget->getContext();
+  if (renderTarget->origin() == ImageOrigin::BottomLeft && context != nullptr &&
+      context->backend() != Backend::WebGPU) {
     result[2] = -result[2];
     result[3] = -result[3];
   }
