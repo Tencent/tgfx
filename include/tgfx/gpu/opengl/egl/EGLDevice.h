@@ -47,7 +47,9 @@ class EGLDevice : public GLDevice {
    * Creates a device that is not bound to any window, so that several windows can share one
    * EGLContext and one set of GPU resources. The device uses the same EGLConfig as the window
    * path, and keeps a 1x1 pbuffer as its idle surface when the display does not support the
-   * EGL_KHR_surfaceless_context extension. Returns nullptr if the EGL context cannot be created.
+   * EGL_KHR_surfaceless_context extension. Returns nullptr if EGL has not been initialized, if
+   * the window EGLConfig cannot host the idle surface the display needs, or if the idle surface or
+   * the EGL context cannot be created.
    * @param colorSpace An optional color space for rendering. If nullptr, the default sRGB is used.
    */
   static std::shared_ptr<EGLDevice> MakeShared(std::shared_ptr<ColorSpace> colorSpace = nullptr);

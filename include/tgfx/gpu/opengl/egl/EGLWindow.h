@@ -27,7 +27,11 @@ class EGLWindow : public Window {
  public:
   /**
    * Returns an EGLWindow associated with current EGLSurface. Returns nullptr if there is no current
-   * EGLSurface on the calling thread.
+   * EGLSurface on the calling thread. For a device created by EGLDevice::MakeShared() the returned
+   * window renders into the idle surface of that device, which does not exist when the display
+   * supports surfaceless contexts, so it is not the window of the group that is being drawn: the
+   * current surface does not say which window it belongs to. Draw into shared windows through
+   * their lockContext() instead.
    */
   static std::shared_ptr<EGLWindow> Current();
 
@@ -50,10 +54,11 @@ class EGLWindow : public Window {
    * own EGLSurface, which is created from the device's EGLConfig; the device and its context stay
    * owned by the caller. Use EGLDevice::MakeShared() to create the device. Draw through the window
    * with lockContext() and unlock(), so that the window's surface is the one the shared context
-   * draws into and presents.
+   * draws into and presents. Returns nullptr if nativeWindow or sharedDevice is null, if
+   * sharedDevice was not created by EGLDevice::MakeShared() and therefore has no EGLConfig, or if
+   * the window surface cannot be created.
    * @param nativeWindow The native window to render into.
-   * @param sharedDevice The device all windows of the group render with. Returns nullptr if it is
-   * null, or if it was created by EGLDevice::MakeFrom() and therefore has no EGLConfig.
+   * @param sharedDevice The device all windows of the group render with.
    */
   static std::shared_ptr<EGLWindow> MakeFrom(EGLNativeWindowType nativeWindow,
                                              std::shared_ptr<EGLDevice> sharedDevice);

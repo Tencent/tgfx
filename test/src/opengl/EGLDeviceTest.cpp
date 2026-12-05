@@ -69,8 +69,10 @@ TGFX_TEST(EGLDeviceTest, MakeSharedKeepsNoWindowSurface) {
     EXPECT_EQ(height, 1);
   }
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
-  device->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    device->unlock();
+  }
 }
 
 // The config is handed to windows later, so it must be able to host a window surface and must
@@ -100,26 +102,32 @@ TGFX_TEST(EGLDeviceTest, MakeSharedUsesWindowCompatibleConfig) {
   EXPECT_EQ(stencilSize, 8);
 }
 
-// A shared device must be usable on its own: drawing must not depend on a window surface.
+// A shared device must be usable on its own: drawing must not depend on a window surface. Nothing
+// is asserted while the device is locked: returning early would leave it locked, and destroying a
+// locked device deadlocks.
 TGFX_TEST(EGLDeviceTest, MakeSharedRendersWithoutWindow) {
   auto device = EGLDevice::MakeShared();
   ASSERT_NE(device, nullptr);
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
-  constexpr int width = 4;
-  constexpr int height = 4;
-  auto surface = Surface::Make(context, width, height);
-  ASSERT_NE(surface, nullptr);
-  surface->getCanvas()->clear(Color::Green());
-  context->flushAndSubmit(true);
-  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  uint8_t pixels[width * height * 4] = {};
-  ASSERT_TRUE(surface->readPixels(info, pixels));
-  EXPECT_EQ(pixels[0], 0);
-  EXPECT_EQ(pixels[1], 255);
-  EXPECT_EQ(pixels[2], 0);
-  EXPECT_EQ(pixels[3], 255);
-  device->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    constexpr int width = 4;
+    constexpr int height = 4;
+    auto surface = Surface::Make(context, width, height);
+    EXPECT_NE(surface, nullptr);
+    if (surface != nullptr) {
+      surface->getCanvas()->clear(Color::Green());
+      context->flushAndSubmit(true);
+      auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+      uint8_t pixels[width * height * 4] = {};
+      EXPECT_TRUE(surface->readPixels(info, pixels));
+      EXPECT_EQ(pixels[0], 0);
+      EXPECT_EQ(pixels[1], 255);
+      EXPECT_EQ(pixels[2], 0);
+      EXPECT_EQ(pixels[3], 255);
+    }
+    device->unlock();
+  }
   EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
 }
 
@@ -152,8 +160,10 @@ TGFX_TEST(EGLDeviceTest, MakeSharedFallsBackToPbuffer) {
   eglGetConfigAttrib(globals->display, device->eglConfig, EGL_CONFIG_ID, &deviceConfigID);
   EXPECT_EQ(surfaceConfigID, deviceConfigID);
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
-  device->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    device->unlock();
+  }
 }
 
 }  // namespace tgfx

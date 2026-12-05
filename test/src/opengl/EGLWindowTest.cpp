@@ -292,10 +292,12 @@ TGFX_TEST(EGLWindowTest, MakeFromSharedDeviceSharesContext) {
   ReleaseTestNativeWindow(nativeWindow);
   ASSERT_NE(window, nullptr);
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
-  EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
-  EXPECT_EQ(GLDevice::Get(eglGetCurrentContext()), device);
-  device->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+    EXPECT_EQ(GLDevice::Get(eglGetCurrentContext()), device);
+    device->unlock();
+  }
   EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
 }
 
@@ -316,8 +318,10 @@ TGFX_TEST(EGLWindowTest, MakeFromSharedDeviceSurvivesWindowDestroyed) {
   }
   EXPECT_EQ(device->eglContext, eglContext);
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
-  device->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    device->unlock();
+  }
 }
 
 // A shared window can only come from an existing device and a real native window.
@@ -408,35 +412,50 @@ TGFX_TEST(EGLWindowTest, MakeFromSharedContextLocksDeviceSurface) {
   auto sharedWindow = EGLWindow::MakeFrom(sharedNativeWindow, sharedDevice);
   ASSERT_NE(sharedWindow, nullptr);
 
-  ASSERT_NE(device->lockContext(), nullptr);
-  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
-  EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
-  device->unlock();
-  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
-
-  ASSERT_NE(window->lockContext(), nullptr);
-  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
-  EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
-  window->unlock();
-  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
-
-  ASSERT_NE(sharedWindow->lockContext(), nullptr);
-  sharedWindow->unlock();
-  ASSERT_NE(device->lockContext(), nullptr);
-  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
-  device->unlock();
-
-  ASSERT_NE(sharedWindow->lockContext(), nullptr);
-  auto nestedContext = device->lockContext();
-  EXPECT_NE(nestedContext, nullptr);
-  if (nestedContext != nullptr) {
+  auto deviceContext = device->lockContext();
+  EXPECT_NE(deviceContext, nullptr);
+  if (deviceContext != nullptr) {
     EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
     EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
     device->unlock();
   }
-  EXPECT_EQ(GetCurrentDrawSurface(), sharedWindow->eglSurface);
-  EXPECT_EQ(eglGetCurrentContext(), sharedDevice->eglContext);
-  sharedWindow->unlock();
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+
+  auto windowContext = window->lockContext();
+  EXPECT_NE(windowContext, nullptr);
+  if (windowContext != nullptr) {
+    EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+    EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+    window->unlock();
+  }
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+
+  auto sharedContext = sharedWindow->lockContext();
+  EXPECT_NE(sharedContext, nullptr);
+  if (sharedContext != nullptr) {
+    sharedWindow->unlock();
+  }
+  auto reacquiredDeviceContext = device->lockContext();
+  EXPECT_NE(reacquiredDeviceContext, nullptr);
+  if (reacquiredDeviceContext != nullptr) {
+    EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+    device->unlock();
+  }
+
+  auto outerSharedContext = sharedWindow->lockContext();
+  EXPECT_NE(outerSharedContext, nullptr);
+  if (outerSharedContext != nullptr) {
+    auto nestedContext = device->lockContext();
+    EXPECT_NE(nestedContext, nullptr);
+    if (nestedContext != nullptr) {
+      EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+      EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+      device->unlock();
+    }
+    EXPECT_EQ(GetCurrentDrawSurface(), sharedWindow->eglSurface);
+    EXPECT_EQ(eglGetCurrentContext(), sharedDevice->eglContext);
+    sharedWindow->unlock();
+  }
   EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
 
   sharedWindow = nullptr;
@@ -459,27 +478,28 @@ TGFX_TEST(EGLWindowTest, MakeFromSharedContextPresentsDeviceSurface) {
   ASSERT_NE(window, nullptr);
   auto device = std::static_pointer_cast<EGLDevice>(window->getDevice());
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
-  auto surface = Surface::MakeFrom(context, window);
-  EXPECT_NE(surface, nullptr);
-  if (surface != nullptr) {
-    EXPECT_EQ(surface->width(), 48);
-    EXPECT_EQ(surface->height(), 32);
-    surface->getCanvas()->clear(Color::Red());
-    auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
-    uint8_t pixel[4] = {};
-    EXPECT_TRUE(surface->readPixels(info, pixel, 1, 1));
-    EXPECT_EQ(pixel[0], 255);
-    EXPECT_EQ(pixel[1], 0);
-    EXPECT_EQ(pixel[2], 0);
-    EXPECT_EQ(pixel[3], 255);
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    auto surface = Surface::MakeFrom(context, window);
+    EXPECT_NE(surface, nullptr);
+    if (surface != nullptr) {
+      EXPECT_EQ(surface->width(), 48);
+      EXPECT_EQ(surface->height(), 32);
+      surface->getCanvas()->clear(Color::Red());
+      auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+      uint8_t pixel[4] = {};
+      EXPECT_TRUE(surface->readPixels(info, pixel, 1, 1));
+      EXPECT_EQ(pixel[0], 255);
+      EXPECT_EQ(pixel[1], 0);
+      EXPECT_EQ(pixel[2], 0);
+      EXPECT_EQ(pixel[3], 255);
+    }
+    EXPECT_TRUE(window->presented);
+    EXPECT_EQ(window->presentedSurface, device->eglSurface);
+    EXPECT_EQ(window->presentedContext, device->eglContext);
+    device->unlock();
   }
-  EXPECT_TRUE(window->presented);
-  EXPECT_EQ(window->presentedSurface, device->eglSurface);
-  EXPECT_EQ(window->presentedContext, device->eglContext);
-  device->unlock();
   EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
-  surface = nullptr;
   window = nullptr;
   device = nullptr;
   ReleaseTestNativeWindow(nativeWindow);
@@ -496,25 +516,91 @@ TGFX_TEST(EGLWindowTest, CurrentReturnsWindowOfLockedDevice) {
   auto window = EGLWindow::MakeFrom(nativeWindow, nullptr);
   ASSERT_NE(window, nullptr);
   auto device = std::static_pointer_cast<EGLDevice>(window->getDevice());
-  ASSERT_NE(device->lockContext(), nullptr);
-  auto current = EGLWindow::Current();
-  EXPECT_NE(current, nullptr);
-  if (current != nullptr) {
-    EXPECT_EQ(current->getDevice(), device);
-    EXPECT_FALSE(current->ownsSurface);
-    EXPECT_EQ(current->getEGLSurface(), device->eglSurface);
+  auto context = device->lockContext();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    auto current = EGLWindow::Current();
+    EXPECT_NE(current, nullptr);
+    if (current != nullptr) {
+      EXPECT_EQ(current->getDevice(), device);
+      EXPECT_FALSE(current->ownsSurface);
+      EXPECT_EQ(current->getEGLSurface(), device->eglSurface);
+    }
+    current = nullptr;
+    device->unlock();
   }
-  device->unlock();
   EXPECT_EQ(EGLWindow::Current(), nullptr);
-  current = nullptr;
   window = nullptr;
   device = nullptr;
   ReleaseTestNativeWindow(nativeWindow);
 }
 
+// EGLWindow::Current() cannot find the window of a shared device from the current surface: with
+// surfaceless contexts nothing is current while the device is locked, and with a pbuffer idle
+// surface it returns a window on the idle surface instead of the window being drawn.
+TGFX_TEST(EGLWindowTest, CurrentDoesNotFindSharedWindows) {
+  auto globals = EGLGlobals::Get();
+  ASSERT_NE(globals->display, nullptr);
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  if (nativeWindow == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  ASSERT_TRUE(globals->surfacelessContextSupported)
+      << "Both branches are emulated by overriding the extension support in EGLGlobals";
+  for (int surfaceless = 1; surfaceless >= 0; --surfaceless) {
+    EGLGlobals overridden = *globals;
+    overridden.surfacelessContextSupported = surfaceless != 0;
+    std::shared_ptr<EGLDevice> device = nullptr;
+    std::shared_ptr<EGLWindow> window = nullptr;
+    {
+      EGLGlobalsScope scope(&overridden);
+      device = EGLDevice::MakeShared();
+      ASSERT_NE(device, nullptr);
+      window = EGLWindow::MakeFrom(nativeWindow, device);
+    }
+    ASSERT_NE(window, nullptr);
+
+    auto windowContext = window->lockContext();
+    EXPECT_NE(windowContext, nullptr);
+    if (windowContext != nullptr) {
+      auto current = EGLWindow::Current();
+      if (overridden.surfacelessContextSupported) {
+        EXPECT_EQ(current, nullptr);
+      } else {
+        ASSERT_NE(current, nullptr);
+        EXPECT_EQ(current->getDevice(), device);
+        EXPECT_EQ(current->getEGLSurface(), device->eglSurface);
+        EXPECT_NE(current->getEGLSurface(), window->eglSurface);
+      }
+      current = nullptr;
+      window->unlock();
+    }
+    EXPECT_EQ(EGLWindow::Current(), nullptr);
+
+    auto idleContext = device->lockContext();
+    EXPECT_NE(idleContext, nullptr);
+    if (idleContext != nullptr) {
+      auto current = EGLWindow::Current();
+      if (overridden.surfacelessContextSupported) {
+        EXPECT_EQ(current, nullptr);
+      } else {
+        ASSERT_NE(current, nullptr);
+        EXPECT_EQ(current->getDevice(), device);
+        EXPECT_NE(current->getEGLSurface(), window->eglSurface);
+      }
+      current = nullptr;
+      device->unlock();
+    }
+    window = nullptr;
+    device = nullptr;
+  }
+  ReleaseTestNativeWindow(nativeWindow);
+}
+
 // A window locks its own surface, draws into it, presents it while the device is still locked and
 // gives the device back on unlock. The surface is chosen before the lock, so a surface left current
-// by another window of the group cannot receive the frame.
+// by another window of the group cannot receive the frame. Nothing is asserted while the device is
+// locked: returning early would leave it locked, and destroying a locked device deadlocks.
 TGFX_TEST(EGLWindowTest, LockDrawPresentUnlockOrder) {
   if (MakeTestNativeWindow(1, 1) == nullptr) {
     GTEST_SKIP() << "No native window is available on this platform.";
@@ -528,27 +614,33 @@ TGFX_TEST(EGLWindowTest, LockDrawPresentUnlockOrder) {
   ASSERT_NE(windowA, nullptr);
   ASSERT_NE(windowB, nullptr);
   auto contextB = windowB->lockContext();
-  ASSERT_NE(contextB, nullptr);
-  windowB->unlock();
+  EXPECT_NE(contextB, nullptr);
+  if (contextB != nullptr) {
+    windowB->unlock();
+  }
   auto context = windowA->lockContext();
-  ASSERT_NE(context, nullptr);
-  EXPECT_EQ(GetCurrentDrawSurface(), windowA->eglSurface);
-  auto surface = Surface::MakeFrom(context, windowA);
-  ASSERT_NE(surface, nullptr);
-  surface->getCanvas()->clear(Color::Red());
-  // Reading pixels back submits the frame, which also presents it, so the pixels come from the
-  // window surface right before it is swapped.
-  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  uint8_t pixel[4] = {};
-  ASSERT_TRUE(surface->readPixels(info, pixel, 1, 1));
-  EXPECT_EQ(pixel[0], 255);
-  EXPECT_EQ(pixel[1], 0);
-  EXPECT_EQ(pixel[2], 0);
-  EXPECT_EQ(pixel[3], 255);
-  EXPECT_TRUE(windowA->presented);
-  EXPECT_EQ(windowA->presentedSurface, windowA->eglSurface);
-  EXPECT_EQ(windowA->presentedContext, device->eglContext);
-  windowA->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    EXPECT_EQ(GetCurrentDrawSurface(), windowA->eglSurface);
+    auto surface = Surface::MakeFrom(context, windowA);
+    EXPECT_NE(surface, nullptr);
+    if (surface != nullptr) {
+      surface->getCanvas()->clear(Color::Red());
+      // Reading pixels back submits the frame, which also presents it, so the pixels come from the
+      // window surface right before it is swapped.
+      auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+      uint8_t pixel[4] = {};
+      EXPECT_TRUE(surface->readPixels(info, pixel, 1, 1));
+      EXPECT_EQ(pixel[0], 255);
+      EXPECT_EQ(pixel[1], 0);
+      EXPECT_EQ(pixel[2], 0);
+      EXPECT_EQ(pixel[3], 255);
+      EXPECT_TRUE(windowA->presented);
+      EXPECT_EQ(windowA->presentedSurface, windowA->eglSurface);
+      EXPECT_EQ(windowA->presentedContext, device->eglContext);
+    }
+    windowA->unlock();
+  }
   EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
   windowA = nullptr;
   windowB = nullptr;
@@ -577,18 +669,24 @@ TGFX_TEST(EGLWindowTest, LockContextBindsWindowSurfaceWithPbufferFallback) {
   ReleaseTestNativeWindow(nativeWindow);
   ASSERT_NE(window, nullptr);
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
-  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
-  device->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+    device->unlock();
+  }
   auto windowContext = window->lockContext();
-  ASSERT_NE(windowContext, nullptr);
-  EXPECT_EQ(GetCurrentDrawSurface(), window->eglSurface);
-  EXPECT_NE(GetCurrentDrawSurface(), device->eglSurface);
-  window->unlock();
+  EXPECT_NE(windowContext, nullptr);
+  if (windowContext != nullptr) {
+    EXPECT_EQ(GetCurrentDrawSurface(), window->eglSurface);
+    EXPECT_NE(GetCurrentDrawSurface(), device->eglSurface);
+    window->unlock();
+  }
   auto idleContext = device->lockContext();
-  ASSERT_NE(idleContext, nullptr);
-  EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
-  device->unlock();
+  EXPECT_NE(idleContext, nullptr);
+  if (idleContext != nullptr) {
+    EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
+    device->unlock();
+  }
 }
 
 // A window that waits for a device held by another thread still draws into its own surface once it
@@ -604,7 +702,13 @@ TGFX_TEST(EGLWindowTest, LockWaitingOnAnotherThreadKeepsWindowSurface) {
   auto window = EGLWindow::MakeFrom(nativeWindow, device);
   ASSERT_NE(window, nullptr);
   auto context = device->lockContext();
-  ASSERT_NE(context, nullptr);
+  EXPECT_NE(context, nullptr);
+  if (context == nullptr) {
+    window = nullptr;
+    device = nullptr;
+    ReleaseTestNativeWindow(nativeWindow);
+    return;
+  }
   WindowLockProbe probe;
   probe.window = window;
   std::thread thread(LockWindowAndCheckSurface, &probe);
@@ -637,7 +741,7 @@ TGFX_TEST(EGLWindowTest, FailedLockLeavesIdleSurface) {
   device->_contextLost = true;
   EXPECT_EQ(window->lockContext(), nullptr);
   // GLDevice::releaseAll() locks the device this way when the device is destroyed.
-  ASSERT_TRUE(device->onLockContext());
+  EXPECT_TRUE(device->onLockContext());
   EXPECT_EQ(GetCurrentDrawSurface(), device->eglSurface);
   device->onUnlockContext();
   window = nullptr;
@@ -665,13 +769,15 @@ TGFX_TEST(EGLWindowTest, NestedDeviceLockUsesItsOwnSurface) {
   auto window = EGLWindow::MakeFrom(nativeWindow, device);
   ASSERT_NE(window, nullptr);
   auto context = window->lockContext();
-  ASSERT_NE(context, nullptr);
-  EXPECT_TRUE(device->nestedLocked);
-  EXPECT_NE(device->nestedSurface, window->eglSurface);
-  EXPECT_EQ(device->nestedSurface, nestedDevice->eglSurface);
-  EXPECT_EQ(GetCurrentDrawSurface(), window->eglSurface);
-  EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
-  window->unlock();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    EXPECT_TRUE(device->nestedLocked);
+    EXPECT_NE(device->nestedSurface, window->eglSurface);
+    EXPECT_EQ(device->nestedSurface, nestedDevice->eglSurface);
+    EXPECT_EQ(GetCurrentDrawSurface(), window->eglSurface);
+    EXPECT_EQ(eglGetCurrentContext(), device->eglContext);
+    window->unlock();
+  }
   EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
   window = nullptr;
   device = nullptr;
