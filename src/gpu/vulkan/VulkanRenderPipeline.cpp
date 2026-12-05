@@ -352,6 +352,18 @@ bool VulkanRenderPipeline::createPipeline(VulkanGPU* gpu,
   }
 
   // Vertex input
+  // The explicit location list is indexed per attribute below, so a list that does not cover the
+  // attributes would read past its end.
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty() &&
+        layout.shaderLocations.size() != layout.attributes.size()) {
+      LOGE(
+          "VulkanRenderPipeline: shaderLocations (%zu) and attributes (%zu) disagree; the layout "
+          "contract requires equal counts when the slot list is set.",
+          layout.shaderLocations.size(), layout.attributes.size());
+      return false;
+    }
+  }
   std::vector<VkVertexInputBindingDescription> vertexBindings;
   std::vector<VkVertexInputAttributeDescription> vertexAttributes;
 
