@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
-#include "core/GlslTypeTable.h"
+#include "compile/GlslTypeTable.h"
 
 namespace tgfx {
 namespace {

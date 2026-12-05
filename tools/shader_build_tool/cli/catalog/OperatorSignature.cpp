@@ -23,7 +23,7 @@
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/OperatorSignature.h"
 #include "cli/catalog/Signature.h"
-#include "core/GlslTypeTable.h"
+#include "compile/GlslTypeTable.h"
 
 namespace tgfx {
 

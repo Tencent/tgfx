@@ -20,7 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
-#include "core/GlslTypeTable.h"
+#include "compile/GlslTypeTable.h"
 
 namespace tgfx {
 

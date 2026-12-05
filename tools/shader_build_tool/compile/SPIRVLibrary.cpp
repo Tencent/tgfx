@@ -22,7 +22,7 @@
 #include <unordered_map>
 #include <vector>
 #include "compile/StageCompiler.h"
-#include "core/GlslTypeTable.h"
+#include "compile/GlslTypeTable.h"
 #include "gpu/ShaderBindingLayout.h"
 
 namespace tgfx {

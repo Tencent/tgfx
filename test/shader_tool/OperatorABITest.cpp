@@ -30,17 +30,18 @@ TEST(OperatorABITest, MapsTheDeclarationVocabulary) {
   EXPECT_EQ(AbiOf(SLType::Float4), OperatorABIType::Vec4);
   EXPECT_EQ(AbiOf(SLType::Float3x3), OperatorABIType::Mat3);
   EXPECT_EQ(AbiOf(SLType::Float4x4), OperatorABIType::Mat4);
+  EXPECT_EQ(AbiOf(SLType::Int2), OperatorABIType::IVec2);
+  EXPECT_EQ(AbiOf(SLType::Int3), OperatorABIType::IVec3);
   EXPECT_EQ(AbiOf(SLType::Int4), OperatorABIType::IVec4);
+  EXPECT_EQ(AbiOf(SLType::Float2x2), OperatorABIType::Mat2);
   EXPECT_EQ(AbiOf(SLType::Texture2DSampler), OperatorABIType::SampledImage);
   EXPECT_EQ(AbiOf(SLType::Texture2DRectSampler), OperatorABIType::SampledImage);
   EXPECT_EQ(AbiOf(SLType::TextureExternalSampler), OperatorABIType::SampledImage);
 }
 
 TEST(OperatorABITest, RejectsTypesWithoutAnAbiSpelling) {
+  // Half has no row in the GLSL type table, so it never reaches a module.
   EXPECT_EQ(AbiOf(SLType::Half), OperatorABIType::Unknown);
-  EXPECT_EQ(AbiOf(SLType::Int2), OperatorABIType::Unknown);
-  EXPECT_EQ(AbiOf(SLType::Int3), OperatorABIType::Unknown);
-  EXPECT_EQ(AbiOf(SLType::Float2x2), OperatorABIType::Unknown);
 }
 
 TEST(OperatorABITest, SpellsAnArrayParameterAsItsStridedForm) {
