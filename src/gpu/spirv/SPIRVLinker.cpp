@@ -18,11 +18,10 @@
 
 #include "gpu/spirv/SPIRVLinker.h"
 // The linking route exists only where Vulkan does: the SPIRV-Tools sources the runtime links
-// against are built for the Vulkan configuration alone. Other backends get the declining stubs
-// below, so the creator's Vulkan branch collapses to its fallback.
-// The runtime link route serves both link-less backends: Vulkan links the module pairs into a
-// binary module, Metal links the same modules and then translates the result to MSL.
-#if defined(TGFX_USE_VULKAN) || defined(TGFX_USE_METAL)
+// against are built for the Vulkan configuration alone, and only the Vulkan program builder asks
+// for a linked module. Other backends get the declining stubs below, so the creator's Vulkan
+// branch collapses to its fallback.
+#if defined(TGFX_USE_VULKAN)
 
 #include <algorithm>
 #include <cstdlib>
@@ -86,7 +85,7 @@ bool LinkChainSPIRV(const std::vector<std::vector<uint32_t>>& modules, std::vect
 
 }  // namespace tgfx
 
-#else  // TGFX_USE_VULKAN || TGFX_USE_METAL
+#else  // TGFX_USE_VULKAN
 
 namespace tgfx {
 
@@ -107,4 +106,4 @@ bool ValidateSPIRVModule(const std::vector<uint32_t>&, std::string* error) {
 
 }  // namespace tgfx
 
-#endif  // TGFX_USE_VULKAN || TGFX_USE_METAL
+#endif  // TGFX_USE_VULKAN
