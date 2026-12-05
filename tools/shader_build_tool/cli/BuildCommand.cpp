@@ -49,14 +49,7 @@ std::string UsageText() {
          "                        msl, hlsl, wgsl, spirv); the MSL and HLSL sections translate\n"
          "                        every function to that language\n"
          "  --describe <name>     Print one operator's card (source .inc, signature, stage,\n"
-         "                        uniforms) and exit; no bundle is written\n"
-         "\n"
-         "  --metal-sdk <sdk>     Platform of the Metal section: macosx (default), iphoneos or\n"
-         "                        iphonesimulator\n"
-         "  --metal-min-os <ver>  Minimum OS version of the Metal section, e.g. 15.0\n"
-         "  --d3d12-shader-format <form>\n"
-         "                        What a d3d12 section stores: dxbc (default, bytecode compiled\n"
-         "                        here) or hlsl (source the backend compiles at module creation)\n";
+         "                        uniforms) and exit; no bundle is written\n";
 }
 
 void PrintUsage() {
@@ -71,12 +64,6 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
       options->libraryLanguages = argv[++i];
     } else if (std::strcmp(argv[i], "--shader-dir") == 0 && i + 1 < argc) {
       options->shaderDir = argv[++i];
-    } else if (std::strcmp(argv[i], "--metal-sdk") == 0 && i + 1 < argc) {
-      options->metalSdk = argv[++i];
-    } else if (std::strcmp(argv[i], "--metal-min-os") == 0 && i + 1 < argc) {
-      options->metalMinOS = argv[++i];
-    } else if (std::strcmp(argv[i], "--d3d12-shader-format") == 0 && i + 1 < argc) {
-      options->d3d12ShaderFormat = argv[++i];
     } else if (std::strcmp(argv[i], "--describe") == 0 && i + 1 < argc) {
       options->describeOperator = argv[++i];
     } else {

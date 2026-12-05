@@ -46,7 +46,8 @@ struct CatalogEntry {
   std::string source = {};
   std::vector<std::string>
   requires = {};
-  /// The operator name of a `//@op <Name> [vertex|fragment]` annotation; empty for helpers.
+  /// The operator name of a `//@op <Name>` annotation; empty for helpers. The stage is a separate
+  /// `//@vert` or `//@frag` line, never a suffix of the name line.
   std::string opName = {};
   /// The stage the annotation declares ("vertex" or "fragment").
   std::string opStage = {};
@@ -1056,10 +1057,6 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
       mslByName->emplace(name, block);
     }
     if (!found) {
-      if (const char* dumpDir = std::getenv("TGFX_MSL_DUMP")) {
-        std::ofstream dump(std::string(dumpDir) + "/" + entry.name + ".metal", std::ios::binary);
-        dump << msl.text;
-      }
       *error = "MSL section, " + entry.name + ": the translated module lost the function";
       return false;
     }
@@ -1542,10 +1539,6 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
       hlslByName->emplace(name, block);
     }
     if (!found) {
-      if (const char* dumpDir = std::getenv("TGFX_HLSL_DUMP")) {
-        std::ofstream dump(std::string(dumpDir) + "/" + entry.name + ".hlsl", std::ios::binary);
-        dump << hlsl.text;
-      }
       *error = "HLSL section, " + entry.name + ": the translated module lost the function";
       return false;
     }
@@ -1588,10 +1581,6 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     const auto& wgsl =
         compiler->compileWgsl(glsl, ShaderStageType::Fragment, "catalog_wgsl", moduleIndex++);
     if (!wgsl.success) {
-      if (const char* dumpDir = std::getenv("TGFX_WGSL_DUMP")) {
-        std::ofstream dump(std::string(dumpDir) + "/" + entry.name + ".glsl", std::ios::binary);
-        dump << glsl;
-      }
       *error = "WGSL section, " + entry.name + ": " + wgsl.error;
       return false;
     }
@@ -1644,10 +1633,6 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
       }
     }
     if (!found) {
-      if (const char* dumpDir = std::getenv("TGFX_WGSL_DUMP")) {
-        std::ofstream dump(std::string(dumpDir) + "/" + entry.name + ".wgsl", std::ios::binary);
-        dump << wgsl.text;
-      }
       *error = "WGSL section, " + entry.name + ": the translated module lost the function";
       return false;
     }

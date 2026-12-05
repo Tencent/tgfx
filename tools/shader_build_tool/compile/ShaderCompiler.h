@@ -30,34 +30,8 @@ enum class ShaderStageType { Vertex, Fragment };
 // moved to compile/StageCompiler.h: they are private to the compile sublayer, and StageCompiler
 // is their only caller.
 
-/// Selects the platform the Metal bundle is compiled for: the SDK (macosx, iphoneos or
-/// iphonesimulator) and, optionally, the minimum OS version. A metallib is tied to the platform it
-/// was compiled for: one built for macOS fails to create a pipeline on an iOS device or simulator,
-/// and an iOS one fails on macOS devices that are not in the simulator. The default is the macOS
-/// SDK with no minimum version, what the tool produced before the target was selectable. Must be
-/// called before anything is compiled or digested. Returns false with *error on an unknown SDK or a
-/// malformed version.
-bool SetMetalTarget(const std::string& sdk, const std::string& minOS, std::string* error);
-
-/// Describes how metallibs are produced (compiler invocation, link command, and the
-/// TGFX_METAL_EXTRA_FLAGS experiment hook). Part of the Metal bundle's source digest: a different
-/// invocation can produce different binaries from identical shader text.
-std::string MetalCompilerFingerprint();
-
-/// The output of `xcrun metal --version` and the macOS SDK version and build, or "" when they
-/// cannot be queried. Not part of the source digest; it keys the stage cache's metallib entries so
-/// a toolchain update recompiles them.
-std::string MetalToolchainVersion();
-
-/// Selects what the d3d12 bundle stores: "dxbc" for the bytecode compiled offline, "hlsl" for the
-/// source the backend compiles at module creation. Returns false with *error on an unknown value.
-bool SetD3D12ShaderFormat(const std::string& format, std::string* error);
-
-/// True when the d3d12 bundle stores DXBC bytecode instead of HLSL source.
-bool D3D12UsesDxbc();
-
-/// Describes how the d3d12 payload is produced. Part of the profile's source digest, so switching
-/// between the two forms, or changing the compiler invocation, rebuilds the bundle.
+/// Describes how the d3d12 payload is produced. Part of the profile's source digest, so changing
+/// the compiler invocation rebuilds the bundle. The bundle always carries HLSL source.
 std::string HLSLCompilerFingerprint();
 
 /// Prepends #define directives to shader source from a list of "NAME=value" strings.

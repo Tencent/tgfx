@@ -26,9 +26,6 @@ option(TGFX_USE_OPENGL "Use OpenGL as the GPU backend" ON)
 option(TGFX_USE_METAL "Use Metal as the GPU backend on Apple platforms" OFF)
 option(TGFX_USE_D3D12 "Use D3D12 as the GPU backend on Windows" OFF)
 option(TGFX_D3D12_USE_WARP "Force the D3D12 backend onto the WARP software rasterizer (CI only)" OFF)
-set(TGFX_D3D12_SHADER_FORMAT "dxbc" CACHE STRING
-        "What a d3d12 bundle stores: dxbc (bytecode, no first-use compile) or hlsl (source)")
-set_property(CACHE TGFX_D3D12_SHADER_FORMAT PROPERTY STRINGS dxbc hlsl)
 option(TGFX_USE_WEBGPU "Use WebGPU as the GPU backend on web platform" OFF)
 option(TGFX_USE_QT "Enable building with the Qt framework." OFF)
 option(TGFX_USE_SWIFTSHADER "Enable building with the SwiftShader library" OFF)
@@ -710,8 +707,6 @@ elseif (WIN32)
         list(APPEND TGFX_STATIC_LIBS ${D3D12_LIB})
         find_library(DXGI_LIB dxgi)
         list(APPEND TGFX_STATIC_LIBS ${DXGI_LIB})
-        find_library(D3DCOMPILER_LIB d3dcompiler)
-        list(APPEND TGFX_STATIC_LIBS ${D3DCOMPILER_LIB})
         find_library(DCOMP_LIB dcomp)
         if (NOT DCOMP_LIB)
             message(FATAL_ERROR "DirectComposition library dcomp was not found")
@@ -940,14 +935,6 @@ endif ()
       target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TINT=1)
   endif ()
 
-  if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "hlsl" AND WIN32)
-      # The d3d12 bundle defaults to DXBC, which the tool produces with the same compiler the
-      # backend uses. The macro is defined exactly when the bundle packs HLSL, so a host without
-      # D3DCompiler never reaches the compile path and refuses the dxbc format.
-      target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_D3DCOMPILER=1)
-      target_link_libraries(shader_build_tool_core PUBLIC d3dcompiler)
-  endif ()
-
   set(TGFX_SHADER_BUNDLE_DIR "${CMAKE_BINARY_DIR}/generated/shaders")
   file(MAKE_DIRECTORY ${TGFX_SHADER_BUNDLE_DIR})
   file(GLOB_RECURSE TGFX_SHADER_SOURCES CONFIGURE_DEPENDS
@@ -1004,17 +991,6 @@ endif ()
   # links. Packaging may keep only the sections its platform needs; every stage the runtime
   # builds is assembled from this file.
   set(TGFX_SHADER_LIBRARY_BUNDLE "${TGFX_SHADER_BUNDLE_DIR}/shader_library.bundle")
-  # The MSL section is tied to the platform it is compiled for, so the pack step names the target
-  # explicitly instead of relying on the tool default: a macOS default would produce an MSL section
-  # an iOS device cannot load.
-  set(TGFX_SHADER_TOOL_TARGET_ARGS "")
-  if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "msl" AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
-      if (CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
-          list(APPEND TGFX_SHADER_TOOL_TARGET_ARGS --metal-sdk iphonesimulator)
-      else ()
-          list(APPEND TGFX_SHADER_TOOL_TARGET_ARGS --metal-sdk iphoneos)
-      endif ()
-  endif ()
   add_custom_command(
           OUTPUT ${TGFX_SHADER_LIBRARY_BUNDLE}
           BYPRODUCTS ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
@@ -1025,7 +1001,6 @@ endif ()
                   --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}
                   --library-languages ${TGFX_SHADER_LIBRARY_LANGUAGES}
-                  ${TGFX_SHADER_TOOL_TARGET_ARGS}
           DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES}
           COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})")
   add_custom_target(shader_library_bundle DEPENDS ${TGFX_SHADER_LIBRARY_BUNDLE})

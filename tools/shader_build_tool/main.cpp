@@ -60,15 +60,6 @@ int main(int argc, char** argv) {
     tgfx::PrintUsage();
     return 2;
   }
-  std::string targetError;
-  if (!tgfx::SetMetalTarget(options.metalSdk, options.metalMinOS, &targetError)) {
-    std::cerr << "ERROR: " << targetError << "\n";
-    return 2;
-  }
-  if (!tgfx::SetD3D12ShaderFormat(options.d3d12ShaderFormat, &targetError)) {
-    std::cerr << "ERROR: " << targetError << "\n";
-    return 2;
-  }
   std::string bundleError;
   const bool withMSL = options.libraryLanguages.find("msl") != std::string::npos;
   const bool withWgsl = options.libraryLanguages.find("wgsl") != std::string::npos;

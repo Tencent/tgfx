@@ -39,13 +39,6 @@ struct BuildOptions {
   /// The languages the library bundle carries (--library-languages, comma separated). "glsl" is
   /// always written; "msl" adds the Metal section, which needs the compiler to translate.
   std::string libraryLanguages = "glsl";
-  // The platform the Metal section's compile flags target (see SetMetalTarget).
-  std::string metalSdk = "macosx";
-  std::string metalMinOS;
-  /// What a d3d12 section stores: dxbc (bytecode compiled here, the default) or hlsl (source the
-  /// backend compiles). Requesting dxbc on a host without D3DCompiler fails the build that needs
-  /// the bytecode, not every unrelated build.
-  std::string d3d12ShaderFormat = "dxbc";
   /// The operator name to describe (--describe <name>): the tool prints the operator's card to
   /// stdout and exits without writing any bundle.
   std::string describeOperator;
