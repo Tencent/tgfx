@@ -18,11 +18,12 @@
 
 #include "GLSLTextureEffect.h"
 #include <unordered_map>
+#include "GeneratedOps.gen.h"
+#include "core/utils/ColorSpaceHelper.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {
@@ -30,7 +31,6 @@ constexpr char SUBSET[] = "Subset";
 constexpr char ALPHA_START[] = "AlphaStart";
 constexpr char MAT3_COLOR_CONVERSION[] = "Mat3ColorConversion";
 }  // namespace
-
 
 namespace {
 
@@ -91,43 +91,6 @@ bool EmitYUVToRGB(FragmentProcessor::EmitArgs& args, ValueID yuvBase, ValueID yu
 }
 
 }  // namespace
-static std::array<float, 12> AlignMat3(const float* mat3) {
-  // clang-format off
-  return {
-    mat3[0], mat3[1], mat3[2], 0.0f,
-    mat3[3], mat3[4], mat3[5], 0.0f,
-    mat3[6], mat3[7], mat3[8], 0.0f
-  };
-  // clang-format on
-}
-
-static constexpr float ColorConversion601LimitRange[] = {
-    1.164384f, 1.164384f, 1.164384f, 0.0f, -0.391762f, 2.017232f, 1.596027f, -0.812968f, 0.0f,
-};
-
-static constexpr float ColorConversion601FullRange[] = {
-    1.0f, 1.0f, 1.0f, 0.0f, -0.344136f, 1.772f, 1.402f, -0.714136f, 0.0f,
-};
-
-static constexpr float ColorConversion709LimitRange[] = {
-    1.164384f, 1.164384f, 1.164384f, 0.0f, -0.213249f, 2.112402f, 1.792741f, -0.532909f, 0.0f,
-};
-
-static constexpr float ColorConversion709FullRange[] = {
-    1.0f, 1.0f, 1.0f, 0.0f, -0.187324f, 1.8556f, 1.5748f, -0.468124f, 0.0f,
-};
-
-static constexpr float ColorConversion2020LimitRange[] = {
-    1.164384f, 1.164384f, 1.164384f, 0.0f, -0.187326f, 2.141772f, 1.678674f, -0.650424f, 0.0f,
-};
-
-static constexpr float ColorConversion2020FullRange[] = {
-    1.0f, 1.0f, 1.0f, 0.0f, -0.164553f, 1.8814f, 1.4746f, -0.571353f, 0.0f,
-};
-
-static constexpr float ColorConversionJPEGFullRange[] = {
-    1.0f, 1.0f, 1.0f, 0.0f, -0.344136f, 1.772000f, 1.402f, -0.714136f, 0.0f,
-};
 
 PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* allocator,
                                                           std::shared_ptr<TextureProxy> proxy,
@@ -194,10 +157,11 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     const auto finalCoordValue =
         ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     bool recorded = false;
-    const auto readValue = ApplyReadSwizzle(
-        args.irBuilder,
-        ReadTextureIR(args.irBuilder, finalCoordValue, args.samplerValue(textureSampler), &recorded),
-        args.programBuilder->samplerSwizzle(textureSampler));
+    const auto readValue =
+        ApplyReadSwizzle(args.irBuilder,
+                         ReadTextureIR(args.irBuilder, finalCoordValue,
+                                       args.samplerValue(textureSampler), &recorded),
+                         args.programBuilder->samplerSwizzle(textureSampler));
     if (args.outputValue != INVALID_VALUE_ID && readValue != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
       // IR must record the same call or the printed body skips the modulation entirely.
@@ -239,8 +203,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     // The alpha plane lives in the same texture, so the read carries the same channel selection the
     // color read does.
     const auto alphaSample = ApplyReadSwizzle(
-        args.irBuilder,
-        args.irBuilder->CreateTextureSample(alphaSampler, coordValue, "alphaRead"),
+        args.irBuilder, args.irBuilder->CreateTextureSample(alphaSampler, coordValue, "alphaRead"),
         programBuilder->samplerSwizzle(textureSampler));
     // The combine lives in one call: both reads clamp into range, and the color premultiplies by
     // the alpha plane's red channel.
@@ -297,12 +260,14 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   const YUVPlaneReader reader{&args, &textureSamplers, programBuilder};
   reader.Record(0, finalCoordValue, yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    auto chromaCoord = ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
+    auto chromaCoord =
+        ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(1, chromaCoord, yuvBase, "r", "y");
     chromaCoord = ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(2, chromaCoord, yuvBase, "r", "z");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    auto chromaCoord = ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
+    auto chromaCoord =
+        ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(1, chromaCoord, yuvBase, "ra", "yz");
   }
   const auto mat3Uniform = FragmentUniform(args.irBuilder, MAT3_COLOR_CONVERSION, SLType::Float3x3);
@@ -344,36 +309,8 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
-    switch (yuvTexture->yuvColorSpace()) {
-      case YUVColorSpace::BT601_LIMITED: {
-        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
-                                     AlignMat3(ColorConversion601LimitRange));
-      } break;
-      case YUVColorSpace::BT601_FULL:
-        fragmentUniformData->setData(MAT3_COLOR_CONVERSION, AlignMat3(ColorConversion601FullRange));
-        break;
-      case YUVColorSpace::BT709_LIMITED:
-        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
-                                     AlignMat3(ColorConversion709LimitRange));
-        break;
-      case YUVColorSpace::BT709_FULL:
-        fragmentUniformData->setData(MAT3_COLOR_CONVERSION, AlignMat3(ColorConversion709FullRange));
-        break;
-      case YUVColorSpace::BT2020_LIMITED:
-        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
-                                     AlignMat3(ColorConversion2020LimitRange));
-        break;
-      case YUVColorSpace::BT2020_FULL:
-        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
-                                     AlignMat3(ColorConversion2020FullRange));
-        break;
-      case YUVColorSpace::JPEG_FULL:
-        fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
-                                     AlignMat3(ColorConversionJPEGFullRange));
-        break;
-      default:
-        break;
-    }
+    fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
+                                 GetYUVColorConversionMatrix(yuvTexture->yuvColorSpace()));
   }
   if (needSubset()) {
     auto subsetRect = subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()));
@@ -404,8 +341,7 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
       rect[2] = rb.x;
       rect[3] = rb.y;
     }
-    fragmentUniformData->setData(SUBSET,
-                                 std::array<float, 4>{rect[0], rect[1], rect[2], rect[3]});
+    fragmentUniformData->setData(SUBSET, std::array<float, 4>{rect[0], rect[1], rect[2], rect[3]});
   }
 }
 }  // namespace tgfx

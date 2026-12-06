@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 
 namespace tgfx {
@@ -32,6 +33,17 @@ class GLSLTextureGrainNoiseFragmentProcessor : public TextureGrainNoiseFragmentP
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, Common),
+                      (Float2, Geometry),
+                      (Float1, PixelsPerLocalUnit),
+                      (Float4, Offsets01),
+                      (Float4, Offsets2))
+  // clang-format on
 };
 
 }  // namespace tgfx

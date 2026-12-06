@@ -1,4 +1,4 @@
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
@@ -10,14 +10,17 @@
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLTextureGrainFragmentProcessor.h"
-#include <string>
+#include "GeneratedOps.gen.h"
+#include "gpu/emit/OpValue.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
 
@@ -41,79 +44,67 @@ GLSLTextureGrainFragmentProcessor::GLSLTextureGrainFragmentProcessor(
 }
 
 void GLSLTextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto fragBuilder = args.fragBuilder;
-  auto radius = args.uniformHandler->addUniform("TextureGrainRadius", UniformFormat::Float,
-                                                ShaderStage::Fragment);
-  auto offsetX = args.uniformHandler->addUniform("TextureGrainOffsetX", UniformFormat::Float2,
-                                                 ShaderStage::Fragment);
-  auto offsetY = args.uniformHandler->addUniform("TextureGrainOffsetY", UniformFormat::Float2,
-                                                 ShaderStage::Fragment);
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  auto p = FParameters::declare(ir);
+
+  // Every child reads solid white rather than the parent's input: the paint's modulation belongs to
+  // this processor's own output, so a child that multiplied by it would square the alpha.
+  const auto white = e.one().id();
 
   DEBUG_ASSERT(numChildProcessors() == (params.preserveInputAlpha ? 3 : 2));
   auto noiseIndex = numChildProcessors() - 1;
-  std::string noiseColor = "textureGrainNoise";
-  emitChild(noiseIndex, &noiseColor, args);
-  fragBuilder->codeAppendf("highp vec2 textureGrainOffset = %s * %s.rg;", radius.c_str(),
-                           noiseColor.c_str());
-  fragBuilder->codeAppendf(
-      "highp vec2 textureGrainChildOffset = "
-      "textureGrainOffset.x * %s + textureGrainOffset.y * %s;",
-      offsetX.c_str(), offsetY.c_str());
-  auto offsetCoord = [](std::string_view coord) {
-    return "(" + std::string(coord) + " + textureGrainChildOffset)";
-  };
+  const auto noiseColor =
+      Value<Float4>::Make(ir, emitChildIR(noiseIndex, "textureGrainNoise", args, white));
 
+  // The noise's own red and green channels scale the radius into a per-axis offset, and the child's
+  // coordinate moves by the sum of the two scaled axes. The child keeps its own transform, so the
+  // override carries that coordinate plus the offset rather than replacing it.
+  const auto grainOffset = p.Radius * noiseColor.xy();
+  const auto childOffset = grainOffset.x() * p.OffsetX + grainOffset.y() * p.OffsetY;
+  const auto childCoords = args.transformedCoords->childInputs(0);
+  const auto displacedCoord =
+      (Value<Float2>::Make(ir, ProjectCoord2D(ir, childCoords[0])) + childOffset).id();
+
+  const auto input = e.inputOrWhite();
   if (!params.preserveInputAlpha) {
-    std::string displacedColor = "textureGrainDisplaced";
-    emitChild(0, &displacedColor, args, offsetCoord);
-    if (sourceAlphaOnly) {
-      fragBuilder->codeAppendf("%s = %s.a * %s;", args.outputColor.c_str(), displacedColor.c_str(),
-                               args.inputColor.c_str());
-    } else {
-      fragBuilder->codeAppendf("%s = %s * %s.a;", args.outputColor.c_str(), displacedColor.c_str(),
-                               args.inputColor.c_str());
-    }
+    const auto displaced = Value<Float4>::Make(
+        ir, emitChildIR(0, "textureGrainDisplaced", args, white, displacedCoord));
+    e.out(sourceAlphaOnly ? displaced.aaaa() * input : displaced * input.aaaa());
     return;
   }
 
-  // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
-  // fragments instead of returning from main with an undefined fragment output.
   // The original and displaced samples use separate child instances because emitting one child
   // twice would re-declare its uniforms under the same mangled names.
-  std::string originalColor = "textureGrainOriginal";
-  emitChild(0, &originalColor, args);
-  std::string displacedColor = "textureGrainDisplaced";
-  emitChild(1, &displacedColor, args, offsetCoord);
-  fragBuilder->codeAppendf("vec4 textureGrainClipped = %s * %s.a + %s * (1.0 - %s.a);",
-                           displacedColor.c_str(), originalColor.c_str(), originalColor.c_str(),
-                           displacedColor.c_str());
-  fragBuilder->codeAppendf("textureGrainClipped.a = %s.a;", originalColor.c_str());
-  fragBuilder->codeAppend(
-      "textureGrainClipped.rgb = "
-      "min(textureGrainClipped.rgb, vec3(textureGrainClipped.a));");
-  if (sourceAlphaOnly) {
-    fragBuilder->codeAppendf("%s = textureGrainClipped.a * %s;", args.outputColor.c_str(),
-                             args.inputColor.c_str());
-  } else {
-    fragBuilder->codeAppendf("%s = textureGrainClipped * %s.a;", args.outputColor.c_str(),
-                             args.inputColor.c_str());
-  }
+  const auto original =
+      Value<Float4>::Make(ir, emitChildIR(0, "textureGrainOriginal", args, white));
+  const auto displaced =
+      Value<Float4>::Make(ir, emitChildIR(1, "textureGrainDisplaced", args, white, displacedCoord));
+  // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
+  // fragments instead of returning from main with an undefined fragment output.
+  const auto originalAlpha = original.aaaa();
+  const auto displacedAlpha = displaced.aaaa();
+  const auto mixed = displaced * originalAlpha + original * (e.one() - displacedAlpha);
+  const auto clippedAlpha = originalAlpha.x();
+  const auto clippedRgb = Min(mixed.xyz(), e.splat<Float3>(clippedAlpha));
+  e.out(sourceAlphaOnly
+            ? originalAlpha * input
+            : e.vec4(clippedRgb.x(), clippedRgb.y(), clippedRgb.z(), clippedAlpha) * input.aaaa());
 }
 
 void GLSLTextureGrainFragmentProcessor::onSetData(UniformData*,
                                                   UniformData* fragmentUniformData) const {
-  auto radiusSource = params.radius * params.pixelsPerLocalUnit;
-  fragmentUniformData->setData("TextureGrainRadius", radiusSource);
+  FParameters p = {};
+  p.Radius = params.radius * params.pixelsPerLocalUnit;
 
   auto sourceProcessor = childProcessor(0);
   DEBUG_ASSERT(sourceProcessor->numCoordTransforms() == 1);
   auto matrix = sourceProcessor->coordTransform(0)->getTotalMatrix();
   Point points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
   matrix.mapPoints(points, 3);
-  float offsetX[2] = {points[1].x - points[0].x, points[1].y - points[0].y};
-  float offsetY[2] = {points[2].x - points[0].x, points[2].y - points[0].y};
-  fragmentUniformData->setData("TextureGrainOffsetX", offsetX);
-  fragmentUniformData->setData("TextureGrainOffsetY", offsetY);
+  p.OffsetX = {points[1].x - points[0].x, points[1].y - points[0].y};
+  p.OffsetY = {points[2].x - points[0].x, points[2].y - points[0].y};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx
