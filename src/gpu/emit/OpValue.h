@@ -18,7 +18,12 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
+#include <vector>
+#include "gpu/SLType.h"
+#include "gpu/ir/IRTypeRules.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
@@ -121,9 +126,58 @@ class Value {
     return Value(ir, id);
   }
 
+  /// A component selection whose mask is a compile-time constant, so the node carries an already
+  /// parsed mask and the runtime only appends it.
+  Value<Float1> x() const {
+    return Select<Float1>(SwizzleMask::X());
+  }
+  Value<Float1> y() const {
+    return Select<Float1>(SwizzleMask::Y());
+  }
+  Value<Float1> z() const {
+    return Select<Float1>(SwizzleMask::Z());
+  }
+  Value<Float1> w() const {
+    return Select<Float1>(SwizzleMask::W());
+  }
+  Value<Float2> xy() const {
+    return Select<Float2>(SwizzleMask::XY());
+  }
+  Value<Float2> zw() const {
+    return Select<Float2>(SwizzleMask::ZW());
+  }
+  Value<Float3> xyz() const {
+    return Select<Float3>(SwizzleMask::XYZ());
+  }
+  Value<Float4> xyzw() const {
+    return Select<Float4>(SwizzleMask::XYZW());
+  }
+  Value<Float4> aaaa() const {
+    return Select<Float4>(SwizzleMask::AAAA());
+  }
+  Value<Float4> rrrr() const {
+    return Select<Float4>(SwizzleMask::RRRR());
+  }
+
+  /// The general form for a mask the named methods do not carry. Only the length is a compile-time
+  /// fact (the array bound is a template parameter); the letters are checked when the builder
+  /// parses the spelling, because a function parameter's value is not a constant expression. A
+  /// mask the named methods already carry should use them: those need no string at all.
+  template <typename ResultTag, size_t N>
+  Value<ResultTag> Select(const char (&spelling)[N]) const {
+    static_assert(N >= 2 && N <= 5, "a swizzle spelling selects one to four of x y z w r g b a");
+    return Value<ResultTag>::Make(builder_, builder_->CreateSwizzle(id_, std::string(spelling)));
+  }
+
  private:
   Value(ProgramIRBuilder* ir, ValueID id) : builder_(ir), id_(id) {
   }
+
+  template <typename ResultTag>
+  Value<ResultTag> Select(const SwizzleMask& mask) const {
+    return Value<ResultTag>::Make(builder_, builder_->CreateSwizzle(id_, mask));
+  }
+
   ProgramIRBuilder* builder_ = nullptr;
   ValueID id_ = INVALID_VALUE_ID;
 };
@@ -178,19 +232,85 @@ template <>
 struct BinaryTag<Float4, Float1> {
   using Type = Float4;
 };
+// A matrix pairs with its own type (a sum, a difference or a product of two matrices) and with the
+// vector of its dimension (a matrix times a vector, both orders). The type rules reject every other
+// matrix pairing, so a missing specialization is the compile-time half of that rule.
+template <>
+struct BinaryTag<Float3x3, Float3x3> {
+  using Type = Float3x3;
+};
+template <>
+struct BinaryTag<Float4x4, Float4x4> {
+  using Type = Float4x4;
+};
+template <>
+struct BinaryTag<Float3x3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float3, Float3x3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float4x4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct BinaryTag<Float4, Float4x4> {
+  using Type = Float4;
+};
+// Integer arithmetic takes two int scalars; Int1 bakes into a shader constant, so a runtime int
+// value is IntSlot.
+template <>
+struct BinaryTag<IntSlot, IntSlot> {
+  using Type = IntSlot;
+};
+
+/// The result tag of a min or max. The type rules take two operands of one type and never widen a
+/// scalar, and they reject a scalar or a matrix outright, so only the pairs below are legal.
+template <typename A, typename B>
+struct MinMaxTag;
+template <>
+struct MinMaxTag<Float2, Float2> {
+  using Type = Float2;
+};
+template <>
+struct MinMaxTag<Float3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct MinMaxTag<Float4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct MinMaxTag<IntSlot, IntSlot> {
+  using Type = IntSlot;
+};
+
+// One operand pair may not straddle two programs: a handle copied from another builder names a
+// value this builder's table does not carry. The operand that owns a builder decides, and a second
+// builder is reported instead of being silently dropped.
+#define TGFX_VALUE_OPERANDS(left, right, Result)                                          \
+  auto* ir = left.builder();                                                              \
+  if (ir == nullptr) {                                                                    \
+    ir = right.builder();                                                                 \
+  } else if (right.builder() != nullptr && right.builder() != ir) {                       \
+    ir->MarkFailed("an arithmetic operand belongs to another program");                   \
+    return Value<Result>();                                                               \
+  }                                                                                       \
+  if (ir == nullptr || left.id() == INVALID_VALUE_ID || right.id() == INVALID_VALUE_ID) { \
+    if (ir != nullptr) {                                                                  \
+      ir->MarkFailed("an arithmetic operand has no IR value");                            \
+    }                                                                                     \
+    return Value<Result>();                                                               \
+  }
 
 #define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                     \
   template <typename A, typename B>                                                            \
   inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,           \
                                                                const Value<B>& right) {        \
     using Result = typename BinaryTag<A, B>::Type;                                             \
-    auto* ir = left.builder() != nullptr ? left.builder() : right.builder();                   \
-    if (ir == nullptr || left.id() == INVALID_VALUE_ID || right.id() == INVALID_VALUE_ID) {    \
-      if (ir != nullptr) {                                                                     \
-        ir->MarkFailed("an arithmetic operand has no IR value");                               \
-      }                                                                                        \
-      return Value<Result>();                                                                  \
-    }                                                                                          \
+    TGFX_VALUE_OPERANDS(left, right, Result)                                                   \
     return Value<Result>::Make(ir, ir->CreateBinary(IRBinaryOp::irOp, left.id(), right.id())); \
   }
 
@@ -201,9 +321,52 @@ TGFX_VALUE_BINARY_OP(/, Div)
 
 #undef TGFX_VALUE_BINARY_OP
 
+#define TGFX_VALUE_MINMAX(name, irOp)                                                              \
+  template <typename A, typename B>                                                                \
+  inline Value<typename MinMaxTag<A, B>::Type> name(const Value<A>& left, const Value<B>& right) { \
+    using Result = typename MinMaxTag<A, B>::Type;                                                 \
+    TGFX_VALUE_OPERANDS(left, right, Result)                                                       \
+    return Value<Result>::Make(ir, ir->CreateBinary(IRBinaryOp::irOp, left.id(), right.id()));     \
+  }
+
+TGFX_VALUE_MINMAX(Min, Min)
+TGFX_VALUE_MINMAX(Max, Max)
+
+#undef TGFX_VALUE_MINMAX
+#undef TGFX_VALUE_OPERANDS
+
 /// A scalar constant as a typed handle.
 inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
   return Value<Float1>::Make(ir, ir->CreateConstant(value));
+}
+
+/// An int constant as a typed handle.
+inline Value<Int1> Int(ProgramIRBuilder* ir, int32_t value) {
+  return Value<Int1>::Make(ir, ir->CreateIntConstant(value));
+}
+
+/// A vector assembled from its components; the component count is the tag's, so a short or long
+/// argument list fails the compile.
+inline Value<Float2> Vec2(ProgramIRBuilder* ir, Value<Float1> x, Value<Float1> y) {
+  return Value<Float2>::Make(ir, ir->CreateConstruct(SLType::Float2, {x.id(), y.id()}));
+}
+
+inline Value<Float3> Vec3(ProgramIRBuilder* ir, Value<Float1> x, Value<Float1> y, Value<Float1> z) {
+  return Value<Float3>::Make(ir, ir->CreateConstruct(SLType::Float3, {x.id(), y.id(), z.id()}));
+}
+
+inline Value<Float4> Vec4(ProgramIRBuilder* ir, Value<Float1> x, Value<Float1> y, Value<Float1> z,
+                          Value<Float1> w) {
+  return Value<Float4>::Make(ir,
+                             ir->CreateConstruct(SLType::Float4, {x.id(), y.id(), z.id(), w.id()}));
+}
+
+/// The tag's vector or matrix with the scalar in every component.
+template <typename Tag>
+inline Value<Tag> Splat(ProgramIRBuilder* ir, Value<Float1> scalar) {
+  const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
+  std::vector<ValueID> operands(width, scalar.id());
+  return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
 }
 
 /// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
