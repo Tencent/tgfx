@@ -22,7 +22,7 @@
 #include <string>
 #include <unordered_map>
 #include "MetalResource.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/ShaderModule.h"
 
 namespace tgfx {
@@ -46,7 +46,7 @@ static constexpr unsigned MaxVertexAttributes = 31;
  * constant, so it only works when the fragment source declares the `[[sample_mask]]` output; a
  * binary library carries no source to inspect and reports false.
  */
-class MetalShaderModule : public VaryingShaderModule, public MetalResource {
+class MetalShaderModule : public UniformSlotShaderModule, public MetalResource {
  public:
   static std::shared_ptr<MetalShaderModule> Make(MetalGPU* gpu,
                                                  const ShaderModuleDescriptor& descriptor);

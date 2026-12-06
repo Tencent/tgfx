@@ -24,7 +24,7 @@
 #include <unordered_set>
 #include "D3D12Resource.h"
 #include "D3D12Util.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/ShaderModule.h"
 #include "tgfx/gpu/ShaderStage.h"
 
@@ -55,7 +55,7 @@ class D3D12GPU;
  * The mapping is resolved by name against ShaderModuleDescriptor::uniformSlots, so the module
  * and the pipeline layout must agree on every block name.
  */
-class D3D12ShaderModule : public VaryingShaderModule, public D3D12Resource {
+class D3D12ShaderModule : public UniformSlotShaderModule, public D3D12Resource {
  public:
   static std::shared_ptr<D3D12ShaderModule> Make(D3D12GPU* gpu,
                                                  const ShaderModuleDescriptor& descriptor);

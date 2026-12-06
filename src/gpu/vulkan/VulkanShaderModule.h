@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanResource.h"
 #include "tgfx/gpu/ShaderModule.h"
@@ -31,7 +31,7 @@ class VulkanGPU;
  * Vulkan shader module implementation. Creates a VkShaderModule from a precompiled SPIR-V
  * binary; runtime GLSL compilation is not supported.
  */
-class VulkanShaderModule : public VaryingShaderModule, public VulkanResource {
+class VulkanShaderModule : public UniformSlotShaderModule, public VulkanResource {
  public:
   static std::shared_ptr<VulkanShaderModule> Make(VulkanGPU* gpu,
                                                   const ShaderModuleDescriptor& descriptor);

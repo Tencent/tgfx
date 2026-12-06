@@ -48,7 +48,7 @@ struct UniformSlotMapping {
  * consumed by the backend render pipelines for uniform-slot resolution, so they live in this
  * src/-side base class instead of the public ShaderModule API.
  */
-class VaryingShaderModule : public ShaderModule {
+class UniformSlotShaderModule : public ShaderModule {
  public:
   /**
    * Returns the uniform blocks declared by this stage, keyed by block name and mapped to the
@@ -60,7 +60,7 @@ class VaryingShaderModule : public ShaderModule {
   }
 
  protected:
-  explicit VaryingShaderModule(std::map<std::string, unsigned> uniformSlots)
+  explicit UniformSlotShaderModule(std::map<std::string, unsigned> uniformSlots)
       : _uniformSlots(std::move(uniformSlots)) {
   }
 
@@ -114,8 +114,8 @@ class VaryingShaderModule : public ShaderModule {
  *
  * `vertexModule` / `fragmentModule` may be null when the pipeline omits that stage.
  */
-inline bool ResolveUniformSlots(const VaryingShaderModule* vertexModule,
-                                const VaryingShaderModule* fragmentModule,
+inline bool ResolveUniformSlots(const UniformSlotShaderModule* vertexModule,
+                                const UniformSlotShaderModule* fragmentModule,
                                 const std::vector<BindingEntry>& uniformBlocks,
                                 std::map<unsigned, UniformSlotMapping>& mappingOut,
                                 std::string& errorOut) {
@@ -153,8 +153,8 @@ inline bool ResolveUniformSlots(const VaryingShaderModule* vertexModule,
     mappingOut[entry.binding] = mapping;
   }
   // Reverse check: every uniform block declared in either shader stage must be covered by
-  // `uniformBlocks`. Mirrors the varying interface check that keeps vertex/fragment declarations
-  // in sync.
+  // `uniformBlocks`. Without it a block the shader reads but the layout never binds would be
+  // filled with whatever the backend leaves there.
   if (vertexModule != nullptr) {
     for (const auto& [name, slot] : vertexModule->uniformSlots()) {
       (void)slot;

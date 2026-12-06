@@ -22,7 +22,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "core/utils/Log.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanResource.h"
 #include "tgfx/gpu/RenderPass.h"
