@@ -23,6 +23,7 @@
 #include <cstdint>
 #include "gpu/UniformData.h"
 #include "gpu/emit/OpValue.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "tgfx/core/Matrix.h"
 

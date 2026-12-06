@@ -59,10 +59,6 @@ GLSLRRectEffect::GLSLRRectEffect(const Rect& localRect, const std::array<Point, 
     : RRectEffect(localRect, radii, deviceToLocal, antiAlias) {
 }
 
-// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, rect), (Float4, radiiX), (Float4, radiiY),
-                    (Float1, antiAlias), (Float3x3, deviceToLocal))
-
 void GLSLRRectEffect::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
   auto p = FParameters::declare(e.ir);
