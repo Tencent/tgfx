@@ -21,7 +21,7 @@
 #include <cstdio>
 #include "core/utils/MathExtra.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/UnrolledBinaryGradientOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace {
 

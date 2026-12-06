@@ -20,7 +20,7 @@
 #include <cmath>
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/GlassRefractionOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 

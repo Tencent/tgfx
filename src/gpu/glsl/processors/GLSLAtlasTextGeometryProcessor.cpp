@@ -22,8 +22,7 @@
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/TextColorUnpremulOp.h"
-#include "gpu/ops/TextCoverageFromAlphaOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {

@@ -19,7 +19,7 @@
 #include "GLSLRadialGradientLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/RadialGradientOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<RadialGradientLayout> RadialGradientLayout::Make(BlockAllocator* allocator,

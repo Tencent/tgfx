@@ -24,7 +24,7 @@
 #include <string_view>
 #include "gpu/UniformData.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/KernelWeight2Op.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/processors/ChildCoordTransform.h"
 
 namespace tgfx {

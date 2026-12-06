@@ -27,7 +27,7 @@
 #include "gpu/emit/TextureRead.h"
 #include "gpu/printers/ExprPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/ops/blend/XpBlendOps.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {

@@ -19,7 +19,7 @@
 #include "GLSLSingleIntervalGradientColorizer.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "gpu/ops/SingleGradientColorOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::Make(

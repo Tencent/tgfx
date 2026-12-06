@@ -21,9 +21,7 @@
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "gpu/ops/AlphaModulateOp.h"
-#include "gpu/ops/MulAlphaOp.h"
-#include "gpu/ops/tiled/DeviceCoordOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {

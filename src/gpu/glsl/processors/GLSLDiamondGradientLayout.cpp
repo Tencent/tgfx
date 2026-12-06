@@ -19,7 +19,7 @@
 #include "GLSLDiamondGradientLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/DiamondGradientOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<DiamondGradientLayout> DiamondGradientLayout::Make(BlockAllocator* allocator,

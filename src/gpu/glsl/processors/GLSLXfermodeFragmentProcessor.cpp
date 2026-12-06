@@ -18,8 +18,7 @@
 
 #include "GLSLXfermodeFragmentProcessor.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/MulAlphaOp.h"
-#include "gpu/ops/blend/XpBlendOps.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/processors/ConstColorProcessor.h"
 
 namespace tgfx {

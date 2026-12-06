@@ -19,9 +19,7 @@
 #include "GLSLGlassShapeGeometryFragmentProcessor.h"
 #include <cmath>
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/GlassSDFRoundedOp.h"
-#include "gpu/ops/GlassSFDEllipseOp.h"
-#include "gpu/ops/GlassUDFGeometryOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {}  // namespace

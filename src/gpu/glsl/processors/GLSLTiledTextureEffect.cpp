@@ -22,10 +22,7 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/AlphaModulateOp.h"
-#include "gpu/ops/MulAlphaOp.h"
-#include "gpu/ops/tiled/ClampSubsetOp.h"
-#include "gpu/ops/tiled/TiledOps.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {

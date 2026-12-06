@@ -24,7 +24,7 @@
 #include "gpu/emit/OpValue.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/ops/TransformPositionOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 

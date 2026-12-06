@@ -19,7 +19,7 @@
 #include "GLSLPerlinNoiseFragmentProcessor.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/PerlinNoiseKernelOp.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {

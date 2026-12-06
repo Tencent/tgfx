@@ -20,7 +20,7 @@
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/HairlineQuadCoverageOp.h"
+#include "GeneratedOps.gen.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {

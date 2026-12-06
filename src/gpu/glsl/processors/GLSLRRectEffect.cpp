@@ -20,7 +20,7 @@
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "gpu/ops/RRectCoverageOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 

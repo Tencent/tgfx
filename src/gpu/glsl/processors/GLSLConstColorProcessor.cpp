@@ -19,7 +19,7 @@
 #include "GLSLConstColorProcessor.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "gpu/ops/ConstColorOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<ConstColorProcessor> ConstColorProcessor::Make(BlockAllocator* allocator,

@@ -86,18 +86,8 @@ struct TagTraits<TextureExternal> {
   static constexpr SLType kType = SLType::TextureExternalSampler;
 };
 
-// The C++ parameter type the mirror's Emit takes for a tag: Int1 bakes into a constant, so
-// its parameter is a plain int; every other tag passes a typed value.
 template <typename Tag>
 class Value;
-template <typename Tag>
-struct CppArgType {
-  using Type = Value<Tag>;
-};
-template <>
-struct CppArgType<Int1> {
-  using Type = int;
-};
 
 // A typed handle to an IR value. Construction checks the IR value's SLType against the tag;
 // CreateCall's own type check remains the backstop for anything the C++ layer cannot see.
@@ -251,45 +241,11 @@ class Local {
   Value<Tag> value_;
 };
 
-// One parameter of an operator declaration: the C++ side of one .inc signature line.
+/// One parameter of an operator's generated declaration: the name a processor spells its uniform
+/// and its upload with, and the type the .inc signature carries.
 struct OpParam {
   const char* name = "";
   SLType type = SLType::Void;
 };
-
-// The body side of one parameter: a typed value passes its id; an int bakes into a constant.
-// The overloads keep the generated body uniform.
-template <typename Tag>
-inline ValueID EmitArg(ProgramIRBuilder* ir, const Value<Tag>& value) {
-  (void)ir;
-  return value.id();
-}
-inline ValueID EmitArg(ProgramIRBuilder* ir, int value) {
-  return ir->CreateIntConstant(value);
-}
-
-// The four X-macro expansions every operator declaration uses. They only deduplicate spellings;
-// the parameter list is the single source of the name constants, the mirror table, the typed
-// Emit signature and the Emit body. A declaration lists its parameters with TGFX_<OP>_INPUTS(X).
-#define TGFX_OP_PARAM(Tag, Name) , CppArgType<Tag>::Type Name
-#define TGFX_OP_ARG(Tag, Name) EmitArg(ir, Name),
-#define TGFX_OP_NAME(Tag, Name) static constexpr char Name[] = #Name;
-#define TGFX_OP_ENTRY(Tag, Name) {Name, TagTraits<Tag>::kType},
-
-// The whole operator declaration, derived from one parameter list. List is the name of the
-// operator's X-macro list. The comma placement is deliberate: parameters are comma-prefixed
-// (seeded by ir, so the signature has no trailing comma); arguments are comma-suffixed (a
-// trailing comma is legal in a braced initializer list). The class name is the //@op name
-// plus Op; the generator skips the glue class for listed operators, so a class here and a
-// generated class can never coexist for one name.
-#define TGFX_OP_DEFINE(List, Return, OpId, Symbol, Source)                                 \
-  static constexpr char kOpName[] = #OpId;                                                 \
-  static constexpr char kSymbol[] = Symbol;                                                \
-  static constexpr char kSource[] = Source;                                                \
-  List(TGFX_OP_NAME) static constexpr OpParam kParams[] = {List(TGFX_OP_ENTRY)};           \
-  static constexpr uint32_t kParamCount = sizeof(kParams) / sizeof(kParams[0]);            \
-  static Value<Return> Emit(ProgramIRBuilder* ir List(TGFX_OP_PARAM)) {                    \
-    return Value<Return>::Make(ir, ir->CreateCall(OperatorID::OpId, {List(TGFX_OP_ARG)})); \
-  }
 
 }  // namespace tgfx

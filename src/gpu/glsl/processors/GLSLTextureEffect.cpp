@@ -22,10 +22,7 @@
 #include "gpu/ShaderBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/AlphaModulateOp.h"
-#include "gpu/ops/MulAlphaOp.h"
-#include "gpu/ops/RGBAAACombineOp.h"
-#include "gpu/ops/YUVToRGBOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {

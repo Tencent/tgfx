@@ -19,7 +19,7 @@
 #include "GLSLAlphaThresholdFragmentProcessor.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "gpu/ops/AlphaThresholdOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::Make(

@@ -19,7 +19,7 @@
 #include "GLSLLinearGradientLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/LinearGradientOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<LinearGradientLayout> LinearGradientLayout::Make(BlockAllocator* allocator,

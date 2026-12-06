@@ -19,7 +19,7 @@
 #include "ColorSpaceXFormEffect.h"
 #include "gpu/ColorSpaceXformHelper.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/ColorSpaceXformOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 

@@ -21,7 +21,7 @@
 #include <cmath>
 #include <string>
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/KernelWeightOp.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/processors/Blur1DFragmentProcessor.h"
 #include "gpu/processors/ChildCoordTransform.h"
 

@@ -21,9 +21,7 @@
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ops/ShapeBlurRectCoverageOp.h"
-#include "gpu/ops/ShapeMaskCoverageOp.h"
-#include "gpu/ops/ShapeMaskRectSDFOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {

@@ -20,7 +20,7 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ops/ClampedGradientOp.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {
