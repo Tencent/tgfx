@@ -522,12 +522,9 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   fragmentProgram.MarkStageRole(output, IRStageRole::FragmentOutput);
   fragmentProgram.StoreOutput(output, color);
 
-  const auto vertexValidated = ValidatedIR::Create(vertexProgram.IR(), &error);
-  ASSERT_TRUE(vertexValidated.has_value()) << error;
-  const auto fragmentValidated = ValidatedIR::Create(fragmentProgram.IR(), &error);
-  ASSERT_TRUE(fragmentValidated.has_value()) << error;
   SPIRVProgramModules modules = {};
-  ASSERT_TRUE(SPIRVProgramBuilder::Build(*vertexValidated, *fragmentValidated, &modules, &error))
+  ASSERT_TRUE(
+      SPIRVProgramBuilder::Build(vertexProgram.IR(), fragmentProgram.IR(), &modules, &error))
       << error;
 
   ShaderModuleDescriptor vertexDesc = {};

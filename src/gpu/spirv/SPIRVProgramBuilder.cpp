@@ -87,17 +87,15 @@ bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statem
 
 }  // namespace
 
-bool SPIRVProgramBuilder::Build(const ValidatedIR& vertexValidated,
-                                const ValidatedIR& fragmentValidated, SPIRVProgramModules* modules,
-                                std::string* error, const OperatorBundle* operatorBundle) {
+bool SPIRVProgramBuilder::Build(const ProgramIR& vertexProgram, const ProgramIR& fragmentProgram,
+                                SPIRVProgramModules* modules, std::string* error,
+                                const OperatorBundle* operatorBundle) {
   if (modules == nullptr) {
     return Fail(error, "the SPIR-V program modules are null");
   }
   modules->vertex.clear();
   modules->fragment.clear();
   modules->layout = {};
-  const auto& vertexProgram = vertexValidated.program();
-  const auto& fragmentProgram = fragmentValidated.program();
   if (!BuildStage(vertexProgram, vertexProgram.statements, ShaderStage::Vertex, &modules->vertex,
                   error, operatorBundle) ||
       !BuildStage(fragmentProgram, fragmentProgram.statements, ShaderStage::Fragment,
@@ -115,7 +113,7 @@ bool SPIRVProgramBuilder::Build(const ValidatedIR& vertexValidated,
   return true;
 }
 
-bool SPIRVProgramBuilder::Build(const ValidatedIR& validated, SPIRVProgramModules* modules,
+bool SPIRVProgramBuilder::Build(const ProgramIR& program, SPIRVProgramModules* modules,
                                 std::string* error, const OperatorBundle* operatorBundle) {
   if (modules == nullptr) {
     return Fail(error, "the SPIR-V program modules are null");
@@ -123,7 +121,6 @@ bool SPIRVProgramBuilder::Build(const ValidatedIR& validated, SPIRVProgramModule
   modules->vertex.clear();
   modules->fragment.clear();
   modules->layout = {};
-  const auto& program = validated.program();
   if (!BuildStage(program, program.statements, ShaderStage::Vertex, &modules->vertex, error,
                   operatorBundle) ||
       !BuildStage(program, program.statements, ShaderStage::Fragment, &modules->fragment, error,

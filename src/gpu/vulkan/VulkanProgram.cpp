@@ -91,8 +91,9 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   if (ShaderDumpDirectory() != nullptr) {
     std::string vertexBody = {};
     std::string fragmentBody = {};
-    if (ProgramBodyPrinter::Print(validatedIR(), GLSLPrinter::Dialect(*context->shaderCaps()),
-                                  &vertexBody, &fragmentBody)) {
+    if (ProgramBodyPrinter::Print(programIRBuilder().IR(),
+                                  GLSLPrinter::Dialect(*context->shaderCaps()), &vertexBody,
+                                  &fragmentBody)) {
       DumpShaderStage("vulkan", ShaderStage::Vertex, "glsl", vertexBody);
       DumpShaderStage("vulkan", ShaderStage::Fragment, "glsl", fragmentBody);
     }
@@ -116,7 +117,7 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   SPIRVProgramModules modules = {};
   std::string error = {};
   const auto& operatorBundle = BuildOperatorBundle();
-  if (!SPIRVProgramBuilder::Build(validatedIR(), &modules, &error, &operatorBundle)) {
+  if (!SPIRVProgramBuilder::Build(program, &modules, &error, &operatorBundle)) {
     LOGE("VulkanProgram: the SPIR-V IR route failed: %s", error.c_str());
     return nullptr;
   }

@@ -118,11 +118,6 @@ class ProgramBuilder {
     return programIR;
   }
 
-  /// The program every printer and the SPIR-V builder consume. Valid only after
-  /// emitAndInstallProcessors() returned true; the credential is what keeps a half-emitted program
-  /// away from them.
-  const ValidatedIR& validatedIR() const;
-
   /// Builds one stage's CPU uniform block from the IR: offsets and sizes are copied from the
   /// single place they were assigned, never recomputed.
   std::unique_ptr<UniformData> makeUniformData(ShaderStage stage);
@@ -187,7 +182,6 @@ class ProgramBuilder {
   std::vector<CoordValue> transformedCoordVars = {};
   ValueID subsetValue = INVALID_VALUE_ID;
   ProgramIRBuilder programIR = {};
-  std::optional<ValidatedIR> validatedProgram = {};
   std::vector<Uniform> samplerList = {};
   std::vector<Swizzle> samplerSwizzles = {};
   std::vector<ValueID> samplerValues = {};

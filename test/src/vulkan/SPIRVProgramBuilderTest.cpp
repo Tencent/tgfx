@@ -60,12 +60,7 @@ TEST(SPIRVProgramBuilderTest, BuildsVertexAndFragmentModules) {
 
   SPIRVProgramModules modules = {};
   std::string error = {};
-  const auto vertexValidated = ValidatedIR::Create(vertex.IR(), &error);
-  ASSERT_TRUE(vertexValidated.has_value()) << error;
-  const auto fragmentValidated = ValidatedIR::Create(fragment.IR(), &error);
-  ASSERT_TRUE(fragmentValidated.has_value()) << error;
-  ASSERT_TRUE(SPIRVProgramBuilder::Build(*vertexValidated, *fragmentValidated, &modules, &error))
-      << error;
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(vertex.IR(), fragment.IR(), &modules, &error)) << error;
   EXPECT_FALSE(modules.vertex.empty());
   EXPECT_FALSE(modules.fragment.empty());
   EXPECT_EQ(modules.vertex[0], 0x07230203u);
@@ -97,9 +92,7 @@ TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
 
   SPIRVProgramModules modules = {};
   std::string error = {};
-  const auto validated = ValidatedIR::Create(program.IR(), &error);
-  ASSERT_TRUE(validated.has_value()) << error;
-  ASSERT_TRUE(SPIRVProgramBuilder::Build(*validated, &modules, &error)) << error;
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
   EXPECT_FALSE(modules.vertex.empty());
   EXPECT_FALSE(modules.fragment.empty());
   WriteIfRequested("TGFX_SPIRV_VERTEX_OUT", modules.vertex);

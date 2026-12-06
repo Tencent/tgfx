@@ -37,11 +37,11 @@ struct SPIRVProgramModules {
 /// binding contract shared by them.
 class SPIRVProgramBuilder {
  public:
-  static bool Build(const ValidatedIR& vertexProgram, const ValidatedIR& fragmentProgram,
+  static bool Build(const ProgramIR& vertexProgram, const ProgramIR& fragmentProgram,
                     SPIRVProgramModules* modules, std::string* error = nullptr,
                     const OperatorBundle* operatorBundle = nullptr);
 
-  static bool Build(const ValidatedIR& program, SPIRVProgramModules* modules,
+  static bool Build(const ProgramIR& program, SPIRVProgramModules* modules,
                     std::string* error = nullptr, const OperatorBundle* operatorBundle = nullptr);
 };
 

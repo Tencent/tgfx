@@ -96,15 +96,4 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   return ValidateInterface(program.interface, error);
 }
 
-std::optional<ValidatedIR> ValidatedIR::Create(const ProgramIR& program, std::string* error) {
-  std::string reason = {};
-  if (!ValidateProgramIR(program, &reason)) {
-    if (error != nullptr) {
-      *error = std::move(reason);
-    }
-    return std::nullopt;
-  }
-  return ValidatedIR(program);
-}
-
 }  // namespace tgfx
