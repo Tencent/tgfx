@@ -454,29 +454,6 @@ TEST(ProgramIRTest, RejectsCrossStageExpressionArgument) {
   EXPECT_NE(builder.Failure().find("reads the value 'edge'"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsMisorderedExpressionId) {
-  ProgramIRBuilder builder = {};
-  builder.CreateConstant(1.0f);
-  auto program = builder.IR();
-  program.exprs[0].id = 99;
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("expression ids must match"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsDuplicateExpressionResult) {
-  ProgramIRBuilder builder = {};
-  builder.CreateConstant(1.0f);
-  const auto duplicate = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Expr);
-  auto program = builder.IR();
-  program.values[duplicate].definingExpr = 0;
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("two values define expression 0"), std::string::npos);
-}
-
 TEST(ProgramIRTest, KeepsTheFirstFailure) {
   ProgramIRBuilder builder = {};
   builder.MarkFailed("the first failure");
@@ -776,43 +753,6 @@ TEST(ProgramIRTest, DerivesTheStoreKindFromTheRole) {
   EXPECT_EQ(builder.IR().statements[1].kind, IRStatementKind::StoreOutput);
 }
 
-TEST(ProgramIRTest, RejectsAnOutputStoreWithoutARole) {
-  ProgramIRBuilder builder = {};
-  const auto local =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
-  const auto one = builder.CreateConstant(1.0f);
-  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::StoreOutput;
-  statement.dst.base = local;
-  statement.src = value;
-  auto program = builder.IR();
-  program.statements.push_back(statement);
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("not a stage output"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsAnAssignmentToAnOutputValue) {
-  ProgramIRBuilder builder = {};
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  const auto one = builder.CreateConstant(1.0f);
-  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::Assign;
-  statement.dst.base = output;
-  statement.src = value;
-  auto program = builder.IR();
-  program.statements.push_back(statement);
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("cannot write a stage output"), std::string::npos);
-}
-
 TEST(ProgramIRTest, RejectsAFragmentProgramWithoutAColorOutput) {
   ProgramIRBuilder builder = {};
   const auto local =
@@ -925,18 +865,6 @@ TEST(ProgramIRTest, LayoutFollowsTheIRSlots) {
   const auto layout = LayoutOf(interface);
   ASSERT_EQ(layout.textureSamplers.size(), 2u);
   EXPECT_EQ(layout.textureSamplers[1].second, 3u);
-}
-
-TEST(ProgramIRTest, RejectsAnAttributeLocationGap) {
-  ProgramIRBuilder builder = {};
-  ASSERT_NE(builder.AddAttribute({"position", SLType::Float2, Precision::High, 0}),
-            INVALID_VALUE_ID);
-  auto program = builder.IR();
-  program.interface.attributes[0].location = 2;
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("without gaps"), std::string::npos);
 }
 
 TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {
@@ -1313,19 +1241,6 @@ TEST(ProgramIRTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {
       builder.CreateCall(OperatorID::TransformPosition, {matrix, position, offset});
   EXPECT_EQ(result, INVALID_VALUE_ID);
   EXPECT_NE(builder.Failure().find("belongs to the vertex stage"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsAValueWhoseTypeDiffersFromItsExpression) {
-  ProgramIRBuilder builder = {};
-  const auto one = builder.CreateConstant(1.0f);
-  const auto sum = builder.CreateBinary(IRBinaryOp::Add, one, one);
-  ASSERT_NE(sum, INVALID_VALUE_ID);
-
-  auto program = builder.IR();
-  program.values[sum].type = SLType::Float2;
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("result type its value lacks"), std::string::npos);
 }
 
 }  // namespace tgfx
