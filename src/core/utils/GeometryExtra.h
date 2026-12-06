@@ -19,6 +19,7 @@
 #pragma once
 
 #include <cmath>
+#include "core/utils/MathExtra.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Rect.h"
 
@@ -53,6 +54,38 @@ inline Rect ToLocalBounds(const Rect& bounds, const Matrix& viewMatrix) {
   auto localBounds = bounds;
   invertMatrix.mapRect(&localBounds);
   return localBounds;
+}
+
+// Returns the translation-free Jacobian at the bounds center. Perspective affine coefficients vary
+// with destination translation, while this local derivative does not, so tiles derive one density.
+inline bool TryGetLocalJacobianAtCenter(const Matrix& matrix, const Rect& bounds,
+                                        Matrix* localMatrix) {
+  if (localMatrix == nullptr) {
+    return false;
+  }
+  if (!matrix.hasPerspective()) {
+    *localMatrix = matrix;
+  } else {
+    const double x = bounds.centerX();
+    const double y = bounds.centerY();
+    const double p = matrix.get(6);
+    const double q = matrix.get(7);
+    const double w = p * x + q * y + matrix.get(8);
+    if (!std::isfinite(w) || FloatNearlyZero(static_cast<float>(w))) {
+      return false;
+    }
+    const double nx = matrix.get(0) * x + matrix.get(1) * y + matrix.get(2);
+    const double ny = matrix.get(3) * x + matrix.get(4) * y + matrix.get(5);
+    *localMatrix =
+        Matrix::MakeAll(static_cast<float>((matrix.get(0) * w - nx * p) / (w * w)),
+                        static_cast<float>((matrix.get(1) * w - nx * q) / (w * w)), 0.0f,
+                        static_cast<float>((matrix.get(3) * w - ny * p) / (w * w)),
+                        static_cast<float>((matrix.get(4) * w - ny * q) / (w * w)), 0.0f);
+  }
+  localMatrix->setTranslateX(0.0f);
+  localMatrix->setTranslateY(0.0f);
+  const auto maxScale = localMatrix->getMaxScale();
+  return std::isfinite(maxScale) && !FloatNearlyZero(maxScale);
 }
 
 }  // namespace tgfx

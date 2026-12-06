@@ -21,6 +21,21 @@
 #include "layers/SpreadUtils.h"
 
 namespace tgfx {
+namespace {
+
+Rect ComputeStyledShapeBounds(const StyledShape& styledShape, bool computeTightBounds) {
+  auto [innerShape, matrix] = ShapeUtils::UnwrapMatrixShape(styledShape.shape);
+  auto path = innerShape->getPath();
+  auto bounds = computeTightBounds ? path.computeTightBounds() : path.getBounds();
+  if (styledShape.type == StyledShapeType::Stroke ||
+      styledShape.type == StyledShapeType::FillStroke) {
+    const auto outset = SpreadUtils::StrokeOutset(styledShape.strokeWidth, styledShape.strokeAlign);
+    bounds.outset(outset, outset);
+  }
+  return matrix.mapRect(bounds);
+}
+
+}  // namespace
 
 StyledShape StyledShape::Make(std::shared_ptr<Shape> shape, StyledShapeType type, float strokeWidth,
                               StrokeAlign strokeAlign) {
@@ -39,14 +54,8 @@ StyledShape StyledShape::Make(std::shared_ptr<Shape> shape, StyledShapeType type
   return result;
 }
 
-Rect StyledShape::getBounds() const {
-  auto [innerShape, matrix] = ShapeUtils::UnwrapMatrixShape(shape);
-  auto bounds = innerShape->getPath().getBounds();
-  if (type == StyledShapeType::Stroke || type == StyledShapeType::FillStroke) {
-    const auto outset = SpreadUtils::StrokeOutset(strokeWidth, strokeAlign);
-    bounds.outset(outset, outset);
-  }
-  return matrix.mapRect(bounds);
+Rect StyledShape::getBounds(bool computeTightBounds) const {
+  return ComputeStyledShapeBounds(*this, computeTightBounds);
 }
 
 }  // namespace tgfx

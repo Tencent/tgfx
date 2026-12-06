@@ -48,16 +48,18 @@ Picture::~Picture() {
   // Make sure the records are cleared before the block data is destroyed.
   records.clear();
   AtomicCacheReset(bounds);
+  AtomicCacheReset(tightBounds);
 }
 
-Rect Picture::getBounds() const {
-  if (auto cachedBounds = AtomicCacheGet(bounds)) {
+Rect Picture::getBounds(bool computeTightBounds) const {
+  auto& cache = computeTightBounds ? tightBounds : bounds;
+  if (auto cachedBounds = AtomicCacheGet(cache)) {
     return *cachedBounds;
   }
-  MeasureContext context;
+  MeasureContext context(computeTightBounds);
   playback(&context, Matrix::I(), ClipStack());
   auto totalBounds = context.getBounds();
-  AtomicCacheSet(bounds, &totalBounds);
+  AtomicCacheSet(cache, &totalBounds);
   return totalBounds;
 }
 

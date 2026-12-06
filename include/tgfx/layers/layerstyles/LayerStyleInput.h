@@ -23,6 +23,7 @@
 #include <vector>
 #include "tgfx/core/Image.h"
 #include "tgfx/core/Point.h"
+#include "tgfx/core/Rect.h"
 #include "tgfx/layers/layerstyles/StyledShape.h"
 
 namespace tgfx {
@@ -59,6 +60,13 @@ class StyleInputSource {
       : _type(Type::Base), _image(std::move(image)), _imageOffset(imageOffset) {
   }
 
+  /**
+   * Builds a picture-backed source whose image covers the recording's conservative bounds. The
+   * image wrapper is cheap; its pixels are still rasterized lazily.
+   */
+  static std::shared_ptr<StyleInputSource> MakeFromPicture(std::shared_ptr<Picture> picture,
+                                                           std::shared_ptr<ColorSpace> colorSpace);
+
   virtual ~StyleInputSource() = default;
 
   /** Returns the source kind. */
@@ -79,15 +87,44 @@ class StyleInputSource {
     return _imageOffset;
   }
 
+  /**
+   * Returns the source extent in the image's pixel frame, whose origin is imageOffset(). When
+   * requestTightBounds is true, a picture-backed source lazily measures and caches the drawn
+   * bounds. Glyph measurement can use raster-ready backend bounds that are rounded or outset, so
+   * the result may slightly exceed the conservative raster extent. Consumers that need clipped
+   * bounds should intersect after rounding.
+   */
+  Rect getBounds(bool requestTightBounds = false) const;
+
+  /**
+   * Returns a source sharing the recording with a rasterized GPU image cache, or nullptr when the
+   * source has no image.
+   */
+  virtual std::shared_ptr<StyleInputSource> makeRasterized() const;
+
  protected:
   StyleInputSource(Type type, std::shared_ptr<Image> image, Point imageOffset)
       : _type(type), _image(std::move(image)), _imageOffset(imageOffset) {
+  }
+
+  StyleInputSource(Type type, std::shared_ptr<Picture> picture, std::shared_ptr<Image> image,
+                   Point imageOffset)
+      : _type(type), _image(std::move(image)), _imageOffset(imageOffset),
+        _picture(std::move(picture)) {
+  }
+
+  virtual Rect computeTightBounds() const;
+
+  const std::shared_ptr<Picture>& picture() const {
+    return _picture;
   }
 
  private:
   Type _type = Type::Base;
   std::shared_ptr<Image> _image;
   Point _imageOffset = {};
+  std::shared_ptr<Picture> _picture = nullptr;
+  mutable std::optional<Rect> _tightBounds;
 };
 
 /**
@@ -98,15 +135,16 @@ class StyleInputSource {
 class GeometryInputSource : public StyleInputSource {
  public:
   /**
-   * Builds the source from a recorded picture: rasterizes it and reads the shape back from that
-   * same recording. Returns nullptr when the picture yields no raster.
+   * Builds the source from a recorded picture. The raster keeps the picture's conservative bounds,
+   * while getBounds(true) prefers the extracted shape's exact bounds and otherwise measures the
+   * drawn geometry from that same recording.
    */
   static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
                                                    float contentScale,
                                                    std::shared_ptr<ColorSpace> colorSpace);
 
   /** The same recording, rasterized for a GPU cache; the offset and shape are carried over. */
-  std::shared_ptr<GeometryInputSource> makeRasterized() const;
+  std::shared_ptr<StyleInputSource> makeRasterized() const override;
 
   /** Returns the vector shape of the same content, empty when that content has none. */
   const std::optional<StyledShape>& shape() const {
@@ -114,11 +152,15 @@ class GeometryInputSource : public StyleInputSource {
   }
 
  private:
-  GeometryInputSource(std::shared_ptr<Image> image, Point imageOffset,
-                      std::optional<StyledShape> shape)
-      : StyleInputSource(Type::Geometry, std::move(image), imageOffset), _shape(std::move(shape)) {
+  GeometryInputSource(std::shared_ptr<Picture> picture, std::shared_ptr<Image> image,
+                      Point imageOffset, float contentScale, std::optional<StyledShape> shape)
+      : StyleInputSource(Type::Geometry, std::move(picture), std::move(image), imageOffset),
+        _contentScale(contentScale), _shape(std::move(shape)) {
   }
 
+  Rect computeTightBounds() const override;
+
+  float _contentScale = 1.0f;
   std::optional<StyledShape> _shape = std::nullopt;
 };
 
@@ -140,6 +182,16 @@ class ContourInputSource : public StyleInputSource {
         _contentShape(std::move(contentShape)) {
   }
 
+  static std::shared_ptr<ContourInputSource> MakeFromPicture(
+      std::shared_ptr<Picture> picture, std::shared_ptr<ColorSpace> colorSpace,
+      std::optional<StyledShape> contentShape = std::nullopt);
+
+  std::shared_ptr<StyleInputSource> makeRasterized() const override;
+
+  /** Returns the same recording and raster rebased to a new image offset. */
+  std::shared_ptr<ContourInputSource> makeWithOffset(Point imageOffset,
+                                                     std::optional<StyledShape> contentShape) const;
+
   /** Returns the content shape of the shared content, not the shape of this contour raster. */
   const std::optional<StyledShape>& contentShape() const {
     return _contentShape;
@@ -147,6 +199,12 @@ class ContourInputSource : public StyleInputSource {
 
  private:
   std::optional<StyledShape> _contentShape = std::nullopt;
+
+  ContourInputSource(std::shared_ptr<Picture> picture, std::shared_ptr<Image> image,
+                     Point imageOffset, std::optional<StyledShape> contentShape)
+      : StyleInputSource(Type::Contour, std::move(picture), std::move(image), imageOffset),
+        _contentShape(std::move(contentShape)) {
+  }
 };
 
 /**

@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "core/PathRef.h"
 #include "core/filters/DropShadowImageFilter.h"
 #include "core/filters/GaussianBlurImageFilter.h"
 #include "core/filters/InnerShadowImageFilter.h"
@@ -31,13 +32,13 @@
 #include "tgfx/core/Stream.h"
 #include "tgfx/core/Typeface.h"
 #include "tgfx/svg/SVGCustomParser.h"
-#include "tgfx/svg/SVGCustomWriter.h"
 #include "tgfx/svg/SVGDOM.h"
 #include "tgfx/svg/SVGExporter.h"
 #include "tgfx/svg/SVGLengthContext.h"
 #include "tgfx/svg/TextShaper.h"
 #include "tgfx/svg/node/SVGNode.h"
 #include "tgfx/svg/xml/XMLDOM.h"
+#include "utils/ProtocolWriter.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -414,6 +415,59 @@ TGFX_TEST(SVGRenderTest, ComplexSVG) {
   }
 }
 
+TGFX_TEST(SVGRenderTest, ClipPathNonFiniteFirstChildPreservesValidSibling) {
+  const std::string xml = R"(
+    <svg width="120" height="40">
+      <defs>
+        <clipPath id="control" clip-rule="evenodd">
+          <path d="M100 0H110V10H100Z"/>
+        </clipPath>
+        <clipPath id="clip" clip-rule="evenodd">
+          <path id="nonfinite" d="M0 0H10V10H0Z M20 20 C1e39 20 30 30 20 30Z"/>
+          <path d="M100 0H110V10H100Z"/>
+        </clipPath>
+      </defs>
+    </svg>
+  )";
+  auto data = Data::MakeWithCopy(xml.data(), xml.size());
+  ASSERT_TRUE(data != nullptr);
+  auto stream = Stream::MakeFromData(data);
+  ASSERT_TRUE(stream != nullptr);
+  auto dom = SVGDOM::Make(*stream);
+  ASSERT_TRUE(dom != nullptr);
+  const auto& mapper = dom->nodeIDMapper();
+  auto control = mapper.find("control");
+  auto clip = mapper.find("clip");
+  auto nonfinite = mapper.find("nonfinite");
+  ASSERT_NE(control, mapper.end());
+  ASSERT_NE(clip, mapper.end());
+  ASSERT_NE(nonfinite, mapper.end());
+
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  ASSERT_TRUE(canvas != nullptr);
+  SVGLengthContext lengthContext(Size::Make(120, 40));
+  SVGPresentationContext presentationContext;
+  SVGRenderContext::OBBScope scope{nullptr, nullptr};
+  SVGRenderContext context(canvas, nullptr, mapper, lengthContext, presentationContext, scope,
+                           Matrix::I());
+  auto invalidPath = nonfinite->second->asPath(context);
+  ASSERT_FALSE(invalidPath.isEmpty());
+  ASSERT_FALSE(PathRef::ReadAccess(invalidPath).isFinite());
+
+  auto expected = control->second->asPath(context);
+  ASSERT_TRUE(PathRef::ReadAccess(expected).isFinite());
+  ASSERT_EQ(expected.getFillType(), PathFillType::EvenOdd);
+  ASSERT_EQ(expected.getBounds(), Rect::MakeXYWH(100, 0, 10, 10));
+  ASSERT_TRUE(expected.contains(105, 5));
+  auto actual = clip->second->asPath(context);
+  EXPECT_TRUE(PathRef::ReadAccess(actual).isFinite());
+  EXPECT_EQ(actual.getFillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(actual.getBounds(), Rect::MakeXYWH(100, 0, 10, 10));
+  EXPECT_TRUE(actual.contains(105, 5));
+  EXPECT_FALSE(actual.contains(5, 5));
+}
+
 TGFX_TEST(SVGRenderTest, ReferenceStyleSVG) {
   auto stream = Stream::MakeFromFile(ProjectPath::Absolute("resources/apitest/SVG/refStyle.svg"));
   ASSERT_TRUE(stream != nullptr);
@@ -535,40 +589,6 @@ TGFX_TEST(SVGRenderTest, FilterCustomAttribute) {
     EXPECT_TRUE(attribute[0].value == "TGFX");
   }
 }
-
-// Custom protocol: use "filter-data" attribute to store Filter parameters
-// Blur: "blur:blurX,blurY,tileMode"
-// DropShadow: "dropshadow:dx,dy,blurX,blurY,r,g,b,a,shadowOnly"
-// InnerShadow: "innershadow:dx,dy,blurX,blurY,r,g,b,a,shadowOnly"
-class ProtocolWriter : public SVGCustomWriter {
- public:
-  DOMAttribute writeBlurImageFilter(float blurrinessX, float blurrinessY,
-                                    TileMode tileMode) override {
-    std::string value = "blur:" + std::to_string(blurrinessX) + "," + std::to_string(blurrinessY) +
-                        "," + std::to_string(static_cast<int>(tileMode));
-    return {"filter-data", value};
-  }
-
-  DOMAttribute writeDropShadowImageFilter(float dx, float dy, float blurrinessX, float blurrinessY,
-                                          Color color, bool dropShadowOnly) override {
-    std::string value = "dropshadow:" + std::to_string(dx) + "," + std::to_string(dy) + "," +
-                        std::to_string(blurrinessX) + "," + std::to_string(blurrinessY) + "," +
-                        std::to_string(color.red) + "," + std::to_string(color.green) + "," +
-                        std::to_string(color.blue) + "," + std::to_string(color.alpha) + "," +
-                        (dropShadowOnly ? "1" : "0");
-    return {"filter-data", value};
-  }
-
-  DOMAttribute writeInnerShadowImageFilter(float dx, float dy, float blurrinessX, float blurrinessY,
-                                           Color color, bool innerShadowOnly) override {
-    std::string value = "innershadow:" + std::to_string(dx) + "," + std::to_string(dy) + "," +
-                        std::to_string(blurrinessX) + "," + std::to_string(blurrinessY) + "," +
-                        std::to_string(color.red) + "," + std::to_string(color.green) + "," +
-                        std::to_string(color.blue) + "," + std::to_string(color.alpha) + "," +
-                        (innerShadowOnly ? "1" : "0");
-    return {"filter-data", value};
-  }
-};
 
 class ProtocolSetter : public SVGCustomParser {
  public:
