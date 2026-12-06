@@ -17,11 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLDeviceSpaceTextureEffect.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {
@@ -42,38 +42,18 @@ GLSLDeviceSpaceTextureEffect::GLSLDeviceSpaceTextureEffect(
 }
 
 void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
-  auto programBuilder = args.programBuilder;
-  ValueID deviceCoordMatrixValue = INVALID_VALUE_ID;
-  {
-
-    deviceCoordMatrixValue = FragmentUniform(args.irBuilder, DEVICE_COORD_MATRIX, SLType::Float3x3);
-  }
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  const auto deviceCoordMatrix = FragmentUniform<Float3x3>(ir, DEVICE_COORD_MATRIX);
   const auto& sampler = (*args.textureSamplers)[0];
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  {
-    const auto samplerValue = args.samplerValue(sampler);
-    if (samplerValue == INVALID_VALUE_ID) {
-      args.irBuilder->MarkFailed("the device-space sampler has no IR value");
-      return;
-    }
-    const auto deviceCoordValue =
-        DeviceCoordOp::Emit(args.irBuilder,
-                            Value<Float3x3>::Make(args.irBuilder, deviceCoordMatrixValue),
-                            FragCoord2D(args.irBuilder))
-            .id();
-    const auto deviceReadValue = ApplyReadSwizzle(
-        args.irBuilder,
-        args.irBuilder->CreateTextureSample(samplerValue, deviceCoordValue, "deviceRead"),
-        programBuilder->samplerSwizzle(sampler));
-    const auto read = Value<Float4>::Make(args.irBuilder, deviceReadValue);
-    const auto input = Value<Float4>::Make(args.irBuilder, args.inputValue);
-    const auto result = textureProxy->isAlphaOnly()
-                            ? AlphaModulateOp::Emit(args.irBuilder, read, input).id()
-                            : MulAlphaOp::Emit(args.irBuilder, read, input).id();
-    args.irBuilder->StoreOutput(args.outputValue, result);
-  }
+  const auto deviceCoord = DeviceCoordOp::Emit(ir, deviceCoordMatrix, FragCoord2D(ir)).id();
+  const auto read = Value<Float4>::Make(
+      ir,
+      ApplyReadSwizzle(ir, ir->CreateTextureSample(e.sampler(0).id(), deviceCoord, "deviceRead"),
+                       args.programBuilder->samplerSwizzle(sampler)));
+  const auto input = e.input();
+  e.out(textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ir, read, input)
+                                    : MulAlphaOp::Emit(ir, read, input));
 }
 
 void GLSLDeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,

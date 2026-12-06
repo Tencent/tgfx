@@ -21,7 +21,9 @@
 #include <cstddef>
 #include <vector>
 #include "gpu/SLType.h"
+#include "gpu/SamplerHandle.h"
 #include "gpu/emit/OpValue.h"
+#include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
@@ -36,15 +38,50 @@ namespace tgfx {
 class FPEmit {
  public:
   FPEmit() = default;
-  FPEmit(ProgramIRBuilder* builder, ValueID input, ValueID output, bool isCoverage)
-      : ir(builder), input_(input), output_(output), isCoverage_(isCoverage) {
+  /// The coord and sampler providers arrive as their contiguous storage and count: the provider
+  /// itself is a template over a processor member function, so a view that only reads the parent's
+  /// own inputs takes the plain arrays instead.
+  FPEmit(ProgramIRBuilder* builder, ValueID input, ValueID output, ValueID subset,
+         ValueID coordinateOverride, bool isCoverage, const CoordValue* coords, size_t coordCount,
+         const SamplerHandle* samplers, size_t samplerCount,
+         const std::vector<ValueID>* samplerValues)
+      : ir(builder), input_(input), output_(output), subset_(subset),
+        coordinateOverride_(coordinateOverride), isCoverage_(isCoverage), coords_(coords),
+        coordCount_(coordCount), samplers_(samplers), samplerCount_(samplerCount),
+        samplerValues_(samplerValues) {
   }
 
   /// The input color. A missing value reports through the builder and yields the invalid handle.
   Value<Float4> input() const;
 
+  /// The input color, or the constant vec4(1) when this processor starts a chain.
+  Value<Float4> inputOrWhite() const;
+
+  /// The constant vec4(0) an absent optional takes.
+  Value<Float4> zero() const;
+
+  /// The constant vec4(1) a chain's head takes.
+  Value<Float4> one() const;
+
   /// The fragment's framebuffer coordinate, xy.
   Value<Float2> fragCoord() const;
+
+  /// The 2D coordinate at one coord transform: a perspective varying divides xy/zz here, so no
+  /// processor branches on Float2 versus Float3.
+  Value<Float2> coord(size_t index) const;
+
+  /// The coordinate at one coord transform with its perspective component kept, for a reader that
+  /// samples through it.
+  Value<Float3> perspCoord(size_t index) const;
+
+  /// The coordinate a parent supplies in place of the processor's own first transformed coordinate.
+  Value<Float3> coordOverride() const;
+
+  /// The strict subset a geometry processor published, or the invalid handle when it published none.
+  Value<Float4> strictSubset() const;
+
+  /// One of the samplers this processor declared, typed as the 2D reader.
+  Value<Texture2D> sampler(size_t index) const;
 
   /// A vector assembled from its components; the component count is the method's, so a short or
   /// long argument list fails the compile.
@@ -75,7 +112,14 @@ class FPEmit {
  private:
   ValueID input_ = INVALID_VALUE_ID;
   ValueID output_ = INVALID_VALUE_ID;
+  ValueID subset_ = INVALID_VALUE_ID;
+  ValueID coordinateOverride_ = INVALID_VALUE_ID;
   bool isCoverage_ = false;
+  const CoordValue* coords_ = nullptr;
+  size_t coordCount_ = 0;
+  const SamplerHandle* samplers_ = nullptr;
+  size_t samplerCount_ = 0;
+  const std::vector<ValueID>* samplerValues_ = nullptr;
 };
 
 }  // namespace tgfx

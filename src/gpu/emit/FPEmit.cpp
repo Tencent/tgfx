@@ -18,8 +18,84 @@
 
 #include "gpu/emit/FPEmit.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
+
+Value<Float4> FPEmit::one() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float4>::Make(ir, ConstantVec4(ir, 1.0f));
+}
+
+Value<Float4> FPEmit::zero() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float4>::Make(ir, ZeroColorIR(ir));
+}
+
+Value<Float4> FPEmit::inputOrWhite() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  if (input_ != INVALID_VALUE_ID) {
+    return Value<Float4>::Make(ir, input_);
+  }
+  return one();
+}
+
+Value<Float2> FPEmit::coord(size_t index) const {
+  if (ir == nullptr || coords_ == nullptr || index >= coordCount_) {
+    if (ir != nullptr) {
+      ir->ReportMissing("transformed coordinate");
+    }
+    return {};
+  }
+  return Value<Float2>::Make(ir, ProjectCoord2D(ir, coords_[index]));
+}
+
+Value<Float3> FPEmit::perspCoord(size_t index) const {
+  if (ir == nullptr || coords_ == nullptr || index >= coordCount_) {
+    if (ir != nullptr) {
+      ir->ReportMissing("transformed coordinate");
+    }
+    return {};
+  }
+  return Value<Float3>::Make(ir, EmitPerspCoordIR(ir, coords_[index]));
+}
+
+Value<Float3> FPEmit::coordOverride() const {
+  if (ir == nullptr || coordinateOverride_ == INVALID_VALUE_ID) {
+    if (ir != nullptr) {
+      ir->ReportMissing("coordinate override");
+    }
+    return {};
+  }
+  return Value<Float3>::Make(ir, coordinateOverride_);
+}
+
+Value<Float4> FPEmit::strictSubset() const {
+  if (ir == nullptr || subset_ == INVALID_VALUE_ID) {
+    if (ir != nullptr) {
+      ir->ReportMissing("strict subset");
+    }
+    return {};
+  }
+  return Value<Float4>::Make(ir, subset_);
+}
+
+Value<Texture2D> FPEmit::sampler(size_t index) const {
+  if (ir == nullptr || samplers_ == nullptr || index >= samplerCount_ ||
+      samplerValues_ == nullptr || samplers_[index].toIndex() >= samplerValues_->size()) {
+    if (ir != nullptr) {
+      ir->ReportMissing("sampler value");
+    }
+    return {};
+  }
+  return Value<Texture2D>::Make(ir, (*samplerValues_)[samplers_[index].toIndex()]);
+}
 
 Value<Float4> FPEmit::input() const {
   if (ir == nullptr || input_ == INVALID_VALUE_ID) {

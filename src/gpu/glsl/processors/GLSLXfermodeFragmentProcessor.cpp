@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLXfermodeFragmentProcessor.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "GeneratedOps.gen.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/ConstColorProcessor.h"
 
 namespace tgfx {
@@ -111,29 +111,26 @@ void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the blend mode is a processor key constant, so it is
   // resolved at program build time — the emitted call names the one mode function this draw
   // uses, and the shader carries no runtime mode dispatch at all.
-  auto ir = args.irBuilder;
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  const auto input = e.inputOrWhite();
+  // The opaque input the children read: vec4(input.rgb, 1.0).
+  const auto opaque = OpaqueInput(ir, input.id());
   if (child == XfermodeFragmentProcessor::Child::TwoChild) {
-    // inputColor opaque: vec4(input.rgb, 1.0).
-    const auto input = InputOrWhite(ir, args.inputValue);
-    const auto opaque = OpaqueInput(ir, input);
     const auto srcValue = emitChildIR(0, "xfer_src", args, opaque);
     const auto dstValue = emitChildIR(1, "xfer_dst", args, opaque);
     const auto blended = EmitBlend(ir, mode, srcValue, dstValue);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
-    const auto result =
-        MulAlphaOp::Emit(ir, Value<Float4>::Make(ir, blended), Value<Float4>::Make(ir, input)).id();
-    ir->StoreOutput(args.outputValue, result);
+    e.out(MulAlphaOp::Emit(ir, Value<Float4>::Make(ir, blended), input));
     return;
   }
-  const auto input = InputOrWhite(ir, args.inputValue);
-  // The single-child form hands the child the opaque input too (the text route's
-  // vec4(input.rgb, 1.0)): the child's own epilogue modulates through that input's alpha.
-  const auto childValue = emitChildIR(0, "child", args, OpaqueInput(ir, input));
+  // The single-child form hands the child the opaque input too: the child's own epilogue
+  // modulates through that input's alpha.
+  const auto childValue = emitChildIR(0, "child", args, opaque);
   // The single-child form blends the child against the input; which side is src depends on the
   // child kind (the text route's argument order).
-  const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input : childValue;
-  const auto dst = child == XfermodeFragmentProcessor::Child::DstChild ? childValue : input;
-  const auto blended = EmitBlend(ir, mode, src, dst);
-  ir->StoreOutput(args.outputValue, blended);
+  const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input.id() : childValue;
+  const auto dst = child == XfermodeFragmentProcessor::Child::DstChild ? childValue : input.id();
+  e.out(Value<Float4>::Make(ir, EmitBlend(ir, mode, src, dst)));
 }
 }  // namespace tgfx

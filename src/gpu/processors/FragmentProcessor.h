@@ -196,6 +196,12 @@ class FragmentProcessor : public Processor {
       return t[i];
     }
 
+    /// The contiguous storage behind operator[], so a view that only reads the parent's own inputs
+    /// can hold a plain pointer instead of this template.
+    const T* data() const {
+      return t;
+    }
+
     size_t count() const {
       return (fragmentProcessor->*COUNT)();
     }
@@ -251,7 +257,11 @@ class FragmentProcessor : public Processor {
           textureSamplers(textureSamplers), inputSubsetValue(inputSubsetValue),
           irBuilder(irBuilder), inputValue(inputValue), outputValue(outputValue),
           samplerValues(samplerValues), isCoverage(isCoverage),
-          emit(irBuilder, inputValue, outputValue, isCoverage) {
+          emit(irBuilder, inputValue, outputValue, inputSubsetValue, coordinateOverride, isCoverage,
+               transformedCoords != nullptr ? transformedCoords->data() : nullptr,
+               transformedCoords != nullptr ? transformedCoords->count() : 0,
+               textureSamplers != nullptr ? textureSamplers->data() : nullptr,
+               textureSamplers != nullptr ? textureSamplers->count() : 0, samplerValues) {
     }
 
     /**

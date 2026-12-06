@@ -37,33 +37,14 @@ void GLSLComposeFragmentProcessor::emitCode(EmitArgs& args) const {
   // The children chain through their predecessors: the first guy's input might be nil, and each
   // later child reads the previous child's output. The text route threads that through an alias
   // name; the IR route threads the child output value itself.
-  if (args.outputValue != INVALID_VALUE_ID) {
-    auto ir = args.irBuilder;
-    // A compose at the head of a chain has no input color; the text route treats that as white,
-    // so the IR names the same constant.
-    ValueID chainInput = args.inputValue;
-    if (chainInput == INVALID_VALUE_ID) {
-      chainInput = ConstantVec4(ir, 1.0f);
-    }
-    const size_t last = numChildProcessors() - 1;
-    ValueID inputValue = emitChildIR(0, "out0", args, chainInput);
-    for (size_t i = 1; i < last; ++i) {
-      inputValue = emitChildIR(i, "out" + std::to_string(i), args, inputValue);
-      if (inputValue == INVALID_VALUE_ID) {
-        ir->MarkFailed("a compose child emitted no IR value");
-        return;
-      }
-    }
-    const auto lastValue = emitChildIR(last, "outLast", args, inputValue);
-    if (lastValue == INVALID_VALUE_ID) {
-      ir->MarkFailed("the compose tail child emitted no IR value");
-      return;
-    }
-    ir->StoreOutput(args.outputValue, lastValue);
-    return;
+  auto& e = args.emit;
+  // A compose at the head of a chain has no input color; the text route treats that as white,
+  // so the IR names the same constant.
+  const size_t last = numChildProcessors() - 1;
+  ValueID inputValue = emitChildIR(0, "out0", args, e.inputOrWhite().id());
+  for (size_t i = 1; i < last; ++i) {
+    inputValue = emitChildIR(i, "out" + std::to_string(i), args, inputValue);
   }
-  // Every draw supplies the IR output value, so this branch is unreachable; failing it beats
-  // emitting a compose whose output nothing writes.
-  args.irBuilder->MarkFailed("a compose needs the IR output value");
+  e.out(Value<Float4>::Make(e.ir, emitChildIR(last, "outLast", args, inputValue)));
 }
 }  // namespace tgfx

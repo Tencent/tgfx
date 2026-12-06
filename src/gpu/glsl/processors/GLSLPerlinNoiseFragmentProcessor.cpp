@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPerlinNoiseFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
@@ -80,38 +80,12 @@ GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
 }
 
 void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.irBuilder == nullptr) {
-    LOGE("GLSLPerlinNoiseFragmentProcessor::emitCode() no IR builder is available");
-    return;
-  }
-  if (args.outputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr ||
-      args.transformedCoords == nullptr || args.textureSamplers->count() < 2 ||
-      args.transformedCoords->count() < 1) {
-    args.irBuilder->ReportMissing("output value");
-    return;
-  }
-  auto ir = args.irBuilder;
-  const auto permSampler =
-      Value<Texture2D>::Make(ir, args.samplerValue((*args.textureSamplers)[kPermSlot]));
-  const auto noiseSampler =
-      Value<Texture2D>::Make(ir, args.samplerValue((*args.textureSamplers)[kNoiseSlot]));
-  if (permSampler.id() == INVALID_VALUE_ID || noiseSampler.id() == INVALID_VALUE_ID) {
-    ir->MarkFailed("the perlin noise samplers have no IR values");
-    return;
-  }
-  // The affine/perspective choice lives in ProjectCoord2D; the kernel always receives a Float2.
-  const auto texCoord = Value<Float2>::Make(ir, ProjectCoord2D(ir, (*args.transformedCoords)[0]));
-  if (texCoord.id() == INVALID_VALUE_ID) {
-    ir->MarkFailed("the perlin noise coordinate has no IR value");
-    return;
-  }
-  ir->StoreOutput(
-      args.outputValue,
-      PerlinNoiseKernelOp::Emit(ir, permSampler, noiseSampler, texCoord,
-                                FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::baseFrequency),
-                                FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::stitchData),
-                                numOctaves, static_cast<int>(noiseType), stitchTiles)
-          .id());
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  e.out(PerlinNoiseKernelOp::Emit(ir, e.sampler(kPermSlot), e.sampler(kNoiseSlot), e.coord(0),
+                                  FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::baseFrequency),
+                                  FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::stitchData),
+                                  numOctaves, static_cast<int>(noiseType), stitchTiles));
 }
 
 void GLSLPerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

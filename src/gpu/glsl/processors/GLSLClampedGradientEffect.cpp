@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLClampedGradientEffect.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {
@@ -43,8 +43,9 @@ GLSLClampedGradientEffect::GLSLClampedGradientEffect(PlacementPtr<FragmentProces
 }
 
 void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
-  const auto leftBorder = FragmentUniform<Float4>(args.irBuilder, LEFT_BORDER_COLOR);
-  const auto rightBorder = FragmentUniform<Float4>(args.irBuilder, RIGHT_BORDER_COLOR);
+  auto& e = args.emit;
+  const auto leftBorder = FragmentUniform<Float4>(e.ir, LEFT_BORDER_COLOR);
+  const auto rightBorder = FragmentUniform<Float4>(e.ir, RIGHT_BORDER_COLOR);
   // Both children emit once (their declarations and IR blocks); the boundary selection, the
   // premultiply and the input modulation all live in the shared function the call below records.
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
@@ -52,22 +53,11 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
   // bounds. The WebGPU uniform-control-flow form is a phase-4 concern.
   const auto tValue = emitChildIR(gradLayoutIndex, "_child1", args, INVALID_VALUE_ID);
   const auto colorizedValue = emitChildIR(colorizerIndex, "_child0", args, tValue);
-  if (tValue != INVALID_VALUE_ID && colorizedValue != INVALID_VALUE_ID &&
-      args.inputValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
-    // The bounds come from this processor's own uniforms: the operator's declared pair would be a
-    // second set nothing uploads, and the call would read zeros.
-    auto ir = args.irBuilder;
-    const auto result =
-        ClampedGradientOp::Emit(ir, Value<Float4>::Make(ir, tValue),
-                                Value<Float4>::Make(ir, colorizedValue),
-                                Value<Float4>::Make(ir, args.inputValue), leftBorder, rightBorder)
-            .id();
-    if (result == INVALID_VALUE_ID) {
-      ir->MarkFailed("the clamped gradient could not be recorded");
-      return;
-    }
-    ir->StoreOutput(args.outputValue, result);
-  }
+  // The bounds come from this processor's own uniforms: the operator's declared pair would be a
+  // second set nothing uploads, and the call would read zeros.
+  e.out(ClampedGradientOp::Emit(e.ir, Value<Float4>::Make(e.ir, tValue),
+                                Value<Float4>::Make(e.ir, colorizedValue), e.input(), leftBorder,
+                                rightBorder));
 }
 
 void GLSLClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,
