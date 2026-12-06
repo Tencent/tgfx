@@ -19,7 +19,7 @@
 #include "GLSLRRectInnerShadowFragmentProcessor.h"
 #include "GLSLShapeBlurFunctions.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 #include "GeneratedOps.gen.h"

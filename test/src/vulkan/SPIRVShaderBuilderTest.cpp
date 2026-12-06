@@ -18,7 +18,7 @@
 
 #include <cstdlib>
 #include <fstream>
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/spirv/SPIRVProgramBuilder.h"
 #include "gpu/spirv/SPIRVShaderBuilder.h"

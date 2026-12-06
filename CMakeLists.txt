@@ -940,7 +940,7 @@ endif ()
   # a shader-source change. The declaration headers need no glob: they are compiled into the
   # tool, so a change relinks it and the bundle rule depends on the tool binary.
   list(APPEND TGFX_SHADER_SOURCES
-          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ShaderBindingLayout.h")
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ShaderBindingContract.h")
   if (TGFX_SHADER_TOOL_FROM_HOST)
           # Configures this same source tree for the machine running the build, with no
           # toolchain file, and builds only shader_build_tool there. It builds the tool's

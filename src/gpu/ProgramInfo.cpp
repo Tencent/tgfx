@@ -24,7 +24,7 @@
 #include "gpu/BlendFormula.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProgramBuilder.h"
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/processors/EmptyXferProcessor.h"
 #include "gpu/processors/GeometryProcessor.h"

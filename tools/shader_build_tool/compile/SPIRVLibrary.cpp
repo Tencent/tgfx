@@ -23,7 +23,7 @@
 #include <vector>
 #include "compile/StageCompiler.h"
 #include "compile/GlslTypeTable.h"
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
 

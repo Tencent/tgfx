@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLStencilCoverStencilPassGeometryProcessor.h"
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 

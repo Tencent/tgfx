@@ -20,7 +20,7 @@
 #include <set>
 #include <vector>
 #include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"

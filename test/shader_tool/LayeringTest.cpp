@@ -119,7 +119,7 @@ const std::set<std::string>& AllowedRuntimeHeaders() {
   static const std::set<std::string> allowed = {
       // contract layer
       "gpu/shaders/contract/ShaderLibraryBundleFormat.h",
-      "gpu/ShaderBindingLayout.h",
+      "gpu/ShaderBindingContract.h",
       // declaration layer
       // the shader type vocabulary the generated glue spells
       "gpu/SLType.h",
@@ -133,7 +133,7 @@ const std::vector<std::string>& ContractHeaders() {
       "gpu/shaders/contract/ShaderLibraryBundleFormat.h",
       // The binding and naming constants the tool and the runtime share; it lives at the src/gpu
       // top level because it survives the contract directory's retirement.
-      "gpu/ShaderBindingLayout.h",
+      "gpu/ShaderBindingContract.h",
   };
   return headers;
 }
@@ -248,7 +248,7 @@ TEST(LayeringTest, ContractHeadersIncludeOnlyTheStandardLibraryAndEachOther) {
 
 TEST(LayeringTest, ContractHeadersAreNotRuntimeClasses) {
   // UniformData is a runtime class that happens to share a name prefix with a contract header;
-  // the binding layout lives in ShaderBindingLayout.h exactly so the tool never needs UniformData.
+  // the binding layout lives in ShaderBindingContract.h exactly so the tool never needs UniformData.
   for (const auto& header : ContractHeaders()) {
     EXPECT_EQ(header.find("UniformData"), std::string::npos) << header;
   }
@@ -263,7 +263,7 @@ TEST(LayeringTest, ContractHeadersAreNotRuntimeClasses) {
 
 TEST(LayeringTest, TheRuntimeOnlyProfileResolverIsNotUsedByTheTool) {
   // ShaderProfileResolver.h depends on the runtime Backend type. The tool uses
-  // ShaderBindingLayout.h.
+  // ShaderBindingContract.h.
   for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
     for (const auto& include : IncludesOf(file)) {
       EXPECT_NE(include.target, "gpu/aot/select/ShaderProfileResolver.h") << NameOf(file);

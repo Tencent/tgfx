@@ -19,7 +19,7 @@
 #include <set>
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderDump.h"

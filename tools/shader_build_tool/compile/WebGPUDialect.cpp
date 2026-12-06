@@ -22,7 +22,7 @@
 #include <regex>
 #include <string>
 #include <vector>
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
 

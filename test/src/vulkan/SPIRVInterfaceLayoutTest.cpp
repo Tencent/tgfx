@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/spirv/SPIRVInterfaceLayout.h"
 #include "gtest/gtest.h"

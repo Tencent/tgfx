@@ -18,7 +18,7 @@
 
 #include "GLSLPrinter.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"

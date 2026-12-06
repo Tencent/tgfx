@@ -18,7 +18,7 @@
 
 #include "gpu/ir/ProgramIRBuilder.h"
 #include <limits>
-#include "gpu/ShaderBindingLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/IRTypeRules.h"
 
