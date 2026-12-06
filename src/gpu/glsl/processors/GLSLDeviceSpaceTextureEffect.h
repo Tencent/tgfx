@@ -19,6 +19,7 @@
 #pragma once
 
 #include <optional>
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/DeviceSpaceTextureEffect.h"
 
 namespace tgfx {
@@ -30,5 +31,12 @@ class GLSLDeviceSpaceTextureEffect : public DeviceSpaceTextureEffect {
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float3x3, DeviceCoordMatrix))
+  // clang-format on
 };
 }  // namespace tgfx

@@ -57,12 +57,9 @@ void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   }
   const auto t =
       Value<Float1>::Make(args.irBuilder, args.irBuilder->CreateSwizzle(args.inputValue, "x"));
-  const auto result = DualGradientColorOp::Emit(
-      args.irBuilder, t, FragmentUniform<Float4>(args.irBuilder, DualGradientColorOp::scale01),
-      FragmentUniform<Float4>(args.irBuilder, DualGradientColorOp::bias01),
-      FragmentUniform<Float4>(args.irBuilder, DualGradientColorOp::scale23),
-      FragmentUniform<Float4>(args.irBuilder, DualGradientColorOp::bias23),
-      FragmentUniform<Float1>(args.irBuilder, DualGradientColorOp::threshold));
+  auto p = FParameters::declare(args.irBuilder);
+  const auto result = DualGradientColorOp::Emit(args.irBuilder, t, p.scale01, p.bias01, p.scale23,
+                                                p.bias23, p.threshold);
   args.irBuilder->StoreOutput(args.outputValue, result);
   if (result.id() == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the dual-interval colorizer could not be emitted");
@@ -72,18 +69,12 @@ void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
 
 void GLSLDualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                   UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      DualGradientColorOp::scale01,
-      std::array<float, 4>{scale01.red, scale01.green, scale01.blue, scale01.alpha});
-  fragmentUniformData->setData(
-      DualGradientColorOp::bias01,
-      std::array<float, 4>{bias01.red, bias01.green, bias01.blue, bias01.alpha});
-  fragmentUniformData->setData(
-      DualGradientColorOp::scale23,
-      std::array<float, 4>{scale23.red, scale23.green, scale23.blue, scale23.alpha});
-  fragmentUniformData->setData(
-      DualGradientColorOp::bias23,
-      std::array<float, 4>{bias23.red, bias23.green, bias23.blue, bias23.alpha});
-  fragmentUniformData->setData(DualGradientColorOp::threshold, threshold);
+  FParameters p = {};
+  p.scale01 = {scale01.red, scale01.green, scale01.blue, scale01.alpha};
+  p.bias01 = {bias01.red, bias01.green, bias01.blue, bias01.alpha};
+  p.scale23 = {scale23.red, scale23.green, scale23.blue, scale23.alpha};
+  p.bias23 = {bias23.red, bias23.green, bias23.blue, bias23.alpha};
+  p.threshold = threshold;
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

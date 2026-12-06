@@ -36,9 +36,8 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   }
   const auto t =
       Value<Float1>::Make(args.irBuilder, args.irBuilder->CreateSwizzle(args.inputValue, "x"));
-  const auto result = SingleGradientColorOp::Emit(
-      args.irBuilder, t, FragmentUniform<Float4>(args.irBuilder, SingleGradientColorOp::start),
-      FragmentUniform<Float4>(args.irBuilder, SingleGradientColorOp::end));
+  auto p = FParameters::declare(args.irBuilder);
+  const auto result = SingleGradientColorOp::Emit(args.irBuilder, t, p.start, p.end);
   if (result.id() == INVALID_VALUE_ID) {
     args.irBuilder->MarkFailed("the single-interval colorizer could not be emitted");
     return;
@@ -48,10 +47,9 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
 
 void GLSLSingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      SingleGradientColorOp::start,
-      std::array<float, 4>{start.red, start.green, start.blue, start.alpha});
-  fragmentUniformData->setData(SingleGradientColorOp::end,
-                               std::array<float, 4>{end.red, end.green, end.blue, end.alpha});
+  FParameters p = {};
+  p.start = {start.red, start.green, start.blue, start.alpha};
+  p.end = {end.red, end.green, end.blue, end.alpha};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

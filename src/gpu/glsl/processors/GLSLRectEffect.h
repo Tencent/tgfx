@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/RectEffect.h"
 
 namespace tgfx {
@@ -30,6 +31,15 @@ class GLSLRectEffect : public RectEffect {
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, rect),
+                      (Float1, antiAlias),
+                      (Float3x3, deviceToLocal))
+  // clang-format on
 };
 
 }  // namespace tgfx

@@ -23,9 +23,7 @@
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-namespace {
-constexpr char DEVICE_COORD_MATRIX[] = "DeviceCoordMatrix";
-}  // namespace
+namespace {}  // namespace
 
 PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
     BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, const Matrix& uvMatrix) {
@@ -43,7 +41,8 @@ GLSLDeviceSpaceTextureEffect::GLSLDeviceSpaceTextureEffect(
 void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
   auto* ir = e.ir;
-  const auto deviceCoordMatrix = FragmentUniform<Float3x3>(ir, DEVICE_COORD_MATRIX);
+  auto p = FParameters::declare(ir);
+  const auto deviceCoordMatrix = p.DeviceCoordMatrix;
   const auto& sampler = (*args.textureSamplers)[0];
   const auto deviceCoord = DeviceCoordOp::Emit(ir, deviceCoordMatrix, FragCoord2D(ir)).id();
   const auto read = Value<Float4>::Make(
@@ -64,6 +63,8 @@ void GLSLDeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   auto deviceCoordMatrix = uvMatrix;
   auto scale = textureView->getTextureCoord(1, 1);
   deviceCoordMatrix.postScale(scale.x, scale.y);
-  fragmentUniformData->setData(DEVICE_COORD_MATRIX, deviceCoordMatrix);
+  FParameters p = {};
+  p.DeviceCoordMatrix = deviceCoordMatrix;
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

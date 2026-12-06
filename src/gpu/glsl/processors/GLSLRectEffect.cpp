@@ -58,19 +58,22 @@ GLSLRectEffect::GLSLRectEffect(const Rect& localRect, const Matrix& deviceToLoca
 
 void GLSLRectEffect::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
-  e.out(RectCoverageOp::Emit(e.ir, e.input(), e.fragCoord(),
-                             FragmentUniform<Float4>(e.ir, RectCoverageOp::rect),
-                             FragmentUniform<Float1>(e.ir, RectCoverageOp::antiAlias),
-                             FragmentUniform<Float3x3>(e.ir, RectCoverageOp::deviceToLocal)));
+  // The coordinate is taken before the table is declared so the node order stays the one the inline
+  // argument list produced: declaring the table first would move three uniforms ahead of it. The
+  // order carries no meaning -- both are leaf declarations -- but keeping it makes the IR dump a
+  // usable regression detector.
+  const auto input = e.input();
+  const auto coord = e.fragCoord();
+  auto p = FParameters::declare(e.ir);
+  e.out(RectCoverageOp::Emit(e.ir, input, coord, p.rect, p.antiAlias, p.deviceToLocal));
 }
 
 void GLSLRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      RectCoverageOp::rect,
-      std::array<float, 4>{localRect.left, localRect.top, localRect.right, localRect.bottom});
-  fragmentUniformData->setData(RectCoverageOp::antiAlias, antiAlias ? 1.0f : 0.0f);
-  fragmentUniformData->setData(RectCoverageOp::deviceToLocal,
-                               needTransform() ? deviceToLocal() : Matrix::I());
+  FParameters p = {};
+  p.rect = {localRect.left, localRect.top, localRect.right, localRect.bottom};
+  p.antiAlias = antiAlias ? 1.0f : 0.0f;
+  p.deviceToLocal = needTransform() ? deviceToLocal() : Matrix::I();
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

@@ -23,10 +23,7 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
-namespace {
-constexpr char LEFT_BORDER_COLOR[] = "leftBorderColor";
-constexpr char RIGHT_BORDER_COLOR[] = "rightBorderColor";
-}  // namespace
+namespace {}  // namespace
 
 PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
     BlockAllocator* allocator, PlacementPtr<FragmentProcessor> colorizer,
@@ -44,8 +41,9 @@ GLSLClampedGradientEffect::GLSLClampedGradientEffect(PlacementPtr<FragmentProces
 
 void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
-  const auto leftBorder = FragmentUniform<Float4>(e.ir, LEFT_BORDER_COLOR);
-  const auto rightBorder = FragmentUniform<Float4>(e.ir, RIGHT_BORDER_COLOR);
+  auto p = FParameters::declare(e.ir);
+  const auto& leftBorder = p.leftBorderColor;
+  const auto& rightBorder = p.rightBorderColor;
   // Both children emit once (their declarations and IR blocks); the boundary selection, the
   // premultiply and the input modulation all live in the shared function the call below records.
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
@@ -62,11 +60,11 @@ void GLSLClampedGradientEffect::emitCode(EmitArgs& args) const {
 
 void GLSLClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(LEFT_BORDER_COLOR,
-                               std::array<float, 4>{leftBorderColor.red, leftBorderColor.green,
-                                                    leftBorderColor.blue, leftBorderColor.alpha});
-  fragmentUniformData->setData(RIGHT_BORDER_COLOR,
-                               std::array<float, 4>{rightBorderColor.red, rightBorderColor.green,
-                                                    rightBorderColor.blue, rightBorderColor.alpha});
+  FParameters p = {};
+  p.leftBorderColor = {leftBorderColor.red, leftBorderColor.green, leftBorderColor.blue,
+                       leftBorderColor.alpha};
+  p.rightBorderColor = {rightBorderColor.red, rightBorderColor.green, rightBorderColor.blue,
+                        rightBorderColor.alpha};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

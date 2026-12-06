@@ -38,9 +38,8 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     const auto coord =
         Value<Float2>::Make(ir, EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]));
-    const auto t =
-        ConicGradientOp::Emit(ir, coord, FragmentUniform<Float1>(ir, ConicGradientOp::bias),
-                              FragmentUniform<Float1>(ir, ConicGradientOp::scale));
+    auto p = FParameters::declare(ir);
+    const auto t = ConicGradientOp::Emit(ir, coord, p.bias, p.scale);
     const auto one = ir->CreateConstant(1.0f);
     const auto zero = ir->CreateConstant(0.0f);
     const auto position = ir->CreateConstruct(SLType::Float4, {t.id(), one, zero, zero});
@@ -50,7 +49,9 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
 
 void GLSLConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,
                                         UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(ConicGradientOp::bias, bias);
-  fragmentUniformData->setData(ConicGradientOp::scale, scale);
+  FParameters p = {};
+  p.bias = bias;
+  p.scale = scale;
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx
