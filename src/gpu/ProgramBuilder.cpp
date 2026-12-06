@@ -23,6 +23,7 @@
 #include "gpu/UniformLayout.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderDump.h"
+#include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/ir/StageDeclarations.h"
@@ -371,6 +372,7 @@ bool ProgramBuilder::emitAndInstallProcessors() {
     return false;
   }
   validatedProgram = std::move(validated);
+  DumpProgramIRToDirectory(programIR.IR());
   return checkSamplerCounts();
 }
 
