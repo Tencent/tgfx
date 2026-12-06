@@ -47,15 +47,15 @@ bool TakesOpenGLOnlySampler(const CatalogEntry& entry) {
          params.find("samplerExternalOES") != std::string::npos;
 }
 
-bool CollectMslOrder(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry,
-                     std::set<std::string>* done, std::vector<const CatalogEntry*>* ordered,
-                     std::string* error) {
+bool CollectDependencyOrder(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry,
+                            std::set<std::string>* done, std::vector<const CatalogEntry*>* ordered,
+                            std::string* error) {
   if (!done->insert(entry.name).second) {
     return true;
   }
   for (const auto& required : entry.requires) {
     for (const auto& other : entries) {
-      if (other.name == required && !CollectMslOrder(entries, other, done, ordered, error)) {
+      if (other.name == required && !CollectDependencyOrder(entries, other, done, ordered, error)) {
         return false;
       }
     }

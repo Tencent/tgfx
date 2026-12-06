@@ -16,16 +16,16 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/FunctionModule.h"
 #include <string>
 #include <vector>
 #include "cli/catalog/Signature.h"
-#include "cli/emit/MslModule.h"
 
 namespace tgfx {
 
-std::string BuildMslModuleGLSL(const CatalogEntry& entry,
-                               const std::vector<const CatalogEntry*>& ordered,
-                               std::string* error) {
+std::string BuildFunctionModuleGLSL(const CatalogEntry& entry,
+                                    const std::vector<const CatalogEntry*>& ordered,
+                                    std::string* error) {
   ParsedSignature signature = {};
   if (!ParseSignature(entry.source, entry.name, &signature, error)) {
     return "";

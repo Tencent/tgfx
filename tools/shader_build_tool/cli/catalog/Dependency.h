@@ -34,8 +34,8 @@ std::string RequiresOf(const CatalogEntry& entry);
 bool TakesOpenGLOnlySampler(const CatalogEntry& entry);
 
 /// The dependency closure of one function, callees before callers.
-bool CollectMslOrder(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry,
-                     std::set<std::string>* done, std::vector<const CatalogEntry*>* ordered,
-                     std::string* error);
+bool CollectDependencyOrder(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry,
+                            std::set<std::string>* done, std::vector<const CatalogEntry*>* ordered,
+                            std::string* error);
 
 }  // namespace tgfx

@@ -23,9 +23,9 @@
 #include <vector>
 #include "cli/catalog/Dependency.h"
 #include "cli/emit/BlockName.h"
+#include "cli/emit/FunctionModule.h"
 #include "cli/emit/MslBlocks.h"
 #include "cli/emit/MslCatalog.h"
-#include "cli/emit/MslModule.h"
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
@@ -87,10 +87,10 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     }
     std::set<std::string> done = {};
     std::vector<const CatalogEntry*> ordered = {};
-    if (!CollectMslOrder(entries, entry, &done, &ordered, error)) {
+    if (!CollectDependencyOrder(entries, entry, &done, &ordered, error)) {
       return false;
     }
-    const std::string glsl = BuildMslModuleGLSL(entry, ordered, error);
+    const std::string glsl = BuildFunctionModuleGLSL(entry, ordered, error);
     if (glsl.empty()) {
       return false;
     }

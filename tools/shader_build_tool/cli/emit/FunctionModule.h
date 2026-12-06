@@ -26,7 +26,8 @@ namespace tgfx {
 
 /// One function's whole GLSL module: the dependency closure, the function and a main that calls
 /// it, so the compiler keeps the function and the translator sees everything it reaches.
-std::string BuildMslModuleGLSL(const CatalogEntry& entry,
-                               const std::vector<const CatalogEntry*>& ordered, std::string* error);
+std::string BuildFunctionModuleGLSL(const CatalogEntry& entry,
+                                    const std::vector<const CatalogEntry*>& ordered,
+                                    std::string* error);
 
 }  // namespace tgfx

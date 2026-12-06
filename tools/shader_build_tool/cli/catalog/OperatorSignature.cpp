@@ -96,7 +96,7 @@ bool CollectOperatorSignatures(const std::string& shaderDir,
     // same order the MSL module builder uses, so the manifest's includes always compile.
     std::set<std::string> closureDone = {};
     std::vector<const CatalogEntry*> closureOrdered = {};
-    if (!CollectMslOrder(entries, entry, &closureDone, &closureOrdered, error)) {
+    if (!CollectDependencyOrder(entries, entry, &closureDone, &closureOrdered, error)) {
       return false;
     }
     for (const auto* dependency : closureOrdered) {
