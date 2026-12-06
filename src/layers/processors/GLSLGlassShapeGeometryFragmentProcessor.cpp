@@ -18,8 +18,8 @@
 
 #include "GLSLGlassShapeGeometryFragmentProcessor.h"
 #include <cmath>
-#include "gpu/emit/ProgramIREmit.h"
 #include "GeneratedOps.gen.h"
+#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 namespace {}  // namespace
@@ -41,23 +41,17 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the whole shape computation (SDF, edge band, offset
   // distance, corner compensation, direction blend) lives in the two shared functions, and the
   // compile-time shape choice picks the one this draw uses.
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  auto ir = args.irBuilder;
+  auto& e = args.emit;
+  auto* ir = e.ir;
   const auto shapeP0 = FragmentUniform<Float4>(ir, GlassSDFRoundedOp::GlassShapeP0);
   const auto shapeP1 = FragmentUniform<Float4>(ir, GlassSDFRoundedOp::GlassShapeP1);
   const auto lightDir = FragmentUniform<Float2>(ir, GlassSDFRoundedOp::GlassLightDir);
-  const auto inputValue = Value<Float4>::Make(ir, args.inputValue);
+  const auto input = e.input();
   const auto edgeOn = params.enableEdgeLighting ? 1 : 0;
   if (shapeType == GlassShapeType::RoundedRect) {
-    ir->StoreOutput(
-        args.outputValue,
-        GlassSDFRoundedOp::Emit(ir, inputValue, shapeP0, shapeP1, lightDir, edgeOn).id());
+    e.out(GlassSDFRoundedOp::Emit(ir, input, shapeP0, shapeP1, lightDir, edgeOn));
   } else {
-    ir->StoreOutput(
-        args.outputValue,
-        GlassSFDEllipseOp::Emit(ir, inputValue, shapeP0, shapeP1, lightDir, edgeOn).id());
+    e.out(GlassSFDEllipseOp::Emit(ir, input, shapeP0, shapeP1, lightDir, edgeOn));
   }
 }
 
@@ -97,25 +91,12 @@ GLSLGlassUDFGeometryFragmentProcessor::GLSLGlassUDFGeometryFragmentProcessor(
 }
 
 void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (args.outputValue == INVALID_VALUE_ID || args.inputValue == INVALID_VALUE_ID ||
-      args.textureSamplers == nullptr) {
-    args.irBuilder->ReportMissing("input or output value");
-    return;
-  }
-  auto ir = args.irBuilder;
-  const auto maskSampler = args.samplerValue((*args.textureSamplers)[0]);
-  if (maskSampler == INVALID_VALUE_ID) {
-    ir->MarkFailed("the UDF geometry mask sampler has no IR value");
-    return;
-  }
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  const auto maskSampler = e.sampler(0);
   // The edge sampler rides the second slot when edge lighting is enabled; otherwise the mask
   // sampler fills the parameter and the folded branch never reads it.
-  const auto edgeSampler =
-      enableEdgeLighting ? args.samplerValue((*args.textureSamplers)[1]) : maskSampler;
-  if (edgeSampler == INVALID_VALUE_ID) {
-    ir->MarkFailed("the UDF geometry edge sampler has no IR value");
-    return;
-  }
+  const auto edgeSampler = enableEdgeLighting ? e.sampler(1) : maskSampler;
   const auto shapeP0 = FragmentUniform<Float4>(ir, GlassUDFGeometryOp::GlassShapeP0);
   const auto shapeP1 = FragmentUniform<Float4>(ir, GlassUDFGeometryOp::GlassShapeP1);
   const auto fineMaskUV = FragmentUniform<Float4>(ir, GlassUDFGeometryOp::GlassFineMaskUV);
@@ -123,13 +104,9 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto edgeMaskUV = FragmentUniform<Float4>(ir, GlassUDFGeometryOp::GlassEdgeMaskUV);
   const auto gradientRadius = FragmentUniform<Float1>(ir, GlassUDFGeometryOp::GlassGradientRadius);
   const auto lightDir = FragmentUniform<Float2>(ir, GlassUDFGeometryOp::GlassLightDir);
-  ir->StoreOutput(args.outputValue,
-                  GlassUDFGeometryOp::Emit(ir, Value<Texture2D>::Make(ir, maskSampler),
-                                           Value<Texture2D>::Make(ir, edgeSampler),
-                                           Value<Float4>::Make(ir, args.inputValue), shapeP0,
-                                           shapeP1, fineMaskUV, edgeSpan, edgeMaskUV,
-                                           gradientRadius, lightDir, enableEdgeLighting ? 1 : 0)
-                      .id());
+  e.out(GlassUDFGeometryOp::Emit(ir, maskSampler, edgeSampler, e.input(), shapeP0, shapeP1,
+                                 fineMaskUV, edgeSpan, edgeMaskUV, gradientRadius, lightDir,
+                                 enableEdgeLighting ? 1 : 0));
 }
 
 void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,

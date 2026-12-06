@@ -20,8 +20,8 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
-#include "gpu/emit/ProgramIREmit.h"
 #include "GeneratedOps.gen.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/Blur1DFragmentProcessor.h"
 #include "gpu/processors/ChildCoordTransform.h"
 
@@ -138,7 +138,8 @@ GLSLGaussianBlur1DFragmentProcessor::GLSLGaussianBlur1DFragmentProcessor(
 }
 
 void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto ir = args.irBuilder;
+  auto& e = args.emit;
+  auto* ir = e.ir;
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The
@@ -165,8 +166,8 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
       const auto sumValue =
           emitWeightedTapLoop(ir, baseCoord, tapStepValue.id(), tapRadiusValue.id(), kernelSlots,
                               TapChildEvaluator{this, &args, 0, "blurTapChild"});
-      if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
-        ir->StoreOutput(args.outputValue, sumValue);
+      if (sumValue != INVALID_VALUE_ID) {
+        e.out(Value<Float4>::Make(ir, sumValue));
         return;
       }
     }

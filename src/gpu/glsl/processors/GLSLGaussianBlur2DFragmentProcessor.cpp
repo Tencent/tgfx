@@ -22,9 +22,9 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include "GeneratedOps.gen.h"
 #include "gpu/UniformData.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 #include "gpu/processors/ChildCoordTransform.h"
 
 namespace tgfx {
@@ -127,7 +127,8 @@ GLSLGaussianBlur2DFragmentProcessor::GLSLGaussianBlur2DFragmentProcessor(
 }
 
 void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto ir = args.irBuilder;
+  auto& e = args.emit;
+  auto* ir = e.ir;
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; they
   // register here in the block order the hand-written registration used.
   const auto kernelXValue = FragmentUniform(ir, KERNEL_X, SLType::Float4, 2);
@@ -141,32 +142,29 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route: two nested runtime loops over one child emission, the same shape the text
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The
   // kernel slots are this processor's own uniforms, so the weight calls take them as arguments.
-  {
-    // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
-    // origin alone is a constant, so a loop based on it would sample one texel everywhere.
-    if (args.transformedCoords == nullptr) {
-      ir->MarkFailed("the gaussian blur 2D path has no child coordinate");
-      return;
-    }
-    auto childCoords = args.transformedCoords->childInputs(0);
-    if (childCoords.count() < 1 || childCoords[0].type() != SLType::Float2) {
-      ir->MarkFailed("the gaussian blur 2D coordinate is not a vec2");
-      return;
-    }
-    const auto childCoord = childCoords[0].value();
-    const auto baseCoord = Add(ir, childCoord, originValue);
-    const auto sumValue =
-        emitWeightedTapLoop2D(ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord,
-                              KernelSlot(ir, kernelXValue, 0), KernelSlot(ir, kernelXValue, 1),
-                              KernelSlot(ir, kernelYValue, 0), KernelSlot(ir, kernelYValue, 1),
-                              TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
-    if (sumValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {
-      ir->StoreOutput(args.outputValue, sumValue);
-      return;
-    }
-    ir->MarkFailed("the gaussian blur 2D path cannot express this child");
+  // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
+  // origin alone is a constant, so a loop based on it would sample one texel everywhere.
+  if (args.transformedCoords == nullptr) {
+    ir->MarkFailed("the gaussian blur 2D path has no child coordinate");
     return;
   }
+  auto childCoords = args.transformedCoords->childInputs(0);
+  if (childCoords.count() < 1 || childCoords[0].type() != SLType::Float2) {
+    ir->MarkFailed("the gaussian blur 2D coordinate is not a vec2");
+    return;
+  }
+  const auto childCoord = childCoords[0].value();
+  const auto baseCoord = Add(ir, childCoord, originValue);
+  const auto sumValue =
+      emitWeightedTapLoop2D(ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord,
+                            KernelSlot(ir, kernelXValue, 0), KernelSlot(ir, kernelXValue, 1),
+                            KernelSlot(ir, kernelYValue, 0), KernelSlot(ir, kernelYValue, 1),
+                            TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
+  if (sumValue != INVALID_VALUE_ID) {
+    e.out(Value<Float4>::Make(ir, sumValue));
+    return;
+  }
+  ir->MarkFailed("the gaussian blur 2D path cannot express this child");
 }
 
 void GLSLGaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
