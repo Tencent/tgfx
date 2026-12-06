@@ -19,7 +19,6 @@
 #include "GLSLGaussianBlur1DFragmentProcessor.h"
 #include <algorithm>
 #include <cmath>
-#include <string>
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/Blur1DFragmentProcessor.h"
@@ -142,16 +141,19 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* ir = e.ir;
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
-  // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The
-  // slots arrive as named vec4 values rather than an array: the modules the bytecode routes link
-  // carry no array type, and the slot and lane are picked with compile-time index chains because
-  // SwiftShader miscompiles a dynamic index into a std140 block array and silently reads zeros.
+  // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The slots
+  // arrive as one vec4 array, and each of the 17 parameters reads its own element with a
+  // compile-time constant: SwiftShader miscompiles a dynamic index into a std140 block array and
+  // silently reads zeros, so the index must never be the loop counter. The array uniform itself is
+  // fine -- tgfxKernelWeight takes one vec4 per parameter, which is why the elements are read here
+  // rather than passing the array to the operator.
   const auto tapStepValue = FragmentUniform<Float2>(ir, TAP_STEP);
   const auto tapRadiusValue = FragmentUniform<IntSlot>(ir, TAP_RADIUS);
+  const auto kernelArray =
+      FragmentUniform(ir, KERNEL_SLOT, SLType::Float4, static_cast<uint32_t>(KERNEL_VEC4_COUNT));
   ValueID kernelSlots[KERNEL_VEC4_COUNT] = {};
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
-    kernelSlots[index] =
-        FragmentUniform(ir, std::string(KERNEL_SLOT) + std::to_string(index), SLType::Float4);
+    kernelSlots[index] = ir->Index(kernelArray, ir->CreateIntConstant(index));
   }
 
   // The tap loop: a runtime loop over one child evaluation per tap, the same shape the text route
@@ -190,13 +192,7 @@ void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   Point step = stepVectors[1] - stepVectors[0];
 
   // The kernel slots the shared weight function reads, plus the step and radius.
-  const auto packed = packedKernel();
-  for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
-    const size_t offset = static_cast<size_t>(index) * 4;
-    fragmentUniformData->setData(std::string(KERNEL_SLOT) + std::to_string(index),
-                                 std::array<float, 4>{packed[offset], packed[offset + 1],
-                                                      packed[offset + 2], packed[offset + 3]});
-  }
+  fragmentUniformData->setData(KERNEL_SLOT, packedKernel());
   fragmentUniformData->setData(TAP_STEP, std::array<float, 2>{step.x, step.y});
   fragmentUniformData->setData(TAP_RADIUS, getKernelRadius());
 }
