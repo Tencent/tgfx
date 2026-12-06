@@ -25,9 +25,7 @@
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-namespace {
-constexpr char ATLAS_SIZE_INV[] = "atlasSizeInv";
-}  // namespace
+namespace {}  // namespace
 
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
     BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, AAType aa,
@@ -47,11 +45,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   auto programBuilder = args.programBuilder;
 
   ValueID atlasUniform = INVALID_VALUE_ID;
-  {
-
-    atlasUniform =
-        args.irBuilder->AddOpUniform(ATLAS_SIZE_INV, SLType::Float2, ShaderStage::Vertex);
-  }
+  { atlasUniform = FVertexParameters::declare(args.irBuilder).atlasSizeInv.id(); }
 
   auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
   emitTransforms(args, varyingHandler, ShaderVar(position));
@@ -124,7 +118,9 @@ void GLSLAtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
                                              UniformData* fragmentUniformData,
                                              FPCoordTransformIter* transformIter) const {
   auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
-  vertexUniformData->setData(ATLAS_SIZE_INV, std::array<float, 2>{atlasSizeInv.x, atlasSizeInv.y});
+  FVertexParameters vertexParams = {};
+  vertexParams.atlasSizeInv = {atlasSizeInv.x, atlasSizeInv.y};
+  vertexParams.upload(vertexUniformData);
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
     fragmentUniformData->setData(

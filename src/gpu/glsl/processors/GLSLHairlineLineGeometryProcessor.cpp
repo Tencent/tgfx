@@ -42,15 +42,15 @@ GLSLHairlineLineGeometryProcessor::GLSLHairlineLineGeometryProcessor(const PMCol
 void GLSLHairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
-  const auto matrixUniform =
-      args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex);
-  const auto colorUniform = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+  auto vertexParams = FVertexParameters::declare(args.irBuilder);
+  auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
+  const auto matrixUniform = vertexParams.Matrix.id();
+  const auto colorUniform = fragmentParams.Color.id();
   // The position's transform lives in the IR block below; the text path is gone.
   auto edgeVarying = varyingHandler->addVarying("EdgeDistance", SLType::Float);
   // The coverage scale registers before the transform walk, the same position the retired
   // EnsureUniforms call held, so the uniform block order stays put.
-  const auto coverageScaleValue =
-      FragmentUniform<Float1>(args.irBuilder, HairlineLineCoverageOp::coverageScale);
+  const auto coverageScaleValue = fragmentParams.coverageScale;
   const std::string positionName = "transformedPosition";
   emitTransforms(args, varyingHandler, ShaderVar(positionName, SLType::Float2));
 
@@ -77,10 +77,13 @@ void GLSLHairlineLineGeometryProcessor::setData(UniformData* vertexUniformData,
   if (uvMatrix.has_value()) {
     setTransformDataHelper(*uvMatrix, vertexUniformData, transformIter);
   }
-  fragmentUniformData->setData(
-      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
-  vertexUniformData->setData(MATRIX, viewMatrix);
-  fragmentUniformData->setData(HairlineLineCoverageOp::coverageScale, coverage);
+  FFragmentParameters fragmentParams = {};
+  fragmentParams.Color = {color.red, color.green, color.blue, color.alpha};
+  fragmentParams.coverageScale = coverage;
+  fragmentParams.upload(fragmentUniformData);
+  FVertexParameters vertexParams = {};
+  vertexParams.Matrix = viewMatrix;
+  vertexParams.upload(vertexUniformData);
 }
 
 }  // namespace tgfx

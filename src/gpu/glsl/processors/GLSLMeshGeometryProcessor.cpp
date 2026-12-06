@@ -40,8 +40,8 @@ GLSLMeshGeometryProcessor::GLSLMeshGeometryProcessor(bool hasTexCoords, bool has
 void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
-  ValueID matrixUniform = INVALID_VALUE_ID;
-  { matrixUniform = args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex); }
+  auto vertexParams = FVertexParameters::declare(args.irBuilder);
+  const ValueID matrixUniform = vertexParams.Matrix.id();
 
   const std::string positionName = "position";
 
@@ -103,7 +103,9 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
 void GLSLMeshGeometryProcessor::setData(UniformData* vertexUniformData,
                                         UniformData* fragmentUniformData,
                                         FPCoordTransformIter* transformIter) const {
-  vertexUniformData->setData(MATRIX, viewMatrix);
+  FVertexParameters vertexParams = {};
+  vertexParams.Matrix = viewMatrix;
+  vertexParams.upload(vertexUniformData);
 
   // For mesh, position is already in local coordinate space (not pre-transformed like shape).
   // Both hasTexCoords and !hasTexCoords cases use identity since coordinates don't need

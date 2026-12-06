@@ -19,6 +19,7 @@
 #pragma once
 
 #include <optional>
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/AtlasTextGeometryProcessor.h"
 
 namespace tgfx {
@@ -34,5 +35,12 @@ class GLSLAtlasTextGeometryProcessor : public AtlasTextGeometryProcessor {
 
  private:
   std::string atlasSizeUniformName = "atlasSizeInv";
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
+                            (Float2, atlasSizeInv))
+  // clang-format on
 };
 }  // namespace tgfx
