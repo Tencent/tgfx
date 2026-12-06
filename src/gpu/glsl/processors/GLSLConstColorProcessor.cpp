@@ -31,26 +31,17 @@ GLSLConstColorProcessor::GLSLConstColorProcessor(PMColor color, InputMode mode)
 }
 
 void GLSLConstColorProcessor::emitCode(EmitArgs& args) const {
-  if (args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("output value");
-    return;
-  }
+  auto& e = args.emit;
+  auto p = FParameters::declare(e.ir);
   // The xfer's input is the stage's geometry color, which a draw that never set one leaves
   // invalid; the chain head is white.
-  ValueID inputValue = args.inputValue;
-  if (inputValue == INVALID_VALUE_ID) {
-    inputValue = ConstantVec4(args.irBuilder, 1.0f);
-  }
-  const auto result = ConstColorOp::Emit(
-      args.irBuilder, FragmentUniform<Float4>(args.irBuilder, ConstColorOp::constColor),
-      Value<Float4>::Make(args.irBuilder, inputValue), static_cast<int>(inputMode));
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  e.out(ConstColorOp::Emit(e.ir, p.constColor, e.inputOrWhite(), static_cast<int>(inputMode)));
 }
 
 void GLSLConstColorProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                         UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      ConstColorOp::constColor,
-      std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  FParameters p = {};
+  p.constColor = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

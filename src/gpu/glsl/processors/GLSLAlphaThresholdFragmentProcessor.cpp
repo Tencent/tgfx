@@ -28,13 +28,15 @@ PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::M
 
 void GLSLAlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
-  e.out(AlphaThresholdOp::Emit(e.ir, e.input(),
-                               FragmentUniform<Float1>(e.ir, AlphaThresholdOp::threshold)));
+  auto p = FParameters::declare(e.ir);
+  e.out(AlphaThresholdOp::Emit(e.ir, e.input(), p.threshold));
 }
 
 void GLSLAlphaThresholdFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(AlphaThresholdOp::threshold, threshold);
+  FParameters p = {};
+  p.threshold = threshold;
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

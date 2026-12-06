@@ -28,16 +28,17 @@ PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
 
 void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
-  e.out(LumaOp::Emit(e.ir, e.input(), FragmentUniform<Float1>(e.ir, LumaOp::kr),
-                     FragmentUniform<Float1>(e.ir, LumaOp::kg),
-                     FragmentUniform<Float1>(e.ir, LumaOp::kb)));
+  auto p = FParameters::declare(e.ir);
+  e.out(LumaOp::Emit(e.ir, e.input(), p.kr, p.kg, p.kb));
 }
 
 void GLSLLumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(LumaOp::kr, _lumaFactor.kr);
-  fragmentUniformData->setData(LumaOp::kg, _lumaFactor.kg);
-  fragmentUniformData->setData(LumaOp::kb, _lumaFactor.kb);
+  FParameters p = {};
+  p.kr = _lumaFactor.kr;
+  p.kg = _lumaFactor.kg;
+  p.kb = _lumaFactor.kb;
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

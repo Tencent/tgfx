@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #pragma once
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/LumaFragmentProcessor.h"
 
 namespace tgfx {
@@ -29,5 +30,14 @@ class GLSLLumaFragmentProcessor : public LumaFragmentProcessor {
 
  protected:
   void onSetData(UniformData*, UniformData*) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float1, kr),
+                      (Float1, kg),
+                      (Float1, kb))
+  // clang-format on
 };
 }  // namespace tgfx
