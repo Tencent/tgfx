@@ -40,6 +40,19 @@ class GLSLTiledTextureEffect : public TiledTextureEffect {
     ValueID dimensions = INVALID_VALUE_ID;
   };
 
+  /// Which of the three sampling uniforms this draw declares. Both the declaration and the upload
+  /// read this, so the two cannot drift onto different conditions the way two hand-written tests
+  /// can -- the clamp test used to read one expression on the declaration side and another on the
+  /// upload side.
+  struct UniformFlags {
+    bool subset = false;
+    bool clamp = false;
+    bool dimension = false;
+  };
+
+  UniformFlags uniformFlags(const Sampling& sampling, const TextureView* textureView,
+                            const bool useClamp[2]) const;
+
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 
   static bool ShaderModeRequiresUnormCoord(TiledTextureEffect::ShaderMode m);
@@ -49,6 +62,6 @@ class GLSLTiledTextureEffect : public TiledTextureEffect {
   static bool ShaderModeUsesClamp(TiledTextureEffect::ShaderMode m);
 
   UniformIds initUniform(EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
-                           const bool useClamp[2]) const;
+                         const bool useClamp[2]) const;
 };
 }  // namespace tgfx

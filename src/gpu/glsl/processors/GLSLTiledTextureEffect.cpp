@@ -158,20 +158,30 @@ bool GLSLTiledTextureEffect::ShaderModeUsesClamp(TiledTextureEffect::ShaderMode 
 GLSLTiledTextureEffect::UniformIds GLSLTiledTextureEffect::initUniform(
     EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
     const bool useClamp[2]) const {
+  const auto flags = uniformFlags(sampling, textureView, useClamp);
   UniformIds ids = {};
-  if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
+  if (flags.subset) {
     ids.subset = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);
   }
-  if (useClamp[0] || useClamp[1]) {
+  if (flags.clamp) {
     ids.clamp = FragmentUniform(args.irBuilder, CLAMP, SLType::Float4);
   }
-  bool unormCoordsRequiredForShaderMode = ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
-                                          ShaderModeRequiresUnormCoord(sampling.shaderModeY);
-  bool sampleCoordsMustBeNormalized = textureView->getTexture()->type() != TextureType::Rectangle;
-  if (unormCoordsRequiredForShaderMode && sampleCoordsMustBeNormalized) {
+  if (flags.dimension) {
     ids.dimensions = FragmentUniform(args.irBuilder, DIMENSION, SLType::Float2);
   }
   return ids;
+}
+
+GLSLTiledTextureEffect::UniformFlags GLSLTiledTextureEffect::uniformFlags(
+    const Sampling& sampling, const TextureView* textureView, const bool useClamp[2]) const {
+  UniformFlags flags = {};
+  flags.subset =
+      ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY);
+  flags.clamp = useClamp[0] || useClamp[1];
+  flags.dimension = (ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
+                     ShaderModeRequiresUnormCoord(sampling.shaderModeY)) &&
+                    textureView->getTexture()->type() != TextureType::Rectangle;
+  return flags;
 }
 
 bool GLSLTiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sampler,
@@ -264,20 +274,19 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     return;
   }
   Sampling sampling(textureView, samplerState, subset);
-  auto hasDimensionUniform = (ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
-                              ShaderModeRequiresUnormCoord(sampling.shaderModeY)) &&
-                             textureView->getTexture()->type() != TextureType::Rectangle;
-  if (hasDimensionUniform) {
+  const bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
+                            ShaderModeUsesClamp(sampling.shaderModeY)};
+  const auto flags = uniformFlags(sampling, textureView, useClamp);
+  if (flags.dimension) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
     fragmentUniformData->setData(DIMENSION, std::array<float, 2>{dimensions.x, dimensions.y});
   }
-  if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
-    PushSubsetRect(fragmentUniformData, textureView, hasDimensionUniform, sampling.shaderSubset,
+  if (flags.subset) {
+    PushSubsetRect(fragmentUniformData, textureView, flags.dimension, sampling.shaderSubset,
                    SUBSET);
   }
-  if (ShaderModeUsesClamp(sampling.shaderModeX) || ShaderModeUsesClamp(sampling.shaderModeY)) {
-    PushSubsetRect(fragmentUniformData, textureView, hasDimensionUniform, sampling.shaderClamp,
-                   CLAMP);
+  if (flags.clamp) {
+    PushSubsetRect(fragmentUniformData, textureView, flags.dimension, sampling.shaderClamp, CLAMP);
   }
 }
 
