@@ -392,6 +392,22 @@ void Layer::setFilters(const std::vector<std::shared_ptr<LayerFilter>>& value) {
   invalidateTransform();
 }
 
+void Layer::setFilterScale(float scale, float limit) {
+  if (scale <= 0.0f) {
+    return;
+  }
+  if (limit < 0.0f) {
+    limit = 0.0f;
+  }
+  if (_filterScale == scale && _filterScaleLimit == limit) {
+    return;
+  }
+  _filterScale = scale;
+  _filterScaleLimit = limit;
+  invalidateSubtree();
+  invalidateTransform();
+}
+
 void Layer::setMask(std::shared_ptr<Layer> value) {
   if (value.get() == this) {
     return;

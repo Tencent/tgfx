@@ -301,6 +301,35 @@ class Layer : public std::enable_shared_from_this<Layer> {
   void setFilters(const std::vector<std::shared_ptr<LayerFilter>>& value);
 
   /**
+   * Returns the scale multiplier applied to the offscreen buffer that the layer filters read.
+   * Filters run on an offscreen image whose resolution is the device scale times this value, so a
+   * filter that magnifies the layer content (a corner pin stretching a small source over a large
+   * quad, for example) can request a higher-resolution input to keep the result sharp. The
+   * default value is 1.
+   */
+  float filterScale() const {
+    return _filterScale;
+  }
+
+  /**
+   * Returns the upper bound of the offscreen filter input scale. A value of 0, the default,
+   * means the scale is unbounded. It is used for layer content that cannot provide more detail
+   * than its own pixel grid, such as a raster image layer.
+   */
+  float filterScaleLimit() const {
+    return _filterScaleLimit;
+  }
+
+  /**
+   * Sets the offscreen filter input scale multiplier and its upper bound. The effective scale is
+   * rounded up to a 1/20 step so that a continuously zooming layer keeps a stable filter
+   * resolution. A non-positive scale is ignored and a negative limit means unbounded.
+   * @param scale the multiplier applied to the device scale, normally 1.
+   * @param limit the maximum effective scale, or 0 for no bound.
+   */
+  void setFilterScale(float scale, float limit);
+
+  /**
    * Returns the layer used as a mask for the calling layer. For masking to work (allowing scaling
    * or moving), the mask must be in an active part of the display list. However, the mask layer
    * itself will not be drawn. Note: A single mask object cannot be used to mask more than one
@@ -775,6 +804,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
   Layer* _parent = nullptr;
   std::vector<std::shared_ptr<Layer>> _children = {};
   std::vector<std::shared_ptr<LayerFilter>> _filters = {};
+  float _filterScale = 1.0f;
+  float _filterScaleLimit = 0.0f;
   std::vector<std::shared_ptr<LayerStyle>> _layerStyles = {};
   std::unique_ptr<SubtreeCache> subtreeCache;
   std::shared_ptr<LayerContent> layerContent = nullptr;

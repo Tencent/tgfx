@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <cmath>
 #include "layers/OffscreenRenderer.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/LayerStyleSource.h"
@@ -33,6 +34,19 @@ std::shared_ptr<Image> SnapshotOf(Canvas* canvas) {
     return nullptr;
   }
   return surface->makeImageSnapshot();
+}
+
+// The offscreen scale a filtered layer rasterizes at. The layer can request a multiplier for
+// filters that magnify its content, and a limit for content that has no detail beyond its own
+// pixel grid. Rounding a free scale up to a 1/20 step keeps a continuously zooming layer at a
+// stable filter resolution instead of resampling on every frame.
+float FilterInputScale(Layer* layer, float deviceScale) {
+  auto scale = deviceScale * layer->filterScale();
+  auto limit = layer->filterScaleLimit();
+  if (limit > 0.0f && scale > limit) {
+    return limit;
+  }
+  return ceilf(scale * 20.0f) / 20.0f;
 }
 
 void SeedBackdrop(Canvas* canvas, const std::shared_ptr<Image>& backdrop, const Rect& surfaceRect) {
@@ -56,9 +70,12 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
 
   // With filters active, force an isotropic scale so blur / drop-shadow operate in pixel space;
   // otherwise keep the full contentMatrix to preserve rotation/skew fidelity.
-  Matrix density = hasFilter
-                       ? Matrix::MakeScale(contentMatrix.getMaxScale(), contentMatrix.getMaxScale())
-                       : contentMatrix;
+  auto densityScale = contentMatrix.getMaxScale();
+  if (hasFilter) {
+    densityScale = FilterInputScale(layer, densityScale);
+  }
+  Matrix density =
+      hasFilter ? Matrix::MakeScale(densityScale, densityScale) : contentMatrix;
   auto imageClip = density.mapRect(*inputBounds);
   imageClip.roundOut();
 
