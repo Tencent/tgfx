@@ -58,12 +58,6 @@ class ShaderBuilder {
   void setPrecisionQualifier(const std::string& precision);
 
   /**
-   * The read swizzle as the code the shared read function takes: 0 identity, then the channel
-   * selections the texture formats need. Returns -1 for a selection the function does not carry.
-   */
-  static int ReadSwizzleCode(const Swizzle& swizzle);
-
-  /**
    * Combines the various parts of the shader to create a single finalized shader string.
    */
   void finalize();

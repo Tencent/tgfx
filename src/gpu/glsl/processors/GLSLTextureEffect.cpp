@@ -53,12 +53,8 @@ struct YUVPlaneReader {
       args->irBuilder->ReportMissing("sampler");
       return;
     }
-    const auto samplerType = programBuilder->samplerVariable(handle).type();
-    const auto swizzleCode =
-        samplerType == SLType::Texture2DSampler
-            ? ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(handle))
-            : -1;
-    const auto sample = args->irBuilder->CreateTextureSample(sampler, coordinate, {}, swizzleCode);
+    auto sample = args->irBuilder->CreateTextureSample(sampler, coordinate);
+    sample = ApplyReadSwizzle(args->irBuilder, sample, programBuilder->samplerSwizzle(handle));
     const auto channel = args->irBuilder->CreateSwizzle(sample, swizzle);
     args->irBuilder->Assign({base, field}, channel);
   }
@@ -201,10 +197,10 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     const auto finalCoordValue =
         ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     bool recorded = false;
-    const auto readValue = ReadTextureIR(
+    const auto readValue = ApplyReadSwizzle(
         args.irBuilder,
-        ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(textureSampler)),
-        finalCoordValue, args.samplerValue(textureSampler), &recorded);
+        ReadTextureIR(args.irBuilder, finalCoordValue, args.samplerValue(textureSampler), &recorded),
+        args.programBuilder->samplerSwizzle(textureSampler));
     if (args.outputValue != INVALID_VALUE_ID && readValue != INVALID_VALUE_ID) {
       // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
       // IR must record the same call or the printed body skips the modulation entirely.
@@ -223,10 +219,10 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   const auto finalCoordValue =
       ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
   bool recorded = false;
-  const auto readValue = ReadTextureIR(
+  const auto readValue = ApplyReadSwizzle(
       args.irBuilder,
-      ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(textureSampler)),
-      finalCoordValue, args.samplerValue(textureSampler), &recorded);
+      ReadTextureIR(args.irBuilder, finalCoordValue, args.samplerValue(textureSampler), &recorded),
+      args.programBuilder->samplerSwizzle(textureSampler));
   if (alphaStart != Point::Zero()) {
     if (args.outputValue == INVALID_VALUE_ID || readValue == INVALID_VALUE_ID) {
       args.irBuilder->ReportMissing("output value");
@@ -243,15 +239,12 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
       return;
     }
-    // The alpha plane lives in the same texture, so the read names the sampler's own reader and
-    // carries the same channel selection the color read does.
-    const auto samplerVar = programBuilder->samplerVariable(textureSampler);
-    const auto alphaSwizzleCode =
-        samplerVar.type() == SLType::Texture2DSampler
-            ? ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(textureSampler))
-            : -1;
-    const auto alphaSample = args.irBuilder->CreateTextureSample(alphaSampler, coordValue,
-                                                                 "alphaRead", alphaSwizzleCode);
+    // The alpha plane lives in the same texture, so the read carries the same channel selection the
+    // color read does.
+    const auto alphaSample = ApplyReadSwizzle(
+        args.irBuilder,
+        args.irBuilder->CreateTextureSample(alphaSampler, coordValue, "alphaRead"),
+        programBuilder->samplerSwizzle(textureSampler));
     // The combine lives in one call: both reads clamp into range, and the color premultiplies by
     // the alpha plane's red channel.
     const auto result =

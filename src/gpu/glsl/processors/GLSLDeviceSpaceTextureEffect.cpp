@@ -19,6 +19,7 @@
 #include "GLSLDeviceSpaceTextureEffect.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/printers/ExprPrinter.h"
 #include "gpu/ops/AlphaModulateOp.h"
 #include "gpu/ops/MulAlphaOp.h"
@@ -50,11 +51,6 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
     deviceCoordMatrixValue = FragmentUniform(args.irBuilder, DEVICE_COORD_MATRIX, SLType::Float3x3);
   }
   const auto& sampler = (*args.textureSamplers)[0];
-  const int swizzleCode = ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(sampler));
-  if (swizzleCode < 0) {
-    args.irBuilder->MarkFailed("the device-space sampler swizzle has no read code");
-    return;
-  }
   if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
@@ -69,8 +65,10 @@ void GLSLDeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
                             Value<Float3x3>::Make(args.irBuilder, deviceCoordMatrixValue),
                             FragCoord2D(args.irBuilder))
             .id();
-    const auto deviceReadValue = args.irBuilder->CreateTextureSample(samplerValue, deviceCoordValue,
-                                                                     "deviceRead", swizzleCode);
+    const auto deviceReadValue = ApplyReadSwizzle(
+        args.irBuilder,
+        args.irBuilder->CreateTextureSample(samplerValue, deviceCoordValue, "deviceRead"),
+        programBuilder->samplerSwizzle(sampler));
     const auto read = Value<Float4>::Make(args.irBuilder, deviceReadValue);
     const auto input = Value<Float4>::Make(args.irBuilder, args.inputValue);
     const auto result = textureProxy->isAlphaOnly()

@@ -21,6 +21,7 @@
 #include "gpu/ShaderBindingLayout.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/ops/TextColorUnpremulOp.h"
 #include "gpu/ops/TextCoverageFromAlphaOp.h"
 
@@ -72,58 +73,54 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
   auto samplerHandle = programBuilder->makeSampler(textureView->getTexture(), "TextureSampler");
-  // The atlas is a mask, so the read carries its sampler's own channel swizzle.
-  const int readSwizzle =
-      ShaderBuilder::ReadSwizzleCode(programBuilder->samplerSwizzle(samplerHandle));
 
   // The IR route: the atlas coordinate multiply, the texture read and the two text operators as
   // SSA values. The finalize step pulls the operator function sources the IR references.
-  if (readSwizzle >= 0) {
-    auto ir = args.irBuilder;
-    // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
-    const auto atlasValue = atlasUniform;
-    const auto maskCoordValue = ir->FindValue(maskCoord.name());
-    if (maskCoordValue == INVALID_VALUE_ID) {
-      ir->MarkFailed("the atlas text mask coordinate has no attribute value");
-      return;
-    }
-    const auto atlasCoord = Mul(ir, maskCoordValue, atlasValue);
-    const auto textureCoordsVarying =
-        ir->AddVarying({samplerVarying.name(), SLType::Float2, Precision::High, 0, false});
-    ir->StoreVarying({textureCoordsVarying, ""}, atlasCoord);
-    if (aa == AAType::Coverage) {
-      emitVaryingIR(args, coverageVar, ShaderVar(coverage));
-    }
-    if (!commonColor.has_value()) {
-      emitVaryingIR(args, colorVar, ShaderVar(color));
-    }
-    emitPositionIR(args, ShaderVar(position));
-    ir->SetStage(ShaderStage::Fragment);
-    if (commonColor.has_value()) {
-      const auto colorValue = colorUniformValue;
+  auto ir = args.irBuilder;
+  // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
+  const auto atlasValue = atlasUniform;
+  const auto maskCoordValue = ir->FindValue(maskCoord.name());
+  if (maskCoordValue == INVALID_VALUE_ID) {
+    ir->MarkFailed("the atlas text mask coordinate has no attribute value");
+    return;
+  }
+  const auto atlasCoord = Mul(ir, maskCoordValue, atlasValue);
+  const auto textureCoordsVarying =
+      ir->AddVarying({samplerVarying.name(), SLType::Float2, Precision::High, 0, false});
+  ir->StoreVarying({textureCoordsVarying, ""}, atlasCoord);
+  if (aa == AAType::Coverage) {
+    emitVaryingIR(args, coverageVar, ShaderVar(coverage));
+  }
+  if (!commonColor.has_value()) {
+    emitVaryingIR(args, colorVar, ShaderVar(color));
+  }
+  emitPositionIR(args, ShaderVar(position));
+  ir->SetStage(ShaderStage::Fragment);
+  if (commonColor.has_value()) {
+    const auto colorValue = colorUniformValue;
+    const auto colorOutput = args.colorOutput;
+    ir->StoreOutput(colorOutput, colorValue);
+  } else {
+    const auto colorValue = colorVar.value();
+    const auto colorOutput = args.colorOutput;
+    ir->StoreOutput(colorOutput, colorValue);
+  }
+  const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
+  const auto samplerValue = ir->FindValue(samplerVariableName);
+  if (samplerValue != INVALID_VALUE_ID) {
+    const auto textureCoordsIn = samplerVarying.value();
+    // The atlas is a mask, so the read carries its sampler's own channel swizzle.
+    const auto textTexel = ApplyReadSwizzle(
+        ir, ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel"),
+        programBuilder->samplerSwizzle(samplerHandle));
+    const auto textCoverage =
+        TextCoverageFromAlphaOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
+    const auto coverageOutput = args.coverageOutput;
+    ir->StoreOutput(coverageOutput, textCoverage);
+    if (!textureView->isAlphaOnly()) {
+      const auto textColor = TextColorUnpremulOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
       const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
-    } else {
-      const auto colorValue = colorVar.value();
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
-    }
-    const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
-    const auto samplerValue = ir->FindValue(samplerVariableName);
-    if (samplerValue != INVALID_VALUE_ID) {
-      const auto textureCoordsIn = samplerVarying.value();
-      const auto textTexel =
-          ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel", readSwizzle);
-      const auto textCoverage =
-          TextCoverageFromAlphaOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
-      const auto coverageOutput = args.coverageOutput;
-      ir->StoreOutput(coverageOutput, textCoverage);
-      if (!textureView->isAlphaOnly()) {
-        const auto textColor =
-            TextColorUnpremulOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
-        const auto colorOutput = args.colorOutput;
-        ir->StoreOutput(colorOutput, textColor);
-      }
+      ir->StoreOutput(colorOutput, textColor);
     }
   }
 }

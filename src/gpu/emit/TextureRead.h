@@ -19,6 +19,7 @@
 #pragma once
 
 #include <string>
+#include "gpu/Swizzle.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
@@ -81,10 +82,10 @@ inline ValueID ClampToSubsetsIR(ProgramIRBuilder* ir, ValueID coordValue, ValueI
 
 /// One sampler read at the coordinate value: the read becomes a typed texture-sample value in the
 /// IR and its id is returned. The coordinate must already be clamped to the draw and strict
-/// subsets; this call composes no clamp of its own. swizzleCode is the sampler's read swizzle,
-/// encoded by ShaderBuilder::ReadSwizzleCode.
-inline ValueID ReadTextureIR(ProgramIRBuilder* ir, int swizzleCode, ValueID coordValue,
-                             ValueID samplerValue, bool* recorded) {
+/// subsets; this call composes no clamp of its own. A channel selection is a swizzle expression the
+/// caller adds over the result.
+inline ValueID ReadTextureIR(ProgramIRBuilder* ir, ValueID coordValue, ValueID samplerValue,
+                             bool* recorded) {
   if (recorded != nullptr) {
     *recorded = false;
   }
@@ -92,11 +93,21 @@ inline ValueID ReadTextureIR(ProgramIRBuilder* ir, int swizzleCode, ValueID coor
     return INVALID_VALUE_ID;
   }
   const std::string temp = "tgfxRead" + std::to_string(ir->NextReadIndex());
-  const auto value = ir->CreateTextureSample(samplerValue, coordValue, temp, swizzleCode);
+  const auto value = ir->CreateTextureSample(samplerValue, coordValue, temp);
   if (recorded != nullptr) {
     *recorded = value != INVALID_VALUE_ID;
   }
   return value;
+}
+
+/// Applies a sampler's read swizzle to a texture read: the channel selection a texture format needs
+/// rides as an ordinary swizzle expression over the sample. An identity swizzle returns the read
+/// unchanged, so a format that needs no selection adds no node.
+inline ValueID ApplyReadSwizzle(ProgramIRBuilder* ir, ValueID readValue, const Swizzle& swizzle) {
+  if (ir == nullptr || readValue == INVALID_VALUE_ID || swizzle == Swizzle::RGBA()) {
+    return readValue;
+  }
+  return ir->CreateSwizzle(readValue, swizzle.c_str());
 }
 
 }  // namespace tgfx

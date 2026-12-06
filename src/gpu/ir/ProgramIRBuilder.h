@@ -102,9 +102,8 @@ class ProgramIRBuilder {
   ValueID CreateBuiltin(IRBuiltin builtin);
 
   /// Creates a texture read. The sampler type comes from the sampler value, and the coordinate
-  /// must be a float2.
-  ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, std::string debugName = {},
-                              int32_t samplerSwizzleCode = -1);
+  /// must be a float2. A channel selection belongs in a swizzle expression over the result.
+  ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, std::string debugName = {});
 
   /// One element of a uniform array: the element type comes from the declaration and the index is
   /// a value, so a loop counter can address an element.

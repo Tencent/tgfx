@@ -79,7 +79,7 @@ Value<Float2> ScaledByDimensions(ProgramIRBuilder* ir, Value<Float2> coord, Valu
 // One tap of the tiled read. It goes through the IR sample node, which picks the 2D, rectangle or
 // external reader from the sampler value's own type: no other tiled step names a sampler type.
 Value<Float4> TiledTap(ProgramIRBuilder* ir, ValueID sampler, Value<Float2> coord) {
-  return Value<Float4>::Make(ir, ir->CreateTextureSample(sampler, coord.id(), "tiledTap", 0));
+  return Value<Float4>::Make(ir, ir->CreateTextureSample(sampler, coord.id(), "tiledTap"));
 }
 }  // namespace
 
@@ -310,10 +310,11 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
     if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
       const auto coordValue = texCoordValue;
-      const auto swizzleCode =
-          ShaderBuilder::ReadSwizzleCode(args.programBuilder->samplerSwizzle(sampler));
-      textureValue = args.irBuilder->CreateTextureSample(args.samplerValue(sampler), coordValue,
-                                                         args.outputColor, swizzleCode);
+      textureValue = ApplyReadSwizzle(
+          args.irBuilder,
+          args.irBuilder->CreateTextureSample(args.samplerValue(sampler), coordValue,
+                                              args.outputColor),
+          args.programBuilder->samplerSwizzle(sampler));
     }
   } else {
     bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
@@ -482,10 +483,8 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
                 .id();
       }
       textureValue = color;
-      const auto swizzle = args.programBuilder->samplerSwizzle(sampler);
-      if (textureValue != INVALID_VALUE_ID && swizzle != Swizzle::RGBA()) {
-        textureValue = ir->CreateSwizzle(textureValue, swizzle.c_str());
-      }
+      textureValue =
+          ApplyReadSwizzle(ir, textureValue, args.programBuilder->samplerSwizzle(sampler));
     }
   }
   if (textureValue != INVALID_VALUE_ID && args.outputValue != INVALID_VALUE_ID) {

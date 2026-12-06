@@ -88,12 +88,11 @@ TEST(ProgramIRTest, RecordsFieldAssignment) {
   const auto sampler =
       builder.CreateValue(SLType::Texture2DSampler, Precision::Default, IRValueKind::Sampler);
   const auto coord = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
-  const auto sample = builder.CreateTextureSample(sampler, coord, "tgfxRead0", 3);
+  const auto sample = builder.CreateTextureSample(sampler, coord, "tgfxRead0");
   EXPECT_EQ(builder.IR().values[sample].debugName, "tgfxRead0");
   const auto* sampleData = ExprData<SampleData>(builder.IR().exprs.back());
   ASSERT_NE(sampleData, nullptr);
   EXPECT_EQ(sampleData->samplerType, SLType::Texture2DSampler);
-  EXPECT_EQ(sampleData->swizzleCode, 3);
   const auto red = builder.CreateSwizzle(sample, "r");
   builder.Assign({yuv, "x"}, red);
   const auto output =

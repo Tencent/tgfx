@@ -194,11 +194,12 @@ struct CallData {
   std::vector<ValueID> args = {};
 };
 
-/// The sampling facts a texture read carries; the sampler and the coordinate are its operands.
+/// The sampling facts a texture read carries; the sampler and the coordinate are its operands. The
+/// channel selection a read applies is an ordinary swizzle expression on top of the sample, so no
+/// read-specific code travels with the node.
 struct SampleData {
   std::vector<ValueID> args = {};
   SLType samplerType = SLType::Void;
-  int32_t swizzleCode = -1;
 };
 
 /// The built-in a built-in expression names.

@@ -48,29 +48,6 @@ void ShaderBuilder::setPrecisionQualifier(const std::string& precision) {
   shaderStrings[Type::PrecisionQualifier] = precision;
 }
 
-int ShaderBuilder::ReadSwizzleCode(const Swizzle& swizzle) {
-  if (swizzle == Swizzle::RGBA()) {
-    return 0;
-  }
-  if (swizzle == Swizzle::RRRR()) {
-    return 1;
-  }
-  const std::string channels = swizzle.c_str();
-  if (channels == "rrra") {
-    return 2;
-  }
-  if (channels == "rgrg") {
-    return 3;
-  }
-  if (swizzle == Swizzle::AAAA()) {
-    return 4;
-  }
-  if (channels == "bgra") {
-    return 5;
-  }
-  return -1;
-}
-
 void ShaderBuilder::addFeature(uint32_t featureBit, const std::string& extensionName) {
   if (featureBit & features) {
     return;

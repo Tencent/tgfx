@@ -24,6 +24,7 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/printers/ExprPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ops/blend/XpBlendOps.h"
@@ -160,9 +161,7 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     ValueID dstValue = INVALID_VALUE_ID;
     if (args.dstTextureSamplerHandle.isValid()) {
       const auto dstSampler = args.samplerValue(args.dstTextureSamplerHandle);
-      const auto swizzleCode = ShaderBuilder::ReadSwizzleCode(
-          programBuilder->samplerSwizzle(args.dstTextureSamplerHandle));
-      if (dstSampler == INVALID_VALUE_ID || swizzleCode < 0) {
+      if (dstSampler == INVALID_VALUE_ID) {
         ir->MarkFailed("the porter-duff dst sampler has no IR value");
         return;
       }
@@ -173,8 +172,9 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
       // and the text route's single _dstColor sample is what the printed body must reproduce.
       const auto dstRead = Local<Float4>(
           ir, "dstRead",
-          Value<Float4>::Make(ir,
-                              ir->CreateTextureSample(dstSampler, dstCoord.id(), {}, swizzleCode)));
+          Value<Float4>::Make(
+              ir, ApplyReadSwizzle(ir, ir->CreateTextureSample(dstSampler, dstCoord.id()),
+                                   programBuilder->samplerSwizzle(args.dstTextureSamplerHandle))));
       dstValue = dstRead.value().id();
     } else if (args.fragBuilder->getProgramInfo()
                    ->getContext()

@@ -446,7 +446,7 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
 }
 
 ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
-                                              std::string debugName, int32_t samplerSwizzleCode) {
+                                              std::string debugName) {
   if (!CheckVisible(sampler, "texture read sampler") ||
       !CheckVisible(coordinate, "texture read coordinate")) {
     return INVALID_VALUE_ID;
@@ -457,9 +457,8 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  return AddExpr(
-      IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type, samplerSwizzleCode}),
-      debugName);
+  return AddExpr(IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type}),
+                 debugName);
 }
 
 ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {

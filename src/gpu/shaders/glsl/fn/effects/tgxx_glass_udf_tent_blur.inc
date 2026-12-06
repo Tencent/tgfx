@@ -53,7 +53,7 @@ vec4 tgxxGlassUDFTentBlur(sampler2D sourceSampler, highp vec2 texCoord, float Ra
       if (seamBlend != 0) {
         tempColor = tiledSeamBlend(sourceSampler, tempColor, tiledModeX, tiledModeY, tiledClamp,
                                    tiledDimension, tiled.inCoord, tiled.subsetCoord,
-                                   tiled.clampedCoord, 0);
+                                   tiled.clampedCoord);
       }
       if (borderPass != 0) {
         tempColor = tiledApplyBorder(tempColor, tiledModeX, tiledModeY, tiledSubset, tiled.inCoord,

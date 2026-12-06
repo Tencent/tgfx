@@ -219,12 +219,6 @@ TGFX_VALUE_BINARY_OP(/, Div)
 
 #undef TGFX_VALUE_BINARY_OP
 
-/// A component selection of the given tag: Swizzle<Float2>(value, "xy").
-template <typename Tag, typename Source>
-inline Value<Tag> Swizzle(const Value<Source>& source, const std::string& mask) {
-  return Value<Tag>::Make(source.builder(), source.builder()->CreateSwizzle(source.id(), mask));
-}
-
 /// A scalar constant as a typed handle.
 inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
   return Value<Float1>::Make(ir, ir->CreateConstant(value));

@@ -62,25 +62,6 @@ void AppendFloat(std::string* out, float value) {
   }
 }
 
-/// The channel selection a read applies to its result. The 2D reader carries it as a code
-/// argument; the rect and external readers take no code, so the same selection rides as a suffix.
-const char* ReadSwizzleSuffix(int32_t code) {
-  switch (code) {
-    case 1:
-      return ".rrrr";
-    case 2:
-      return ".rrra";
-    case 3:
-      return ".rgrg";
-    case 4:
-      return ".aaaa";
-    case 5:
-      return ".bgra";
-    default:
-      return "";
-  }
-}
-
 bool AppendValue(const ProgramIR& program, const ValueNames& names, const StagedExprs& staged,
                  ShaderLibraryLanguage language, ValueID value, std::string* out,
                  std::string* error);
@@ -312,8 +293,8 @@ struct ExpressionPrinter {
     if (data.args.size() != 2) {
       return Fail(error, "a texture sample needs a sampler and a coordinate");
     }
-    // The rect and external readers take the sampler and coordinate alone: no sampler pair and
-    // no swizzle code. The channel selection they cannot carry rides as a suffix.
+    // The rect and external readers take the sampler and coordinate alone: no sampler pair. A
+    // channel selection is an ordinary swizzle expression over the result, so no reader takes a code.
     const char* reader = "tgfxTextureSample";
     if (data.samplerType == SLType::Texture2DRectSampler) {
       reader = "tgfxTextureSampleRect";
@@ -333,16 +314,7 @@ struct ExpressionPrinter {
     if (!appendComma() || !append(data.args[1])) {
       return false;
     }
-    if (plain2D) {
-      // A plain sample (no swizzle code recorded) reads the sampler's own channels, which the
-      // shared reader expresses with the identity swizzle code.
-      out->append(", ");
-      out->append(std::to_string(data.swizzleCode < 0 ? 0 : data.swizzleCode));
-    }
     out->append(")");
-    if (!plain2D) {
-      out->append(ReadSwizzleSuffix(data.swizzleCode));
-    }
     return true;
   }
 
