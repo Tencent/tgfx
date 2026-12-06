@@ -1,0 +1,169 @@
+///////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+///////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include "gpu/UniformData.h"
+#include "gpu/emit/OpValue.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "tgfx/core/Matrix.h"
+
+namespace tgfx {
+
+/**
+ * The plain C++ value one uniform carries, derived from the tag the DSL already uses. The tag is
+ * the single spelling of a uniform's type: the field a processor fills and the handle the emitter
+ * reads both come from it, so the declaration and the upload cannot disagree about a width. A
+ * uniform whose upload type is spelled separately is exactly how a float reached an int uniform
+ * without a diagnostic -- both are four bytes.
+ */
+template <typename Tag>
+struct UniformField;
+template <>
+struct UniformField<Float1> {
+  using Type = float;
+};
+template <>
+struct UniformField<Float2> {
+  using Type = std::array<float, 2>;
+};
+template <>
+struct UniformField<Float3> {
+  using Type = std::array<float, 3>;
+};
+template <>
+struct UniformField<Float4> {
+  using Type = std::array<float, 4>;
+};
+template <>
+struct UniformField<Float3x3> {
+  // The std140 padding a mat3 column needs lives in UniformData's Matrix overload; a raw twelve
+  // floats would pass the byte-size check and land the second column three floats early.
+  using Type = Matrix;
+};
+template <>
+struct UniformField<Float4x4> {
+  using Type = std::array<float, 16>;
+};
+template <>
+struct UniformField<IntSlot> {
+  using Type = int32_t;
+};
+
+// ---- The uniform struct ---------------------------------------------------------------------
+//
+// One macro call declares a processor's uniform table: the plain fields the upload fills, the
+// typed handles the emitter reads, and the two walks that connect them. Every uniform is spelled
+// once -- (tag, field name) -- and the field name is the uniform name the IR registers, so a
+// declaration and an upload can no longer name the same uniform in two places.
+//
+// Each element is a parenthesized pair, which keeps the comma inside the parentheses and out of
+// the macro argument list. An array uniform is not an element here: the two processors that carry
+// one spell their struct by hand, because their slots are also read through a loop.
+
+// Preprocessor plumbing: one expansion per element. The count has to be resolved in a separate
+// expansion, because '##' cannot paste a name onto a __VA_ARGS__ that still holds several
+// arguments; the second level hands the already-counted list to PICK.
+#define TGFX_UNIFORM_CAT_(a, b) a##b
+#define TGFX_UNIFORM_CAT(a, b) TGFX_UNIFORM_CAT_(a, b)
+#define TGFX_UNIFORM_NARG(...) \
+  TGFX_UNIFORM_NARG_(__VA_ARGS__, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)
+#define TGFX_UNIFORM_NARG_(...) TGFX_UNIFORM_PICK(__VA_ARGS__)
+#define TGFX_UNIFORM_PICK(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, \
+                          N, ...)                                                                \
+  N
+#define TGFX_UNIFORM_EACH(m, ...) \
+  TGFX_UNIFORM_CAT(TGFX_UNIFORM_EACH_, TGFX_UNIFORM_NARG(__VA_ARGS__))(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_1(m, x) m(x)
+#define TGFX_UNIFORM_EACH_2(m, x, ...) m(x) TGFX_UNIFORM_EACH_1(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_3(m, x, ...) m(x) TGFX_UNIFORM_EACH_2(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_4(m, x, ...) m(x) TGFX_UNIFORM_EACH_3(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_5(m, x, ...) m(x) TGFX_UNIFORM_EACH_4(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_6(m, x, ...) m(x) TGFX_UNIFORM_EACH_5(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_7(m, x, ...) m(x) TGFX_UNIFORM_EACH_6(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_8(m, x, ...) m(x) TGFX_UNIFORM_EACH_7(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_9(m, x, ...) m(x) TGFX_UNIFORM_EACH_8(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_10(m, x, ...) m(x) TGFX_UNIFORM_EACH_9(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_11(m, x, ...) m(x) TGFX_UNIFORM_EACH_10(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_12(m, x, ...) m(x) TGFX_UNIFORM_EACH_11(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_13(m, x, ...) m(x) TGFX_UNIFORM_EACH_12(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_14(m, x, ...) m(x) TGFX_UNIFORM_EACH_13(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_15(m, x, ...) m(x) TGFX_UNIFORM_EACH_14(m, __VA_ARGS__)
+#define TGFX_UNIFORM_EACH_16(m, x, ...) m(x) TGFX_UNIFORM_EACH_15(m, __VA_ARGS__)
+
+// One element is (Tag, Field); these pull the two halves out.
+// Each half goes through its own one-argument macro before it is used: 'pair' arrives as a single
+// parenthesized token, so a direct 'TAG(pair)' inside a template argument list would be parsed as
+// one identifier and never destructured.
+#define TGFX_UNIFORM_TAG(pair) TGFX_UNIFORM_TAG_(pair)
+#define TGFX_UNIFORM_TAG_(pair) TGFX_UNIFORM_TAG_A pair
+#define TGFX_UNIFORM_TAG_A(tag, field) tag
+#define TGFX_UNIFORM_NAME(pair) TGFX_UNIFORM_NAME_(pair)
+#define TGFX_UNIFORM_NAME_(pair) TGFX_UNIFORM_NAME_A pair
+#define TGFX_UNIFORM_NAME_A(tag, field) field
+
+// The '#' operator only accepts a macro's own parameter, so the name reaches it through a second
+// expansion that turns the field token into a string literal.
+#define TGFX_UNIFORM_STRINGIZE_(token) #token
+#define TGFX_UNIFORM_STRINGIZE(token) TGFX_UNIFORM_STRINGIZE_(token)
+
+#define TGFX_UNIFORM_HANDLE_FIELD(pair) \
+  ::tgfx::Value<TGFX_UNIFORM_TAG(pair)> TGFX_UNIFORM_NAME(pair);
+#define TGFX_UNIFORM_DATA_FIELD(pair) \
+  ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::Type TGFX_UNIFORM_NAME(pair) = {};
+#define TGFX_UNIFORM_DECLARE(pair)                                                   \
+  handles.TGFX_UNIFORM_NAME(pair) = ::tgfx::FragmentUniform<TGFX_UNIFORM_TAG(pair)>( \
+      ir, TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
+#define TGFX_UNIFORM_UPLOAD(pair) \
+  data->setData(TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)), TGFX_UNIFORM_NAME(pair));
+
+/**
+ * Declares a processor's uniform table. Every element is (tag, field name); the field name is the
+ * uniform name the IR registers and the block layout follows the element order.
+ *
+ *   TGFX_UNIFORM_STRUCT(FParameters,
+ *     (Float4, rect)
+ *     (Float1, antiAlias))
+ *
+ * expands to a struct with one plain field per element, a Handles struct with one typed handle per
+ * element, declare() which registers them in order, and upload() which writes every field by name.
+ * A processor fills the fields in onSetData and calls upload(); it names no uniform twice and
+ * spells no type twice.
+ */
+#define TGFX_UNIFORM_STRUCT(StructName, ...)                                     \
+  struct StructName {                                                            \
+    struct Handles {                                                             \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_HANDLE_FIELD, __VA_ARGS__)                  \
+    };                                                                           \
+    TGFX_UNIFORM_EACH(TGFX_UNIFORM_DATA_FIELD, __VA_ARGS__)                      \
+    /* Registers every field as a fragment uniform, in element order. */         \
+    static Handles declare(::tgfx::ProgramIRBuilder* ir) {                       \
+      Handles handles = {};                                                      \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_DECLARE, __VA_ARGS__)                       \
+      return handles;                                                            \
+    }                                                                            \
+    /* Writes every field into the block under the name it was declared with. */ \
+    void upload(::tgfx::UniformData* data) const {                               \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_UPLOAD, __VA_ARGS__)                        \
+    }                                                                            \
+  };
+
+}  // namespace tgfx
