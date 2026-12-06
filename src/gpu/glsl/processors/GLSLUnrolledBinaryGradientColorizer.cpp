@@ -19,9 +19,9 @@
 #include "GLSLUnrolledBinaryGradientColorizer.h"
 #include <cstdarg>
 #include <cstdio>
+#include "GeneratedOps.gen.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 
 namespace {
 
@@ -33,19 +33,11 @@ namespace tgfx {
 ;
 
 static constexpr int MaxIntervals = UnrolledBinaryGradientColorizer::kSlotCount;
-/// The mirror's parameter table names the slots: color and intervalCount come first, then the
-/// eight scale slots followed by the eight bias slots.
-static constexpr uint32_t kScaleSlotBase = 2;
-static constexpr uint32_t kBiasSlotBase = kScaleSlotBase + 8;
 
-/// A slot the interval count excludes stays invalid (the Value default), and the call substitutes
-/// zero for it. A raw ValueID array zero-initialized here would read as a real value id.
-static Value<Float4> UniformOrZero(ProgramIRBuilder* ir, Value<Float4> value) {
-  if (value.id() == INVALID_VALUE_ID) {
-    return Value<Float4>::Make(ir, ConstantVec4(ir, 0.0f));
-  }
-  return value;
-}
+// The scale and bias slots are two vec4 arrays; one uniform name each, so the declaration and the
+// upload cannot drift apart the way a per-slot name spelled in two loops could.
+static constexpr char SCALE_SLOTS[] = "scaleSlots";
+static constexpr char BIAS_SLOTS[] = "biasSlots";
 
 PlacementPtr<UnrolledBinaryGradientColorizer> UnrolledBinaryGradientColorizer::Make(
     BlockAllocator* allocator, const Color* colors, const float* positions, int count) {
@@ -123,52 +115,50 @@ void GLSLUnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
   auto* ir = args.irBuilder;
   const auto thresholds1_7 = FragmentUniform<Float4>(ir, UnrolledBinaryGradientOp::thresholds1_7);
   const auto thresholds9_13 = FragmentUniform<Float4>(ir, UnrolledBinaryGradientOp::thresholds9_13);
+  // The scale and bias slots are two vec4 arrays, always declared. The shader clamps its interval
+  // index to intervalCount - 1, so a slot past the count is never selected and the zero this
+  // declaration leaves in it is exactly what the old "declare only up to the count, substitute zero
+  // at the call" pair produced. Each parameter still reads its own element with a compile-time
+  // constant, because a dynamic index into a std140 block array is what SwiftShader miscompiles.
+  const auto scaleArray =
+      FragmentUniform(ir, SCALE_SLOTS, SLType::Float4, static_cast<uint32_t>(kSlotCount));
+  const auto biasArray =
+      FragmentUniform(ir, BIAS_SLOTS, SLType::Float4, static_cast<uint32_t>(kSlotCount));
   Value<Float4> scaleSlots[kSlotCount];
   Value<Float4> biasSlots[kSlotCount];
   for (int i = 0; i < kSlotCount; ++i) {
-    if (intervalCount > i) {
-      scaleSlots[i] = FragmentUniform<Float4>(
-          ir, UnrolledBinaryGradientOp::kParams[kScaleSlotBase + static_cast<uint32_t>(i)].name);
-    }
-  }
-  for (int i = 0; i < kSlotCount; ++i) {
-    if (intervalCount > i) {
-      biasSlots[i] = FragmentUniform<Float4>(
-          ir, UnrolledBinaryGradientOp::kParams[kBiasSlotBase + static_cast<uint32_t>(i)].name);
-    }
+    scaleSlots[i] = Value<Float4>::Make(ir, ir->Index(scaleArray, ir->CreateIntConstant(i)));
+    biasSlots[i] = Value<Float4>::Make(ir, ir->Index(biasArray, ir->CreateIntConstant(i)));
   }
   const auto result = UnrolledBinaryGradientOp::Emit(
-      ir, Value<Float4>::Make(ir, args.inputValue), intervalCount, UniformOrZero(ir, scaleSlots[0]),
-      UniformOrZero(ir, scaleSlots[1]), UniformOrZero(ir, scaleSlots[2]),
-      UniformOrZero(ir, scaleSlots[3]), UniformOrZero(ir, scaleSlots[4]),
-      UniformOrZero(ir, scaleSlots[5]), UniformOrZero(ir, scaleSlots[6]),
-      UniformOrZero(ir, scaleSlots[7]), UniformOrZero(ir, biasSlots[0]),
-      UniformOrZero(ir, biasSlots[1]), UniformOrZero(ir, biasSlots[2]),
-      UniformOrZero(ir, biasSlots[3]), UniformOrZero(ir, biasSlots[4]),
-      UniformOrZero(ir, biasSlots[5]), UniformOrZero(ir, biasSlots[6]),
-      UniformOrZero(ir, biasSlots[7]), UniformOrZero(ir, thresholds1_7),
-      UniformOrZero(ir, thresholds9_13));
+      ir, Value<Float4>::Make(ir, args.inputValue), intervalCount, scaleSlots[0], scaleSlots[1],
+      scaleSlots[2], scaleSlots[3], scaleSlots[4], scaleSlots[5], scaleSlots[6], scaleSlots[7],
+      biasSlots[0], biasSlots[1], biasSlots[2], biasSlots[3], biasSlots[4], biasSlots[5],
+      biasSlots[6], biasSlots[7], thresholds1_7, thresholds9_13);
   ir->StoreOutput(args.outputValue, result);
 }
 
 void GLSLUnrolledBinaryGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
                                                     UniformData* fragmentUniformData) const {
-  for (int i = 0; i < kSlotCount; ++i) {
-    if (intervalCount > i) {
-      const auto& scale = scales[i];
-      fragmentUniformData->setData(
-          UnrolledBinaryGradientOp::kParams[kScaleSlotBase + static_cast<uint32_t>(i)].name,
-          std::array<float, 4>{scale.red, scale.green, scale.blue, scale.alpha});
-    }
+  // Every slot is declared, so every slot must be written: a slot past the count keeps the zero the
+  // array starts with, which is the value the shader would have seen from the old zero substitute.
+  std::array<float, 4 * kSlotCount> packedScales = {};
+  std::array<float, 4 * kSlotCount> packedBiases = {};
+  for (int i = 0; i < intervalCount && i < kSlotCount; ++i) {
+    const auto& scale = scales[i];
+    const auto& bias = biases[i];
+    const size_t offset = static_cast<size_t>(i) * 4;
+    packedScales[offset] = scale.red;
+    packedScales[offset + 1] = scale.green;
+    packedScales[offset + 2] = scale.blue;
+    packedScales[offset + 3] = scale.alpha;
+    packedBiases[offset] = bias.red;
+    packedBiases[offset + 1] = bias.green;
+    packedBiases[offset + 2] = bias.blue;
+    packedBiases[offset + 3] = bias.alpha;
   }
-  for (int i = 0; i < kSlotCount; ++i) {
-    if (intervalCount > i) {
-      const auto& bias = biases[i];
-      fragmentUniformData->setData(
-          UnrolledBinaryGradientOp::kParams[kBiasSlotBase + static_cast<uint32_t>(i)].name,
-          std::array<float, 4>{bias.red, bias.green, bias.blue, bias.alpha});
-    }
-  }
+  fragmentUniformData->setData(SCALE_SLOTS, packedScales);
+  fragmentUniformData->setData(BIAS_SLOTS, packedBiases);
   fragmentUniformData->setData(UnrolledBinaryGradientOp::thresholds1_7,
                                std::array<float, 4>{thresholds1_7.left, thresholds1_7.top,
                                                     thresholds1_7.right, thresholds1_7.bottom});
