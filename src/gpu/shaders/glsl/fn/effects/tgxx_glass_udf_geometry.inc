@@ -3,9 +3,7 @@
 // band falloff), and the refraction direction blend with the center pull. The body is the text
 // route's emission, translated line for line; the edge-light enable arrives as an int constant
 // so its branch folds in the driver.
-//@function tgxxGlassUDFGeometry
 //@op GlassUDFGeometry
-//@frag
 vec4 tgxxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
                           vec4 GlassShapeP0, vec4 GlassShapeP1, vec4 GlassFineMaskUV,
                           vec2 GlassEdgeSpan, vec4 GlassEdgeMaskUV, float GlassGradientRadius,

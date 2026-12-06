@@ -3,9 +3,7 @@
 // offset directly: SwiftShader miscompiles a dynamic index into a block array and silently reads
 // zeros, which drops the blur. Both blur paths (the linked call and the inline loop) read their
 // weights through this one function, so the two forms cannot drift apart.
-//@function tgfxKernelWeight
 //@op KernelWeight
-//@frag
 float tgfxKernelWeight(vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3,
                        vec4 kernelSlot4, vec4 kernelSlot5, vec4 kernelSlot6, vec4 kernelSlot7,
                        vec4 kernelSlot8, vec4 kernelSlot9, vec4 kernelSlot10, vec4 kernelSlot11,

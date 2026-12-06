@@ -2,9 +2,7 @@
 // weight, the Figma-profile offset distance, and the corner-compensated blend of the gradient
 // and center directions. The body is the text route's emission, translated line for line; the
 // compile-time shape choice picks this function (the ellipse form has its own).
-//@function tgxxGlassSDFRounded
 //@op GlassSDFRounded
-//@frag
 vec4 tgxxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
                          vec2 GlassLightDir, int edgeOn) {
   vec2 glassUV = inputColor.xy;

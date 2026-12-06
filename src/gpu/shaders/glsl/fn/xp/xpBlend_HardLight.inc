@@ -1,6 +1,4 @@
-//@function xpBlend_HardLight
 //@op XpBlendHardLight
-//@frag
 vec4 xpBlend_HardLight(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   // Overlay and HardLight share one branch: Overlay == HardLight with operands swapped.

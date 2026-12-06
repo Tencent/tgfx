@@ -108,6 +108,19 @@ TEST_F(OperatorCodegenTest, ReadsTheStageLineAndSkipsUnannotatedFunctions) {
   EXPECT_EQ(signatures[0].functionName, "pmVertOp");
 }
 
+TEST_F(OperatorCodegenTest, DefaultsAnOperatorWithoutAStageLineToFragment) {
+  // The fragment stage is the common case, so a declared operator needs no //@frag line.
+  WriteInc("op_default.inc",
+           "//@op Defaulted\n"
+           "vec4 pmDefaulted(vec4 color) { return color; }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_EQ(signatures.size(), 1u);
+  EXPECT_EQ(signatures[0].stage, "fragment");
+  EXPECT_EQ(signatures[0].functionName, "pmDefaulted");
+}
+
 TEST_F(OperatorCodegenTest, TheOptionalFunctionAnnotationCrossChecksTheSignature) {
   // A matching //@function name passes and keeps feeding the legacy prefix form.
   WriteInc("op_checked.inc",
@@ -140,7 +153,6 @@ TEST_F(OperatorCodegenTest, RejectsTheAmbiguousForms) {
       "//@op A\n//@frag\nvec4 pmA(float m[3]) { return vec4(0.0); }\n",
       "//@op A\n//@frag\nvec4 pmA(float v) { return vec4(v); }\n"
       "//@op A\n//@frag\nvec4 pmB(float v) { return vec4(v); }\n",
-      "//@op A\nfloat pmA(float v) { return v; }\n",
       "//@op A fragment\n//@frag\nfloat pmA(float v) { return v; }\n",
       "//@frag\nfloat pmA(float v) { return v; }\n",
       "//@op A\n//@frag\n//@vert\nfloat pmA(float v) { return v; }\n",

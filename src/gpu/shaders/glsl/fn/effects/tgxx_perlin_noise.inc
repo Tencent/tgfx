@@ -3,9 +3,7 @@
 // whole so the IR route can name it as one call. The loop bound stays a constant (GLSL ES 1.0's
 // constant-loop constraint) and the runtime octave count exits through the break; the channel
 // corners are spelled out per channel because the ES index rules keep vector subscripts constant.
-//@function tgxxPerlinNoise
 //@op PerlinNoiseKernel
-//@frag
 vec4 tgxxPerlinNoise(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
                      vec2 baseFrequency, vec2 stitchData, int numOctaves,
                      int noiseType, int stitchTiles) {

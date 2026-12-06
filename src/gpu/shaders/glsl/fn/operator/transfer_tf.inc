@@ -1,4 +1,3 @@
-//@function transferTF
 // The transfer-function evaluation, one channel at a time. Each channel takes a scalar ternary,
 // the arithmetic the runtime text emitted: a vector mix() evaluates both arms and re-rounds the
 // selected one, which shows up as a one-step difference once the color reaches 8-bit output.

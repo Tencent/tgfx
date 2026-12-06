@@ -3,7 +3,6 @@
 // device-to-local map is always supplied (identity when no transform), so both arms share one
 // signature and the driver folds the identity multiply.
 //@op RectCoverage
-//@frag
 vec4 pmRectEffect(vec4 color, vec2 fragCoord, vec4 rect, float antiAlias,
                   mat3 deviceToLocal) {
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);

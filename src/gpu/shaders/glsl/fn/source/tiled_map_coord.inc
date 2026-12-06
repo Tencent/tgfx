@@ -1,4 +1,3 @@
-//@function tiledMapCoord
 // The tiling coordinate map, parameterized for the assembled text: the interpreter's globals
 // (ShaderModeX/Y, Subset, Clamp, Dimension) ride the call instead of a shared block, so one
 // assembly serves every draw's own recipe. The four results travel as one returned struct: WGSL

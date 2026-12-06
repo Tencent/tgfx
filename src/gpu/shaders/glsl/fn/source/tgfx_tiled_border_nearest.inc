@@ -1,7 +1,5 @@
 // The nearest border: a snapped texel outside the subset reads the transparent border color.
-//@function tgfxTiledBorderNearest
 //@op TiledBorderNearest
-//@frag
 vec4 tgfxTiledBorderNearest(highp vec4 color, highp vec2 inCoord, highp vec4 subset, int modeX,
                             int modeY) {
   vec4 result = color;

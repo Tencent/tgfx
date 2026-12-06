@@ -5,9 +5,7 @@
 #ifndef TGSL_RRECT_COVERAGE_INCLUDED
 #define TGSL_RRECT_COVERAGE_INCLUDED
 
-//@function nonAARRectCoverage
 //@op NonAARRectCoverage
-//@frag
 
 float nonAARRectCoverage(vec2 localCoord, vec4 rectBounds, vec2 radii,
                          vec2 strokeWidth, int strokeEnabled) {

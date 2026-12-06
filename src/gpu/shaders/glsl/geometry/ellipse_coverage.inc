@@ -5,9 +5,7 @@
 #ifndef TGSL_ELLIPSE_COVERAGE_INCLUDED
 #define TGSL_ELLIPSE_COVERAGE_INCLUDED
 
-//@function ellipseEdgeCoverage
 //@op EllipseCoverage
-//@frag
 
 float ellipseEdgeCoverage(vec2 ellipseOffsets, vec4 ellipseRadii,
                           int strokeEnabled) {

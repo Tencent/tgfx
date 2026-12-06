@@ -7,9 +7,7 @@
 #ifndef TGSL_COMPLEX_ELLIPSE_COVERAGE_INCLUDED
 #define TGSL_COMPLEX_ELLIPSE_COVERAGE_INCLUDED
 
-//@function complexEllipseEdgeCoverage
 //@op ComplexEllipseCoverage
-//@frag
 
 float complexEllipseEdgeCoverage(vec2 ellipseOffsets, vec4 ellipseRadii,
                                  vec2 edgeDist, vec2 strokeWidth,

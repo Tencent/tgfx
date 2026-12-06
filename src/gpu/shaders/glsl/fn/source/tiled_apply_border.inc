@@ -1,4 +1,3 @@
-//@function tiledApplyBorder
 // The ClampToBorder post-pass, parameterized for the assembled text: the interpreter's global
 // ShaderModeX/Y and Subset ride the call.
 vec4 tiledApplyBorder(vec4 color, int modeX, int modeY, vec4 subsetRect, vec2 inCoord,

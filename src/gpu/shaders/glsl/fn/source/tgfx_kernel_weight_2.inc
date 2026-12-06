@@ -3,9 +3,7 @@
 // array, which SwiftShader miscompiles (it silently reads zeros and drops the blur). The offset
 // is a float so a runtime value (the IR loop counter) flows through it; the int fold happens
 // here. The 2D form carries two slots (KERNEL_SIZE = MAX_RADIUS + 1 = 5 lanes).
-//@function tgtxKernelWeight2
 //@op KernelWeight2
-//@frag
 float tgtxKernelWeight2(vec4 kernelSlot0, vec4 kernelSlot1, float offset) {
   int kernelOffset = abs(int(offset));
   int kernelSlot = kernelOffset / 4;

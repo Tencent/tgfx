@@ -2,9 +2,7 @@
 // the border colors, and a fully clamped ramp (t.y < 0) fades to transparent. The result is
 // premultiplied and modulated by the input color's alpha, matching the text route's epilogue.
 // The branch lives in the function body: the IR route only records the call.
-//@function tgfxClampedGradient
 //@op ClampedGradient
-//@frag
 vec4 tgfxClampedGradient(vec4 t, vec4 colorized, vec4 inputColor,
                          vec4 leftBorder, vec4 rightBorder) {
   vec4 c = colorized;

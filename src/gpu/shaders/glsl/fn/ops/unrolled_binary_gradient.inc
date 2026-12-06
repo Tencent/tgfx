@@ -2,9 +2,7 @@
 // interval's scale/bias pair. Each threshold packs an interval end position; the thresholds beyond
 // intervalCount are zero padding, so the reads must be guarded or they would match every t. Past
 // the last end the gradient holds the last interval, which is the raster semantics.
-//@function tgfxUnrolledBinaryGradient
 //@op UnrolledBinaryGradient
-//@frag
 vec4 tgfxUnrolledBinaryGradient(vec4 color, int intervalCount,
                                 vec4 scale0_1, vec4 scale2_3,
                                 vec4 scale4_5, vec4 scale6_7,

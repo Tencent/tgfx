@@ -160,13 +160,14 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
     return false;
   }
   entry->name = parsedName;
-  if (!entry->opName.empty() && entry->opStage.empty()) {
-    *error = "the operator '" + entry->opName + "' needs a //@frag or //@vert line";
-    return false;
-  }
   if (entry->opName.empty() && !entry->opStage.empty()) {
     *error = "a //@frag or //@vert line belongs to a //@op operator";
     return false;
+  }
+  // A declared operator serves the fragment stage unless it says //@vert, so the common case
+  // carries no stage line.
+  if (!entry->opName.empty() && entry->opStage.empty()) {
+    entry->opStage = "fragment";
   }
   return true;
 }

@@ -8,9 +8,7 @@
 //   C(p) = (CDF(px - x0) - CDF(px - x1)) * (CDF(py - y0) - CDF(py - y1))
 // The rectangle is centered at the origin, so x0 = -halfSize.x, x1 = +halfSize.x: the arguments
 // below are px - x0 = lo.x and px - x1 = hi.x, and likewise for y.
-//@function shapeBlurRectCoverage
 //@op ShapeBlurRectCoverage
-//@frag
 highp float shapeBlurRectCoverage(highp vec2 coord, highp vec2 halfSize) {
   highp vec2 lo = coord + halfSize;
   highp vec2 hi = coord - halfSize;

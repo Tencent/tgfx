@@ -4,9 +4,7 @@
 #ifndef TGSL_HAIRLINE_LINE_COVERAGE_INCLUDED
 #define TGSL_HAIRLINE_LINE_COVERAGE_INCLUDED
 
-//@function hairlineLineEdgeCoverage
 //@op HairlineLineCoverage
-//@frag
 
 float hairlineLineEdgeCoverage(float edgeDistance, float coverageScale, int aaEnabled) {
   highp float edgeAlpha = abs(edgeDistance);

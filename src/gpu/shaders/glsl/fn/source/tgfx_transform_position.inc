@@ -3,7 +3,6 @@
 // offset is a zero vector for the processors that carry none. The RTAdjust viewport mapping stays
 // in the caller's IR: a multiply-add that crosses into a compiled operator module is contracted
 // differently than the SPIR-V route's separately emitted ops, which moves the Vulkan pixels.
-//@function tgfxTransformPosition
 //@op TransformPosition
 //@vert
 highp vec2 tgfxTransformPosition(highp mat3 matrix, highp vec2 position, highp vec2 offset) {

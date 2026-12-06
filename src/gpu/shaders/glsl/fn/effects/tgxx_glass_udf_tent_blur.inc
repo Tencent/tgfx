@@ -10,9 +10,7 @@
 // seam blend are applied at every tap. This is the one form the kernel takes; a source whose
 // sampling those functions cannot describe is refused by the processor instead of being read as
 // a bare texture.
-//@function tgxxGlassUDFTentBlur
 //@op GlassUDFTentBlur
-//@frag
 vec4 tgxxGlassUDFTentBlur(sampler2D sourceSampler, highp vec2 texCoord, float Radius,
                           vec2 Step, int maxRadius, int refractionPacked,
                           int edgeLight, int tiledSource, int tiledModeX, int tiledModeY,

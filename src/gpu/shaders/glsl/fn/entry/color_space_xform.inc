@@ -1,4 +1,3 @@
-//@function chainApplyColorSpaceXform Chain
 vec4 chainApplyColorSpaceXform(vec4 color, int flags, vec4 srcTF0, vec4 srcTF1, int srcTFType,
                                vec4 srcOOTF, mat3 colorXform, vec4 dstOOTF, vec4 dstTF0,
                                vec4 dstTF1, int dstTFType) {

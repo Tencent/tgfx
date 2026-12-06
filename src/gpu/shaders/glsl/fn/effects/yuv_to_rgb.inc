@@ -1,9 +1,7 @@
 // The YUV-to-RGB conversion: the range bias, the color matrix, and the alpha channel's own
 // range normalization. The raw alpha arrives as a parameter so the call site keeps only the
 // sampling orchestration on its side.
-//@function tgfxYUVToRGB
 //@op YUVToRGB
-//@frag
 vec4 tgfxYUVToRGB(highp vec3 yuv, highp mat3 colorXform, int limitedRange, int hasAlpha, highp float rawAlpha) {
   if (limitedRange != 0) {
     yuv.x -= (16.0 / 255.0);

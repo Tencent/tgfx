@@ -1,4 +1,3 @@
-//@function tiledSeamBlend
 // The RepeatLinearNone seam blend, parameterized for the assembled text: the leaf sampler rides the
 // call (the assembly names its own TextureSampler_N statically) and the recipe arrives as arguments
 // instead of the interpreter's globals.

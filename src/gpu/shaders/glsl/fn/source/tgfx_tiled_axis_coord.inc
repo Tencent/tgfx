@@ -2,9 +2,7 @@
 // border (the coordinate passes through), 1 repeat, 2 repeat with the mipmap seam, 3 mirror.
 // Returns (subsetCoord, extraCoord, weight, 0): extraCoord and weight are meaningful only for
 // mode 2.
-//@function tgfxTiledAxisCoord
 //@op TiledAxisCoord
-//@frag
 vec4 tgfxTiledAxisCoord(highp float coord, highp float lo, highp float hi,
                         int mode) {
   if (mode == 0) {

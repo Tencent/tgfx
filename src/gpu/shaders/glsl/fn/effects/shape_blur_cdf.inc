@@ -7,7 +7,6 @@
 // constants, written as literals in the code: 0.02275013 is Phi(-2), the tail mass cut off at the
 // left end, and 0.95449974 is Phi(2) - Phi(-2), the mass kept inside the window; 0.70710678 is
 // 1 / sqrt(2).
-//@function shapeBlurCDF
 highp float shapeBlurCDF(highp float u) {
   if (u <= -2.0) {
     return 0.0;

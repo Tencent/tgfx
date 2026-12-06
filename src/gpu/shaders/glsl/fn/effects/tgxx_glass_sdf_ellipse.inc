@@ -2,9 +2,7 @@
 // edge band weight, the Figma-profile offset distance, and the ellipse gradient blended with the
 // center direction. The body is the text route's emission, translated line for line; the
 // compile-time shape choice picks this function (the rounded-rect form has its own).
-//@function tgxxGlassSFDEllipse
 //@op GlassSFDEllipse
-//@frag
 vec4 tgxxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
                          vec2 GlassLightDir, int edgeOn) {
   vec2 glassUV = inputColor.xy;

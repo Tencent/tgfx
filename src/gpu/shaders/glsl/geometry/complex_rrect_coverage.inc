@@ -7,9 +7,7 @@
 #ifndef TGSL_COMPLEX_RRECT_COVERAGE_INCLUDED
 #define TGSL_COMPLEX_RRECT_COVERAGE_INCLUDED
 
-//@function complexRRectCoverage
 //@op ComplexRRectCoverage
-//@frag
 
 float complexRRectCoverage(vec2 localCoord, vec4 rectBounds, vec4 xRadii,
                            vec4 yRadii, vec2 strokeWidth,

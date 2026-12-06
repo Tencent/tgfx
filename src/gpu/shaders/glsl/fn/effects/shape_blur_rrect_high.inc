@@ -24,9 +24,7 @@
 // The count is a compile-time constant, not a parameter: the ES constant-loop rules keep the
 // bound a literal, so the low and high counts are two separate functions the caller picks by
 // shape.
-//@function shapeBlurRRectCoverageHigh
 //@op ShapeBlurRRectCoverageHigh
-//@frag
 highp float shapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize,
                                        highp vec2 corner) {
   if (all(lessThan(abs(coord), halfSize - (corner + vec2(2.0))))) {

@@ -18,7 +18,6 @@
 // delta = 0 makes the sqrt term rc and w collapses to ha.
 //
 // Callers guarantee cornerAlong <= halfAlong and cornerCross <= halfCross.
-//@function shapeBlurSliceCoverage
 highp float shapeBlurSliceCoverage(highp float alongCoord, highp float crossCoord,
                                     highp float cornerAlong, highp float cornerCross,
                                     highp float halfAlong, highp float halfCross) {

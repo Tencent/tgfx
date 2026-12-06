@@ -1,9 +1,7 @@
 // The repeat seam blend for external (camera and video) samplers. It is the one tiled step that
 // cannot shed its sampler: it decides on a runtime condition whether to read, so the read has to
 // happen inside the function and the parameter names the sampler type.
-//@function tgfxTiledRepeatBlendExternal
 //@op TiledRepeatBlendExternal
-//@frag
 vec4 tgfxTiledRepeatBlendExternal(samplerExternalOES tex, highp vec4 color, highp vec2 clampedCoord,
                               highp vec2 repeatCoord, highp float errX, highp float errY,
                               int repeatX, int repeatY) {

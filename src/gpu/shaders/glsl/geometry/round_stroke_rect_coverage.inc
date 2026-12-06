@@ -6,9 +6,7 @@
 #ifndef TGSL_ROUND_STROKE_RECT_COVERAGE_INCLUDED
 #define TGSL_ROUND_STROKE_RECT_COVERAGE_INCLUDED
 
-//@function roundStrokeRectCoverage
 //@op RoundStrokeRectCoverage
-//@frag
 
 float roundStrokeRectCoverage(vec2 offsets, vec2 ellipseRadii, float vertexCoverage, int aa) {
   highp vec2 offset = offsets;
