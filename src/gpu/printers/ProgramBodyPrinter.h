@@ -31,8 +31,9 @@ class ProgramBodyPrinter {
  public:
   /// Names the values, stages the repeated expressions and prints both stage bodies of one
   /// program in one pass over the IR. The bodies carry no entry point and no closing brace; the
-  /// stage shells add them. Returns false when an item cannot be spelled or the fragment stage
-  /// never stores its color output, so the caller reports the gap.
+  /// stage shells add them. Returns false when an item cannot be spelled, so the caller reports
+  /// the gap. The printer spells what the IR says; whether the program satisfies the stage
+  /// contract is ValidateProgramIR's answer, asked once before any backend runs.
   static bool Print(const ProgramIR& program, const TextDialect& dialect, std::string* vertexBody,
                     std::string* fragmentBody);
 };

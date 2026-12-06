@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramBodyPrinter.h"
-#include <optional>
 #include <vector>
 #include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
@@ -43,7 +42,6 @@ class StageBodyWriter {
 
   bool write(ShaderStage stage) {
     out->reserve(out->size() + kBodyReserve);
-    bool storesColor = false;
     for (const auto& item : planner.plan(stage)) {
       switch (item.kind) {
         case BodyItemKind::Declaration:
@@ -52,15 +50,11 @@ class StageBodyWriter {
           }
           break;
         case BodyItemKind::Assign:
-        case BodyItemKind::StoreOutput: {
-          // No value means the statement failed; otherwise whether it stored the color output.
-          const auto colorStore = writeStore(item.statement);
-          if (!colorStore.has_value()) {
+        case BodyItemKind::StoreOutput:
+          if (!writeStore(item.statement)) {
             return false;
           }
-          storesColor = storesColor || *colorStore;
           break;
-        }
         case BodyItemKind::StoreVarying:
           if (!writeVaryingStore(item.statement)) {
             return false;
@@ -86,12 +80,6 @@ class StageBodyWriter {
           blocks.pop_back();
           break;
       }
-    }
-    if (stage == ShaderStage::Fragment && !storesColor) {
-      // The stage contract: a fragment body that never stores the color output draws nothing at
-      // all, and the caller would see a silently empty pass.
-      LOGE("IRContract: the fragment stage never stores the color output");
-      return false;
     }
     return true;
   }
@@ -150,7 +138,7 @@ class StageBodyWriter {
 
   /// Writes an assignment or an output store. Returns whether the statement stored the color
   /// output, and no value when it cannot be printed.
-  std::optional<bool> writeStore(const IRStatement& statement) {
+  bool writeStore(const IRStatement& statement) {
     const auto& dstValue = program.values[statement.dst.base];
     const bool isColorOutput = dstValue.role == IRStageRole::FragmentOutput;
     if (dialect.positionTarget != nullptr && dstValue.role == IRStageRole::VertexPosition) {
@@ -158,7 +146,7 @@ class StageBodyWriter {
       std::string source = {};
       if (!spellValue(statement.src, &source)) {
         fail("the clip-space position");
-        return std::nullopt;
+        return false;
       }
       out->append(dialect.indent);
       out->append(dialect.positionTarget);
@@ -179,7 +167,7 @@ class StageBodyWriter {
         out->append(source);
         out->append(";\n");
       }
-      return false;
+      return true;
     }
     // A local is declared by its first store in the block. A field store (yuv.x = ...) cannot
     // declare through the whole-variable form, so it declares the base on its own line first. A
@@ -196,11 +184,11 @@ class StageBodyWriter {
       appendDeclaration(statement.dst.base, "");
       if (!appendValue(statement.src)) {
         fail("a statement source");
-        return std::nullopt;
+        return false;
       }
       out->append(";\n");
       declare(statement.dst.base);
-      return isColorOutput;
+      return true;
     }
     out->append(dialect.indent);
     out->append(isColorOutput ? CUSTOM_COLOR_OUTPUT_NAME : nameOf(statement.dst.base));
@@ -211,10 +199,10 @@ class StageBodyWriter {
     out->append(" = ");
     if (!appendValue(statement.src)) {
       fail("a statement source");
-      return std::nullopt;
+      return false;
     }
     out->append(";\n");
-    return isColorOutput;
+    return true;
   }
 
   bool writeVaryingStore(const IRStatement& statement) {

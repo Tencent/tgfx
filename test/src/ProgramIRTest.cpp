@@ -775,19 +775,6 @@ TEST(ProgramIRTest, AcceptsAStencilPlaceholderOutput) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, PrintFragmentReturnsEmptyWithoutAColorOutput) {
-  ProgramIRBuilder builder = {};
-  const auto local =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
-  const auto one = builder.CreateConstant(1.0f);
-  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  builder.Assign({local, ""}, value);
-
-  const auto body =
-      PrintFragmentBody(builder.IR());
-  EXPECT_TRUE(body.empty());
-}
-
 TEST(ProgramIRTest, RejectsAUniformDeclaredInBothStages) {
   ProgramIRBuilder builder = {};
   const auto vertex =
