@@ -89,6 +89,16 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
                              const std::string& outIdsHeader, const std::string& outManifestHeader,
                              std::string* error);
 
+/**
+ * Generates the typed glue header (GeneratedOps.gen.h): one <Op>Op struct per operator carrying the
+ * parameter name constants, the parameter table in signature order, and the Emit that records the
+ * call. The .inc signatures are the only source of these declarations, so a signature change cannot
+ * leave a stale one behind. A parameter whose type has no typed tag fails here instead of emitting a
+ * declaration the glue cannot spell.
+ */
+bool WriteGeneratedOpsHeader(const std::vector<OperatorSignature>& signatures,
+                             const std::string& outHeader, std::string* error);
+
 /// The usage text, one entry per option ParseArgs accepts. Returned rather than printed so a test
 /// can assert the documented options and the parser agree (see test/shader_tool/CliTest.cpp).
 std::string UsageText();

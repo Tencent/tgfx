@@ -991,6 +991,7 @@ endif ()
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.h
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp
+                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h
           COMMAND ${TGFX_SHADER_TOOL_COMMAND}
                   --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}

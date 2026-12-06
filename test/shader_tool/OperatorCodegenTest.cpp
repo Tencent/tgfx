@@ -229,8 +229,8 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
 }
 
 TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
-  // Every operator's call glue is hand-written in src/gpu/ops/<OpName>Op.h; the generator emits
-  // no Emit class for any of them while the manifest tables still carry the operator.
+  // The manifest pair carries the descriptions and the tables only: the typed Emit lives in
+  // GeneratedOps.gen.h, so no call glue is duplicated into these two files.
   WriteInc("op_luma.inc",
            "//@op Luma\n"
            "//@frag\n"
@@ -256,8 +256,48 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
                      std::istreambuf_iterator<char>());
   EXPECT_EQ(source.find("LumaOp::Emit"), std::string::npos);
-  // The manifest still carries the operator: the hand-written glue calls CreateCall with it.
+  // The manifest still carries the operator: the glue calls CreateCall with it.
   EXPECT_NE(source.find("OperatorID::Luma,"), std::string::npos);
+}
+
+TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
+  WriteInc("op_glue.inc",
+           "//@op Glue\n"
+           "vec4 pmGlue(vec4 color, int mode, sampler2D tex) { return color; }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_EQ(signatures.size(), 1u);
+
+  const auto opsPath = root / "GeneratedOps.gen.h";
+  ASSERT_TRUE(WriteGeneratedOpsHeader(signatures, opsPath.string(), &error)) << error;
+
+  std::ifstream opsFile(opsPath);
+  std::string ops((std::istreambuf_iterator<char>(opsFile)), std::istreambuf_iterator<char>());
+  EXPECT_NE(ops.find("struct GlueOp {"), std::string::npos);
+  EXPECT_NE(ops.find("static constexpr OperatorID kId = OperatorID::Glue;"), std::string::npos);
+  EXPECT_NE(ops.find("static constexpr char color[] = \"color\";"), std::string::npos);
+  EXPECT_NE(ops.find("static constexpr char mode[] = \"mode\";"), std::string::npos);
+  EXPECT_NE(ops.find("{color, SLType::Float4}"), std::string::npos);
+  EXPECT_NE(ops.find("{mode, SLType::Int}"), std::string::npos);
+  EXPECT_NE(ops.find("static Value<Float4> Emit(ProgramIRBuilder* ir, Value<Float4> color, int mode, "
+                     "Value<Texture2D> tex)"),
+            std::string::npos);
+  // The int parameter bakes into a shader constant; a typed value passes its id.
+  EXPECT_NE(ops.find("ir->CreateIntConstant(mode)"), std::string::npos);
+  EXPECT_NE(ops.find("color.id()"), std::string::npos);
+}
+
+TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {
+  WriteInc("op_untagged.inc",
+           "//@op Untagged\n"
+           "vec4 pmUntagged(ivec2 index) { return vec4(0.0); }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  const auto opsPath = root / "GeneratedOps.gen.h";
+  EXPECT_FALSE(WriteGeneratedOpsHeader(signatures, opsPath.string(), &error));
+  EXPECT_NE(error.find("no typed tag"), std::string::npos) << error;
 }
 
 TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {

@@ -50,8 +50,10 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   const std::filesystem::path operatorIds = outputPath.parent_path() / "GeneratedOperatorIDs.h";
   const std::filesystem::path operatorManifest =
       outputPath.parent_path() / "GeneratedOperatorManifest.h";
+  const std::filesystem::path opsHeader = outputPath.parent_path() / "GeneratedOps.gen.h";
   return WriteGeneratedOperators(signatures, operatorHeader.string(), operatorSource.string(),
-                                 operatorIds.string(), operatorManifest.string(), error);
+                                 operatorIds.string(), operatorManifest.string(), error) &&
+         WriteGeneratedOpsHeader(signatures, opsHeader.string(), error);
 }
 
 }  // namespace tgfx
