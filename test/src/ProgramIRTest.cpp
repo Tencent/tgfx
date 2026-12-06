@@ -425,9 +425,8 @@ TEST(ProgramIRTest, RejectsVertexTargetInFragmentStatement) {
   const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
   builder.Assign({vertexLocal, ""}, splat);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("the other stage created"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("reads the value 'position'"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsVertexReadOfFragmentValue) {
@@ -439,9 +438,8 @@ TEST(ProgramIRTest, RejectsVertexReadOfFragmentValue) {
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "position");
   builder.Assign({vertexLocal, ""}, fragmentLocal);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("the other stage created"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("reads the value 'color'"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsCrossStageExpressionArgument) {
@@ -452,9 +450,8 @@ TEST(ProgramIRTest, RejectsCrossStageExpressionArgument) {
   builder.SetStage(ShaderStage::Fragment);
   builder.CreateSwizzle(edge, "xy");
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("reads the value 'edge'"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("reads the value 'edge'"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsMisorderedExpressionId) {
@@ -518,9 +515,8 @@ TEST(ProgramIRTest, RejectsLoopHeaderFromTheOtherStage) {
     ProgramIRBuilder::ForScope loop(&builder, init, bound, step, "index");
   }
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("the other stage created"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("reads the value 'start'"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsTextureReadWithoutASampler) {
@@ -624,10 +620,9 @@ TEST(ProgramIRTest, RejectsAnIndexOutsideTheArray) {
       builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
   const auto element = builder.Index(array, builder.CreateIntConstant(4));
 
-  ASSERT_NE(element, INVALID_VALUE_ID);
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("outside the uniform array"), std::string::npos);
+  EXPECT_EQ(element, INVALID_VALUE_ID);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("outside the uniform array"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsAnIndexOnANonArray) {
@@ -1156,9 +1151,8 @@ TEST(ProgramIRTest, RejectsAnOutputStoreOfAnotherType) {
   ASSERT_NE(rgb, INVALID_VALUE_ID);
   builder.StoreOutput(output, rgb);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("writes a value of another type"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("writes a value of another type"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsAVaryingStoreThatTargetsALocal) {
@@ -1171,9 +1165,8 @@ TEST(ProgramIRTest, RejectsAVaryingStoreThatTargetsALocal) {
   ASSERT_NE(local, INVALID_VALUE_ID);
   builder.StoreVarying({local, ""}, pair);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("not a varying"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("not a varying"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsADiscardInTheVertexStage) {
@@ -1301,11 +1294,10 @@ TEST(ProgramIRTest, RejectsAnAttributeReadInTheFragmentStage) {
   ASSERT_NE(attribute, INVALID_VALUE_ID);
   builder.SetStage(ShaderStage::Fragment);
   const auto coordinate = builder.CreateSwizzle(attribute, "xy");
-  ASSERT_NE(coordinate, INVALID_VALUE_ID);
+  EXPECT_EQ(coordinate, INVALID_VALUE_ID);
 
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("outside the stage that declared it"), std::string::npos);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("reads the value 'inPosition'"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {

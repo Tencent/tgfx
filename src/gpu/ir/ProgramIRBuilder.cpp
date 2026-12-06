@@ -52,6 +52,16 @@ bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
     return false;
   }
   const auto& value = ir.values[id];
+  // A local or an expression belongs to exactly one stage, and an attribute or a uniform exists in
+  // the interface of the stage that declared it: reading any of them from the other stage would
+  // name something the shader does not carry. A varying, a sampler and a constant serve both.
+  const bool stageBound = !HasNoStorage(value) || value.kind == IRValueKind::Attribute ||
+                          value.kind == IRValueKind::Uniform;
+  if (stageBound && value.stage != currentStage) {
+    MarkFailed(std::string("the ") + what + " reads the value '" + value.debugName +
+               "' outside the stage that declared it");
+    return false;
+  }
   if (HasNoStorage(value) || value.scope == NO_SCOPE) {
     return true;
   }
@@ -501,6 +511,17 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
     MarkFailed("an array index must be an int value");
     return INVALID_VALUE_ID;
   }
+  // A compile-time index is checked here. A runtime one (a loop counter) cannot be, so the shader
+  // reads whatever the loop bound allows.
+  const auto& indexValue = ir.values[index];
+  if (indexValue.kind == IRValueKind::Constant && indexValue.definingExpr < ir.exprs.size()) {
+    if (const auto* constant = ExprData<IntConstantData>(ir.exprs[indexValue.definingExpr])) {
+      if (constant->bits >= uniform->count) {
+        MarkFailed("an array element index is outside the uniform array");
+        return INVALID_VALUE_ID;
+      }
+    }
+  }
   return AddExpr(IRExpr(uniform->type, IndexData{{array, index}}), {});
 }
 
@@ -668,6 +689,11 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   // what let a program ship with no color write at all.
   const bool isStageOutput =
       role == IRStageRole::FragmentOutput || role == IRStageRole::VertexPosition;
+  std::string shapeError = {};
+  if (!TypeCheckAssign(ir.values[dst].type, "", ir.values[src].type, &shapeError)) {
+    MarkFailed("an output store writes a value of another type: " + shapeError);
+    return;
+  }
   IRStatement statement = {};
   statement.kind = isStageOutput ? IRStatementKind::StoreOutput : IRStatementKind::Assign;
   statement.dst.base = dst;
@@ -703,11 +729,22 @@ void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
   if (Failed()) {
     return;
   }
+  // The stage rule comes first: a varying store from the fragment stage is the more specific
+  // mistake, and the operands are usually vertex values whose stage error would mask it.
+  if (currentStage != ShaderStage::Vertex) {
+    MarkFailed("a varying is only written from the vertex stage");
+    return;
+  }
   if (!CheckVisible(dst.base, "varying store") || !CheckVisible(src, "varying source")) {
     return;
   }
-  if (currentStage != ShaderStage::Vertex) {
-    MarkFailed("a varying is only written from the vertex stage");
+  if (ir.values[dst.base].kind != IRValueKind::Varying) {
+    MarkFailed("a varying store targets a value that is not a varying");
+    return;
+  }
+  std::string shapeError = {};
+  if (!TypeCheckAssign(ir.values[dst.base].type, dst.swizzle, ir.values[src].type, &shapeError)) {
+    MarkFailed("a varying store writes a value of another type: " + shapeError);
     return;
   }
   IRStatement statement = {};
