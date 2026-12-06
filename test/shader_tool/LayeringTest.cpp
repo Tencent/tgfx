@@ -29,6 +29,9 @@
 // Without the second rule the tool could start to depend on a runtime class, and with it on a GPU
 // context it has no use for. Without the first, a "constant" header could grow a dependency and
 // drag the same thing in through a side door.
+//
+// A second boundary sits inside the runtime and is checked here for the same reason: src/gpu/emit
+// spells the IR for the backends and reads it, so src/gpu/ir must never reach back into it.
 
 #include <algorithm>
 #include <filesystem>
@@ -147,6 +150,10 @@ bool IsThirdParty(const std::string& target) {
 
 std::string ToolDir() {
   return SourceDir + "/tools/shader_build_tool";
+}
+
+std::string IRDir() {
+  return SourceDir + "/src/gpu/ir";
 }
 
 }  // namespace
@@ -500,6 +507,28 @@ TEST(LayeringTest, NoSublayerPrints) {
     checked++;
   }
   EXPECT_GT(checked, 4u) << "the scan did not reach the sublayers";
+}
+
+// ---- The IR layer does not know the emitters ------------------------------------------------
+
+TEST(LayeringTest, TheIRLayerDoesNotIncludeTheEmitters) {
+  // src/gpu/emit holds the typed handles and the emission idioms; they read the IR, so the
+  // dependency runs one way. A file under src/gpu/ir that reached into emit/ would make the
+  // backend-neutral representation depend on the code that spells it for one backend, and the
+  // SPIR-V route would then drag the text route's idioms in with it.
+  size_t checked = 0;
+  for (const auto& file : FilesIn(IRDir(), {".cpp", ".h"})) {
+    for (const auto& include : IncludesOf(file)) {
+      if (include.system) {
+        continue;
+      }
+      EXPECT_NE(include.target.rfind("gpu/emit/", 0), 0u)
+          << NameOf(file) << " includes " << include.target
+          << "; the IR layer must stay free of the emitters that spell it";
+    }
+    checked++;
+  }
+  EXPECT_GT(checked, 4u) << "the scan did not reach the IR layer";
 }
 
 }  // namespace tgfx
