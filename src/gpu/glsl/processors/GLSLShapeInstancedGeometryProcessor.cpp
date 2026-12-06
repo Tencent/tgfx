@@ -21,10 +21,7 @@
 #include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
-namespace {
-constexpr char UV_MATRIX[] = "UVMatrix";
-constexpr char VIEW_MATRIX[] = "ViewMatrix";
-}  // namespace
+namespace {}  // namespace
 
 PlacementPtr<ShapeInstancedGeometryProcessor> ShapeInstancedGeometryProcessor::Make(
     BlockAllocator* allocator, int width, int height, AAType aa, bool hasColors,
@@ -44,10 +41,9 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   // The two matrices register here in the declaration order the hand-written registration used.
-  const auto uvMatrixUniform =
-      args.irBuilder->AddOpUniform(UV_MATRIX, SLType::Float3x3, ShaderStage::Vertex);
-  const auto viewMatrixUniform =
-      args.irBuilder->AddOpUniform(VIEW_MATRIX, SLType::Float3x3, ShaderStage::Vertex);
+  auto p = FVertexParameters::declare(args.irBuilder);
+  const auto uvMatrixUniform = p.UVMatrix.id();
+  const auto viewMatrixUniform = p.ViewMatrix.id();
 
   // UV transforms use the unshifted local coords ('local'): the mask texture and shader patterns
   // are local-space, only the device position takes the offset. The IR route computes the value
@@ -121,8 +117,10 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLShapeInstancedGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,
                                                   FPCoordTransformIter* transformIter) const {
-  vertexUniformData->setData(UV_MATRIX, uvMatrix);
-  vertexUniformData->setData(VIEW_MATRIX, viewMatrix);
+  FVertexParameters p = {};
+  p.UVMatrix = uvMatrix;
+  p.ViewMatrix = viewMatrix;
+  p.upload(vertexUniformData);
   // For instanced rendering, emitTransforms uses local coords directly. The coord transform
   // matrices only need the FP's own transform since uvMatrix already recovers local coords.
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);

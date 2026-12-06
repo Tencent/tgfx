@@ -44,9 +44,10 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The declaration order (Matrix, then Color) keeps the uniform block layout the hand-written
   // registration produced.
-  const auto matrixValue =
-      args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex);
-  const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+  auto vertexParams = FVertexParameters::declare(args.irBuilder);
+  auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
+  const auto matrixValue = vertexParams.Matrix.id();
+  const auto colorValue = fragmentParams.Color.id();
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
 
   emitTransforms(args, varyingHandler, ShaderVar(position));
@@ -89,8 +90,11 @@ void GLSLDefaultGeometryProcessor::setData(UniformData* vertexUniformData,
                                            UniformData* fragmentUniformData,
                                            FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(uvMatrix, vertexUniformData, transformIter);
-  fragmentUniformData->setData(
-      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
-  vertexUniformData->setData(MATRIX, viewMatrix);
+  FFragmentParameters fragmentParams = {};
+  fragmentParams.Color = {color.red, color.green, color.blue, color.alpha};
+  fragmentParams.upload(fragmentUniformData);
+  FVertexParameters vertexParams = {};
+  vertexParams.Matrix = viewMatrix;
+  vertexParams.upload(vertexUniformData);
 }
 }  // namespace tgfx

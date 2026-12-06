@@ -190,6 +190,34 @@ struct UniformField<IntSlot> {
   data->setData(TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)), TGFX_UNIFORM_NAME(pair));
 
 /**
+ * The vertex-stage sibling of TGFX_UNIFORM_STRUCT: the same table, declared in the vertex stage. A
+ * geometry processor carries uniforms in both stages -- its transform matrix in the vertex block and
+ * its colour in the fragment block -- so it declares one table per stage and uploads each into the
+ * matching UniformData.
+ */
+#define TGFX_VERTEX_UNIFORM_STRUCT(StructName, ...)             \
+  struct StructName {                                           \
+    struct Handles {                                            \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_HANDLE_FIELD, __VA_ARGS__) \
+    };                                                          \
+    TGFX_UNIFORM_EACH(TGFX_UNIFORM_DATA_FIELD, __VA_ARGS__)     \
+    static Handles declare(::tgfx::ProgramIRBuilder* ir) {      \
+      Handles handles = {};                                     \
+      TGFX_UNIFORM_EACH(TGFX_VERTEX_DECLARE, __VA_ARGS__)       \
+      return handles;                                           \
+    }                                                           \
+    void upload(::tgfx::UniformData* data) const {              \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_UPLOAD, __VA_ARGS__)       \
+    }                                                           \
+  };
+
+#define TGFX_VERTEX_DECLARE(pair)                                                \
+  handles.TGFX_UNIFORM_NAME(pair) = ::tgfx::Value<TGFX_UNIFORM_TAG(pair)>::Make( \
+      ir, ir->AddOpUniform(TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)),      \
+                           ::tgfx::TagTraits<TGFX_UNIFORM_TAG(pair)>::kType,     \
+                           ::tgfx::ShaderStage::Vertex));
+
+/**
  * Declares a processor's uniform table. Every element is (tag, field name) for one uniform or
  * (tag, field name, count) for an array uniform; the field name is the uniform name the IR
  * registers and the element order is the std140 block layout.

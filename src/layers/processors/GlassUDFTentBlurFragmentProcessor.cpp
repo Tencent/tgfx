@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 #include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
@@ -86,8 +86,9 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   // The kernel reads the radius and the step.
-  const auto radiusValue = FragmentUniform<Float1>(ir, GlassUDFTentBlurOp::Radius);
-  const auto stepValue = FragmentUniform<Float2>(ir, GlassUDFTentBlurOp::Step);
+  auto p = FParameters::declare(ir);
+  const auto radiusValue = p.Radius;
+  const auto stepValue = p.Step;
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
   const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
   const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;
@@ -150,9 +151,10 @@ void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformDa
   auto matrix = transform->getTotalMatrix();
   matrix.mapPoints(stepVectors, 2);
   Point step = stepVectors[1] - stepVectors[0];
-  fragmentUniformData->setData(GlassUDFTentBlurOp::Radius,
-                               field == GlassUDFField::Refraction ? fineRadius : coarseRadius);
-  fragmentUniformData->setData(GlassUDFTentBlurOp::Step, std::array<float, 2>{step.x, step.y});
+  FParameters p = {};
+  p.Radius = field == GlassUDFField::Refraction ? fineRadius : coarseRadius;
+  p.Step = {step.x, step.y};
+  p.upload(fragmentUniformData);
 }
 
 void GlassUDFTentBlurFragmentProcessor::onComputeProcessorKey(BytesKey* key) const {

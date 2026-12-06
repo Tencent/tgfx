@@ -39,8 +39,8 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
   // body only emits the transform, the RTAdjust mapping and the KLM varying store.
   auto varyingHandler = args.varyingHandler;
 
-  ValueID matrixUniform = INVALID_VALUE_ID;
-  { matrixUniform = args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex); }
+  auto p = FVertexParameters::declare(args.irBuilder);
+  const ValueID matrixUniform = p.Matrix.id();
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixUniform);
@@ -51,6 +51,8 @@ void GLSLStencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) cons
 void GLSLStencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData,
                                                            UniformData*,
                                                            FPCoordTransformIter*) const {
-  vertexUniformData->setData(MATRIX, viewMatrix);
+  FVertexParameters p = {};
+  p.Matrix = viewMatrix;
+  p.upload(vertexUniformData);
 }
 }  // namespace tgfx

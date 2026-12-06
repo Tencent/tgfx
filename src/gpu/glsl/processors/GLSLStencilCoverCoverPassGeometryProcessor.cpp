@@ -40,15 +40,15 @@ void GLSLStencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const 
   // wiring — when there are no FPs, the brush colour is the final colour.
   auto varyingHandler = args.varyingHandler;
 
-  ValueID matrixUniform = INVALID_VALUE_ID;
-  { matrixUniform = args.irBuilder->AddOpUniform(MATRIX, SLType::Float3x3, ShaderStage::Vertex); }
+  auto vertexParams = FVertexParameters::declare(args.irBuilder);
+  const ValueID matrixUniform = vertexParams.Matrix.id();
 
   emitTransforms(args, varyingHandler, ShaderVar(position));
 
   // Brush colour uniform — matches GLSLDefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.
-  ValueID colorUniform = INVALID_VALUE_ID;
-  { colorUniform = FragmentUniform(args.irBuilder, COLOR, SLType::Float4); }
+  auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
+  const ValueID colorUniform = fragmentParams.Color.id();
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.
@@ -67,8 +67,11 @@ void GLSLStencilCoverCoverPassGeometryProcessor::setData(
     UniformData* vertexUniformData, UniformData* fragmentUniformData,
     FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
-  vertexUniformData->setData(MATRIX, viewMatrix);
-  fragmentUniformData->setData(
-      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  FVertexParameters vertexParams = {};
+  vertexParams.Matrix = viewMatrix;
+  vertexParams.upload(vertexUniformData);
+  FFragmentParameters fragmentParams = {};
+  fragmentParams.Color = {color.red, color.green, color.blue, color.alpha};
+  fragmentParams.upload(fragmentUniformData);
 }
 }  // namespace tgfx

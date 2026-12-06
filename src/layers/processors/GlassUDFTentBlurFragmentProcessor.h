@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
@@ -66,12 +67,20 @@ class GlassUDFTentBlurFragmentProcessor : public FragmentProcessor {
 
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 
+ private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float1, Radius),
+                      (Float2, Step))
+  // clang-format on
+
  protected:
   GlassUDFTentBlurFragmentProcessor(PlacementPtr<FragmentProcessor> fineSource,
                                     PlacementPtr<FragmentProcessor> coarseSource, float fineRadius,
                                     float coarseRadius, GlassUDFBlurDirection direction,
                                     int maxRadius, bool inputIsPacked, GlassUDFField field);
-
 
   float fineRadius = 0.0f;
   float coarseRadius = 0.0f;
