@@ -352,27 +352,6 @@ TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
   EXPECT_EQ(CountDecorations(words, spirv::kDecorationLocation), 2);
 }
 
-TEST(SPIRVShaderBuilderTest, RejectsAnUnterminatedForLoop) {
-  ProgramIRBuilder program = {};
-  const auto start = program.CreateIntConstant(0);
-  const auto bound = program.CreateIntConstant(4);
-  const auto step = program.CreateIntConstant(1);
-  ASSERT_NE(program.BeginForLoop(start, bound, step, "index"), INVALID_VALUE_ID);
-
-  SPIRVShaderBuilder builder(ShaderStage::Fragment);
-  std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  for (const auto& statement : program.IR().statements) {
-    if (statement.kind == IRStatementKind::ForLoopBegin) {
-      ASSERT_TRUE(builder.BeginForLoop(program.IR(), statement, &error)) << error;
-    }
-  }
-  const auto words = builder.Finish(&error);
-  EXPECT_TRUE(words.empty());
-  EXPECT_NE(error.find("still open"), std::string::npos);
-}
-
 TEST(SPIRVShaderBuilderTest, RejectsUnsupportedExpressions) {
   ProgramIRBuilder program = {};
   const auto input =

@@ -126,16 +126,9 @@ class ProgramIRBuilder {
   /// written through StoreOutput so the output swizzle and the framebuffer target apply.
   void Assign(LValue dst, ValueID src);
 
-  /// Begins a runtime for loop: the statements pushed until the matching EndForLoop form the
-  /// loop body. Returns the counter, an int local scoped to the body and named counterName; the
-  /// loop runs while counter <= bound, stepping by step.
-  ValueID BeginForLoop(ValueID init, ValueID bound, ValueID step, const std::string& counterName);
-
-  /// Closes the innermost open BeginForLoop.
-  void EndForLoop();
-
   /// Opens a for loop whose end is bound to the scope: an early return between the calls cannot
-  /// leave an unmatched loop in the statement stream.
+  /// leave an unmatched loop in the statement stream. ForScope is the only way to open one, so the
+  /// statement stream can never carry an unmatched begin.
   class ForScope {
    public:
     ForScope(ProgramIRBuilder* builder, ValueID init, ValueID bound, ValueID step,
@@ -202,6 +195,14 @@ class ProgramIRBuilder {
   }
 
  private:
+  /// Begins a runtime for loop: the statements pushed until the matching EndForLoop form the
+  /// loop body. Returns the counter, an int local scoped to the body and named counterName; the
+  /// loop runs while counter <= bound, stepping by step. ForScope is the only caller.
+  ValueID BeginForLoop(ValueID init, ValueID bound, ValueID step, const std::string& counterName);
+
+  /// Closes the innermost open BeginForLoop. ForScope is the only caller.
+  void EndForLoop();
+
   ValueID AddExpr(IRExpr expr, const std::string& debugName = {});
 
   /// The uniform declaration that owns the value, or null when the value is not a uniform.
