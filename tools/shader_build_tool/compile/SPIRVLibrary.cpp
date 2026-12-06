@@ -415,8 +415,7 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(const std::string& wrapperSource
   if (error == nullptr) {
     return {};
   }
-  const auto compiled =
-      CompileGLSL(wrapperSource, ShaderStageType::Fragment, shaderName, 0, false, error);
+  const auto compiled = CompileGLSL(wrapperSource, ShaderStageType::Fragment, shaderName, 0, error);
   if (compiled.empty()) {
     return {};
   }

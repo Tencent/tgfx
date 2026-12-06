@@ -94,8 +94,8 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     if (glsl.empty()) {
       return false;
     }
-    const auto& spirv = compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog_msl",
-                                               moduleIndex++, false);
+    const auto& spirv =
+        compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog_msl", moduleIndex++);
     if (!spirv.success) {
       *error = "MSL section, " + entry.name + ": GLSL to SPIR-V: " + spirv.error;
       return false;

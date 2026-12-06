@@ -51,8 +51,8 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     if (glsl.empty()) {
       return false;
     }
-    const auto& spirv = compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog_hlsl",
-                                               moduleIndex++, false);
+    const auto& spirv =
+        compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog_hlsl", moduleIndex++);
     if (!spirv.success) {
       *error = "HLSL section, " + entry.name + ": GLSL to SPIR-V: " + spirv.error;
       return false;

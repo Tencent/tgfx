@@ -1,4 +1,4 @@
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
@@ -9,154 +9,100 @@
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  Unless required by applicable law or agreed to in writing, software distributed under
-//  the license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-//  KIND, either express or implied. see the license for the specific language governing
-//  permissions and limitations under the license.
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
 //
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "StageCompiler.h"
-#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace tgfx {
+namespace {
 
-StageCompiler::StageCompiler(StageCache* persistentCache) : persistentCache(persistentCache) {
+// The reuse key of one stage: the kind of work, the stage, the name the compiler receives, and the
+// exact input. A NUL separator keeps two different inputs from ever producing one key, since no
+// field of the shader sources contains it.
+std::string TextKey(const char* kind, ShaderStageType stage, const std::string& name,
+                    const std::string& source) {
+  std::string key = kind;
+  key += '\0';
+  key += std::to_string(static_cast<int>(stage));
+  key += '\0';
+  key += name;
+  key += '\0';
+  key += source;
+  return key;
 }
 
+std::string ModuleKey(const char* kind, ShaderStageType stage, const std::vector<uint32_t>& spirv) {
+  std::string key = kind;
+  key += '\0';
+  key += std::to_string(static_cast<int>(stage));
+  key += '\0';
+  key.append(reinterpret_cast<const char*>(spirv.data()), spirv.size() * sizeof(uint32_t));
+  return key;
+}
+
+}  // namespace
+
 const SpirvStage& StageCompiler::compileSpirv(const std::string& source, ShaderStageType stage,
-                                              const std::string& shaderName, uint32_t variantIndex,
-                                              bool optimize) {
-  const char* kind = optimize ? "spirv-optimized" : "spirv";
-  auto& stats = persistentCache->stats(kind);
-  stats.requests++;
+                                              const std::string& shaderName,
+                                              uint32_t variantIndex) {
   // shaderc receives shaderName_variant_N as the input file name, so it is part of the input.
-  auto key = StageCacheKey(kind, persistentCache->toolIdentity())
-                 .add(shaderName + "_variant_" + std::to_string(variantIndex))
-                 .add(static_cast<uint64_t>(stage))
-                 .add(static_cast<uint64_t>(optimize))
-                 .add(source)
-                 .finish();
+  auto key =
+      TextKey("spirv", stage, shaderName + "_variant_" + std::to_string(variantIndex), source);
   auto it = spirvCache.find(key);
   if (it != spirvCache.end()) {
-    stats.memoryHits++;
     return it->second;
   }
-  SpirvStage entry;
-  std::vector<uint8_t> payload;
-  if (persistentCache->load(key, &payload, &stats) && payload.size() % 4 == 0) {
-    entry.success = true;
-    entry.spirv.resize(payload.size() / 4);
-    std::memcpy(entry.spirv.data(), payload.data(), payload.size());
-  } else {
-    stats.executed++;
-    entry.spirv = CompileGLSL(source, stage, shaderName, variantIndex, optimize, &entry.error);
-    entry.success = !entry.spirv.empty();
-    if (entry.success) {
-      auto* bytes = reinterpret_cast<const uint8_t*>(entry.spirv.data());
-      persistentCache->store(key, std::vector<uint8_t>(bytes, bytes + entry.spirv.size() * 4),
-                             &stats);
-    }
-  }
+  SpirvStage entry = {};
+  entry.spirv = CompileGLSL(source, stage, shaderName, variantIndex, &entry.error);
+  entry.success = !entry.spirv.empty();
   return spirvCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 
 const TextStage& StageCompiler::compileWgsl(const std::string& source, ShaderStageType stage,
                                             const std::string& shaderName, uint32_t variantIndex) {
-  auto key = StageCacheKey("wgsl", persistentCache->toolIdentity())
-                 .add(shaderName + "_variant_" + std::to_string(variantIndex))
-                 .add(static_cast<uint64_t>(stage))
-                 .add(source)
-                 .finish();
-  auto& stats = persistentCache->stats("wgsl");
-  stats.requests++;
+  auto key =
+      TextKey("wgsl", stage, shaderName + "_variant_" + std::to_string(variantIndex), source);
   auto it = wgslCache.find(key);
-  if (it == wgslCache.end()) {
-    TextStage entry;
-    std::vector<uint8_t> payload;
-    if (persistentCache->load(key, &payload, &stats)) {
-      entry.success = true;
-      entry.text.assign(payload.begin(), payload.end());
-    } else {
-      stats.executed++;
-      entry.text = CompileGLSLToWGSL(source, stage, shaderName, variantIndex, &entry.error);
-      entry.success = !entry.text.empty();
-      if (entry.success) {
-        persistentCache->store(key, std::vector<uint8_t>(entry.text.begin(), entry.text.end()),
-                               &stats);
-      }
-    }
-    it = wgslCache.emplace(std::move(key), std::move(entry)).first;
-  } else {
-    stats.memoryHits++;
+  if (it != wgslCache.end()) {
+    return it->second;
   }
-  return it->second;
+  TextStage entry = {};
+  entry.text = CompileGLSLToWGSL(source, stage, shaderName, variantIndex, &entry.error);
+  entry.success = !entry.text.empty();
+  return wgslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 
 const TextStage& StageCompiler::translateMSL(const std::vector<uint32_t>& spirv,
                                              ShaderStageType stage) {
-  // The translation input is the whole module plus the stage; the key carries the tool identity
-  // exactly like compileSpirv, so a rebuild of SPIRV-Cross invalidates the stored text instead of
-  // resurfacing a translation the new code would not produce.
-  auto key = StageCacheKey("msl", persistentCache->toolIdentity())
-                 .add(static_cast<uint64_t>(stage))
-                 .add(spirv.data(), spirv.size() * sizeof(uint32_t))
-                 .finish();
-  auto& stats = persistentCache->stats("msl");
-  stats.requests++;
+  auto key = ModuleKey("msl", stage, spirv);
   auto it = mslCache.find(key);
   if (it != mslCache.end()) {
-    stats.memoryHits++;
     return it->second;
   }
   TextStage entry = {};
-  std::vector<uint8_t> payload;
-  if (persistentCache->load(key, &payload, &stats)) {
-    entry.text.assign(payload.begin(), payload.end());
-    entry.success = !entry.text.empty();
-  } else {
-    stats.executed++;
-    entry.text = TranslateToMSL(spirv, stage, &entry.error);
-    entry.success = !entry.text.empty();
-    if (entry.success) {
-      persistentCache->store(key, std::vector<uint8_t>(entry.text.begin(), entry.text.end()),
-                             &stats);
-    }
-  }
+  entry.text = TranslateToMSL(spirv, stage, &entry.error);
+  entry.success = !entry.text.empty();
   return mslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 
 const TextStage& StageCompiler::translateHLSL(const std::vector<uint32_t>& spirv,
                                               ShaderStageType stage) {
-  // Same key shape as translateMSL: the translation input is the whole module plus the stage.
-  auto key = StageCacheKey("hlsl", persistentCache->toolIdentity())
-                 .add(static_cast<uint64_t>(stage))
-                 .add(spirv.data(), spirv.size() * sizeof(uint32_t))
-                 .finish();
-  auto& stats = persistentCache->stats("hlsl");
-  stats.requests++;
+  auto key = ModuleKey("hlsl", stage, spirv);
   auto it = hlslCache.find(key);
   if (it != hlslCache.end()) {
-    stats.memoryHits++;
     return it->second;
   }
   TextStage entry = {};
-  std::vector<uint8_t> payload;
-  if (persistentCache->load(key, &payload, &stats)) {
-    entry.text.assign(payload.begin(), payload.end());
-    entry.success = !entry.text.empty();
-  } else {
-    stats.executed++;
-    entry.text = TranslateToHLSL(spirv, stage, &entry.error);
-    entry.success = !entry.text.empty();
-    if (entry.success) {
-      persistentCache->store(key, std::vector<uint8_t>(entry.text.begin(), entry.text.end()),
-                             &stats);
-    }
-  }
+  entry.text = TranslateToHLSL(spirv, stage, &entry.error);
+  entry.success = !entry.text.empty();
   return hlslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 

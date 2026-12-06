@@ -23,7 +23,6 @@
 #include <string>
 #include <vector>
 #include "compile/ShaderCompiler.h"
-#include "compile/StageCache.h"
 
 namespace tgfx {
 
@@ -35,10 +34,7 @@ namespace tgfx {
 //                   |
 //           StageCompiler (this layer)
 //            /              \
-//   ShaderCompiler        StageCache  (the vendors sit below ShaderCompiler)
-//
-// The persistent cache is injected, never reached through global state, so every part of the
-// layer can be tested on its own.
+//   ShaderCompiler        (the vendors sit below ShaderCompiler)
 
 /// A compiled SPIR-V stage: spirv holds the module words on success, error names the failure.
 struct SpirvStage {
@@ -59,11 +55,10 @@ struct TextStage {
 // outside it can compile anything, which is what keeps the caching single-sourced. Each returns
 // an empty result on failure and names the failed step through *error.
 
-/// Compiles GLSL source (already with #defines prepended) to SPIR-V using shaderc. When
-/// optimize is true, applies performance-level optimization to reduce SPIR-V size.
+/// Compiles GLSL source (already with #defines prepended) to SPIR-V using shaderc.
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
                                   const std::string& shaderName, uint32_t variantIndex,
-                                  bool optimize, std::string* error);
+                                  std::string* error);
 
 /// Translates SPIR-V binary to Metal Shading Language via spirv-cross.
 std::string TranslateToMSL(const std::vector<uint32_t>& spirv, ShaderStageType stage,
@@ -87,22 +82,18 @@ std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
                               std::string* error);
 
 /// Owns the reuse of compiled stages of one build. Every expensive compilation (GLSL to SPIR-V,
-/// the optimized Vulkan SPIR-V, MSL to metallib, GLSL to WGSL) is looked up by a key built from
-/// everything that feeds it: the exact text the compiler receives, the stage, the compiler
-/// options, and the identity of this tool (see StageCacheKey). The memory layer removes the
-/// repeats within one run, such as a vertex permutation shared by many fragment variants; the
-/// persistent layer (the injected StageCache) lets a later run skip every stage whose inputs did
-/// not change. Failures are only remembered for this run.
+/// GLSL to WGSL, SPIR-V to MSL, SPIR-V to HLSL) is looked up by a key built from everything that
+/// feeds it: the exact text the compiler receives, the stage, and the compiler options. The reuse
+/// spans one run only, which is where the repeats are: a vertex permutation shared by many
+/// fragment variants, and one module translated for several consumers. Failures are remembered
+/// for this run too, so a stage that cannot compile is attempted once.
 class StageCompiler {
  public:
-  /// persistentCache may be unopened (memory-only, the --no-cache mode) but must outlive the
-  /// compiler.
-  explicit StageCompiler(StageCache* persistentCache);
+  StageCompiler() = default;
 
   /// Compiles one GLSL stage to SPIR-V, reusing a previous compilation of the same inputs.
   const SpirvStage& compileSpirv(const std::string& source, ShaderStageType stage,
-                                 const std::string& shaderName, uint32_t variantIndex,
-                                 bool optimize);
+                                 const std::string& shaderName, uint32_t variantIndex);
 
   /// Translates GLSL to WGSL, reusing a previous translation of the same inputs.
   const TextStage& compileWgsl(const std::string& source, ShaderStageType stage,
@@ -118,15 +109,7 @@ class StageCompiler {
   const TextStage& translateHLSL(const std::vector<uint32_t>& spirv, ShaderStageType stage);
 
  private:
-  struct BlobStage {
-    bool success = false;
-    std::vector<uint8_t> bytes;
-    std::string error;
-  };
-
-  StageCache* persistentCache = nullptr;
   std::map<std::string, SpirvStage> spirvCache;
-  std::map<std::string, BlobStage> blobCache;
   std::map<std::string, TextStage> wgslCache;
   std::map<std::string, TextStage> mslCache;
   std::map<std::string, TextStage> hlslCache;

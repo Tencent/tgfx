@@ -49,18 +49,6 @@ class GlobalCache {
   explicit GlobalCache(Context* context);
 
   /**
-   * Returns a shared 1x1 white texture used to pad texture bindings a precompiled kernel declares
-   * but the draw does not supply (e.g. an absent device mask). The guarded shader path never
-   * samples it, so the content is irrelevant.
-   */
-  std::shared_ptr<Texture> getOrCreateDummyTexture();
-
-  /**
-   * Returns the sampler paired with the dummy padding texture.
-   */
-  std::shared_ptr<Sampler> getOrCreateDummySampler();
-
-  /**
    * Finds a program in the cache by its key. Returns nullptr if no program is found. The program
    * will be kept alive for the lifetime of the GlobalCache.
    */
@@ -122,25 +110,6 @@ class GlobalCache {
   }
 
   /**
-   * Resets program request and creation counters without changing cached programs.
-   */
-  void resetProgramStats() {
-    _programStats = {};
-  }
-
-  /**
-   * Pauses program-creation counting. Test reference renders use this so they do not dilute the
-   * cold AOT hit rate, which is meant to reflect production coverage only.
-   */
-  void setProgramStatsPaused(bool paused) {
-    _programStatsPaused.store(paused, std::memory_order_relaxed);
-  }
-
-  bool programStatsPaused() const {
-    return _programStatsPaused.load(std::memory_order_relaxed);
-  }
-
-  /**
    * Returns a texture that represents a gradient created from the specified colors and positions.
    */
   std::shared_ptr<TextureProxy> getGradient(const Color* colors, const float* positions, int count);
@@ -167,19 +136,6 @@ class GlobalCache {
    */
   std::shared_ptr<GPUBufferProxy> getHairlineQuadIndexBuffer();
 
-  /**
-   * Finds a static resource in the cache by its unique key. Returns nullptr if no resource is found.
-   * The resource will be kept alive for the lifetime of the GlobalCache.
-   */
-  std::shared_ptr<Resource> findStaticResource(const UniqueKey& uniqueKey);
-
-  /**
-   * Adds a static resource to the cache. If a resource with the same unique key already exists,
-   * it will be replaced with the new resource. The resource will be kept alive for the lifetime of
-   * the GlobalCache.
-   */
-  void addStaticResource(const UniqueKey& uniqueKey, std::shared_ptr<Resource> resource);
-
  private:
   struct GradientTexture {
     GradientTexture(std::shared_ptr<TextureProxy> textureProxy, BytesKey gradientKey)
@@ -203,13 +159,10 @@ class GlobalCache {
   std::shared_ptr<GPUBufferProxy> getRoundStrokeIndexBuffer(bool antialias);
 
   Context* context = nullptr;
-  std::shared_ptr<Texture> dummyTexture = nullptr;
-  std::shared_ptr<Sampler> dummySampler = nullptr;
   std::list<Program*> programLRU = {};
   BytesKeyMap<std::shared_ptr<Program>> programMap = {};
   std::unordered_set<BytesKey, BytesKeyHasher> failedProgramKeys = {};
   ProgramCacheStats _programStats = {};
-  std::atomic<bool> _programStatsPaused{false};
   std::list<GradientTexture*> gradientLRU = {};
   BytesKeyMap<std::unique_ptr<GradientTexture>> gradientTextures = {};
   std::shared_ptr<GPUBufferProxy> aaQuadIndexBuffer = nullptr;
@@ -226,7 +179,6 @@ class GlobalCache {
   std::shared_ptr<GPUBufferProxy> hairlineLineIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> hairlineQuadIndexBuffer = nullptr;
 
-  ResourceKeyMap<std::shared_ptr<Resource>> staticResources = {};
   static constexpr size_t INITIAL_UNIFORM_PACKET_COUNT = 1;
   std::vector<UniformBufferPacket> uniformBufferPool = {};
   UniformBufferPacket* activePacket = nullptr;

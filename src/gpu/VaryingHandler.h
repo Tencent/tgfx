@@ -18,10 +18,9 @@
 
 #pragma once
 
-#include <vector>
+#include <string>
 #include "gpu/ShaderVar.h"
 #include "gpu/SLType.h"
-#include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIR.h"
 #include "tgfx/gpu/ShaderStage.h"
 
@@ -30,20 +29,12 @@ class ProgramBuilder;
 
 class Varying {
  public:
-  const std::string& fsIn() const {
-    return _name;
-  }
-
   const std::string& name() const {
     return _name;
   }
 
   SLType type() const {
     return _type;
-  }
-
-  VaryingID id() const {
-    return _id;
   }
 
   /// The IR value this varying reads and writes: one id serves both stages, so the vertex
@@ -59,7 +50,6 @@ class Varying {
  private:
   SLType _type = SLType::Void;
   std::string _name;
-  VaryingID _id = INVALID_VARYING;
   ValueID _value = INVALID_VALUE_ID;
   bool _isFlat = false;
 
@@ -71,13 +61,9 @@ class VaryingHandler {
   explicit VaryingHandler(ProgramBuilder* program) : programBuilder(program) {
   }
 
-  virtual ~VaryingHandler() = default;
-
   Varying addVarying(const std::string& name, SLType type, bool isFlat = false);
 
  private:
-  std::vector<Varying> varyings;
-
   // This is not owned by the class
   ProgramBuilder* programBuilder;
 };

@@ -293,7 +293,6 @@ class FragmentProcessor : public Processor {
    * Called when the program stage should insert its code into the shaders. The code in each shader
    * will be in its own block ({}) and so locally scoped names will not collide across stages.
    */
-  /// True when this processor only knows how to emit GLSL text (no IR branch yet); the program
   virtual void emitCode(EmitArgs& args) const = 0;
 
   /**

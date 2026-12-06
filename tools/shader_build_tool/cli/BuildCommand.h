@@ -39,9 +39,6 @@ struct BuildOptions {
   /// The languages the library bundle carries (--library-languages, comma separated). "glsl" is
   /// always written; "msl" adds the Metal section, which needs the compiler to translate.
   std::string libraryLanguages = "glsl";
-  /// The operator name to describe (--describe <name>): the tool prints the operator's card to
-  /// stdout and exits without writing any bundle.
-  std::string describeOperator;
 };
 
 /// One parameter of a declared operator, derived from the .inc signature. Every parameter is an
@@ -79,15 +76,13 @@ bool CollectOperatorSignatures(const std::string& shaderDir,
                                std::vector<OperatorSignature>* signatures, std::string* error);
 
 /// Generates the typed C++ glue from the collected signatures: the operator id enum sorted by
-/// name (GeneratedOperatorIDs.h), the description declarations and table
-/// (GeneratedOperatorManifest.h/.cpp), and one <Op> class per operator whose Emit takes the IR
-/// builder (GeneratedOperators.h/.cpp). The manifest header carries no builder dependency, so the
-/// IR layer can read the table without pulling in producer glue. The output is deterministic:
-/// unchanged input rewrites identical bytes.
+/// name (GeneratedOperatorIDs.h) and the runtime description declarations and table
+/// (GeneratedOperatorManifest.h and GeneratedOperators.cpp). The manifest header carries no
+/// builder dependency, so the IR layer can read the table without pulling in producer glue. The
+/// output is deterministic: unchanged input rewrites identical bytes.
 bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
-                             const std::string& outHeader, const std::string& outSource,
-                             const std::string& outIdsHeader, const std::string& outManifestHeader,
-                             std::string* error);
+                             const std::string& outSource, const std::string& outIdsHeader,
+                             const std::string& outManifestHeader, std::string* error);
 
 /**
  * Generates the typed glue header (GeneratedOps.gen.h): one <Op>Op struct per operator carrying the
@@ -102,11 +97,6 @@ bool WriteGeneratedOpsHeader(const std::vector<OperatorSignature>& signatures,
 /// The usage text, one entry per option ParseArgs accepts. Returned rather than printed so a test
 /// can assert the documented options and the parser agree (see test/shader_tool/CliTest.cpp).
 std::string UsageText();
-
-/// Prints the operator card (source .inc, signature with parameter roles, stage, uniform names)
-/// the --describe option asks for. Returns false with an error listing the known operators when
-/// the name is unknown under the shader directory.
-bool DescribeOperator(const std::string& shaderDir, const std::string& opName, std::string* error);
 
 /// Writes UsageText() to stderr.
 void PrintUsage();

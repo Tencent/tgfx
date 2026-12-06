@@ -19,7 +19,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPorterDuffXferProcessor.h"
-#include "GeneratedOperators.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
@@ -151,8 +150,8 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     // The IR route carries the whole blend: the named chain values, the coefficient-mode primary
     // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
     // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
-    // destination. The text tail below stays for the dual-source coefficient modes.
-    // The chain values arrive as ids; the guard above already rejected the invalid ones.
+    // destination. The chain values arrive as ids; the guard above already rejected the invalid
+    // ones.
     const auto srcValue = args.inputColorValue;
     const auto covValue = args.inputCoverageValue;
     // The text route's zero-coverage early-out: the discard tests the coverage chain, never the

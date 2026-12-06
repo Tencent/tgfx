@@ -45,14 +45,13 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
     return false;
   }
   const std::filesystem::path outputPath(outPath);
-  const std::filesystem::path operatorHeader = outputPath.parent_path() / "GeneratedOperators.h";
   const std::filesystem::path operatorSource = outputPath.parent_path() / "GeneratedOperators.cpp";
   const std::filesystem::path operatorIds = outputPath.parent_path() / "GeneratedOperatorIDs.h";
   const std::filesystem::path operatorManifest =
       outputPath.parent_path() / "GeneratedOperatorManifest.h";
   const std::filesystem::path opsHeader = outputPath.parent_path() / "GeneratedOps.gen.h";
-  return WriteGeneratedOperators(signatures, operatorHeader.string(), operatorSource.string(),
-                                 operatorIds.string(), operatorManifest.string(), error) &&
+  return WriteGeneratedOperators(signatures, operatorSource.string(), operatorIds.string(),
+                                 operatorManifest.string(), error) &&
          WriteGeneratedOpsHeader(signatures, opsHeader.string(), error);
 }
 

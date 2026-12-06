@@ -20,7 +20,6 @@
 #include <string>
 #include "MetalGPU.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderInterface.h"
 
 namespace tgfx {
 
@@ -38,7 +37,7 @@ std::shared_ptr<MetalShaderModule> MetalShaderModule::Make(
 }
 
 MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : VaryingShaderModule(ExtractModuleVaryingDecls(descriptor), {}), _stage(descriptor.stage) {
+    : VaryingShaderModule({}), _stage(descriptor.stage) {
   // Precompiled artifacts and native formats carry no parseable GLSL for the runtime slot
   // collection to scan, so the block bindings arrive via the descriptor.
   setUniformSlots(descriptor.uniformSlots);

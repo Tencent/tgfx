@@ -61,20 +61,6 @@ GlobalCache::GlobalCache(Context* context) : context(context) {
   activePacket = &uniformBufferPool[0];
 }
 
-std::shared_ptr<Texture> GlobalCache::getOrCreateDummyTexture() {
-  if (dummyTexture == nullptr) {
-    dummyTexture = context->gpu()->createTexture(TextureDescriptor(1, 1, PixelFormat::RGBA_8888));
-  }
-  return dummyTexture;
-}
-
-std::shared_ptr<Sampler> GlobalCache::getOrCreateDummySampler() {
-  if (dummySampler == nullptr) {
-    dummySampler = context->gpu()->createSampler({});
-  }
-  return dummySampler;
-}
-
 std::shared_ptr<Program> GlobalCache::findProgram(const BytesKey& programKey) {
   _programStats.requests++;
   auto result = programMap.find(programKey);
@@ -255,9 +241,6 @@ void GlobalCache::clearPrograms() {
 
 void GlobalCache::onDeviceLost() {
   clearPrograms();
-  // The dummy objects were created on the lost device; the next draw rebuilds them.
-  dummyTexture = nullptr;
-  dummySampler = nullptr;
 }
 
 std::shared_ptr<TextureProxy> GlobalCache::getGradient(const Color* colors, const float* positions,
@@ -481,19 +464,6 @@ std::shared_ptr<GPUBufferProxy> GlobalCache::getRRectIndexBuffer(bool stroke, AA
     indexBuffer = context->proxyProvider()->createIndexBufferProxy(std::move(provider));
   }
   return indexBuffer;
-}
-
-std::shared_ptr<Resource> GlobalCache::findStaticResource(const UniqueKey& uniqueKey) {
-  auto result = staticResources.find(uniqueKey);
-  return result != staticResources.end() ? result->second : nullptr;
-}
-
-void GlobalCache::addStaticResource(const UniqueKey& uniqueKey,
-                                    std::shared_ptr<Resource> resource) {
-  if (uniqueKey.empty()) {
-    return;
-  }
-  staticResources[uniqueKey] = std::move(resource);
 }
 
 // clang-format off

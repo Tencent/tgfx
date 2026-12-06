@@ -17,32 +17,14 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "compile/ShaderCompiler.h"
-#include <algorithm>
-#include <atomic>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <fstream>
-#include <iterator>
 #include <regex>
 #include <string>
 #include <vector>
-#if !defined(_WIN32)
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#include <cerrno>
-extern char** environ;
-#endif
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 #include <shaderc/shaderc.hpp>
 #include <spirv_hlsl.hpp>
 #include <spirv_msl.hpp>
 #include <spirv_parser.hpp>
-#endif
-#ifdef TGFX_SHADER_TOOL_HAS_D3DCOMPILER
-#include <d3dcompiler.h>
 #endif
 #include "compile/WebGPUDialect.h"
 #ifdef TGFX_SHADER_TOOL_HAS_TINT
@@ -51,27 +33,6 @@ extern char** environ;
 #endif
 
 namespace tgfx {
-
-std::string PrependDefines(const std::string& source, const std::vector<std::string>& defines) {
-  std::string prefix;
-  for (const auto& def : defines) {
-    auto eq = def.find('=');
-    if (eq != std::string::npos) {
-      prefix += "#define " + def.substr(0, eq) + " " + def.substr(eq + 1) + "\n";
-    } else {
-      prefix += "#define " + def + "\n";
-    }
-  }
-  // Insert defines after the #version line. Search for it since the file may start with comments.
-  auto versionPos = source.find("#version");
-  if (versionPos != std::string::npos) {
-    auto versionEnd = source.find('\n', versionPos);
-    if (versionEnd != std::string::npos) {
-      return source.substr(0, versionEnd + 1) + prefix + source.substr(versionEnd + 1);
-    }
-  }
-  return prefix + source;
-}
 
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std::string* error) {
@@ -103,11 +64,13 @@ constexpr auto SPIRV_TARGET_ENV = shaderc_env_version_vulkan_1_0;
 
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
                                   const std::string& shaderName, uint32_t variantIndex,
-                                  bool optimize, std::string* error) {
+                                  std::string* error) {
   shaderc::Compiler compiler;
   shaderc::CompileOptions options;
-  options.SetOptimizationLevel(optimize ? shaderc_optimization_level_performance
-                                        : shaderc_optimization_level_zero);
+  // The library bundle slices the translation by function; an optimized module inlines the catalog
+  // function into the dummy entry and the slice loses its name. Zero keeps every function as
+  // written, which both the library slicing and the runtime call sites rely on.
+  options.SetOptimizationLevel(shaderc_optimization_level_zero);
   options.SetTargetEnvironment(shaderc_target_env_vulkan, SPIRV_TARGET_ENV);
 
   auto shaderKind =
@@ -269,10 +232,9 @@ std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std
 
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
                                   const std::string& shaderName, uint32_t variantIndex,
-                                  bool optimize, std::string* error) {
+                                  std::string* error) {
   (void)source;
   (void)stage;
-  (void)optimize;
   *error = "[" + shaderName + " variant " + std::to_string(variantIndex) +
            "] GLSL compilation is unavailable: this build links no shader translator";
   return {};
@@ -362,7 +324,7 @@ std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
   return std::move(wgslResult->wgsl);
 #else
   // Unreachable in practice: the CMake wiring defines TGFX_SHADER_TOOL_HAS_TINT exactly when
-  // "webgpu" can appear in --backends. Kept explicit so a misconfigured build fails loudly
+  // "wgsl" can appear in --library-languages. Kept explicit so a misconfigured build fails loudly
   // instead of silently emitting an empty WebGPU bundle.
   (void)source;
   (void)stage;
@@ -370,12 +332,6 @@ std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
       errorPrefix + "WebGPU translation is unavailable: build with -DTGFX_BUILD_WEBGPU_BUNDLE=ON";
   return {};
 #endif
-}
-
-std::string HLSLCompilerFingerprint() {
-  // The runtime compiles the HLSL text itself, so the digest only states the fixed flags the
-  // backend passes; there is no offline bytecode form to distinguish.
-  return "compile=D3DCompile strictness|optimization_level3 entry=main";
 }
 
 }  // namespace tgfx

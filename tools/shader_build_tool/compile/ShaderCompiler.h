@@ -30,13 +30,6 @@ enum class ShaderStageType { Vertex, Fragment };
 // moved to compile/StageCompiler.h: they are private to the compile sublayer, and StageCompiler
 // is their only caller.
 
-/// Describes how the d3d12 payload is produced. Part of the profile's source digest, so changing
-/// the compiler invocation rebuilds the bundle. The bundle always carries HLSL source.
-std::string HLSLCompilerFingerprint();
-
-/// Prepends #define directives to shader source from a list of "NAME=value" strings.
-std::string PrependDefines(const std::string& source, const std::vector<std::string>& defines);
-
 /// Runs the standard GLSL preprocessor (shaderc) over the source: macros are expanded, every
 /// conditional block is resolved, comments are dropped, and the #line directives it emits are
 /// removed. #version, #extension and #pragma lines are kept. Returns an empty string and sets

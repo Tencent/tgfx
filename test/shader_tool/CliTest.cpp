@@ -58,27 +58,13 @@ std::vector<std::string> DocumentedOptions(const std::string& usage) {
   return names;
 }
 
-// The argument a documented option needs to parse: the ones that validate their value get a legal
-// one, everything else takes a placeholder. A flag ignores the placeholder and then fails on it as
-// an unknown argument, which is what the caller's second attempt without a value covers.
-std::string SampleValue(const std::string& name) {
-  if (name == "--d3d12-shader-format") {
-    return "dxbc";
-  }
-  if (name == "--metal-sdk") {
-    return "macosx";
-  }
-  if (name == "--metal-min-os") {
-    return "15.0";
-  }
-  return "x";
-}
-
-// Whether ParseArgs accepts the option, alone or with a sample value.
+// Whether ParseArgs accepts the option, alone or with a sample value. No option validates its
+// value, so every one takes the same placeholder; a flag ignores the placeholder and then fails on
+// it as an unknown argument, which is what the caller's second attempt without a value covers.
 bool Parses(const std::string& name, bool withValue) {
   std::vector<std::string> storage = {"shader_build_tool", name};
   if (withValue) {
-    storage.push_back(SampleValue(name));
+    storage.push_back("x");
   }
   std::vector<char*> argv = {};
   argv.reserve(storage.size());
@@ -114,7 +100,6 @@ TEST(CliTest, TheBuildOptionsAreDocumented) {
   EXPECT_NE(usage.find("--shader-dir"), std::string::npos);
   EXPECT_NE(usage.find("--library-bundle"), std::string::npos);
   EXPECT_NE(usage.find("--library-languages"), std::string::npos);
-  EXPECT_NE(usage.find("--describe"), std::string::npos);
 }
 
 }  // namespace tgfx

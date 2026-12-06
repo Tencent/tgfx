@@ -22,7 +22,6 @@
 #include <utility>
 #include "D3D12GPU.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderInterface.h"
 
 namespace tgfx {
 
@@ -71,7 +70,7 @@ std::shared_ptr<D3D12ShaderModule> D3D12ShaderModule::Make(
 }
 
 D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : VaryingShaderModule(ExtractModuleVaryingDecls(descriptor), {}), _stage(descriptor.stage) {
+    : VaryingShaderModule({}), _stage(descriptor.stage) {
   // Unused: the module only needs the device for resource bookkeeping.
   (void)gpu;
   setUniformSlots(descriptor.uniformSlots);

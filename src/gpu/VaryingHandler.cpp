@@ -18,6 +18,7 @@
 
 #include "VaryingHandler.h"
 #include <string>
+#include <utility>
 #include "ProgramBuilder.h"
 
 namespace tgfx {
@@ -25,12 +26,9 @@ Varying VaryingHandler::addVarying(const std::string& name, SLType type, bool is
   Varying varying;
   varying._type = type;
   varying._name = programBuilder->nameVariable(name);
-  varying._id = static_cast<VaryingID>(varyings.size());
   varying._isFlat = isFlat;
-  const auto value = programBuilder->registerVarying(varying._name, type, isFlat);
-  varying._value = value;
-  varyings.push_back(std::move(varying));
-  return varyings.back();
+  varying._value = programBuilder->registerVarying(varying._name, type, isFlat);
+  return varying;
 }
 
 }  // namespace tgfx

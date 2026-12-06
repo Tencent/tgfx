@@ -193,36 +193,21 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 2u);
 
-  const auto headerPath = root / "GeneratedOperators.h";
   const auto sourcePath = root / "GeneratedOperators.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
   const auto manifestPath = root / "GeneratedOperatorManifest.h";
-  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), manifestPath.string(), &error))
+  ASSERT_TRUE(WriteGeneratedOperators(signatures, sourcePath.string(), idsPath.string(),
+                                      manifestPath.string(), &error))
       << error;
-
-  std::ifstream headerFile(headerPath);
-  std::string header((std::istreambuf_iterator<char>(headerFile)),
-                     std::istreambuf_iterator<char>());
-  // The call glue is hand-written per operator in src/gpu/ops; the generator emits only the
-  // operator card, the id enum, the parameter tables and the manifest.
-  EXPECT_EQ(header.find("struct GlueConstColorOp {"), std::string::npos);
-  EXPECT_EQ(header.find("static ValueID Emit("), std::string::npos);
-  EXPECT_NE(header.find("///   vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb)"),
-            std::string::npos);
-  EXPECT_EQ(header.find("Uniforms"), std::string::npos);
-  EXPECT_EQ(header.find("EnsureUniforms"), std::string::npos);
 
   std::ifstream sourceFile(sourcePath);
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
                      std::istreambuf_iterator<char>());
-  EXPECT_NE(source.find("kGeneratedOperators[]"), std::string::npos);
   EXPECT_NE(source.find("OperatorID::GlueConstColor,"), std::string::npos);
   EXPECT_NE(source.find("OperatorID::GlueLuma,"), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyLuma\""), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyConstColor\""), std::string::npos);
-  EXPECT_NE(source.find("kGlueLumaParams[]"), std::string::npos);
-  EXPECT_NE(source.find("const uint32_t kGeneratedOperatorCount = 2;"), std::string::npos);
+  EXPECT_NE(source.find("const uint32_t kGeneratedOperatorDescCount = 2;"), std::string::npos);
   EXPECT_EQ(source.find("::Emit("), std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
   EXPECT_EQ(source.find("setData"), std::string::npos);
@@ -240,18 +225,13 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
 
-  const auto headerPath = root / "GeneratedOperators.h";
   const auto sourcePath = root / "GeneratedOperators.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
   const auto manifestPath = root / "GeneratedOperatorManifest.h";
-  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), manifestPath.string(), &error))
+  ASSERT_TRUE(WriteGeneratedOperators(signatures, sourcePath.string(), idsPath.string(),
+                                      manifestPath.string(), &error))
       << error;
 
-  std::ifstream headerFile(headerPath);
-  std::string header((std::istreambuf_iterator<char>(headerFile)),
-                     std::istreambuf_iterator<char>());
-  EXPECT_EQ(header.find("struct LumaOp {"), std::string::npos);
   std::ifstream sourceFile(sourcePath);
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
                      std::istreambuf_iterator<char>());
@@ -300,36 +280,6 @@ TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {
   EXPECT_NE(error.find("no typed tag"), std::string::npos) << error;
 }
 
-TEST_F(OperatorCodegenTest, EmitsTheOperatorCard) {
-  WriteInc("op_luma.inc",
-           "//@op GlueLuma\n"
-           "//@frag\n"
-           "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
-  std::vector<OperatorSignature> signatures = {};
-  std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
-  ASSERT_EQ(signatures.size(), 1u);
-
-  const auto headerPath = root / "GeneratedOperators.h";
-  const auto sourcePath = root / "GeneratedOperators.cpp";
-  const auto idsPath = root / "GeneratedOperatorIDs.h";
-  const auto manifestPath = root / "GeneratedOperatorManifest.h";
-  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), manifestPath.string(), &error))
-      << error;
-
-  std::ifstream headerFile(headerPath);
-  std::string header((std::istreambuf_iterator<char>(headerFile)),
-                     std::istreambuf_iterator<char>());
-  EXPECT_NE(header.find("/// Source: fn/op_luma.inc"), std::string::npos);
-  EXPECT_NE(header.find("///   vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb)"),
-            std::string::npos);
-  EXPECT_NE(header.find("/// Stage: fragment"), std::string::npos);
-  EXPECT_EQ(header.find("/*@in*/"), std::string::npos);
-  EXPECT_EQ(header.find("/// Uniforms"), std::string::npos);
-  EXPECT_NE(header.find("all emit through these operators"), std::string::npos);
-}
-
 TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   WriteInc("helper.inc", "//@function pmHelper\nfloat pmHelper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
@@ -337,19 +287,17 @@ TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
   EXPECT_TRUE(signatures.empty());
 
-  const auto headerPath = root / "GeneratedOperators.h";
   const auto sourcePath = root / "GeneratedOperators.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
   const auto manifestPath = root / "GeneratedOperatorManifest.h";
-  ASSERT_TRUE(WriteGeneratedOperators(signatures, headerPath.string(), sourcePath.string(),
-                                      idsPath.string(), manifestPath.string(), &error))
+  ASSERT_TRUE(WriteGeneratedOperators(signatures, sourcePath.string(), idsPath.string(),
+                                      manifestPath.string(), &error))
       << error;
 
   std::ifstream sourceFile(sourcePath);
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
                      std::istreambuf_iterator<char>());
-  EXPECT_NE(source.find("const uint32_t kGeneratedOperatorCount = 0;"), std::string::npos);
-  EXPECT_NE(source.find("return nullptr;"), std::string::npos);
+  EXPECT_NE(source.find("const uint32_t kGeneratedOperatorDescCount = 0;"), std::string::npos);
 }
 
 }  // namespace

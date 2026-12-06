@@ -48,11 +48,10 @@ struct InterfaceLayout {
   };
   std::vector<BlockSlot> uniformBlocks = {};
   std::vector<std::pair<std::string, uint32_t>> textureSamplers = {};
-  std::vector<uint32_t> attributeLocations = {};
 };
 
-/// Collects the slots a pipeline needs from the interface alone: the stage blocks in stage order,
-/// the samplers and the attribute locations in declaration order.
+/// Collects the slots a pipeline needs from the interface alone: the stage blocks in stage order
+/// and the samplers in declaration order.
 inline InterfaceLayout LayoutOf(const InterfaceIR& interface) {
   InterfaceLayout layout = {};
   for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
@@ -65,9 +64,6 @@ inline InterfaceLayout LayoutOf(const InterfaceIR& interface) {
   }
   for (const auto& sampler : interface.samplers) {
     layout.textureSamplers.emplace_back(sampler.name, sampler.binding);
-  }
-  for (const auto& attribute : interface.attributes) {
-    layout.attributeLocations.push_back(attribute.location);
   }
   return layout;
 }

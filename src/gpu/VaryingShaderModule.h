@@ -44,17 +44,12 @@ struct UniformSlotMapping {
 };
 
 /**
- * Internal base class for shader modules that declare a varying interface (vertex `out` or
- * fragment `in` declarations) and a set of uniform blocks. Both are only consumed by the backend
- * render pipelines for cross-stage validation and uniform-slot resolution, so they live in this
+ * Internal base class for shader modules that declare a set of uniform blocks. The blocks are only
+ * consumed by the backend render pipelines for uniform-slot resolution, so they live in this
  * src/-side base class instead of the public ShaderModule API.
  */
 class VaryingShaderModule : public ShaderModule {
  public:
-  const std::unordered_map<std::string, int>& varyingDecls() const {
-    return _varyingDecls;
-  }
-
   /**
    * Returns the uniform blocks declared by this stage, keyed by block name and mapped to the
    * physical shader-stage slot the backend assigned to it. Ordered by name so slot resolution is
@@ -65,9 +60,8 @@ class VaryingShaderModule : public ShaderModule {
   }
 
  protected:
-  VaryingShaderModule(std::unordered_map<std::string, int> varyingDecls,
-                      std::map<std::string, unsigned> uniformSlots)
-      : _varyingDecls(std::move(varyingDecls)), _uniformSlots(std::move(uniformSlots)) {
+  explicit VaryingShaderModule(std::map<std::string, unsigned> uniformSlots)
+      : _uniformSlots(std::move(uniformSlots)) {
   }
 
   /**
@@ -80,7 +74,6 @@ class VaryingShaderModule : public ShaderModule {
   }
 
  private:
-  std::unordered_map<std::string, int> _varyingDecls = {};
   std::map<std::string, unsigned> _uniformSlots = {};
 };
 

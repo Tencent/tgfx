@@ -1049,8 +1049,6 @@ TEST(ProgramIRTest, LayoutFollowsTheIRSlots) {
   interface.samplers.push_back({"b", SLType::Texture2DSampler, 3, 3});
 
   const auto layout = LayoutOf(interface);
-  ASSERT_EQ(layout.attributeLocations.size(), 2u);
-  EXPECT_EQ(layout.attributeLocations[1], 1u);
   ASSERT_EQ(layout.textureSamplers.size(), 2u);
   EXPECT_EQ(layout.textureSamplers[1].second, 3u);
 }

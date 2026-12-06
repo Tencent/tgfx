@@ -38,9 +38,7 @@ std::string UsageText() {
          "  --library-languages <list>\n"
          "                        Comma-separated sections the library bundle carries (glsl,\n"
          "                        msl, hlsl, wgsl, spirv); the MSL and HLSL sections translate\n"
-         "                        every function to that language\n"
-         "  --describe <name>     Print one operator's card (source .inc, signature, stage,\n"
-         "                        uniforms) and exit; no bundle is written\n";
+         "                        every function to that language\n";
 }
 
 void PrintUsage() {
@@ -55,8 +53,6 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
       options->libraryLanguages = argv[++i];
     } else if (std::strcmp(argv[i], "--shader-dir") == 0 && i + 1 < argc) {
       options->shaderDir = argv[++i];
-    } else if (std::strcmp(argv[i], "--describe") == 0 && i + 1 < argc) {
-      options->describeOperator = argv[++i];
     } else {
       std::cerr << "Unknown option: " << argv[i] << "\n";
       PrintUsage();
@@ -64,52 +60,6 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
     }
   }
   return true;
-}
-
-bool DescribeOperator(const std::string& shaderDir, const std::string& opName, std::string* error) {
-  std::vector<OperatorSignature> signatures = {};
-  if (!CollectOperatorSignatures(shaderDir, &signatures, error)) {
-    return false;
-  }
-  for (const auto& signature : signatures) {
-    if (signature.opName != opName) {
-      continue;
-    }
-    std::string sources = {};
-    for (const auto& include : signature.includes) {
-      if (!sources.empty()) {
-        sources += ", ";
-      }
-      sources += include;
-    }
-    std::cout << signature.opName << "\n";
-    std::cout << "  Source: " << sources << "\n";
-    std::cout << "  " << signature.returnType << " " << signature.functionName << "(";
-    bool firstParam = true;
-    for (const auto& param : signature.params) {
-      if (!firstParam) {
-        std::cout << ", ";
-      }
-      firstParam = false;
-      std::cout << param.type << " " << param.name;
-      if (param.arrayCount > 0) {
-        std::cout << "[" << param.arrayCount << "]";
-      }
-    }
-    std::cout << ")\n";
-    std::cout << "  Stage: " << signature.stage << "\n";
-    return true;
-  }
-  std::string names = {};
-  for (const auto& signature : signatures) {
-    if (!names.empty()) {
-      names += ", ";
-    }
-    names += signature.opName;
-  }
-  *error = "no operator named '" + opName + "' under " + shaderDir +
-           (names.empty() ? "'" : "'; known operators: " + names);
-  return false;
 }
 
 }  // namespace tgfx

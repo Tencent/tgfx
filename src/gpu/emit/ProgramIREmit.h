@@ -119,11 +119,6 @@ inline ValueID ConstantVec4(ProgramIRBuilder* ir, float value) {
   return Splat4(ir, ir->CreateConstant(value));
 }
 
-/// The vec4 every component of which is the float constant, as a typed handle.
-inline Value<Float4> Vec4(ProgramIRBuilder* ir, float value) {
-  return Value<Float4>::Make(ir, ConstantVec4(ir, value));
-}
-
 /// The x and y of the fragment's framebuffer coordinate, as a typed handle.
 inline Value<Float2> FragCoord2D(ProgramIRBuilder* ir) {
   return Value<Float2>::Make(ir, FragCoordXY(ir));

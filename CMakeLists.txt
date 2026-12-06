@@ -206,7 +206,6 @@ file(GLOB_RECURSE SRC_FILES
         src/core/shapes/*.*
         src/core/utils/*.*
         src/gpu/glsl/*.*
-        src/gpu/hlsl/*.*
         src/gpu/ir/*.*
         src/gpu/precompiled/*.*
         src/gpu/ops/*.*
@@ -428,7 +427,7 @@ elseif (APPLE)
 endif ()
 
 if (TGFX_USE_D3D12)
-    file(GLOB_RECURSE GFX_PLATFORM_FILES src/gpu/d3d12/*.*)
+    file(GLOB_RECURSE GFX_PLATFORM_FILES src/gpu/d3d12/*.* src/gpu/hlsl/*.*)
     list(APPEND TGFX_FILES ${GFX_PLATFORM_FILES})
     list(APPEND TGFX_DEFINES TGFX_USE_D3D12)
     if (TGFX_D3D12_USE_WARP)
@@ -989,7 +988,6 @@ endif ()
           OUTPUT ${TGFX_SHADER_LIBRARY_BUNDLE}
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
-                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.h
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h
           COMMAND ${TGFX_SHADER_TOOL_COMMAND}

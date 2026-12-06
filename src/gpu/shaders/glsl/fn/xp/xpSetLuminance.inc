@@ -1,6 +1,6 @@
 vec3 xpSetLuminance(vec3 hueSat, float alpha, vec3 lumColor) {
-  // Match GLSLBlend's set_luminance: subtract the colors before computing luminance so the
-  // floating-point reduction has the same rounding path on the runtime and precompiled routes.
+  // Subtract the colors before computing luminance so the floating-point reduction keeps the
+  // rounding path the blend modes were written against.
   float diff = xpLuminance(lumColor - hueSat);
   vec3 outColor = hueSat + diff;
   float outLum = xpLuminance(outColor);

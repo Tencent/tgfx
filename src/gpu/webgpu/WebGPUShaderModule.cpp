@@ -19,7 +19,6 @@
 #include "WebGPUShaderModule.h"
 #include "WebGPUGPU.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderInterface.h"
 
 namespace tgfx {
 
@@ -36,7 +35,7 @@ std::shared_ptr<WebGPUShaderModule> WebGPUShaderModule::Make(
 }
 
 WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : VaryingShaderModule(ExtractModuleVaryingDecls(descriptor), {}), _stage(descriptor.stage) {
+    : VaryingShaderModule({}), _stage(descriptor.stage) {
   if (descriptor.format != ShaderCodeFormat::WGSL) {
     LOGE(
         "WebGPUShaderModule: unsupported shader format; the WebGPU backend only accepts WGSL "

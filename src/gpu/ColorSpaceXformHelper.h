@@ -119,38 +119,4 @@ class ColorSpaceXformHelper {
  */
 int TFTypeToIndex(gfx::skcms_TFType type);
 
-/**
- * Single admission gate for a color-space step set riding any precompiled path. Returns false
- * when an enabled linearize/encode step carries a transfer function whose kind the shared math
- * does not implement: the matcher already rejects such steps for the standalone effect, and this
- * gate extends the same rule to the owned-slot paths (tail / YUV / Perlin / chain) and the graph
- * builder, so an unsupported transfer function fails before a program is created instead of the
- * upload path logging and silently rendering with the sRGB branch.
- */
-bool ColorSpaceXformStepsSupported(const ColorSpaceXformSteps* steps);
-
-/**
- * One color-space transform's parameter values, in the std140 packing every module's block spells:
- * the flags bitmask, the transfer-function pairs (zero when the step is disabled, matching the
- * flags bit that keeps them unread), the OOTF vectors, and the gamut matrix as three vec4 columns
- * or its identity stand-in. One resolver feeds both the element-indexed module writers and the
- * assembled chain's named members, so the two cannot pack a step differently.
- */
-struct ColorSpaceXformValues {
-  int flags = 0;
-  float srcTF0[4] = {};
-  float srcTF1[4] = {};
-  int srcTFType = 0;
-  float srcOOTF[4] = {};
-  float colorXform[12] = {};
-  float dstOOTF[4] = {};
-  float dstTF0[4] = {};
-  float dstTF1[4] = {};
-  int dstTFType = 0;
-};
-
-/// Resolves one step set into the values above. A null step set resolves to nothing.
-void ResolveColorSpaceXformValues(const ColorSpaceXformSteps* colorSpaceXform,
-                                  ColorSpaceXformValues* out);
-
 }  // namespace tgfx

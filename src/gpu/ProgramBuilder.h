@@ -66,7 +66,6 @@ class ProgramBuilder {
    */
   std::string nameVariable(const std::string& name) const;
 
-  /// Registers one uniform into the program IR, the single place its offset is assigned. Called
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
 

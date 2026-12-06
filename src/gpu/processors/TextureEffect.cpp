@@ -21,7 +21,6 @@
 #include <unordered_map>
 #include "core/utils/Log.h"
 #include "gpu/ProxyProvider.h"
-#include "gpu/YUVColorConversion.h"
 
 namespace tgfx {
 

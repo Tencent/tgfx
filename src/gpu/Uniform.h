@@ -25,9 +25,9 @@ namespace tgfx {
 /**
  * Uniform variable formats.
  *
- * One value per shader type the declaration layer can express (see ShaderType in
- * gpu/shaders/Module.h): the derived layout stores it per field and the pipeline descriptor
- * compares it against the geometry's vertex attribute formats.
+ * One value per shader type the declaration layer can express (see SLType in gpu/SLType.h): the
+ * derived layout stores it per field and the pipeline descriptor compares it against the
+ * geometry's vertex attribute formats.
  */
 enum class UniformFormat {
   Float = 0,                    // 32-bit floating point scalar.

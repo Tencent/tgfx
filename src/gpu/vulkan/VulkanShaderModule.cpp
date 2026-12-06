@@ -21,7 +21,6 @@
 #include <vector>
 #include "VulkanGPU.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderInterface.h"
 
 namespace tgfx {
 namespace {
@@ -44,7 +43,7 @@ std::shared_ptr<VulkanShaderModule> VulkanShaderModule::Make(
 }
 
 VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : VaryingShaderModule(ExtractModuleVaryingDecls(descriptor), {}) {
+    : VaryingShaderModule({}) {
   VkShaderModuleCreateInfo createInfo = {};
   createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
 

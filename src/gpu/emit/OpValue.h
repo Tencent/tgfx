@@ -121,14 +121,6 @@ class Value {
     return Value(ir, id);
   }
 
-  // Only for a value whose tag a runtime branch decided (the rect/2D sampler split) or whose
-  // invalid form is meaningful at the boundary. Everywhere else use Make, which checks the
-  // IR value's SLType against the tag. This one checks nothing, so a mismatched tag surfaces
-  // later as an operand-type error rather than at the call.
-  static Value Unchecked(ProgramIRBuilder* ir, ValueID id) {
-    return Value(ir, id);
-  }
-
  private:
   Value(ProgramIRBuilder* ir, ValueID id) : builder_(ir), id_(id) {
   }

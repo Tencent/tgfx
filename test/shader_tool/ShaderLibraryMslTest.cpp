@@ -24,7 +24,6 @@
 #include <vector>
 #include "ScratchDir.h"
 #include "cli/BuildCommand.h"
-#include "compile/StageCache.h"
 #include "compile/StageCompiler.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "gtest/gtest.h"
@@ -84,8 +83,7 @@ std::string SourceOf(const std::vector<uint8_t>& data, const SectionView& sectio
 TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   ScratchDir scratch("library_msl");
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
-  StageCache cache;
-  StageCompiler compiler(&cache);
+  StageCompiler compiler;
   std::string error;
   ASSERT_TRUE(
       WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
@@ -118,8 +116,7 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
 TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   ScratchDir scratch("library_msl_support");
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
-  StageCache cache;
-  StageCompiler compiler(&cache);
+  StageCompiler compiler;
   std::string error;
   ASSERT_TRUE(
       WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
@@ -157,8 +154,7 @@ std::vector<std::string> NamesOf(const std::vector<uint8_t>& data, const Section
 // order of the file system cannot reach it.
 TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
   ScratchDir scratch("library_order");
-  StageCache cache;
-  StageCompiler compiler(&cache);
+  StageCompiler compiler;
   std::string error;
   const std::string firstPath = scratch.dir() + "/first.bundle";
   const std::string secondPath = scratch.dir() + "/second.bundle";

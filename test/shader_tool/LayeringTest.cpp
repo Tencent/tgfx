@@ -140,10 +140,9 @@ const std::vector<std::string>& ContractHeaders() {
 
 // Headers and libraries the tool uses that are not part of the project.
 bool IsThirdParty(const std::string& target) {
-  return target == "zstd.h" || target == "zlib.h" || target == "spirv_cross.hpp" ||
-         target == "spirv_msl.hpp" || target == "spirv_glsl.hpp" || target == "spirv_parser.hpp" ||
-         target.rfind("shaderc/", 0) == 0 || target.rfind("src/tint/", 0) == 0 ||
-         target.rfind("spirv", 0) == 0;
+  return target == "spirv_cross.hpp" || target == "spirv_msl.hpp" || target == "spirv_glsl.hpp" ||
+         target == "spirv_parser.hpp" || target.rfind("shaderc/", 0) == 0 ||
+         target.rfind("src/tint/", 0) == 0 || target.rfind("spirv", 0) == 0;
 }
 
 std::string ToolDir() {
@@ -348,14 +347,6 @@ TEST(LayeringTest, TheToolModulesFormNoIncludeCycle) {
   }
 }
 
-TEST(LayeringTest, TheCacheKnowsNothingOfShaders) {
-  // The stage cache is a content addressed store: it hashes bytes and keeps bytes. Anything it
-  // knew about shaders would be something its key might forget to cover.
-  auto graph = ToolModuleGraph();
-  ASSERT_EQ(graph.count("StageCache"), 1u);
-  EXPECT_TRUE(graph["StageCache"].empty()) << "StageCache includes another module of the tool";
-}
-
 TEST(LayeringTest, CoreModulesDependOnNothing) {
   // core/ is the bottom of the tool: every other sublayer may use it and it may use nothing
   // outside itself. A core module depending on another core module keeps that bottom single —
@@ -385,11 +376,11 @@ TEST(LayeringTest, MainIsTheOnlyModuleNothingElseIncludes) {
 
 TEST(LayeringTest, TheStageCompilerDependsOnlyOnTheCompilePrimitives) {
   // StageCompiler owns the caches and is the only caller of the compiler primitives, so its
-  // dependencies stop at the primitives and the persistent cache — anything else and the compile
-  // layer has grown a side door.
+  // dependencies stop at the primitives — anything else and the compile layer has grown a side
+  // door.
   auto graph = ToolModuleGraph();
   ASSERT_EQ(graph.count("StageCompiler"), 1u);
-  const std::set<std::string> allowed = {"ShaderCompiler", "StageCache"};
+  const std::set<std::string> allowed = {"ShaderCompiler"};
   for (const auto& dependency : graph["StageCompiler"]) {
     EXPECT_EQ(allowed.count(dependency), 1u)
         << "StageCompiler depends on " << dependency << ", which is not part of the compile layer";
@@ -417,9 +408,8 @@ TEST(LayeringTest, TheSublayersDependOnlyWhereTheArchitectureAllows) {
   //   compile ─▶ core
   //
   // Everything else is forbidden: a sublayer never reaches up into cli. The tool root holds
-  // main.cpp alone — the command line — and its includes are unchecked. The emit, verify and
-  // output directories retired with the variant bundles: the library bundle is written by the
-  // cli through the compile layer, which has no sublayers of its own.
+  // main.cpp alone — the command line — and its includes are unchecked. cli/ is one sublayer
+  // whatever directory under it a file sits in, so catalog/ and emit/ need no rule of their own.
   auto allowed = [](const std::string& from, const std::string& to) {
     if (from == to || to.empty() || from.empty()) {
       return true;
@@ -427,17 +417,8 @@ TEST(LayeringTest, TheSublayersDependOnlyWhereTheArchitectureAllows) {
     if (from == "cli") {
       return true;
     }
-    if (from == "emit") {
-      return to == "compile" || to == "core";
-    }
     if (from == "compile") {
       return to == "core";
-    }
-    if (from == "verify") {
-      return to == "core" || to == "output";
-    }
-    if (from == "output") {
-      return to == "core" || to == "compile";
     }
     return false;
   };
