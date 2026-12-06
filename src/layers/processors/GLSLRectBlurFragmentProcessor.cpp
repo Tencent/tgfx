@@ -17,17 +17,16 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectBlurFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {
 constexpr char HALF_SIZE_OVER_SIGMA[] = "HalfSizeOverSigma";
 }  // namespace
-
 
 PlacementPtr<FragmentProcessor> RectBlurFragmentProcessor::Make(BlockAllocator* allocator,
                                                                 const Point& halfSizeOverSigma,
@@ -44,37 +43,19 @@ GLSLRectBlurFragmentProcessor::GLSLRectBlurFragmentProcessor(const Point& halfSi
 }
 
 void GLSLRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
+  auto& e = args.emit;
+  auto* ir = e.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto halfSizeOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, HALF_SIZE_OVER_SIGMA);
-  const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+  const auto halfSize = FragmentUniform<Float2>(ir, HALF_SIZE_OVER_SIGMA);
+  const auto color = FragmentUniform<Float4>(ir, COLOR);
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
-  if (args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("output value");
-    return;
-  }
-  auto ir = args.irBuilder;
-  const auto coord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
-  const auto halfSize = halfSizeOverSigmaValue;
-  const auto coverage =
-      ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, coord), halfSize).id();
-  const auto color = colorValue;
-  // A chain head has no input color; the text route treats that as white, so the IR names the
-  // same constant.
-  ValueID inputValue = args.inputValue;
-  if (inputValue == INVALID_VALUE_ID) {
-    inputValue = ConstantVec4(ir, 1.0f);
-  }
-  const auto coverageVec =
-      ir->CreateConstruct(SLType::Float4, {coverage, coverage, coverage, coverage});
-  const auto scaled = Mul(ir, color, coverageVec);
-  const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");
-  const auto result = Mul(ir, scaled, inputAlpha);
-  ir->StoreOutput(args.outputValue, result);
+  const auto coverage = ShapeBlurRectCoverageOp::Emit(ir, e.perspCoord(0), halfSize);
+  e.out(color * e.splat<Float4>(coverage) * e.inputOrWhite().aaaa());
 }
 
 void GLSLRectBlurFragmentProcessor::onSetData(UniformData*,

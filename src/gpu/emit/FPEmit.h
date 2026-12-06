@@ -70,12 +70,13 @@ class FPEmit {
   /// processor branches on Float2 versus Float3.
   Value<Float2> coord(size_t index) const;
 
-  /// The coordinate at one coord transform with its perspective component kept, for a reader that
-  /// samples through it.
-  Value<Float3> perspCoord(size_t index) const;
+  /// The 2D coordinate at one coord transform, perspective divided into a named local so a reader
+  /// that samples through it registers a defined value. coord() returns the same projection as an
+  /// inline expression; this one mints the local, and the two are not interchangeable.
+  Value<Float2> perspCoord(size_t index) const;
 
   /// The coordinate a parent supplies in place of the processor's own first transformed coordinate.
-  Value<Float3> coordOverride() const;
+  Value<Float2> coordOverride() const;
 
   /// The strict subset a geometry processor published, or the invalid handle when it published none.
   Value<Float4> strictSubset() const;

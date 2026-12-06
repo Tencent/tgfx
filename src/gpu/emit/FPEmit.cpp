@@ -56,24 +56,24 @@ Value<Float2> FPEmit::coord(size_t index) const {
   return Value<Float2>::Make(ir, ProjectCoord2D(ir, coords_[index]));
 }
 
-Value<Float3> FPEmit::perspCoord(size_t index) const {
+Value<Float2> FPEmit::perspCoord(size_t index) const {
   if (ir == nullptr || coords_ == nullptr || index >= coordCount_) {
     if (ir != nullptr) {
       ir->ReportMissing("transformed coordinate");
     }
     return {};
   }
-  return Value<Float3>::Make(ir, EmitPerspCoordIR(ir, coords_[index]));
+  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, coords_[index]));
 }
 
-Value<Float3> FPEmit::coordOverride() const {
+Value<Float2> FPEmit::coordOverride() const {
   if (ir == nullptr || coordinateOverride_ == INVALID_VALUE_ID) {
     if (ir != nullptr) {
       ir->ReportMissing("coordinate override");
     }
     return {};
   }
-  return Value<Float3>::Make(ir, coordinateOverride_);
+  return Value<Float2>::Make(ir, coordinateOverride_);
 }
 
 Value<Float4> FPEmit::strictSubset() const {

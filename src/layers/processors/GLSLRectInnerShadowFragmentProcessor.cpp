@@ -17,18 +17,17 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectInnerShadowFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {
 constexpr char MASK_HALF_OVER_SIGMA[] = "MaskHalfOverSigma";
 constexpr char SHADOW_HALF_SIZE[] = "ShadowHalfSize";
 }  // namespace
-
 
 PlacementPtr<FragmentProcessor> RectInnerShadowFragmentProcessor::Make(
     BlockAllocator* allocator, const Point& shadowHalfSize, const Point& maskHalfOverSigma,
@@ -47,47 +46,26 @@ GLSLRectInnerShadowFragmentProcessor::GLSLRectInnerShadowFragmentProcessor(
 }
 
 void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
-
+  auto& e = args.emit;
+  auto* ir = e.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto maskHalfOverSigmaValue = FragmentUniform<Float2>(args.irBuilder, MASK_HALF_OVER_SIGMA);
-  const auto shadowHalfSizeValue = FragmentUniform<Float2>(args.irBuilder, SHADOW_HALF_SIZE);
-  const auto colorValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+  const auto maskHalf = FragmentUniform<Float2>(ir, MASK_HALF_OVER_SIGMA);
+  const auto shadowHalf = FragmentUniform<Float2>(ir, SHADOW_HALF_SIZE);
+  const auto color = FragmentUniform<Float4>(ir, COLOR);
 
-  const auto shadowCoord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
-  const auto maskCoord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[1]);
+  const auto shadowCoord = e.perspCoord(0);
+  const auto maskCoord = e.perspCoord(1);
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
-  if (args.outputValue == INVALID_VALUE_ID) {
-    args.irBuilder->ReportMissing("output value");
-    return;
-  }
-  auto ir = args.irBuilder;
-  const auto maskHalf = maskHalfOverSigmaValue;
-  const auto shadowHalf = shadowHalfSizeValue;
-  const auto blur =
-      ShapeBlurRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, maskCoord), maskHalf).id();
-  const auto oneVec = ConstantVec4(ir, 1.0f);
-  const auto blurVec = ir->CreateConstruct(SLType::Float4, {blur, blur, blur, blur});
-  const auto inverted = ir->CreateBinary(IRBinaryOp::Sub, oneVec, blurVec);
-  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, Value<Float2>::Make(ir, shadowCoord), shadowHalf);
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf).id();
-  const auto maskCoverageVec =
-      ir->CreateConstruct(SLType::Float4, {maskCoverage, maskCoverage, maskCoverage, maskCoverage});
-  const auto coverage = Mul(ir, inverted, maskCoverageVec);
-  const auto color = colorValue;
-  // A chain head has no input color; the text route treats that as white, so the IR names the
-  // same constant.
-  ValueID inputValue = args.inputValue;
-  if (inputValue == INVALID_VALUE_ID) {
-    inputValue = ConstantVec4(ir, 1.0f);
-  }
-  const auto scaled = Mul(ir, color, coverage);
-  const auto inputAlpha = ir->CreateSwizzle(inputValue, "aaaa");
-  const auto result = Mul(ir, scaled, inputAlpha);
-  ir->StoreOutput(args.outputValue, result);
+  const auto blur = ShapeBlurRectCoverageOp::Emit(ir, maskCoord, maskHalf);
+  const auto inverted = e.one() - e.splat<Float4>(blur);
+  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, shadowCoord, shadowHalf);
+  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf);
+  const auto coverage = inverted * e.splat<Float4>(maskCoverage);
+  e.out(color * coverage * e.inputOrWhite().aaaa());
 }
 
 void GLSLRectInnerShadowFragmentProcessor::onSetData(UniformData*,
