@@ -19,7 +19,6 @@
 #include "GLSLLumaFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/printers/ExprPrinter.h"
 
 namespace tgfx {
 PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(

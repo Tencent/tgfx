@@ -19,7 +19,6 @@
 #include "GLSLColorMatrixFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/printers/ExprPrinter.h"
 
 namespace tgfx {
 PlacementPtr<ColorMatrixFragmentProcessor> ColorMatrixFragmentProcessor::Make(

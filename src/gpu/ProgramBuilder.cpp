@@ -243,9 +243,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
       }
       inputs.versionDecl = stageBuilder->versionDecl();
       inputs.extensions = stageBuilder->extensions();
-      inputs.definitions = stageBuilder->definitions();
       inputs.precisionQualifier = stageBuilder->precisionQualifier();
-      inputs.inputs = &stageBuilder->inputVars();
       inputs.outputs = &stageBuilder->outputVars();
     }
     texts[index] = printShell(dialect, inputs);

@@ -140,9 +140,7 @@ struct StageShellInputs {
   bool readsDestinationColor = false;
   std::string_view versionDecl;
   std::string_view extensions;
-  std::string_view definitions;
   std::string_view precisionQualifier;
-  const std::vector<ShaderVar>* inputs = nullptr;
   const std::vector<ShaderVar>* outputs = nullptr;
 };
 

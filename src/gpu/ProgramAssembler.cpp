@@ -21,7 +21,6 @@
 #include <vector>
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
-#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ir/OperatorManifest.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"

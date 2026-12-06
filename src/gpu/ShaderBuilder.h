@@ -55,8 +55,6 @@ class ShaderBuilder {
 
   virtual ~ShaderBuilder() = default;
 
-  void setPrecisionQualifier(const std::string& precision);
-
   /**
    * Combines the various parts of the shader to create a single finalized shader string.
    */
@@ -69,16 +67,9 @@ class ShaderBuilder {
   const std::string& extensions() const {
     return shaderStrings[Type::Extensions];
   }
-  const std::string& definitions() const {
-    return shaderStrings[Type::Definitions];
-  }
 
   const std::string& precisionQualifier() const {
     return shaderStrings[Type::PrecisionQualifier];
-  }
-
-  const std::vector<ShaderVar>& inputVars() const {
-    return inputs;
   }
 
   const std::vector<ShaderVar>& outputVars() const {
@@ -90,8 +81,7 @@ class ShaderBuilder {
    public:
     static const uint8_t VersionDecl = 0;
     static const uint8_t Extensions = 1;
-    static const uint8_t Definitions = 2;
-    static const uint8_t PrecisionQualifier = 3;
+    static const uint8_t PrecisionQualifier = 2;
   };
 
   /**
@@ -101,10 +91,14 @@ class ShaderBuilder {
 
   std::vector<std::string> shaderStrings;
   ProgramBuilder* programBuilder = nullptr;
-  std::vector<ShaderVar> inputs;
+  /// The stage's declared outputs. The vertex builder declares none; the fragment one declares
+  /// the custom color output a framebuffer fetch reads through.
   std::vector<ShaderVar> outputs;
   uint32_t features = 0;
   bool finalized = false;
+
+ private:
+  void setPrecisionQualifier(const std::string& precision);
 
   friend class ProgramBuilder;
 };

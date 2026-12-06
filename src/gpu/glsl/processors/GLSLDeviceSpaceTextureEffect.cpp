@@ -21,7 +21,6 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/printers/ExprPrinter.h"
 
 namespace tgfx {
 namespace {

@@ -18,7 +18,6 @@
 
 #include "GLSLDualIntervalGradientColorizer.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/printers/ExprPrinter.h"
 #include "GeneratedOps.gen.h"
 
 namespace tgfx {

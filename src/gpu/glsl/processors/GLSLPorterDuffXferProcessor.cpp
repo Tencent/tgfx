@@ -24,7 +24,6 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "GeneratedOps.gen.h"
 

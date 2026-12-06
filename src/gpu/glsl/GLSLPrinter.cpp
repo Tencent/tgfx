@@ -175,9 +175,6 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   }
   std::string inputText = {};
   std::string outputText = {};
-  for (const auto& input : *inputs.inputs) {
-    AppendGlobal(&inputText, dialect, input.name(), input.type(), input.modifier(), inputs.stage);
-  }
   for (const auto& output : *inputs.outputs) {
     AppendGlobal(&outputText, dialect, output.name(), output.type(), output.modifier(),
                  inputs.stage);
@@ -199,7 +196,6 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
   StageText::AppendSection(&out, inputs.versionDecl);
   StageText::AppendSection(&out, inputs.extensions);
-  StageText::AppendSection(&out, inputs.definitions);
   StageText::AppendSection(&out, inputs.precisionQualifier);
   StageText::AppendSection(&out, uniforms);
   StageText::AppendSection(&out, inputText);

@@ -44,9 +44,12 @@ class FragmentShaderBuilder : public ShaderBuilder {
 
   void declareCustomOutputColor();
 
- protected:
-  virtual std::string colorOutputName() = 0;
+  /// The name the fragment stage declares its color output under.
+  std::string colorOutputName() const {
+    return CUSTOM_COLOR_OUTPUT_NAME;
+  }
 
+ private:
   friend class ProgramBuilder;
 };
 }  // namespace tgfx

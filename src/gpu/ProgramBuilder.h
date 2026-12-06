@@ -23,7 +23,6 @@
 #include "ShaderBuilder.h"
 #include "UniformData.h"
 #include "VaryingHandler.h"
-#include "gpu/glsl/GLSLFragmentShaderBuilder.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
@@ -176,7 +175,7 @@ class ProgramBuilder {
   BackendProgramConfig backendConfig = {};
   VaryingHandler _varyingHandler;
   ShaderBuilder _vertexBuilder;
-  GLSLFragmentShaderBuilder _fragBuilder;
+  FragmentShaderBuilder _fragBuilder;
 
   std::vector<const Processor*> currentProcessors = {};
   std::vector<CoordValue> transformedCoordVars = {};
