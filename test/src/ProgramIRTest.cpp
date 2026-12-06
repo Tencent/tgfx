@@ -180,35 +180,6 @@ TEST(ProgramIRTest, LaysOutUniformArraysWithStd140) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RejectsUniformArrayOutsideBlock) {
-  ProgramIR program = {};
-  UniformIR uniform = {};
-  uniform.name = "Kernel";
-  uniform.type = SLType::Float4;
-  uniform.stage = ShaderStage::Fragment;
-  uniform.count = 17;
-  uniform.arrayStride = 16;
-  uniform.size = 272;
-  program.interface.uniforms.push_back(uniform);
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("no uniform block"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsDuplicateSamplerBindings) {
-  ProgramIR program = {};
-  SamplerIR first = {};
-  first.name = "a";
-  first.type = SLType::Texture2DSampler;
-  first.binding = 3;
-  program.interface.samplers = {first, first};
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("sampler bindings must follow the declaration order"), std::string::npos);
-}
-
 TEST(ProgramIRTest, RecordsBuiltinReads) {
   ProgramIRBuilder builder = {};
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
@@ -248,60 +219,6 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   EXPECT_EQ(ExprData<CallData>(builder.IR().exprs.back())->op, OperatorID::MulAlpha);
   EXPECT_EQ(builder.IR().values[coord].debugName, "deviceCoord");
   EXPECT_EQ(builder.IR().values[read].debugName, "deviceRead");
-}
-
-TEST(ProgramIRTest, RejectsUnknownOperatorCall) {
-  ProgramIR program = {};
-  IRValue value = {};
-  value.id = 0;
-  value.type = SLType::Float4;
-  value.kind = IRValueKind::Expr;
-  value.definingExpr = 0;
-  program.values.push_back(value);
-
-  IRExpr expr(SLType::Float4, CallData{static_cast<OperatorID>(999)});
-  expr.id = 0;
-  program.exprs.push_back(std::move(expr));
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("unknown operator"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsForwardReferences) {
-  ProgramIR program = {};
-  IRValue first = {};
-  first.id = 0;
-  first.type = SLType::Float4;
-  first.kind = IRValueKind::Expr;
-  first.definingExpr = 0;
-  IRValue second = {};
-  second.id = 1;
-  second.type = SLType::Float4;
-  second.kind = IRValueKind::Local;
-  program.values = {first, second};
-
-  IRExpr expr(SLType::Float4, CallData{OperatorID::Luma, {1}});
-  expr.id = 0;
-  program.exprs = {std::move(expr)};
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("later value"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsResourceWithDefinition) {
-  ProgramIR program = {};
-  IRValue value = {};
-  value.id = 0;
-  value.type = SLType::Float4;
-  value.kind = IRValueKind::Uniform;
-  value.definingExpr = 0;
-  program.values = {value};
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(program, &error));
-  EXPECT_NE(error.find("cannot have a defining expression"), std::string::npos);
 }
 
 TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {

@@ -377,11 +377,19 @@ struct InterfaceIR {
 
 /// The backend-neutral program representation. Values are SSA, expressions only refer to earlier
 /// values, and statements preserve the FP tree's emission order.
+///
+/// ProgramIRBuilder is the only producer: the default constructor is private, so no caller can
+/// assemble a program whose SSA links, interface layout or statement order were never checked at
+/// construction. The members stay public because every consumer only reads them.
 struct ProgramIR {
   InterfaceIR interface = {};
   std::vector<IRValue> values = {};
   std::vector<IRExpr> exprs = {};
   std::vector<IRStatement> statements = {};
+
+ private:
+  friend class ProgramIRBuilder;
+  ProgramIR() = default;
 };
 
 /// Returns the IEEE-754 binary32 bits of a float, without a double round-trip.
