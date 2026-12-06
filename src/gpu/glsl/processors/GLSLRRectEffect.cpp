@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRRectEffect.h"
+#include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 
@@ -60,21 +60,13 @@ GLSLRRectEffect::GLSLRRectEffect(const Rect& localRect, const std::array<Point, 
 }
 
 void GLSLRRectEffect::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  auto ir = args.irBuilder;
-  const auto fragCoordXY = FragCoordXY(ir);
-  const auto result =
-      RRectCoverageOp::Emit(ir, Value<Float4>::Make(ir, args.inputValue),
-                            Value<Float2>::Make(ir, fragCoordXY),
-                            FragmentUniform<Float4>(ir, RRectCoverageOp::rect),
-                            FragmentUniform<Float4>(ir, RRectCoverageOp::radiiX),
-                            FragmentUniform<Float4>(ir, RRectCoverageOp::radiiY),
-                            FragmentUniform<Float1>(ir, RRectCoverageOp::antiAlias),
-                            FragmentUniform<Float3x3>(ir, RRectCoverageOp::deviceToLocal))
-          .id();
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  auto& e = args.emit;
+  e.out(RRectCoverageOp::Emit(e.ir, e.input(), e.fragCoord(),
+                              FragmentUniform<Float4>(e.ir, RRectCoverageOp::rect),
+                              FragmentUniform<Float4>(e.ir, RRectCoverageOp::radiiX),
+                              FragmentUniform<Float4>(e.ir, RRectCoverageOp::radiiY),
+                              FragmentUniform<Float1>(e.ir, RRectCoverageOp::antiAlias),
+                              FragmentUniform<Float3x3>(e.ir, RRectCoverageOp::deviceToLocal)));
 }
 
 void GLSLRRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {

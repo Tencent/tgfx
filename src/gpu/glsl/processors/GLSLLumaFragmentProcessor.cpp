@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLLumaFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
@@ -28,15 +28,10 @@ PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
 }
 
 void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  const auto result =
-      LumaOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, args.inputValue),
-                   FragmentUniform<Float1>(args.irBuilder, LumaOp::kr),
-                   FragmentUniform<Float1>(args.irBuilder, LumaOp::kg),
-                   FragmentUniform<Float1>(args.irBuilder, LumaOp::kb));
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  auto& e = args.emit;
+  e.out(LumaOp::Emit(e.ir, e.input(), FragmentUniform<Float1>(e.ir, LumaOp::kr),
+                     FragmentUniform<Float1>(e.ir, LumaOp::kg),
+                     FragmentUniform<Float1>(e.ir, LumaOp::kb)));
 }
 
 void GLSLLumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

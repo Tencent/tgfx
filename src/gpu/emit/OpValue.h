@@ -40,7 +40,7 @@ struct Float4x4 {};
 struct Int1 {};     // bakes into a shader constant at the call site, so its C++ slot is an int
 struct IntSlot {};  // a runtime int value (a uniform or a computed value), passed typed
 struct Texture2D {};
-struct Texture2DRect {};  // SLType::Texture2DRectSampler
+struct Texture2DRect {};    // SLType::Texture2DRectSampler
 struct TextureExternal {};  // SLType::TextureExternalSampler
 
 // The single place a tag maps to its SLType.
@@ -343,30 +343,6 @@ inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
 /// An int constant as a typed handle.
 inline Value<Int1> Int(ProgramIRBuilder* ir, int32_t value) {
   return Value<Int1>::Make(ir, ir->CreateIntConstant(value));
-}
-
-/// A vector assembled from its components; the component count is the tag's, so a short or long
-/// argument list fails the compile.
-inline Value<Float2> Vec2(ProgramIRBuilder* ir, Value<Float1> x, Value<Float1> y) {
-  return Value<Float2>::Make(ir, ir->CreateConstruct(SLType::Float2, {x.id(), y.id()}));
-}
-
-inline Value<Float3> Vec3(ProgramIRBuilder* ir, Value<Float1> x, Value<Float1> y, Value<Float1> z) {
-  return Value<Float3>::Make(ir, ir->CreateConstruct(SLType::Float3, {x.id(), y.id(), z.id()}));
-}
-
-inline Value<Float4> Vec4(ProgramIRBuilder* ir, Value<Float1> x, Value<Float1> y, Value<Float1> z,
-                          Value<Float1> w) {
-  return Value<Float4>::Make(ir,
-                             ir->CreateConstruct(SLType::Float4, {x.id(), y.id(), z.id(), w.id()}));
-}
-
-/// The tag's vector or matrix with the scalar in every component.
-template <typename Tag>
-inline Value<Tag> Splat(ProgramIRBuilder* ir, Value<Float1> scalar) {
-  const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
-  std::vector<ValueID> operands(width, scalar.id());
-  return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
 }
 
 /// A shared local: the declaration names it, assign() writes it, value() reads it. The handle

@@ -24,6 +24,7 @@
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
+#include "gpu/emit/FPEmit.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/processors/Processor.h"
@@ -249,7 +250,8 @@ class FragmentProcessor : public Processor {
           outputColor(std::move(outputColor)), transformedCoords(transformedCoords),
           textureSamplers(textureSamplers), inputSubsetValue(inputSubsetValue),
           irBuilder(irBuilder), inputValue(inputValue), outputValue(outputValue),
-          samplerValues(samplerValues), isCoverage(isCoverage) {
+          samplerValues(samplerValues), isCoverage(isCoverage),
+          emit(irBuilder, inputValue, outputValue, isCoverage) {
     }
 
     /**
@@ -280,6 +282,10 @@ class FragmentProcessor : public Processor {
     ValueID coordinateOverride = INVALID_VALUE_ID;
     const std::vector<ValueID>* samplerValues = nullptr;
     bool isCoverage = false;
+    /// The typed view of the same emission. A processor reads its inputs and writes its output
+    /// through this instead of the raw fields above; the two name the same builder and the same
+    /// values, so a processor may mix them while it migrates.
+    FPEmit emit = {};
 
     ValueID samplerValue(SamplerHandle handle) const {
       if (samplerValues == nullptr || handle.toIndex() >= samplerValues->size()) {
@@ -319,7 +325,7 @@ class FragmentProcessor : public Processor {
   ValueID emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
                       ValueID inputColorValue, ValueID coordinateOverride = INVALID_VALUE_ID) const;
 
-protected:
+ protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
 
   explicit FragmentProcessor(uint32_t classID) : Processor(classID) {

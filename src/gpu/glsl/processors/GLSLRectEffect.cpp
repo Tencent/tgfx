@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRectEffect.h"
+#include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 
@@ -58,19 +58,11 @@ GLSLRectEffect::GLSLRectEffect(const Rect& localRect, const Matrix& deviceToLoca
 }
 
 void GLSLRectEffect::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  auto ir = args.irBuilder;
-  const auto fragCoordXY = FragCoordXY(ir);
-  const auto result =
-      RectCoverageOp::Emit(ir, Value<Float4>::Make(ir, args.inputValue),
-                           Value<Float2>::Make(ir, fragCoordXY),
-                           FragmentUniform<Float4>(ir, RectCoverageOp::rect),
-                           FragmentUniform<Float1>(ir, RectCoverageOp::antiAlias),
-                           FragmentUniform<Float3x3>(ir, RectCoverageOp::deviceToLocal))
-          .id();
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  auto& e = args.emit;
+  e.out(RectCoverageOp::Emit(e.ir, e.input(), e.fragCoord(),
+                             FragmentUniform<Float4>(e.ir, RectCoverageOp::rect),
+                             FragmentUniform<Float1>(e.ir, RectCoverageOp::antiAlias),
+                             FragmentUniform<Float3x3>(e.ir, RectCoverageOp::deviceToLocal)));
 }
 
 void GLSLRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {

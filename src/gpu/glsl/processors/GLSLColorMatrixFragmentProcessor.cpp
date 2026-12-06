@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLColorMatrixFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/printers/ExprPrinter.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 PlacementPtr<ColorMatrixFragmentProcessor> ColorMatrixFragmentProcessor::Make(
@@ -33,14 +33,9 @@ GLSLColorMatrixFragmentProcessor::GLSLColorMatrixFragmentProcessor(
 }
 
 void GLSLColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  const auto result =
-      ColorMatrixOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, args.inputValue),
-                          FragmentUniform<Float4x4>(args.irBuilder, ColorMatrixOp::matrix),
-                          FragmentUniform<Float4>(args.irBuilder, ColorMatrixOp::vector));
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  auto& e = args.emit;
+  e.out(ColorMatrixOp::Emit(e.ir, e.input(), FragmentUniform<Float4x4>(e.ir, ColorMatrixOp::matrix),
+                            FragmentUniform<Float4>(e.ir, ColorMatrixOp::vector)));
 }
 
 void GLSLColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
