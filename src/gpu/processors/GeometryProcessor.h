@@ -20,6 +20,7 @@
 
 #include <vector>
 #include "gpu/ShaderCaps.h"
+#include "gpu/emit/GPEmit.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/Processor.h"
 #include "tgfx/gpu/Attribute.h"
@@ -63,8 +64,7 @@ class GeometryProcessor : public Processor {
       return iter.next();
     }
 
-    void specifyCoordsForCurrCoordTransform(const std::string& name, SLType type,
-                                            ValueID fsValue) {
+    void specifyCoordsForCurrCoordTransform(const std::string& name, SLType type, ValueID fsValue) {
       transformedCoordVars->push_back({name, type, fsValue});
     }
 
@@ -78,8 +78,8 @@ class GeometryProcessor : public Processor {
              ProgramBuilder* programBuilder, const ShaderCaps* caps, std::string outputColor,
              std::string outputCoverage, FPCoordTransformHandler* transformHandler,
              ValueID* outputSubsetValue, ProgramIRBuilder* irBuilder = nullptr)
-        : fragBuilder(fragBuilder), varyingHandler(varyingHandler),
-          programBuilder(programBuilder), caps(caps), outputColor(std::move(outputColor)),
+        : fragBuilder(fragBuilder), varyingHandler(varyingHandler), programBuilder(programBuilder),
+          caps(caps), outputColor(std::move(outputColor)),
           outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
           outputSubsetValue(outputSubsetValue), irBuilder(irBuilder) {
     }
@@ -96,6 +96,11 @@ class GeometryProcessor : public Processor {
     FPCoordTransformHandler* fpCoordTransformHandler;
     ValueID* outputSubsetValue = nullptr;
     ProgramIRBuilder* irBuilder = nullptr;
+    /// The typed view of the same emission. A processor declares its uniforms and writes its two
+    /// outputs through this instead of the raw fields above; the two name the same builder and the
+    /// same values, so a processor may mix them while it migrates. ProgramBuilder fills it once
+    /// the two output values exist.
+    GPEmit emit = {};
   };
 
   virtual void emitCode(EmitArgs&) const = 0;
@@ -176,8 +181,7 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual void onEmitTransform(EmitArgs&, VaryingHandler*, ValueID, bool,
-                               int) const {
+  virtual void onEmitTransform(EmitArgs&, VaryingHandler*, ValueID, bool, int) const {
   }
 
   virtual void onSetTransformData(UniformData*, const CoordTransform*, int) const {

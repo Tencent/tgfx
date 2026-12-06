@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLNonAARRectGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 
@@ -84,15 +84,13 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     if (stroke) {
       emitVaryingIR(args, strokeWidthVarying, ShaderVar(inStrokeWidth));
     }
-    ir->SetStage(ShaderStage::Fragment);
+    args.emit.toFragment();
     if (commonColor.has_value()) {
       const auto colorValue = colorUniformValue;
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
+      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
     } else {
       const auto colorValue = colorVarying.value();
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
+      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
     }
     const auto localCoordIn = localCoordVarying.value();
     const auto boundsIn = boundsVarying.value();
@@ -112,8 +110,7 @@ void GLSLNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
             .id();
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    const auto coverageOutput = args.coverageOutput;
-    ir->StoreOutput(coverageOutput, coverage4);
+    args.emit.outCoverage4(Value<Float4>::Make(ir, coverage4));
   }
 }
 

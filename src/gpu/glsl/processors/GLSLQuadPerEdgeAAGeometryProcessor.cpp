@@ -70,18 +70,18 @@ void GLSLQuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
       emitVaryingIR(args, colorVar, ShaderVar(color));
     }
     emitPositionIR(args, ShaderVar(position));
-    ir->SetStage(ShaderStage::Fragment);
+    args.emit.toFragment();
     if (aa == AAType::Coverage) {
       const auto coverageIn = coverageVar.value();
-      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, coverageIn, false);
+      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageIn));
     } else {
       const auto one = ir->CreateConstant(1.0f);
-      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, one, false);
+      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, one));
     }
     if (commonColor.has_value()) {
-      ir->StoreOutput(args.colorOutput, colorUniformValue);
+      args.emit.outColor(Value<Float4>::Make(ir, colorUniformValue));
     } else {
-      emitOutputColorIR(args.irBuilder, args.colorOutput, colorVar.value());
+      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorVar.value()));
     }
   }
 }

@@ -63,7 +63,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
         return;
       }
       args.irBuilder->StoreVarying({coverageVarying, ""}, coverageValue);
-      args.irBuilder->SetStage(ShaderStage::Fragment);
+      args.emit.toFragment();
       const auto coverageInput = coverageVar.value();
       const auto coverage4 = args.irBuilder->CreateConstruct(
           SLType::Float4, {coverageInput, coverageInput, coverageInput, coverageInput});
@@ -72,7 +72,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   } else {
     {
 
-      args.irBuilder->SetStage(ShaderStage::Fragment);
+      args.emit.toFragment();
       const auto coverage4 = ConstantVec4(args.irBuilder, 1.0f);
       args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
     }
@@ -80,7 +80,7 @@ void GLSLDefaultGeometryProcessor::emitCode(EmitArgs& args) const {
 
   {
 
-    args.irBuilder->SetStage(ShaderStage::Fragment);
+    args.emit.toFragment();
     args.irBuilder->StoreOutput(args.colorOutput, colorValue);
   }
 }

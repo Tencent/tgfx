@@ -103,19 +103,18 @@ void GLSLShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     const std::string offsetName = offset.name();
     emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, viewMatrixUniform,
                             &offsetName);
-    ir->SetStage(ShaderStage::Fragment);
+    args.emit.toFragment();
     if (hasColors) {
-      emitOutputColorIR(args.irBuilder, args.colorOutput, colorVar.value());
+      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorVar.value()));
     } else {
       const auto color4 = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, color4);
+      args.emit.outColor(Value<Float4>::Make(ir, color4));
     }
     if (aa == AAType::Coverage) {
       const auto coverageIn = coverageVar.value();
-      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, coverageIn, false);
+      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageIn));
     } else {
-      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, one, false);
+      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, one));
     }
   }
 }

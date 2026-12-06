@@ -17,12 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLAtlasTextGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 namespace {
@@ -94,32 +94,28 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     emitVaryingIR(args, colorVar, ShaderVar(color));
   }
   emitPositionIR(args, ShaderVar(position));
-  ir->SetStage(ShaderStage::Fragment);
+  args.emit.toFragment();
   if (commonColor.has_value()) {
     const auto colorValue = colorUniformValue;
-    const auto colorOutput = args.colorOutput;
-    ir->StoreOutput(colorOutput, colorValue);
+    args.emit.outColor(Value<Float4>::Make(ir, colorValue));
   } else {
     const auto colorValue = colorVar.value();
-    const auto colorOutput = args.colorOutput;
-    ir->StoreOutput(colorOutput, colorValue);
+    args.emit.outColor(Value<Float4>::Make(ir, colorValue));
   }
   const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
   const auto samplerValue = ir->FindValue(samplerVariableName);
   if (samplerValue != INVALID_VALUE_ID) {
     const auto textureCoordsIn = samplerVarying.value();
     // The atlas is a mask, so the read carries its sampler's own channel swizzle.
-    const auto textTexel = ApplyReadSwizzle(
-        ir, ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel"),
-        programBuilder->samplerSwizzle(samplerHandle));
+    const auto textTexel =
+        ApplyReadSwizzle(ir, ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel"),
+                         programBuilder->samplerSwizzle(samplerHandle));
     const auto textCoverage =
         TextCoverageFromAlphaOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
-    const auto coverageOutput = args.coverageOutput;
-    ir->StoreOutput(coverageOutput, textCoverage);
+    args.emit.outCoverage4(Value<Float4>::Make(ir, textCoverage));
     if (!textureView->isAlphaOnly()) {
       const auto textColor = TextColorUnpremulOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, textColor);
+      args.emit.outColor(Value<Float4>::Make(ir, textColor));
     }
   }
 }

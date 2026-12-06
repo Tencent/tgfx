@@ -16,19 +16,19 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <set>
 #include "ProgramBuilder.h"
+#include <set>
 #include "core/utils/Log.h"
-#include "gpu/ShaderBindingContract.h"
-#include "gpu/UniformLayout.h"
 #include "gpu/ProgramAssembler.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderDump.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
-#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
 namespace {
@@ -96,8 +96,7 @@ const ProgramBuilder::BackendProgramConfig& ProgramBuilder::ConfigFor(Backend ba
   // A context only carries a backend this binary was built for, so a miss means the two disagree.
   // Falling through to the OpenGL row would print another language's shaders and fail later at
   // module creation with no hint about the cause.
-  LOGE("ProgramBuilder: backend %d has no program-build configuration",
-       static_cast<int>(backend));
+  LOGE("ProgramBuilder: backend %d has no program-build configuration", static_cast<int>(backend));
   return backends[0];
 }
 
@@ -168,8 +167,7 @@ bool ProgramBuilder::checkVaryingWriters() const {
   std::set<ValueID> writtenVaryings = {};
   std::set<ValueID> readValues = {};
   for (const auto& statement : program.statements) {
-    if (statement.stage == ShaderStage::Vertex &&
-        statement.kind == IRStatementKind::StoreVarying) {
+    if (statement.stage == ShaderStage::Vertex && statement.kind == IRStatementKind::StoreVarying) {
       writtenVaryings.insert(statement.dst.base);
     }
     if (statement.src < program.values.size()) {
@@ -396,8 +394,8 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   }
   GeometryProcessor::FPCoordTransformHandler transformHandler(programInfo, &transformedCoordVars);
 
-  GeometryProcessor::EmitArgs args(fragmentShaderBuilder(), varyingHandler(),
-                                   this, getContext()->shaderCaps(), *outputColor, *outputCoverage,
+  GeometryProcessor::EmitArgs args(fragmentShaderBuilder(), varyingHandler(), this,
+                                   getContext()->shaderCaps(), *outputColor, *outputCoverage,
                                    &transformHandler, &subsetValue, &programIRBuilder());
   // The fragment outputs exist before the geometry emits: the emission stores into these values
   // instead of minting the same names again, and the chain link reads them back by id.
@@ -407,6 +405,9 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
                                                       IRValueKind::Local, *outputColor);
     args.coverageOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                          IRValueKind::Local, *outputCoverage);
+    args.emit = GPEmit(&programIRBuilder(), args.colorOutput, args.coverageOutput);
+    args.emit.varyingHandler = varyingHandler();
+    args.emit.programBuilder = this;
   }
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.

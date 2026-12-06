@@ -85,17 +85,17 @@ void GLSLMeshGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     const auto one = ir->CreateConstant(1.0f);
-    ir->SetStage(ShaderStage::Fragment);
+    args.emit.toFragment();
     if (hasColors) {
-      emitOutputColorIR(args.irBuilder, args.colorOutput, colorVar.value());
+      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorVar.value()));
     } else {
-      emitOutputColorIR(args.irBuilder, args.colorOutput, colorUniformValue);
+      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorUniformValue));
     }
     if (hasCoverage) {
       const auto coverageIn = coverageVar.value();
-      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, coverageIn, false);
+      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageIn));
     } else {
-      emitOutputCoverageIR(args.irBuilder, args.coverageOutput, one, false);
+      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, one));
     }
   }
 }

@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLEllipseGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 
@@ -68,15 +68,13 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
       emitVaryingIR(args, colorVarying, ShaderVar(inColor));
     }
     emitPositionIR(args, ShaderVar(inPosition));
-    ir->SetStage(ShaderStage::Fragment);
+    args.emit.toFragment();
     if (commonColor.has_value()) {
       const auto colorValue = colorUniformValue;
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
+      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
     } else {
       const auto colorValue = colorVarying.value();
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
+      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
     }
     const auto offsetsIn = ellipseOffsets.value();
     const auto radiiIn = ellipseRadii.value();
@@ -86,8 +84,7 @@ void GLSLEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
             .id();
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    const auto coverageOutput = args.coverageOutput;
-    ir->StoreOutput(coverageOutput, coverage4);
+    args.emit.outCoverage4(Value<Float4>::Make(ir, coverage4));
   }
   // For stroked ellipses, we use the full ellipse equation (x^2/a^2 + y^2/b^2 = 1)
   // to compute both the edges because we need two separate test equations for

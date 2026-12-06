@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLRoundStrokeRectGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 
@@ -72,15 +72,13 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
       emitVaryingIR(args, colorVar, ShaderVar(inColor));
     }
     emitPositionIR(args, ShaderVar(inPosition));
-    ir->SetStage(ShaderStage::Fragment);
+    args.emit.toFragment();
     if (commonColor.has_value()) {
       const auto colorValue = colorUniformValue;
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
+      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
     } else {
       const auto colorValue = colorVar.value();
-      const auto colorOutput = args.colorOutput;
-      ir->StoreOutput(colorOutput, colorValue);
+      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
     }
     const auto offsetsValue = ellipseOffsets.value();
     ValueID radiiValue = INVALID_VALUE_ID;
@@ -102,8 +100,7 @@ void GLSLRoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
             .id();
     const auto coverage4 = ir->CreateConstruct(
         SLType::Float4, {coverageResult, coverageResult, coverageResult, coverageResult});
-    const auto coverageOutput = args.coverageOutput;
-    ir->StoreOutput(coverageOutput, coverage4);
+    args.emit.outCoverage4(Value<Float4>::Make(ir, coverage4));
   }
 }
 

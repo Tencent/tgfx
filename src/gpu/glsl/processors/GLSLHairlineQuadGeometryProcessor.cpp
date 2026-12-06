@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLHairlineQuadGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {
@@ -59,14 +59,14 @@ void GLSLHairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     emitVaryingIR(args, edgeVarying, ShaderVar(hairQuadEdge));
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
-    ir->SetStage(ShaderStage::Fragment);
-    emitOutputColorIR(args.irBuilder, args.colorOutput, colorUniform);
+    args.emit.toFragment();
+    args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorUniform));
     const auto edgeValue = edgeVarying.value();
     const auto coverageResult =
         HairlineQuadCoverageOp::Emit(ir, Value<Float4>::Make(ir, edgeValue), coverageScaleValue,
                                      aaType == AAType::Coverage ? 1 : 0)
             .id();
-    emitOutputCoverageIR(args.irBuilder, args.coverageOutput, coverageResult, false);
+    args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageResult));
   }
 }
 
