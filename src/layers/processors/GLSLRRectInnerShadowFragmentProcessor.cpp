@@ -25,12 +25,7 @@
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-namespace {
-constexpr char MASK_HALF_OVER_SIGMA[] = "MaskHalfOverSigma";
-constexpr char MASK_CORNER_OVER_SIGMA[] = "MaskCornerOverSigma";
-constexpr char SHADOW_HALF_SIZE[] = "ShadowHalfSize";
-constexpr char SHADOW_CORNER_RADIUS[] = "ShadowCornerRadius";
-}  // namespace
+namespace {}  // namespace
 
 PlacementPtr<FragmentProcessor> RRectInnerShadowFragmentProcessor::Make(
     BlockAllocator* allocator, const Point& shadowHalfSize, const Point& shadowCornerRadius,
@@ -61,11 +56,12 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const bool highQuadrature = quadratureCount >= 8;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto maskHalf = FragmentUniform<Float2>(ir, MASK_HALF_OVER_SIGMA);
-  const auto maskCorner = FragmentUniform<Float2>(ir, MASK_CORNER_OVER_SIGMA);
-  const auto shadowHalf = FragmentUniform<Float2>(ir, SHADOW_HALF_SIZE);
-  const auto shadowCorner = FragmentUniform<Float2>(ir, SHADOW_CORNER_RADIUS);
-  const auto color = FragmentUniform<Float4>(ir, COLOR);
+  auto p = FParameters::declare(ir);
+  const auto& maskHalf = p.MaskHalfOverSigma;
+  const auto& maskCorner = p.MaskCornerOverSigma;
+  const auto& shadowHalf = p.ShadowHalfSize;
+  const auto& shadowCorner = p.ShadowCornerRadius;
+  const auto& color = p.Color;
 
   const auto shadowCoord = e.perspCoord(0);
   const auto maskCoord = e.perspCoord(1);
@@ -85,15 +81,12 @@ void GLSLRRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRRectInnerShadowFragmentProcessor::onSetData(UniformData*,
                                                       UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(MASK_HALF_OVER_SIGMA,
-                               std::array<float, 2>{maskHalfOverSigma.x, maskHalfOverSigma.y});
-  fragmentUniformData->setData(MASK_CORNER_OVER_SIGMA,
-                               std::array<float, 2>{maskCornerOverSigma.x, maskCornerOverSigma.y});
-  fragmentUniformData->setData(SHADOW_HALF_SIZE,
-                               std::array<float, 2>{shadowHalfSize.x, shadowHalfSize.y});
-  fragmentUniformData->setData(SHADOW_CORNER_RADIUS,
-                               std::array<float, 2>{shadowCornerRadius.x, shadowCornerRadius.y});
-  fragmentUniformData->setData(
-      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  FParameters p = {};
+  p.MaskHalfOverSigma = {maskHalfOverSigma.x, maskHalfOverSigma.y};
+  p.MaskCornerOverSigma = {maskCornerOverSigma.x, maskCornerOverSigma.y};
+  p.ShadowHalfSize = {shadowHalfSize.x, shadowHalfSize.y};
+  p.ShadowCornerRadius = {shadowCornerRadius.x, shadowCornerRadius.y};
+  p.Color = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

@@ -51,10 +51,11 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* ir = e.ir;
   const auto sampler = e.sampler(0);
   const auto texCoord = e.perspCoord(0);
-  const auto opticsP0 = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP0);
-  const auto opticsP1 = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP1);
-  const auto offsets = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP2);
-  const auto mapping = FragmentUniform<Float4>(ir, GlassRefractionOp::GlassOpticsP3);
+  auto p = FParameters::declare(ir);
+  const auto& opticsP0 = p.GlassOpticsP0;
+  const auto& opticsP1 = p.GlassOpticsP1;
+  const auto& offsets = p.GlassOpticsP2;
+  const auto& mapping = p.GlassOpticsP3;
   const auto glassUV = texCoord * offsets.xy() + mapping.xy();
   const auto zero = Float(ir, 0.0f);
   const auto geometryInput = Value<Float4>::Make(
@@ -71,9 +72,9 @@ void GLSLGlassRefractionFragmentProcessor::onSetData(UniformData*,
                                                      UniformData* fragmentUniformData) const {
   float sourceWidth = static_cast<float>(sourceProxy->width());
   float sourceHeight = static_cast<float>(sourceProxy->height());
-  fragmentUniformData->setData(GlassRefractionOp::GlassOpticsP0,
-                               std::array<float, 4>{1.0f / sourceWidth, 1.0f / sourceHeight,
-                                                    params.dispersion, params.maxDisplacement});
+  FParameters p = {};
+  p.GlassOpticsP0 = {1.0f / sourceWidth, 1.0f / sourceHeight, params.dispersion,
+                     params.maxDisplacement};
 
   // The precompiled refraction kernel dropped the directional-light angle term, so the runtime
   // emission matches it with a fixed head-on light instead of reviving the old field.
@@ -86,19 +87,14 @@ void GLSLGlassRefractionFragmentProcessor::onSetData(UniformData*,
   if (layerToSourceY <= 0.0f) {
     layerToSourceY = params.origHeight > 0.0f ? sourceHeight / params.origHeight : 1.0f;
   }
-  fragmentUniformData->setData(
-      GlassRefractionOp::GlassOpticsP1,
-      std::array<float, 4>{layerToSourceX / sourceWidth, layerToSourceY / sourceHeight,
-                           std::sin(angle), std::cos(angle)});
+  p.GlassOpticsP1 = {layerToSourceX / sourceWidth, layerToSourceY / sourceHeight, std::sin(angle),
+                     std::cos(angle)};
 
   float glassUVScaleX = params.glassUVScaleX > 0.0f ? params.glassUVScaleX : 1.0f / sourceWidth;
   float glassUVScaleY = params.glassUVScaleY > 0.0f ? params.glassUVScaleY : 1.0f / sourceHeight;
-  fragmentUniformData->setData(GlassRefractionOp::GlassOpticsP2,
-                               std::array<float, 4>{glassUVScaleX, glassUVScaleY,
-                                                    params.lightIntensity, params.frost / 100.0f});
-  fragmentUniformData->setData(
-      GlassRefractionOp::GlassOpticsP3,
-      std::array<float, 4>{params.glassUVOffsetX, params.glassUVOffsetY, 0.0f, 0.0f});
+  p.GlassOpticsP2 = {glassUVScaleX, glassUVScaleY, params.lightIntensity, params.frost / 100.0f};
+  p.GlassOpticsP3 = {params.glassUVOffsetX, params.glassUVOffsetY, 0.0f, 0.0f};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

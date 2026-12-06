@@ -24,10 +24,7 @@
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-namespace {
-constexpr char MASK_HALF_OVER_SIGMA[] = "MaskHalfOverSigma";
-constexpr char SHADOW_HALF_SIZE[] = "ShadowHalfSize";
-}  // namespace
+namespace {}  // namespace
 
 PlacementPtr<FragmentProcessor> RectInnerShadowFragmentProcessor::Make(
     BlockAllocator* allocator, const Point& shadowHalfSize, const Point& maskHalfOverSigma,
@@ -50,9 +47,10 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* ir = e.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto maskHalf = FragmentUniform<Float2>(ir, MASK_HALF_OVER_SIGMA);
-  const auto shadowHalf = FragmentUniform<Float2>(ir, SHADOW_HALF_SIZE);
-  const auto color = FragmentUniform<Float4>(ir, COLOR);
+  auto p = FParameters::declare(ir);
+  const auto& maskHalf = p.MaskHalfOverSigma;
+  const auto& shadowHalf = p.ShadowHalfSize;
+  const auto& color = p.Color;
 
   const auto shadowCoord = e.perspCoord(0);
   const auto maskCoord = e.perspCoord(1);
@@ -70,11 +68,10 @@ void GLSLRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRectInnerShadowFragmentProcessor::onSetData(UniformData*,
                                                      UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(MASK_HALF_OVER_SIGMA,
-                               std::array<float, 2>{maskHalfOverSigma.x, maskHalfOverSigma.y});
-  fragmentUniformData->setData(SHADOW_HALF_SIZE,
-                               std::array<float, 2>{shadowHalfSize.x, shadowHalfSize.y});
-  fragmentUniformData->setData(
-      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  FParameters p = {};
+  p.MaskHalfOverSigma = {maskHalfOverSigma.x, maskHalfOverSigma.y};
+  p.ShadowHalfSize = {shadowHalfSize.x, shadowHalfSize.y};
+  p.Color = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

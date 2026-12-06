@@ -25,10 +25,7 @@
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-namespace {
-constexpr char HALF_SIZE_OVER_SIGMA[] = "HalfSizeOverSigma";
-constexpr char CORNER_OVER_SIGMA[] = "CornerOverSigma";
-}  // namespace
+namespace {}  // namespace
 
 PlacementPtr<FragmentProcessor> RRectBlurFragmentProcessor::Make(BlockAllocator* allocator,
                                                                  const Point& halfSizeOverSigma,
@@ -57,9 +54,10 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* ir = e.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  const auto halfSize = FragmentUniform<Float2>(ir, HALF_SIZE_OVER_SIGMA);
-  const auto corner = FragmentUniform<Float2>(ir, CORNER_OVER_SIGMA);
-  const auto color = FragmentUniform<Float4>(ir, COLOR);
+  auto p = FParameters::declare(ir);
+  const auto& halfSize = p.HalfSizeOverSigma;
+  const auto& corner = p.CornerOverSigma;
+  const auto& color = p.Color;
 
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
@@ -75,11 +73,10 @@ void GLSLRRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLRRectBlurFragmentProcessor::onSetData(UniformData*,
                                                UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(HALF_SIZE_OVER_SIGMA,
-                               std::array<float, 2>{halfSizeOverSigma.x, halfSizeOverSigma.y});
-  fragmentUniformData->setData(CORNER_OVER_SIGMA,
-                               std::array<float, 2>{cornerOverSigma.x, cornerOverSigma.y});
-  fragmentUniformData->setData(
-      COLOR, std::array<float, 4>{color.red, color.green, color.blue, color.alpha});
+  FParameters p = {};
+  p.HalfSizeOverSigma = {halfSizeOverSigma.x, halfSizeOverSigma.y};
+  p.CornerOverSigma = {cornerOverSigma.x, cornerOverSigma.y};
+  p.Color = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx
