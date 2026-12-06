@@ -21,14 +21,12 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "cli/catalog/OperatorSignature.h"
 #include "gpu/SLType.h"
 
 namespace tgfx {
 
 class StageCompiler;
-
-/// The SLType of one GLSL type spelling, or Void outside the supported set.
-SLType SLTypeFromName(const std::string& glslType);
 
 /// The parsed command line of a build run.
 struct BuildOptions {
@@ -40,40 +38,6 @@ struct BuildOptions {
   /// always written; "msl" adds the Metal section, which needs the compiler to translate.
   std::string libraryLanguages = "glsl";
 };
-
-/// One parameter of a declared operator, derived from the .inc signature. Every parameter is an
-/// ordinary function argument: the caller decides at the call site whether the value comes from
-/// an IR value, a registered uniform or a baked constant.
-struct OperatorParamInfo {
-  /// The GLSL type spelled in the signature ("float", "vec4", "mat3", "sampler2D", ...).
-  std::string type;
-  std::string name;
-  /// The array length, zero when the parameter is not an array.
-  uint32_t arrayCount = 0;
-};
-
-/// One `//@op`-annotated catalog function: the operator the runtime may call directly.
-struct OperatorSignature {
-  /// The operator name from `//@op <Name>`, Pascal-cased ("Luma").
-  std::string opName;
-  /// The GLSL function name the printers spell at the call site.
-  std::string functionName;
-  /// "vertex" or "fragment".
-  std::string stage;
-  /// The GLSL return type of the function ("vec4"), mapped to SLType at generation.
-  std::string returnType;
-  /// The module sources in compile order (the dependency closure, callees before callers), paths
-  /// relative to the shader directory — the runtime manifest's includes.
-  std::vector<std::string> includes;
-  std::vector<OperatorParamInfo> params;
-};
-
-/// Collects the operator signatures of every `//@op`-annotated function under <shader-dir>/fn
-/// (and the geometry coverage files). The parameter roles derive from the signatures; any
-/// ambiguity (a sampler marked /*@in*/, an in-array, an unknown type, a duplicate op name) fails
-/// with an error naming the function.
-bool CollectOperatorSignatures(const std::string& shaderDir,
-                               std::vector<OperatorSignature>* signatures, std::string* error);
 
 /// Generates the typed C++ glue from the collected signatures: the operator id enum sorted by
 /// name (GeneratedOperatorIDs.h) and the runtime description declarations and table

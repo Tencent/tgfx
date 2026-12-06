@@ -74,6 +74,12 @@ inline const GlslTypeInfo* FindGlslType(const std::string& spelling) {
   return nullptr;
 }
 
+/// The SLType of one GLSL type spelling, or Void outside the supported set.
+inline SLType SLTypeFromName(const std::string& spelling) {
+  const auto* info = FindGlslType(spelling);
+  return info != nullptr ? info->type : SLType::Void;
+}
+
 /// The ABI class of a type. Aliases (mat3row) share their type with the canonical spelling, so the
 /// first row that carries the type answers for all of them.
 inline OperatorABIType AbiTypeOf(SLType type) {

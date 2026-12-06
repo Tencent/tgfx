@@ -20,7 +20,7 @@
 
 #include <string>
 #include <vector>
-#include "cli/BuildCommand.h"
+#include "cli/catalog/OperatorSignature.h"
 #include "cli/emit/LibrarySection.h"
 
 namespace tgfx {

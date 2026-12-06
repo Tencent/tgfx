@@ -20,14 +20,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
-#include "compile/GlslTypeTable.h"
 
 namespace tgfx {
-
-SLType SLTypeFromName(const std::string& glslType) {
-  const auto* info = FindGlslType(glslType);
-  return info != nullptr ? info->type : SLType::Void;
-}
 
 std::string UsageText() {
   return "Usage: shader_build_tool [options]\n"

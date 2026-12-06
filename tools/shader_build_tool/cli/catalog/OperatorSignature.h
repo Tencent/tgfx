@@ -18,12 +18,39 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
-#include "cli/BuildCommand.h"
 #include "cli/catalog/CatalogEntry.h"
 
 namespace tgfx {
+
+/// One parameter of a declared operator, derived from the .inc signature. Every parameter is an
+/// ordinary function argument: the caller decides at the call site whether the value comes from
+/// an IR value, a registered uniform or a baked constant.
+struct OperatorParamInfo {
+  /// The GLSL type spelled in the signature ("float", "vec4", "mat3", "sampler2D", ...).
+  std::string type;
+  std::string name;
+  /// The array length, zero when the parameter is not an array.
+  uint32_t arrayCount = 0;
+};
+
+/// One `//@op`-annotated catalog function: the operator the runtime may call directly.
+struct OperatorSignature {
+  /// The operator name from `//@op <Name>`, Pascal-cased ("Luma").
+  std::string opName;
+  /// The GLSL function name the printers spell at the call site.
+  std::string functionName;
+  /// "vertex" or "fragment".
+  std::string stage;
+  /// The GLSL return type of the function ("vec4"), mapped to SLType at generation.
+  std::string returnType;
+  /// The module sources in compile order (the dependency closure, callees before callers), paths
+  /// relative to the shader directory — the runtime manifest's includes.
+  std::vector<std::string> includes;
+  std::vector<OperatorParamInfo> params;
+};
 
 /// Reads an operator's declared signature into the manifest's parameter table, rejecting the
 /// types and array shapes the runtime ABI cannot carry.
