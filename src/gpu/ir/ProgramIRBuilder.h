@@ -86,6 +86,10 @@ class ProgramIRBuilder {
   /// mask the source cannot cover fails here instead of printing an expression that never compiles.
   ValueID CreateSwizzle(ValueID source, std::string swizzle, std::string debugName = {});
 
+  /// Creates a component selection from an already parsed mask. A typed selection builds its mask
+  /// at compile time, so this form never re-parses a spelling.
+  ValueID CreateSwizzle(ValueID source, const SwizzleMask& mask, std::string debugName = {});
+
   /// Creates a vector or matrix whose target type is the caller's intent; the operand widths must
   /// supply exactly that many components.
   ValueID CreateConstruct(SLType type, const std::vector<ValueID>& args);

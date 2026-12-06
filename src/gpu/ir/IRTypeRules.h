@@ -40,6 +40,44 @@ SLType VectorTypeOf(TypeFamily family, size_t width);
 /// spelling longer than four components instead of truncating it.
 bool ParseSwizzleMask(const std::string& spelling, SwizzleMask* mask);
 
+/// The compile-time form: the mask resolves inside a constant expression, so a misspelled literal
+/// fails the compile instead of the program. `spelling` must be a string literal, which is what
+/// lets the length be a template parameter.
+template <size_t N>
+constexpr bool ParseSwizzleMask(const char (&spelling)[N], SwizzleMask* mask) {
+  // N counts the terminating null, so one to four letters is N of two to five.
+  if (mask == nullptr || N < 2 || N > 5) {
+    return false;
+  }
+  SwizzleMask parsed = {};
+  for (size_t index = 0; index + 1 < N; ++index) {
+    uint8_t component = 0;
+    switch (spelling[index]) {
+      case 'x':
+      case 'r':
+        component = 0;
+        break;
+      case 'y':
+      case 'g':
+        component = 1;
+        break;
+      case 'z':
+      case 'b':
+        component = 2;
+        break;
+      case 'w':
+      case 'a':
+        component = 3;
+        break;
+      default:
+        return false;
+    }
+    parsed.components[parsed.count++] = component;
+  }
+  *mask = parsed;
+  return true;
+}
+
 /// Checks one binary operation and writes the type its operands produce.
 bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, std::string* error);
 

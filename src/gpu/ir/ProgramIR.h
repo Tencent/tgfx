@@ -129,6 +129,39 @@ enum class IRBuiltin : uint8_t {
 struct SwizzleMask {
   uint8_t components[4] = {0, 0, 0, 0};
   uint8_t count = 0;
+
+  /// The masks the named selections carry. They are constexpr, so a typed `.xy()` builds its node
+  /// from a constant and the spelling never round-trips through a string at runtime.
+  static constexpr SwizzleMask X() {
+    return {{0, 0, 0, 0}, 1};
+  }
+  static constexpr SwizzleMask Y() {
+    return {{1, 0, 0, 0}, 1};
+  }
+  static constexpr SwizzleMask Z() {
+    return {{2, 0, 0, 0}, 1};
+  }
+  static constexpr SwizzleMask W() {
+    return {{3, 0, 0, 0}, 1};
+  }
+  static constexpr SwizzleMask XY() {
+    return {{0, 1, 0, 0}, 2};
+  }
+  static constexpr SwizzleMask ZW() {
+    return {{2, 3, 0, 0}, 2};
+  }
+  static constexpr SwizzleMask XYZ() {
+    return {{0, 1, 2, 0}, 3};
+  }
+  static constexpr SwizzleMask XYZW() {
+    return {{0, 1, 2, 3}, 4};
+  }
+  static constexpr SwizzleMask AAAA() {
+    return {{3, 3, 3, 3}, 4};
+  }
+  static constexpr SwizzleMask RRRR() {
+    return {{0, 0, 0, 0}, 4};
+  }
 };
 
 /// The spelling of a component selection ("xyzw" / "rgba"): the languages share it, so a printed

@@ -354,6 +354,20 @@ ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
   return result;
 }
 
+ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, const SwizzleMask& mask,
+                                        std::string debugName) {
+  if (!CheckVisible(source, "swizzle")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckSwizzle(ir.values[source].type, mask, &type, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddExpr(IRExpr(type, SwizzleData{{source}, mask}), debugName);
+}
+
 ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
                                         std::string debugName) {
   if (!CheckVisible(source, "swizzle")) {
@@ -364,13 +378,7 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
     MarkFailed("a swizzle spelling must select one to four components");
     return INVALID_VALUE_ID;
   }
-  SLType type = SLType::Void;
-  std::string error = {};
-  if (!TypeCheckSwizzle(ir.values[source].type, mask, &type, &error)) {
-    MarkFailed(std::move(error));
-    return INVALID_VALUE_ID;
-  }
-  return AddExpr(IRExpr(type, SwizzleData{{source}, mask}), debugName);
+  return CreateSwizzle(source, mask, std::move(debugName));
 }
 
 ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID>& args) {
