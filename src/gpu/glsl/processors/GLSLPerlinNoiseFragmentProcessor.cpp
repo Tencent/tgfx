@@ -82,28 +82,22 @@ GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
 void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
   auto* ir = e.ir;
+  auto p = FParameters::declare(ir);
   e.out(PerlinNoiseKernelOp::Emit(ir, e.sampler(kPermSlot), e.sampler(kNoiseSlot), e.coord(0),
-                                  FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::baseFrequency),
-                                  FragmentUniform<Float2>(ir, PerlinNoiseKernelOp::stitchData),
-                                  numOctaves, static_cast<int>(noiseType), stitchTiles));
+                                  p.baseFrequency, p.stitchData, numOctaves,
+                                  static_cast<int>(noiseType), stitchTiles));
 }
 
 void GLSLPerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  fragmentUniformData->setData(
-      PerlinNoiseKernelOp::baseFrequency,
-      std::array<float, 2>{paintingData->baseFrequencyX, paintingData->baseFrequencyY});
-
+  FParameters p = {};
+  p.baseFrequency = {paintingData->baseFrequencyX, paintingData->baseFrequencyY};
   // The kernel always reads the member, and the uniform buffer is pooled and reused, so a skipped
   // write would expose the previous draw's bytes. Zero is the no-stitching value the shader's step
   // term expects.
-  if (stitchTiles) {
-    fragmentUniformData->setData(
-        PerlinNoiseKernelOp::stitchData,
-        std::array<float, 2>{static_cast<float>(paintingData->stitchWidth),
-                             static_cast<float>(paintingData->stitchHeight)});
-  } else {
-    fragmentUniformData->setData(PerlinNoiseKernelOp::stitchData, std::array<float, 2>{0.0f, 0.0f});
-  }
+  p.stitchData = stitchTiles ? std::array<float, 2>{static_cast<float>(paintingData->stitchWidth),
+                                                    static_cast<float>(paintingData->stitchHeight)}
+                             : std::array<float, 2>{0.0f, 0.0f};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx
