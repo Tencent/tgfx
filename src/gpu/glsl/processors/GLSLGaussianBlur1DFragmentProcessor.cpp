@@ -26,9 +26,6 @@
 
 namespace tgfx {
 namespace {
-constexpr char TAP_STEP[] = "tapStep";
-constexpr char TAP_RADIUS[] = "tapRadius";
-constexpr char KERNEL_SLOT[] = "kernelSlot";
 
 // The vec4 slots tgfxKernelWeight declares: every parameter but the trailing offset. The loop
 // below spells one slot per parameter, so the caller's table and these spellings must agree.
@@ -142,18 +139,17 @@ void GLSLGaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The slots
-  // arrive as one vec4 array, and each of the 17 parameters reads its own element with a
-  // compile-time constant: SwiftShader miscompiles a dynamic index into a std140 block array and
-  // silently reads zeros, so the index must never be the loop counter. The array uniform itself is
-  // fine -- tgfxKernelWeight takes one vec4 per parameter, which is why the elements are read here
-  // rather than passing the array to the operator.
-  const auto tapStepValue = FragmentUniform<Float2>(ir, TAP_STEP);
-  const auto tapRadiusValue = FragmentUniform<IntSlot>(ir, TAP_RADIUS);
-  const auto kernelArray =
-      FragmentUniform(ir, KERNEL_SLOT, SLType::Float4, static_cast<uint32_t>(KERNEL_VEC4_COUNT));
+  // arrive as one vec4 array the table declares, and each of the 17 parameters reads its own
+  // element with a compile-time constant: SwiftShader miscompiles a dynamic index into a std140
+  // block array and silently reads zeros, so the index must never be the loop counter. The array
+  // uniform itself is fine -- tgfxKernelWeight takes one vec4 per parameter, which is why the
+  // elements are read here rather than passing the array to the operator.
+  auto p = FParameters::declare(ir);
+  const auto tapStepValue = p.tapStep;
+  const auto tapRadiusValue = p.tapRadius;
   ValueID kernelSlots[KERNEL_VEC4_COUNT] = {};
   for (int index = 0; index < KERNEL_VEC4_COUNT; ++index) {
-    kernelSlots[index] = ir->Index(kernelArray, ir->CreateIntConstant(index));
+    kernelSlots[index] = p.kernelSlot[static_cast<size_t>(index)].id();
   }
 
   // The tap loop: a runtime loop over one child evaluation per tap, the same shape the text route
@@ -192,8 +188,10 @@ void GLSLGaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   Point step = stepVectors[1] - stepVectors[0];
 
   // The kernel slots the shared weight function reads, plus the step and radius.
-  fragmentUniformData->setData(KERNEL_SLOT, packedKernel());
-  fragmentUniformData->setData(TAP_STEP, std::array<float, 2>{step.x, step.y});
-  fragmentUniformData->setData(TAP_RADIUS, getKernelRadius());
+  FParameters p = {};
+  p.kernelSlot = packedKernel();
+  p.tapStep = {step.x, step.y};
+  p.tapRadius = getKernelRadius();
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

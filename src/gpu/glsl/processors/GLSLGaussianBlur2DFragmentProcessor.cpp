@@ -28,23 +28,9 @@
 #include "gpu/processors/ChildCoordTransform.h"
 
 namespace tgfx {
-namespace {
-constexpr char KERNEL_X[] = "KernelX";
-constexpr char KERNEL_Y[] = "KernelY";
-constexpr char RADIUS_X[] = "RadiusX";
-constexpr char RADIUS_Y[] = "RadiusY";
-constexpr char STEP_X[] = "StepX";
-constexpr char STEP_Y[] = "StepY";
-constexpr char ORIGIN[] = "Origin";
-}  // namespace
+namespace {}  // namespace
 
 namespace {
-
-/// One vec4 of a kernel array uniform: the 2D kernel packs its weights in two array uniforms and
-/// the loop reads one slot per axis.
-ValueID KernelSlot(ProgramIRBuilder* ir, ValueID array, int index) {
-  return ir->Index(array, ir->CreateIntConstant(index));
-}
 
 // The child evaluation the tap loop runs inside its loop body: one child emission at build time.
 struct TapChildEvaluator {
@@ -129,15 +115,14 @@ GLSLGaussianBlur2DFragmentProcessor::GLSLGaussianBlur2DFragmentProcessor(
 void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
   auto* ir = e.ir;
-  // The kernel slots, radii, steps and origin are this processor's own per-draw constants; they
-  // register here in the block order the hand-written registration used.
-  const auto kernelXValue = FragmentUniform(ir, KERNEL_X, SLType::Float4, 2);
-  const auto kernelYValue = FragmentUniform(ir, KERNEL_Y, SLType::Float4, 2);
-  const auto radiusXValue = FragmentUniform(ir, RADIUS_X, SLType::Int);
-  const auto radiusYValue = FragmentUniform(ir, RADIUS_Y, SLType::Int);
-  const auto stepXValue = FragmentUniform(ir, STEP_X, SLType::Float2);
-  const auto stepYValue = FragmentUniform(ir, STEP_Y, SLType::Float2);
-  const auto originValue = FragmentUniform(ir, ORIGIN, SLType::Float2);
+  // The kernel slots, radii, steps and origin are this processor's own per-draw constants; the
+  // table registers them in the block order the hand-written registration used.
+  auto p = FParameters::declare(ir);
+  const auto radiusXValue = p.RadiusX.id();
+  const auto radiusYValue = p.RadiusY.id();
+  const auto stepXValue = p.StepX.id();
+  const auto stepYValue = p.StepY.id();
+  const auto originValue = p.Origin.id();
 
   // The IR route: two nested runtime loops over one child emission, the same shape the text
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The
@@ -157,9 +142,8 @@ void GLSLGaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto baseCoord = Add(ir, childCoord, originValue);
   const auto sumValue =
       emitWeightedTapLoop2D(ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord,
-                            KernelSlot(ir, kernelXValue, 0), KernelSlot(ir, kernelXValue, 1),
-                            KernelSlot(ir, kernelYValue, 0), KernelSlot(ir, kernelYValue, 1),
-                            TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
+                            p.KernelX[0].id(), p.KernelX[1].id(), p.KernelY[0].id(),
+                            p.KernelY[1].id(), TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
   if (sumValue != INVALID_VALUE_ID) {
     e.out(Value<Float4>::Make(ir, sumValue));
     return;
@@ -184,12 +168,14 @@ void GLSLGaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniform
   std::array<float, 8> kernelYValues = {};
   memcpy(kernelXValues.data(), kernelX.data(), static_cast<size_t>(radiusX + 1) * sizeof(float));
   memcpy(kernelYValues.data(), kernelY.data(), static_cast<size_t>(radiusY + 1) * sizeof(float));
-  fragmentUniformData->setData(KERNEL_X, kernelXValues);
-  fragmentUniformData->setData(KERNEL_Y, kernelYValues);
-  fragmentUniformData->setData(RADIUS_X, radiusX);
-  fragmentUniformData->setData(RADIUS_Y, radiusY);
-  fragmentUniformData->setData(STEP_X, std::array<float, 2>{stepX.x, stepX.y});
-  fragmentUniformData->setData(STEP_Y, std::array<float, 2>{stepY.x, stepY.y});
-  fragmentUniformData->setData(ORIGIN, std::array<float, 2>{originPoint.x, originPoint.y});
+  FParameters p = {};
+  p.KernelX = kernelXValues;
+  p.KernelY = kernelYValues;
+  p.RadiusX = radiusX;
+  p.RadiusY = radiusY;
+  p.StepX = {stepX.x, stepX.y};
+  p.StepY = {stepY.x, stepY.y};
+  p.Origin = {originPoint.x, originPoint.y};
+  p.upload(fragmentUniformData);
 }
 }  // namespace tgfx

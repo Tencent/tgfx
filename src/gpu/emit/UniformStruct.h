@@ -35,38 +35,56 @@ namespace tgfx {
  * reads both come from it, so the declaration and the upload cannot disagree about a width. A
  * uniform whose upload type is spelled separately is exactly how a float reached an int uniform
  * without a diagnostic -- both are four bytes.
+ *
+ * Scalar and kComponents describe the same field for an array uniform, whose data is the components
+ * of every element packed back to back: the array's bytes are exactly the uniform's size, so a flat
+ * scalar array is both the natural shape and the one a kernel's packed output already has.
  */
 template <typename Tag>
 struct UniformField;
 template <>
 struct UniformField<Float1> {
   using Type = float;
+  using Scalar = float;
+  static constexpr size_t kComponents = 1;
 };
 template <>
 struct UniformField<Float2> {
   using Type = std::array<float, 2>;
+  using Scalar = float;
+  static constexpr size_t kComponents = 2;
 };
 template <>
 struct UniformField<Float3> {
   using Type = std::array<float, 3>;
+  using Scalar = float;
+  static constexpr size_t kComponents = 3;
 };
 template <>
 struct UniformField<Float4> {
   using Type = std::array<float, 4>;
+  using Scalar = float;
+  static constexpr size_t kComponents = 4;
 };
 template <>
 struct UniformField<Float3x3> {
   // The std140 padding a mat3 column needs lives in UniformData's Matrix overload; a raw twelve
   // floats would pass the byte-size check and land the second column three floats early.
   using Type = Matrix;
+  using Scalar = float;
+  static constexpr size_t kComponents = 9;
 };
 template <>
 struct UniformField<Float4x4> {
   using Type = std::array<float, 16>;
+  using Scalar = float;
+  static constexpr size_t kComponents = 16;
 };
 template <>
 struct UniformField<IntSlot> {
   using Type = int32_t;
+  using Scalar = int32_t;
+  static constexpr size_t kComponents = 1;
 };
 
 // ---- The uniform struct ---------------------------------------------------------------------
@@ -110,44 +128,82 @@ struct UniformField<IntSlot> {
 #define TGFX_UNIFORM_EACH_15(m, x, ...) m(x) TGFX_UNIFORM_EACH_14(m, __VA_ARGS__)
 #define TGFX_UNIFORM_EACH_16(m, x, ...) m(x) TGFX_UNIFORM_EACH_15(m, __VA_ARGS__)
 
-// One element is (Tag, Field); these pull the two halves out.
-// Each half goes through its own one-argument macro before it is used: 'pair' arrives as a single
-// parenthesized token, so a direct 'TAG(pair)' inside a template argument list would be parsed as
-// one identifier and never destructured.
-#define TGFX_UNIFORM_TAG(pair) TGFX_UNIFORM_TAG_(pair)
-#define TGFX_UNIFORM_TAG_(pair) TGFX_UNIFORM_TAG_A pair
-#define TGFX_UNIFORM_TAG_A(tag, field) tag
-#define TGFX_UNIFORM_NAME(pair) TGFX_UNIFORM_NAME_(pair)
-#define TGFX_UNIFORM_NAME_(pair) TGFX_UNIFORM_NAME_A pair
-#define TGFX_UNIFORM_NAME_A(tag, field) field
+// One element is (Tag, Field) for a single uniform or (Tag, Field, Count) for an array uniform. The
+// tag and the name must come out of either shape, so their accessors absorb an optional third
+// half; the count accessor is only used where the shape is known to carry one.
+#define TGFX_UNIFORM_TAG(pair) TGFX_UNIFORM_TAG_ pair
+#define TGFX_UNIFORM_TAG_(...) TGFX_UNIFORM_TAG_A(__VA_ARGS__, )
+#define TGFX_UNIFORM_TAG_A(tag, field, ...) tag
+#define TGFX_UNIFORM_NAME(pair) TGFX_UNIFORM_NAME_ pair
+#define TGFX_UNIFORM_NAME_(...) TGFX_UNIFORM_NAME_A(__VA_ARGS__, )
+#define TGFX_UNIFORM_NAME_A(tag, field, ...) field
+#define TGFX_UNIFORM_COUNT(pair) TGFX_UNIFORM_COUNT_ pair
+#define TGFX_UNIFORM_COUNT_(tag, field, count) count
 
 // The '#' operator only accepts a macro's own parameter, so the name reaches it through a second
 // expansion that turns the field token into a string literal.
 #define TGFX_UNIFORM_STRINGIZE_(token) #token
 #define TGFX_UNIFORM_STRINGIZE(token) TGFX_UNIFORM_STRINGIZE_(token)
 
-#define TGFX_UNIFORM_HANDLE_FIELD(pair) \
+// The shape of an element picks its expansion: two halves declare one uniform, three declare an
+// array. The upload is the same for both, because an array field's bytes are exactly the uniform's
+// size -- only the field types and the declaration differ.
+#define TGFX_UNIFORM_PICK_FIELD(base, pair) TGFX_UNIFORM_CAT(base, TGFX_UNIFORM_NARG pair)(pair)
+
+#define TGFX_UNIFORM_HANDLE_FIELD(pair) TGFX_UNIFORM_PICK_FIELD(TGFX_UNIFORM_HANDLE_FIELD_, pair)
+#define TGFX_UNIFORM_HANDLE_FIELD_2(pair) \
   ::tgfx::Value<TGFX_UNIFORM_TAG(pair)> TGFX_UNIFORM_NAME(pair);
-#define TGFX_UNIFORM_DATA_FIELD(pair) \
+#define TGFX_UNIFORM_HANDLE_FIELD_3(pair)                                                        \
+  std::array<::tgfx::Value<TGFX_UNIFORM_TAG(pair)>, TGFX_UNIFORM_COUNT(pair)> TGFX_UNIFORM_NAME( \
+      pair) = {};
+
+#define TGFX_UNIFORM_DATA_FIELD(pair) TGFX_UNIFORM_PICK_FIELD(TGFX_UNIFORM_DATA_FIELD_, pair)
+#define TGFX_UNIFORM_DATA_FIELD_2(pair) \
   ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::Type TGFX_UNIFORM_NAME(pair) = {};
-#define TGFX_UNIFORM_DECLARE(pair)                                                   \
+// An array's data is the components of every element packed back to back, which is exactly the
+// uniform's size and the shape a kernel's packed output already has.
+#define TGFX_UNIFORM_DATA_FIELD_3(pair)                                                            \
+  std::array<typename ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::Scalar,                        \
+             ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::kComponents * TGFX_UNIFORM_COUNT(pair)> \
+      TGFX_UNIFORM_NAME(pair) = {};
+
+#define TGFX_UNIFORM_DECLARE(pair) TGFX_UNIFORM_PICK_FIELD(TGFX_UNIFORM_DECLARE_, pair)
+#define TGFX_UNIFORM_DECLARE_2(pair)                                                 \
   handles.TGFX_UNIFORM_NAME(pair) = ::tgfx::FragmentUniform<TGFX_UNIFORM_TAG(pair)>( \
       ir, TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
+// An array uniform is declared once and read one element at a time with a compile-time index: the
+// operators take a scalar per parameter, and a dynamic index into a std140 block array is what the
+// backends miscompile. Each handle is therefore an Index() of the declared array.
+#define TGFX_UNIFORM_DECLARE_3(pair)                                                            \
+  {                                                                                             \
+    const auto array_ =                                                                         \
+        ::tgfx::FragmentUniform(ir, TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)),            \
+                                ::tgfx::TagTraits<TGFX_UNIFORM_TAG(pair)>::kType,               \
+                                static_cast<uint32_t>(TGFX_UNIFORM_COUNT(pair)));               \
+    for (size_t index_ = 0; index_ < static_cast<size_t>(TGFX_UNIFORM_COUNT(pair)); ++index_) { \
+      handles.TGFX_UNIFORM_NAME(pair)[index_] = ::tgfx::Value<TGFX_UNIFORM_TAG(pair)>::Make(    \
+          ir, ir->Index(array_, ir->CreateIntConstant(static_cast<int32_t>(index_))));          \
+    }                                                                                           \
+  }
+
 #define TGFX_UNIFORM_UPLOAD(pair) \
   data->setData(TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)), TGFX_UNIFORM_NAME(pair));
 
 /**
- * Declares a processor's uniform table. Every element is (tag, field name); the field name is the
- * uniform name the IR registers and the block layout follows the element order.
+ * Declares a processor's uniform table. Every element is (tag, field name) for one uniform or
+ * (tag, field name, count) for an array uniform; the field name is the uniform name the IR
+ * registers and the element order is the std140 block layout.
  *
  *   TGFX_UNIFORM_STRUCT(FParameters,
  *     (Float4, rect)
- *     (Float1, antiAlias))
+ *     (Float1, antiAlias)
+ *     (Float4, kernelSlot, 17))
  *
  * expands to a struct with one plain field per element, a Handles struct with one typed handle per
- * element, declare() which registers them in order, and upload() which writes every field by name.
- * A processor fills the fields in onSetData and calls upload(); it names no uniform twice and
- * spells no type twice.
+ * element (an array uniform gets one handle per element, each an Index() of the declared array),
+ * declare() which registers them in order, and upload() which writes every field by name. A
+ * processor fills the fields in onSetData and calls upload(); it names no uniform twice and spells
+ * no type twice.
  */
 #define TGFX_UNIFORM_STRUCT(StructName, ...)                                     \
   struct StructName {                                                            \
