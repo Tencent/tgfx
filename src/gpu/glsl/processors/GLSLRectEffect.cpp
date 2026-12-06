@@ -58,14 +58,8 @@ GLSLRectEffect::GLSLRectEffect(const Rect& localRect, const Matrix& deviceToLoca
 
 void GLSLRectEffect::emitCode(EmitArgs& args) const {
   auto& e = args.emit;
-  // The coordinate is taken before the table is declared so the node order stays the one the inline
-  // argument list produced: declaring the table first would move three uniforms ahead of it. The
-  // order carries no meaning -- both are leaf declarations -- but keeping it makes the IR dump a
-  // usable regression detector.
-  const auto input = e.input();
-  const auto coord = e.fragCoord();
   auto p = FParameters::declare(e.ir);
-  e.out(RectCoverageOp::Emit(e.ir, input, coord, p.rect, p.antiAlias, p.deviceToLocal));
+  e.out(RectCoverageOp::Emit(e.ir, e.input(), e.fragCoord(), p.rect, p.antiAlias, p.deviceToLocal));
 }
 
 void GLSLRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
