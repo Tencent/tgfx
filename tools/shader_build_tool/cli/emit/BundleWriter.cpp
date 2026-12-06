@@ -45,7 +45,8 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
     return false;
   }
   const std::filesystem::path outputPath(outPath);
-  const std::filesystem::path operatorSource = outputPath.parent_path() / "GeneratedOperators.cpp";
+  const std::filesystem::path operatorSource =
+      outputPath.parent_path() / "GeneratedOperatorManifest.cpp";
   const std::filesystem::path operatorIds = outputPath.parent_path() / "GeneratedOperatorIDs.h";
   const std::filesystem::path operatorManifest =
       outputPath.parent_path() / "GeneratedOperatorManifest.h";

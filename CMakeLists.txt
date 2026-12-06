@@ -988,7 +988,7 @@ endif ()
           OUTPUT ${TGFX_SHADER_LIBRARY_BUNDLE}
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
-                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp
+                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp
                  ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h
           COMMAND ${TGFX_SHADER_TOOL_COMMAND}
                   --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
@@ -1020,7 +1020,7 @@ endif ()
 
   # The typed operator glue the migrated processors call (Emit / upload). Generated beside the
   # bundle by the same tool run; the include path above already covers the bundle directory.
-  set(TGFX_GENERATED_OPERATORS "${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperators.cpp")
+  set(TGFX_GENERATED_OPERATORS "${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp")
   target_sources(tgfx PRIVATE ${TGFX_GENERATED_OPERATORS})
   set_source_files_properties(${TGFX_GENERATED_OPERATORS} PROPERTIES GENERATED TRUE)
 

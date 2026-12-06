@@ -22,7 +22,7 @@
 namespace tgfx {
 
 const std::vector<OperatorDesc>& Operators() {
-  // The table comes from the same //@op signatures as the Emit/upload glue (GeneratedOperators.cpp
+  // The table comes from the same //@op signatures as the Emit/upload glue (GeneratedOperatorManifest.cpp
   // generates it beside the bundle): the .inc files are the single source of truth, and a
   // signature drift fails the build of the generated file instead of surfacing at runtime. The
   // ids live in GeneratedOperatorIDs.h, generated from the same set, so the enum, the name lookup

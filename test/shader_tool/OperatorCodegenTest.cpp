@@ -193,7 +193,7 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 2u);
 
-  const auto sourcePath = root / "GeneratedOperators.cpp";
+  const auto sourcePath = root / "GeneratedOperatorManifest.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
   const auto manifestPath = root / "GeneratedOperatorManifest.h";
   ASSERT_TRUE(WriteGeneratedOperators(signatures, sourcePath.string(), idsPath.string(),
@@ -225,7 +225,7 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
 
-  const auto sourcePath = root / "GeneratedOperators.cpp";
+  const auto sourcePath = root / "GeneratedOperatorManifest.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
   const auto manifestPath = root / "GeneratedOperatorManifest.h";
   ASSERT_TRUE(WriteGeneratedOperators(signatures, sourcePath.string(), idsPath.string(),
@@ -287,7 +287,7 @@ TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
   EXPECT_TRUE(signatures.empty());
 
-  const auto sourcePath = root / "GeneratedOperators.cpp";
+  const auto sourcePath = root / "GeneratedOperatorManifest.cpp";
   const auto idsPath = root / "GeneratedOperatorIDs.h";
   const auto manifestPath = root / "GeneratedOperatorManifest.h";
   ASSERT_TRUE(WriteGeneratedOperators(signatures, sourcePath.string(), idsPath.string(),

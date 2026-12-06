@@ -41,7 +41,7 @@ struct BuildOptions {
 
 /// Generates the typed C++ glue from the collected signatures: the operator id enum sorted by
 /// name (GeneratedOperatorIDs.h) and the runtime description declarations and table
-/// (GeneratedOperatorManifest.h and GeneratedOperators.cpp). The manifest header carries no
+/// (GeneratedOperatorManifest.h and GeneratedOperatorManifest.cpp). The manifest header carries no
 /// builder dependency, so the IR layer can read the table without pulling in producer glue. The
 /// output is deterministic: unchanged input rewrites identical bytes.
 bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
