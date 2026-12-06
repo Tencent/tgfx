@@ -129,7 +129,7 @@ void GLSLGlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
   fragmentUniformData->setData(GlassUDFGeometryOp::GlassEdgeSpan,
                                std::array<float, 2>{params.edgeSpanX, params.edgeSpanY});
   float lightAngle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
-  fragmentUniformData->setData(GlassSDFRoundedOp::GlassLightDir,
+  fragmentUniformData->setData(GlassUDFGeometryOp::GlassLightDir,
                                std::array<float, 2>{std::sin(lightAngle), std::cos(lightAngle)});
   float textureWidth = static_cast<float>(maskProxy->width());
   float textureHeight = static_cast<float>(maskProxy->height());
