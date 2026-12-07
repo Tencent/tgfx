@@ -56,11 +56,11 @@ PlacementPtr<ShapeInstancedGeometryProcessor> ShapeInstancedGeometryProcessor::M
 }
 
 void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   // The two matrices register here in the declaration order the hand-written registration used.
   auto p = FVertexParameters::declare(args.irBuilder);
-  const auto viewMatrixUniform = p.ViewMatrix.id();
 
   // UV transforms use the unshifted local coords: the mask texture and shader patterns are
   // local-space, only the device position takes the offset. The transform walk reads the value
@@ -97,14 +97,14 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     // device position = viewMatrix * position + offset (the shared template).
     const std::string offsetName = offset.name();
-    emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, viewMatrixUniform,
-                            &offsetName);
+    ctx.transformedPosition(p.ViewMatrix, ctx.coordAttribute(ShaderVar(position)),
+                            ctx.coordAttribute(ShaderVar(offset)));
     args.emit.toFragment();
     if (hasColors) {
       args.emit.outColor(args.ctx.varyingValue4(colorVar));
     } else {
-      const auto color4 = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-      args.emit.outColor(Value<Float4>::Make(ir, color4));
+      const auto one = ctx.constant(1.0f);
+      ctx.out(ctx.vec4(one, one, one, one));
     }
     if (aa == AAType::Coverage) {
       const auto coverageIn = coverageVar.value();

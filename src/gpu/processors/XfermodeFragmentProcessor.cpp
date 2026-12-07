@@ -136,8 +136,8 @@ Value<Float4> EmitBlend(ProgramIRBuilder* ir, BlendMode blendMode, Value<Float4>
 Value<Float4> OpaqueInput(Value<Float4> input) {
   const auto rgb = input.Select<Float3>("rgb");
   const auto one = Float(input.builder(), 1.0f);
-  return Value<Float4>::Make(
-      input.builder(), input.builder()->CreateConstruct(SLType::Float4, {rgb.id(), one.id()}));
+  return Value<Float4>::Make(input.builder(),
+                              input.builder()->CreateConstruct(SLType::Float4, {rgb.id(), one.id()}));
 }
 
 void XfermodeFragmentProcessor::emitCode(EmitArgs& args) const {

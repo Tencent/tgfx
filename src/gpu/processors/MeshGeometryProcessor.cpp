@@ -63,10 +63,10 @@ PlacementPtr<MeshGeometryProcessor> MeshGeometryProcessor::Make(BlockAllocator* 
 }
 
 void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
-  const ValueID matrixUniform = vertexParams.Matrix.id();
 
   const std::string positionName = "position";
 
@@ -108,7 +108,7 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
     if (hasCoverage) {
       emitVaryingIR(args, coverageVar, ShaderVar(coverage));
     }
-    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
+    ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
     const auto one = Float(ir, 1.0f);
     args.emit.toFragment();
     if (hasColors) {

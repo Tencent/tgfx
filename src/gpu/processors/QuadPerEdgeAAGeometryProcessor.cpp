@@ -72,45 +72,32 @@ void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& uvCoordsVar = uvCoord.empty() ? position : uvCoord;
   emitTransforms(args, args.ctx.coordAttribute(ShaderVar(uvCoordsVar)));
 
-  ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   Varying coverageVar = {};
+  auto colorValue = Value<Float4>();
   if (aa == AAType::Coverage) {
     coverageVar = varyingHandler->addVarying("Coverage", Float1{});
   }
 
   if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
+    colorValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
     colorVar = varyingHandler->addVarying(COLOR, Float4{});
   }
 
   // The IR route: the same varyings and outputs as SSA values, so the SPIR-V path serves this
   // geometry without the text emission.
-  {
-
-    auto ir = args.irBuilder;
-    if (aa == AAType::Coverage) {
-      emitVaryingIR(args, coverageVar, ShaderVar(coverage));
-    }
-    if (!commonColor.has_value()) {
-      emitVaryingIR(args, colorVar, ShaderVar(color));
-    }
-    emitPositionIR(args, ShaderVar(position));
-    args.emit.toFragment();
-    if (aa == AAType::Coverage) {
-      const auto coverageIn = coverageVar.value();
-      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageIn));
-    } else {
-      const auto one = ir->CreateConstant(1.0f);
-      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, one));
-    }
-    if (commonColor.has_value()) {
-      args.emit.outColor(Value<Float4>::Make(ir, colorUniformValue));
-    } else {
-      args.emit.outColor(args.ctx.varyingValue4(colorVar));
-    }
+  if (aa == AAType::Coverage) {
+    emitVaryingIR(args, coverageVar, ShaderVar(coverage));
   }
+  if (!commonColor.has_value()) {
+    emitVaryingIR(args, colorVar, ShaderVar(color));
+  }
+  emitPositionIR(args, ShaderVar(position));
+  args.ctx.toFragment();
+  args.ctx.outCoverage(aa == AAType::Coverage ? args.ctx.varyingValue(coverageVar)
+                                              : args.ctx.constant(1.0f));
+  args.ctx.out(commonColor.has_value() ? colorValue : args.ctx.varyingValue4(colorVar));
 }
 
 void QuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,

@@ -49,10 +49,9 @@ void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   auto p = FVertexParameters::declare(args.irBuilder);
-  const ValueID matrixUniform = p.Matrix.id();
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
-  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixUniform);
+  args.ctx.transformedPosition(p.Matrix, args.ctx.coordAttribute(ShaderVar(position)));
   auto klmVarying = varyingHandler->addVarying("KLM", SLType::Float3);
   emitVaryingIR(args, klmVarying, ShaderVar(klm));
 }

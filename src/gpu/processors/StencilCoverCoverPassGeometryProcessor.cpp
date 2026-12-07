@@ -35,13 +35,13 @@ PlacementPtr<StencilCoverCoverPassGeometryProcessor> StencilCoverCoverPassGeomet
 }
 
 void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   // Cover pass: forward the device-bounds quad position through the view matrix, emit the uv
   // coordinates for any upstream FP (shader / colour filter / mask filter) supplied by the
   // draw op, and write the brush colour as the fragment output. Upstream FPs in the chain run
   // before this processor and composite against outputColor via the standard ProgramBuilder
   // wiring — when there are no FPs, the brush colour is the final colour.
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
-  const ValueID matrixUniform = vertexParams.Matrix.id();
 
   emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
 
@@ -54,7 +54,7 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
   {
 
     auto ir = args.irBuilder;
-    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
+    ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
     const auto one = Float(ir, 1.0f);
     args.emit.toFragment();
     args.emit.outColor(fragmentParams.Color);
