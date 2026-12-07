@@ -32,29 +32,29 @@ DrawingBuffer::DrawingBuffer(Context* context)
   DEBUG_ASSERT(context != nullptr);
 }
 
-std::shared_ptr<CommandBuffer> DrawingBuffer::encode() {
+std::shared_ptr<CommandEncoder> DrawingBuffer::prepareEncoding() {
   DEBUG_ASSERT(!empty());
-  {
-    for (auto& task : resourceTasks) {
-      task->execute(context);
-      task = nullptr;
-    }
+  for (auto& task : resourceTasks) {
+    task->execute(context);
+    task = nullptr;
   }
   for (auto& task : atlasTasks) {
     task->upload(context);
     task = nullptr;
   }
-  auto commandEncoder = context->gpu()->createCommandEncoder();
-  {
-    for (auto& task : renderTasks) {
-      task->execute(commandEncoder.get());
-      task = nullptr;
-    }
+  return context->gpu()->createCommandEncoder();
+}
+
+std::shared_ptr<CommandBuffer> DrawingBuffer::encode(std::shared_ptr<CommandEncoder> encoder) {
+  DEBUG_ASSERT(encoder != nullptr);
+  for (auto& task : renderTasks) {
+    task->execute(encoder.get());
+    task = nullptr;
   }
   vertexMaxValueTracker.addValue(vertexAllocator.size());
   instanceMaxValueTracker.addValue(instanceAllocator.size());
   drawingMaxValueTracker.addValue(drawingAllocator.size());
-  auto commandBuffer = commandEncoder->finish();
+  auto commandBuffer = encoder->finish();
   context->globalCache()->resetUniformBuffer();
   return commandBuffer;
 }

@@ -61,10 +61,9 @@ class ProxyProvider {
                                                          uint32_t renderFlags = 0);
 
   /**
-   * Creates a readback GPUBufferProxy of the given size. The buffer can be used to read data back
-   * from the GPU.
+   * Creates a proxy whose buffer is allocated when the readback copy is encoded.
    */
-  std::shared_ptr<GPUBufferProxy> createReadbackBufferProxy(size_t size);
+  std::shared_ptr<GPUBufferProxy> createReadbackBufferProxy();
 
   /**
    * Creates a VertexBufferView from the given VertexProvider. The provider will be released
