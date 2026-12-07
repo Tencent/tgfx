@@ -264,6 +264,7 @@ class FragmentProcessor : public Processor {
                textureSamplers != nullptr ? textureSamplers->data() : nullptr,
                textureSamplers != nullptr ? textureSamplers->count() : 0, samplerValues) {
       ctx.ir = irBuilder;
+      ctx.programBuilder = programBuilder;
       ctx.input = inputValue;
       ctx.output = outputValue;
       ctx.subset = inputSubsetValue;

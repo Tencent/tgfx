@@ -40,12 +40,10 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
   // draw op, and write the brush colour as the fragment output. Upstream FPs in the chain run
   // before this processor and composite against outputColor via the standard ProgramBuilder
   // wiring — when there are no FPs, the brush colour is the final colour.
-  auto varyingHandler = args.varyingHandler;
-
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
   const ValueID matrixUniform = vertexParams.Matrix.id();
 
-  emitTransforms(args, varyingHandler, ShaderVar(position));
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
 
   // Brush colour uniform — matches DefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.

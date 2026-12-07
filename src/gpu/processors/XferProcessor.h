@@ -48,6 +48,7 @@ class XferProcessor : public Processor {
       this->inputCoverageValue = inputCoverageValue;
       this->outputValue = outputValue;
       ctx.ir = irBuilder;
+      ctx.programBuilder = programBuilder;
       ctx.input = inputColorValue;
       ctx.inputCoverage = inputCoverageValue;
       ctx.output = outputValue;

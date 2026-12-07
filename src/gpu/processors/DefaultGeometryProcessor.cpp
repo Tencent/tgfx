@@ -58,7 +58,7 @@ void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   const auto matrixValue = vertexParams.Matrix.id();
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
 
-  emitTransforms(args, varyingHandler, ShaderVar(position));
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
 
   if (aa == AAType::Coverage) {
     auto coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);

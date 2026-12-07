@@ -60,34 +60,16 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The two matrices register here in the declaration order the hand-written registration used.
   auto p = FVertexParameters::declare(args.irBuilder);
-  const auto uvMatrixUniform = p.UVMatrix.id();
   const auto viewMatrixUniform = p.ViewMatrix.id();
 
-  // UV transforms use the unshifted local coords ('local'): the mask texture and shader patterns
-  // are local-space, only the device position takes the offset. The IR route computes the value
-  // before the transform walk, so the walk's varying store reads an already-defined value.
-  {
-
-    auto ir = args.irBuilder;
-    const auto one = ir->CreateConstant(1.0f);
-    const auto positionValue = ir->FindValue(position.name());
-    if (positionValue == INVALID_VALUE_ID) {
-      ir->MarkFailed("the instanced position has no attribute value");
-      return;
-    }
-    const auto position3 = ir->CreateConstruct(SLType::Float3, {positionValue, one});
-    const auto uvMatrixValue = uvMatrixUniform;
-    const auto localTrans = Mul(ir, uvMatrixValue, position3);
-    const auto localXY = ir->CreateSwizzle(localTrans, "xy");
-    // The transform walk interns 'local' by name; minting a fresh value would split the name into
-    // two ids the printer must rename apart, and the transform would read the empty one. The
-    // coordinate binder's value handoff retires this name coupling with the binder rewrite.
-    const auto local =
-        ir->InternValue("local", SLType::Float2, Precision::High, IRValueKind::Local);
-    ir->Assign({local, ""}, localXY);
-  }
-  ShaderVar localVar("local", SLType::Float2);
-  emitTransforms(args, varyingHandler, localVar);
+  // UV transforms use the unshifted local coords: the mask texture and shader patterns are
+  // local-space, only the device position takes the offset. The transform walk reads the value
+  // handed to it, so the local is declared here and passed rather than interned under a name.
+  auto local = args.ctx.local<Float2>();
+  local.assign((p.UVMatrix *
+                args.ctx.vec3(args.ctx.coordAttribute(ShaderVar(position)), args.ctx.constant(1.0f)))
+                   .xy());
+  emitTransforms(args, local.value());
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {

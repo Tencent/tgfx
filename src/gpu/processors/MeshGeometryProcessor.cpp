@@ -75,10 +75,10 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   if (hasTexCoords) {
     // User provided texCoords, pass them through
     texCoordVar = varyingHandler->addVarying("TexCoord", SLType::Float2);
-    emitTransforms(args, varyingHandler, ShaderVar(texCoord));
+    emitTransforms(args, args.ctx.coordAttribute(ShaderVar(texCoord)));
   } else {
     // No user texCoords, use position with uvMatrix (like DefaultGeometryProcessor)
-    emitTransforms(args, varyingHandler, ShaderVar(position));
+    emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
   }
 
   Value<Float4> colorUniformValue = {};

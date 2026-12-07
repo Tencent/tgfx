@@ -407,6 +407,7 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
     args.emit.varyingHandler = varyingHandler();
     args.emit.programBuilder = this;
     args.ctx.ir = &programIRBuilder();
+    args.ctx.programBuilder = this;
     args.ctx.colorOutput = args.colorOutput;
     args.ctx.coverageOutput = args.coverageOutput;
   }

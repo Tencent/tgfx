@@ -71,8 +71,8 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
   void onSetTransformData(UniformData* uniformData, const CoordTransform* coordTransform,
                           int index) const override;
 
-  void onEmitTransform(EmitArgs& args, VaryingHandler* varyingHandler, ValueID transformUniform,
-                       bool hasPerspective, int index) const override;
+  void onEmitTransform(EmitArgs& args, Value<Float3x3> transformMatrix, bool hasPerspective,
+                       size_t index) const override;
 
  private:
   std::optional<std::string> subsetVaryingName = std::nullopt;

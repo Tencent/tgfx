@@ -70,7 +70,7 @@ void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   auto& uvCoordsVar = uvCoord.empty() ? position : uvCoord;
-  emitTransforms(args, varyingHandler, ShaderVar(uvCoordsVar));
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(uvCoordsVar)));
 
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
@@ -133,56 +133,38 @@ void QuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniformData
   }
 }
 
-static ValueID TransformSubsetCorner(ProgramIRBuilder* ir, ValueID corner, ValueID matrix,
-                                     bool hasPerspective) {
-  const auto one = ir->CreateConstant(1.0f);
-  const auto point = ir->CreateConstruct(SLType::Float3, {corner, one});
-  const auto transformed = Mul(ir, matrix, point);
-  const auto xy = ir->CreateSwizzle(transformed, "xy");
+static Value<Float2> TransformSubsetCorner(const ShaderCtx& ctx, Value<Float2> corner,
+                                           Value<Float3x3> matrix, bool hasPerspective) {
+  const auto transformed = matrix * ctx.vec3(corner, ctx.constant(1.0f));
   if (!hasPerspective) {
-    return xy;
+    return transformed.xy();
   }
-  const auto z = ir->CreateSwizzle(transformed, "z");
-  return ir->CreateBinary(IRBinaryOp::Div, xy, z);
+  return transformed.xy() / transformed.z();
 }
 
-void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args, VaryingHandler* varyingHandler,
-                                                     ValueID transformUniform, bool hasPerspective,
-                                                     int index) const {
+void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args, Value<Float3x3> transformMatrix,
+                                                     bool hasPerspective, size_t index) const {
   if (index == 0 && !subset.empty()) {
-    auto varying = varyingHandler->addVarying("vTexSubset", SLType::Float4, true);
     // The fallback is the transform matrix itself; only the uv-less case registers its own.
-    ValueID subsetMatrixValue = transformUniform;
+    auto matrix = transformMatrix;
     if (uvCoord.empty()) {
-      subsetMatrixValue =
-          args.irBuilder->AddOpUniform(TEX_SUBSET_MATRIX, SLType::Float3x3, ShaderStage::Vertex);
+      matrix = Value<Float3x3>::Make(
+          args.irBuilder,
+          args.irBuilder->AddOpUniform(TEX_SUBSET_MATRIX, SLType::Float3x3, ShaderStage::Vertex));
     }
-    {
-
-      // The same corner transform the text calls spell out, so the subset varying has an IR
-      // writer of its own: the IR route links the program by reading the varying back here.
-      auto ir = args.irBuilder;
-      const auto subsetValue = ir->FindValue(subset.name());
-      if (subsetValue == INVALID_VALUE_ID) {
-        ir->MarkFailed("the quad subset has no attribute value");
-        return;
-      }
-      const auto matrix = subsetMatrixValue;
-      const auto leftTop =
-          TransformSubsetCorner(ir, ir->CreateSwizzle(subsetValue, "xy"), matrix, hasPerspective);
-      const auto rightBottom =
-          TransformSubsetCorner(ir, ir->CreateSwizzle(subsetValue, "zw"), matrix, hasPerspective);
-      const auto corners = ir->CreateConstruct(SLType::Float4, {leftTop, rightBottom});
-      const auto low = ir->CreateBinary(IRBinaryOp::Min, ir->CreateSwizzle(corners, "xy"),
-                                        ir->CreateSwizzle(corners, "zw"));
-      const auto high = ir->CreateBinary(IRBinaryOp::Max, ir->CreateSwizzle(corners, "xy"),
-                                         ir->CreateSwizzle(corners, "zw"));
-      const auto normalized = ir->CreateConstruct(SLType::Float4, {low, high});
-      const auto varyingValue =
-          ir->AddVarying({varying.name(), varying.type(), Precision::High, 0, varying.isFlat()});
-      ir->StoreVarying({varyingValue, ""}, normalized);
+    const auto subsetValue = args.ctx.attribute4(ShaderVar(subset));
+    if (!subsetValue.valid()) {
+      return;
     }
-    *args.outputSubsetValue = varying.value();
+    const auto leftTop = TransformSubsetCorner(args.ctx, subsetValue.xy(), matrix, hasPerspective);
+    const auto rightBottom =
+        TransformSubsetCorner(args.ctx, subsetValue.zw(), matrix, hasPerspective);
+    const auto corners = args.ctx.vec4(leftTop, rightBottom);
+    const auto normalized =
+        args.ctx.vec4(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
+    const auto varying = args.ctx.varying4("vTexSubset", true);
+    args.irBuilder->StoreVarying({varying.id(), ""}, normalized.id());
+    *args.outputSubsetValue = varying.id();
   }
 }
 

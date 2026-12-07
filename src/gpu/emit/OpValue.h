@@ -102,6 +102,12 @@ class Value {
     return id_;
   }
 
+  /// Whether the handle names a value. An invalid handle propagates: every operator below returns
+  /// another invalid handle, so a processor reads it once instead of guarding each step.
+  bool valid() const {
+    return id_ != INVALID_VALUE_ID;
+  }
+
   // The builder the value was created with; the expression operators below create their nodes
   // through it. Nothing validates the handle against this builder: a handle copied from another
   // program is undefined, so only values returned by this builder's own operators are usable.

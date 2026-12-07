@@ -70,46 +70,35 @@ void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformDa
   }
 }
 
-void GeometryProcessor::emitTransforms(EmitArgs& args, VaryingHandler* varyingHandler,
-                                       const ShaderVar& uvCoordsVar) const {
-  int i = 0;
+void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) const {
+  size_t index = 0;
   auto transformHandler = args.fpCoordTransformHandler;
   while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
-    const auto uniValue = CoordinateBinder::MatrixUniform(args.irBuilder, static_cast<size_t>(i));
+    const auto matrix = Value<Float3x3>::Make(
+        args.ctx.ir, CoordinateBinder::MatrixUniform(args.irBuilder, index));
     // The final UV transform combines GP's uvMatrix and FP's coordTransform->getTotalMatrix().
     // We use coordTransform->matrix here because getTotalMatrix() preserves its perspective property.
     const bool hasPerspective =
         CoordinateBinder::HasPerspective(hasUVPerspective(), *coordTransform);
-    const SLType varyingType = CoordinateBinder::VaryingType(hasPerspective);
-    auto varying = varyingHandler->addVarying(CoordinateBinder::VaryingName(static_cast<size_t>(i)),
-                                              varyingType);
-    transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType,
-                                                         varying.value());
+    const auto varyingName = CoordinateBinder::VaryingName(index);
+    const auto declaredName = args.ctx.declaredName(varyingName);
     // For perspective: pass vec3 directly, division happens in fragment shader.
     // For non-perspective: compute vec2 directly as an optimization.
-    {
-
-      auto source = args.irBuilder->FindAttribute(uvCoordsVar.name());
-      if (source == INVALID_VALUE_ID) {
-        // The coordinate is not a declared attribute: the shader builder registers it as a local
-        // or a varying input under this name. Reuse that value; minting a twin would print a name
-        // nothing ever writes.
-        const auto existing = args.irBuilder->FindValue(uvCoordsVar.name());
-        source = existing != INVALID_VALUE_ID
-                     ? existing
-                     : args.irBuilder->CreateValue(uvCoordsVar.type(), Precision::High,
-                                                   IRValueKind::Local, uvCoordsVar.name());
-      }
-      const auto matrix = uniValue;
-      const auto one = args.irBuilder->CreateConstant(1.0f);
-      const auto position = args.irBuilder->CreateConstruct(SLType::Float3, {source, one});
-      const auto transformed = Mul(args.irBuilder, matrix, position);
-      const auto coord =
-          hasPerspective ? transformed : args.irBuilder->CreateSwizzle(transformed, "xy");
-      args.irBuilder->StoreVarying({varying.value(), ""}, coord);
+    const auto position = args.ctx.vec3(source, args.ctx.constant(1.0f));
+    const auto transformed = matrix * position;
+    if (hasPerspective) {
+      const auto varying = args.ctx.perspVarying(varyingName);
+      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(
+          declaredName, SLType::Float3, varying.id());
+      args.irBuilder->StoreVarying({varying.id(), ""}, transformed.id());
+    } else {
+      const auto varying = args.ctx.affineVarying(varyingName);
+      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(
+          declaredName, SLType::Float2, varying.id());
+      args.irBuilder->StoreVarying({varying.id(), ""}, transformed.xy().id());
     }
-    onEmitTransform(args, varyingHandler, uniValue, hasPerspective, i);
-    ++i;
+    onEmitTransform(args, matrix, hasPerspective, index);
+    ++index;
   }
 }
 

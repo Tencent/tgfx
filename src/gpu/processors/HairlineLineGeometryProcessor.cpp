@@ -60,8 +60,9 @@ void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   // The coverage scale registers before the transform walk, the same position the retired
   // EnsureUniforms call held, so the uniform block order stays put.
   const auto coverageScaleValue = fragmentParams.coverageScale;
-  const std::string positionName = "transformedPosition";
-  emitTransforms(args, varyingHandler, ShaderVar(positionName, SLType::Float2));
+  // The transforms read the untransformed position: the walk applies the matrix itself, so the
+  // coordinate it publishes is the transformed one.
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
 
   // The IR route: the transformed position, the edge varying and the coverage call as SSA values.
   {

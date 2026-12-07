@@ -17,21 +17,57 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/emit/ShaderCtx.h"
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
 
+std::string ShaderCtx::MangleName(const std::string& name) const {
+  if (programBuilder == nullptr) {
+    return name;
+  }
+  return programBuilder->nameVariable(name);
+}
+
+std::string ShaderCtx::declaredName(const std::string& name) const {
+  return MangleName(name);
+}
+
 Value<Float2> ShaderCtx::affineVarying(const std::string& name) const {
-  return varying<Float2>(name);
+  return varying2(name);
 }
 
 Value<Float3> ShaderCtx::perspVarying(const std::string& name) const {
-  return varying<Float3>(name);
+  return varying3(name);
 }
 
-Value<Float2> ShaderCtx::attribute(const ShaderVar& var) const {
+Value<Float2> ShaderCtx::varying2(const std::string& name, bool isFlat) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float2>::Make(
+      ir, ir->AddVarying({MangleName(name), SLType::Float2, Precision::High, 0, isFlat}));
+}
+
+Value<Float3> ShaderCtx::varying3(const std::string& name, bool isFlat) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float3>::Make(
+      ir, ir->AddVarying({MangleName(name), SLType::Float3, Precision::High, 0, isFlat}));
+}
+
+Value<Float4> ShaderCtx::varying4(const std::string& name, bool isFlat) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float4>::Make(
+      ir, ir->AddVarying({MangleName(name), SLType::Float4, Precision::High, 0, isFlat}));
+}
+
+Value<Float2> ShaderCtx::attribute2(const ShaderVar& var) const {
   if (ir == nullptr) {
     return {};
   }
@@ -40,10 +76,51 @@ Value<Float2> ShaderCtx::attribute(const ShaderVar& var) const {
     ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
     return {};
   }
+  // The declared width is a runtime fact, so a caller that asks for the wrong one is caught here
+  // rather than reading components the attribute never carried.
   if (var.type() != SLType::Float2) {
-    return Value<Float2>::Make(ir, ir->CreateSwizzle(value, "xy"));
+    ir->MarkFailed("the attribute '" + var.name() + "' is not a vec2");
+    return {};
   }
   return Value<Float2>::Make(ir, value);
+}
+
+Value<Float4> ShaderCtx::attribute4(const ShaderVar& var) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  const auto value = ir->FindAttribute(var.name());
+  if (value == INVALID_VALUE_ID) {
+    ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
+    return {};
+  }
+  if (var.type() != SLType::Float4) {
+    ir->MarkFailed("the attribute '" + var.name() + "' is not a vec4");
+    return {};
+  }
+  return Value<Float4>::Make(ir, value);
+}
+
+Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  const auto value = ir->FindAttribute(var.name());
+  if (value == INVALID_VALUE_ID) {
+    ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
+    return {};
+  }
+  // A coordinate attribute may carry more than two components (a position with a coverage channel),
+  // and every transform reads its xy. This is the one narrowing the context performs on its own,
+  // and the method's name says so.
+  if (var.type() == SLType::Float2) {
+    return Value<Float2>::Make(ir, value);
+  }
+  if (SLTypeComponentCount(var.type()) < 2) {
+    ir->MarkFailed("the attribute '" + var.name() + "' has fewer than two components");
+    return {};
+  }
+  return Value<Float2>::Make(ir, ir->CreateSwizzle(value, "xy"));
 }
 
 Value<Texture2D> ShaderCtx::sampler(size_t index) const {
@@ -145,6 +222,13 @@ Value<Float3> ShaderCtx::vec3(Value<Float1> x, Value<Float1> y, Value<Float1> z)
   return Value<Float3>::Make(ir, ir->CreateConstruct(SLType::Float3, {x.id(), y.id(), z.id()}));
 }
 
+Value<Float3> ShaderCtx::vec3(Value<Float2> xy, Value<Float1> z) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float3>::Make(ir, ir->CreateConstruct(SLType::Float3, {xy.id(), z.id()}));
+}
+
 Value<Float4> ShaderCtx::vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z,
                               Value<Float1> w) const {
   if (ir == nullptr) {
@@ -152,6 +236,13 @@ Value<Float4> ShaderCtx::vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z,
   }
   return Value<Float4>::Make(ir,
                              ir->CreateConstruct(SLType::Float4, {x.id(), y.id(), z.id(), w.id()}));
+}
+
+Value<Float4> ShaderCtx::vec4(Value<Float2> xy, Value<Float2> zw) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float4>::Make(ir, ir->CreateConstruct(SLType::Float4, {xy.id(), zw.id()}));
 }
 
 void ShaderCtx::out(Value<Float4> color) const {

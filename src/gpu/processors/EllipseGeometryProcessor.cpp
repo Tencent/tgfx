@@ -69,7 +69,7 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // Setup position
   // emit transforms
-  emitTransforms(args, varyingHandler, ShaderVar(inPosition));
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(inPosition)));
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.

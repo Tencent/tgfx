@@ -66,7 +66,7 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   { atlasUniform = FVertexParameters::declare(args.irBuilder).atlasSizeInv.id(); }
 
   auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
-  emitTransforms(args, varyingHandler, ShaderVar(position));
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {

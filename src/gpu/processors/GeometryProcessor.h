@@ -152,10 +152,11 @@ class GeometryProcessor : public Processor {
 
   /**
    * Emit transformed uv coords from the vertex shader as a uniform matrix and varying per
-   * coord-transform. uvCoordsVar must be a 2-component vector.
+   * coord-transform.
+   * @param source The 2-component coordinate the transforms read. A caller passes the attribute's
+   * value or a local it declared itself; the walk never resolves a name to find one.
    */
-  void emitTransforms(EmitArgs& args, VaryingHandler* varyingHandler,
-                      const ShaderVar& uvCoordsVar) const;
+  void emitTransforms(EmitArgs& args, Value<Float2> source) const;
 
   /**
    * The IR side of storePosition(): gl_Position = vec4(position.xy * rtAdjust.xz + rtAdjust.yw,
@@ -186,7 +187,9 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual void onEmitTransform(EmitArgs&, VaryingHandler*, ValueID, bool, int) const {
+  /// Called once per coord transform after its varying was stored, with the transform's own matrix
+  /// uniform. An override that publishes an extra varying declares it here.
+  virtual void onEmitTransform(EmitArgs&, Value<Float3x3>, bool, size_t) const {
   }
 
   virtual void onSetTransformData(UniformData*, const CoordTransform*, int) const {

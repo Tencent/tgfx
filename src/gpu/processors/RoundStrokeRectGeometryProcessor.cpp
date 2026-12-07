@@ -61,7 +61,7 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
 
   auto& uvCoordsVar = inUVCoord.empty() ? inPosition : inUVCoord;
-  emitTransforms(args, varyingHandler, ShaderVar(uvCoordsVar));
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(uvCoordsVar)));
 
   Varying ellipseRadii;
   Varying coverageVar;

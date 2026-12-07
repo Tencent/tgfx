@@ -29,6 +29,7 @@
 
 namespace tgfx {
 
+class ProgramBuilder;
 class ShaderVar;
 
 /// One emission's typed surface. A processor that reads its inputs through the accessors below and
@@ -48,39 +49,47 @@ class ShaderCtx {
   /// behind this class too.
   ProgramIRBuilder* ir = nullptr;
 
+  /// The emitter's name mangler: it appends the current processor's suffix so two processors cannot
+  /// declare one interface name. The context holds the driver instead of reaching for it through an
+  /// emission argument, so a processor declares a varying without knowing which driver mangles it.
+  ProgramBuilder* programBuilder = nullptr;
+
   // ── Declaration ────────────────────────────────────────────────────────────────────────────
-  /// A local of the tag's type. The name is a printing label only: the value is created without a
-  /// debug name, so no lookup by name can ever claim it, and a reader receives the handle instead.
+  /// A local of the tag's type that the caller assigns and reads. The value is created without a
+  /// debug name, so no lookup by name can ever claim it; a reader receives the handle instead.
   template <typename Tag>
-  Value<Tag> local() const {
-    if (ir == nullptr) {
-      return {};
-    }
-    return Value<Tag>::Make(
-        ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High, IRValueKind::Local, ""));
+  Local<Tag> local() const {
+    return Local<Tag>(ir, "");
   }
 
   /// A varying of the tag's type both stages read and write. A varying is an interface value, so its
   /// name is a real key: the declaration table resolves it and a repeat registration returns the
-  /// same value.
-  template <typename Tag>
-  Value<Tag> varying(const std::string& name, bool isFlat = false) const {
-    if (ir == nullptr) {
-      return {};
-    }
-    return Value<Tag>::Make(ir, ir->AddVarying({name, TagTraits<Tag>::kType, Precision::High, 0,
-                                                isFlat}));
-  }
+  /// same value. The name passes through the emitter's mangler first, so a varying declared inside
+  /// a processor cannot collide with another processor's.
+  Value<Float2> varying2(const std::string& name, bool isFlat = false) const;
+  Value<Float3> varying3(const std::string& name, bool isFlat = false) const;
+  Value<Float4> varying4(const std::string& name, bool isFlat = false) const;
 
   /// The coordinate varying a coord transform publishes: a perspective transform carries a Float3
   /// and an affine one a Float2, so the caller states the fact and never the type.
   Value<Float2> affineVarying(const std::string& name) const;
   Value<Float3> perspVarying(const std::string& name) const;
 
+  /// The name an interface value is declared under, after the emitter's mangler. A caller that
+  /// records a declaration beside its value asks here instead of spelling the base name twice.
+  std::string declaredName(const std::string& name) const;
+
   // ── Reads ─────────────────────────────────────────────────────────────────────────────────
-  /// The attribute a geometry processor declared. A missing declaration reports through the builder
-  /// and yields the invalid handle; no same-named local is minted in its place.
-  Value<Float2> attribute(const ShaderVar& var) const;
+  /// The attribute a geometry processor declared, at its declared width. A width the declaration
+  /// does not carry fails the emission instead of narrowing silently, so a caller cannot read
+  /// components the attribute never had.
+  Value<Float2> attribute2(const ShaderVar& var) const;
+  Value<Float4> attribute4(const ShaderVar& var) const;
+
+  /// The attribute narrowed to a vec2, the shape every coordinate transform reads. A position
+  /// attribute may carry a coverage channel, so this is the one place the context narrows on its
+  /// own; every other accessor returns the declared width.
+  Value<Float2> coordAttribute(const ShaderVar& var) const;
 
   /// One sampler the stage declared, typed as the 2D reader.
   Value<Texture2D> sampler(size_t index) const;
@@ -121,7 +130,11 @@ class ShaderCtx {
   /// long argument list fails the compile.
   Value<Float2> vec2(Value<Float1> x, Value<Float1> y) const;
   Value<Float3> vec3(Value<Float1> x, Value<Float1> y, Value<Float1> z) const;
+  /// A vec3 from a vec2 and its trailing component, the shape every homogeneous point takes.
+  Value<Float3> vec3(Value<Float2> xy, Value<Float1> z) const;
   Value<Float4> vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z, Value<Float1> w) const;
+  /// A vec4 from two vec2 halves, the shape every packed pair of points takes.
+  Value<Float4> vec4(Value<Float2> xy, Value<Float2> zw) const;
 
   // ── Outputs ────────────────────────────────────────────────────────────────────────────────
   /// Writes the stage's color output the fragment and xfer stages share.
@@ -164,6 +177,11 @@ class ShaderCtx {
   const SamplerHandle* samplers = nullptr;
   size_t samplerCount = 0;
   const std::vector<ValueID>* samplerValues = nullptr;
+
+ private:
+  /// The name the emitter declares an interface value under. A driver that mangles names wins; a
+  /// context built without one takes the name as written.
+  std::string MangleName(const std::string& name) const;
 };
 
 }  // namespace tgfx
