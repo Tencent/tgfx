@@ -515,7 +515,7 @@ uint32_t SPIRVShaderBuilder::LoadSampler(const ProgramIR& program, ValueID sampl
   if (samplerValue.type != SLType::Texture2DSampler) {
     Fail(error, std::string("the Vulkan path declares every image as a 2D image, so it cannot "
                             "sample a ") +
-                     SamplerTypeName(samplerValue.type));
+                    SamplerTypeName(samplerValue.type));
     return 0;
   }
   const auto variableId = EnsureSamplerVariable(program, samplerValue, error);
@@ -571,7 +571,7 @@ uint32_t SPIRVShaderBuilder::FunctionParamTypeId(const OperatorParam& param, std
   if (param.type == SLType::Texture2DRectSampler || param.type == SLType::TextureExternalSampler) {
     Fail(error, std::string("the Vulkan path declares every image as a 2D image, so an operator "
                             "cannot take a ") +
-                     SamplerTypeName(param.type));
+                    SamplerTypeName(param.type));
     return 0;
   }
   const auto valueType = param.isArray ? ArrayTypeId(param.type, param.arrayCount, 0, false, error)
@@ -1237,7 +1237,7 @@ struct SPIRVPayloadEmitter {
       Fail(error, "the program build passed no operator bundle to the SPIR-V builder");
       return 0;
     }
-    const auto* artifact = self->operatorBundle->Find(data.op, OperatorBackend::SPIRV);
+    const auto* artifact = self->operatorBundle->Find(data.op);
     if (artifact == nullptr || artifact->spirvCount == 0) {
       Fail(error, "the bundle carries no SPIR-V module for operator " +
                       std::string(desc->debugName != nullptr ? desc->debugName : "?"));
@@ -1559,13 +1559,13 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
     Fail(error, "the SPIR-V shader builder has not begun");
     return 0;
   }
-  if (artifact.backend != OperatorBackend::SPIRV || artifact.symbol.empty()) {
-    Fail(error, "the operator bundle has no SPIR-V function for this operator");
+  if (desc.glslSymbol == nullptr) {
+    Fail(error, "the operator manifest has no function name for this operator");
     return 0;
   }
   EnsureLinkageCapability();
   for (const auto& existing : importedFunctions) {
-    if (existing.symbol == artifact.symbol) {
+    if (existing.symbol == desc.glslSymbol) {
       return existing.id;
     }
   }
@@ -1576,7 +1576,7 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
   importedModules.emplace_back(artifact.spirv, artifact.spirv + artifact.spirvCount);
 
   ImportedFunction imported = {};
-  imported.symbol = artifact.symbol;
+  imported.symbol = desc.glslSymbol;
   imported.returnTypeId = TypeId(desc.returnType, error);
   if (imported.returnTypeId == 0) {
     return 0;
@@ -1678,8 +1678,9 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
     return {};
   }
   if (!loopStack.empty()) {
-    Fail(error, "a for loop is still open when the function ends, so its blocks would be "
-                "unreachable");
+    Fail(error,
+         "a for loop is still open when the function ends, so its blocks would be "
+         "unreachable");
     return {};
   }
   writer.Sink(&writer.func);

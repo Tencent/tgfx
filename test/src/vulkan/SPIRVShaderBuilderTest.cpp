@@ -284,8 +284,6 @@ TEST(SPIRVShaderBuilderTest, RejectsAnOperatorWithoutAModuleImage) {
   ASSERT_NE(desc, nullptr);
   OperatorArtifact artifact = {};
   artifact.id = OperatorID::KernelWeight;
-  artifact.backend = OperatorBackend::SPIRV;
-  artifact.symbol = "tgfxKernelWeight";
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
@@ -505,8 +503,7 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   vertexProgram.StoreOutput(positionOutput, position);
   // Every draw program carries the vertex block, so the fragment block is the second logical
   // binding. Declaring it here keeps the layout ordered the way the draw side writes it.
-  vertexProgram.AddUniform(
-      {"RTAdjust", SLType::Float4, Precision::High, ShaderStage::Vertex, 1});
+  vertexProgram.AddUniform({"RTAdjust", SLType::Float4, Precision::High, ShaderStage::Vertex, 1});
 
   ProgramIRBuilder fragmentProgram = {};
   const auto tint = fragmentProgram.AddUniform(

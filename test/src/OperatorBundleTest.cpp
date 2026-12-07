@@ -21,33 +21,20 @@
 
 namespace tgfx {
 
-TEST(OperatorBundleTest, FindsBackendArtifactsByOperatorAndBackend) {
-  OperatorArtifact glsl = {};
-  glsl.id = OperatorID::Luma;
-  glsl.backend = OperatorBackend::GLSL;
-  glsl.symbol = "pmApplyLuma";
+TEST(OperatorBundleTest, FindsModuleArtifactsByOperator) {
+  static const uint32_t moduleWords[] = {0x07230203u, 0x00010000u};
+  OperatorArtifact luma = {};
+  luma.id = OperatorID::Luma;
+  luma.spirv = moduleWords;
+  luma.spirvCount = 2;
 
-  static const uint32_t kModuleWords[] = {0x07230203u, 0x00010000u};
-  OperatorArtifact spirv = {};
-  spirv.id = OperatorID::Luma;
-  spirv.backend = OperatorBackend::SPIRV;
-  spirv.symbol = "pmApplyLuma";
-  spirv.spirv = kModuleWords;
-  spirv.spirvCount = 2;
+  OperatorBundle bundle({luma});
+  const auto* lumaArtifact = bundle.Find(OperatorID::Luma);
+  ASSERT_NE(lumaArtifact, nullptr);
+  EXPECT_EQ(lumaArtifact->spirv, moduleWords);
+  EXPECT_EQ(lumaArtifact->spirvCount, 2u);
 
-  OperatorBundle bundle({glsl, spirv});
-  const auto* glslArtifact = bundle.Find(OperatorID::Luma, OperatorBackend::GLSL);
-  ASSERT_NE(glslArtifact, nullptr);
-  EXPECT_EQ(glslArtifact->symbol, "pmApplyLuma");
-  EXPECT_EQ(glslArtifact->spirvCount, 0u);
-
-  const auto* spirvArtifact = bundle.Find(OperatorID::Luma, OperatorBackend::SPIRV);
-  ASSERT_NE(spirvArtifact, nullptr);
-  EXPECT_EQ(spirvArtifact->symbol, "pmApplyLuma");
-  EXPECT_EQ(spirvArtifact->spirvCount, 2u);
-
-  EXPECT_EQ(bundle.Find(OperatorID::Luma, OperatorBackend::MSL), nullptr);
-  EXPECT_EQ(bundle.Find(OperatorID::ConstColor, OperatorBackend::GLSL), nullptr);
+  EXPECT_EQ(bundle.Find(OperatorID::ConstColor), nullptr);
 }
 
 TEST(OperatorBundleTest, KeepsLogicalArrayParameterInManifest) {

@@ -18,28 +18,19 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <string>
 #include <vector>
 #include "gpu/ir/OperatorManifest.h"
 
 namespace tgfx {
 
-enum class OperatorBackend : uint8_t {
-  GLSL,
-  SPIRV,
-  MSL,
-  HLSL,
-  WGSL,
-};
-
-/// One backend function for an operator. Text backends carry the symbol; Vulkan carries the
-/// precompiled function module words. The manifest remains the single source of the logical
-/// signature; this artifact is the physical function the emitter calls.
+/// One operator's precompiled SPIR-V module: the physical function the Vulkan emitter links and
+/// calls. The manifest remains the single source of the logical signature and of the function
+/// name, and the text backends resolve their functions by name through ShaderLibraryBundle; this
+/// artifact carries only what the text sections lack, the linkable module words.
 struct OperatorArtifact {
   OperatorID id = INVALID_OPERATOR_ID;
-  OperatorBackend backend = OperatorBackend::GLSL;
-  std::string symbol = {};
   /// The precompiled module words, borrowed from the library bundle (process-lifetime read-only);
   /// copying them per program build would move the whole library on every draw.
   const uint32_t* spirv = nullptr;
@@ -50,7 +41,7 @@ class OperatorBundle {
  public:
   explicit OperatorBundle(std::vector<OperatorArtifact> artifacts = {});
 
-  const OperatorArtifact* Find(OperatorID id, OperatorBackend backend) const;
+  const OperatorArtifact* Find(OperatorID id) const;
 
  private:
   std::vector<OperatorArtifact> artifacts = {};

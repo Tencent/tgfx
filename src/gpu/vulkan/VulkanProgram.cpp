@@ -59,8 +59,6 @@ const OperatorModuleStore& OperatorModules() {
       result.words.push_back(std::move(words));
       OperatorArtifact artifact = {};
       artifact.id = desc->id;
-      artifact.backend = OperatorBackend::SPIRV;
-      artifact.symbol = desc->glslSymbol;
       artifact.spirv = result.words.back().data();
       artifact.spirvCount = result.words.back().size();
       artifacts.push_back(std::move(artifact));

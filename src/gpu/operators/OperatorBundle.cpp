@@ -24,9 +24,9 @@ OperatorBundle::OperatorBundle(std::vector<OperatorArtifact> artifacts)
     : artifacts(std::move(artifacts)) {
 }
 
-const OperatorArtifact* OperatorBundle::Find(OperatorID id, OperatorBackend backend) const {
+const OperatorArtifact* OperatorBundle::Find(OperatorID id) const {
   for (const auto& artifact : artifacts) {
-    if (artifact.id == id && artifact.backend == backend) {
+    if (artifact.id == id) {
       return &artifact;
     }
   }
