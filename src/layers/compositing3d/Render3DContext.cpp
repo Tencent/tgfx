@@ -118,8 +118,6 @@ static std::vector<Vec3> TransformFragmentPoints(const DrawPolygon3D* polygon, f
 
 }  // namespace
 
-std::atomic<size_t> Render3DContext::_sequenceBuildCount = {0};
-
 Render3DContext::Render3DContext(std::shared_ptr<Context3DCompositor> compositor,
                                  const Rect& renderRect, float contentScale,
                                  std::shared_ptr<ColorSpace> colorSpace,
@@ -193,7 +191,6 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
   const bool usingSequence = sequence != nullptr;
   if (!usingSequence) {
     preparedFragments = &_compositor->prepareTraversal();
-    _sequenceBuildCount.fetch_add(1, std::memory_order_relaxed);
     FragmentSequence builtSequence = {};
     builtSequence.baseScale = _contentScale;
     builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);

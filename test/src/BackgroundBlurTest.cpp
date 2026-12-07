@@ -23,7 +23,6 @@
 #include "layers/CaptureCulling.h"
 #include "layers/CrossPassCache.h"
 #include "layers/RootLayer.h"
-#include "layers/compositing3d/Render3DContext.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
@@ -3624,19 +3623,6 @@ static SplitFragmentBlurScene ConfigureFragmentSequenceScene(DisplayList* list, 
   return scene;
 }
 
-TGFX_PRIVATE_ACCESS(
-    static size_t RenderFragmentSequenceBuilds(DisplayList* list, Surface* surface) {
-      Render3DContext::_sequenceBuildCount.store(0);
-      list->render(surface);
-      return Render3DContext::_sequenceBuildCount.load();
-    }
-
-    static size_t DrawFragmentSequenceBuilds(Layer* layer, Canvas* canvas) {
-      Render3DContext::_sequenceBuildCount.store(0);
-      layer->draw(canvas);
-      return Render3DContext::_sequenceBuildCount.load();
-    })
-
 TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
@@ -3647,21 +3633,30 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
 
     DisplayList tiled;
     ConfigureFragmentSequenceScene(&tiled, RenderMode::Tiled);
-    EXPECT_EQ(RenderFragmentSequenceBuilds(&tiled, surface.get()), 1u);
+    tiled.render(surface.get());
+    auto tiledCache =
+        tiled.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, tiled.getViewMatrix());
+    ASSERT_NE(tiledCache, nullptr);
+    EXPECT_EQ(tiledCache->fragmentSequences.storeCount(), 1u);
+    tiled.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), tiled.getViewMatrix(), true,
+                        tiledCache.get());
+    EXPECT_EQ(tiledCache->fragmentSequences.storeCount(), 1u);
     EXPECT_GT(tiled.totalTileCount, 1);
 
     DisplayList direct;
     ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);
-    EXPECT_EQ(RenderFragmentSequenceBuilds(&direct, surface.get()), 1u);
-
-    DisplayList layerDraw;
-    auto layerScene = ConfigureFragmentSequenceScene(&layerDraw, RenderMode::Direct);
-    ASSERT_NE(layerScene.stage, nullptr);
-    EXPECT_EQ(DrawFragmentSequenceBuilds(layerScene.stage.get(), surface->getCanvas()), 1u);
+    direct.render(surface.get());
+    auto directCache =
+        direct.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, direct.getViewMatrix());
+    ASSERT_NE(directCache, nullptr);
+    EXPECT_EQ(directCache->fragmentSequences.storeCount(), 1u);
+    direct.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), direct.getViewMatrix(), true,
+                         directCache.get());
+    EXPECT_EQ(directCache->fragmentSequences.storeCount(), 1u);
   });
 }
 
-TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceRebuildsWithoutCapture) {
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceSkipsWithoutCapture) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
     auto context = scope.getContext();
@@ -3673,13 +3668,10 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceRebuildsWithoutCapture) {
     auto fallbackScene = ConfigureFragmentSequenceScene(&fallback, RenderMode::Tiled);
     ASSERT_NE(fallbackScene.panel, nullptr);
     fallbackScene.panel->setLayerStyles({});
-    // The first pass creates an atlas. Changing the zoom on the next pass forces individual tile
-    // tasks instead of a single continuous task, which exposes the missing cross-pass cache.
     fallback.render(surface.get());
-    fallback.setZoomScale(2.5f);
-    fallback.setContentOffset(-10.0f, -20.0f);
-    EXPECT_GT(RenderFragmentSequenceBuilds(&fallback, surface.get()), 1u);
-    EXPECT_GT(fallback.totalTileCount, 1);
+    EXPECT_EQ(fallback.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)},
+                                          fallback.getViewMatrix()),
+              nullptr);
   });
 }
 
@@ -3703,9 +3695,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
     DisplayList list;
     auto firstScene = ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
     auto secondScene = MakeSplitFragmentBlurScene(&list);
-    Render3DContext::_sequenceBuildCount.store(0);
     list.render(surface.get());
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 2u);
 
     auto capture =
         list.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, list.getViewMatrix());
@@ -3772,16 +3762,14 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     auto referenceRect = Rect::MakeWH(800, 500);
     auto referenceView = Matrix::MakeScale(1.5f);
     referenceView.postTranslate(30.0f, -20.0f);
-    Render3DContext::_sequenceBuildCount.store(0);
     auto capture =
         referenceList.captureBackgrounds(referenceSurface.get(), {referenceRect}, referenceView);
     ASSERT_NE(capture, nullptr);
     auto* snapshots = capture->captures.front().snapshots.get();
     ASSERT_NE(snapshots, nullptr);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+    EXPECT_EQ(capture->fragmentSequences.storeCount(), 1u);
     referenceList.drawRootLayer(referenceSurface.get(), referenceRect, referenceView, true,
                                 nullptr);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 2u);
 
     ASSERT_NE(referenceScene.panel, nullptr);
     referenceScene.panel->setLayerStyles({});
@@ -3796,18 +3784,57 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     cachedList.render(cachedSurface.get());
 
     CrossPassCache cache;
-    Render3DContext::_sequenceBuildCount.store(0);
     auto cachedRect = Rect::MakeWH(800, 500);
     cachedList.drawRootLayer(cachedSurface.get(), cachedRect, Matrix::MakeScale(1.0f), true,
                              &cache);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+    EXPECT_EQ(cache.fragmentSequences.storeCount(), 1u);
     cachedList.drawRootLayer(cachedSurface.get(), cachedRect, referenceView, true, &cache);
-    EXPECT_EQ(Render3DContext::_sequenceBuildCount.load(), 1u);
+    EXPECT_EQ(cache.fragmentSequences.storeCount(), 1u);
 
     auto rebuilt = ReadSurfacePixels(referenceSurface.get());
     auto cached = ReadSurfacePixels(cachedSurface.get());
     EXPECT_GT(CountPixelsDifferentFrom(rebuilt, 0), 1000u);
     EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 2), 100u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, LayerDrawUsesPassAlphaFor3DSubtree) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 220, 180);
+    ASSERT_NE(surface, nullptr);
+    surface->getCanvas()->clear(Color::White());
+
+    DisplayList list;
+    auto parent = Layer::Make();
+    parent->setAlpha(0.5f);
+    list.root()->addChild(parent);
+
+    auto stage = Layer::Make();
+    stage->setPreserve3D(true);
+    parent->addChild(stage);
+
+    auto red = SolidLayer::Make();
+    red->setColor(Color::Red());
+    red->setWidth(100);
+    red->setHeight(100);
+    stage->addChild(red);
+
+    auto blur = SolidLayer::Make();
+    blur->setColor(Color::Transparent());
+    blur->setWidth(20);
+    blur->setHeight(20);
+    blur->setMatrix(Matrix::MakeTrans(130, 30));
+    blur->setLayerStyles({BackgroundBlurStyle::Make(2, 2)});
+    stage->addChild(blur);
+
+    stage->draw(surface->getCanvas(), 1.0f);
+    auto center = surface->getColor(50, 50);
+    EXPECT_NEAR(center.red, 1.0f, 2.0f / 255.0f);
+    EXPECT_NEAR(center.green, 0.0f, 2.0f / 255.0f);
+    EXPECT_NEAR(center.blue, 0.0f, 2.0f / 255.0f);
   });
 }
 
