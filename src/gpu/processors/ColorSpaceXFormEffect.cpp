@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ColorSpaceXFormEffect.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/ColorSpaceXformHelper.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 
@@ -46,6 +46,7 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
 }
 
 void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   ColorSpaceXformHelper helper{};
   helper.emitCode(colorSpaceXformSteps.get(), args.irBuilder);
   const bool recordIR = args.outputValue != INVALID_VALUE_ID;
@@ -76,31 +77,30 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
   }
   // The IR form of the same call: the disabled stages pass the identity value the text route
   // spells as a literal, and the flags mask keeps the function from reading them.
-  auto ir = args.irBuilder;
-  const auto color = Value<Float4>::Make(ir, InputColorIR(args));
-  const auto srcTF0 =
-      Value<Float4>::Make(ir, helper.applySrcTF() ? helper.srcTFUniform0() : ZeroColorIR(ir));
-  const auto srcTF1 =
-      Value<Float4>::Make(ir, helper.applySrcTF() ? helper.srcTFUniform1() : ZeroColorIR(ir));
-  const auto srcOOTF =
-      Value<Float4>::Make(ir, helper.applySrcOOTF() ? helper.srcOOTFUniform() : ZeroColorIR(ir));
-  const auto gamutXform = Value<Float3x3>::Make(
-      ir, helper.applyGamutXform() ? helper.gamutXformUniform() : IdentityMatrixIR(ir));
-  const auto dstOOTF =
-      Value<Float4>::Make(ir, helper.applyDstOOTF() ? helper.dstOOTFUniform() : ZeroColorIR(ir));
-  const auto dstTF0 =
-      Value<Float4>::Make(ir, helper.applyDstTF() ? helper.dstTFUniform0() : ZeroColorIR(ir));
-  const auto dstTF1 =
-      Value<Float4>::Make(ir, helper.applyDstTF() ? helper.dstTFUniform1() : ZeroColorIR(ir));
-  const auto result = ColorSpaceXformOp::Emit(ir, color, static_cast<int>(flags), srcTF0, srcTF1,
+  const auto color = Value<Float4>::Make(ctx.ir, InputColorIR(args));
+  const auto srcTF0 = helper.applySrcTF() ? helper.srcTFUniform0()
+                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+  const auto srcTF1 = helper.applySrcTF() ? helper.srcTFUniform1()
+                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+  const auto srcOOTF = helper.applySrcOOTF() ? helper.srcOOTFUniform()
+                                             : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+  const auto gamutXform = helper.applyGamutXform()
+                              ? helper.gamutXformUniform()
+                              : Value<Float3x3>::Make(ctx.ir, IdentityMatrixIR(ctx.ir));
+  const auto dstOOTF = helper.applyDstOOTF() ? helper.dstOOTFUniform()
+                                             : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+  const auto dstTF0 = helper.applyDstTF() ? helper.dstTFUniform0()
+                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+  const auto dstTF1 = helper.applyDstTF() ? helper.dstTFUniform1()
+                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+  const auto result = ColorSpaceXformOp::Emit(ctx, color, static_cast<int>(flags), srcTF0, srcTF1,
                                               static_cast<int>(srcTFType), srcOOTF, gamutXform,
-                                              dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType))
-                          .id();
-  if (result == INVALID_VALUE_ID) {
-    ir->MarkFailed("the color-space transform could not be recorded");
+                                              dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType));
+  if (!result.valid()) {
+    ctx.ir->MarkFailed("the color-space transform could not be recorded");
     return;
   }
-  ir->StoreOutput(args.outputValue, result);
+  ctx.out(result);
 }
 
 void ColorSpaceXformEffect::onSetData(UniformData* /*vertexUniformData*/,

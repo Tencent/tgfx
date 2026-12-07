@@ -403,9 +403,6 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
                                                       IRValueKind::Local, *outputColor);
     args.coverageOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                          IRValueKind::Local, *outputCoverage);
-    args.emit = GPEmit(&programIRBuilder(), args.colorOutput, args.coverageOutput);
-    args.emit.varyingHandler = varyingHandler();
-    args.emit.programBuilder = this;
     args.ctx.ir = &programIRBuilder();
     args.ctx.programBuilder = this;
     args.ctx.rawColorOutput = args.colorOutput;
@@ -547,7 +544,9 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
                                &programIRBuilder(), inputColorValue, inputCoverageValue,
                                outputValue);
   DEBUG_ASSERT(args.irBuilder != nullptr);
-  args.samplerValues = &samplerValues;
+  args.samplerValues = samplerValues;
+  args.ctx.rawSamplerValues = &args.samplerValues;
+  args.ctx.destinationSampler = dstTextureSamplerHandle;
   xferProcessor->emitCode(args);
   bool hasOutput = false;
   const auto& ir = programIRBuilder().IR();

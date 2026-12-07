@@ -100,15 +100,15 @@ PlacementPtr<UnrolledBinaryGradientColorizer> UnrolledBinaryGradientColorizer::M
 }
 
 void UnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
+  auto& ctx = args.ctx;
   // The scale and bias slots are two vec4 arrays the table declares in full. The shader clamps its
   // interval index to intervalCount - 1, so a slot past the count is never selected and the zero
   // the upload leaves in it is exactly what the old "declare only up to the count, substitute zero
   // at the call" pair produced. Each parameter still reads its own element with a compile-time
   // constant, because a dynamic index into a std140 block array is what SwiftShader miscompiles.
-  auto p = FParameters::declare(e.ir);
-  e.out(UnrolledBinaryGradientOp::Emit(
-      e.ir, e.input(), intervalCount, p.scaleSlots[0], p.scaleSlots[1], p.scaleSlots[2],
+  auto p = FParameters::declare(ctx.ir);
+  ctx.out(UnrolledBinaryGradientOp::Emit(
+      ctx, ctx.input(), intervalCount, p.scaleSlots[0], p.scaleSlots[1], p.scaleSlots[2],
       p.scaleSlots[3], p.scaleSlots[4], p.scaleSlots[5], p.scaleSlots[6], p.scaleSlots[7],
       p.biasSlots[0], p.biasSlots[1], p.biasSlots[2], p.biasSlots[3], p.biasSlots[4],
       p.biasSlots[5], p.biasSlots[6], p.biasSlots[7], p.thresholds1_7, p.thresholds9_13));

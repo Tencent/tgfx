@@ -47,8 +47,8 @@ PlacementPtr<FragmentProcessor> RectInnerShadowFragmentProcessor::Make(
 }
 
 void RectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   auto p = FParameters::declare(ir);
@@ -56,18 +56,18 @@ void RectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto& shadowHalf = p.ShadowHalfSize;
   const auto& color = p.Color;
 
-  const auto shadowCoord = e.perspCoord(0);
-  const auto maskCoord = e.perspCoord(1);
+  const auto shadowCoord = ctx.perspCoord(0);
+  const auto maskCoord = ctx.perspCoord(1);
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
-  const auto blur = ShapeBlurRectCoverageOp::Emit(ir, maskCoord, maskHalf);
-  const auto inverted = e.one() - e.splat<Float4>(blur);
-  const auto sdf = ShapeMaskRectSDFOp::Emit(ir, shadowCoord, shadowHalf);
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf);
-  const auto coverage = inverted * e.splat<Float4>(maskCoverage);
-  e.out(color * coverage * e.inputOrWhite().aaaa());
+  const auto blur = ShapeBlurRectCoverageOp::Emit(ctx, maskCoord, maskHalf);
+  const auto inverted = ctx.one() - ctx.splat<Float4>(blur);
+  const auto sdf = ShapeMaskRectSDFOp::Emit(ctx, shadowCoord, shadowHalf);
+  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ctx, sdf);
+  const auto coverage = inverted * ctx.splat<Float4>(maskCoverage);
+  ctx.out(color * coverage * ctx.inputOrWhite().aaaa());
 }
 
 void RectInnerShadowFragmentProcessor::onSetData(UniformData*,

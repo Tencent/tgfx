@@ -84,18 +84,18 @@ PlacementPtr<TextureGrainNoiseFragmentProcessor> TextureGrainNoiseFragmentProces
 }
 
 void TextureGrainNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
 
   // The three noise operators read the gradient table, so the sampler travels through their
   // parameters rather than living in the emitted function bodies.
-  const auto sampler = e.sampler(0);
-  const auto localPoint = e.perspCoord(0) / p.PixelsPerLocalUnit;
+  const auto sampler = ctx.sampler(0);
+  const auto localPoint = ctx.perspCoord(0) / p.PixelsPerLocalUnit;
   const auto point = (localPoint - p.Geometry) * p.Common.xy();
-  const auto value = TextureGrainFBMOp::Emit(ir, sampler, point, p.Offsets01.xy(), p.Offsets01.zw(),
-                                             p.Offsets2.xy());
-  e.out(e.vec4(value.x(), value.y(), e.zero().x(), e.one().x()));
+  const auto value = TextureGrainFBMOp::Emit(ctx, sampler, point, p.Offsets01.xy(),
+                                             p.Offsets01.zw(), p.Offsets2.xy());
+  ctx.out(ctx.vec4(value.x(), value.y(), ctx.zero().x(), ctx.one().x()));
 }
 
 void TextureGrainNoiseFragmentProcessor::onSetData(UniformData*,

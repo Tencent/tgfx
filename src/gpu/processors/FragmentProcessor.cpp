@@ -177,12 +177,12 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
     inputName += programInfo->getMangledSuffix(childProc);
     auto childInput = args.ctx.namedLocal<Float4>(inputName);
     childInput.assign(Value<Float4>::Make(args.irBuilder, inputColorValue));
-    childInputValue = childInput.value().id();
+    childInputValue = ValueAccess::Id(childInput.value());
   }
   // The interned lookup dedupes by name: when the parent already registered this name (the
   // chain's output value), the child's store lands on that exact value instead of minting a
   // same-named twin the registry never sees.
-  const auto irChildOutputValue = args.ctx.namedLocal<Float4>(outputColor).value().id();
+  const auto irChildOutputValue = ValueAccess::Id(args.ctx.namedLocal<Float4>(outputColor).value());
   EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
                      &coordVars, &textureSamplers, args.irBuilder, childInputValue,
                      irChildOutputValue, args.samplerValues);
@@ -226,7 +226,8 @@ Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugN
     return Value<Float4>();
   }
   return Value<Float4>::Make(
-      parentArgs.irBuilder, emitChildIR(childIndex, std::move(debugName), parentArgs, inputColor.id()));
+      parentArgs.irBuilder,
+      emitChildIR(childIndex, std::move(debugName), parentArgs, ValueAccess::Id(inputColor)));
 }
 
 Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
@@ -237,7 +238,7 @@ Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debu
   }
   return Value<Float4>::Make(parentArgs.irBuilder,
                              emitChildIR(childIndex, std::move(debugName), parentArgs,
-                                         inputColor.id(), coordinate.id()));
+                                         ValueAccess::Id(inputColor), ValueAccess::Id(coordinate)));
 }
 
 Value<Float2> FragmentProcessor::childCoord2D(size_t childIndex, size_t coordIndex,

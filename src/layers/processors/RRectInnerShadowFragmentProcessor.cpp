@@ -59,8 +59,8 @@ PlacementPtr<FragmentProcessor> RRectInnerShadowFragmentProcessor::Make(
 }
 
 void RRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   const bool highQuadrature = quadratureCount >= 8;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
@@ -71,20 +71,20 @@ void RRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto& shadowCorner = p.ShadowCornerRadius;
   const auto& color = p.Color;
 
-  const auto shadowCoord = e.perspCoord(0);
-  const auto maskCoord = e.perspCoord(1);
+  const auto shadowCoord = ctx.perspCoord(0);
+  const auto maskCoord = ctx.perspCoord(1);
   // Only the input alpha is consumed; the shadow color comes from the uniform.
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
   const auto blur = highQuadrature
-                        ? ShapeBlurRRectCoverageHighOp::Emit(ir, maskCoord, maskHalf, maskCorner)
-                        : ShapeBlurRRectCoverageLowOp::Emit(ir, maskCoord, maskHalf, maskCorner);
-  const auto inverted = e.one() - e.splat<Float4>(blur);
-  const auto sdf = ShapeMaskRRectSDFOp::Emit(ir, shadowCoord, shadowHalf, shadowCorner);
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ir, sdf);
-  const auto coverage = inverted * e.splat<Float4>(maskCoverage);
-  e.out(color * coverage * e.inputOrWhite().aaaa());
+                        ? ShapeBlurRRectCoverageHighOp::Emit(ctx, maskCoord, maskHalf, maskCorner)
+                        : ShapeBlurRRectCoverageLowOp::Emit(ctx, maskCoord, maskHalf, maskCorner);
+  const auto inverted = ctx.one() - ctx.splat<Float4>(blur);
+  const auto sdf = ShapeMaskRRectSDFOp::Emit(ctx, shadowCoord, shadowHalf, shadowCorner);
+  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ctx, sdf);
+  const auto coverage = inverted * ctx.splat<Float4>(maskCoverage);
+  ctx.out(color * coverage * ctx.inputOrWhite().aaaa());
 }
 
 void RRectInnerShadowFragmentProcessor::onSetData(UniformData*,

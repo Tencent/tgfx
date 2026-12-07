@@ -32,11 +32,11 @@ PlacementPtr<ConstColorProcessor> ConstColorProcessor::Make(BlockAllocator* allo
 }
 
 void ConstColorProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto p = FParameters::declare(e.ir);
+  auto& ctx = args.ctx;
+  auto p = FParameters::declare(ctx.ir);
   // The xfer's input is the stage's geometry color, which a draw that never set one leaves
   // invalid; the chain head is white.
-  e.out(ConstColorOp::Emit(e.ir, p.constColor, e.inputOrWhite(), static_cast<int>(inputMode)));
+  ctx.out(ConstColorOp::Emit(ctx, p.constColor, ctx.inputOrWhite(), static_cast<int>(inputMode)));
 }
 
 void ConstColorProcessor::onSetData(UniformData* /*vertexUniformData*/,

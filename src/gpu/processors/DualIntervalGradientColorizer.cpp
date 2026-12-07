@@ -46,10 +46,10 @@ PlacementPtr<DualIntervalGradientColorizer> DualIntervalGradientColorizer::Make(
 }
 
 void DualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  const auto t = e.input().x();
-  auto p = FParameters::declare(e.ir);
-  e.out(DualGradientColorOp::Emit(e.ir, t, p.scale01, p.bias01, p.scale23, p.bias23, p.threshold));
+  auto& ctx = args.ctx;
+  const auto t = ctx.input().x();
+  auto p = FParameters::declare(ctx.ir);
+  ctx.out(DualGradientColorOp::Emit(ctx, t, p.scale01, p.bias01, p.scale23, p.bias23, p.threshold));
 }
 
 void DualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,

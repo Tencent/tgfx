@@ -48,13 +48,13 @@ PlacementPtr<DefaultGeometryProcessor> DefaultGeometryProcessor::Make(BlockAlloc
 }
 
 void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   // The declaration order (Matrix, then Color) keeps the uniform block layout the hand-written
   // registration produced.
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
   auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
-  auto& ctx = args.ctx;
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));

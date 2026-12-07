@@ -98,21 +98,10 @@ class Value {
  public:
   Value() = default;
 
-  ValueID id() const {
-    return id_;
-  }
-
   /// Whether the handle names a value. An invalid handle propagates: every operator below returns
   /// another invalid handle, so a processor reads it once instead of guarding each step.
   bool valid() const {
     return id_ != INVALID_VALUE_ID;
-  }
-
-  // The builder the value was created with; the expression operators below create their nodes
-  // through it. Nothing validates the handle against this builder: a handle copied from another
-  // program is undefined, so only values returned by this builder's own operators are usable.
-  ProgramIRBuilder* builder() const {
-    return builder_;
   }
 
   // Wraps an existing IR value; a type mismatch marks the program failed and returns the
@@ -172,7 +161,21 @@ class Value {
   }
 
  private:
+  friend struct ValueAccess;
   Value(ProgramIRBuilder* ir, ValueID id) : builder_(ir), id_(id) {
+  }
+
+  /// The value's id. Private because a processor reads a coordinate, not an id: the operators below
+  /// and the generated operator glue reach it through ValueAccess, and nothing else may.
+  ValueID id() const {
+    return id_;
+  }
+
+  /// The builder the value was created with; the expression operators below create their nodes
+  /// through it. Nothing validates the handle against this builder: a handle copied from another
+  /// program is undefined, so only values returned by this builder's own operators are usable.
+  ProgramIRBuilder* builder() const {
+    return builder_;
   }
 
   template <typename ResultTag>
@@ -184,9 +187,23 @@ class Value {
   ValueID id_ = INVALID_VALUE_ID;
 };
 
+/// The one channel to a value's id and builder. The operators below and the generated operator
+/// glue use it; a processor body never does, which is what keeps an id out of that layer.
+struct ValueAccess {
+  template <typename Tag>
+  static ValueID Id(const Value<Tag>& value) {
+    return value.id();
+  }
+
+  template <typename Tag>
+  static ProgramIRBuilder* Ctx(const Value<Tag>& value) {
+    return value.builder();
+  }
+};
+
 template <typename Tag>
 inline void ProgramIRBuilder::StoreOutput(ValueID dst, const Value<Tag>& src) {
-  StoreOutput(dst, src.id());
+  StoreOutput(dst, ValueAccess::Id(src));
 }
 
 // The result tag of an arithmetic operation. Only the listed pairs are legal: a vector with its
@@ -291,28 +308,30 @@ struct MinMaxTag<Int1, Int1> {
 // One operand pair may not straddle two programs: a handle copied from another builder names a
 // value this builder's table does not carry. The operand that owns a builder decides, and a second
 // builder is reported instead of being silently dropped.
-#define TGFX_VALUE_OPERANDS(left, right, Result)                                          \
-  auto* ir = left.builder();                                                              \
-  if (ir == nullptr) {                                                                    \
-    ir = right.builder();                                                                 \
-  } else if (right.builder() != nullptr && right.builder() != ir) {                       \
-    ir->MarkFailed("an arithmetic operand belongs to another program");                   \
-    return Value<Result>();                                                               \
-  }                                                                                       \
-  if (ir == nullptr || left.id() == INVALID_VALUE_ID || right.id() == INVALID_VALUE_ID) { \
-    if (ir != nullptr) {                                                                  \
-      ir->MarkFailed("an arithmetic operand has no IR value");                            \
-    }                                                                                     \
-    return Value<Result>();                                                               \
+#define TGFX_VALUE_OPERANDS(left, right, Result)                                    \
+  auto* ir = ValueAccess::Ctx(left);                                                \
+  if (ir == nullptr) {                                                              \
+    ir = ValueAccess::Ctx(right);                                                   \
+  } else if (ValueAccess::Ctx(right) != nullptr && ValueAccess::Ctx(right) != ir) { \
+    ir->MarkFailed("an arithmetic operand belongs to another program");             \
+    return Value<Result>();                                                         \
+  }                                                                                 \
+  if (ir == nullptr || ValueAccess::Id(left) == INVALID_VALUE_ID ||                 \
+      ValueAccess::Id(right) == INVALID_VALUE_ID) {                                 \
+    if (ir != nullptr) {                                                            \
+      ir->MarkFailed("an arithmetic operand has no IR value");                      \
+    }                                                                               \
+    return Value<Result>();                                                         \
   }
 
-#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                     \
-  template <typename A, typename B>                                                            \
-  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,           \
-                                                               const Value<B>& right) {        \
-    using Result = typename BinaryTag<A, B>::Type;                                             \
-    TGFX_VALUE_OPERANDS(left, right, Result)                                                   \
-    return Value<Result>::Make(ir, ir->CreateBinary(IRBinaryOp::irOp, left.id(), right.id())); \
+#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                      \
+  template <typename A, typename B>                                                             \
+  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,            \
+                                                               const Value<B>& right) {         \
+    using Result = typename BinaryTag<A, B>::Type;                                              \
+    TGFX_VALUE_OPERANDS(left, right, Result)                                                    \
+    return Value<Result>::Make(                                                                 \
+        ir, ir->CreateBinary(IRBinaryOp::irOp, ValueAccess::Id(left), ValueAccess::Id(right))); \
   }
 
 TGFX_VALUE_BINARY_OP(+, Add)
@@ -327,7 +346,8 @@ TGFX_VALUE_BINARY_OP(/, Div)
   inline Value<typename MinMaxTag<A, B>::Type> name(const Value<A>& left, const Value<B>& right) { \
     using Result = typename MinMaxTag<A, B>::Type;                                                 \
     TGFX_VALUE_OPERANDS(left, right, Result)                                                       \
-    return Value<Result>::Make(ir, ir->CreateBinary(IRBinaryOp::irOp, left.id(), right.id()));     \
+    return Value<Result>::Make(                                                                    \
+        ir, ir->CreateBinary(IRBinaryOp::irOp, ValueAccess::Id(left), ValueAccess::Id(right)));    \
   }
 
 TGFX_VALUE_MINMAX(Min, Min)
@@ -360,7 +380,7 @@ inline Value<Float1> ToFloat(ProgramIRBuilder* ir, Value<Int1> value) {
   if (ir == nullptr) {
     return Value<Float1>();
   }
-  return Value<Float1>::Make(ir, ir->CreateConvert(value.id(), SLType::Float));
+  return Value<Float1>::Make(ir, ir->CreateConvert(ValueAccess::Id(value), SLType::Float));
 }
 
 /// The vector of the tag's width with the scalar in every component. A null builder yields the
@@ -371,7 +391,7 @@ inline Value<Tag> Splat(ProgramIRBuilder* ir, Value<Float1> scalar) {
     return Value<Tag>();
   }
   const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
-  const std::vector<ValueID> operands(width, scalar.id());
+  const std::vector<ValueID> operands(width, ValueAccess::Id(scalar));
   return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
 }
 
@@ -384,7 +404,8 @@ class ForRange {
            const char* counterName)
       : ir_(ir) {
     if (ir != nullptr) {
-      scope_.emplace(ir, init.id(), bound.id(), step.id(), counterName);
+      scope_.emplace(ir, ValueAccess::Id(init), ValueAccess::Id(bound), ValueAccess::Id(step),
+                     counterName);
     }
   }
 
@@ -430,7 +451,7 @@ class Local {
     if (ir_ == nullptr) {
       return;
     }
-    ir_->Assign({value_.id(), ""}, value.id());
+    ir_->Assign({ValueAccess::Id(value_), ""}, ValueAccess::Id(value));
   }
 
   /// Writes one component of the local: the plane readers of a YUV texture accumulate into a shared
@@ -440,7 +461,7 @@ class Local {
     if (ir_ == nullptr) {
       return;
     }
-    ir_->Assign({value_.id(), component}, value.id());
+    ir_->Assign({ValueAccess::Id(value_), component}, ValueAccess::Id(value));
   }
 
   /// Writes two components of the local at once: a subsampled chroma plane carries two channels
@@ -449,7 +470,7 @@ class Local {
     if (ir_ == nullptr) {
       return;
     }
-    ir_->Assign({value_.id(), component}, value.id());
+    ir_->Assign({ValueAccess::Id(value_), component}, ValueAccess::Id(value));
   }
 
   Value<Tag> value() const {

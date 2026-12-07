@@ -88,10 +88,10 @@ void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   // The IR route: the same varyings and outputs as SSA values, so the SPIR-V path serves this
   // geometry without the text emission.
   if (aa == AAType::Coverage) {
-    emitVaryingIR(args, coverageVar, ShaderVar(coverage));
+    args.ctx.varyingFrom(coverageVar, ShaderVar(coverage));
   }
   if (!commonColor.has_value()) {
-    emitVaryingIR(args, colorVar, ShaderVar(color));
+    args.ctx.varyingFrom(colorVar, ShaderVar(color));
   }
   emitPositionIR(args, ShaderVar(position));
   args.ctx.toFragment();
@@ -129,7 +129,8 @@ static Value<Float2> TransformSubsetCorner(const ShaderCtx& ctx, Value<Float2> c
   return transformed.xy() / transformed.z();
 }
 
-void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args, Value<Float3x3> transformMatrix,
+void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
+                                                     Value<Float3x3> transformMatrix,
                                                      bool hasPerspective, size_t index) const {
   if (index == 0 && !subset.empty()) {
     // The fallback is the transform matrix itself; only the uv-less case registers its own.
@@ -148,8 +149,8 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args, Value<Float
     const auto normalized =
         args.ctx.vec4(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
     const auto varying = args.ctx.varying4("vTexSubset", true);
-    args.irBuilder->StoreVarying({varying.id(), ""}, normalized.id());
-    *args.outputSubsetValue = varying.id();
+    args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(normalized));
+    *args.outputSubsetValue = ValueAccess::Id(varying);
   }
 }
 

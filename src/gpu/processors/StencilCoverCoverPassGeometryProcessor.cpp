@@ -56,9 +56,9 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
     const auto one = Float(ir, 1.0f);
-    args.emit.toFragment();
-    args.emit.outColor(fragmentParams.Color);
-    args.emit.outCoverage(one);
+    args.ctx.toFragment();
+    args.ctx.out(fragmentParams.Color);
+    args.ctx.outCoverage(one);
   }
 }
 

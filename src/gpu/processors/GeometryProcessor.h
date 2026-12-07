@@ -20,7 +20,6 @@
 
 #include <vector>
 #include "gpu/ShaderCaps.h"
-#include "gpu/emit/GPEmit.h"
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/Processor.h"
@@ -97,11 +96,6 @@ class GeometryProcessor : public Processor {
     FPCoordTransformHandler* fpCoordTransformHandler;
     ValueID* outputSubsetValue = nullptr;
     ProgramIRBuilder* irBuilder = nullptr;
-    /// The typed view of the same emission. A processor declares its uniforms and writes its two
-    /// outputs through this instead of the raw fields above; the two name the same builder and the
-    /// same values, so a processor may mix them while it migrates. ProgramBuilder fills it once
-    /// the two output values exist.
-    GPEmit emit = {};
     /// The one emission surface every processor kind shares. It names the same builder and the same
     /// values as the fields above, so a processor may read through it while the stage-specific
     /// views are retired.

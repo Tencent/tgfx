@@ -54,6 +54,7 @@ PlacementPtr<ComplexEllipseGeometryProcessor> ComplexEllipseGeometryProcessor::M
 }
 
 void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   // Emit attributes
@@ -85,23 +86,21 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
   {
-
-    auto ir = args.irBuilder;
-    emitVaryingIR(args, ellipseOffsets, ShaderVar(inEllipseOffset));
-    emitVaryingIR(args, ellipseRadii, ShaderVar(inEllipseRadii));
-    emitVaryingIR(args, edgeDist, ShaderVar(inEdgeDist));
+    args.ctx.varyingFrom(ellipseOffsets, ShaderVar(inEllipseOffset));
+    args.ctx.varyingFrom(ellipseRadii, ShaderVar(inEllipseRadii));
+    args.ctx.varyingFrom(edgeDist, ShaderVar(inEdgeDist));
     if (stroke) {
-      emitVaryingIR(args, strokeWidthVarying, ShaderVar(inStrokeWidth));
+      args.ctx.varyingFrom(strokeWidthVarying, ShaderVar(inStrokeWidth));
     }
     if (!commonColor.has_value()) {
-      emitVaryingIR(args, colorVarying, ShaderVar(inColor));
+      args.ctx.varyingFrom(colorVarying, ShaderVar(inColor));
     }
     emitPositionIR(args, ShaderVar(inPosition));
-    args.emit.toFragment();
+    args.ctx.toFragment();
     if (commonColor.has_value()) {
-      args.emit.outColor(colorUniformValue);
+      args.ctx.out(colorUniformValue);
     } else {
-      args.emit.outColor(args.ctx.varyingValue4(colorVarying));
+      args.ctx.out(args.ctx.varyingValue4(colorVarying));
     }
     const auto offsetsIn = args.ctx.varyingValue2(ellipseOffsets);
     const auto radiiIn = args.ctx.varyingValue4(ellipseRadii);
@@ -110,10 +109,10 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     if (stroke) {
       strokeWidthIn = args.ctx.varyingValue2(strokeWidthVarying);
     } else {
-      const auto zero = Float(ir, 0.0f);
-      strokeWidthIn = Splat<Float2>(ir, zero);
+      const auto zero = Float(ctx.ir, 0.0f);
+      strokeWidthIn = Splat<Float2>(ctx.ir, zero);
     }
-    args.emit.outCoverage(ComplexEllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, edgeDistIn,
+    args.ctx.outCoverage(ComplexEllipseCoverageOp::Emit(ctx, offsetsIn, radiiIn, edgeDistIn,
                                                         strokeWidthIn, stroke ? 1 : 0));
   }
 }

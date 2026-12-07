@@ -56,8 +56,8 @@ PlacementPtr<FragmentProcessor> RRectBlurFragmentProcessor::Make(BlockAllocator*
 }
 
 void RRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   auto p = FParameters::declare(ir);
@@ -69,12 +69,12 @@ void RRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
-  const auto coord = e.perspCoord(0);
+  const auto coord = ctx.perspCoord(0);
   const bool highQuadrature = quadratureCount >= 8;
   const auto coverage = highQuadrature
-                            ? ShapeBlurRRectCoverageHighOp::Emit(ir, coord, halfSize, corner)
-                            : ShapeBlurRRectCoverageLowOp::Emit(ir, coord, halfSize, corner);
-  e.out(color * e.splat<Float4>(coverage) * e.inputOrWhite().aaaa());
+                            ? ShapeBlurRRectCoverageHighOp::Emit(ctx, coord, halfSize, corner)
+                            : ShapeBlurRRectCoverageLowOp::Emit(ctx, coord, halfSize, corner);
+  ctx.out(color * ctx.splat<Float4>(coverage) * ctx.inputOrWhite().aaaa());
 }
 
 void RRectBlurFragmentProcessor::onSetData(UniformData*, UniformData* fragmentUniformData) const {

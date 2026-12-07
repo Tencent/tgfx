@@ -76,10 +76,10 @@ void GlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the displacement math, the source reads, the edge light and
   // the final assembly live in the shared function, and the compile-time shape/effect flags ride
   // the call as int constants.
-  auto& e = args.emit;
-  auto* ir = e.ir;
-  const auto sampler = e.sampler(0);
-  const auto texCoord = e.perspCoord(0);
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
+  const auto sampler = ctx.sampler(0);
+  const auto texCoord = ctx.perspCoord(0);
   auto p = FParameters::declare(ir);
   const auto& opticsP0 = p.GlassOpticsP0;
   const auto& opticsP1 = p.GlassOpticsP1;
@@ -88,13 +88,14 @@ void GlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto glassUV = texCoord * offsets.xy() + mapping.xy();
   const auto zero = Float(ir, 0.0f);
   const auto geometryInput = Value<Float4>::Make(
-      ir, ir->CreateConstruct(SLType::Float4, {glassUV.id(), zero.id(), zero.id()}));
+      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(glassUV), ValueAccess::Id(zero),
+                                               ValueAccess::Id(zero)}));
   const auto geometry = Value<Float4>::Make(
-      ir, emitChildIR(geometryIndex, "glassGeometry", args, geometryInput.id()));
-  e.out(GlassRefractionOp::Emit(ir, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
-                                mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,
-                                params.dispersion >= 0.01f ? 1 : 0,
-                                params.lightIntensity > 0.0f ? 1 : 0));
+      ir, emitChildIR(geometryIndex, "glassGeometry", args, ValueAccess::Id(geometryInput)));
+  ctx.out(GlassRefractionOp::Emit(ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
+                                  mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,
+                                  params.dispersion >= 0.01f ? 1 : 0,
+                                  params.lightIntensity > 0.0f ? 1 : 0));
 }
 
 void GlassRefractionFragmentProcessor::onSetData(UniformData*,

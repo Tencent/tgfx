@@ -24,7 +24,6 @@
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
-#include "gpu/emit/FPEmit.h"
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
@@ -233,9 +232,9 @@ class FragmentProcessor : public Processor {
   /// One shader-tiled texture read described as values: the sampling uniforms it registered and
   /// the axis modes, so a caller that replaces the read with a function call can name them.
   struct TiledReadDescription {
-    ValueID subset = INVALID_VALUE_ID;
-    ValueID clamp = INVALID_VALUE_ID;
-    ValueID dimensions = INVALID_VALUE_ID;
+    Value<Float4> subset = {};
+    Value<Float4> clamp = {};
+    Value<Float2> dimensions = {};
     int shaderModeX = 0;
     int shaderModeY = 0;
     /// The sampling resolves to a plain read (both axes clamp): no tiling math applies.
@@ -257,12 +256,7 @@ class FragmentProcessor : public Processor {
           outputColor(std::move(outputColor)), transformedCoords(transformedCoords),
           textureSamplers(textureSamplers), inputSubsetValue(inputSubsetValue),
           irBuilder(irBuilder), inputValue(inputValue), outputValue(outputValue),
-          samplerValues(samplerValues), isCoverage(isCoverage),
-          emit(irBuilder, inputValue, outputValue, inputSubsetValue, coordinateOverride, isCoverage,
-               transformedCoords != nullptr ? transformedCoords->data() : nullptr,
-               transformedCoords != nullptr ? transformedCoords->count() : 0,
-               textureSamplers != nullptr ? textureSamplers->data() : nullptr,
-               textureSamplers != nullptr ? textureSamplers->count() : 0, samplerValues) {
+          samplerValues(samplerValues), isCoverage(isCoverage) {
       ctx.ir = irBuilder;
       ctx.programBuilder = programBuilder;
       ctx.rawInput = inputValue;
@@ -304,10 +298,6 @@ class FragmentProcessor : public Processor {
     ValueID coordinateOverride = INVALID_VALUE_ID;
     const std::vector<ValueID>* samplerValues = nullptr;
     bool isCoverage = false;
-    /// The typed view of the same emission. A processor reads its inputs and writes its output
-    /// through this instead of the raw fields above; the two name the same builder and the same
-    /// values, so a processor may mix them while it migrates.
-    FPEmit emit = {};
     /// The one emission surface every processor kind shares. It names the same builder and the same
     /// values as the fields above, so a processor may read through it while the stage-specific
     /// views are retired.
@@ -320,12 +310,11 @@ class FragmentProcessor : public Processor {
       return (*samplerValues)[handle.toIndex()];
     }
 
-    /// Assigns the coordinate override on the raw field and the typed views together. The views
+    /// Assigns the coordinate override on the raw field and the context together. The context
     /// copied the field when this object was constructed, so a child emission that writes the raw
     /// field alone would leave coordOverride() answering with the invalid value.
     void setCoordinateOverride(ValueID override) {
       coordinateOverride = override;
-      emit.setCoordinateOverride(override);
       ctx.rawCoordinateOverride = override;
     }
   };
@@ -358,7 +347,7 @@ class FragmentProcessor : public Processor {
    * first transformed coordinate; INVALID_VALUE_ID keeps it. Returns the child's output value id.
    */
   ValueID emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
-                     ValueID inputColorValue, ValueID coordinateOverride = INVALID_VALUE_ID) const;
+                      ValueID inputColorValue, ValueID coordinateOverride = INVALID_VALUE_ID) const;
 
   /**
    * The typed child emission: the same child scoping, mangling and value wiring as emitChildIR, with

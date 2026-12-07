@@ -162,41 +162,31 @@ PlacementPtr<PorterDuffXferProcessor> PorterDuffXferProcessor::Make(BlockAllocat
 }
 
 void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   // The IR route carries the whole blend: the named chain values, the coefficient-mode primary
   // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
   // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
   // destination.
-  const auto src = Value<Float4>::Make(ir, args.inputColorValue);
-  const auto cov = e.inputCoverage();
+  const auto src = ctx.inputColorOrWhite();
+  const auto cov = ctx.inputCoverage();
   // The zero-coverage early-out: the discard tests the coverage chain, never the color chain, so a
   // premultiplied transparent source still blends against the destination.
-  e.discard(cov);
+  ctx.discard(cov);
   Value<Float4> dst = {};
-  if (args.dstTextureSamplerHandle.isValid()) {
-    const auto dstSampler = e.samplerValue(args.dstTextureSamplerHandle);
-    if (dstSampler == INVALID_VALUE_ID) {
-      ir->MarkFailed("the porter-duff dst sampler has no IR value");
-      return;
-    }
+  if (ctx.hasDestination()) {
     const auto upperLeft = FragmentUniform<Float2>(ir, DST_TEXTURE_UPPER_LEFT);
     const auto coordScale = FragmentUniform<Float2>(ir, DST_TEXTURE_COORD_SCALE);
-    const auto dstCoord = (e.fragCoord() - upperLeft) * coordScale;
+    const auto dstCoord = (ctx.fragCoord() - upperLeft) * coordScale;
     // The read lands in a named local: every blend form reads the destination more than once,
     // and the text route's single _dstColor sample is what the printed body must reproduce.
-    const auto swizzled = Value<Float4>::Make(
-        ir, ApplyReadSwizzle(ir, ir->CreateTextureSample(dstSampler, dstCoord.id()),
-                             args.programBuilder->samplerSwizzle(args.dstTextureSamplerHandle)));
+    const auto swizzled = ctx.readDestination(dstCoord);
     const Local<Float4> dstRead(ir, "dstRead", swizzled);
     dst = dstRead.value();
-  } else if (args.fragBuilder->getProgramInfo()
-                 ->getContext()
-                 ->shaderCaps()
-                 ->frameBufferFetchSupport) {
-    dst = e.destinationColor();
+  } else if (ctx.supportsFramebufferFetch()) {
+    dst = ctx.destinationColor();
   } else {
-    dst = e.one();
+    dst = ctx.one();
   }
   // The coefficient modes follow the BlendFormula fields exactly: the primary-output transform,
   // the src/dst coefficient handlers, the blend operation and the clamp — the text route's
@@ -207,7 +197,7 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
   Value<Float4> blended = {};
   if (BlendModeAsCoeff(blendMode, true, &formula)) {
     const auto oneVec = Value<Float4>::Make(ir, ConstantVec4(ir, 1.0f));
-    const auto zeroVec = e.zero();
+    const auto zeroVec = ctx.zero();
     const auto primary = BlendOutput(formula.primaryOutputType(), src, cov, oneVec, zeroVec);
     // The dual-source coefficient modes read a second stage output; the blend formula names its
     // transform with the same output-type set as the primary one.
@@ -216,7 +206,7 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     const auto srcWithCoeff = ApplyBlendFactor(terms, primary, formula.srcFactor());
     const auto dstWithCoeff = ApplyBlendFactor(terms, dst, formula.dstFactor());
     if (!srcWithCoeff.valid() || !dstWithCoeff.valid()) {
-      args.irBuilder->ReportMissing("blend coefficient value");
+      ctx.ir->ReportMissing("blend coefficient value");
       return;
     }
     blended = ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
@@ -228,9 +218,9 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     const auto sepDstAlpha = dst.aaaa();
     const auto sepDstSrcAlpha = dst * sepSrcAlpha;
     const auto sepSrcDstAlpha = src * sepDstAlpha;
-#define EMIT_SEP_CASE(name)                                                          \
-  case BlendMode::name:                                                              \
-    blended = XpBlend##name##Op::Emit(ir, src, dst, sepDstSrcAlpha, sepSrcDstAlpha); \
+#define EMIT_SEP_CASE(name)                                                           \
+  case BlendMode::name:                                                               \
+    blended = XpBlend##name##Op::Emit(ctx, src, dst, sepDstSrcAlpha, sepSrcDstAlpha); \
     break;
     switch (blendMode) {
       EMIT_SEP_CASE(Overlay)
@@ -260,12 +250,12 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
   auto result = blended;
   if (!BlendModeAsCoeff(blendMode, true)) {
     const auto covered = blended * cov;
-    const auto white = e.one();
+    const auto white = ctx.one();
     const auto oneMinusCoverage = white - cov;
     const auto uncovered = oneMinusCoverage * dst;
     result = covered + uncovered;
   }
-  e.out(result);
+  ctx.out(result);
 }
 
 void PorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,

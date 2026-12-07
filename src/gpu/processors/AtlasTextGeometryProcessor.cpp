@@ -89,21 +89,21 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
   const auto atlasCoord = ctx.attribute2(ShaderVar(maskCoord)) * vertexParams.atlasSizeInv;
   const auto textureCoordsVarying = ctx.varying2("textureCoords");
-  ctx.ir->StoreVarying({textureCoordsVarying.id(), ""}, atlasCoord.id());
+  ctx.ir->StoreVarying({ValueAccess::Id(textureCoordsVarying), ""}, ValueAccess::Id(atlasCoord));
   if (aa == AAType::Coverage) {
-    emitVaryingIR(args, coverageVar, ShaderVar(coverage));
+    args.ctx.varyingFrom(coverageVar, ShaderVar(coverage));
   }
   if (!commonColor.has_value()) {
-    emitVaryingIR(args, colorVar, ShaderVar(color));
+    args.ctx.varyingFrom(colorVar, ShaderVar(color));
   }
   emitPositionIR(args, ShaderVar(position));
   ctx.toFragment();
   ctx.out(colorValue.valid() ? colorValue : ctx.varying4(COLOR));
   // The atlas is a mask, so the read carries its sampler's own channel swizzle.
   const auto textTexel = ctx.read(samplerHandle, textureCoordsVarying);
-  ctx.outCoverage4(TextCoverageFromAlphaOp::Emit(ctx.ir, textTexel));
+  ctx.outCoverage4(TextCoverageFromAlphaOp::Emit(ctx, textTexel));
   if (!textureView->isAlphaOnly()) {
-    ctx.out(TextColorUnpremulOp::Emit(ctx.ir, textTexel));
+    ctx.out(TextColorUnpremulOp::Emit(ctx, textTexel));
   }
 }
 

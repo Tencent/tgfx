@@ -65,6 +65,7 @@ GlassUDFTentBlurFragmentProcessor::GlassUDFTentBlurFragmentProcessor(
 }
 
 void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   if (args.outputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr ||
       args.transformedCoords == nullptr) {
     args.irBuilder->ReportMissing("output value");
@@ -79,9 +80,9 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     return;
   }
   auto ir = args.irBuilder;
-  const auto samplerValue = args.samplerValue(childSamplers[0]);
-  const auto texCoord = childCoords[0].value();
-  if (samplerValue == INVALID_VALUE_ID || texCoord == INVALID_VALUE_ID) {
+  const auto sampler = childSamplers[0];
+  const auto texCoord = Value<Float2>::Make(ctx.ir, childCoords[0].value());
+  if (!texCoord.valid()) {
     args.irBuilder->MarkFailed("the UDF tent blur sampler or coordinate has no IR value");
     return;
   }
@@ -110,32 +111,29 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
     args.irBuilder->MarkFailed("the UDF tent blur source sampling is not a plain or tiled read");
     return;
   }
-  const auto one = ir->CreateConstant(1.0f);
-  const auto one2 = ir->CreateConstruct(SLType::Float2, {one, one});
-  const auto zero4 = ConstantVec4(ir, 0.0f);
+  const auto one = ctx.constant(1.0f);
+  const auto one2 = ctx.splat<Float2>(one);
+  const auto zero4 = ctx.zero();
   // Only the uniforms the sampling mode uses are registered (a clamp-to-border read registers no
   // subset, a repeat read no clamp); the kernel leaves the unused slots alone, so they carry
   // zeros. A plain read registers none of them.
-  const auto subsetValue = tiled.subset != INVALID_VALUE_ID ? tiled.subset : zero4;
-  const auto clampValue = tiled.clamp != INVALID_VALUE_ID ? tiled.clamp : zero4;
-  const auto dimensionValue = tiled.dimensions != INVALID_VALUE_ID ? tiled.dimensions : one2;
+  const auto subsetValue = tiled.subset.valid() ? tiled.subset : zero4;
+  const auto clampValue = tiled.clamp.valid() ? tiled.clamp : zero4;
+  const auto dimensionValue = tiled.dimensions.valid() ? tiled.dimensions : one2;
   // The two passes the kernel runs per merged tap: the seam blend for the linear repeat modes
   // and the border pass for the linear border modes only.
   const int32_t seamBlend = tiled.seamBlend ? 1 : 0;
   const int32_t borderPass = tiled.borderPass ? 1 : 0;
-  const auto result =
-      GlassUDFTentBlurOp::Emit(
-          ir, Value<Texture2D>::Make(ir, samplerValue), Value<Float2>::Make(ir, texCoord),
-          radiusValue, stepValue, maxRadiusInt, refractionPacked, edgeLight, plainRead ? 0 : 1,
-          static_cast<int32_t>(tiled.shaderModeX), static_cast<int32_t>(tiled.shaderModeY),
-          Value<Float4>::Make(ir, subsetValue), Value<Float4>::Make(ir, clampValue),
-          Value<Float2>::Make(ir, dimensionValue), seamBlend, borderPass)
-          .id();
-  if (result == INVALID_VALUE_ID) {
-    args.irBuilder->MarkFailed("the UDF tent blur call could not be recorded");
+  const auto result = GlassUDFTentBlurOp::Emit(
+      ctx, ctx.samplerOf(sampler), texCoord, radiusValue, stepValue, maxRadiusInt, refractionPacked,
+      edgeLight, plainRead ? 0 : 1, static_cast<int32_t>(tiled.shaderModeX),
+      static_cast<int32_t>(tiled.shaderModeY), subsetValue, clampValue, dimensionValue, seamBlend,
+      borderPass);
+  if (!result.valid()) {
+    ctx.fail("the UDF tent blur call could not be recorded");
     return;
   }
-  ir->StoreOutput(args.outputValue, result);
+  ctx.out(result);
 }
 
 void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

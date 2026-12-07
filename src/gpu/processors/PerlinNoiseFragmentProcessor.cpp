@@ -112,12 +112,12 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
 }
 
 void PerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
-  e.out(PerlinNoiseKernelOp::Emit(ir, e.sampler(kPermSlot), e.sampler(kNoiseSlot), e.coord(0),
-                                  p.baseFrequency, p.stitchData, numOctaves,
-                                  static_cast<int>(noiseType), stitchTiles));
+  ctx.out(PerlinNoiseKernelOp::Emit(ctx, ctx.sampler(kPermSlot), ctx.sampler(kNoiseSlot),
+                                    ctx.coord(0), p.baseFrequency, p.stitchData, numOctaves,
+                                    static_cast<int>(noiseType), stitchTiles));
 }
 
 void PerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

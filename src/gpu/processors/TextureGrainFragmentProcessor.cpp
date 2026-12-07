@@ -58,18 +58,17 @@ PlacementPtr<TextureGrainFragmentProcessor> TextureGrainFragmentProcessor::Make(
 }
 
 void TextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
 
   // Every child reads solid white rather than the parent's input: the paint's modulation belongs to
   // this processor's own output, so a child that multiplied by it would square the alpha.
-  const auto white = e.one().id();
+  const auto white = ctx.one();
 
   DEBUG_ASSERT(numChildProcessors() == (params.preserveInputAlpha ? 3 : 2));
   auto noiseIndex = numChildProcessors() - 1;
-  const auto noiseColor =
-      Value<Float4>::Make(ir, emitChildIR(noiseIndex, "textureGrainNoise", args, white));
+  const auto noiseColor = emitChild(noiseIndex, "textureGrainNoise", args, white);
 
   // The noise's own red and green channels scale the radius into a per-axis offset, and the child's
   // coordinate moves by the sum of the two scaled axes. The child keeps its own transform, so the
@@ -78,32 +77,29 @@ void TextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto childOffset = grainOffset.x() * p.OffsetX + grainOffset.y() * p.OffsetY;
   const auto childCoords = args.transformedCoords->childInputs(0);
   const auto displacedCoord =
-      (Value<Float2>::Make(ir, ProjectCoord2D(ir, childCoords[0])) + childOffset).id();
+      Value<Float2>::Make(ctx.ir, ProjectCoord2D(ctx.ir, childCoords[0])) + childOffset;
 
-  const auto input = e.inputOrWhite();
+  const auto input = ctx.inputOrWhite();
   if (!params.preserveInputAlpha) {
-    const auto displaced = Value<Float4>::Make(
-        ir, emitChildIR(0, "textureGrainDisplaced", args, white, displacedCoord));
-    e.out(sourceAlphaOnly ? displaced.aaaa() * input : displaced * input.aaaa());
+    const auto displaced = emitChildAt(0, "textureGrainDisplaced", args, displacedCoord, white);
+    ctx.out(sourceAlphaOnly ? displaced.aaaa() * input : displaced * input.aaaa());
     return;
   }
 
   // The original and displaced samples use separate child instances because emitting one child
   // twice would re-declare its uniforms under the same mangled names.
-  const auto original =
-      Value<Float4>::Make(ir, emitChildIR(0, "textureGrainOriginal", args, white));
-  const auto displaced =
-      Value<Float4>::Make(ir, emitChildIR(1, "textureGrainDisplaced", args, white, displacedCoord));
+  const auto original = emitChild(0, "textureGrainOriginal", args, white);
+  const auto displaced = emitChildAt(1, "textureGrainDisplaced", args, displacedCoord, white);
   // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
   // fragments instead of returning from main with an undefined fragment output.
   const auto originalAlpha = original.aaaa();
   const auto displacedAlpha = displaced.aaaa();
-  const auto mixed = displaced * originalAlpha + original * (e.one() - displacedAlpha);
+  const auto mixed = displaced * originalAlpha + original * (ctx.one() - displacedAlpha);
   const auto clippedAlpha = originalAlpha.x();
-  const auto clippedRgb = Min(mixed.xyz(), e.splat<Float3>(clippedAlpha));
-  e.out(sourceAlphaOnly
-            ? originalAlpha * input
-            : e.vec4(clippedRgb.x(), clippedRgb.y(), clippedRgb.z(), clippedAlpha) * input.aaaa());
+  const auto clippedRgb = Min(mixed.xyz(), ctx.splat<Float3>(clippedAlpha));
+  ctx.out(sourceAlphaOnly ? originalAlpha * input
+                          : ctx.vec4(clippedRgb.x(), clippedRgb.y(), clippedRgb.z(), clippedAlpha) *
+                                input.aaaa());
 }
 
 void TextureGrainFragmentProcessor::onSetData(UniformData*,

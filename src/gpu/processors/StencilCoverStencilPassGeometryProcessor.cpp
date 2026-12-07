@@ -53,7 +53,7 @@ void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
   args.ctx.transformedPosition(p.Matrix, args.ctx.coordAttribute(ShaderVar(position)));
   auto klmVarying = varyingHandler->addVarying("KLM", SLType::Float3);
-  emitVaryingIR(args, klmVarying, ShaderVar(klm));
+  args.ctx.varyingFrom(klmVarying, ShaderVar(klm));
 }
 
 void StencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,

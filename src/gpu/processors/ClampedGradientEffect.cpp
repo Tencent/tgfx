@@ -49,8 +49,8 @@ PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
 }
 
 void ClampedGradientEffect::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto p = FParameters::declare(e.ir);
+  auto& ctx = args.ctx;
+  auto p = FParameters::declare(ctx.ir);
   const auto& leftBorder = p.leftBorderColor;
   const auto& rightBorder = p.rightBorderColor;
   // Both children emit once (their declarations and IR blocks); the boundary selection, the
@@ -58,13 +58,12 @@ void ClampedGradientEffect::emitCode(EmitArgs& args) const {
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
   // values, not lazily-evaluated branches) — the colorizer's own subset clamp keeps the read in
   // bounds. The WebGPU uniform-control-flow form is a phase-4 concern.
-  const auto tValue = emitChild(gradLayoutIndex, "_child1", args, Value<Float4>()).id();
-  const auto colorizedValue = emitChildIR(colorizerIndex, "_child0", args, tValue);
+  const auto tValue = emitChild(gradLayoutIndex, "_child1", args, Value<Float4>());
+  const auto colorizedValue = emitChild(colorizerIndex, "_child0", args, tValue);
   // The bounds come from this processor's own uniforms: the operator's declared pair would be a
   // second set nothing uploads, and the call would read zeros.
-  e.out(ClampedGradientOp::Emit(e.ir, Value<Float4>::Make(e.ir, tValue),
-                                Value<Float4>::Make(e.ir, colorizedValue), e.input(), leftBorder,
-                                rightBorder));
+  ctx.out(
+      ClampedGradientOp::Emit(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder));
 }
 
 void ClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,

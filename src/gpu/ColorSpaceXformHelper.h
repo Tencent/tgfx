@@ -76,36 +76,36 @@ class ColorSpaceXformHelper {
     return _dstTFType;
   }
 
-  ValueID srcTFUniform0() const {
+  Value<Float4> srcTFUniform0() const {
     return srcTFVar0;
   }
-  ValueID srcTFUniform1() const {
+  Value<Float4> srcTFUniform1() const {
     return srcTFVar1;
   }
-  ValueID srcOOTFUniform() const {
+  Value<Float4> srcOOTFUniform() const {
     return srcOOTFVar;
   }
-  ValueID gamutXformUniform() const {
+  Value<Float3x3> gamutXformUniform() const {
     return gamutXformVar;
   }
-  ValueID dstOOTFUniform() const {
+  Value<Float4> dstOOTFUniform() const {
     return dstOOTFVar;
   }
-  ValueID dstTFUniform0() const {
+  Value<Float4> dstTFUniform0() const {
     return dstTFVar0;
   }
-  ValueID dstTFUniform1() const {
+  Value<Float4> dstTFUniform1() const {
     return dstTFVar1;
   }
 
  private:
-  ValueID srcTFVar0 = INVALID_VALUE_ID;
-  ValueID srcTFVar1 = INVALID_VALUE_ID;
-  ValueID srcOOTFVar = INVALID_VALUE_ID;
-  ValueID gamutXformVar = INVALID_VALUE_ID;
-  ValueID dstOOTFVar = INVALID_VALUE_ID;
-  ValueID dstTFVar0 = INVALID_VALUE_ID;
-  ValueID dstTFVar1 = INVALID_VALUE_ID;
+  Value<Float4> srcTFVar0 = {};
+  Value<Float4> srcTFVar1 = {};
+  Value<Float4> srcOOTFVar = {};
+  Value<Float3x3> gamutXformVar = {};
+  Value<Float4> dstOOTFVar = {};
+  Value<Float4> dstTFVar0 = {};
+  Value<Float4> dstTFVar1 = {};
   ColorSpaceXformSteps::Flags flags;
   gfx::skcms_TFType _srcTFType;
   gfx::skcms_TFType _dstTFType;

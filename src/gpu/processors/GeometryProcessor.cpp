@@ -87,14 +87,15 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
     const auto transformed = matrix * position;
     if (hasPerspective) {
       const auto varying = args.ctx.perspVarying(varyingName);
-      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(
-          declaredName, SLType::Float3, varying.id());
-      args.irBuilder->StoreVarying({varying.id(), ""}, transformed.id());
+      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(declaredName, SLType::Float3,
+                                                                       ValueAccess::Id(varying));
+      args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(transformed));
     } else {
       const auto varying = args.ctx.affineVarying(varyingName);
-      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(
-          declaredName, SLType::Float2, varying.id());
-      args.irBuilder->StoreVarying({varying.id(), ""}, transformed.xy().id());
+      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(declaredName, SLType::Float2,
+                                                                       ValueAccess::Id(varying));
+      args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""},
+                                   ValueAccess::Id(transformed.xy()));
     }
     onEmitTransform(args, matrix, hasPerspective, index);
     ++index;
@@ -112,8 +113,8 @@ void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position
   if (!positionValue.valid() || !rtAdjust.valid()) {
     return;
   }
-  const auto shifted = positionValue * rtAdjust.Select<Float2>("xz") +
-                       rtAdjust.Select<Float2>("yw");
+  const auto shifted =
+      positionValue * rtAdjust.Select<Float2>("xz") + rtAdjust.Select<Float2>("yw");
   ctx.position(ctx.vec4(shifted, ctx.constant(0.0f), ctx.constant(1.0f)));
 }
 

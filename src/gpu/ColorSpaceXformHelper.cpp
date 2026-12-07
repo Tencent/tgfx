@@ -27,27 +27,27 @@ void ColorSpaceXformHelper::emitCode(const ColorSpaceXformSteps* colorSpaceXform
     if (this->applySrcTF()) {
       const auto params =
           ir != nullptr ? FSrcTFParameters::declare(ir) : FSrcTFParameters::Handles{};
-      srcTFVar0 = params.SrcTF0.id();
-      srcTFVar1 = params.SrcTF1.id();
+      srcTFVar0 = params.SrcTF0;
+      srcTFVar1 = params.SrcTF1;
       _srcTFType =
           gfx::skcms_TransferFunction_getType(reinterpret_cast<const gfx::skcms_TransferFunction*>(
               &colorSpaceXform->srcTransferFunction));
     }
     if (this->applySrcOOTF()) {
-      srcOOTFVar = ir != nullptr ? FSrcOOTFParameters::declare(ir).SrcOOTF.id() : INVALID_VALUE_ID;
+      srcOOTFVar = ir != nullptr ? FSrcOOTFParameters::declare(ir).SrcOOTF : Value<Float4>();
     }
     if (this->applyGamutXform()) {
       gamutXformVar =
-          ir != nullptr ? FGamutXformParameters::declare(ir).ColorXform.id() : INVALID_VALUE_ID;
+          ir != nullptr ? FGamutXformParameters::declare(ir).ColorXform : Value<Float3x3>();
     }
     if (this->applyDstOOTF()) {
-      dstOOTFVar = ir != nullptr ? FDstOOTFParameters::declare(ir).DstOOTF.id() : INVALID_VALUE_ID;
+      dstOOTFVar = ir != nullptr ? FDstOOTFParameters::declare(ir).DstOOTF : Value<Float4>();
     }
     if (this->applyDstTF()) {
       const auto params =
           ir != nullptr ? FDstTFParameters::declare(ir) : FDstTFParameters::Handles{};
-      dstTFVar0 = params.DstTF0.id();
-      dstTFVar1 = params.DstTF1.id();
+      dstTFVar0 = params.DstTF0;
+      dstTFVar1 = params.DstTF1;
       _dstTFType =
           gfx::skcms_TransferFunction_getType(reinterpret_cast<const gfx::skcms_TransferFunction*>(
               &colorSpaceXform->dstTransferFunctionInverse));

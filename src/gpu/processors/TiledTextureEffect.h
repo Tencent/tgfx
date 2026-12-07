@@ -121,9 +121,9 @@ class TiledTextureEffect : public FragmentProcessor {
 
  private:
   struct UniformIds {
-    ValueID subset = INVALID_VALUE_ID;
-    ValueID clamp = INVALID_VALUE_ID;
-    ValueID dimensions = INVALID_VALUE_ID;
+    Value<Float4> subset = {};
+    Value<Float4> clamp = {};
+    Value<Float2> dimensions = {};
   };
 
   /// Which of the three sampling uniforms this draw declares. Both the declaration and the upload

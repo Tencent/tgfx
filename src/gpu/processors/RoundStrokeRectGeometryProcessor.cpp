@@ -58,6 +58,7 @@ PlacementPtr<RoundStrokeRectGeometryProcessor> RoundStrokeRectGeometryProcessor:
 }
 
 void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   auto& uvCoordsVar = inUVCoord.empty() ? inPosition : inUVCoord;
@@ -83,22 +84,20 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
   {
-
-    auto ir = args.irBuilder;
     if (aaType == AAType::Coverage) {
-      emitVaryingIR(args, coverageVar, ShaderVar(inCoverage));
-      emitVaryingIR(args, ellipseRadii, ShaderVar(inEllipseRadii));
+      args.ctx.varyingFrom(coverageVar, ShaderVar(inCoverage));
+      args.ctx.varyingFrom(ellipseRadii, ShaderVar(inEllipseRadii));
     }
-    emitVaryingIR(args, ellipseOffsets, ShaderVar(inEllipseOffset));
+    args.ctx.varyingFrom(ellipseOffsets, ShaderVar(inEllipseOffset));
     if (!commonColor.has_value()) {
-      emitVaryingIR(args, colorVar, ShaderVar(inColor));
+      args.ctx.varyingFrom(colorVar, ShaderVar(inColor));
     }
     emitPositionIR(args, ShaderVar(inPosition));
-    args.emit.toFragment();
+    args.ctx.toFragment();
     if (commonColor.has_value()) {
-      args.emit.outColor(colorUniformValue);
+      args.ctx.out(colorUniformValue);
     } else {
-      args.emit.outColor(args.ctx.varyingValue4(colorVar));
+      args.ctx.out(args.ctx.varyingValue4(colorVar));
     }
     const auto offsetsValue = args.ctx.varyingValue2(ellipseOffsets);
     Value<Float2> radiiValue = {};
@@ -109,12 +108,12 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
       coverageValue = args.ctx.varyingValue(coverageVar);
       aaFlag = 1;
     } else {
-      const auto zero = Float(ir, 0.0f);
-      radiiValue = Splat<Float2>(ir, zero);
-      coverageValue = Float(ir, 1.0f);
+      const auto zero = Float(args.ctx.ir, 0.0f);
+      radiiValue = Splat<Float2>(args.ctx.ir, zero);
+      coverageValue = Float(args.ctx.ir, 1.0f);
     }
-    args.emit.outCoverage(
-        RoundStrokeRectCoverageOp::Emit(ir, offsetsValue, radiiValue, coverageValue, aaFlag));
+    args.ctx.outCoverage(
+        RoundStrokeRectCoverageOp::Emit(ctx, offsetsValue, radiiValue, coverageValue, aaFlag));
   }
 }
 

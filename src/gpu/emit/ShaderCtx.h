@@ -21,9 +21,9 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "gpu/SLType.h"
 #include "gpu/SamplerHandle.h"
 #include "gpu/Swizzle.h"
-#include "gpu/SLType.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
@@ -95,6 +95,22 @@ class ShaderCtx {
   /// A vertex-stage uniform this processor declares under its own context, such as the subset
   /// matrix a quad without uv coordinates registers.
   Value<Float3x3> vertexUniform3x3(const std::string& name) const;
+
+  // ── Operator calls ────────────────────────────────────────────────────────────────────────
+  /// Records one operator call. The generated glue for every operator routes through here, so a
+  /// processor names an operator and never the builder or a value id.
+  template <typename Tag>
+  Value<Tag> op(OperatorID id, std::initializer_list<ValueID> args) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    return Value<Tag>::Make(ir, ir->CreateCall(id, std::vector<ValueID>(args)));
+  }
+
+  /// The int constant an operator parameter that the glue bakes as a literal records.
+  ValueID intConstant(int value) const {
+    return ir != nullptr ? ir->CreateIntConstant(value) : INVALID_VALUE_ID;
+  }
 
   /// Stores an attribute's value into a varying the stage declared. The varying is the one the
   /// caller received from varying2/3/4, so the two cannot drift onto different values.
@@ -172,6 +188,11 @@ class ShaderCtx {
     return rawInput != INVALID_VALUE_ID;
   }
 
+  /// Whether this processor sits on the coverage leg of a chain.
+  bool isCoverage() const {
+    return rawIsCoverage;
+  }
+
   /// The input color. A missing value reports through the builder and yields the invalid handle.
   Value<Float4> input() const;
 
@@ -185,6 +206,29 @@ class ShaderCtx {
 
   /// The fragment's framebuffer coordinate, xy.
   Value<Float2> fragCoord() const;
+
+  /// The source coverage an xfer stage blends. A missing value reports through the builder.
+  Value<Float4> inputCoverage() const;
+
+  /// Drops the fragment when the coverage chain reads zero, so a premultiplied transparent source
+  /// leaves the destination untouched.
+  void discard(Value<Float4> coverage) const;
+
+  /// The destination copy an advanced blend reads. A draw whose mode needs none carries no handle,
+  /// so hasDestination() answers first.
+  bool hasDestination() const {
+    return destinationSampler.isValid();
+  }
+
+  /// One read of the destination copy at the coordinate, with the copy's channel selection applied.
+  Value<Float4> readDestination(Value<Float2> coord) const;
+
+  /// Whether the backend fetches the framebuffer color in the fragment shader, the path an advanced
+  /// blend takes instead of sampling a destination copy.
+  bool supportsFramebufferFetch() const;
+
+  /// The framebuffer color the fragment shader fetches, as a named local the shell binds.
+  Value<Float4> destinationColor() const;
 
   // ── Constants ──────────────────────────────────────────────────────────────────────────────
   /// The constant vec4(0) an absent optional takes.
@@ -206,6 +250,16 @@ class ShaderCtx {
   Value<Float4> vec4(Value<Float2> xy, Value<Float2> zw) const;
   /// A vec4 from a vec2 and two trailing components, the shape a clip-space position takes.
   Value<Float4> vec4(Value<Float2> xy, Value<Float1> z, Value<Float1> w) const;
+  /// A vec4 from a vec3 and its trailing component, the shape an opaque color takes.
+  Value<Float4> vec4(Value<Float3> xyz, Value<Float1> w) const;
+
+  /// The tag's vector or matrix with the scalar in every component.
+  template <typename Tag>
+  Value<Tag> splat(Value<Float1> scalar) const {
+    const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
+    std::vector<ValueID> operands(width, ValueAccess::Id(scalar));
+    return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
+  }
 
   // ── Outputs ────────────────────────────────────────────────────────────────────────────────
   /// Writes the stage's color output the fragment and xfer stages share.
@@ -281,6 +335,7 @@ class ShaderCtx {
   const SamplerHandle* rawSamplers = nullptr;
   size_t rawSamplerCount = 0;
   const std::vector<ValueID>* rawSamplerValues = nullptr;
+  SamplerHandle destinationSampler = {};
 };
 
 }  // namespace tgfx

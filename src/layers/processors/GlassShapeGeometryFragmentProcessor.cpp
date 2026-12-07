@@ -74,18 +74,18 @@ void GlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   // The IR route is the only route: the whole shape computation (SDF, edge band, offset
   // distance, corner compensation, direction blend) lives in the two shared functions, and the
   // compile-time shape choice picks the one this draw uses.
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
   const auto& lightDir = p.GlassLightDir;
-  const auto input = e.input();
+  const auto input = ctx.input();
   const auto edgeOn = params.enableEdgeLighting ? 1 : 0;
   if (shapeType == GlassShapeType::RoundedRect) {
-    e.out(GlassSDFRoundedOp::Emit(ir, input, shapeP0, shapeP1, lightDir, edgeOn));
+    ctx.out(GlassSDFRoundedOp::Emit(ctx, input, shapeP0, shapeP1, lightDir, edgeOn));
   } else {
-    e.out(GlassSFDEllipseOp::Emit(ir, input, shapeP0, shapeP1, lightDir, edgeOn));
+    ctx.out(GlassSFDEllipseOp::Emit(ctx, input, shapeP0, shapeP1, lightDir, edgeOn));
   }
 }
 
@@ -115,12 +115,12 @@ PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcesso
 }
 
 void GlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
-  const auto maskSampler = e.sampler(0);
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
+  const auto maskSampler = ctx.sampler(0);
   // The edge sampler rides the second slot when edge lighting is enabled; otherwise the mask
   // sampler fills the parameter and the folded branch never reads it.
-  const auto edgeSampler = enableEdgeLighting ? e.sampler(1) : maskSampler;
+  const auto edgeSampler = enableEdgeLighting ? ctx.sampler(1) : maskSampler;
   auto p = FParameters::declare(ir);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
@@ -129,9 +129,9 @@ void GlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto& edgeMaskUV = p.GlassEdgeMaskUV;
   const auto& gradientRadius = p.GlassGradientRadius;
   const auto& lightDir = p.GlassLightDir;
-  e.out(GlassUDFGeometryOp::Emit(ir, maskSampler, edgeSampler, e.input(), shapeP0, shapeP1,
-                                 fineMaskUV, edgeSpan, edgeMaskUV, gradientRadius, lightDir,
-                                 enableEdgeLighting ? 1 : 0));
+  ctx.out(GlassUDFGeometryOp::Emit(ctx, maskSampler, edgeSampler, ctx.input(), shapeP0, shapeP1,
+                                   fineMaskUV, edgeSpan, edgeMaskUV, gradientRadius, lightDir,
+                                   enableEdgeLighting ? 1 : 0));
 }
 
 void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,

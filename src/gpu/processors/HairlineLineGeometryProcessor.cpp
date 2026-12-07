@@ -50,6 +50,7 @@ PlacementPtr<HairlineLineGeometryProcessor> HairlineLineGeometryProcessor::Make(
 }
 
 void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
@@ -66,15 +67,13 @@ void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   // The IR route: the transformed position, the edge varying and the coverage call as SSA values.
   {
 
-    auto ir = args.irBuilder;
-    emitVaryingIR(args, edgeVarying, ShaderVar(edgeDistance));
-    args.ctx.transformedPosition(vertexParams.Matrix,
-                                args.ctx.coordAttribute(ShaderVar(position)));
-    args.emit.toFragment();
-    args.emit.outColor(fragmentParams.Color);
+    args.ctx.varyingFrom(edgeVarying, ShaderVar(edgeDistance));
+    args.ctx.transformedPosition(vertexParams.Matrix, args.ctx.coordAttribute(ShaderVar(position)));
+    args.ctx.toFragment();
+    args.ctx.out(fragmentParams.Color);
     const auto edgeValue = args.ctx.varyingValue(edgeVarying);
-    args.emit.outCoverage(HairlineLineCoverageOp::Emit(ir, edgeValue, coverageScaleValue,
-                                                       aaType == AAType::Coverage ? 1 : 0));
+    args.ctx.outCoverage(HairlineLineCoverageOp::Emit(ctx, edgeValue, coverageScaleValue,
+                                                      aaType == AAType::Coverage ? 1 : 0));
   }
 }
 

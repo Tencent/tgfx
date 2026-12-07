@@ -30,13 +30,11 @@ PlacementPtr<TextureGradientColorizer> TextureGradientColorizer::Make(
 
 void TextureGradientColorizer::emitCode(EmitArgs& args) const {
   // The IR route: the ramp coordinate from the input's x, a fixed half, one texture read.
-  auto& e = args.emit;
-  const auto t = e.input().x();
-  const auto half = Float(e.ir, 0.5f);
-  const auto coord = e.vec2(t, half);
-  // The read still goes through the raw builder: no typed texture read exists yet.
-  e.out(Value<Float4>::Make(
-      e.ir, e.ir->CreateTextureSample(e.sampler(0).id(), coord.id(), "gradientColor")));
+  auto& ctx = args.ctx;
+  const auto t = ctx.input().x();
+  const auto half = Float(ctx.ir, 0.5f);
+  const auto coord = ctx.vec2(t, half);
+  ctx.out(ctx.read((*args.textureSamplers)[0], coord));
 }
 
 }  // namespace tgfx

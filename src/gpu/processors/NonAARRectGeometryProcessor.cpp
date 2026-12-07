@@ -54,6 +54,7 @@ PlacementPtr<NonAARRectGeometryProcessor> NonAARRectGeometryProcessor::Make(
 }
 
 void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   // Emit attributes
@@ -90,23 +91,21 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
   {
-
-    auto ir = args.irBuilder;
     if (!commonColor.has_value()) {
-      emitVaryingIR(args, colorVarying, ShaderVar(inColor));
+      args.ctx.varyingFrom(colorVarying, ShaderVar(inColor));
     }
     emitPositionIR(args, ShaderVar(inPosition));
-    emitVaryingIR(args, localCoordVarying, ShaderVar(inLocalCoord));
-    emitVaryingIR(args, radiiVarying, ShaderVar(inRadii));
-    emitVaryingIR(args, boundsVarying, ShaderVar(inRectBounds));
+    args.ctx.varyingFrom(localCoordVarying, ShaderVar(inLocalCoord));
+    args.ctx.varyingFrom(radiiVarying, ShaderVar(inRadii));
+    args.ctx.varyingFrom(boundsVarying, ShaderVar(inRectBounds));
     if (stroke) {
-      emitVaryingIR(args, strokeWidthVarying, ShaderVar(inStrokeWidth));
+      args.ctx.varyingFrom(strokeWidthVarying, ShaderVar(inStrokeWidth));
     }
-    args.emit.toFragment();
+    args.ctx.toFragment();
     if (commonColor.has_value()) {
-      args.emit.outColor(colorUniformValue);
+      args.ctx.out(colorUniformValue);
     } else {
-      args.emit.outColor(args.ctx.varyingValue4(colorVarying));
+      args.ctx.out(args.ctx.varyingValue4(colorVarying));
     }
     const auto localCoordIn = args.ctx.varyingValue2(localCoordVarying);
     const auto boundsIn = args.ctx.varyingValue4(boundsVarying);
@@ -115,11 +114,11 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     if (stroke) {
       strokeWidthIn = args.ctx.varyingValue2(strokeWidthVarying);
     } else {
-      const auto zero = Float(ir, 0.0f);
-      strokeWidthIn = Splat<Float2>(ir, zero);
+      const auto zero = Float(ctx.ir, 0.0f);
+      strokeWidthIn = Splat<Float2>(ctx.ir, zero);
     }
-    args.emit.outCoverage(NonAARRectCoverageOp::Emit(ir, localCoordIn, boundsIn, radiiIn,
-                                                     strokeWidthIn, stroke ? 1 : 0));
+    args.ctx.outCoverage(NonAARRectCoverageOp::Emit(ctx, localCoordIn, boundsIn, radiiIn,
+                                                    strokeWidthIn, stroke ? 1 : 0));
   }
 }
 

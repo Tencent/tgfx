@@ -64,10 +64,10 @@ PlacementPtr<RRectEffect> RRectEffect::Make(BlockAllocator* allocator, const RRe
 }
 
 void RRectEffect::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto p = FParameters::declare(e.ir);
-  e.out(RRectCoverageOp::Emit(e.ir, e.input(), e.fragCoord(), p.rect, p.radiiX, p.radiiY,
-                              p.antiAlias, p.deviceToLocal));
+  auto& ctx = args.ctx;
+  auto p = FParameters::declare(ctx.ir);
+  ctx.out(RRectCoverageOp::Emit(ctx, ctx.input(), ctx.fragCoord(), p.rect, p.radiiX, p.radiiY,
+                                p.antiAlias, p.deviceToLocal));
 }
 
 void RRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {

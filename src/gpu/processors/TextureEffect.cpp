@@ -168,11 +168,13 @@ struct YUVPlaneReader {
     // The plane layouts name their channels at the call site, so the selection is a runtime
     // spelling: a two-letter one carries two channels into adjacent fields.
     if (swizzle[1] == '\0') {
-      base.assignComponent(field, Value<Float1>::Make(ctx->ir, ctx->ir->CreateSwizzle(sample.id(),
-                                                                                     swizzle)));
+      base.assignComponent(
+          field,
+          Value<Float1>::Make(ctx->ir, ctx->ir->CreateSwizzle(ValueAccess::Id(sample), swizzle)));
     } else {
-      base.assignComponent(field, Value<Float2>::Make(ctx->ir, ctx->ir->CreateSwizzle(sample.id(),
-                                                                                     swizzle)));
+      base.assignComponent(
+          field,
+          Value<Float2>::Make(ctx->ir, ctx->ir->CreateSwizzle(ValueAccess::Id(sample), swizzle)));
     }
   }
 
@@ -183,14 +185,14 @@ struct YUVPlaneReader {
 
 /// The YUV conversion tail: the operator call, the input modulation and the output store. The text
 /// expression the old route printed here was never read, so only the IR remains.
-void EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha,
-                  Value<Float3x3> matrix, const YUVTextureView* yuvTexture, bool hasAlpha) {
+void EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha, Value<Float3x3> matrix,
+                  const YUVTextureView* yuvTexture, bool hasAlpha) {
   const int limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0;
   const auto alphaValue = hasAlpha ? yuvAlpha : ctx.constant(1.0f);
-  auto output = YUVToRGBOp::Emit(ctx.ir, yuv, matrix, limitedRange, hasAlpha ? 1 : 0, alphaValue);
+  auto output = YUVToRGBOp::Emit(ctx, yuv, matrix, limitedRange, hasAlpha ? 1 : 0, alphaValue);
   // The paint's input modulation applies once, after the conversion has produced its color.
   if (ctx.hasInput()) {
-    output = MulAlphaOp::Emit(ctx.ir, output, ctx.input());
+    output = MulAlphaOp::Emit(ctx, output, ctx.input());
   }
   ctx.out(output);
 }
@@ -211,11 +213,11 @@ PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* alloca
 }
 
 void TextureEffect::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
+  auto& ctx = args.ctx;
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // emit a transparent color as the output color.
-    e.out(e.zero());
+    ctx.out(ctx.zero());
     return;
   }
   if (textureView->isYUV()) {
@@ -256,8 +258,8 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     // IR must record the same call or the printed body skips the modulation entirely.
     auto result = readValue;
     if (ctx.hasInput()) {
-      result = textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ctx.ir, readValue, ctx.input())
-                                           : MulAlphaOp::Emit(ctx.ir, readValue, ctx.input());
+      result = textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ctx, readValue, ctx.input())
+                                           : MulAlphaOp::Emit(ctx, readValue, ctx.input());
     }
     ctx.out(result);
     return;
@@ -268,12 +270,12 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       ctx.read(textureSampler, finalCoord + FAlphaStartParameters::declare(ctx.ir).AlphaStart);
   // The combine lives in one call: both reads clamp into range, and the color premultiplies by
   // the alpha plane's red channel.
-  auto output = RGBAAACombineOp::Emit(ctx.ir, readValue, alphaSample);
+  auto output = RGBAAACombineOp::Emit(ctx, readValue, alphaSample);
   // The paint's input modulation applies once, after the alpha plane has premultiplied the color.
   // Only the store: assigning the result back into 'color' first would make the stored expression
   // read the already-premultiplied rgb and multiply by the alpha plane twice.
   if (ctx.hasInput()) {
-    output = MulAlphaOp::Emit(ctx.ir, output, ctx.input());
+    output = MulAlphaOp::Emit(ctx, output, ctx.input());
   }
   ctx.out(output);
 }

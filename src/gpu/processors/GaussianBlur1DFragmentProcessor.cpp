@@ -101,25 +101,25 @@ struct TapChildEvaluator {
 // callback fires once at build time inside the loop), so the IR stays as compact as the text
 // route's for loop.
 template <size_t SlotCount>
-Value<Float4> emitWeightedTapLoop(ProgramIRBuilder* ir, Value<Float2> baseCoord,
-                                  Value<Float2> tapStep, Value<Int1> radiusValue,
+Value<Float4> emitWeightedTapLoop(ShaderCtx& ctx, Value<Float2> baseCoord, Value<Float2> tapStep,
+                                  Value<Int1> radiusValue,
                                   const std::array<Value<Float4>, SlotCount>& kernelSlots,
                                   const TapChildEvaluator& childEvaluator) {
   static_assert(SlotCount == TapKernelSlotCount,
                 "the blur tap loop passes one kernel slot per tgfxKernelWeight parameter");
-  if (ir == nullptr) {
+  if (ctx.ir == nullptr) {
     return {};
   }
   // sum: the accumulator (a local, Load/Store semantics on both backends).
-  auto sum = Local<Float4>(ir, "blurTapSum");
-  sum.assign(Splat<Float4>(ir, Float(ir, 0.0f)));
+  auto sum = Local<Float4>(ctx.ir, "blurTapSum");
+  sum.assign(Splat<Float4>(ctx.ir, Float(ctx.ir, 0.0f)));
   // i runs from -radius to +radius; the counter is int.
-  const auto intZero = Int(ir, 0);
-  const auto intOne = Int(ir, 1);
+  const auto intZero = Int(ctx.ir, 0);
+  const auto intOne = Int(ctx.ir, 1);
   const auto initValue = intZero - radiusValue;
-  ForRange tapLoop(ir, initValue, radiusValue, intOne, "blurTapIndex");
+  ForRange tapLoop(ctx.ir, initValue, radiusValue, intOne, "blurTapIndex");
   // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
-  const auto indexFloat = ToFloat(ir, tapLoop.counter());
+  const auto indexFloat = ToFloat(ctx.ir, tapLoop.counter());
   const auto scaled = tapStep * indexFloat;
   const auto tapCoordValue = baseCoord + scaled;
   // The child evaluates once, at the tap coordinate.
@@ -127,11 +127,11 @@ Value<Float4> emitWeightedTapLoop(ProgramIRBuilder* ir, Value<Float2> baseCoord,
   // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
   // offset parameter is a float, so the loop counter converts first.
   const auto weight = KernelWeightOp::Emit(
-      ir, kernelSlots[0], kernelSlots[1], kernelSlots[2], kernelSlots[3], kernelSlots[4],
+      ctx, kernelSlots[0], kernelSlots[1], kernelSlots[2], kernelSlots[3], kernelSlots[4],
       kernelSlots[5], kernelSlots[6], kernelSlots[7], kernelSlots[8], kernelSlots[9],
       kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
       kernelSlots[15], kernelSlots[16], indexFloat);
-  const auto weight4 = Splat<Float4>(ir, weight);
+  const auto weight4 = Splat<Float4>(ctx.ir, weight);
   const auto weighted = childValue * weight4;
   sum.assign(sum.value() + weighted);
   return sum.value();
@@ -166,8 +166,8 @@ PlacementPtr<FragmentProcessor> GaussianBlur1DFragmentProcessor::Make(
 }
 
 void GaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
+  auto& ctx = args.ctx;
+  auto* ir = ctx.ir;
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The slots
@@ -185,14 +185,14 @@ void GaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // it.
   const auto baseCoord = childCoord2D(0, 0, args);
   if (baseCoord.valid()) {
-    const auto sum = emitWeightedTapLoop(ir, baseCoord, p.tapStep, p.tapRadius, p.kernelSlot,
+    const auto sum = emitWeightedTapLoop(args.ctx, baseCoord, p.tapStep, p.tapRadius, p.kernelSlot,
                                          TapChildEvaluator{this, &args, 0, "blurTapChild"});
     if (sum.valid()) {
-      e.out(sum);
+      ctx.out(sum);
       return;
     }
   }
-  ir->MarkFailed("the gaussian blur loop cannot express this child");
+  ctx.ir->MarkFailed("the gaussian blur loop cannot express this child");
 }
 
 void GaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

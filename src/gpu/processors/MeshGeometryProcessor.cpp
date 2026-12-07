@@ -100,26 +100,26 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
 
     auto ir = args.irBuilder;
     if (hasTexCoords) {
-      emitVaryingIR(args, texCoordVar, ShaderVar(texCoord));
+      args.ctx.varyingFrom(texCoordVar, ShaderVar(texCoord));
     }
     if (hasColors) {
-      emitVaryingIR(args, colorVar, ShaderVar(color));
+      args.ctx.varyingFrom(colorVar, ShaderVar(color));
     }
     if (hasCoverage) {
-      emitVaryingIR(args, coverageVar, ShaderVar(coverage));
+      args.ctx.varyingFrom(coverageVar, ShaderVar(coverage));
     }
     ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
     const auto one = Float(ir, 1.0f);
-    args.emit.toFragment();
+    args.ctx.toFragment();
     if (hasColors) {
-      args.emit.outColor(args.ctx.varyingValue4(colorVar));
+      args.ctx.out(args.ctx.varyingValue4(colorVar));
     } else {
-      args.emit.outColor(colorUniformValue);
+      args.ctx.out(colorUniformValue);
     }
     if (hasCoverage) {
-      args.emit.outCoverage(args.ctx.varyingValue(coverageVar));
+      args.ctx.outCoverage(args.ctx.varyingValue(coverageVar));
     } else {
-      args.emit.outCoverage(one);
+      args.ctx.outCoverage(one);
     }
   }
 }

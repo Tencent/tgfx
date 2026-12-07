@@ -66,8 +66,8 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   // local-space, only the device position takes the offset. The transform walk reads the value
   // handed to it, so the local is declared here and passed rather than interned under a name.
   auto local = args.ctx.local<Float2>();
-  local.assign((p.UVMatrix *
-                args.ctx.vec3(args.ctx.coordAttribute(ShaderVar(position)), args.ctx.constant(1.0f)))
+  local.assign((p.UVMatrix * args.ctx.vec3(args.ctx.coordAttribute(ShaderVar(position)),
+                                           args.ctx.constant(1.0f)))
                    .xy());
   emitTransforms(args, local.value());
 
@@ -90,27 +90,27 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     auto ir = args.irBuilder;
     const auto one = ir->CreateConstant(1.0f);
     if (aa == AAType::Coverage) {
-      emitVaryingIR(args, coverageVar, ShaderVar(coverage));
+      args.ctx.varyingFrom(coverageVar, ShaderVar(coverage));
     }
     if (hasColors) {
-      emitVaryingIR(args, colorVar, ShaderVar(instanceColor));
+      args.ctx.varyingFrom(colorVar, ShaderVar(instanceColor));
     }
     // device position = viewMatrix * position + offset (the shared template).
     const std::string offsetName = offset.name();
     ctx.transformedPosition(p.ViewMatrix, ctx.coordAttribute(ShaderVar(position)),
                             ctx.coordAttribute(ShaderVar(offset)));
-    args.emit.toFragment();
+    args.ctx.toFragment();
     if (hasColors) {
-      args.emit.outColor(args.ctx.varyingValue4(colorVar));
+      args.ctx.out(args.ctx.varyingValue4(colorVar));
     } else {
       const auto one = ctx.constant(1.0f);
       ctx.out(ctx.vec4(one, one, one, one));
     }
     if (aa == AAType::Coverage) {
       const auto coverageIn = coverageVar.value();
-      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageIn));
+      args.ctx.outCoverage(Value<Float1>::Make(args.ctx.ir, coverageIn));
     } else {
-      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, one));
+      args.ctx.outCoverage(Value<Float1>::Make(args.ctx.ir, one));
     }
   }
 }

@@ -249,7 +249,7 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
   const auto* returnTag = TagNameOf(signature.returnType);
   *text += "  static Value<";
   *text += returnTag;
-  *text += "> Emit(ProgramIRBuilder* ir";
+  *text += "> Emit(const ShaderCtx& ctx";
   for (const auto& param : signature.params) {
     *text += ", ";
     *text += CppArgTypeOf(param.type);
@@ -257,9 +257,9 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
     *text += param.name;
   }
   *text += ") {\n";
-  *text += "    return Value<";
+  *text += "    return ctx.op<";
   *text += returnTag;
-  *text += ">::Make(ir, ir->CreateCall(kId, {";
+  *text += ">(kId, {";
   for (size_t index = 0; index < signature.params.size(); ++index) {
     if (index > 0) {
       *text += ", ";
@@ -267,15 +267,16 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
     const auto& param = signature.params[index];
     // A baked constant takes a bare int, so the call records it as one; a typed value passes its id.
     if (std::strcmp(CppArgTypeOf(param.type), "int") == 0) {
-      *text += "ir->CreateIntConstant(";
+      *text += "ctx.intConstant(";
       *text += param.name;
       *text += ")";
     } else {
+      *text += "ValueAccess::Id(";
       *text += param.name;
-      *text += ".id()";
+      *text += ")";
     }
   }
-  *text += "}));\n";
+  *text += "});\n";
   *text += "  }\n";
   *text += "};\n\n";
 }
@@ -290,6 +291,7 @@ void AppendOpsHeader(const std::vector<const OperatorSignature*>& sorted, std::s
   *text += "#include <cstdint>\n";
   *text += "#include \"gpu/SLType.h\"\n";
   *text += "#include \"gpu/emit/OpValue.h\"\n";
+  *text += "#include \"gpu/emit/ShaderCtx.h\"\n";
   *text += "#include \"gpu/ir/OperatorManifest.h\"\n";
   *text += "#include \"GeneratedOperatorIDs.h\"\n\n";
   *text += "namespace tgfx {\n\n";

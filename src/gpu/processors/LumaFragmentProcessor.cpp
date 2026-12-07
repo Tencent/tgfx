@@ -62,9 +62,9 @@ PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
 }
 
 void LumaFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto p = FParameters::declare(e.ir);
-  e.out(LumaOp::Emit(e.ir, e.input(), p.kr, p.kg, p.kb));
+  auto& ctx = args.ctx;
+  auto p = FParameters::declare(ctx.ir);
+  ctx.out(LumaOp::Emit(ctx, ctx.input(), p.kr, p.kg, p.kb));
 }
 
 void LumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

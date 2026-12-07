@@ -18,6 +18,7 @@
 
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/ProgramBuilder.h"
+#include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
@@ -64,7 +65,7 @@ void ShaderCtx::varyingFrom(const Value<Float4>& varying, const ShaderVar& sourc
     ir->MarkFailed("the varying source '" + source.name() + "' is not a declared attribute");
     return;
   }
-  ir->StoreVarying({varying.id(), ""}, value);
+  ir->StoreVarying({ValueAccess::Id(varying), ""}, value);
 }
 
 void ShaderCtx::varyingFrom(const Value<Float2>& varying, const ShaderVar& source) const {
@@ -76,7 +77,7 @@ void ShaderCtx::varyingFrom(const Value<Float2>& varying, const ShaderVar& sourc
     ir->MarkFailed("the varying source '" + source.name() + "' is not a declared attribute");
     return;
   }
-  ir->StoreVarying({varying.id(), ""}, value);
+  ir->StoreVarying({ValueAccess::Id(varying), ""}, value);
 }
 
 void ShaderCtx::varyingFrom(const Varying& varying, const ShaderVar& source) const {
@@ -180,8 +181,8 @@ Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
 }
 
 Value<Texture2D> ShaderCtx::sampler(size_t index) const {
-  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount || rawSamplerValues == nullptr ||
-      rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
+  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
+      rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
     if (ir != nullptr) {
       ir->ReportMissing("sampler value");
     }
@@ -191,7 +192,7 @@ Value<Texture2D> ShaderCtx::sampler(size_t index) const {
 }
 
 Value<Float4> ShaderCtx::read(Value<Texture2D> sampler, Value<Float2> coord) const {
-  return ReadSample(sampler.id(), coord, Swizzle::RGBA());
+  return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
 }
 
 Value<Texture2DRect> ShaderCtx::samplerRect(size_t index) const {
@@ -221,7 +222,7 @@ Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord,
   if (ir == nullptr) {
     return {};
   }
-  const auto sample = ir->CreateTextureSample(sampler, coord.id(), "");
+  const auto sample = ir->CreateTextureSample(sampler, ValueAccess::Id(coord), "");
   if (sample == INVALID_VALUE_ID) {
     return {};
   }
@@ -233,7 +234,8 @@ Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord,
 }
 
 Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
-  if (ir == nullptr || rawSamplerValues == nullptr || handle.toIndex() >= rawSamplerValues->size()) {
+  if (ir == nullptr || rawSamplerValues == nullptr ||
+      handle.toIndex() >= rawSamplerValues->size()) {
     if (ir != nullptr) {
       ir->ReportMissing("sampler value");
     }
@@ -254,15 +256,16 @@ Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
 }
 
 Value<Float4> ShaderCtx::read(Value<Texture2DRect> sampler, Value<Float2> coord) const {
-  return ReadSample(sampler.id(), coord, Swizzle::RGBA());
+  return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
 }
 
 Value<Float4> ShaderCtx::read(Value<TextureExternal> sampler, Value<Float2> coord) const {
-  return ReadSample(sampler.id(), coord, Swizzle::RGBA());
+  return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
 }
 
 Value<Float4> ShaderCtx::read(SamplerHandle handle, Value<Float2> coord) const {
-  if (ir == nullptr || rawSamplerValues == nullptr || handle.toIndex() >= rawSamplerValues->size()) {
+  if (ir == nullptr || rawSamplerValues == nullptr ||
+      handle.toIndex() >= rawSamplerValues->size()) {
     if (ir != nullptr) {
       ir->ReportMissing("sampler value");
     }
@@ -275,8 +278,8 @@ Value<Float4> ShaderCtx::read(SamplerHandle handle, Value<Float2> coord) const {
   }
   // The reader follows the sampler's registered type: a rect or external texture needs its own
   // reader, and the handle carries no type for the caller to state.
-  const auto swizzle = programBuilder != nullptr ? programBuilder->samplerSwizzle(handle)
-                                                 : Swizzle::RGBA();
+  const auto swizzle =
+      programBuilder != nullptr ? programBuilder->samplerSwizzle(handle) : Swizzle::RGBA();
   return ReadSample(id, coord, swizzle);
 }
 
@@ -286,7 +289,8 @@ Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> stric
     return {};
   }
   return Value<Float2>::Make(
-      ir, ClampToSubsetsIR(ir, coord.id(), strictSubset.id(), drawSubset.id()));
+      ir, ClampToSubsetsIR(ir, ValueAccess::Id(coord), ValueAccess::Id(strictSubset),
+                           ValueAccess::Id(drawSubset)));
 }
 
 Value<Float2> ShaderCtx::coord(size_t index) const {
@@ -359,6 +363,55 @@ Value<Float4> ShaderCtx::inputCoverageOrWhite() const {
   return rawInputCoverage != INVALID_VALUE_ID ? Value<Float4>::Make(ir, rawInputCoverage) : one();
 }
 
+Value<Float4> ShaderCtx::inputCoverage() const {
+  if (ir == nullptr || rawInputCoverage == INVALID_VALUE_ID) {
+    if (ir != nullptr) {
+      ir->ReportMissing("xfer input coverage value");
+    }
+    return {};
+  }
+  return Value<Float4>::Make(ir, rawInputCoverage);
+}
+
+void ShaderCtx::discard(Value<Float4> coverage) const {
+  if (ir == nullptr) {
+    return;
+  }
+  if (!coverage.valid()) {
+    ir->ReportMissing("xfer discard coverage value");
+    return;
+  }
+  ir->CreateDiscard(ValueAccess::Id(coverage));
+}
+
+Value<Float4> ShaderCtx::readDestination(Value<Float2> coord) const {
+  if (ir == nullptr || !destinationSampler.isValid()) {
+    if (ir != nullptr) {
+      ir->ReportMissing("destination sampler");
+    }
+    return {};
+  }
+  return read(destinationSampler, coord);
+}
+
+bool ShaderCtx::supportsFramebufferFetch() const {
+  if (programBuilder == nullptr) {
+    return false;
+  }
+  const auto* caps = programBuilder->getContext()->shaderCaps();
+  return caps != nullptr && caps->frameBufferFetchSupport;
+}
+
+Value<Float4> ShaderCtx::destinationColor() const {
+  if (ir == nullptr || rawDestinationColor == INVALID_VALUE_ID) {
+    if (ir != nullptr) {
+      ir->ReportMissing("destination color value");
+    }
+    return {};
+  }
+  return Value<Float4>::Make(ir, rawDestinationColor);
+}
+
 Value<Float2> ShaderCtx::fragCoord() const {
   if (ir == nullptr) {
     return {};
@@ -392,21 +445,25 @@ Value<Float2> ShaderCtx::vec2(Value<Float1> x, Value<Float1> y) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float2>::Make(ir, ir->CreateConstruct(SLType::Float2, {x.id(), y.id()}));
+  return Value<Float2>::Make(
+      ir, ir->CreateConstruct(SLType::Float2, {ValueAccess::Id(x), ValueAccess::Id(y)}));
 }
 
 Value<Float3> ShaderCtx::vec3(Value<Float1> x, Value<Float1> y, Value<Float1> z) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float3>::Make(ir, ir->CreateConstruct(SLType::Float3, {x.id(), y.id(), z.id()}));
+  return Value<Float3>::Make(
+      ir, ir->CreateConstruct(SLType::Float3,
+                              {ValueAccess::Id(x), ValueAccess::Id(y), ValueAccess::Id(z)}));
 }
 
 Value<Float3> ShaderCtx::vec3(Value<Float2> xy, Value<Float1> z) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float3>::Make(ir, ir->CreateConstruct(SLType::Float3, {xy.id(), z.id()}));
+  return Value<Float3>::Make(
+      ir, ir->CreateConstruct(SLType::Float3, {ValueAccess::Id(xy), ValueAccess::Id(z)}));
 }
 
 Value<Float4> ShaderCtx::vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z,
@@ -414,22 +471,34 @@ Value<Float4> ShaderCtx::vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z,
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float4>::Make(ir,
-                             ir->CreateConstruct(SLType::Float4, {x.id(), y.id(), z.id(), w.id()}));
+  return Value<Float4>::Make(
+      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(x), ValueAccess::Id(y),
+                                               ValueAccess::Id(z), ValueAccess::Id(w)}));
 }
 
 Value<Float4> ShaderCtx::vec4(Value<Float2> xy, Value<Float2> zw) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float4>::Make(ir, ir->CreateConstruct(SLType::Float4, {xy.id(), zw.id()}));
+  return Value<Float4>::Make(
+      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(xy), ValueAccess::Id(zw)}));
+}
+
+Value<Float4> ShaderCtx::vec4(Value<Float3> xyz, Value<Float1> w) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float4>::Make(
+      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(xyz), ValueAccess::Id(w)}));
 }
 
 Value<Float4> ShaderCtx::vec4(Value<Float2> xy, Value<Float1> z, Value<Float1> w) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float4>::Make(ir, ir->CreateConstruct(SLType::Float4, {xy.id(), z.id(), w.id()}));
+  return Value<Float4>::Make(
+      ir, ir->CreateConstruct(SLType::Float4,
+                              {ValueAccess::Id(xy), ValueAccess::Id(z), ValueAccess::Id(w)}));
 }
 
 void ShaderCtx::out(Value<Float4> color) const {
@@ -454,7 +523,8 @@ void ShaderCtx::outCoverage(Value<Float1> coverage) const {
     ir->ReportMissing("coverage output value");
     return;
   }
-  ir->StoreOutput(rawCoverageOutput, Value<Float4>::Make(ir, Splat4(ir, coverage.id())));
+  ir->StoreOutput(rawCoverageOutput,
+                  Value<Float4>::Make(ir, Splat4(ir, ValueAccess::Id(coverage))));
 }
 
 void ShaderCtx::outCoverage4(Value<Float4> coverage) const {
@@ -475,8 +545,8 @@ void ShaderCtx::position(Value<Float4> clipSpace) const {
   // The clip-space position is a stage target, so the body never declares it: a language that keeps
   // it in its own stage output writes there, and GLSL prints this name. The spelling is the stage's,
   // not a key anything resolves by.
-  const auto value = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                     "gl_Position");
+  const auto value =
+      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
   if (value == INVALID_VALUE_ID) {
     return;
   }
@@ -498,7 +568,7 @@ void ShaderCtx::transformedPosition(Value<Float3x3> matrix, Value<Float2> positi
   const auto zero = constant(0.0f);
   const auto offsetValue = offset.valid() ? offset : vec2(zero, zero);
   const auto modelView = matrix.valid() ? matrix : Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
-  const auto ndc = TransformPositionOp::Emit(ir, modelView, position, offsetValue);
+  const auto ndc = TransformPositionOp::Emit(*this, modelView, position, offsetValue);
   const auto shifted = ndc * rtAdjust.Select<Float2>("xz") + rtAdjust.Select<Float2>("yw");
   this->position(vec4(shifted, zero, constant(1.0f)));
 }

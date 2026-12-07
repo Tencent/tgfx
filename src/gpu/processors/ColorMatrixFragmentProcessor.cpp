@@ -50,9 +50,9 @@ PlacementPtr<ColorMatrixFragmentProcessor> ColorMatrixFragmentProcessor::Make(
 }
 
 void ColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto p = FParameters::declare(e.ir);
-  e.out(ColorMatrixOp::Emit(e.ir, e.input(), p.matrix, p.vector));
+  auto& ctx = args.ctx;
+  auto p = FParameters::declare(ctx.ir);
+  ctx.out(ColorMatrixOp::Emit(ctx, ctx.input(), p.matrix, p.vector));
 }
 
 void ColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

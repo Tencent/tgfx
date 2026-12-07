@@ -50,6 +50,7 @@ PlacementPtr<EllipseGeometryProcessor> EllipseGeometryProcessor::Make(
 }
 
 void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   auto varyingHandler = args.varyingHandler;
 
   // emit attributes
@@ -74,24 +75,21 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.
   {
-
-    auto ir = args.irBuilder;
-    emitVaryingIR(args, ellipseOffsets, ShaderVar(inEllipseOffset));
-    emitVaryingIR(args, ellipseRadii, ShaderVar(inEllipseRadii));
+    args.ctx.varyingFrom(ellipseOffsets, ShaderVar(inEllipseOffset));
+    args.ctx.varyingFrom(ellipseRadii, ShaderVar(inEllipseRadii));
     if (!commonColor.has_value()) {
-      emitVaryingIR(args, colorVarying, ShaderVar(inColor));
+      args.ctx.varyingFrom(colorVarying, ShaderVar(inColor));
     }
     emitPositionIR(args, ShaderVar(inPosition));
-    args.emit.toFragment();
+    args.ctx.toFragment();
     if (commonColor.has_value()) {
-      args.emit.outColor(colorUniformValue);
+      args.ctx.out(colorUniformValue);
     } else {
-      args.emit.outColor(args.ctx.varyingValue4(colorVarying));
+      args.ctx.out(args.ctx.varyingValue4(colorVarying));
     }
     const auto offsetsIn = args.ctx.varyingValue2(ellipseOffsets);
     const auto radiiIn = args.ctx.varyingValue4(ellipseRadii);
-    args.emit.outCoverage(
-        EllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, stroke ? 1 : 0));
+    args.ctx.outCoverage(EllipseCoverageOp::Emit(ctx, offsetsIn, radiiIn, stroke ? 1 : 0));
   }
   // For stroked ellipses, we use the full ellipse equation (x^2/a^2 + y^2/b^2 = 1)
   // to compute both the edges because we need two separate test equations for

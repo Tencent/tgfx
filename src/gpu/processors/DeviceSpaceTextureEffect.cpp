@@ -51,19 +51,14 @@ PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
 }
 
 void DeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto* ir = e.ir;
-  auto p = FParameters::declare(ir);
-  const auto deviceCoordMatrix = p.DeviceCoordMatrix;
+  auto& ctx = args.ctx;
+  auto params = FParameters::declare(ctx.ir);
   const auto& sampler = (*args.textureSamplers)[0];
-  const auto deviceCoord = DeviceCoordOp::Emit(ir, deviceCoordMatrix, FragCoord2D(ir)).id();
-  const auto read = Value<Float4>::Make(
-      ir,
-      ApplyReadSwizzle(ir, ir->CreateTextureSample(e.sampler(0).id(), deviceCoord, "deviceRead"),
-                       args.programBuilder->samplerSwizzle(sampler)));
-  const auto input = e.input();
-  e.out(textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ir, read, input)
-                                    : MulAlphaOp::Emit(ir, read, input));
+  const auto deviceCoord = DeviceCoordOp::Emit(ctx, params.DeviceCoordMatrix, ctx.fragCoord());
+  const auto read = ctx.read(sampler, deviceCoord);
+  const auto input = ctx.input();
+  ctx.out(textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ctx, read, input)
+                                      : MulAlphaOp::Emit(ctx, read, input));
 }
 
 void DeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
