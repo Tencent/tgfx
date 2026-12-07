@@ -28,9 +28,7 @@ class Tile;
 class TilePool;
 class BlankTileSet;
 class DrawTask;
-class FragmentSequenceCache;
-struct BackgroundSnapshotMap;
-struct ScaleCapture;
+struct CrossPassCache;
 struct TreeLevelCoverage;
 
 /**
@@ -391,16 +389,13 @@ class DisplayList {
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
-  std::vector<Rect> renderDirect(Surface* surface, bool autoClear,
-                                 FragmentSequenceCache* fragmentSequenceCache) const;
+  std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
 
   std::vector<Rect> renderPartial(Surface* surface, bool autoClear,
-                                  const std::vector<Rect>& dirtyRegions,
-                                  FragmentSequenceCache* fragmentSequenceCache);
+                                  const std::vector<Rect>& dirtyRegions);
 
   std::vector<Rect> renderTiled(Surface* surface, bool autoClear,
-                                const std::vector<Rect>& dirtyRegions,
-                                FragmentSequenceCache* fragmentSequenceCache);
+                                const std::vector<Rect>& dirtyRegions);
 
   void checkTileCount(Surface* renderSurface);
 
@@ -433,16 +428,14 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
-                    FragmentSequenceCache* fragmentSequenceCache) const;
+  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const;
 
-  void captureBackgroundsByScale(Surface* surface, const std::vector<DrawTask>& tileTasks,
-                                 std::vector<ScaleCapture>* scaleCaptures,
-                                 FragmentSequenceCache* fragmentSequenceCache) const;
+  std::unique_ptr<CrossPassCache> captureBackgroundsByScale(
+      Surface* surface, const std::vector<DrawTask>& tileTasks) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
-                                  const std::vector<ScaleCapture>& scaleCaptures, Surface* surface,
-                                  float zoomScale, FragmentSequenceCache* fragmentSequenceCache);
+                                  CrossPassCache* crossPassCache, Surface* surface,
+                                  float zoomScale);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
@@ -454,8 +447,7 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, BackgroundSnapshotMap* snapshots,
-                     FragmentSequenceCache* fragmentSequenceCache) const;
+                     bool autoClear, CrossPassCache* crossPassCache) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
@@ -476,17 +468,19 @@ class DisplayList {
   static bool HasVisibleBackgroundStyle(const Layer* layer, const Rect& unionRect,
                                         const std::vector<Rect>& rects, float scale);
 
+  bool captureBackgroundsInto(Surface* surface, const std::vector<Rect>& renderRects,
+                              const Matrix& viewMatrix, CrossPassCache* cache) const;
+
   /**
    * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
    * `viewMatrix`, which maps the layer space to those pixels; a tile passes its own raster scale so
    * the snapshot density matches the tile it is drawn into. The layers drawn are culled to the
-   * footprints those styles sample inside it. `cache` carries one 3D fragment sequence across the
-   * capture and consume passes of a render.
+   * footprints those styles sample inside it. The returned cache carries both the captured
+   * snapshots and the 3D fragment sequences across the consume passes of a render.
    */
-  std::unique_ptr<BackgroundSnapshotMap> captureBackgrounds(Surface* surface,
-                                                            const std::vector<Rect>& renderRects,
-                                                            const Matrix& viewMatrix,
-                                                            FragmentSequenceCache* cache) const;
+  std::unique_ptr<CrossPassCache> captureBackgrounds(Surface* surface,
+                                                     const std::vector<Rect>& renderRects,
+                                                     const Matrix& viewMatrix) const;
 
   void updateMousePosition();
 };

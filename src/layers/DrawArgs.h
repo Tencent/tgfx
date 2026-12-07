@@ -26,7 +26,7 @@
 
 namespace tgfx {
 class BackgroundHandler;
-class FragmentSequenceCache;
+struct CrossPassCache;
 class OpaqueContext;
 
 /**
@@ -81,8 +81,8 @@ class DrawArgs {
   // path used outside 3D.
   uint32_t backgroundFragmentIndex = 0;
 
-  // Fragment sequences built in the current render. Null when these args were not created by a
-  // render entry, in which case a 3D subtree rebuilds its sequence on every pass.
-  FragmentSequenceCache* fragmentSequenceCache = nullptr;
+  // Cache shared by the capture and consume passes of one render. Null when the render has no
+  // background capture, in which case a 3D subtree rebuilds its fragment sequence on every pass.
+  CrossPassCache* crossPassCache = nullptr;
 };
 }  // namespace tgfx

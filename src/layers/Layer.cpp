@@ -25,7 +25,6 @@
 #include <unordered_set>
 #include <utility>
 #include "compositing3d/Context3DCompositor.h"
-#include "compositing3d/FragmentSequenceCache.h"
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
 #include "core/images/TextureImage.h"
@@ -38,6 +37,7 @@
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/BackgroundSource.h"
 #include "layers/CanvasUtils.h"
+#include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/LayerStyleSource.h"
 #include "layers/MaskContext.h"
@@ -942,14 +942,12 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
       args.context = context;
     }
   }
-  FragmentSequenceCache fragmentSequenceCache = {};
-  args.fragmentSequenceCache = &fragmentSequenceCache;
-
   // Capture pass — only when this layer or descendants have Background-sourced styles. Requires
   // a GPU context; on picture-canvas paths the capture is skipped and the consumer falls back to
   // on-the-fly synthesis (signalled by passing a null snapshot map). Preserve-3D layers use the
   // same path; the per-fragment 3D compositor consumes the captured snapshots.
-  BackgroundSnapshotMap snapshotMap = {};
+  CrossPassCache crossPassCache = {};
+  CrossPassCache* crossPassCachePtr = nullptr;
   BackgroundSnapshotMap* snapshotsPtr = nullptr;
   bool needBackground = canInvert && hasBackgroundStyle(alpha);
   if (needBackground && context != nullptr) {
@@ -973,9 +971,15 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
       // rooted, or this layer's local bounds when orphan.
       Layer* captureRoot = _root ? _root : this;
       Rect captureRect = _root ? renderRect : clippedBounds;
-      BackgroundCapturer::Run(captureRoot, args, std::move(bgSource), &snapshotMap, {captureRect},
-                              {captureRect}, alpha);
-      snapshotsPtr = &snapshotMap;
+      auto snapshotMap = std::make_unique<BackgroundSnapshotMap>();
+      snapshotsPtr = snapshotMap.get();
+      // Create the cross-pass cache only after the capture source exists. Without a capture there
+      // is nothing for a 3D subtree to synchronize with.
+      crossPassCachePtr = &crossPassCache;
+      args.crossPassCache = crossPassCachePtr;
+      BackgroundCapturer::Run(captureRoot, args, std::move(bgSource), snapshotMap.get(),
+                              {captureRect}, {captureRect}, alpha);
+      crossPassCache.appendCapture(backgroundMatrix.getMaxScale(), std::move(snapshotMap));
     }
   }
 
@@ -987,6 +991,7 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
   BackgroundHandler* handler =
       needBackground ? static_cast<BackgroundHandler*>(&consumer) : BackgroundHandler::NoOp();
   DrawArgs drawArgs = args;
+  drawArgs.crossPassCache = crossPassCachePtr;
   drawArgs.backgroundHandler = handler;
   // Check if the current layer needs to start a 3D context. Since Layer::draw is called directly
   // without going through a parent layer's drawChildren, 3D context handling must be done here.

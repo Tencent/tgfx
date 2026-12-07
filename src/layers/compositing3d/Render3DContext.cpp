@@ -21,12 +21,12 @@
 #include <cmath>
 #include "Context3DCompositor.h"
 #include "DrawPolygon3D.h"
-#include "FragmentSequenceCache.h"
 #include "core/Matrix3DUtils.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/BackgroundSource.h"
+#include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
@@ -125,8 +125,8 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     bool hasRasterInfo = false;
   };
   const FragmentSequence* sequence = nullptr;
-  if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
-    sequence = args.fragmentSequenceCache->find(_rootLayer);
+  if (args.crossPassCache != nullptr && _rootLayer != nullptr) {
+    sequence = args.crossPassCache->fragmentSequences.find(_rootLayer);
   }
   std::unordered_map<Layer*, PassNodeState> passNodes;
   passNodes.reserve(_pendingNodes.size());
@@ -177,7 +177,7 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   } else {
     preparedFragments = &_compositor->prepareTraversal();
     _sequenceBuildCount.fetch_add(1, std::memory_order_relaxed);
-    if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
+    if (args.crossPassCache != nullptr && _rootLayer != nullptr) {
       FragmentSequence builtSequence = {};
       builtSequence.baseScale = _contentScale;
       builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
@@ -186,7 +186,7 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
         DEBUG_ASSERT(fragment != nullptr);
         builtSequence.fragments.push_back(*fragment);
       }
-      args.fragmentSequenceCache->store(_rootLayer, std::move(builtSequence));
+      args.crossPassCache->fragmentSequences.store(_rootLayer, std::move(builtSequence));
     }
   }
 
