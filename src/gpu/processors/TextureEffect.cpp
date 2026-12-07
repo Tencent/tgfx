@@ -157,47 +157,42 @@ namespace {
 /// one context so the plane call sites stay one line each. The read swizzle follows the sampler
 /// (the RG_88 chroma plane needs it for the following .ra to mean (U, V)).
 struct YUVPlaneReader {
-  FragmentProcessor::EmitArgs* args = nullptr;
+  ShaderCtx* ctx = nullptr;
   const FragmentProcessor::TextureSamplers* textureSamplers = nullptr;
-  const ProgramBuilder* programBuilder = nullptr;
 
-  void Record(size_t samplerIndex, ValueID coordinate, ValueID base, const char* swizzle,
-              const char* field) const {
-    const auto handle = (*textureSamplers)[samplerIndex];
-    const auto sampler = args->samplerValue(handle);
-    if (sampler == INVALID_VALUE_ID || coordinate == INVALID_VALUE_ID) {
-      args->irBuilder->ReportMissing("sampler");
-      return;
+  /// One plane sample into a component of a shared local: the read carries the plane sampler's own
+  /// channel selection, and the selected channel lands in the destination's field.
+  void Record(size_t samplerIndex, Value<Float2> coordinate, Local<Float3>& base,
+              const char* swizzle, const char* field) const {
+    const auto sample = ctx->read((*textureSamplers)[samplerIndex], coordinate);
+    // The plane layouts name their channels at the call site, so the selection is a runtime
+    // spelling: a two-letter one carries two channels into adjacent fields.
+    if (swizzle[1] == '\0') {
+      base.assignComponent(field, Value<Float1>::Make(ctx->ir, ctx->ir->CreateSwizzle(sample.id(),
+                                                                                     swizzle)));
+    } else {
+      base.assignComponent(field, Value<Float2>::Make(ctx->ir, ctx->ir->CreateSwizzle(sample.id(),
+                                                                                     swizzle)));
     }
-    auto sample = args->irBuilder->CreateTextureSample(sampler, coordinate);
-    sample = ApplyReadSwizzle(args->irBuilder, sample, programBuilder->samplerSwizzle(handle));
-    const auto channel = args->irBuilder->CreateSwizzle(sample, swizzle);
-    args->irBuilder->Assign({base, field}, channel);
+  }
+
+  void RecordAlpha(size_t samplerIndex, Value<Float2> coordinate, Local<Float1>& base) const {
+    base.assign(ctx->read((*textureSamplers)[samplerIndex], coordinate).x());
   }
 };
 
 /// The YUV conversion tail: the operator call, the input modulation and the output store. The text
 /// expression the old route printed here was never read, so only the IR remains.
-bool EmitYUVToRGB(FragmentProcessor::EmitArgs& args, Value<Float3> yuv, Value<Float1> yuvAlpha,
+void EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha,
                   Value<Float3x3> matrix, const YUVTextureView* yuvTexture, bool hasAlpha) {
-  auto& e = args.emit;
   const int limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0;
-  const auto alphaValue = hasAlpha ? yuvAlpha : Float(e.ir, 1.0f);
-  auto output = YUVToRGBOp::Emit(e.ir, yuv, matrix, limitedRange, hasAlpha ? 1 : 0, alphaValue);
-  if (output.id() == INVALID_VALUE_ID) {
-    e.ir->MarkFailed("the YUV operator could not be recorded");
-    return false;
-  }
+  const auto alphaValue = hasAlpha ? yuvAlpha : ctx.constant(1.0f);
+  auto output = YUVToRGBOp::Emit(ctx.ir, yuv, matrix, limitedRange, hasAlpha ? 1 : 0, alphaValue);
   // The paint's input modulation applies once, after the conversion has produced its color.
-  if (args.inputValue != INVALID_VALUE_ID) {
-    output = MulAlphaOp::Emit(e.ir, output, e.input());
-    if (output.id() == INVALID_VALUE_ID) {
-      e.ir->MarkFailed("the input modulation of the YUV color could not be recorded");
-      return false;
-    }
+  if (ctx.hasInput()) {
+    output = MulAlphaOp::Emit(ctx.ir, output, ctx.input());
   }
-  e.out(output);
-  return true;
+  ctx.out(output);
 }
 
 }  // namespace
@@ -284,62 +279,41 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
 }
 
 void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto programBuilder = args.programBuilder;
+  auto& ctx = args.ctx;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  auto texCoord = e.perspCoord(0);
+  auto texCoord = ctx.perspCoord(0);
   // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
-  const auto overrideCoord = e.coordOverride();
-  if (overrideCoord.id() != INVALID_VALUE_ID) {
+  const auto overrideCoord = ctx.coordOverride();
+  if (overrideCoord.valid()) {
     texCoord = overrideCoord;
   }
-  Value<Float4> subset = {};
+  auto subset = Value<Float4>();
   if (needSubset()) {
-    subset = FSubsetParameters::declare(e.ir).Subset;
+    subset = FSubsetParameters::declare(ctx.ir).Subset;
   }
   const auto strictSubset =
-      SrcRectConstraint::Strict == constraint ? e.strictSubset() : Value<Float4>();
-  const auto finalCoord = Value<Float2>::Make(
-      e.ir, ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id()));
+      SrcRectConstraint::Strict == constraint ? ctx.strictSubset() : Value<Float4>();
+  const auto finalCoord = ctx.clampToSubsets(texCoord, strictSubset, subset);
   // The plane samples accumulate into two shared locals created here: the three-channel yuv and
-  // the alpha plane. Every plane write and the operator read share these values, so the names
-  // stay printing labels only. The locals stay raw ids: the plane reader writes them component by
-  // component, which the typed local cannot yet.
-  const auto yuvBase =
-      e.ir->CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
-  const auto yuvAlpha =
-      e.ir->CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "yuv_a");
-  const YUVPlaneReader reader{&args, &textureSamplers, programBuilder};
-  reader.Record(0, finalCoord.id(), yuvBase, "r", "x");
+  // the alpha plane. Every plane write and the operator read share these values.
+  auto yuvBase = ctx.local<Float3>();
+  auto yuvAlpha = ctx.local<Float1>();
+  const YUVPlaneReader reader{&ctx, &textureSamplers};
+  reader.Record(0, finalCoord, yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    auto chromaCoord = ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id());
-    reader.Record(1, chromaCoord, yuvBase, "r", "y");
-    chromaCoord = ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id());
-    reader.Record(2, chromaCoord, yuvBase, "r", "z");
+    reader.Record(1, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "r", "y");
+    reader.Record(2, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "r", "z");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    auto chromaCoord = ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id());
-    reader.Record(1, chromaCoord, yuvBase, "ra", "yz");
+    reader.Record(1, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "ra", "yz");
   }
-  const auto matrix = FYUVConversionParameters::declare(e.ir).Mat3ColorConversion;
+  const auto matrix = FYUVConversionParameters::declare(ctx.ir).Mat3ColorConversion;
   if (alphaStart == Point::Zero()) {
-    EmitYUVToRGB(args, Value<Float3>::Make(e.ir, yuvBase), Value<Float1>::Make(e.ir, yuvAlpha),
-                 matrix, yuvTexture, false);
+    EmitYUVToRGB(ctx, yuvBase.value(), yuvAlpha.value(), matrix, yuvTexture, false);
     return;
   }
-  // The text route spells the offset coordinate as an alias; the IR needs the defining binary, or
-  // the alpha sample below references a name nothing declares.
-  const auto alphaStartValue = FAlphaStartParameters::declare(e.ir).AlphaStart;
-  if (alphaStartValue.id() == INVALID_VALUE_ID || finalCoord.id() == INVALID_VALUE_ID) {
-    e.ir->MarkFailed("the alpha texture coordinate could not be recorded");
-    return;
-  }
-  const auto alphaCoord =
-      Value<Float2>::Make(e.ir, e.ir->CreateBinary(IRBinaryOp::Add, finalCoord.id(),
-                                                   alphaStartValue.id(), "alphaVertexColor"));
-  reader.Record(0, alphaCoord.id(), yuvAlpha, "r", "");
-  EmitYUVToRGB(args, Value<Float3>::Make(e.ir, yuvBase), Value<Float1>::Make(e.ir, yuvAlpha),
-               matrix, yuvTexture, true);
+  reader.RecordAlpha(0, finalCoord + FAlphaStartParameters::declare(ctx.ir).AlphaStart, yuvAlpha);
+  EmitYUVToRGB(ctx, yuvBase.value(), yuvAlpha.value(), matrix, yuvTexture, true);
 }
 
 void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,

@@ -433,6 +433,25 @@ class Local {
     ir_->Assign({value_.id(), ""}, value.id());
   }
 
+  /// Writes one component of the local: the plane readers of a YUV texture accumulate into a shared
+  /// local channel by channel, and the destination's width is checked against the source's.
+  /// @param component The component spelling the destination carries, such as "x" or "yz".
+  void assignComponent(const char* component, const Value<Float1>& value) {
+    if (ir_ == nullptr) {
+      return;
+    }
+    ir_->Assign({value_.id(), component}, value.id());
+  }
+
+  /// Writes two components of the local at once: a subsampled chroma plane carries two channels
+  /// that land in adjacent fields of the shared local.
+  void assignComponent(const char* component, const Value<Float2>& value) {
+    if (ir_ == nullptr) {
+      return;
+    }
+    ir_->Assign({value_.id(), component}, value.id());
+  }
+
   Value<Tag> value() const {
     return value_;
   }
