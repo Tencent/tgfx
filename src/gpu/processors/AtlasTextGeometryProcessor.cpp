@@ -59,48 +59,31 @@ PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
 }
 
 void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto varyingHandler = args.varyingHandler;
-  auto programBuilder = args.programBuilder;
-
   auto& ctx = args.ctx;
+
   auto vertexParams = FVertexParameters::declare(ctx.ir);
-  auto samplerVarying = varyingHandler->addVarying("textureCoords", Float2{});
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
-
-  Varying coverageVar = {};
+  // The coverage varying feeds the chain downstream; this stage only stores it.
   if (aa == AAType::Coverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
+    ctx.varying<Float1>("Coverage", ShaderVar(this->coverage));
   }
-
-  Varying colorVar = {};
-  auto colorValue = Value<Float4>();
-  if (commonColor.has_value()) {
-    colorValue = FFragmentParameters::declare(ctx.ir).Color;
-  } else {
-    colorVar = varyingHandler->addVarying(COLOR, Float4{});
-  }
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
   auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
-  auto samplerHandle = programBuilder->makeSampler(textureView->getTexture(), "TextureSampler");
+  auto samplerHandle =
+      args.programBuilder->makeSampler(textureView->getTexture(), "TextureSampler");
 
-  // The IR route: the atlas coordinate multiply, the texture read and the two text operators as
-  // SSA values. The finalize step pulls the operator function sources the IR references.
   // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
-  const auto atlasCoord = ctx.attribute2(ShaderVar(maskCoord)) * vertexParams.atlasSizeInv;
-  const auto textureCoordsVarying = ctx.varying2("textureCoords");
-  ctx.ir->StoreVarying({ValueAccess::Id(textureCoordsVarying), ""}, ValueAccess::Id(atlasCoord));
-  if (aa == AAType::Coverage) {
-    args.ctx.varyingFrom(coverageVar, ShaderVar(coverage));
-  }
-  if (!commonColor.has_value()) {
-    args.ctx.varyingFrom(colorVar, ShaderVar(color));
-  }
+  const auto atlasCoord = ctx.attribute<Float2>(ShaderVar(maskCoord)) * vertexParams.atlasSizeInv;
+  const auto textureCoords = ctx.varying<Float2>("textureCoords");
+  ctx.ir->StoreVarying({ValueAccess::Id(textureCoords), ""}, ValueAccess::Id(atlasCoord));
   emitPositionIR(args, ShaderVar(position));
   ctx.toFragment();
-  ctx.out(colorValue.valid() ? colorValue : ctx.varying4(COLOR));
+  ctx.out(color);
   // The atlas is a mask, so the read carries its sampler's own channel swizzle.
-  const auto textTexel = ctx.read(samplerHandle, textureCoordsVarying);
+  const auto textTexel = ctx.read(samplerHandle, textureCoords);
   ctx.outCoverage4(TextCoverageFromAlphaOp::Emit(ctx, textTexel));
   if (!textureView->isAlphaOnly()) {
     ctx.out(TextColorUnpremulOp::Emit(ctx, textTexel));

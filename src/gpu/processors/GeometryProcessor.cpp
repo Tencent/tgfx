@@ -115,9 +115,4 @@ void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position
   ctx.position(ctx.vec4(shifted, ctx.constant(0.0f), ctx.constant(1.0f)));
 }
 
-void GeometryProcessor::emitVaryingIR(EmitArgs& args, const Varying& varying,
-                                      const ShaderVar& source) const {
-  args.ctx.varyingFrom(varying, source);
-}
-
 }  // namespace tgfx

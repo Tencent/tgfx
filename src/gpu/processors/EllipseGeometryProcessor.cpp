@@ -51,59 +51,17 @@ PlacementPtr<EllipseGeometryProcessor> EllipseGeometryProcessor::Make(
 
 void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  auto varyingHandler = args.varyingHandler;
 
-  // emit attributes
+  auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
+  auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", ShaderVar(inEllipseRadii));
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
 
-  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", Float2{});
-
-  auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", Float4{});
-
-  // setup pass through color
-  Value<Float4> colorUniformValue = {};
-  Varying colorVarying = {};
-  if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
-  } else {
-    colorVarying = varyingHandler->addVarying(COLOR, Float4{});
-  }
-
-  // Setup position
-  // emit transforms
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(inPosition)));
-
-  // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
-  // serves this geometry without the text emission.
-  {
-    args.ctx.varyingFrom(ellipseOffsets, ShaderVar(inEllipseOffset));
-    args.ctx.varyingFrom(ellipseRadii, ShaderVar(inEllipseRadii));
-    if (!commonColor.has_value()) {
-      args.ctx.varyingFrom(colorVarying, ShaderVar(inColor));
-    }
-    emitPositionIR(args, ShaderVar(inPosition));
-    args.ctx.toFragment();
-    if (commonColor.has_value()) {
-      args.ctx.out(colorUniformValue);
-    } else {
-      args.ctx.out(args.ctx.varyingValue4(colorVarying));
-    }
-    const auto offsetsIn = args.ctx.varyingValue2(ellipseOffsets);
-    const auto radiiIn = args.ctx.varyingValue4(ellipseRadii);
-    args.ctx.outCoverage(EllipseCoverageOp::Emit(ctx, offsetsIn, radiiIn, stroke ? 1 : 0));
-  }
-  // For stroked ellipses, we use the full ellipse equation (x^2/a^2 + y^2/b^2 = 1)
-  // to compute both the edges because we need two separate test equations for
-  // the single offset.
-  // For filled ellipses we can use a unit circle equation (x^2 + y^2 = 1), and warp
-  // the distance by the gradient, non-uniformly scaled by the inverse of the
-  // ellipse size.
-
-  // On medium precision devices, we scale the denominator of the distance equation
-  // before taking the inverse square root to minimize the chance that we're dividing
-  // by zero, then we scale the result back.
-
-  // Fragment shader: the shared ellipse edge coverage. The stroke form rides the function's
-  // runtime flag as a literal, so the driver folds the arm this draw does not use.
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
+  emitPositionIR(args, ShaderVar(inPosition));
+  ctx.toFragment();
+  ctx.out(color);
+  ctx.outCoverage(EllipseCoverageOp::Emit(ctx, ellipseOffsets, ellipseRadii, stroke ? 1 : 0));
 }
 
 void EllipseGeometryProcessor::setData(UniformData* vertexUniformData,

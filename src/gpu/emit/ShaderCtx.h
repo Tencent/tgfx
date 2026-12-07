@@ -115,19 +115,6 @@ class ShaderCtx {
   Value<Float2> affineVarying(const std::string& name) const;
   Value<Float3> perspVarying(const std::string& name) const;
 
-  /// Compatibility shims over the templates above, retired once every call site names its width.
-  Value<Float2> varying2(const std::string& name, bool isFlat = false) const;
-  Value<Float3> varying3(const std::string& name, bool isFlat = false) const;
-  Value<Float4> varying4(const std::string& name, bool isFlat = false) const;
-  void varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const;
-  void varyingFrom(const Value<Float2>& varying, const ShaderVar& source) const;
-  void varyingFrom(const Varying& varying, const ShaderVar& source) const;
-  Value<Float1> varyingValue(const Varying& varying) const;
-  Value<Float2> varyingValue2(const Varying& varying) const;
-  Value<Float4> varyingValue4(const Varying& varying) const;
-  Value<Float2> attribute2(const ShaderVar& var) const;
-  Value<Float4> attribute4(const ShaderVar& var) const;
-
   /// The program-level uniform of the tag's type a name declares, such as the viewport adjustment
   /// every geometry processor maps its position through.
   Value<Float4> uniform4(const std::string& name) const;

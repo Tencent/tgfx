@@ -64,64 +64,22 @@ PlacementPtr<MeshGeometryProcessor> MeshGeometryProcessor::Make(BlockAllocator* 
 
 void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  auto varyingHandler = args.varyingHandler;
 
-  auto vertexParams = FVertexParameters::declare(args.irBuilder);
-
-  const std::string positionName = "position";
-
-  // Handle texture coordinates for FragmentProcessor
-  Varying texCoordVar = {};
+  auto vertexParams = FVertexParameters::declare(ctx.ir);
+  emitTransforms(args, hasTexCoords ? ctx.coordAttribute(ShaderVar(texCoord))
+                                    : ctx.coordAttribute(ShaderVar(position)));
+  // The texture coordinate varying feeds the chain downstream; this stage only stores it.
   if (hasTexCoords) {
-    // User provided texCoords, pass them through
-    texCoordVar = varyingHandler->addVarying("TexCoord", Float2{});
-    emitTransforms(args, args.ctx.coordAttribute(ShaderVar(texCoord)));
-  } else {
-    // No user texCoords, use position with uvMatrix (like DefaultGeometryProcessor)
-    emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
+    ctx.varying<Float2>("TexCoord", ShaderVar(this->texCoord));
   }
-
-  Value<Float4> colorUniformValue = {};
-  Varying colorVar = {};
-  if (hasColors) {
-    colorVar = varyingHandler->addVarying(COLOR, Float4{});
-  } else {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
-  }
-
-  // Handle coverage for anti-aliasing
-  Varying coverageVar = {};
-  if (hasCoverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
-  }
-
-  // The IR route: the transformed position and every optional varying as SSA values.
-  {
-
-    auto ir = args.irBuilder;
-    if (hasTexCoords) {
-      args.ctx.varyingFrom(texCoordVar, ShaderVar(texCoord));
-    }
-    if (hasColors) {
-      args.ctx.varyingFrom(colorVar, ShaderVar(color));
-    }
-    if (hasCoverage) {
-      args.ctx.varyingFrom(coverageVar, ShaderVar(coverage));
-    }
-    ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
-    const auto one = Float(ir, 1.0f);
-    args.ctx.toFragment();
-    if (hasColors) {
-      args.ctx.out(args.ctx.varyingValue4(colorVar));
-    } else {
-      args.ctx.out(colorUniformValue);
-    }
-    if (hasCoverage) {
-      args.ctx.outCoverage(args.ctx.varyingValue(coverageVar));
-    } else {
-      args.ctx.outCoverage(one);
-    }
-  }
+  const auto color = hasColors ? ctx.varying<Float4>(COLOR, ShaderVar(this->color))
+                               : FFragmentParameters::declare(ctx.ir).Color;
+  const auto coverage =
+      hasCoverage ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage)) : Value<Float1>();
+  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
+  ctx.toFragment();
+  ctx.out(color);
+  ctx.outCoverage(hasCoverage ? coverage : ctx.constant(1.0f));
 }
 
 void MeshGeometryProcessor::setData(UniformData* vertexUniformData,

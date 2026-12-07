@@ -59,62 +59,26 @@ PlacementPtr<RoundStrokeRectGeometryProcessor> RoundStrokeRectGeometryProcessor:
 
 void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  auto varyingHandler = args.varyingHandler;
 
-  auto& uvCoordsVar = inUVCoord.empty() ? inPosition : inUVCoord;
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(uvCoordsVar)));
-
-  Varying ellipseRadii;
-  Varying coverageVar;
-  if (aaType == AAType::Coverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
-    ellipseRadii = varyingHandler->addVarying("EllipseRadii", Float2{});
-  }
-
-  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", Float2{});
-
-  Value<Float4> colorUniformValue = {};
-  Varying colorVar = {};
-  if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
-  } else {
-    colorVar = varyingHandler->addVarying(COLOR, Float4{});
-  }
-
-  // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
-  // serves this geometry without the text emission.
-  {
-    if (aaType == AAType::Coverage) {
-      args.ctx.varyingFrom(coverageVar, ShaderVar(inCoverage));
-      args.ctx.varyingFrom(ellipseRadii, ShaderVar(inEllipseRadii));
-    }
-    args.ctx.varyingFrom(ellipseOffsets, ShaderVar(inEllipseOffset));
-    if (!commonColor.has_value()) {
-      args.ctx.varyingFrom(colorVar, ShaderVar(inColor));
-    }
-    emitPositionIR(args, ShaderVar(inPosition));
-    args.ctx.toFragment();
-    if (commonColor.has_value()) {
-      args.ctx.out(colorUniformValue);
-    } else {
-      args.ctx.out(args.ctx.varyingValue4(colorVar));
-    }
-    const auto offsetsValue = args.ctx.varyingValue2(ellipseOffsets);
-    Value<Float2> radiiValue = {};
-    Value<Float1> coverageValue = {};
-    int32_t aaFlag = 0;
-    if (aaType == AAType::Coverage) {
-      radiiValue = args.ctx.varyingValue2(ellipseRadii);
-      coverageValue = args.ctx.varyingValue(coverageVar);
-      aaFlag = 1;
-    } else {
-      const auto zero = Float(args.ctx.ir, 0.0f);
-      radiiValue = Splat<Float2>(args.ctx.ir, zero);
-      coverageValue = Float(args.ctx.ir, 1.0f);
-    }
-    args.ctx.outCoverage(
-        RoundStrokeRectCoverageOp::Emit(ctx, offsetsValue, radiiValue, coverageValue, aaFlag));
-  }
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(inUVCoord.empty() ? inPosition : inUVCoord)));
+  const auto coverage = aaType == AAType::Coverage
+                            ? ctx.varying<Float1>("Coverage", ShaderVar(inCoverage))
+                            : Value<Float1>();
+  const auto radii = aaType == AAType::Coverage
+                         ? ctx.varying<Float2>("EllipseRadii", ShaderVar(inEllipseRadii))
+                         : Value<Float2>();
+  auto offsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
+  emitPositionIR(args, ShaderVar(inPosition));
+  ctx.toFragment();
+  ctx.out(color);
+  // The fill path passes the zero radii and full coverage the operator needs, created in the
+  // fragment stage the coverage call reads them from.
+  ctx.outCoverage(RoundStrokeRectCoverageOp::Emit(
+      ctx, offsets, aaType == AAType::Coverage ? radii : ctx.splat<Float2>(ctx.constant(0.0f)),
+      aaType == AAType::Coverage ? coverage : ctx.constant(1.0f),
+      aaType == AAType::Coverage ? 1 : 0));
 }
 
 void RoundStrokeRectGeometryProcessor::setData(UniformData* vertexUniformData,

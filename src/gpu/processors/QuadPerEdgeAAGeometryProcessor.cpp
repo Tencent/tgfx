@@ -67,37 +67,18 @@ PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Mak
 }
 
 void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
-  auto varyingHandler = args.varyingHandler;
+  auto& ctx = args.ctx;
 
-  auto& uvCoordsVar = uvCoord.empty() ? position : uvCoord;
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(uvCoordsVar)));
-
-  Varying colorVar = {};
-  Varying coverageVar = {};
-  auto colorValue = Value<Float4>();
-  if (aa == AAType::Coverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
-  }
-
-  if (commonColor.has_value()) {
-    colorValue = FFragmentParameters::declare(args.irBuilder).Color;
-  } else {
-    colorVar = varyingHandler->addVarying(COLOR, Float4{});
-  }
-
-  // The IR route: the same varyings and outputs as SSA values, so the SPIR-V path serves this
-  // geometry without the text emission.
-  if (aa == AAType::Coverage) {
-    args.ctx.varyingFrom(coverageVar, ShaderVar(coverage));
-  }
-  if (!commonColor.has_value()) {
-    args.ctx.varyingFrom(colorVar, ShaderVar(color));
-  }
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(uvCoord.empty() ? position : uvCoord)));
+  const auto coverage = aa == AAType::Coverage
+                            ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
+                            : Value<Float1>();
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
   emitPositionIR(args, ShaderVar(position));
-  args.ctx.toFragment();
-  args.ctx.outCoverage(aa == AAType::Coverage ? args.ctx.varyingValue(coverageVar)
-                                              : args.ctx.constant(1.0f));
-  args.ctx.out(commonColor.has_value() ? colorValue : args.ctx.varyingValue4(colorVar));
+  ctx.toFragment();
+  ctx.outCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
+  ctx.out(color);
 }
 
 void QuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
@@ -138,7 +119,7 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     if (uvCoord.empty()) {
       matrix = args.ctx.vertexUniform3x3(TEX_SUBSET_MATRIX);
     }
-    const auto subsetValue = args.ctx.attribute4(ShaderVar(subset));
+    const auto subsetValue = args.ctx.attribute<Float4>(ShaderVar(subset));
     if (!subsetValue.valid()) {
       return;
     }
@@ -148,7 +129,7 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     const auto corners = args.ctx.vec4(leftTop, rightBottom);
     const auto normalized =
         args.ctx.vec4(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
-    const auto varying = args.ctx.varying4("vTexSubset", true);
+    const auto varying = args.ctx.varying<Float4>("vTexSubset", true);
     args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(normalized));
     *args.outputSubsetValue = ValueAccess::Id(varying);
   }

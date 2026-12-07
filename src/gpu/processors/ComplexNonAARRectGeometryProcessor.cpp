@@ -56,74 +56,25 @@ PlacementPtr<ComplexNonAARRectGeometryProcessor> ComplexNonAARRectGeometryProces
 
 void ComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  auto varyingHandler = args.varyingHandler;
 
-  // Emit attributes
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
+  auto localCoord = ctx.varying<Float2>("localCoord", ShaderVar(inLocalCoord));
+  auto bounds = ctx.varying<Float4>("rectBounds", ShaderVar(inRectBounds));
+  auto xRadii = ctx.varying<Float4>("xRadii", ShaderVar(inXRadii));
+  auto yRadii = ctx.varying<Float4>("yRadii", ShaderVar(inYRadii));
+  auto strokeWidth =
+      stroke ? ctx.varying<Float2>("strokeWidth", ShaderVar(inStrokeWidth)) : Value<Float2>();
 
-  // Setup color output
-  Value<Float4> colorUniformValue = {};
-  Varying colorVarying = {};
-  if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
-  } else {
-    colorVarying = varyingHandler->addVarying(COLOR, Float4{});
-  }
-
-  // Output position using RTAdjust uniform
-
-  // Pass local coordinates to fragment shader
-  auto localCoordVarying = varyingHandler->addVarying("localCoord", Float2{});
-
-  // Pass per-corner radii to fragment shader
-  auto xRadiiVarying = varyingHandler->addVarying("xRadii", Float4{});
-  auto yRadiiVarying = varyingHandler->addVarying("yRadii", Float4{});
-
-  // Pass rect bounds to fragment shader
-  auto boundsVarying = varyingHandler->addVarying("rectBounds", Float4{});
-
-  // Pass stroke width to fragment shader (stroke mode only)
-  Varying strokeWidthVarying;
-  if (stroke) {
-    strokeWidthVarying = varyingHandler->addVarying("strokeWidth", Float2{});
-  }
-
-  // Emit transforms using position as UV coordinates.
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(inPosition)));
-
-  // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
-  // serves this geometry without the text emission.
-  {
-    if (!commonColor.has_value()) {
-      args.ctx.varyingFrom(colorVarying, ShaderVar(inColor));
-    }
-    emitPositionIR(args, ShaderVar(inPosition));
-    args.ctx.varyingFrom(localCoordVarying, ShaderVar(inLocalCoord));
-    args.ctx.varyingFrom(xRadiiVarying, ShaderVar(inXRadii));
-    args.ctx.varyingFrom(yRadiiVarying, ShaderVar(inYRadii));
-    args.ctx.varyingFrom(boundsVarying, ShaderVar(inRectBounds));
-    if (stroke) {
-      args.ctx.varyingFrom(strokeWidthVarying, ShaderVar(inStrokeWidth));
-    }
-    args.ctx.toFragment();
-    if (commonColor.has_value()) {
-      args.ctx.out(colorUniformValue);
-    } else {
-      args.ctx.out(args.ctx.varyingValue4(colorVarying));
-    }
-    const auto localCoordIn = args.ctx.varyingValue2(localCoordVarying);
-    const auto boundsIn = args.ctx.varyingValue4(boundsVarying);
-    const auto xRadiiIn = args.ctx.varyingValue4(xRadiiVarying);
-    const auto yRadiiIn = args.ctx.varyingValue4(yRadiiVarying);
-    Value<Float2> strokeWidthIn = {};
-    if (stroke) {
-      strokeWidthIn = args.ctx.varyingValue2(strokeWidthVarying);
-    } else {
-      const auto zero = Float(ctx.ir, 0.0f);
-      strokeWidthIn = Splat<Float2>(ctx.ir, zero);
-    }
-    args.ctx.outCoverage(ComplexRRectCoverageOp::Emit(ctx, localCoordIn, boundsIn, xRadiiIn,
-                                                      yRadiiIn, strokeWidthIn, stroke ? 1 : 0));
-  }
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
+  emitPositionIR(args, ShaderVar(inPosition));
+  ctx.toFragment();
+  ctx.out(color);
+  // The stroked width always rides a varying; a fill passes the zero the operator needs, created
+  // in the fragment stage the coverage call reads it from.
+  ctx.outCoverage(ComplexRRectCoverageOp::Emit(
+      ctx, localCoord, bounds, xRadii, yRadii,
+      stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f)), stroke ? 1 : 0));
 }
 
 void ComplexNonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,

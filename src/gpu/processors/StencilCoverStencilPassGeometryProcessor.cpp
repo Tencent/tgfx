@@ -44,16 +44,14 @@ StencilCoverStencilPassGeometryProcessor::Make(BlockAllocator* allocator,
 }
 
 void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto& ctx = args.ctx;
   // The Loop-Blinn test and the placeholder colour output are documented on the base class; this
   // body only emits the transform, the RTAdjust mapping and the KLM varying store.
-  auto varyingHandler = args.varyingHandler;
-
-  auto p = FVertexParameters::declare(args.irBuilder);
+  auto p = FVertexParameters::declare(ctx.ir);
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
-  args.ctx.transformedPosition(p.Matrix, args.ctx.coordAttribute(ShaderVar(position)));
-  auto klmVarying = varyingHandler->addVarying("KLM", Float3{});
-  args.ctx.varyingFrom(klmVarying, ShaderVar(klm));
+  ctx.transformedPosition(p.Matrix, ctx.coordAttribute(ShaderVar(position)));
+  ctx.varying<Float3>("KLM", ShaderVar(klm));
 }
 
 void StencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,

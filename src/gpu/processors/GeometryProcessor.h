@@ -162,14 +162,6 @@ class GeometryProcessor : public Processor {
    */
   void emitPositionIR(EmitArgs& args, const ShaderVar& position) const;
 
-  /**
-   * The IR side of storeVarying(): stores the source attribute's value into a varying the stage
-   * declared. The caller must run in the vertex stage.
-   * @param varying The varying the text route declared through the varying handler.
-   * @param source The vertex attribute feeding the varying.
-   */
-  void emitVaryingIR(EmitArgs& args, const Varying& varying, const ShaderVar& source) const;
-
  private:
   virtual void onComputeProcessorKey(BytesKey*) const {
   }

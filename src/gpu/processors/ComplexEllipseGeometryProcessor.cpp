@@ -55,66 +55,24 @@ PlacementPtr<ComplexEllipseGeometryProcessor> ComplexEllipseGeometryProcessor::M
 
 void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  auto varyingHandler = args.varyingHandler;
 
-  // Emit attributes
+  auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
+  auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", ShaderVar(inEllipseRadii));
+  auto edgeDist = ctx.varying<Float2>("EdgeDist", ShaderVar(inEdgeDist));
+  auto strokeWidth =
+      stroke ? ctx.varying<Float2>("StrokeWidth", ShaderVar(inStrokeWidth)) : Value<Float2>();
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
 
-  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", Float2{});
-
-  auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", Float4{});
-
-  auto edgeDist = varyingHandler->addVarying("EdgeDist", Float2{});
-
-  Varying strokeWidthVarying;
-  if (stroke) {
-    strokeWidthVarying = varyingHandler->addVarying("StrokeWidth", Float2{});
-  }
-
-  // Setup pass through color
-  Value<Float4> colorUniformValue = {};
-  Varying colorVarying = {};
-  if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
-  } else {
-    colorVarying = varyingHandler->addVarying(COLOR, Float4{});
-  }
-
-  // Setup position
-  // Emit transforms
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(inPosition)));
-
-  // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
-  // serves this geometry without the text emission.
-  {
-    args.ctx.varyingFrom(ellipseOffsets, ShaderVar(inEllipseOffset));
-    args.ctx.varyingFrom(ellipseRadii, ShaderVar(inEllipseRadii));
-    args.ctx.varyingFrom(edgeDist, ShaderVar(inEdgeDist));
-    if (stroke) {
-      args.ctx.varyingFrom(strokeWidthVarying, ShaderVar(inStrokeWidth));
-    }
-    if (!commonColor.has_value()) {
-      args.ctx.varyingFrom(colorVarying, ShaderVar(inColor));
-    }
-    emitPositionIR(args, ShaderVar(inPosition));
-    args.ctx.toFragment();
-    if (commonColor.has_value()) {
-      args.ctx.out(colorUniformValue);
-    } else {
-      args.ctx.out(args.ctx.varyingValue4(colorVarying));
-    }
-    const auto offsetsIn = args.ctx.varyingValue2(ellipseOffsets);
-    const auto radiiIn = args.ctx.varyingValue4(ellipseRadii);
-    const auto edgeDistIn = args.ctx.varyingValue2(edgeDist);
-    Value<Float2> strokeWidthIn = {};
-    if (stroke) {
-      strokeWidthIn = args.ctx.varyingValue2(strokeWidthVarying);
-    } else {
-      const auto zero = Float(ctx.ir, 0.0f);
-      strokeWidthIn = Splat<Float2>(ctx.ir, zero);
-    }
-    args.ctx.outCoverage(ComplexEllipseCoverageOp::Emit(ctx, offsetsIn, radiiIn, edgeDistIn,
-                                                        strokeWidthIn, stroke ? 1 : 0));
-  }
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
+  emitPositionIR(args, ShaderVar(inPosition));
+  ctx.toFragment();
+  ctx.out(color);
+  // The stroked width always rides a varying; a fill passes the zero the operator needs, created
+  // in the fragment stage the coverage call reads it from.
+  ctx.outCoverage(ComplexEllipseCoverageOp::Emit(
+      ctx, ellipseOffsets, ellipseRadii, edgeDist,
+      stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f)), stroke ? 1 : 0));
 }
 
 void ComplexEllipseGeometryProcessor::setData(UniformData* vertexUniformData,

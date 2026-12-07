@@ -51,30 +51,16 @@ PlacementPtr<HairlineLineGeometryProcessor> HairlineLineGeometryProcessor::Make(
 
 void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  auto varyingHandler = args.varyingHandler;
 
-  auto vertexParams = FVertexParameters::declare(args.irBuilder);
-  auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
-  // The position's transform lives in the IR block below; the text path is gone.
-  auto edgeVarying = varyingHandler->addVarying("EdgeDistance", Float1{});
-  // The coverage scale registers before the transform walk, the same position the retired
-  // EnsureUniforms call held, so the uniform block order stays put.
-  const auto coverageScaleValue = fragmentParams.coverageScale;
-  // The transforms read the untransformed position: the walk applies the matrix itself, so the
-  // coordinate it publishes is the transformed one.
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
-
-  // The IR route: the transformed position, the edge varying and the coverage call as SSA values.
-  {
-
-    args.ctx.varyingFrom(edgeVarying, ShaderVar(edgeDistance));
-    args.ctx.transformedPosition(vertexParams.Matrix, args.ctx.coordAttribute(ShaderVar(position)));
-    args.ctx.toFragment();
-    args.ctx.out(fragmentParams.Color);
-    const auto edgeValue = args.ctx.varyingValue(edgeVarying);
-    args.ctx.outCoverage(HairlineLineCoverageOp::Emit(ctx, edgeValue, coverageScaleValue,
-                                                      aaType == AAType::Coverage ? 1 : 0));
-  }
+  auto vertexParams = FVertexParameters::declare(ctx.ir);
+  auto fragmentParams = FFragmentParameters::declare(ctx.ir);
+  auto edge = ctx.varying<Float1>("EdgeDistance", ShaderVar(edgeDistance));
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
+  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
+  ctx.toFragment();
+  ctx.out(fragmentParams.Color);
+  ctx.outCoverage(HairlineLineCoverageOp::Emit(ctx, edge, fragmentParams.coverageScale,
+                                               aaType == AAType::Coverage ? 1 : 0));
 }
 
 void HairlineLineGeometryProcessor::setData(UniformData* vertexUniformData,

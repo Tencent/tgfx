@@ -49,27 +49,17 @@ PlacementPtr<DefaultGeometryProcessor> DefaultGeometryProcessor::Make(BlockAlloc
 
 void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  auto varyingHandler = args.varyingHandler;
 
-  // The declaration order (Matrix, then Color) keeps the uniform block layout the hand-written
-  // registration produced.
-  auto vertexParams = FVertexParameters::declare(args.irBuilder);
-  auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
+  auto vertexParams = FVertexParameters::declare(ctx.ir);
+  auto fragmentParams = FFragmentParameters::declare(ctx.ir);
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
-
-  if (aa == AAType::Coverage) {
-    auto coverageVar = varyingHandler->addVarying("Coverage", Float1{});
-    ctx.varyingFrom(coverageVar, ShaderVar(coverage));
-    ctx.toFragment();
-    ctx.outCoverage(ctx.varyingValue(coverageVar));
-  } else {
-    ctx.toFragment();
-    ctx.outCoverage(ctx.constant(1.0f));
-  }
-
+  const auto coverage = aa == AAType::Coverage
+                            ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
+                            : Value<Float1>();
   ctx.toFragment();
+  ctx.outCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
   ctx.out(fragmentParams.Color);
 }
 
