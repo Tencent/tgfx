@@ -147,11 +147,12 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
       passNode.hasRasterInfo = true;
     }
     if (sequence == nullptr) {
-      // BSP geometry must not depend on the compositor viewport. Clipping a polygon to a tile
-      // changes which finite edges exist, so the same layer can split in a different order per
-      // tile. Only the raster image is clipped to the visible footprint.
+      // The sequence is built from this pass's visible footprint. A later pass may reuse it only
+      // when that pass's visible footprint is contained by this build footprint.
       auto rasterBounds = passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : Rect{};
-      _compositor->addPolygon(node.layer, node.localBounds, rasterBounds, localToCompositor,
+      auto geometryBounds =
+          passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : node.localBounds;
+      _compositor->addPolygon(node.layer, geometryBounds, rasterBounds, localToCompositor,
                               node.depth, node.alpha, node.antialiasing);
     }
   }
