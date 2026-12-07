@@ -182,8 +182,7 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
       // when that pass's visible footprint is contained by this build footprint.
       auto geometryBounds =
           passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : node.localBounds;
-      _compositor->addPolygon(node.layer, node.localBounds, geometryBounds, localToCompositor,
-                              node.depth);
+      _compositor->addPolygon(node.layer, geometryBounds, localToCompositor, node.depth);
     }
   }
 

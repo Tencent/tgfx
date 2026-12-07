@@ -59,14 +59,14 @@ static void CollectSplitPoints(const std::vector<Vec3>& points, const Vec3& star
   }
 }
 
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& geometryBounds,
-                             const Matrix3D& matrix, int depth, int sequenceIndex)
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
+                             int depth, int sequenceIndex)
     : _depth(depth), _sequenceIndex(sequenceIndex), _layer(layer), _localBounds(localBounds) {
   Vec3 corners[4] = {
-      Vec3(geometryBounds.left, geometryBounds.top, 0.0f),
-      Vec3(geometryBounds.right, geometryBounds.top, 0.0f),
-      Vec3(geometryBounds.right, geometryBounds.bottom, 0.0f),
-      Vec3(geometryBounds.left, geometryBounds.bottom, 0.0f),
+      Vec3(localBounds.left, localBounds.top, 0.0f),
+      Vec3(localBounds.right, localBounds.top, 0.0f),
+      Vec3(localBounds.right, localBounds.bottom, 0.0f),
+      Vec3(localBounds.left, localBounds.bottom, 0.0f),
   };
 
   // Caller guarantees that vertices after transformation do not intersect the observer's z-plane.

@@ -58,13 +58,11 @@ class Context3DCompositor {
   /**
    * Adds a polygon for compositing. Geometry only — the layer's image is not produced here.
    * @param layer The layer this polygon represents (used as image cache key during traversal).
-   * @param localBounds Full layer-local bounds used as the original rectangle for AA edges.
-   * @param geometryBounds Layer-local bounds used to derive the polygon's corners.
+   * @param localBounds Layer-local bounds used for the polygon corners and AA edges.
    * @param matrix The 3D transformation applied to the geometry bounds.
    * @param depth The depth level in the layer tree (used for sorting coplanar polygons).
    */
-  void addPolygon(Layer* layer, const Rect& localBounds, const Rect& geometryBounds,
-                  const Matrix3D& matrix, int depth);
+  void addPolygon(Layer* layer, const Rect& localBounds, const Matrix3D& matrix, int depth);
 
   /**
    * Builds the BSP tree from added polygons and returns fragments in back-to-front paint order.

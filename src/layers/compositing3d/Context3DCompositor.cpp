@@ -132,12 +132,10 @@ Context3DCompositor::Context3DCompositor(const Context& context, int width, int 
   DEBUG_ASSERT(_targetColorProxy != nullptr);
 }
 
-void Context3DCompositor::addPolygon(Layer* layer, const Rect& localBounds,
-                                     const Rect& geometryBounds, const Matrix3D& matrix,
+void Context3DCompositor::addPolygon(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
                                      int depth) {
   const auto sequenceIndex = _depthSequenceCounters[depth]++;
-  auto polygon = std::make_unique<DrawPolygon3D>(layer, localBounds, geometryBounds, matrix, depth,
-                                                 sequenceIndex);
+  auto polygon = std::make_unique<DrawPolygon3D>(layer, localBounds, matrix, depth, sequenceIndex);
   _polygons.push_back(std::move(polygon));
 }
 
@@ -260,7 +258,7 @@ void Context3DCompositor::primeWithImage(const std::shared_ptr<Image>& image) {
   auto fullRect = Rect::MakeWH(width, height);
   auto identity3D = Matrix3D::I();
   auto polygon = std::make_unique<DrawPolygon3D>(
-      /*layer=*/nullptr, fullRect, fullRect, identity3D, /*depth=*/0, /*sequenceIndex=*/0);
+      /*layer=*/nullptr, fullRect, identity3D, /*depth=*/0, /*sequenceIndex=*/0);
   drawQuads(polygon.get(), identity3D, fullRect, 1.0f, image, {});
 }
 

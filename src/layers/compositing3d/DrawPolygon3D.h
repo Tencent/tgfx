@@ -41,14 +41,13 @@ class DrawPolygon3D {
    * Constructs a polygon from a layer's local bounds and a 3D transformation matrix.
    * The transform is applied immediately to convert vertices to screen space.
    * @param layer The source layer; rasterized lazily during compositing.
-   * @param localBounds Full layer-local bounds used as the original rectangle for AA edges.
-   * @param geometryBounds Layer-local bounds used to derive the 3D polygon corners.
+   * @param localBounds Layer-local bounds used for the polygon corners and AA edges.
    * @param matrix The 3D transformation applied to the local-space corners.
    * @param depth The depth level in the layer tree (used for sorting coplanar polygons).
    * @param sequenceIndex The sequence index within the same depth level.
    */
-  DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& geometryBounds,
-                const Matrix3D& matrix, int depth, int sequenceIndex);
+  DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix, int depth,
+                int sequenceIndex);
 
   /**
    * Splits the given polygon by this polygon's plane.
