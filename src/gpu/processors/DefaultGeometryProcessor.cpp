@@ -55,39 +55,23 @@ void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   // registration produced.
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
   auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
-  const auto matrixValue = vertexParams.Matrix.id();
-  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
+  auto& ctx = args.ctx;
+  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
 
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
 
   if (aa == AAType::Coverage) {
     auto coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
-    {
-
-      const auto coverageVarying =
-          args.irBuilder->AddVarying({coverageVar.name(), coverageVar.type(), Precision::High, 0});
-      const auto coverageValue = args.irBuilder->FindValue(coverage.name());
-      if (coverageValue == INVALID_VALUE_ID) {
-        args.irBuilder->MarkFailed("the geometry coverage has no attribute value");
-        return;
-      }
-      args.irBuilder->StoreVarying({coverageVarying, ""}, coverageValue);
-      args.emit.toFragment();
-      args.emit.outCoverage(Value<Float1>::Make(args.irBuilder, coverageVar.value()));
-    }
+    ctx.varyingFrom(coverageVar, ShaderVar(coverage));
+    ctx.toFragment();
+    ctx.outCoverage(ctx.varyingValue(coverageVar));
   } else {
-    {
-
-      args.emit.toFragment();
-      args.emit.outCoverage(Float(args.irBuilder, 1.0f));
-    }
+    ctx.toFragment();
+    ctx.outCoverage(ctx.constant(1.0f));
   }
 
-  {
-
-    args.emit.toFragment();
-    args.emit.outColor(fragmentParams.Color);
-  }
+  ctx.toFragment();
+  ctx.out(fragmentParams.Color);
 }
 
 void DefaultGeometryProcessor::setData(UniformData* vertexUniformData,

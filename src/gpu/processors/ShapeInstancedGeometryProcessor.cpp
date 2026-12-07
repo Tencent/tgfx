@@ -101,7 +101,7 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
                             &offsetName);
     args.emit.toFragment();
     if (hasColors) {
-      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorVar.value()));
+      args.emit.outColor(args.ctx.varyingValue4(colorVar));
     } else {
       const auto color4 = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
       args.emit.outColor(Value<Float4>::Make(ir, color4));

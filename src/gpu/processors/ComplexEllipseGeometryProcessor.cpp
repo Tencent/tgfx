@@ -101,14 +101,14 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     if (commonColor.has_value()) {
       args.emit.outColor(colorUniformValue);
     } else {
-      args.emit.outColor(Value<Float4>::Make(ir, colorVarying.value()));
+      args.emit.outColor(args.ctx.varyingValue4(colorVarying));
     }
-    const auto offsetsIn = Value<Float2>::Make(ir, ellipseOffsets.value());
-    const auto radiiIn = Value<Float4>::Make(ir, ellipseRadii.value());
-    const auto edgeDistIn = Value<Float2>::Make(ir, edgeDist.value());
+    const auto offsetsIn = args.ctx.varyingValue2(ellipseOffsets);
+    const auto radiiIn = args.ctx.varyingValue4(ellipseRadii);
+    const auto edgeDistIn = args.ctx.varyingValue2(edgeDist);
     Value<Float2> strokeWidthIn = {};
     if (stroke) {
-      strokeWidthIn = Value<Float2>::Make(ir, strokeWidthVarying.value());
+      strokeWidthIn = args.ctx.varyingValue2(strokeWidthVarying);
     } else {
       const auto zero = Float(ir, 0.0f);
       strokeWidthIn = Splat<Float2>(ir, zero);

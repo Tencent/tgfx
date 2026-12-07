@@ -112,12 +112,12 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
     const auto one = Float(ir, 1.0f);
     args.emit.toFragment();
     if (hasColors) {
-      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorVar.value()));
+      args.emit.outColor(args.ctx.varyingValue4(colorVar));
     } else {
       args.emit.outColor(colorUniformValue);
     }
     if (hasCoverage) {
-      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageVar.value()));
+      args.emit.outCoverage(args.ctx.varyingValue(coverageVar));
     } else {
       args.emit.outCoverage(one);
     }

@@ -108,7 +108,7 @@ void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
     if (commonColor.has_value()) {
       args.emit.outColor(Value<Float4>::Make(ir, colorUniformValue));
     } else {
-      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorVar.value()));
+      args.emit.outColor(args.ctx.varyingValue4(colorVar));
     }
   }
 }

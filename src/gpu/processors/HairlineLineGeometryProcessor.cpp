@@ -72,7 +72,7 @@ void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     args.emit.toFragment();
     args.emit.outColor(fragmentParams.Color);
-    const auto edgeValue = Value<Float1>::Make(ir, edgeVarying.value());
+    const auto edgeValue = args.ctx.varyingValue(edgeVarying);
     args.emit.outCoverage(HairlineLineCoverageOp::Emit(ir, edgeValue, coverageScaleValue,
                                                        aaType == AAType::Coverage ? 1 : 0));
   }

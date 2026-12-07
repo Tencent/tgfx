@@ -109,15 +109,15 @@ void ComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     if (commonColor.has_value()) {
       args.emit.outColor(colorUniformValue);
     } else {
-      args.emit.outColor(Value<Float4>::Make(ir, colorVarying.value()));
+      args.emit.outColor(args.ctx.varyingValue4(colorVarying));
     }
-    const auto localCoordIn = Value<Float2>::Make(ir, localCoordVarying.value());
-    const auto boundsIn = Value<Float4>::Make(ir, boundsVarying.value());
-    const auto xRadiiIn = Value<Float4>::Make(ir, xRadiiVarying.value());
-    const auto yRadiiIn = Value<Float4>::Make(ir, yRadiiVarying.value());
+    const auto localCoordIn = args.ctx.varyingValue2(localCoordVarying);
+    const auto boundsIn = args.ctx.varyingValue4(boundsVarying);
+    const auto xRadiiIn = args.ctx.varyingValue4(xRadiiVarying);
+    const auto yRadiiIn = args.ctx.varyingValue4(yRadiiVarying);
     Value<Float2> strokeWidthIn = {};
     if (stroke) {
-      strokeWidthIn = Value<Float2>::Make(ir, strokeWidthVarying.value());
+      strokeWidthIn = args.ctx.varyingValue2(strokeWidthVarying);
     } else {
       const auto zero = Float(ir, 0.0f);
       strokeWidthIn = Splat<Float2>(ir, zero);

@@ -86,10 +86,10 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     if (commonColor.has_value()) {
       args.emit.outColor(colorUniformValue);
     } else {
-      args.emit.outColor(Value<Float4>::Make(ir, colorVarying.value()));
+      args.emit.outColor(args.ctx.varyingValue4(colorVarying));
     }
-    const auto offsetsIn = Value<Float2>::Make(ir, ellipseOffsets.value());
-    const auto radiiIn = Value<Float4>::Make(ir, ellipseRadii.value());
+    const auto offsetsIn = args.ctx.varyingValue2(ellipseOffsets);
+    const auto radiiIn = args.ctx.varyingValue4(ellipseRadii);
     args.emit.outCoverage(
         EllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, stroke ? 1 : 0));
   }

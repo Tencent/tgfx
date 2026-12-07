@@ -93,6 +93,13 @@ class ShaderCtx {
   /// place a varying still arrives as a runtime record, so this overload unwraps it here.
   void varyingFrom(const Varying& varying, const ShaderVar& source) const;
 
+  /// The value a varying the handler declared carries, at the width its declaration states. The
+  /// handler's record is the one place a varying is still runtime-typed, so the width is checked
+  /// here instead of being assumed by the caller.
+  Value<Float1> varyingValue(const Varying& varying) const;
+  Value<Float2> varyingValue2(const Varying& varying) const;
+  Value<Float4> varyingValue4(const Varying& varying) const;
+
   /// The name an interface value is declared under, after the emitter's mangler. A caller that
   /// records a declaration beside its value asks here instead of spelling the base name twice.
   std::string declaredName(const std::string& name) const;
@@ -159,6 +166,11 @@ class ShaderCtx {
   /// The input color, or the constant vec4(1) when this processor starts a chain.
   Value<Float4> inputOrWhite() const;
 
+  /// The source color and coverage an xfer stage blends, each the constant vec4(1) when the draw
+  /// carries no processor for it.
+  Value<Float4> inputColorOrWhite() const;
+  Value<Float4> inputCoverageOrWhite() const;
+
   /// The fragment's framebuffer coordinate, xy.
   Value<Float2> fragCoord() const;
 
@@ -195,6 +207,16 @@ class ShaderCtx {
 
   /// Writes the clip-space position the vertex stage stores.
   void position(Value<Float4> clipSpace) const;
+
+  /// The vertex position path: the model-view product and the per-instance offset come from the
+  /// position operator, and the RTAdjust viewport mapping stays in the IR. The multiply-add may not
+  /// cross into an operator module: the module compiler contracts it differently from the SPIR-V
+  /// route's separate ops, which moves the Vulkan pixels.
+  /// @param matrix   The model-view matrix; an invalid handle takes the identity, an exact multiply.
+  /// @param position The 2-component position the vertex stage transforms.
+  /// @param offset   The per-instance offset; an invalid handle takes a zero vector, an exact add.
+  void transformedPosition(Value<Float3x3> matrix, Value<Float2> position,
+                           Value<Float2> offset = {}) const;
 
   /// Moves the emission to the fragment stage: the tail of every geometry processor writes the
   /// fragment outputs, and the varying stores above must stay in the vertex stage.

@@ -98,15 +98,15 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
     if (commonColor.has_value()) {
       args.emit.outColor(colorUniformValue);
     } else {
-      args.emit.outColor(Value<Float4>::Make(ir, colorVar.value()));
+      args.emit.outColor(args.ctx.varyingValue4(colorVar));
     }
-    const auto offsetsValue = Value<Float2>::Make(ir, ellipseOffsets.value());
+    const auto offsetsValue = args.ctx.varyingValue2(ellipseOffsets);
     Value<Float2> radiiValue = {};
     Value<Float1> coverageValue = {};
     int32_t aaFlag = 0;
     if (aaType == AAType::Coverage) {
-      radiiValue = Value<Float2>::Make(ir, ellipseRadii.value());
-      coverageValue = Value<Float1>::Make(ir, coverageVar.value());
+      radiiValue = args.ctx.varyingValue2(ellipseRadii);
+      coverageValue = args.ctx.varyingValue(coverageVar);
       aaFlag = 1;
     } else {
       const auto zero = Float(ir, 0.0f);

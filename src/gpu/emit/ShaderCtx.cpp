@@ -338,6 +338,20 @@ Value<Float4> ShaderCtx::inputOrWhite() const {
   return one();
 }
 
+Value<Float4> ShaderCtx::inputColorOrWhite() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return rawInput != INVALID_VALUE_ID ? Value<Float4>::Make(ir, rawInput) : one();
+}
+
+Value<Float4> ShaderCtx::inputCoverageOrWhite() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return rawInputCoverage != INVALID_VALUE_ID ? Value<Float4>::Make(ir, rawInputCoverage) : one();
+}
+
 Value<Float2> ShaderCtx::fragCoord() const {
   if (ir == nullptr) {
     return {};
@@ -461,6 +475,58 @@ void ShaderCtx::position(Value<Float4> clipSpace) const {
   }
   ir->MarkStageRole(value, IRStageRole::VertexPosition);
   ir->StoreOutput(value, clipSpace);
+}
+
+void ShaderCtx::transformedPosition(Value<Float3x3> matrix, Value<Float2> position,
+                                    Value<Float2> offset) const {
+  if (ir == nullptr) {
+    return;
+  }
+  const auto rtAdjust = uniform4(RTAdjustName);
+  if (!position.valid() || !rtAdjust.valid()) {
+    return;
+  }
+  // A processor without an offset passes a zero vector: the addition is exact, so the emitted math
+  // stays bit-identical to the offset-free spelling.
+  const auto zero = constant(0.0f);
+  const auto offsetValue = offset.valid() ? offset : vec2(zero, zero);
+  const auto modelView = matrix.valid() ? matrix : Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
+  const auto ndc = TransformPositionOp::Emit(ir, modelView, position, offsetValue);
+  const auto shifted = ndc * rtAdjust.Select<Float2>("xz") + rtAdjust.Select<Float2>("yw");
+  this->position(vec4(shifted, zero, constant(1.0f)));
+}
+
+Value<Float1> ShaderCtx::varyingValue(const Varying& varying) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  if (varying.type() != SLType::Float) {
+    ir->MarkFailed("the varying '" + varying.name() + "' is not a float");
+    return {};
+  }
+  return Value<Float1>::Make(ir, varying.value());
+}
+
+Value<Float2> ShaderCtx::varyingValue2(const Varying& varying) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  if (varying.type() != SLType::Float2) {
+    ir->MarkFailed("the varying '" + varying.name() + "' is not a vec2");
+    return {};
+  }
+  return Value<Float2>::Make(ir, varying.value());
+}
+
+Value<Float4> ShaderCtx::varyingValue4(const Varying& varying) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  if (varying.type() != SLType::Float4) {
+    ir->MarkFailed("the varying '" + varying.name() + "' is not a vec4");
+    return {};
+  }
+  return Value<Float4>::Make(ir, varying.value());
 }
 
 void ShaderCtx::toFragment() const {

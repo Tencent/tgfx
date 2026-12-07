@@ -70,7 +70,7 @@ void HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     args.emit.toFragment();
     args.emit.outColor(fragmentParams.Color);
-    const auto edgeValue = Value<Float4>::Make(ir, edgeVarying.value());
+    const auto edgeValue = args.ctx.varyingValue4(edgeVarying);
     args.emit.outCoverage(HairlineQuadCoverageOp::Emit(ir, edgeValue, coverageScaleValue,
                                                        aaType == AAType::Coverage ? 1 : 0));
   }
