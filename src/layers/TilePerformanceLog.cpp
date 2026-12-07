@@ -188,23 +188,26 @@ void TilePerformanceLog::LogCapture(bool required, int rects, int width, int hei
 }
 
 void TilePerformanceLog::LogLayerInvalidation(const char* kind, const char* name,
-                                              const Rect& bounds, const void* layer) {
+                                              const Rect& bounds, const void* layer,
+                                              const void* root) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
-  LOGI("[DirtyLayer] kind=%s name=%s bounds=%.0f,%.0f,%.0f,%.0f layer=%p", kind, name,
+  LOGI("[DirtyLayer] kind=%s name=%s bounds=%.0f,%.0f,%.0f,%.0f layer=%p root=%p", kind, name,
        static_cast<double>(bounds.left), static_cast<double>(bounds.top),
-       static_cast<double>(bounds.right), static_cast<double>(bounds.bottom), layer);
+       static_cast<double>(bounds.right), static_cast<double>(bounds.bottom), layer, root);
 }
 
-void TilePerformanceLog::LogDirtyFrame(int regions, const Rect& unionRect) {
+void TilePerformanceLog::LogDirtyFrame(int regions, const Rect& unionRect, const void* displayList,
+                                       const void* root) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
-  LOGI("[DirtyFrame] regions=%d area=%dx%d bounds=%.0f,%.0f,%.0f,%.0f", regions,
+  LOGI("[DirtyFrame] regions=%d area=%dx%d bounds=%.0f,%.0f,%.0f,%.0f dl=%p root=%p", regions,
        FloatCeilToInt(unionRect.width()), FloatCeilToInt(unionRect.height()),
        static_cast<double>(unionRect.left), static_cast<double>(unionRect.top),
-       static_cast<double>(unionRect.right), static_cast<double>(unionRect.bottom));
+       static_cast<double>(unionRect.right), static_cast<double>(unionRect.bottom), displayList,
+       root);
 }
 
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
@@ -222,16 +225,18 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
                              .count();
   const auto tasks = frame.required + frame.gridPicked + frame.basePicked + frame.treePicked;
   LOGI(
-      "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
+      "[TilePerf] f=%llu t=%lld dl=%p root=%p zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d "
+      "lim=%.4f/%d "
       "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
       "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
-      static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
-      info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
-      info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
-      frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
-      frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs);
+      info.displayList, info.root, static_cast<double>(info.zoomScale), info.updateMode,
+      info.surfaceWidth, info.surfaceHeight, info.tileSize, info.budgetEnabled ? 1 : 0,
+      static_cast<double>(info.budgetTimeMs), info.budgetRTSwitches, info.rtSwitches,
+      info.budgetRTSwitches, info.starveFrames, tasks, frame.required, frame.reqBase, frame.reqGrid,
+      frame.reqTree, frame.gridDrawn, frame.gridPicked, frame.baseDrawn, frame.basePicked,
+      frame.treeDrawn, frame.treePicked, frame.dropped, frame.readTiles, info.captureMs,
+      info.tilesMs, totalMs);
   frame.active = false;
 }
 

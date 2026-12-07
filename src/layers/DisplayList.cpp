@@ -759,7 +759,8 @@ void DisplayList::render(Surface* surface, bool autoClear) {
     for (const auto& rect : dirtyRegions) {
       dirtyUnion.join(rect);
     }
-    TilePerformanceLog::LogDirtyFrame(static_cast<int>(dirtyRegions.size()), dirtyUnion);
+    TilePerformanceLog::LogDirtyFrame(static_cast<int>(dirtyRegions.size()), dirtyUnion, this,
+                                      _root.get());
   }
   if (_zoomScaleInt == 0) {
     if (autoClear) {
@@ -963,6 +964,8 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
   if (logEnabled) {
     TilePerfFrameInfo info = {};
+    info.displayList = this;
+    info.root = _root.get();
     info.zoomScale = zoomScale;
     info.updateMode = static_cast<int>(_tileUpdateMode);
     info.budgetEnabled = budget.enabled;

@@ -1000,7 +1000,7 @@ void Layer::invalidateContent() {
     return;
   }
   TilePerformanceLog::LogLayerInvalidation(
-      "content", name().c_str(), contentBounds ? *contentBounds : Rect::MakeEmpty(), this);
+      "content", name().c_str(), contentBounds ? *contentBounds : Rect::MakeEmpty(), this, _root);
   bitFields.dirtyContent = true;
   bitFields.dirtyContentBounds = true;
   invalidateDescendents();
@@ -1010,7 +1010,7 @@ void Layer::invalidateTransform() {
   if (bitFields.dirtyTransform) {
     return;
   }
-  TilePerformanceLog::LogLayerInvalidation("transform", name().c_str(), renderBounds, this);
+  TilePerformanceLog::LogLayerInvalidation("transform", name().c_str(), renderBounds, this, _root);
   bitFields.dirtyTransform = true;
   invalidate();
 }
