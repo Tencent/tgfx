@@ -330,13 +330,13 @@ uint32_t SPIRVShaderBuilder::EnsureAttribute(const ProgramIR& program, const IRV
                                              std::string* error) {
   const AttributeIR* attribute = nullptr;
   for (const auto& candidate : program.interface.attributes) {
-    if (candidate.name == value.debugName) {
+    if (candidate.value == value.id) {
       attribute = &candidate;
       break;
     }
   }
   if (attribute == nullptr) {
-    Fail(error, "the vertex attribute '" + value.debugName + "' is missing from the interface");
+    Fail(error, "the vertex attribute has no interface declaration");
     return 0;
   }
   const auto typeId = TypeId(value.type, error);
@@ -366,7 +366,7 @@ uint32_t SPIRVShaderBuilder::EnsureVarying(const ProgramIR& program, const IRVal
   }
   const VaryingIR* varying = nullptr;
   for (const auto& candidate : program.interface.varyings) {
-    if (candidate.name == value.debugName) {
+    if (candidate.value == value.id) {
       varying = &candidate;
       break;
     }
@@ -468,14 +468,14 @@ uint32_t SPIRVShaderBuilder::EmitValueAsValue(const ProgramIR& program, ValueID 
 
 uint32_t SPIRVShaderBuilder::EnsureSamplerVariable(const ProgramIR& program, const IRValue& value,
                                                    std::string* error) {
-  const auto found = samplerVariables.find(value.debugName);
+  const auto found = samplerVariables.find(value.id);
   if (found != samplerVariables.end()) {
     return found->second;
   }
   uint32_t binding = 0;
   bool hasBinding = false;
   for (const auto& info : program.interface.samplers) {
-    if (info.name == value.debugName) {
+    if (info.value == value.id) {
       binding = info.binding;
       hasBinding = true;
       break;
@@ -499,7 +499,7 @@ uint32_t SPIRVShaderBuilder::EnsureSamplerVariable(const ProgramIR& program, con
               {variableId, spirv::kDecorationDescriptorSet, SPIRVInterfaceLayout::SamplerSet()});
   writer.Inst(spirv::kOpDecorate, {variableId, spirv::kDecorationBinding, binding});
   writer.Sink(saved);
-  samplerVariables.emplace(value.debugName, variableId);
+  samplerVariables.emplace(value.id, variableId);
   return variableId;
 }
 
@@ -641,14 +641,14 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
       if (typeId == 0) {
         return false;
       }
-      uniformArrayTypeIds[member.uniform->name] = typeId;
+      uniformArrayTypeIds[member.uniform->value] = typeId;
     } else {
       typeId = TypeId(member.uniform->type, error);
       if (typeId == 0) {
         return false;
       }
     }
-    uniformMemberIndices[member.uniform->name] = static_cast<uint32_t>(index);
+    uniformMemberIndices[member.uniform->value] = static_cast<uint32_t>(index);
     memberTypes.push_back(typeId);
   }
 
@@ -695,7 +695,7 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   if (!EnsureUniformBlock(program, error)) {
     return 0;
   }
-  const auto member = uniformMemberIndices.find(value.debugName);
+  const auto member = uniformMemberIndices.find(value.id);
   if (member == uniformMemberIndices.end()) {
     Fail(error, "the uniform has no member in the SPIR-V block");
     return 0;
@@ -709,7 +709,7 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   if (memberId == 0) {
     return 0;
   }
-  if (uniformArrayTypeIds.count(value.debugName) != 0) {
+  if (uniformArrayTypeIds.count(value.id) != 0) {
     // Indexing the block with the member alone leaves a pointer to the whole array, not to one
     // element, and the load would then claim the element type. Only the index route may read it.
     Fail(error, "an array uniform is read through an index, not as a whole");
@@ -1155,7 +1155,7 @@ struct SPIRVPayloadEmitter {
       return 0;
     }
     const auto& array = program.values[data.args[0]];
-    const auto member = self->uniformMemberIndices.find(array.debugName);
+    const auto member = self->uniformMemberIndices.find(array.id);
     if (member == self->uniformMemberIndices.end()) {
       Fail(error, "the array element reads a value that is not a uniform array");
       return 0;

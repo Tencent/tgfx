@@ -160,14 +160,14 @@ class SPIRVShaderBuilder {
   bool uniformBlockDeclared = false;
   bool linkageCapabilityAdded = false;
   std::unordered_map<uint32_t, uint32_t> samplerValues = {};
-  std::unordered_map<std::string, uint32_t> samplerVariables = {};
+  std::unordered_map<ValueID, uint32_t> samplerVariables = {};
   /// The SPIR-V ids passed as linked-call arguments that are already pointers (the sampler
   /// descriptor variables): EmitFunctionCall forwards them instead of staging them into a
   /// Function-storage local.
   std::unordered_set<uint32_t> samplerPointerArgs = {};
   std::unordered_map<uint32_t, uint32_t> varyingVariables = {};
-  std::unordered_map<std::string, uint32_t> uniformMemberIndices = {};
-  std::unordered_map<std::string, uint32_t> uniformArrayTypeIds = {};
+  std::unordered_map<ValueID, uint32_t> uniformMemberIndices = {};
+  std::unordered_map<ValueID, uint32_t> uniformArrayTypeIds = {};
   std::vector<ImportedFunction> importedFunctions = {};
   std::vector<std::vector<uint32_t>> importedModules = {};
   const OperatorBundle* operatorBundle = nullptr;
