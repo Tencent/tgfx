@@ -79,13 +79,6 @@ class Context3DCompositor {
   const std::vector<const DrawPolygon3D*>& prepareTraversal();
 
   /**
-   * Uses an already ordered fragment sequence from a previous pass. Positions are fragment
-   * identities: null entries preserve empty positions and must not be removed.
-   */
-  const std::vector<const DrawPolygon3D*>& adoptTraversal(
-      std::vector<std::unique_ptr<DrawPolygon3D>> polygons);
-
-  /**
    * Draws a single fragment (returned by prepareTraversal) with its supplied raster image.
    */
   void drawPolygon(const DrawPolygon3D* polygon, const std::shared_ptr<Image>& image);

@@ -156,33 +156,33 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     }
   }
 
-  const std::vector<const DrawPolygon3D*>* fragments = nullptr;
-  if (sequence != nullptr) {
-    std::vector<std::unique_ptr<DrawPolygon3D>> polygons = {};
-    polygons.reserve(sequence->fragments.size());
+  const std::vector<const DrawPolygon3D*>* preparedFragments = nullptr;
+  std::vector<std::unique_ptr<DrawPolygon3D>> passPolygons = {};
+  const bool usingSequence = sequence != nullptr;
+  if (usingSequence) {
+    passPolygons.reserve(sequence->fragments.size());
     auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
     for (const auto& fragment : sequence->fragments) {
       auto nodeIt = passNodes.find(fragment.layer());
       if (nodeIt == passNodes.end() || !nodeIt->second.hasRasterInfo) {
-        polygons.emplace_back();
+        passPolygons.emplace_back();
         continue;
       }
       const auto& passNode = nodeIt->second;
-      polygons.push_back(
+      passPolygons.push_back(
           fragment.forPass(passNode.localToCompositor, passNode.rasterInfo.visibleLocal,
                            passNode.pendingNode->alpha, passNode.pendingNode->antialiasing,
                            _contentScale, renderOrigin, sequence->baseScale, sequence->baseOrigin));
     }
-    fragments = &_compositor->adoptTraversal(std::move(polygons));
   } else {
-    fragments = &_compositor->prepareTraversal();
+    preparedFragments = &_compositor->prepareTraversal();
     _sequenceBuildCount.fetch_add(1, std::memory_order_relaxed);
     if (args.fragmentSequenceCache != nullptr && _rootLayer != nullptr) {
       FragmentSequence builtSequence = {};
       builtSequence.baseScale = _contentScale;
       builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
-      builtSequence.fragments.reserve(fragments->size());
-      for (const auto* fragment : *fragments) {
+      builtSequence.fragments.reserve(preparedFragments->size());
+      for (const auto* fragment : *preparedFragments) {
         DEBUG_ASSERT(fragment != nullptr);
         builtSequence.fragments.push_back(*fragment);
       }
@@ -233,8 +233,10 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   }
   DrawArgs leafArgs = args;
 
-  for (size_t fragmentIndex = 0; fragmentIndex < fragments->size(); ++fragmentIndex) {
-    const auto* fragment = (*fragments)[fragmentIndex];
+  const size_t fragmentCount = usingSequence ? passPolygons.size() : preparedFragments->size();
+  for (size_t fragmentIndex = 0; fragmentIndex < fragmentCount; ++fragmentIndex) {
+    const auto* fragment =
+        usingSequence ? passPolygons[fragmentIndex].get() : (*preparedFragments)[fragmentIndex];
     if (fragment == nullptr) {
       continue;
     }
