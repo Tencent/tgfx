@@ -21,15 +21,8 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, Matrix))
-
-}  // namespace
 
 StencilCoverStencilPassGeometryProcessor::StencilCoverStencilPassGeometryProcessor(
     const Matrix& viewMatrix)

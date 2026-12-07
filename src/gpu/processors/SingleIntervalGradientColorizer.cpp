@@ -19,15 +19,8 @@
 #include "SingleIntervalGradientColorizer.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, start), (Float4, end))
-
-}  // namespace
 
 PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::Make(
     BlockAllocator* allocator, Color start, Color end) {

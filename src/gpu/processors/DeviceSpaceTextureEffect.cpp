@@ -21,15 +21,8 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float3x3, DeviceCoordMatrix))
-
-}  // namespace
 
 DeviceSpaceTextureEffect::DeviceSpaceTextureEffect(std::shared_ptr<TextureProxy> textureProxy,
                                                    const Matrix& uvMatrix)

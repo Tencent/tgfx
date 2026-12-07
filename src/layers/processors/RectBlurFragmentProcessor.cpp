@@ -22,15 +22,8 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float2, HalfSizeOverSigma), (Float4, Color))
-
-}  // namespace
 
 RectBlurFragmentProcessor::RectBlurFragmentProcessor(const Point& halfSizeOverSigma, PMColor color,
                                                      const Matrix& coordMatrix)

@@ -20,21 +20,9 @@
 #include <cmath>
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParametersSDF, (Float4, GlassShapeP0), (Float4, GlassShapeP1),
-                    (Float2, GlassLightDir))
-
-TGFX_UNIFORM_STRUCT(FParametersUDF, (Float4, GlassShapeP0), (Float4, GlassShapeP1),
-                    (Float4, GlassFineMaskUV), (Float2, GlassEdgeSpan), (Float4, GlassEdgeMaskUV),
-                    (Float1, GlassGradientRadius), (Float2, GlassLightDir))
-
-}  // namespace
 
 GlassSDFGeometryFragmentProcessor::GlassSDFGeometryFragmentProcessor(
     GlassShapeType shapeType, const GlassSDFGeometryParams& params)
@@ -88,7 +76,7 @@ void GlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   // compile-time shape choice picks the one this draw uses.
   auto& e = args.emit;
   auto* ir = e.ir;
-  auto p = FParametersSDF::declare(ir);
+  auto p = FParameters::declare(ir);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
   const auto& lightDir = p.GlassLightDir;
@@ -103,7 +91,7 @@ void GlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
                                                   UniformData* fragmentUniformData) const {
-  FParametersSDF p = {};
+  FParameters p = {};
   p.GlassShapeP0 = {params.halfW, params.halfH, params.cornerRadius, params.glassThickness};
   p.GlassShapeP1 = {params.refractionFactor, params.splay, params.glassThickness,
                     params.edgeBandLayerPixels};
@@ -133,7 +121,7 @@ void GlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   // The edge sampler rides the second slot when edge lighting is enabled; otherwise the mask
   // sampler fills the parameter and the folded branch never reads it.
   const auto edgeSampler = enableEdgeLighting ? e.sampler(1) : maskSampler;
-  auto p = FParametersUDF::declare(ir);
+  auto p = FParameters::declare(ir);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
   const auto& fineMaskUV = p.GlassFineMaskUV;
@@ -153,7 +141,7 @@ void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
   if (maskProxy == nullptr) {
     return;
   }
-  FParametersUDF p = {};
+  FParameters p = {};
   p.GlassShapeP0 = {params.halfW, params.halfH, params.udfPixelToLayerPixelX,
                     params.udfPixelToLayerPixelY};
   p.GlassShapeP1 = {params.refractionFactor, params.splay, params.glassThickness,

@@ -20,15 +20,8 @@
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float1, bias), (Float1, scale))
-
-}  // namespace
 
 PlacementPtr<ConicGradientLayout> ConicGradientLayout::Make(BlockAllocator* allocator,
                                                             Matrix matrix, float bias,

@@ -22,17 +22,8 @@
 #include "GeneratedOps.gen.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, thresholds1_7), (Float4, thresholds9_13),
-                    (Float4, scaleSlots, UnrolledBinaryGradientColorizer::kSlotCount),
-                    (Float4, biasSlots, UnrolledBinaryGradientColorizer::kSlotCount))
-
-}  // namespace
 
 void UnrolledBinaryGradientColorizer::onComputeProcessorKey(BytesKey* bytesKey) const {
   bytesKey->write(static_cast<uint32_t>(intervalCount));

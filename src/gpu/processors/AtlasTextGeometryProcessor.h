@@ -21,6 +21,7 @@
 #include <optional>
 #include "GeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
 class AtlasTextGeometryProcessor : public GeometryProcessor {
@@ -71,5 +72,12 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
 
  private:
   std::string atlasSizeUniformName = "atlasSizeInv";
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
+                            (Float2, atlasSizeInv))
+  // clang-format on
 };
 }  // namespace tgfx

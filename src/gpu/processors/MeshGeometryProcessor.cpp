@@ -20,15 +20,8 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, Matrix))
-
-}  // namespace
 
 MeshGeometryProcessor::MeshGeometryProcessor(bool hasTexCoords, bool hasColors, bool hasCoverage,
                                              PMColor color, const Matrix& viewMatrix)

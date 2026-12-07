@@ -19,17 +19,8 @@
 #include "StencilCoverCoverPassGeometryProcessor.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, Matrix))
-
-TGFX_UNIFORM_STRUCT(FFragmentParameters, (Float4, Color))
-
-}  // namespace
 
 StencilCoverCoverPassGeometryProcessor::StencilCoverCoverPassGeometryProcessor(
     PMColor color, const Matrix& viewMatrix)

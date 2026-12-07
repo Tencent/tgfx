@@ -19,16 +19,8 @@
 #include "DualIntervalGradientColorizer.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, scale01), (Float4, bias01), (Float4, scale23),
-                    (Float4, bias23), (Float1, threshold))
-
-}  // namespace
 
 PlacementPtr<DualIntervalGradientColorizer> DualIntervalGradientColorizer::Make(
     BlockAllocator* allocator, Color c0, Color c1, Color c2, Color c3, float threshold) {

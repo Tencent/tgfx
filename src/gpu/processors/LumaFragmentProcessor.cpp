@@ -20,15 +20,8 @@
 #include "GeneratedOps.gen.h"
 #include "core/utils/ColorSpaceHelper.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float1, kr), (Float1, kg), (Float1, kb))
-
-}  // namespace
 
 LumaFragmentProcessor::LumaFragmentProcessor(std::shared_ptr<ColorSpace> colorSpace)
     : FragmentProcessor(ClassID()), _colorSpace(std::move(colorSpace)) {

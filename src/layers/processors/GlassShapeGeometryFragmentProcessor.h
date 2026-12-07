@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
 
@@ -127,6 +128,15 @@ class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, GlassShapeP0),
+                      (Float4, GlassShapeP1),
+                      (Float2, GlassLightDir))
+  // clang-format on
 };
 
 class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProcessor {
@@ -186,6 +196,19 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, GlassShapeP0),
+                      (Float4, GlassShapeP1),
+                      (Float4, GlassFineMaskUV),
+                      (Float2, GlassEdgeSpan),
+                      (Float4, GlassEdgeMaskUV),
+                      (Float1, GlassGradientRadius),
+                      (Float2, GlassLightDir))
+  // clang-format on
 };
 
 }  // namespace tgfx

@@ -21,13 +21,29 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include "gpu/UniformData.h"
 #include "gpu/emit/OpValue.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "tgfx/core/Matrix.h"
 
 namespace tgfx {
+
+/// Declares a uniform of the fragment stage under the current processor's name suffix.
+inline ValueID FragmentUniform(ProgramIRBuilder* ir, const std::string& name, SLType type,
+                               uint32_t count = 1) {
+  return ir->AddOpUniform(name, type, ShaderStage::Fragment, count);
+}
+
+/// Declares a fragment uniform of the tag's type and returns it typed. The declaration and
+/// the operator call share one spelling of the type.
+///
+/// These live here rather than beside the operator templates: a processor header that spells its
+/// uniform table would otherwise pull the whole generated operator table through those templates.
+template <typename Tag>
+inline Value<Tag> FragmentUniform(ProgramIRBuilder* ir, const std::string& name) {
+  return Value<Tag>::Make(ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
+}
 
 /**
  * The plain C++ value one uniform carries, derived from the tag the DSL already uses. The tag is

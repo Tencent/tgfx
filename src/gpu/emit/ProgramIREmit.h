@@ -19,12 +19,13 @@
 #pragma once
 
 #include <string>
+#include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/OpValue.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
 
@@ -80,19 +81,6 @@ inline ValueID Mul(ProgramIRBuilder* ir, ValueID left, ValueID right) {
 /// The x and y of the fragment's framebuffer coordinate.
 inline ValueID FragCoordXY(ProgramIRBuilder* ir) {
   return ir->CreateSwizzle(ir->CreateBuiltin(IRBuiltin::FragCoord), "xy");
-}
-
-/// Declares a uniform of the fragment stage under the current processor's name suffix.
-inline ValueID FragmentUniform(ProgramIRBuilder* ir, const std::string& name, SLType type,
-                               uint32_t count = 1) {
-  return ir->AddOpUniform(name, type, ShaderStage::Fragment, count);
-}
-
-/// Declares a fragment uniform of the tag's type and returns it typed. The declaration and
-/// the operator call share one spelling of the type.
-template <typename Tag>
-inline Value<Tag> FragmentUniform(ProgramIRBuilder* ir, const std::string& name) {
-  return Value<Tag>::Make(ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
 }
 
 /// The 2D coordinate at one coord transform: a Float3 (perspective) varying divides xy/zz, a
@@ -225,6 +213,5 @@ inline void emitOutputCoverageIR(ProgramIRBuilder* ir, ValueID outputValue, Valu
   }
   ir->StoreOutput(outputValue, coverage4);
 }
-
 
 }  // namespace tgfx

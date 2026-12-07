@@ -19,6 +19,7 @@
 #pragma once
 
 #include "GeometryProcessor.h"
+#include "gpu/emit/UniformStruct.h"
 #include "tgfx/core/Matrix.h"
 
 namespace tgfx {
@@ -67,5 +68,11 @@ class StencilCoverStencilPassGeometryProcessor : public GeometryProcessor {
                FPCoordTransformIter* transformIter) const override;
 
  private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
+                            (Float3x3, Matrix))
+  // clang-format on
 };
 }  // namespace tgfx

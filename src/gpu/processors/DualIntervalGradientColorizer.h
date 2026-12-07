@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Color.h"
 
@@ -70,5 +71,16 @@ class DualIntervalGradientColorizer : public FragmentProcessor {
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, scale01),
+                      (Float4, bias01),
+                      (Float4, scale23),
+                      (Float4, bias23),
+                      (Float1, threshold))
+  // clang-format on
 };
 }  // namespace tgfx

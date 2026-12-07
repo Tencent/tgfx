@@ -20,15 +20,8 @@
 #include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, rect), (Float1, antiAlias), (Float3x3, deviceToLocal))
-
-}  // namespace
 
 // Only needTransform is keyed. The transform path adds a per-fragment matrix multiply, so a
 // dedicated program that skips this for the identity case is worth the extra program. The AA branch

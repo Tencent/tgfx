@@ -24,20 +24,12 @@
 #include <string_view>
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/Blur1DFragmentProcessor.h"
 #include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float2, tapStep), (IntSlot, tapRadius),
-                    (Float4, kernelSlot, Blur1DFragmentProcessor::KERNEL_VEC4_COUNT))
-
-}  // namespace
 
 GaussianBlur1DFragmentProcessor::GaussianBlur1DFragmentProcessor(
     PlacementPtr<FragmentProcessor> processor, float sigma, GaussianBlurDirection direction,

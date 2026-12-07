@@ -21,7 +21,6 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/ConicGradientLayout.h"
 #include "gpu/processors/DiamondGradientLayout.h"
 #include "gpu/processors/DualIntervalGradientColorizer.h"
@@ -32,12 +31,6 @@
 #include "gpu/processors/UnrolledBinaryGradientColorizer.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, leftBorderColor), (Float4, rightBorderColor))
-
-}  // namespace
 
 ClampedGradientEffect::ClampedGradientEffect(PlacementPtr<FragmentProcessor> colorizer,
                                              PlacementPtr<FragmentProcessor> gradLayout,

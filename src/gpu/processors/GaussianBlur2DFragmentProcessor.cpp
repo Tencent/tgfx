@@ -25,18 +25,10 @@
 #include "GeneratedOps.gen.h"
 #include "gpu/UniformData.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/GaussianBlur1DFragmentProcessor.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, KernelX, 2), (Float4, KernelY, 2), (IntSlot, RadiusX),
-                    (IntSlot, RadiusY), (Float2, StepX), (Float2, StepY), (Float2, Origin))
-
-}  // namespace
 
 GaussianBlur2DFragmentProcessor::GaussianBlur2DFragmentProcessor(
     PlacementPtr<FragmentProcessor> processor, float sigmaX, float sigmaY, const Point& origin)

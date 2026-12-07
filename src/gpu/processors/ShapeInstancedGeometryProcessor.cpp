@@ -19,15 +19,8 @@
 #include "ShapeInstancedGeometryProcessor.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, UVMatrix), (Float3x3, ViewMatrix))
-
-}  // namespace
 
 ShapeInstancedGeometryProcessor::ShapeInstancedGeometryProcessor(int width, int height, AAType aa,
                                                                  bool hasColors,

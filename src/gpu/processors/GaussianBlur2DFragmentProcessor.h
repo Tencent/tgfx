@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
@@ -69,5 +70,18 @@ class GaussianBlur2DFragmentProcessor : public FragmentProcessor {
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, KernelX, 2),
+                      (Float4, KernelY, 2),
+                      (IntSlot, RadiusX),
+                      (IntSlot, RadiusY),
+                      (Float2, StepX),
+                      (Float2, StepY),
+                      (Float2, Origin))
+  // clang-format on
 };
 }  // namespace tgfx

@@ -22,16 +22,9 @@
 #include "GeneratedOps.gen.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float2, baseFrequency), (Float2, stitchData))
-
-}  // namespace
 
 PerlinNoiseFragmentProcessor::PerlinNoiseFragmentProcessor(
     PerlinNoiseType noiseType, int numOctaves, bool stitchTiles,

@@ -20,6 +20,7 @@
 
 #include "GeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
 class ShapeInstancedGeometryProcessor : public GeometryProcessor {
@@ -61,5 +62,12 @@ class ShapeInstancedGeometryProcessor : public GeometryProcessor {
                FPCoordTransformIter* transformIter) const override;
 
  private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
+                            (Float3x3, UVMatrix),
+                            (Float3x3, ViewMatrix))
+  // clang-format on
 };
 }  // namespace tgfx

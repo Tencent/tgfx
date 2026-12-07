@@ -22,17 +22,9 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/emit/UniformStruct.h"
 #include "layers/processors/ShapeBlurFunctions.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float2, MaskHalfOverSigma), (Float2, MaskCornerOverSigma),
-                    (Float2, ShadowHalfSize), (Float2, ShadowCornerRadius), (Float4, Color))
-
-}  // namespace
 
 RRectInnerShadowFragmentProcessor::RRectInnerShadowFragmentProcessor(
     const Point& shadowHalfSize, const Point& shadowCornerRadius, const Point& maskHalfOverSigma,

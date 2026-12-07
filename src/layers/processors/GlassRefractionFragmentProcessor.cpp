@@ -21,18 +21,10 @@
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/resources/TextureView.h"
 #include "layers/processors/GlassShapeGeometryFragmentProcessor.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, GlassOpticsP0), (Float4, GlassOpticsP1),
-                    (Float4, GlassOpticsP2), (Float4, GlassOpticsP3))
-
-}  // namespace
 
 GlassRefractionFragmentProcessor::GlassRefractionFragmentProcessor(
     std::shared_ptr<TextureProxy> source,

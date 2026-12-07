@@ -19,6 +19,7 @@
 #pragma once
 
 #include <climits>
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Color.h"
 
@@ -49,5 +50,13 @@ class ClampedGradientEffect : public FragmentProcessor {
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, leftBorderColor),
+                      (Float4, rightBorderColor))
+  // clang-format on
 };
 }  // namespace tgfx

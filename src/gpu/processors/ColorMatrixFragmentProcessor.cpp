@@ -19,15 +19,8 @@
 #include "gpu/processors/ColorMatrixFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4x4, matrix), (Float4, vector))
-
-}  // namespace
 
 bool ColorMatrixFragmentProcessor::isChannelPermutation() const {
   bool usedInput[3] = {false, false, false};

@@ -20,15 +20,8 @@
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float1, Radius), (Float2, OffsetX), (Float2, OffsetY))
-
-}  // namespace
 
 TextureGrainFragmentProcessor::TextureGrainFragmentProcessor(
     PlacementPtr<FragmentProcessor> source, PlacementPtr<FragmentProcessor> originalSource,

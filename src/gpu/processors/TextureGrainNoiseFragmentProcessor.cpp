@@ -20,17 +20,9 @@
 #include "GeneratedOps.gen.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/resources/Resource.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_UNIFORM_STRUCT(FParameters, (Float4, Common), (Float2, Geometry), (Float1, PixelsPerLocalUnit),
-                    (Float4, Offsets01), (Float4, Offsets2))
-
-}  // namespace
 
 TextureGrainNoiseFragmentProcessor::TextureGrainNoiseFragmentProcessor(
     std::shared_ptr<TextureView> gradientView, const TextureGrainParams& params,

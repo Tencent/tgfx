@@ -20,18 +20,9 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/emit/UniformStruct.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
-
-namespace {
-
-TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, Matrix))
-
-TGFX_UNIFORM_STRUCT(FFragmentParameters, (Float4, Color))
-
-}  // namespace
 
 DefaultGeometryProcessor::DefaultGeometryProcessor(PMColor color, int width, int height, AAType aa,
                                                    const Matrix& viewMatrix, const Matrix& uvMatrix)
