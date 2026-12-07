@@ -754,6 +754,13 @@ void DisplayList::render(Surface* surface, bool autoClear) {
   }
   _hasContentChanged = false;
   auto dirtyRegions = _root->updateDirtyRegions();
+  if (!dirtyRegions.empty()) {
+    auto dirtyUnion = Rect::MakeEmpty();
+    for (const auto& rect : dirtyRegions) {
+      dirtyUnion.join(rect);
+    }
+    TilePerformanceLog::LogDirtyFrame(static_cast<int>(dirtyRegions.size()), dirtyUnion);
+  }
   if (_zoomScaleInt == 0) {
     if (autoClear) {
       auto canvas = surface->getCanvas();

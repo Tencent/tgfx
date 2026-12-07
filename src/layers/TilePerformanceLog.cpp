@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdio>
 #include "core/utils/Log.h"
+#include "core/utils/MathExtra.h"
 
 namespace tgfx {
 namespace {
@@ -184,6 +185,26 @@ void TilePerformanceLog::LogCapture(bool required, int rects, int width, int hei
   LOGI("[TileCapture] f=%llu kind=%s rects=%d size=%dx%d scale=%.4f ms=%.2f",
        static_cast<unsigned long long>(frame.index), required ? "req" : "opt", rects, width, height,
        static_cast<double>(rasterScale), ms);
+}
+
+void TilePerformanceLog::LogLayerInvalidation(const char* kind, const char* name,
+                                              const Rect& bounds, const void* layer) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[DirtyLayer] kind=%s name=%s bounds=%.0f,%.0f,%.0f,%.0f layer=%p", kind, name,
+       static_cast<double>(bounds.left), static_cast<double>(bounds.top),
+       static_cast<double>(bounds.right), static_cast<double>(bounds.bottom), layer);
+}
+
+void TilePerformanceLog::LogDirtyFrame(int regions, const Rect& unionRect) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[DirtyFrame] regions=%d area=%dx%d bounds=%.0f,%.0f,%.0f,%.0f", regions,
+       FloatCeilToInt(unionRect.width()), FloatCeilToInt(unionRect.height()),
+       static_cast<double>(unionRect.left), static_cast<double>(unionRect.top),
+       static_cast<double>(unionRect.right), static_cast<double>(unionRect.bottom));
 }
 
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {

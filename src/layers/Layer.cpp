@@ -45,6 +45,7 @@
 #include "layers/RegionTransformer.h"
 #include "layers/RootLayer.h"
 #include "layers/SubtreeCache.h"
+#include "layers/TilePerformanceLog.h"
 #include "layers/contents/LayerContent.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -998,6 +999,8 @@ void Layer::invalidateContent() {
   if (bitFields.dirtyContent) {
     return;
   }
+  TilePerformanceLog::LogLayerInvalidation(
+      "content", name().c_str(), contentBounds ? *contentBounds : Rect::MakeEmpty(), this);
   bitFields.dirtyContent = true;
   bitFields.dirtyContentBounds = true;
   invalidateDescendents();
@@ -1007,6 +1010,7 @@ void Layer::invalidateTransform() {
   if (bitFields.dirtyTransform) {
     return;
   }
+  TilePerformanceLog::LogLayerInvalidation("transform", name().c_str(), renderBounds, this);
   bitFields.dirtyTransform = true;
   invalidate();
 }
