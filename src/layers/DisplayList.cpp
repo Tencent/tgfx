@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include "core/utils/DecomposeRects.h"
@@ -390,16 +391,17 @@ static TileRange GetTileRange(const Rect& rect, int tileSize) {
 }
 
 // Looks up every tile of the retained fallback levels inside the viewport, levelCount levels in all
-// starting from L. Hits are touched regardless of whether the frame displays them, which is what
-// keeps the coarse levels from being evicted.
+// starting from L, capped at maxLevel. Hits are touched regardless of whether the frame displays
+// them, which is what keeps the coarse levels from being evicted.
 static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
                                                            const BlankTileSet* blankTiles,
                                                            float zoomScale, const Rect& renderRect,
-                                                           int tileSize, int levelCount) {
+                                                           int tileSize, int levelCount,
+                                                           int maxLevel) {
   std::vector<TreeLevelCoverage> coverages = {};
   coverages.reserve(static_cast<size_t>(levelCount));
   auto baseLevel = GetTileLevel(zoomScale);
-  for (int i = 0; i < levelCount; ++i) {
+  for (int i = 0; i < levelCount && baseLevel + i <= maxLevel; ++i) {
     TreeLevelCoverage coverage = {};
     coverage.level = baseLevel + i;
     coverage.rasterScale = GetTileRasterScale(coverage.level);
@@ -1289,6 +1291,9 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize,
                  GetVisibleContentRect(viewportRect, _root->renderBounds, zoomScale));
   auto baseLevel = GetTileLevel(zoomScale);
+  const auto maxLevel = maxTreeLevel();
+  const auto fallbackLevelCount =
+      maxLevel >= baseLevel ? std::min(treeLevelCount, maxLevel - baseLevel + 1) : 0;
   struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
     Rect viewportRect = {};
@@ -1314,7 +1319,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       continue;
     }
     auto isShown =
-        !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, treeLevelCount);
+        !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
     if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
       continue;
@@ -1359,13 +1364,22 @@ void DisplayList::recycleBlankTiles(const DrawTask& task) {
   }
 }
 
+int DisplayList::maxTreeLevel() const {
+  if (_minFallbackScale <= 0.0f) {
+    return std::numeric_limits<int>::max();
+  }
+  return std::ilogb(1.0f / _minFallbackScale);
+}
+
 std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
                                                       std::vector<DrawTask>* tileTasks,
                                                       std::vector<Rect>* skippedRects) {
   auto refineBudget = std::max(_maxTilesRefinedPerFrame, 0);
+  const auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
   // Without any fallback level the pool cannot hold, a missing cell has nothing to show, so the
   // frame rasterizes it right away instead of leaving the background exposed.
-  const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0;
+  const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0 &&
+                           GetTileLevel(zoomScale) <= maxTreeLevel();
   // Grid tiles drawn while the viewport moves are often stale by the next frame, so a moving
   // viewport spends the budget on tree tiles, which stay valid across zoom scales.
   const auto viewportChanged =
@@ -1378,7 +1392,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   hasZoomBlurTiles = false;
   auto renderRect = GetViewportRect(surface, _contentOffset);
 
-  auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
   renderRect = GetVisibleContentRect(renderRect, _root->renderBounds, zoomScale);
   if (renderRect.isEmpty()) {
     return {};
@@ -1403,7 +1416,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   std::vector<TreeLevelCoverage> coverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
-                                     _tileSize, treeLevelCount);
+                                     _tileSize, treeLevelCount, maxTreeLevel());
   }
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
@@ -1543,7 +1556,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     // other tile work only reports what is left, so the loop keeps running until the levels are
     // full.
     if (useFallback) {
-      DEBUG_ASSERT(coverages.size() == static_cast<size_t>(treeLevelCount));
+      DEBUG_ASSERT(!coverages.empty() && coverages.size() <= static_cast<size_t>(treeLevelCount));
+      const auto finerLevelCount = static_cast<int>(coverages.size()) - 1;
       const bool mayRefine = tileTasks->empty();
       const bool gridComplete = missingGrids.empty();
       // Once the grid is complete, the budget tops up the retained levels from the second coarsest
@@ -1553,7 +1567,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       size_t chainRefined = 0;
       if (mayRefine) {
         // coverages[0] is L and the last entry is the coarsest retained level.
-        for (int index = treeLevelCount - 2; index >= 0 && chainBudget > 0; --index) {
+        for (int index = finerLevelCount - 1; index >= 0 && chainBudget > 0; --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           auto cells = CollectMissingTreeTiles(coverage, {renderRect}, _tileSize);
           if (cells.empty()) {
@@ -1572,7 +1586,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // loop alive, so only a complete one needs the scan.
       bool chainPending = false;
       if (gridComplete) {
-        for (int index = treeLevelCount - 2; index >= 0; --index) {
+        for (int index = finerLevelCount - 1; index >= 0; --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           if (!CollectMissingTreeTiles(coverage, {renderRect}, _tileSize).empty()) {
             chainPending = true;
@@ -1665,11 +1679,12 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
   }
   std::vector<DrawTask> screenTasks = {};
   screenTasks.reserve(static_cast<size_t>(endX - startX) * static_cast<size_t>(endY - startY));
-  const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0;
+  const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0 &&
+                           GetTileLevel(zoomScale) <= maxTreeLevel();
   std::vector<TreeLevelCoverage> coverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
-                                     _tileSize, treeLevelCount);
+                                     _tileSize, treeLevelCount, maxTreeLevel());
   }
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {

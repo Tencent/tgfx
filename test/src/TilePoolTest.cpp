@@ -1373,4 +1373,32 @@ TGFX_TEST(TilePoolTest, TileBudgetEstimatesBaseTilesFromFootprints) {
   EXPECT_EQ(RenderBaseTileUnderBlurPanels(context, 40), OPAQUE_WHITE);
 }
 
+static size_t RenderAndCountDeepTreeTiles(Context* context, float minFallbackScale) {
+  auto surface = Surface::Make(context, 512, 512);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->setMinFallbackScale(minFallbackScale);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->render(surface.get());
+  displayList->setZoomScale(0.0312f);
+  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+  }
+  size_t count = 0;
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      count = CountTilesAtScale(pool, GetTileRasterScale(6)) +
+                              CountTilesAtScale(pool, GetTileRasterScale(7)););
+  return count;
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleDropsCoarserTreeLevels) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  EXPECT_GT(RenderAndCountDeepTreeTiles(context, 0.0f), 0u);
+  EXPECT_EQ(RenderAndCountDeepTreeTiles(context, 0.03f), 0u);
+}
+
 }  // namespace tgfx
