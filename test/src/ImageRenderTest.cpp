@@ -87,21 +87,22 @@ TGFX_TEST(ImageRenderTest, DecodedScaledImageCache) {
   EXPECT_EQ(actual, expected);
 }
 
+static std::shared_ptr<Image> MakeCroppedImage(const std::shared_ptr<Image>& source) {
+  return source->makeScaled(64, 64)->makeSubset(Rect::MakeXYWH(32, 16, 24, 24))->makeRasterized();
+}
+
 TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto source = MakeImage("resources/apitest/mandrill_128.png");
   ASSERT_NE(source, nullptr);
-  auto crop = [&]() {
-    return source->makeScaled(64, 64)->makeSubset(Rect::MakeXYWH(32, 16, 24, 24))->makeRasterized();
-  };
-  auto image = crop();
+  auto image = MakeCroppedImage(source);
   auto surface = Surface::Make(context, 24, 24);
   ASSERT_NE(surface, nullptr);
   auto info = ImageInfo::Make(24, 24, ColorType::RGBA_8888, AlphaType::Premultiplied);
   std::vector<uint8_t> expected(info.byteSize()), actual(info.byteSize());
-  surface->getCanvas()->drawImage(crop());
+  surface->getCanvas()->drawImage(MakeCroppedImage(source));
   ASSERT_TRUE(surface->readPixels(info, expected.data()));
   ASSERT_EQ(expected[3], 255);
 

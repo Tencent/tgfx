@@ -76,9 +76,7 @@ std::shared_ptr<ImageGenerator> CodecImage::getGeneratorForScale(float scale) co
 
 std::shared_ptr<Image> CodecImage::onMakeDecoded(Context*, bool tryHardware) const {
   auto decodeGenerator = getGeneratorForScale(1.0f);
-  // Native codecs can wrap an image immediately, but their scaled pixel reads stay deferred.
-  auto asyncDecoding = decodeGenerator == generator || generator->asyncSupport();
-  return DecodedImage::MakeFrom(std::move(decodeGenerator), tryHardware, asyncDecoding, mipmapped,
+  return DecodedImage::MakeFrom(std::move(decodeGenerator), tryHardware, true, mipmapped,
                                 ISize::Make(width(), height()));
 }
 
