@@ -56,6 +56,18 @@ Value<Float3x3> ShaderCtx::vertexUniform3x3(const std::string& name) const {
   return Value<Float3x3>::Make(ir, ir->AddOpUniform(name, SLType::Float3x3, ShaderStage::Vertex));
 }
 
+Value<Float2> ShaderCtx::varying2(const std::string& name, bool isFlat) const {
+  return varying<Float2>(name, isFlat);
+}
+
+Value<Float3> ShaderCtx::varying3(const std::string& name, bool isFlat) const {
+  return varying<Float3>(name, isFlat);
+}
+
+Value<Float4> ShaderCtx::varying4(const std::string& name, bool isFlat) const {
+  return varying<Float4>(name, isFlat);
+}
+
 void ShaderCtx::varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const {
   if (ir == nullptr) {
     return;
@@ -92,70 +104,53 @@ void ShaderCtx::varyingFrom(const Varying& varying, const ShaderVar& source) con
   ir->StoreVarying({varying.value(), ""}, value);
 }
 
-Value<Float2> ShaderCtx::affineVarying(const std::string& name) const {
-  return varying2(name);
-}
-
-Value<Float3> ShaderCtx::perspVarying(const std::string& name) const {
-  return varying3(name);
-}
-
-Value<Float2> ShaderCtx::varying2(const std::string& name, bool isFlat) const {
+Value<Float1> ShaderCtx::varyingValue(const Varying& varying) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float2>::Make(
-      ir, ir->AddVarying({MangleName(name), SLType::Float2, Precision::High, 0, isFlat}));
+  if (varying.type() != SLType::Float) {
+    ir->MarkFailed("the varying '" + varying.name() + "' is not a float");
+    return {};
+  }
+  return Value<Float1>::Make(ir, varying.value());
 }
 
-Value<Float3> ShaderCtx::varying3(const std::string& name, bool isFlat) const {
+Value<Float2> ShaderCtx::varyingValue2(const Varying& varying) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float3>::Make(
-      ir, ir->AddVarying({MangleName(name), SLType::Float3, Precision::High, 0, isFlat}));
+  if (varying.type() != SLType::Float2) {
+    ir->MarkFailed("the varying '" + varying.name() + "' is not a vec2");
+    return {};
+  }
+  return Value<Float2>::Make(ir, varying.value());
 }
 
-Value<Float4> ShaderCtx::varying4(const std::string& name, bool isFlat) const {
+Value<Float4> ShaderCtx::varyingValue4(const Varying& varying) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float4>::Make(
-      ir, ir->AddVarying({MangleName(name), SLType::Float4, Precision::High, 0, isFlat}));
+  if (varying.type() != SLType::Float4) {
+    ir->MarkFailed("the varying '" + varying.name() + "' is not a vec4");
+    return {};
+  }
+  return Value<Float4>::Make(ir, varying.value());
 }
 
 Value<Float2> ShaderCtx::attribute2(const ShaderVar& var) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  const auto value = ir->FindAttribute(var.name());
-  if (value == INVALID_VALUE_ID) {
-    ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
-    return {};
-  }
-  // The declared width is a runtime fact, so a caller that asks for the wrong one is caught here
-  // rather than reading components the attribute never carried.
-  if (var.type() != SLType::Float2) {
-    ir->MarkFailed("the attribute '" + var.name() + "' is not a vec2");
-    return {};
-  }
-  return Value<Float2>::Make(ir, value);
+  return attribute<Float2>(var);
 }
 
 Value<Float4> ShaderCtx::attribute4(const ShaderVar& var) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  const auto value = ir->FindAttribute(var.name());
-  if (value == INVALID_VALUE_ID) {
-    ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
-    return {};
-  }
-  if (var.type() != SLType::Float4) {
-    ir->MarkFailed("the attribute '" + var.name() + "' is not a vec4");
-    return {};
-  }
-  return Value<Float4>::Make(ir, value);
+  return attribute<Float4>(var);
+}
+
+Value<Float2> ShaderCtx::affineVarying(const std::string& name) const {
+  return varying<Float2>(name);
+}
+
+Value<Float3> ShaderCtx::perspVarying(const std::string& name) const {
+  return varying<Float3>(name);
 }
 
 Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
@@ -595,39 +590,6 @@ void ShaderCtx::transformedPosition(Value<Float3x3> matrix, Value<Float2> positi
   const auto ndc = TransformPositionOp::Emit(*this, modelView, position, offsetValue);
   const auto shifted = ndc * rtAdjust.Select<Float2>("xz") + rtAdjust.Select<Float2>("yw");
   this->position(vec4(shifted, zero, constant(1.0f)));
-}
-
-Value<Float1> ShaderCtx::varyingValue(const Varying& varying) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  if (varying.type() != SLType::Float) {
-    ir->MarkFailed("the varying '" + varying.name() + "' is not a float");
-    return {};
-  }
-  return Value<Float1>::Make(ir, varying.value());
-}
-
-Value<Float2> ShaderCtx::varyingValue2(const Varying& varying) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  if (varying.type() != SLType::Float2) {
-    ir->MarkFailed("the varying '" + varying.name() + "' is not a vec2");
-    return {};
-  }
-  return Value<Float2>::Make(ir, varying.value());
-}
-
-Value<Float4> ShaderCtx::varyingValue4(const Varying& varying) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  if (varying.type() != SLType::Float4) {
-    ir->MarkFailed("the varying '" + varying.name() + "' is not a vec4");
-    return {};
-  }
-  return Value<Float4>::Make(ir, varying.value());
 }
 
 void ShaderCtx::toFragment() const {

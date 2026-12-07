@@ -23,6 +23,7 @@
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/SamplerHandle.h"
+#include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/ir/CoordValue.h"
@@ -33,7 +34,7 @@ namespace tgfx {
 class FragmentProcessor;
 class GeometryProcessor;
 class ProgramBuilder;
-class ShaderVar;
+
 class Varying;
 class XferProcessor;
 
@@ -75,18 +76,57 @@ class ShaderCtx {
     return Local<Tag>(ir, name.c_str());
   }
 
-  /// A varying of the tag's type both stages read and write. A varying is an interface value, so its
-  /// name is a real key: the declaration table resolves it and a repeat registration returns the
-  /// same value. The name passes through the emitter's mangler first, so a varying declared inside
-  /// a processor cannot collide with another processor's.
-  Value<Float2> varying2(const std::string& name, bool isFlat = false) const;
-  Value<Float3> varying3(const std::string& name, bool isFlat = false) const;
-  Value<Float4> varying4(const std::string& name, bool isFlat = false) const;
+  /// A varying of the tag's type both stages read and write, with the attribute it carries stored
+  /// into it. A varying is an interface value, so its name is a real key: the declaration table
+  /// resolves it and a repeat registration returns the same value. The name passes through the
+  /// emitter's mangler first, so a varying declared inside a processor cannot collide with another
+  /// processor's. Declaring the varying and storing its source in one call is the shape every
+  /// geometry processor wants: the value it reads later is the one it declared.
+  template <typename Tag>
+  Value<Tag> varying(const std::string& name, const ShaderVar& source, bool isFlat = false) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    auto declared = Value<Tag>::Make(
+        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::kType, Precision::High, 0, isFlat}));
+    if (!declared.valid()) {
+      return {};
+    }
+    auto value = attribute<Tag>(source);
+    if (!value.valid()) {
+      return {};
+    }
+    ir->StoreVarying({ValueAccess::Id(declared), ""}, ValueAccess::Id(value));
+    return declared;
+  }
+
+  /// A varying of the tag's type the caller stores into itself. The name is a real key here too.
+  template <typename Tag>
+  Value<Tag> varying(const std::string& name, bool isFlat = false) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    return Value<Tag>::Make(
+        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::kType, Precision::High, 0, isFlat}));
+  }
 
   /// The coordinate varying a coord transform publishes: a perspective transform carries a Float3
   /// and an affine one a Float2, so the caller states the fact and never the type.
   Value<Float2> affineVarying(const std::string& name) const;
   Value<Float3> perspVarying(const std::string& name) const;
+
+  /// Compatibility shims over the templates above, retired once every call site names its width.
+  Value<Float2> varying2(const std::string& name, bool isFlat = false) const;
+  Value<Float3> varying3(const std::string& name, bool isFlat = false) const;
+  Value<Float4> varying4(const std::string& name, bool isFlat = false) const;
+  void varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const;
+  void varyingFrom(const Value<Float2>& varying, const ShaderVar& source) const;
+  void varyingFrom(const Varying& varying, const ShaderVar& source) const;
+  Value<Float1> varyingValue(const Varying& varying) const;
+  Value<Float2> varyingValue2(const Varying& varying) const;
+  Value<Float4> varyingValue4(const Varying& varying) const;
+  Value<Float2> attribute2(const ShaderVar& var) const;
+  Value<Float4> attribute4(const ShaderVar& var) const;
 
   /// The program-level uniform of the tag's type a name declares, such as the viewport adjustment
   /// every geometry processor maps its position through.
@@ -112,22 +152,6 @@ class ShaderCtx {
     return ir != nullptr ? ir->CreateIntConstant(value) : INVALID_VALUE_ID;
   }
 
-  /// Stores an attribute's value into a varying the stage declared. The varying is the one the
-  /// caller received from varying2/3/4, so the two cannot drift onto different values.
-  void varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const;
-  void varyingFrom(const Value<Float2>& varying, const ShaderVar& source) const;
-
-  /// The same store into a varying the varying handler declared. The handler's handle is the one
-  /// place a varying still arrives as a runtime record, so this overload unwraps it here.
-  void varyingFrom(const Varying& varying, const ShaderVar& source) const;
-
-  /// The value a varying the handler declared carries, at the width its declaration states. The
-  /// handler's record is the one place a varying is still runtime-typed, so the width is checked
-  /// here instead of being assumed by the caller.
-  Value<Float1> varyingValue(const Varying& varying) const;
-  Value<Float2> varyingValue2(const Varying& varying) const;
-  Value<Float4> varyingValue4(const Varying& varying) const;
-
   /// The name an interface value is declared under, after the emitter's mangler. A caller that
   /// records a declaration beside its value asks here instead of spelling the base name twice.
   std::string declaredName(const std::string& name) const;
@@ -136,8 +160,22 @@ class ShaderCtx {
   /// The attribute a geometry processor declared, at its declared width. A width the declaration
   /// does not carry fails the emission instead of narrowing silently, so a caller cannot read
   /// components the attribute never had.
-  Value<Float2> attribute2(const ShaderVar& var) const;
-  Value<Float4> attribute4(const ShaderVar& var) const;
+  template <typename Tag>
+  Value<Tag> attribute(const ShaderVar& var) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    const auto value = ir->FindAttribute(var.name());
+    if (value == INVALID_VALUE_ID) {
+      ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
+      return {};
+    }
+    if (var.type() != TagTraits<Tag>::kType) {
+      ir->MarkFailed("the attribute '" + var.name() + "' is not the declared width");
+      return {};
+    }
+    return Value<Tag>::Make(ir, value);
+  }
 
   /// The attribute narrowed to a vec2, the shape every coordinate transform reads. A position
   /// attribute may carry a coverage channel, so this is the one place the context narrows on its
