@@ -87,17 +87,15 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromTwoProcessors
   }
 }
 
-#define EMIT_XP_CASE(name)                                                                         \
-  case BlendMode::name:                                                                            \
-    return XpBlend##name##Op::Emit(ir, Value<Float4>::Make(ir, src), Value<Float4>::Make(ir, dst), \
-                                   Value<Float4>::Make(ir, dstSrcAlpha),                           \
-                                   Value<Float4>::Make(ir, srcDstAlpha))                           \
-        .id();
-ValueID EmitBlend(ProgramIRBuilder* ir, BlendMode blendMode, ValueID src, ValueID dst) {
-  const auto srcAlpha = ir->CreateSwizzle(src, "aaaa");
-  const auto dstAlpha = ir->CreateSwizzle(dst, "aaaa");
-  const auto dstSrcAlpha = Mul(ir, dst, srcAlpha);
-  const auto srcDstAlpha = Mul(ir, src, dstAlpha);
+#define EMIT_XP_CASE(name) \
+  case BlendMode::name:    \
+    return XpBlend##name##Op::Emit(ir, src, dst, dstSrcAlpha, srcDstAlpha);
+Value<Float4> EmitBlend(ProgramIRBuilder* ir, BlendMode blendMode, Value<Float4> src,
+                        Value<Float4> dst) {
+  const auto srcAlpha = src.aaaa();
+  const auto dstAlpha = dst.aaaa();
+  const auto dstSrcAlpha = dst * srcAlpha;
+  const auto srcDstAlpha = src * dstAlpha;
   switch (blendMode) {
     EMIT_XP_CASE(Clear)
     EMIT_XP_CASE(Src)
@@ -130,15 +128,16 @@ ValueID EmitBlend(ProgramIRBuilder* ir, BlendMode blendMode, ValueID src, ValueI
     EMIT_XP_CASE(Luminosity)
     EMIT_XP_CASE(PlusDarker)
   }
-  return INVALID_VALUE_ID;
+  return {};
 };
 #undef EMIT_XP_CASE
 
 /// The opaque input the children read: vec4(input.rgb, 1.0).
-ValueID OpaqueInput(ProgramIRBuilder* ir, ValueID input) {
-  const auto rgb = ir->CreateSwizzle(input, "rgb");
-  const auto one = ir->CreateConstant(1.0f);
-  return ir->CreateConstruct(SLType::Float4, {rgb, one});
+Value<Float4> OpaqueInput(Value<Float4> input) {
+  const auto rgb = input.Select<Float3>("rgb");
+  const auto one = Float(input.builder(), 1.0f);
+  return Value<Float4>::Make(
+      input.builder(), input.builder()->CreateConstruct(SLType::Float4, {rgb.id(), one.id()}));
 }
 
 void XfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
@@ -149,23 +148,23 @@ void XfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* ir = e.ir;
   const auto input = e.inputOrWhite();
   // The opaque input the children read: vec4(input.rgb, 1.0).
-  const auto opaque = OpaqueInput(ir, input.id());
+  const auto opaque = OpaqueInput(input);
   if (child == XfermodeFragmentProcessor::Child::TwoChild) {
-    const auto srcValue = emitChildIR(0, "xfer_src", args, opaque);
-    const auto dstValue = emitChildIR(1, "xfer_dst", args, opaque);
-    const auto blended = EmitBlend(ir, mode, srcValue, dstValue);
+    const auto src = emitChild(0, "xfer_src", args, opaque);
+    const auto dst = emitChild(1, "xfer_dst", args, opaque);
+    const auto blended = EmitBlend(ir, mode, src, dst);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
-    e.out(MulAlphaOp::Emit(ir, Value<Float4>::Make(ir, blended), input));
+    e.out(MulAlphaOp::Emit(ir, blended, input));
     return;
   }
   // The single-child form hands the child the opaque input too: the child's own epilogue
   // modulates through that input's alpha.
-  const auto childValue = emitChildIR(0, "child", args, opaque);
+  const auto childValue = emitChild(0, "child", args, opaque);
   // The single-child form blends the child against the input; which side is src depends on the
   // child kind (the text route's argument order).
-  const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input.id() : childValue;
-  const auto dst = child == XfermodeFragmentProcessor::Child::DstChild ? childValue : input.id();
-  e.out(Value<Float4>::Make(ir, EmitBlend(ir, mode, src, dst)));
+  const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input : childValue;
+  const auto dst = child == XfermodeFragmentProcessor::Child::DstChild ? childValue : input;
+  e.out(EmitBlend(ir, mode, src, dst));
 }
 
 }  // namespace tgfx

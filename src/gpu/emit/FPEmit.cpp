@@ -67,20 +67,16 @@ Value<Float2> FPEmit::perspCoord(size_t index) const {
 }
 
 Value<Float2> FPEmit::coordOverride() const {
+  // An optional value: a top-level processor has none, and asking for it is not a fault.
   if (ir == nullptr || coordinateOverride_ == INVALID_VALUE_ID) {
-    if (ir != nullptr) {
-      ir->ReportMissing("coordinate override");
-    }
     return {};
   }
   return Value<Float2>::Make(ir, coordinateOverride_);
 }
 
 Value<Float4> FPEmit::strictSubset() const {
+  // An optional value: a draw that published no strict subset is not a fault.
   if (ir == nullptr || subset_ == INVALID_VALUE_ID) {
-    if (ir != nullptr) {
-      ir->ReportMissing("strict subset");
-    }
     return {};
   }
   return Value<Float4>::Make(ir, subset_);

@@ -178,34 +178,25 @@ struct YUVPlaneReader {
 
 /// The YUV conversion tail: the operator call, the input modulation and the output store. The text
 /// expression the old route printed here was never read, so only the IR remains.
-bool EmitYUVToRGB(FragmentProcessor::EmitArgs& args, ValueID yuvBase, ValueID yuvAlpha,
-                  ValueID matrixUniform, const YUVTextureView* yuvTexture, bool hasAlpha) {
-  if (args.outputValue == INVALID_VALUE_ID) {
-    return false;
-  }
+bool EmitYUVToRGB(FragmentProcessor::EmitArgs& args, Value<Float3> yuv, Value<Float1> yuvAlpha,
+                  Value<Float3x3> matrix, const YUVTextureView* yuvTexture, bool hasAlpha) {
+  auto& e = args.emit;
   const int limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0;
-  const auto alphaValue =
-      hasAlpha ? Value<Float1>::Make(args.irBuilder, yuvAlpha) : Float(args.irBuilder, 1.0f);
-  const auto result = YUVToRGBOp::Emit(args.irBuilder, Value<Float3>::Make(args.irBuilder, yuvBase),
-                                       Value<Float3x3>::Make(args.irBuilder, matrixUniform),
-                                       limitedRange, hasAlpha ? 1 : 0, alphaValue)
-                          .id();
-  if (result == INVALID_VALUE_ID) {
-    args.irBuilder->MarkFailed("the YUV operator could not be recorded");
+  const auto alphaValue = hasAlpha ? yuvAlpha : Float(e.ir, 1.0f);
+  auto output = YUVToRGBOp::Emit(e.ir, yuv, matrix, limitedRange, hasAlpha ? 1 : 0, alphaValue);
+  if (output.id() == INVALID_VALUE_ID) {
+    e.ir->MarkFailed("the YUV operator could not be recorded");
     return false;
   }
   // The paint's input modulation applies once, after the conversion has produced its color.
-  auto output = result;
   if (args.inputValue != INVALID_VALUE_ID) {
-    output = MulAlphaOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, result),
-                              Value<Float4>::Make(args.irBuilder, args.inputValue))
-                 .id();
-    if (output == INVALID_VALUE_ID) {
-      args.irBuilder->MarkFailed("the input modulation of the YUV color could not be recorded");
+    output = MulAlphaOp::Emit(e.ir, output, e.input());
+    if (output.id() == INVALID_VALUE_ID) {
+      e.ir->MarkFailed("the input modulation of the YUV color could not be recorded");
       return false;
     }
   }
-  args.irBuilder->StoreOutput(args.outputValue, output);
+  e.out(output);
   return true;
 }
 
@@ -225,15 +216,11 @@ PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* alloca
 }
 
 void TextureEffect::emitCode(EmitArgs& args) const {
+  auto& e = args.emit;
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // emit a transparent color as the output color.
-    if (args.outputValue != INVALID_VALUE_ID) {
-      const auto transparent = ZeroColorIR(args.irBuilder);
-      if (transparent != INVALID_VALUE_ID) {
-        args.irBuilder->StoreOutput(args.outputValue, transparent);
-      }
-    }
+    e.out(e.zero());
     return;
   }
   if (textureView->isYUV()) {
@@ -244,6 +231,7 @@ void TextureEffect::emitCode(EmitArgs& args) const {
 }
 
 void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
+  auto& e = args.emit;
   auto programBuilder = args.programBuilder;
   if (args.textureSamplers == nullptr || args.textureSamplers->count() == 0) {
     // The sampler the processor declares was not registered by the install walk: the tree and
@@ -254,160 +242,136 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
     return;
   }
   auto& textureSampler = (*args.textureSamplers)[0];
-  auto texCoordValue = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
-  if (args.coordinateOverride != INVALID_VALUE_ID) {
-    texCoordValue = args.coordinateOverride;
+  auto texCoord = e.perspCoord(0);
+  const auto overrideCoord = e.coordOverride();
+  if (overrideCoord.id() != INVALID_VALUE_ID) {
+    texCoord = overrideCoord;
   }
-  ValueID subsetValue = INVALID_VALUE_ID;
+  Value<Float4> subset = {};
   if (needSubset()) {
-    subsetValue = FSubsetParameters::declare(args.irBuilder).Subset.id();
+    subset = FSubsetParameters::declare(e.ir).Subset;
   }
-  const ValueID strictSubsetValue =
-      SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
-  if (alphaStart == Point::Zero()) {
-    // The clamps are composed before the read, strict first and then the draw subset, the order the
-    // text route applied them. The sample itself only ever sees the final coordinate.
-    const auto finalCoordValue =
-        ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
-    bool recorded = false;
-    const auto readValue =
-        ApplyReadSwizzle(args.irBuilder,
-                         ReadTextureIR(args.irBuilder, finalCoordValue,
-                                       args.samplerValue(textureSampler), &recorded),
-                         args.programBuilder->samplerSwizzle(textureSampler));
-    if (args.outputValue != INVALID_VALUE_ID && readValue != INVALID_VALUE_ID) {
-      // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
-      // IR must record the same call or the printed body skips the modulation entirely.
-      ValueID result = readValue;
-      if (args.inputValue != INVALID_VALUE_ID) {
-        const auto read = Value<Float4>::Make(args.irBuilder, readValue);
-        const auto input = Value<Float4>::Make(args.irBuilder, args.inputValue);
-        result = textureProxy->isAlphaOnly()
-                     ? AlphaModulateOp::Emit(args.irBuilder, read, input).id()
-                     : MulAlphaOp::Emit(args.irBuilder, read, input).id();
-      }
-      args.irBuilder->StoreOutput(args.outputValue, result);
-    }
+  const auto strictSubset =
+      SrcRectConstraint::Strict == constraint ? e.strictSubset() : Value<Float4>();
+  // The clamps are composed before the read, strict first and then the draw subset, the order the
+  // text route applied them. The sample itself only ever sees the final coordinate. The read chain
+  // still goes through the raw helpers: no typed texture read exists yet.
+  const auto finalCoord = Value<Float2>::Make(
+      e.ir, ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id()));
+  bool recorded = false;
+  const auto readValue = Value<Float4>::Make(
+      e.ir,
+      ApplyReadSwizzle(
+          e.ir, ReadTextureIR(e.ir, finalCoord.id(), args.samplerValue(textureSampler), &recorded),
+          programBuilder->samplerSwizzle(textureSampler)));
+  if (readValue.id() == INVALID_VALUE_ID) {
     return;
   }
-  const auto finalCoordValue =
-      ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
-  bool recorded = false;
-  const auto readValue = ApplyReadSwizzle(
-      args.irBuilder,
-      ReadTextureIR(args.irBuilder, finalCoordValue, args.samplerValue(textureSampler), &recorded),
-      args.programBuilder->samplerSwizzle(textureSampler));
-  if (alphaStart != Point::Zero()) {
-    if (args.outputValue == INVALID_VALUE_ID || readValue == INVALID_VALUE_ID) {
-      args.irBuilder->ReportMissing("output value");
-      return;
-    }
-    const auto alphaStartValue = FAlphaStartParameters::declare(args.irBuilder).AlphaStart.id();
-    const auto alphaSampler = args.samplerValue(textureSampler);
-    const auto coordValue =
-        finalCoordValue != INVALID_VALUE_ID && alphaStartValue != INVALID_VALUE_ID
-            ? args.irBuilder->CreateBinary(IRBinaryOp::Add, finalCoordValue, alphaStartValue,
-                                           "alphaVertexColor")
-            : INVALID_VALUE_ID;
-    if (alphaSampler == INVALID_VALUE_ID || coordValue == INVALID_VALUE_ID) {
-      args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
-      return;
-    }
-    // The alpha plane lives in the same texture, so the read carries the same channel selection the
-    // color read does.
-    const auto alphaSample = ApplyReadSwizzle(
-        args.irBuilder, args.irBuilder->CreateTextureSample(alphaSampler, coordValue, "alphaRead"),
-        programBuilder->samplerSwizzle(textureSampler));
-    // The combine lives in one call: both reads clamp into range, and the color premultiplies by
-    // the alpha plane's red channel.
-    const auto result =
-        RGBAAACombineOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, readValue),
-                              Value<Float4>::Make(args.irBuilder, alphaSample))
-            .id();
-    if (result == INVALID_VALUE_ID) {
-      args.irBuilder->MarkFailed("the alpha modulation could not be recorded");
-      return;
-    }
-    // The paint's input modulation applies once, after the alpha plane has premultiplied the color.
-    // Only the store: assigning the result back into 'color' first would make the stored expression
-    // read the already-premultiplied rgb and multiply by the alpha plane twice.
-    auto output = result;
+  if (alphaStart == Point::Zero()) {
+    // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
+    // IR must record the same call or the printed body skips the modulation entirely.
+    auto result = readValue;
     if (args.inputValue != INVALID_VALUE_ID) {
-      output = MulAlphaOp::Emit(args.irBuilder, Value<Float4>::Make(args.irBuilder, result),
-                                Value<Float4>::Make(args.irBuilder, args.inputValue))
-                   .id();
-      if (output == INVALID_VALUE_ID) {
-        args.irBuilder->MarkFailed(
-            "the input modulation of the RGBAAA color could not be recorded");
-        return;
-      }
+      result = textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(e.ir, readValue, e.input())
+                                           : MulAlphaOp::Emit(e.ir, readValue, e.input());
     }
-    args.irBuilder->StoreOutput(args.outputValue, output);
+    e.out(result);
+    return;
   }
+  const auto alphaStartValue = FAlphaStartParameters::declare(e.ir).AlphaStart;
+  const auto alphaSampler = args.samplerValue(textureSampler);
+  const auto coordValue =
+      finalCoord.id() != INVALID_VALUE_ID && alphaStartValue.id() != INVALID_VALUE_ID
+          ? Value<Float2>::Make(e.ir, e.ir->CreateBinary(IRBinaryOp::Add, finalCoord.id(),
+                                                         alphaStartValue.id(), "alphaVertexColor"))
+          : Value<Float2>();
+  if (alphaSampler == INVALID_VALUE_ID || coordValue.id() == INVALID_VALUE_ID) {
+    e.ir->MarkFailed("the alpha texture coordinate could not be recorded");
+    return;
+  }
+  // The alpha plane lives in the same texture, so the read carries the same channel selection the
+  // color read does.
+  const auto alphaSample = Value<Float4>::Make(
+      e.ir,
+      ApplyReadSwizzle(e.ir, e.ir->CreateTextureSample(alphaSampler, coordValue.id(), "alphaRead"),
+                       programBuilder->samplerSwizzle(textureSampler)));
+  // The combine lives in one call: both reads clamp into range, and the color premultiplies by
+  // the alpha plane's red channel.
+  auto output = RGBAAACombineOp::Emit(e.ir, readValue, alphaSample);
+  if (output.id() == INVALID_VALUE_ID) {
+    e.ir->MarkFailed("the alpha modulation could not be recorded");
+    return;
+  }
+  // The paint's input modulation applies once, after the alpha plane has premultiplied the color.
+  // Only the store: assigning the result back into 'color' first would make the stored expression
+  // read the already-premultiplied rgb and multiply by the alpha plane twice.
+  if (args.inputValue != INVALID_VALUE_ID) {
+    output = MulAlphaOp::Emit(e.ir, output, e.input());
+    if (output.id() == INVALID_VALUE_ID) {
+      e.ir->MarkFailed("the input modulation of the RGBAAA color could not be recorded");
+      return;
+    }
+  }
+  e.out(output);
 }
 
 void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {
+  auto& e = args.emit;
   auto programBuilder = args.programBuilder;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  auto texCoordValue = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
+  auto texCoord = e.perspCoord(0);
   // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
-  if (args.coordinateOverride != INVALID_VALUE_ID) {
-    texCoordValue = args.coordinateOverride;
+  const auto overrideCoord = e.coordOverride();
+  if (overrideCoord.id() != INVALID_VALUE_ID) {
+    texCoord = overrideCoord;
   }
-  ValueID subsetValue = INVALID_VALUE_ID;
+  Value<Float4> subset = {};
   if (needSubset()) {
-    subsetValue = FSubsetParameters::declare(args.irBuilder).Subset.id();
+    subset = FSubsetParameters::declare(e.ir).Subset;
   }
-  const ValueID strictSubsetValue =
-      SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
-  const auto finalCoordValue =
-      ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
+  const auto strictSubset =
+      SrcRectConstraint::Strict == constraint ? e.strictSubset() : Value<Float4>();
+  const auto finalCoord = Value<Float2>::Make(
+      e.ir, ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id()));
   // The plane samples accumulate into two shared locals created here: the three-channel yuv and
   // the alpha plane. Every plane write and the operator read share these values, so the names
-  // stay printing labels only.
+  // stay printing labels only. The locals stay raw ids: the plane reader writes them component by
+  // component, which the typed local cannot yet.
   const auto yuvBase =
-      args.irBuilder->CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
+      e.ir->CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
   const auto yuvAlpha =
-      args.irBuilder->CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "yuv_a");
+      e.ir->CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "yuv_a");
   const YUVPlaneReader reader{&args, &textureSamplers, programBuilder};
-  reader.Record(0, finalCoordValue, yuvBase, "r", "x");
+  reader.Record(0, finalCoord.id(), yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    auto chromaCoord =
-        ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
+    auto chromaCoord = ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id());
     reader.Record(1, chromaCoord, yuvBase, "r", "y");
-    chromaCoord = ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
+    chromaCoord = ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id());
     reader.Record(2, chromaCoord, yuvBase, "r", "z");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    auto chromaCoord =
-        ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
+    auto chromaCoord = ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id());
     reader.Record(1, chromaCoord, yuvBase, "ra", "yz");
   }
-  const auto mat3Uniform =
-      FYUVConversionParameters::declare(args.irBuilder).Mat3ColorConversion.id();
+  const auto matrix = FYUVConversionParameters::declare(e.ir).Mat3ColorConversion;
   if (alphaStart == Point::Zero()) {
-    if (!EmitYUVToRGB(args, yuvBase, yuvAlpha, mat3Uniform, yuvTexture, false)) {
-      return;
-    }
-  } else {
-    std::string alphaVertexColor = "alphaVertexColor";
-    {
-
-      // The text route spells the offset coordinate as an alias; the IR needs the defining
-      // binary, or the alpha sample below references a name nothing declares.
-      const auto alphaStartValue = FAlphaStartParameters::declare(args.irBuilder).AlphaStart.id();
-      if (alphaStartValue == INVALID_VALUE_ID || finalCoordValue == INVALID_VALUE_ID) {
-        args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
-        return;
-      }
-      const auto alphaCoordValue = args.irBuilder->CreateBinary(IRBinaryOp::Add, finalCoordValue,
-                                                                alphaStartValue, alphaVertexColor);
-      reader.Record(0, alphaCoordValue, yuvAlpha, "r", "");
-    }
-    if (!EmitYUVToRGB(args, yuvBase, yuvAlpha, mat3Uniform, yuvTexture, true)) {
-      return;
-    }
+    EmitYUVToRGB(args, Value<Float3>::Make(e.ir, yuvBase), Value<Float1>::Make(e.ir, yuvAlpha),
+                 matrix, yuvTexture, false);
+    return;
   }
+  // The text route spells the offset coordinate as an alias; the IR needs the defining binary, or
+  // the alpha sample below references a name nothing declares.
+  const auto alphaStartValue = FAlphaStartParameters::declare(e.ir).AlphaStart;
+  if (alphaStartValue.id() == INVALID_VALUE_ID || finalCoord.id() == INVALID_VALUE_ID) {
+    e.ir->MarkFailed("the alpha texture coordinate could not be recorded");
+    return;
+  }
+  const auto alphaCoord =
+      Value<Float2>::Make(e.ir, e.ir->CreateBinary(IRBinaryOp::Add, finalCoord.id(),
+                                                   alphaStartValue.id(), "alphaVertexColor"));
+  reader.Record(0, alphaCoord.id(), yuvAlpha, "r", "");
+  EmitYUVToRGB(args, Value<Float3>::Make(e.ir, yuvBase), Value<Float1>::Make(e.ir, yuvAlpha),
+               matrix, yuvTexture, true);
 }
 
 void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,

@@ -76,9 +76,12 @@ class FPEmit {
   Value<Float2> perspCoord(size_t index) const;
 
   /// The coordinate a parent supplies in place of the processor's own first transformed coordinate.
+  /// Optional: a top-level processor has none, and asking yields the invalid handle without a
+  /// report.
   Value<Float2> coordOverride() const;
 
-  /// The strict subset a geometry processor published, or the invalid handle when it published none.
+  /// The strict subset a geometry processor published. Optional: the invalid handle when it
+  /// published none, without a report.
   Value<Float4> strictSubset() const;
 
   /// One of the samplers this processor declared, typed as the 2D reader.
