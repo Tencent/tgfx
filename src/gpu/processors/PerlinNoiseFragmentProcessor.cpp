@@ -111,8 +111,7 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
       std::move(noiseView), uvMatrix);
 }
 
-void PerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
   ctx.out(PerlinNoiseKernelOp::Emit(ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot),

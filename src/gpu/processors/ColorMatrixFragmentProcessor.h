@@ -27,7 +27,7 @@ class ColorMatrixFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   static PlacementPtr<ColorMatrixFragmentProcessor> Make(BlockAllocator* allocator,
                                                          const std::array<float, 20>& matrix);
 

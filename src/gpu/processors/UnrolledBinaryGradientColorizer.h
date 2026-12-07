@@ -27,7 +27,7 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static constexpr int MaxColorCount = 16;
   /// The per-interval slot count: eight vec4 slots each pack two intervals' scales (or biases).

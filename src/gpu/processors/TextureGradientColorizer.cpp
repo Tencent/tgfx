@@ -28,13 +28,12 @@ PlacementPtr<TextureGradientColorizer> TextureGradientColorizer::Make(
   return allocator->make<TextureGradientColorizer>(std::move(gradient));
 }
 
-void TextureGradientColorizer::emitCode(EmitArgs& args) const {
+void TextureGradientColorizer::emitCode(ShaderCtx& ctx) const {
   // The IR route: the ramp coordinate from the input's x, a fixed half, one texture read.
-  auto& ctx = args.ctx;
   const auto t = ctx.input().x();
   const auto half = Float(ctx.ir, 0.5f);
   const auto coord = ctx.construct<Float2>(t, half);
-  ctx.out(ctx.read((*args.textureSamplers)[0], coord));
+  ctx.out(ctx.read(ctx.samplerHandle(0), coord));
 }
 
 }  // namespace tgfx

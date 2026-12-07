@@ -137,8 +137,7 @@ Value<Float4> OpaqueInput(const ShaderCtx& ctx, Value<Float4> input) {
   return ctx.construct<Float4>(input.Select<Float3>("rgb"), ctx.constant(1.0f));
 }
 
-void XfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void XfermodeFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The IR route is the only route: the blend mode is a processor key constant, so it is
   // resolved at program build time — the emitted call names the one mode function this draw
   // uses, and the shader carries no runtime mode dispatch at all.
@@ -146,8 +145,8 @@ void XfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   // The opaque input the children read: vec4(input.rgb, 1.0).
   const auto opaque = OpaqueInput(ctx, input);
   if (child == XfermodeFragmentProcessor::Child::TwoChild) {
-    const auto src = emitChild(0, "xfer_src", args, opaque);
-    const auto dst = emitChild(1, "xfer_dst", args, opaque);
+    const auto src = emitChild(0, "xfer_src", ctx, opaque);
+    const auto dst = emitChild(1, "xfer_dst", ctx, opaque);
     const auto blended = EmitBlend(ctx, mode, src, dst);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
     ctx.out(MulAlphaOp::Emit(ctx, blended, input));
@@ -155,7 +154,7 @@ void XfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   // The single-child form hands the child the opaque input too: the child's own epilogue
   // modulates through that input's alpha.
-  const auto childValue = emitChild(0, "child", args, opaque);
+  const auto childValue = emitChild(0, "child", ctx, opaque);
   // The single-child form blends the child against the input; which side is src depends on the
   // child kind (the text route's argument order).
   const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input : childValue;

@@ -83,8 +83,7 @@ PlacementPtr<TextureGrainNoiseFragmentProcessor> TextureGrainNoiseFragmentProces
                                                              coordMatrix);
 }
 
-void TextureGrainNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void TextureGrainNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
 

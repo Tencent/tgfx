@@ -36,7 +36,7 @@ class RRectEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * @param rRect       Rounded rectangle in local space. For Rect type, prefer RectEffect for

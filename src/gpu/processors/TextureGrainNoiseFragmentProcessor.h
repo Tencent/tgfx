@@ -52,7 +52,7 @@ class TextureGrainNoiseFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   friend class BlockAllocator;
 
   TextureGrainNoiseFragmentProcessor(std::shared_ptr<TextureView> gradientView,

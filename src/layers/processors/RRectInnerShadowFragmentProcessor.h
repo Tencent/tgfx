@@ -65,7 +65,7 @@ class RRectInnerShadowFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   friend class BlockAllocator;
 
   RRectInnerShadowFragmentProcessor(const Point& shadowHalfSize, const Point& shadowCornerRadius,

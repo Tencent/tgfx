@@ -27,8 +27,7 @@ PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::M
   return allocator->make<AlphaThresholdFragmentProcessor>(threshold);
 }
 
-void AlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void AlphaThresholdFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx.ir);
   ctx.out(AlphaThresholdOp::Emit(ctx, ctx.input(), p.threshold));
 }

@@ -17,12 +17,15 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/emit/ShaderCtx.h"
+#include "core/utils/Log.h"
 #include "gpu/ProgramBuilder.h"
+#include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
+#include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
 
@@ -395,6 +398,158 @@ void ShaderCtx::toFragment() const {
   if (ir != nullptr) {
     ir->SetStage(ShaderStage::Fragment);
   }
+}
+
+SamplerHandle ShaderCtx::samplerHandle(size_t index) const {
+  if (rawSamplers == nullptr || index >= rawSamplerCount) {
+    return {};
+  }
+  return rawSamplers[index];
+}
+
+const CoordValue* ShaderCtx::ChildCoords(size_t childIndex, size_t* count) const {
+  *count = 0;
+  if (rawOwner == nullptr || rawCoords == nullptr || childIndex >= rawOwner->numChildProcessors()) {
+    return nullptr;
+  }
+  FragmentProcessor::TransformedCoordVars coords(rawOwner, rawCoords);
+  const auto childCoords = coords.childInputs(childIndex);
+  *count = childCoords.count();
+  return childCoords.data();
+}
+
+const SamplerHandle* ShaderCtx::ChildSamplers(size_t childIndex, size_t* count) const {
+  *count = 0;
+  if (rawOwner == nullptr || rawSamplers == nullptr ||
+      childIndex >= rawOwner->numChildProcessors()) {
+    return nullptr;
+  }
+  FragmentProcessor::TextureSamplers samplers(rawOwner, rawSamplers);
+  const auto childSamplers = samplers.childInputs(childIndex);
+  *count = childSamplers.count();
+  return childSamplers.data();
+}
+
+Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  size_t count = 0;
+  const auto* coords = ChildCoords(childIndex, &count);
+  if (coords == nullptr || coordIndex >= count) {
+    fail("child transformed coordinate");
+    return {};
+  }
+  // The wrapper checks the coordinate's declared width, so a coordinate that is not a vec2 fails
+  // here instead of being read as one.
+  return Value<Float2>::Make(ir, coords[coordIndex].value());
+}
+
+Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordIndex) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  size_t count = 0;
+  const auto* coords = ChildCoords(childIndex, &count);
+  if (coords == nullptr || coordIndex >= count) {
+    fail("child transformed coordinate");
+    return {};
+  }
+  return Value<Float2>::Make(ir, ProjectCoord2D(ir, coords[coordIndex]));
+}
+
+SamplerHandle ShaderCtx::childSamplerHandle(size_t childIndex, size_t samplerIndex) const {
+  size_t count = 0;
+  const auto* samplers = ChildSamplers(childIndex, &count);
+  if (samplers == nullptr || samplerIndex >= count) {
+    return {};
+  }
+  return samplers[samplerIndex];
+}
+
+ShaderCtx::ProcessorScope ShaderCtx::processorScope(const FragmentProcessor* child) const {
+  if (child == nullptr || programBuilder == nullptr) {
+    return ProcessorScope(nullptr);
+  }
+  programBuilder->fragmentShaderBuilder()->onBeforeChildProcEmitCode(child);
+  return ProcessorScope(programBuilder);
+}
+
+ShaderCtx::ProcessorScope::ProcessorScope(ProgramBuilder* programBuilder)
+    : programBuilder_(programBuilder) {
+}
+
+ShaderCtx::ProcessorScope::~ProcessorScope() {
+  if (programBuilder_ != nullptr) {
+    programBuilder_->fragmentShaderBuilder()->onAfterChildProcEmitCode();
+  }
+}
+
+ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size_t childIndex,
+                                            const std::string& outputColor, Value<Float4> inputColor,
+                                            Value<Float2> coordinateOverride) const {
+  const auto mark = markStatements();
+  ShaderCtx childCtx = *this;
+  if (child == nullptr || programBuilder == nullptr || ir == nullptr) {
+    return ChildScope(childCtx, {}, nullptr, childIndex, mark);
+  }
+  // The scope has to be entered before anything the child registers: the mangler and the uniform
+  // owner both read the processor on top of the stack.
+  programBuilder->fragmentShaderBuilder()->onBeforeChildProcEmitCode(child);
+  const auto* programInfo = programBuilder->getProgramInfo();
+
+  childCtx.rawCoords = ChildCoords(childIndex, &childCtx.rawCoordCount);
+  childCtx.rawSamplers = ChildSamplers(childIndex, &childCtx.rawSamplerCount);
+  childCtx.rawOwner = child;
+
+  // A non-default input becomes a local minted inside the child's scope, so its mangled name is
+  // unique to the child. The local must carry the parent-side value: without the assignment the IR
+  // printer sees an unresolved name.
+  if (inputColor.valid()) {
+    std::string inputName = "_childInput";
+    inputName += programInfo->getMangledSuffix(child);
+    auto childInput = childCtx.namedLocal<Float4>(inputName);
+    childInput.assign(inputColor);
+    childCtx.rawInput = ValueAccess::Id(childInput.value());
+  }
+  // The interned lookup dedupes by name: when the parent already registered this name (the chain's
+  // output value), the child's store lands on that exact value instead of minting a same-named twin
+  // the registry never sees.
+  childCtx.rawOutput = ValueAccess::Id(childCtx.namedLocal<Float4>(outputColor).value());
+  childCtx.rawOutputName = outputColor;
+  childCtx.rawCoordinateOverride =
+      coordinateOverride.valid() ? ValueAccess::Id(coordinateOverride) : INVALID_VALUE_ID;
+  return ChildScope(childCtx, Value<Float4>::Make(ir, childCtx.rawOutput), child, childIndex, mark);
+}
+
+ShaderCtx::ChildScope::ChildScope(ShaderCtx child, Value<Float4> output,
+                                  const FragmentProcessor* childProcessor, size_t childIndex,
+                                  size_t mark)
+    : child_(std::move(child)), output_(output), childProcessor_(childProcessor),
+      childIndex_(childIndex), mark_(mark) {
+}
+
+ShaderCtx::ChildScope::~ChildScope() {
+  if (childProcessor_ != nullptr && child_.programBuilder != nullptr) {
+    child_.programBuilder->fragmentShaderBuilder()->onAfterChildProcEmitCode();
+  }
+  VerifyChildDefined();
+}
+
+void ShaderCtx::ChildScope::VerifyChildDefined() const {
+  if (!output_.valid() || child_.ir == nullptr) {
+    return;
+  }
+  if (child_.isDefinedSince(mark_, ValueAccess::Id(output_))) {
+    return;
+  }
+  const auto& program = child_.ir->IR();
+  const std::string outputName = ValueAccess::Id(output_) < program.values.size()
+                                     ? program.values[ValueAccess::Id(output_)].debugName
+                                     : std::string();
+  const std::string childName = childProcessor_ != nullptr ? childProcessor_->name() : "?";
+  LOGE("IRContract: child %zu '%s' never defines its output '%s' (id=%u)", childIndex_,
+       childName.c_str(), outputName.c_str(), ValueAccess::Id(output_));
 }
 
 size_t ShaderCtx::markStatements() const {

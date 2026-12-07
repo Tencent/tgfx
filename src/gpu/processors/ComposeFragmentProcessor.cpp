@@ -65,19 +65,18 @@ PlacementPtr<FragmentProcessor> ComposeFragmentProcessor::Make(
   return allocator->make<ComposeFragmentProcessor>(std::move(processors));
 }
 
-void ComposeFragmentProcessor::emitCode(EmitArgs& args) const {
+void ComposeFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The children chain through their predecessors: the first guy's input might be nil, and each
   // later child reads the previous child's output. The text route threads that through an alias
   // name; the IR route threads the child output value itself.
-  auto& ctx = args.ctx;
   // A compose at the head of a chain has no input color; the text route treats that as white,
   // so the IR names the same constant.
   const size_t last = numChildProcessors() - 1;
-  auto input = emitChild(0, "out0", args, ctx.inputOrWhite());
+  auto input = emitChild(0, "out0", ctx, ctx.inputOrWhite());
   for (size_t i = 1; i < last; ++i) {
-    input = emitChild(i, "out" + std::to_string(i), args, input);
+    input = emitChild(i, "out" + std::to_string(i), ctx, input);
   }
-  ctx.out(emitChild(last, "outLast", args, input));
+  ctx.out(emitChild(last, "outLast", ctx, input));
 }
 
 }  // namespace tgfx

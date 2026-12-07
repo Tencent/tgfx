@@ -28,8 +28,7 @@ PlacementPtr<DiamondGradientLayout> DiamondGradientLayout::Make(BlockAllocator* 
   return allocator->make<DiamondGradientLayout>(matrix);
 }
 
-void DiamondGradientLayout::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void DiamondGradientLayout::emitCode(ShaderCtx& ctx) const {
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
   const auto t = DiamondGradientOp::Emit(ctx, ctx.perspCoord(0));

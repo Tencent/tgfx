@@ -58,8 +58,7 @@ PlacementPtr<FragmentProcessor> RRectInnerShadowFragmentProcessor::Make(
       shadowCoordMatrix, maskCoordMatrix, GetRRectBlurQuadratureCount(maskCornerOverSigma));
 }
 
-void RRectInnerShadowFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void RRectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   const bool highQuadrature = quadratureCount >= 8;
   // The effect's own per-draw constants register here, in the block order the hand-written

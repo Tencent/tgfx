@@ -54,6 +54,6 @@ class TextureGradientColorizer : public FragmentProcessor {
   std::shared_ptr<TextureProxy> gradient;
 
  public:
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

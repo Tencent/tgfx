@@ -27,8 +27,7 @@ PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::M
   return allocator->make<SingleIntervalGradientColorizer>(start, end);
 }
 
-void SingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void SingleIntervalGradientColorizer::emitCode(ShaderCtx& ctx) const {
   const auto t = ctx.input().x();
   auto p = FParameters::declare(ctx.ir);
   ctx.out(SingleGradientColorOp::Emit(ctx, t, p.start, p.end));

@@ -63,7 +63,7 @@ class GlassUDFTentBlurFragmentProcessor : public FragmentProcessor {
     return maxRadius;
   }
 
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
 
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 

@@ -29,7 +29,7 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * Creates a gaussian blur processor that samples the child along the given direction with the

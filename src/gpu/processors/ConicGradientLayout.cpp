@@ -29,9 +29,8 @@ PlacementPtr<ConicGradientLayout> ConicGradientLayout::Make(BlockAllocator* allo
   return allocator->make<ConicGradientLayout>(matrix, bias, scale);
 }
 
-void ConicGradientLayout::emitCode(EmitArgs& args) const {
+void ConicGradientLayout::emitCode(ShaderCtx& ctx) const {
   // The IR route: the angle position through the shared function, splatted to vec4.
-  auto& ctx = args.ctx;
   const auto coord = ctx.perspCoord(0);
   auto p = FParameters::declare(ctx.ir);
   const auto t = ConicGradientOp::Emit(ctx, coord, p.bias, p.scale);

@@ -36,7 +36,7 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   static PlacementPtr<PerlinNoiseFragmentProcessor> Make(

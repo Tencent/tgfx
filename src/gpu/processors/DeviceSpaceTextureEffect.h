@@ -26,7 +26,7 @@ class DeviceSpaceTextureEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   static PlacementPtr<DeviceSpaceTextureEffect> Make(BlockAllocator* allocator,
                                                      std::shared_ptr<TextureProxy> textureProxy,
                                                      const Matrix& uvMatrix);

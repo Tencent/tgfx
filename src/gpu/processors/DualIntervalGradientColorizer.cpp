@@ -45,8 +45,7 @@ PlacementPtr<DualIntervalGradientColorizer> DualIntervalGradientColorizer::Make(
   return allocator->make<DualIntervalGradientColorizer>(scale01, c0, scale23, bias23, threshold);
 }
 
-void DualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void DualIntervalGradientColorizer::emitCode(ShaderCtx& ctx) const {
   const auto t = ctx.input().x();
   auto p = FParameters::declare(ctx.ir);
   ctx.out(DualGradientColorOp::Emit(ctx, t, p.scale01, p.bias01, p.scale23, p.bias23, p.threshold));

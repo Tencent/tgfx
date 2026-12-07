@@ -50,10 +50,9 @@ PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
   return allocator->make<DeviceSpaceTextureEffect>(std::move(textureProxy), uvMatrix);
 }
 
-void DeviceSpaceTextureEffect::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void DeviceSpaceTextureEffect::emitCode(ShaderCtx& ctx) const {
   auto params = FParameters::declare(ctx.ir);
-  const auto& sampler = (*args.textureSamplers)[0];
+  const auto sampler = ctx.samplerHandle(0);
   const auto deviceCoord = DeviceCoordOp::Emit(ctx, params.DeviceCoordMatrix, ctx.fragCoord());
   const auto read = ctx.read(sampler, deviceCoord);
   const auto input = ctx.input();

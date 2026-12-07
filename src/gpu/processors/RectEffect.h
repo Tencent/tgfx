@@ -32,7 +32,7 @@ class RectEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * @param localRect    The rectangle in local space.

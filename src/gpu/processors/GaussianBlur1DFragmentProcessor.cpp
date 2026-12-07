@@ -87,12 +87,12 @@ static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
 // The child evaluation the tap loop runs inside its loop body: one child emission at build time.
 struct TapChildEvaluator {
   const FragmentProcessor* processor = nullptr;
-  FragmentProcessor::EmitArgs* args = nullptr;
+  ShaderCtx* ctx = nullptr;
   size_t childIndex = 0;
   const char* name = nullptr;
 
   Value<Float4> Emit(Value<Float2> tapCoord) const {
-    return processor->emitChildAt(childIndex, name, *args, tapCoord);
+    return processor->emitChildAt(childIndex, name, *ctx, tapCoord);
   }
 };
 
@@ -165,8 +165,7 @@ PlacementPtr<FragmentProcessor> GaussianBlur1DFragmentProcessor::Make(
                                                           stepLength, maxSigma);
 }
 
-void GaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
@@ -183,10 +182,10 @@ void GaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // tap coordinate local the loop updates each iteration, so every sampling mode the child
   // carries (repeat, mirror, mipmap, border) applies per tap without this parent knowing about
   // it.
-  const auto baseCoord = childCoord2D(0, 0, args);
+  const auto baseCoord = ctx.childCoord(0, 0);
   if (baseCoord.valid()) {
-    const auto sum = emitWeightedTapLoop(args.ctx, baseCoord, p.tapStep, p.tapRadius, p.kernelSlot,
-                                         TapChildEvaluator{this, &args, 0, "blurTapChild"});
+    const auto sum = emitWeightedTapLoop(ctx, baseCoord, p.tapStep, p.tapRadius, p.kernelSlot,
+                                         TapChildEvaluator{this, &ctx, 0, "blurTapChild"});
     if (sum.valid()) {
       ctx.out(sum);
       return;

@@ -402,20 +402,20 @@ bool TiledTextureEffect::ShaderModeUsesClamp(TiledTextureEffect::ShaderMode m) {
   return false;
 }
 
-TiledTextureEffect::UniformIds TiledTextureEffect::initUniform(EmitArgs& args,
+TiledTextureEffect::UniformIds TiledTextureEffect::initUniform(ShaderCtx& ctx,
                                                                const TextureView* textureView,
                                                                const Sampling& sampling,
                                                                const bool useClamp[2]) const {
   const auto flags = uniformFlags(sampling, textureView, useClamp);
   UniformIds ids = {};
   if (flags.subset) {
-    ids.subset = FSubsetParameters::declare(args.irBuilder).Subset;
+    ids.subset = FSubsetParameters::declare(ctx.ir).Subset;
   }
   if (flags.clamp) {
-    ids.clamp = FClampParameters::declare(args.irBuilder).Clamp;
+    ids.clamp = FClampParameters::declare(ctx.ir).Clamp;
   }
   if (flags.dimension) {
-    ids.dimensions = FDimensionParameters::declare(args.irBuilder).Dimension;
+    ids.dimensions = FDimensionParameters::declare(ctx.ir).Dimension;
   }
   return ids;
 }
@@ -433,13 +433,13 @@ TiledTextureEffect::UniformFlags TiledTextureEffect::uniformFlags(const Sampling
   return flags;
 }
 
-bool TiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sampler,
+bool TiledTextureEffect::describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
                                            TiledReadDescription* description) const {
   auto textureView = getTextureView();
   if (textureView == nullptr || isStrict() || isAlphaOnly() || hasPerspective()) {
     return false;
   }
-  const auto samplerVar = args.programBuilder->samplerVariable(sampler);
+  const auto samplerVar = ctx.programBuilder->samplerVariable(sampler);
   if (samplerVar.type() != SLType::Texture2DSampler) {
     return false;
   }
@@ -467,7 +467,7 @@ bool TiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sampler
   }
   const bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
                             ShaderModeUsesClamp(sampling.shaderModeY)};
-  const auto ids = initUniform(args, textureView, sampling, useClamp);
+  const auto ids = initUniform(ctx, textureView, sampling, useClamp);
   description->subset = ids.subset;
   description->clamp = ids.clamp;
   description->dimensions = ids.dimensions;
@@ -544,8 +544,7 @@ void TiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   }
 }
 
-void TiledTextureEffect::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // The view is not ready: the read contributes nothing, but the stage still owes its output a
@@ -559,23 +558,17 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
     texCoord = overrideCoord;
   }
   Sampling sampling(textureView, samplerState, subset);
-  const auto& sampler = (*args.textureSamplers)[0];
+  const auto sampler = ctx.samplerHandle(0);
   Value<Float4> textureValue = {};
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
     if (ctx.hasSampler(sampler)) {
-      // The read chain still goes through the raw helpers: no typed texture read exists yet.
-      textureValue = Value<Float4>::Make(
-          ctx.ir,
-          ApplyReadSwizzle(ctx.ir,
-                           ctx.ir->CreateTextureSample(args.samplerValue(sampler),
-                                                       ValueAccess::Id(texCoord), args.outputColor),
-                           args.programBuilder->samplerSwizzle(sampler)));
+      textureValue = ctx.read(sampler, texCoord);
     }
   } else {
     bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
                         ShaderModeUsesClamp(sampling.shaderModeY)};
-    const auto ids = initUniform(args, textureView, sampling, useClamp);
+    const auto ids = initUniform(ctx, textureView, sampling, useClamp);
     const int modeX = AxisModeOf(sampling.shaderModeX);
     const int modeY = AxisModeOf(sampling.shaderModeY);
     // The linear repeat modes need the seam blend whether or not they also carry a mipmap seam,
@@ -711,7 +704,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
       }
       textureValue =
           Value<Float4>::Make(ir, ApplyReadSwizzle(ir, ValueAccess::Id(color),
-                                                   args.programBuilder->samplerSwizzle(sampler)));
+                                                   ctx.programBuilder->samplerSwizzle(sampler)));
     }
   }
   if (textureValue.valid()) {

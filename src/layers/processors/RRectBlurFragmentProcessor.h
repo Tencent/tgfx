@@ -51,7 +51,7 @@ class RRectBlurFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   friend class BlockAllocator;
 
   RRectBlurFragmentProcessor(const Point& halfSizeOverSigma, const Point& cornerOverSigma,

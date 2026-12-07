@@ -245,94 +245,20 @@ class FragmentProcessor : public Processor {
     bool borderPass = false;
   };
 
-  struct EmitArgs {
-    EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
-             std::string outputColor, ValueID inputSubsetValue,
-             const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
-             ProgramIRBuilder* irBuilder = nullptr, ValueID inputValue = INVALID_VALUE_ID,
-             ValueID outputValue = INVALID_VALUE_ID,
-             const std::vector<ValueID>* samplerValues = nullptr, bool isCoverage = false)
-        : fragBuilder(fragBuilder), programBuilder(programBuilder),
-          outputColor(std::move(outputColor)), transformedCoords(transformedCoords),
-          textureSamplers(textureSamplers), inputSubsetValue(inputSubsetValue),
-          irBuilder(irBuilder), inputValue(inputValue), outputValue(outputValue),
-          samplerValues(samplerValues), isCoverage(isCoverage) {
-      ctx.ir = irBuilder;
-      ctx.programBuilder = programBuilder;
-      ctx.rawInput = inputValue;
-      ctx.rawOutput = outputValue;
-      ctx.rawSubset = inputSubsetValue;
-      ctx.rawIsCoverage = isCoverage;
-      ctx.rawCoords = transformedCoords != nullptr ? transformedCoords->data() : nullptr;
-      ctx.rawCoordCount = transformedCoords != nullptr ? transformedCoords->count() : 0;
-      ctx.rawSamplers = textureSamplers != nullptr ? textureSamplers->data() : nullptr;
-      ctx.rawSamplerCount = textureSamplers != nullptr ? textureSamplers->count() : 0;
-      ctx.rawSamplerValues = samplerValues;
-    }
-
-    /**
-     * Interface used to emit code in the shaders.
-     */
-    FragmentShaderBuilder* fragBuilder;
-    ProgramBuilder* programBuilder;
-    /**
-     * A predefined vec4 in the FS in which the stage should place its output color (or coverage).
-     */
-    const std::string outputColor;
-    /**
-     * Fragment shader variables containing the coords computed using each of the
-     * FragmentProcessor's CoordTransforms.
-     */
-    const TransformedCoordVars* transformedCoords;
-    /**
-     * Contains one entry for each Texture of the Processor. These can be passed to the builder to
-     * emit texture reads in the generated code.
-     */
-    const TextureSamplers* textureSamplers;
-    ValueID inputSubsetValue = INVALID_VALUE_ID;
-    ProgramIRBuilder* irBuilder = nullptr;
-    ValueID inputValue = INVALID_VALUE_ID;
-    ValueID outputValue = INVALID_VALUE_ID;
-    /// The coordinate a parent supplies in place of the processor's own first transformed
-    /// coordinate: a blur evaluates its child at each tap of a runtime loop.
-    ValueID coordinateOverride = INVALID_VALUE_ID;
-    const std::vector<ValueID>* samplerValues = nullptr;
-    bool isCoverage = false;
-    /// The one emission surface every processor kind shares. It names the same builder and the same
-    /// values as the fields above, so a processor may read through it while the stage-specific
-    /// views are retired.
-    ShaderCtx ctx = {};
-
-    ValueID samplerValue(SamplerHandle handle) const {
-      if (samplerValues == nullptr || handle.toIndex() >= samplerValues->size()) {
-        return INVALID_VALUE_ID;
-      }
-      return (*samplerValues)[handle.toIndex()];
-    }
-
-    /// Assigns the coordinate override on the raw field and the context together. The context
-    /// copied the field when this object was constructed, so a child emission that writes the raw
-    /// field alone would leave coordOverride() answering with the invalid value.
-    void setCoordinateOverride(ValueID override) {
-      coordinateOverride = override;
-      ctx.rawCoordinateOverride = override;
-    }
-  };
-
   /**
    * Called when the program stage should insert its code into the shaders. The code in each shader
    * will be in its own block ({}) and so locally scoped names will not collide across stages.
    */
-  virtual void emitCode(EmitArgs& args) const = 0;
+  virtual void emitCode(ShaderCtx& ctx) const = 0;
 
   /**
    * Registers and describes this processor's read when the whole read is a shader-tiled texture
    * sample a caller can spell as argument values. The caller switches this processor's name
    * mangling first, so the uniforms land under the names its own setData writes.
    */
-  virtual bool describeTiledRead(EmitArgs& args, SamplerHandle sampler,
+  virtual bool describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
                                  TiledReadDescription* description) const {
-    (void)args;
+    (void)ctx;
     (void)sampler;
     (void)description;
     return false;
@@ -341,21 +267,12 @@ class FragmentProcessor : public Processor {
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;
 
   /**
-   * The IR-aware child emission: same child scoping and mangling as internalEmitChild, plus the
-   * value wiring. inputColorValue is the parent-side value the child's input resolves to;
-   * INVALID_VALUE_ID uses the parent's input value. coordinateOverride replaces the child's own
-   * first transformed coordinate; INVALID_VALUE_ID keeps it. Returns the child's output value id.
+   * The typed child emission: the child's processor scope, its coordinate and sampler slice, its
+   * input alias and its output local all come from the context, and the returned value is the
+   * child's output. An invalid input handle keeps the parent's own input value, and the contract
+   * check runs when the child scope closes.
    */
-  Value<Float4> emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
-                            Value<Float4> inputColor = {},
-                            Value<Float2> coordinateOverride = {}) const;
-
-  /**
-   * The typed child emission: the same child scoping, mangling and value wiring as emitChildIR, with
-   * the input color and the result carried as typed handles. An invalid input handle keeps the
-   * parent's own input value.
-   */
-  Value<Float4> emitChild(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
+  Value<Float4> emitChild(size_t childIndex, std::string debugName, ShaderCtx& ctx,
                           Value<Float4> inputColor = {}) const;
 
   /**
@@ -363,15 +280,8 @@ class FragmentProcessor : public Processor {
    * child's own first transformed coordinate, which is how a parent evaluates one child once per
    * loop iteration. An invalid input handle keeps the parent's own input value.
    */
-  Value<Float4> emitChildAt(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
+  Value<Float4> emitChildAt(size_t childIndex, std::string debugName, ShaderCtx& ctx,
                             Value<Float2> coordinate, Value<Float4> inputColor = {}) const;
-
-  /**
-   * The child's own transformed coordinate at coordIndex, as a float2 value. A coordinate of another
-   * type reports through the builder and yields the invalid handle: a parent that needs the raw
-   * vec2 must not silently take a perspective varying.
-   */
-  Value<Float2> childCoord2D(size_t childIndex, size_t coordIndex, EmitArgs& parentArgs) const;
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
@@ -424,10 +334,6 @@ class FragmentProcessor : public Processor {
   virtual SamplerState onSamplerStateAt(size_t) const {
     return {};
   }
-
-  Value<Float4> internalEmitChild(size_t childIndex, const std::string& outputColor, EmitArgs& args,
-                                  Value<Float4> inputColor = {},
-                                  Value<Float2> coordinateOverride = {}) const;
 
   std::vector<const CoordTransform*> coordTransforms;
 };

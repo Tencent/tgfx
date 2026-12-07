@@ -497,11 +497,22 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   }
   const auto outputValue =
       programIR.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, output);
-  FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), this, output, subsetValue, &coords,
-                                   &textureSamplers, &programIR, inputValue, outputValue,
-                                   &samplerValues, isCoverage);
+  ShaderCtx ctx = {};
+  ctx.ir = &programIR;
+  ctx.programBuilder = this;
+  ctx.rawInput = inputValue;
+  ctx.rawOutput = outputValue;
+  ctx.rawOutputName = output;
+  ctx.rawSubset = subsetValue;
+  ctx.rawIsCoverage = isCoverage;
+  ctx.rawOwner = processor;
+  ctx.rawCoords = coords.data();
+  ctx.rawCoordCount = coords.count();
+  ctx.rawSamplers = textureSamplers.data();
+  ctx.rawSamplerCount = textureSamplers.count();
+  ctx.rawSamplerValues = &samplerValues;
 
-  processor->emitCode(args);
+  processor->emitCode(ctx);
   return {output, outputValue};
 }
 

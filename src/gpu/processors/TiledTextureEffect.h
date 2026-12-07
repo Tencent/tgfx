@@ -114,9 +114,9 @@ class TiledTextureEffect : public FragmentProcessor {
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
 
  public:
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
 
-  bool describeTiledRead(EmitArgs& args, SamplerHandle sampler,
+  bool describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
                          TiledReadDescription* description) const override;
 
  private:
@@ -145,7 +145,7 @@ class TiledTextureEffect : public FragmentProcessor {
 
   static bool ShaderModeUsesClamp(TiledTextureEffect::ShaderMode m);
 
-  UniformIds initUniform(EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
+  UniformIds initUniform(ShaderCtx& ctx, const TextureView* textureView, const Sampling& sampling,
                          const bool useClamp[2]) const;
 
   /// One table per condition: a group is declared and uploaded only while its flag holds. The

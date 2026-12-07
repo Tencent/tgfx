@@ -70,11 +70,10 @@ PlacementPtr<GlassSDFGeometryFragmentProcessor> GlassSDFGeometryFragmentProcesso
   return allocator->make<GlassSDFGeometryFragmentProcessor>(shapeType, params);
 }
 
-void GlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
+void GlassSDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The IR route is the only route: the whole shape computation (SDF, edge band, offset
   // distance, corner compensation, direction blend) lives in the two shared functions, and the
   // compile-time shape choice picks the one this draw uses.
-  auto& ctx = args.ctx;
   auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
   const auto& shapeP0 = p.GlassShapeP0;
@@ -114,8 +113,7 @@ PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcesso
                                                             params, enableEdgeLighting);
 }
 
-void GlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void GlassUDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   const auto maskSampler = ctx.sampler<Texture2D>(0);
   // The edge sampler rides the second slot when edge lighting is enabled; otherwise the mask

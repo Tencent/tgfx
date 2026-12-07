@@ -158,13 +158,12 @@ namespace {
 /// (the RG_88 chroma plane needs it for the following .ra to mean (U, V)).
 struct YUVPlaneReader {
   ShaderCtx* ctx = nullptr;
-  const FragmentProcessor::TextureSamplers* textureSamplers = nullptr;
 
   /// One plane sample into a component of a shared local: the read carries the plane sampler's own
   /// channel selection, and the selected channel lands in the destination's field.
   void Record(size_t samplerIndex, Value<Float2> coordinate, Local<Float3>& base,
               const char* swizzle, const char* field) const {
-    const auto sample = ctx->read((*textureSamplers)[samplerIndex], coordinate);
+    const auto sample = ctx->read(ctx->samplerHandle(samplerIndex), coordinate);
     // The plane layouts name their channels at the call site, so the selection is a runtime
     // spelling: a two-letter one carries two channels into adjacent fields.
     if (swizzle[1] == '\0') {
@@ -175,7 +174,7 @@ struct YUVPlaneReader {
   }
 
   void RecordAlpha(size_t samplerIndex, Value<Float2> coordinate, Local<Float1>& base) const {
-    base.assign(ctx->read((*textureSamplers)[samplerIndex], coordinate).x());
+    base.assign(ctx->read(ctx->samplerHandle(samplerIndex), coordinate).x());
   }
 };
 
@@ -208,8 +207,7 @@ PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* alloca
                                         alphaStart, matrix, args.sampleArea);
 }
 
-void TextureEffect::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void TextureEffect::emitCode(ShaderCtx& ctx) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // emit a transparent color as the output color.
@@ -217,15 +215,15 @@ void TextureEffect::emitCode(EmitArgs& args) const {
     return;
   }
   if (textureView->isYUV()) {
-    emitYUVTextureCode(args);
+    emitYUVTextureCode(ctx);
   } else {
-    emitDefaultTextureCode(args);
+    emitDefaultTextureCode(ctx);
   }
 }
 
-void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
-  if (args.textureSamplers == nullptr || args.textureSamplers->count() == 0) {
+void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
+  const auto textureSampler = ctx.samplerHandle(0);
+  if (!textureSampler.isValid()) {
     // The sampler the processor declares was not registered by the install walk: the tree and
     // the registration disagree, so emit a transparent pixel and report the offending processor
     // instead of dereferencing a missing sampler handle.
@@ -233,7 +231,6 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
          name().c_str(), static_cast<const void*>(getTextureView()));
     return;
   }
-  const auto textureSampler = (*args.textureSamplers)[0];
   auto texCoord = ctx.perspCoord(0);
   const auto overrideCoord = ctx.coordOverride();
   if (overrideCoord.valid()) {
@@ -276,10 +273,8 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   ctx.out(output);
 }
 
-void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   auto yuvTexture = getYUVTexture();
-  auto& textureSamplers = *args.textureSamplers;
   auto texCoord = ctx.perspCoord(0);
   // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
   const auto overrideCoord = ctx.coordOverride();
@@ -297,7 +292,7 @@ void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   // the alpha plane. Every plane write and the operator read share these values.
   auto yuvBase = ctx.local<Float3>();
   auto yuvAlpha = ctx.local<Float1>();
-  const YUVPlaneReader reader{&ctx, &textureSamplers};
+  const YUVPlaneReader reader{&ctx};
   reader.Record(0, finalCoord, yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
     reader.Record(1, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "r", "y");

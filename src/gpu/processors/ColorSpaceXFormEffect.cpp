@@ -42,10 +42,9 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
   return allocator->make<ColorSpaceXformEffect>(std::move(colorXform));
 }
 
-void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
   ColorSpaceXformHelper helper{};
-  helper.emitCode(colorSpaceXformSteps.get(), args.irBuilder);
+  helper.emitCode(colorSpaceXformSteps.get(), ctx.ir);
   if (helper.isNoop()) {
     ctx.out(ctx.inputOrWhite());
     return;

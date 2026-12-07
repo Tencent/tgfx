@@ -55,8 +55,7 @@ PlacementPtr<FragmentProcessor> RRectBlurFragmentProcessor::Make(BlockAllocator*
                                                      GetRRectBlurQuadratureCount(cornerOverSigma));
 }
 
-void RRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void RRectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.

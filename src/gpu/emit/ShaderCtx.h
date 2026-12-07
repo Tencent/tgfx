@@ -260,6 +260,11 @@ class ShaderCtx {
   /// The value a sampler handle resolves to, for a read that composes its own channel selection.
   Value<Texture2D> samplerOf(SamplerHandle handle) const;
 
+  /// The handle of the sampler this stage declared at an index, for a caller that hands the handle
+  /// to something else instead of reading through it here. An index the stage never declared yields
+  /// the invalid handle.
+  SamplerHandle samplerHandle(size_t index) const;
+
   /// Whether the stage registered a value for this sampler handle, whatever its reader type.
   bool hasSampler(SamplerHandle handle) const {
     return rawSamplerValues != nullptr && handle.toIndex() < rawSamplerValues->size() &&
@@ -278,6 +283,20 @@ class ShaderCtx {
   /// The same projection as coord(), minted into a named local so a reader that samples through it
   /// registers a defined value. The two are not interchangeable.
   Value<Float2> perspCoord(size_t index) const;
+
+  /// One of a child's own transformed coordinates, as a float2 value. A coordinate of another type
+  /// reports through the builder and yields the invalid handle: a parent that needs the raw vec2
+  /// must not silently take a perspective varying.
+  Value<Float2> childCoord(size_t childIndex, size_t coordIndex) const;
+
+  /// The same child coordinate projected to 2D: a perspective one divides xy/zz, an affine one
+  /// passes through. A parent that displaces the child's coordinate wants this one.
+  Value<Float2> childProjectedCoord(size_t childIndex, size_t coordIndex) const;
+
+  /// The handle of one of a child's own samplers, for a caller that hands the handle to something
+  /// else instead of reading through it here. An index the child never declared yields the invalid
+  /// handle.
+  SamplerHandle childSamplerHandle(size_t childIndex, size_t samplerIndex) const;
 
   /// The coordinate a parent supplies in place of the processor's own first transformed coordinate.
   /// Optional: a top-level processor has none, and asking yields the invalid handle without a report.
@@ -375,6 +394,12 @@ class ShaderCtx {
   /// Writes the stage's color output the fragment and xfer stages share.
   void out(Value<Float4> color) const;
 
+  /// The name this emission's output local is declared under. A node that records a debug name
+  /// beside its value asks here instead of spelling the stage's output name again.
+  const std::string& outputName() const {
+    return rawOutputName;
+  }
+
   /// Writes the coverage output, splatted to vec4.
   void outCoverage(Value<Float1> coverage) const;
 
@@ -398,14 +423,38 @@ class ShaderCtx {
   /// fragment outputs, and the varying stores above must stay in the vertex stage.
   void toFragment() const;
 
-  // ── Contract ───────────────────────────────────────────────────────────────────────────────
-  /// Records the statement count a child emission starts from, so a later check only reads the
-  /// statements that child appended.
-  size_t markStatements() const;
+  // ── Child emission ─────────────────────────────────────────────────────────────────────────
+  /// One child emission's scope. Entering it pushes the child's processor scope so the names and
+  /// the uniform owners the child registers carry the child's suffix, slices the coordinates and
+  /// the samplers down to the child's own, mints the child's input alias and output local, and
+  /// records the statement mark. Leaving it pops the scope and checks the IR contract: a child that
+  /// returns an output must define it, or the printed body references a value nothing writes.
+  class ChildScope;
 
-  /// Whether any statement from the mark onward writes the value. A child that returns an output
-  /// must define it, or the printed body references a value nothing writes.
-  bool isDefinedSince(size_t mark, ValueID value) const;
+  /// Enters one child emission: the caller emits through the returned scope's context and reads its
+  /// output, and the scope checks the contract when it goes out of scope.
+  ChildScope enterChild(const FragmentProcessor* child, size_t childIndex,
+                        const std::string& outputColor, Value<Float4> inputColor,
+                        Value<Float2> coordinateOverride) const;
+
+  /// A scope that only pushes a child's processor scope, for a call that registers names and
+  /// uniforms under the child without emitting it. Describing a child's read is the one such call.
+  class ProcessorScope {
+   public:
+    ProcessorScope(const ProcessorScope&) = delete;
+    ProcessorScope& operator=(const ProcessorScope&) = delete;
+
+    ~ProcessorScope();
+
+   private:
+    friend class ShaderCtx;
+    explicit ProcessorScope(ProgramBuilder* programBuilder);
+
+    ProgramBuilder* programBuilder_ = nullptr;
+  };
+
+  /// Pushes the child's processor scope for the lifetime of the returned object.
+  ProcessorScope processorScope(const FragmentProcessor* child) const;
 
   // ── Failure ────────────────────────────────────────────────────────────────────────────────
   /// Whether the emission already failed. A processor checks this once at its end instead of
@@ -429,22 +478,74 @@ class ShaderCtx {
   /// adds no node, so a format that needs no selection reads unchanged.
   Value<Float4> ReadSample(ValueID sampler, Value<Float2> coord, const Swizzle& swizzle) const;
 
+  /// Records the statement count a child emission starts from, so a later check only reads the
+  /// statements that child appended.
+  size_t markStatements() const;
+
+  /// Whether any statement from the mark onward writes the value.
+  bool isDefinedSince(size_t mark, ValueID value) const;
+
+  /// A child's own coordinate slice, or null when the child or the index is out of range.
+  const CoordValue* ChildCoords(size_t childIndex, size_t* count) const;
+
+  /// A child's own sampler slice, or null when the child or the index is out of range.
+  const SamplerHandle* ChildSamplers(size_t childIndex, size_t* count) const;
+
   /// The raw facts the accessors read. They are private because a processor reads a coordinate, not
   /// a value id: the stage's argument struct fills them in place and no processor writes them.
   ValueID rawInput = INVALID_VALUE_ID;
   ValueID rawInputCoverage = INVALID_VALUE_ID;
   ValueID rawOutput = INVALID_VALUE_ID;
+  std::string rawOutputName = {};
   ValueID rawColorOutput = INVALID_VALUE_ID;
   ValueID rawCoverageOutput = INVALID_VALUE_ID;
   ValueID rawSubset = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
   bool rawIsCoverage = false;
+  /// The processor whose coordinates and samplers the two arrays below belong to. A child slice is
+  /// found by walking this processor's subtree, so the owner travels with the arrays.
+  const FragmentProcessor* rawOwner = nullptr;
   const CoordValue* rawCoords = nullptr;
   size_t rawCoordCount = 0;
   const SamplerHandle* rawSamplers = nullptr;
   size_t rawSamplerCount = 0;
   const std::vector<ValueID>* rawSamplerValues = nullptr;
   SamplerHandle destinationSampler = {};
+};
+
+/// The scope one child emission runs in. It holds a whole context, so it is defined here rather
+/// than inside the class: a nested class cannot name the enclosing type before that type is
+/// complete.
+class ShaderCtx::ChildScope {
+ public:
+  ChildScope(const ChildScope&) = delete;
+  ChildScope& operator=(const ChildScope&) = delete;
+
+  ~ChildScope();
+
+  /// The context the child emits through.
+  ShaderCtx& ctx() {
+    return child_;
+  }
+
+  /// The child's output value.
+  Value<Float4> output() const {
+    return output_;
+  }
+
+ private:
+  friend class ShaderCtx;
+  ChildScope(ShaderCtx child, Value<Float4> output, const FragmentProcessor* childProcessor,
+             size_t childIndex, size_t mark);
+
+  /// Reports the contract breach when the child appended no statement that writes its output.
+  void VerifyChildDefined() const;
+
+  ShaderCtx child_ = {};
+  Value<Float4> output_ = {};
+  const FragmentProcessor* childProcessor_ = nullptr;
+  size_t childIndex_ = 0;
+  size_t mark_ = 0;
 };
 
 }  // namespace tgfx

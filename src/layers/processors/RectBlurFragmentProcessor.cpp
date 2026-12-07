@@ -40,8 +40,7 @@ PlacementPtr<FragmentProcessor> RectBlurFragmentProcessor::Make(BlockAllocator* 
   return allocator->make<RectBlurFragmentProcessor>(halfSizeOverSigma, color, coordMatrix);
 }
 
-void RectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void RectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.

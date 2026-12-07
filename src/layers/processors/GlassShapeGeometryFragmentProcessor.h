@@ -101,7 +101,7 @@ class GlassShapeGeometryFragmentProcessor : public FragmentProcessor {
 class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProcessor {
  public:
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
   friend class BlockAllocator;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<GlassSDFGeometryFragmentProcessor> Make(BlockAllocator* allocator,
@@ -192,7 +192,7 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
   bool enableEdgeLighting = false;
 
  public:
-  void emitCode(EmitArgs& args) const override;
+  void emitCode(ShaderCtx& ctx) const override;
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;

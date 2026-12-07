@@ -64,25 +64,18 @@ GlassUDFTentBlurFragmentProcessor::GlassUDFTentBlurFragmentProcessor(
   }
 }
 
-void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
-  if (args.textureSamplers == nullptr || args.transformedCoords == nullptr) {
-    ctx.fail("the UDF tent blur has no samplers or coordinates");
-    return;
-  }
-  auto childSamplers = args.textureSamplers->childInputs(0);
-  auto childCoords = args.transformedCoords->childInputs(0);
+void GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto* child = childProcessor(0);
-  if (child == nullptr || child->numChildProcessors() != 0 || childSamplers.count() != 1 ||
-      childCoords.count() < 1 ||
-      Value<Float2>::Make(ctx.ir, childCoords[0].value()).valid() == false) {
+  if (child == nullptr || child->numChildProcessors() != 0) {
     ctx.fail("the UDF tent blur child input is not a single vec2 texture read");
     return;
   }
-  const auto sampler = childSamplers[0];
-  const auto texCoord = Value<Float2>::Make(ctx.ir, childCoords[0].value());
-  if (!texCoord.valid()) {
-    ctx.fail("the UDF tent blur sampler or coordinate has no IR value");
+  const auto sampler = ctx.childSamplerHandle(0, 0);
+  const auto texCoord = ctx.childCoord(0, 0);
+  // The kernel reads one sampler of one child: a second sampler means the source is not the single
+  // texture read the kernel takes.
+  if (!sampler.isValid() || ctx.childSamplerHandle(0, 1).isValid() || !texCoord.valid()) {
+    ctx.fail("the UDF tent blur child input is not a single vec2 texture read");
     return;
   }
   // The kernel reads the radius and the step.
@@ -99,10 +92,9 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   // seam blend are applied at every merged tap. That is the only form the kernel takes. A source
   // whose sampling those functions cannot describe (mipmaps, a nearest border, a strict or
   // alpha-only read) is refused: reading it as a bare texture would silently drop its sampling.
-  args.fragBuilder->onBeforeChildProcEmitCode(child);
+  auto childScope = ctx.processorScope(child);
   FragmentProcessor::TiledReadDescription tiled = {};
-  const bool described = child->describeTiledRead(args, childSamplers[0], &tiled);
-  args.fragBuilder->onAfterChildProcEmitCode();
+  const bool described = child->describeTiledRead(ctx, sampler, &tiled);
   const bool plainRead = described && tiled.plainRead;
   const bool tiledRead = described && !tiled.plainRead;
   if (!plainRead && !tiledRead) {

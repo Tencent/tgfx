@@ -57,8 +57,7 @@ PlacementPtr<TextureGrainFragmentProcessor> TextureGrainFragmentProcessor::Make(
       std::move(source), std::move(originalSource), std::move(noise), params, sourceAlphaOnly);
 }
 
-void TextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   auto p = FParameters::declare(ir);
 
@@ -68,28 +67,26 @@ void TextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
 
   DEBUG_ASSERT(numChildProcessors() == (params.preserveInputAlpha ? 3 : 2));
   auto noiseIndex = numChildProcessors() - 1;
-  const auto noiseColor = emitChild(noiseIndex, "textureGrainNoise", args, white);
+  const auto noiseColor = emitChild(noiseIndex, "textureGrainNoise", ctx, white);
 
   // The noise's own red and green channels scale the radius into a per-axis offset, and the child's
   // coordinate moves by the sum of the two scaled axes. The child keeps its own transform, so the
   // override carries that coordinate plus the offset rather than replacing it.
   const auto grainOffset = p.Radius * noiseColor.xy();
   const auto childOffset = grainOffset.x() * p.OffsetX + grainOffset.y() * p.OffsetY;
-  const auto childCoords = args.transformedCoords->childInputs(0);
-  const auto displacedCoord =
-      Value<Float2>::Make(ctx.ir, ProjectCoord2D(ctx.ir, childCoords[0])) + childOffset;
+  const auto displacedCoord = ctx.childProjectedCoord(0, 0) + childOffset;
 
   const auto input = ctx.inputOrWhite();
   if (!params.preserveInputAlpha) {
-    const auto displaced = emitChildAt(0, "textureGrainDisplaced", args, displacedCoord, white);
+    const auto displaced = emitChildAt(0, "textureGrainDisplaced", ctx, displacedCoord, white);
     ctx.out(sourceAlphaOnly ? displaced.aaaa() * input : displaced * input.aaaa());
     return;
   }
 
   // The original and displaced samples use separate child instances because emitting one child
   // twice would re-declare its uniforms under the same mangled names.
-  const auto original = emitChild(0, "textureGrainOriginal", args, white);
-  const auto displaced = emitChildAt(1, "textureGrainDisplaced", args, displacedCoord, white);
+  const auto original = emitChild(0, "textureGrainOriginal", ctx, white);
+  const auto displaced = emitChildAt(1, "textureGrainDisplaced", ctx, displacedCoord, white);
   // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
   // fragments instead of returning from main with an undefined fragment output.
   const auto originalAlpha = original.aaaa();

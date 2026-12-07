@@ -44,12 +44,12 @@ namespace {
 // The child evaluation the tap loop runs inside its loop body: one child emission at build time.
 struct TapChildEvaluator {
   const FragmentProcessor* processor = nullptr;
-  FragmentProcessor::EmitArgs* args = nullptr;
+  ShaderCtx* ctx = nullptr;
   size_t childIndex = 0;
   const char* name = nullptr;
 
   Value<Float4> Emit(Value<Float2> tapCoord) const {
-    return processor->emitChildAt(childIndex, name, *args, tapCoord);
+    return processor->emitChildAt(childIndex, name, *ctx, tapCoord);
   }
 };
 
@@ -106,8 +106,7 @@ PlacementPtr<FragmentProcessor> GaussianBlur2DFragmentProcessor::Make(
                                                           origin);
 }
 
-void GaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto* ir = ctx.ir;
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; the
   // table registers them in the block order the hand-written registration used.
@@ -118,14 +117,14 @@ void GaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   // kernel slots are this processor's own uniforms, so the weight calls take them as arguments.
   // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
   // origin alone is a constant, so a loop based on it would sample one texel everywhere.
-  const auto childCoord = childCoord2D(0, 0, args);
+  const auto childCoord = ctx.childCoord(0, 0);
   if (!childCoord.valid()) {
     return;
   }
   const auto baseCoord = childCoord + p.Origin;
   const auto sum =
-      emitWeightedTapLoop2D(args.ctx, p.RadiusX, p.RadiusY, p.StepX, p.StepY, baseCoord, p.KernelX,
-                            p.KernelY, TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
+      emitWeightedTapLoop2D(ctx, p.RadiusX, p.RadiusY, p.StepX, p.StepY, baseCoord, p.KernelX,
+                            p.KernelY, TapChildEvaluator{this, &ctx, 0, "blur2DTapChild"});
   if (sum.valid()) {
     ctx.out(sum);
     return;

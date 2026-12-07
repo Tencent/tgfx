@@ -99,8 +99,7 @@ PlacementPtr<UnrolledBinaryGradientColorizer> UnrolledBinaryGradientColorizer::M
       Rect::MakeLTRB(thresholds[4], thresholds[5], thresholds[6], 0.0));
 }
 
-void UnrolledBinaryGradientColorizer::emitCode(EmitArgs& args) const {
-  auto& ctx = args.ctx;
+void UnrolledBinaryGradientColorizer::emitCode(ShaderCtx& ctx) const {
   // The scale and bias slots are two vec4 arrays the table declares in full. The shader clamps its
   // interval index to intervalCount - 1, so a slot past the count is never selected and the zero
   // the upload leaves in it is exactly what the old "declare only up to the count, substitute zero

@@ -19,6 +19,7 @@
 #include "gpu/processors/FragmentProcessor.h"
 #include "ComposeFragmentProcessor.h"
 #include "core/utils/Log.h"
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "tgfx/core/Image.h"
@@ -155,107 +156,26 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
   onSetData(vertexUniformData, fragmentUniformData);
 }
 
-Value<Float4> FragmentProcessor::internalEmitChild(size_t childIndex,
-                                                   const std::string& outputColor, EmitArgs& args,
-                                                   Value<Float4> inputColor,
-                                                   Value<Float2> coordinateOverride) const {
-  auto fragBuilder = args.fragBuilder;
-  const auto childProc = childProcessor(childIndex);
-  fragBuilder->onBeforeChildProcEmitCode(childProc);  // call first so mangleString is updated
-  auto programInfo = fragBuilder->getProgramInfo();
-
-  TransformedCoordVars coordVars = args.transformedCoords->childInputs(childIndex);
-  TextureSamplers textureSamplers = args.textureSamplers->childInputs(childIndex);
-
-  // A non-default input becomes a local minted after onBeforeChildProcEmitCode(), so its mangled
-  // name is unique to the child. The local must carry the parent-side value: without the
-  // assignment the IR printer sees an unresolved name (the text route's aliasValue did this job
-  // before).
-  ValueID childInputValue = args.inputValue;
-  if (inputColor.valid()) {
-    std::string inputName = "_childInput";
-    inputName += programInfo->getMangledSuffix(childProc);
-    auto childInput = args.ctx.namedLocal<Float4>(inputName);
-    childInput.assign(inputColor);
-    childInputValue = ValueAccess::Id(childInput.value());
-  }
-  // The interned lookup dedupes by name: when the parent already registered this name (the
-  // chain's output value), the child's store lands on that exact value instead of minting a
-  // same-named twin the registry never sees.
-  const auto irChildOutputValue = ValueAccess::Id(args.ctx.namedLocal<Float4>(outputColor).value());
-  EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
-                     &coordVars, &textureSamplers, args.irBuilder, childInputValue,
-                     irChildOutputValue, args.samplerValues);
-  childArgs.setCoordinateOverride(coordinateOverride.valid() ? ValueAccess::Id(coordinateOverride)
-                                                             : INVALID_VALUE_ID);
-  childProcessor(childIndex)->emitCode(childArgs);
-
-  fragBuilder->onAfterChildProcEmitCode();
-  return Value<Float4>::Make(args.irBuilder, irChildOutputValue);
-}
-
-Value<Float4> FragmentProcessor::emitChildIR(size_t childIndex, std::string outputColor,
-                                             EmitArgs& args, Value<Float4> inputColor,
-                                             Value<Float2> coordinateOverride) const {
-  auto fragBuilder = args.fragBuilder;
-  auto programInfo = fragBuilder->getProgramInfo();
-  outputColor.append(programInfo->getMangledSuffix(this));
-  // Only the statements this child appended can define its output; scanning the whole program
-  // would also match a statement some unrelated processor wrote.
-  const auto statementsBefore = args.ctx.markStatements();
-  const auto childOutput =
-      internalEmitChild(childIndex, outputColor, args, inputColor, coordinateOverride);
-  // The IR contract: a child that returns an output value must define it, or the printed body
-  // references a value nothing writes and the stage silently draws nothing.
-  if (childOutput.valid() &&
-      !args.ctx.isDefinedSince(statementsBefore, ValueAccess::Id(childOutput))) {
-    const auto* child = childProcessor(childIndex);
-    const auto& ir = args.irBuilder->IR();
-    const std::string outputName = ValueAccess::Id(childOutput) < ir.values.size()
-                                       ? ir.values[ValueAccess::Id(childOutput)].debugName
-                                       : std::string();
-    const std::string childName = child != nullptr ? child->name() : "?";
-    LOGE("IRContract: child %zu '%s' never defines its output '%s' (id=%u)", childIndex,
-         childName.c_str(), outputName.c_str(), ValueAccess::Id(childOutput));
-  }
-  return childOutput;
-}
-
 Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugName,
-                                           EmitArgs& parentArgs, Value<Float4> inputColor) const {
-  if (parentArgs.irBuilder == nullptr) {
-    return Value<Float4>();
-  }
-  return emitChildIR(childIndex, std::move(debugName), parentArgs, inputColor);
+                                          ShaderCtx& ctx, Value<Float4> inputColor) const {
+  return emitChildAt(childIndex, std::move(debugName), ctx, {}, inputColor);
 }
 
 Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
-                                             EmitArgs& parentArgs, Value<Float2> coordinate,
-                                             Value<Float4> inputColor) const {
-  if (parentArgs.irBuilder == nullptr) {
+                                            ShaderCtx& ctx, Value<Float2> coordinate,
+                                            Value<Float4> inputColor) const {
+  if (ctx.ir == nullptr || ctx.programBuilder == nullptr) {
     return Value<Float4>();
   }
-  return emitChildIR(childIndex, std::move(debugName), parentArgs, inputColor, coordinate);
-}
-
-Value<Float2> FragmentProcessor::childCoord2D(size_t childIndex, size_t coordIndex,
-                                              EmitArgs& parentArgs) const {
-  auto& ctx = parentArgs.ctx;
-  if (ctx.ir == nullptr) {
-    return Value<Float2>();
+  const auto* child = childProcessor(childIndex);
+  if (child == nullptr) {
+    ctx.fail("child processor");
+    return Value<Float4>();
   }
-  if (childIndex >= numChildProcessors() || parentArgs.transformedCoords == nullptr) {
-    ctx.fail("child transformed coordinate");
-    return Value<Float2>();
-  }
-  const auto childCoords = parentArgs.transformedCoords->childInputs(childIndex);
-  if (coordIndex >= childCoords.count()) {
-    ctx.fail("child transformed coordinate");
-    return Value<Float2>();
-  }
-  // The wrapper checks the coordinate's declared width, so a coordinate that is not a vec2 fails
-  // here instead of being read as one.
-  return Value<Float2>::Make(ctx.ir, childCoords[coordIndex].value());
+  debugName.append(ctx.programBuilder->getProgramInfo()->getMangledSuffix(this));
+  auto scope = ctx.enterChild(child, childIndex, debugName, inputColor, coordinate);
+  child->emitCode(scope.ctx());
+  return scope.output();
 }
 
 }  // namespace tgfx
