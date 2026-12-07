@@ -19,7 +19,6 @@
 #pragma once
 
 #include <cstdint>
-#include "tgfx/core/Rect.h"
 
 namespace tgfx {
 
@@ -36,8 +35,6 @@ static constexpr bool TILE_PERF_LOG_ENABLED = true;
  * are kept by the logger itself, so callers only fill the environment that explains them.
  */
 struct TilePerfFrameInfo {
-  const void* displayList = nullptr;
-  const void* root = nullptr;
   float zoomScale = 1.0f;
   int updateMode = 0;
   bool budgetEnabled = false;
@@ -130,28 +127,6 @@ class TilePerformanceLog {
    */
   static void LogCapture(bool required, int rects, int width, int height, float rasterScale,
                          double ms);
-
-  /**
-   * Appends a [DirtyLayer] line when a layer invalidates its content or transform, so a frame with
-   * required dirty patches can be traced back to the layers that caused them.
-   * @param kind "content" or "transform".
-   * @param name the layer name, or an empty string.
-   * @param bounds the layer render bounds, in global coordinates.
-   * @param layer the layer address, for grouping repeated invalidations of the same layer.
-   * @param root the root layer address, which links the line to the display list it belongs to.
-   */
-  static void LogLayerInvalidation(const char* kind, const char* name, const Rect& bounds,
-                                   const void* layer, const void* root);
-
-  /**
-   * Appends a [DirtyFrame] line with the number and union of the dirty regions a frame received.
-   * @param regions the number of dirty regions.
-   * @param unionRect the union of the regions, in layer coordinates.
-   * @param displayList the display list that rendered the frame.
-   * @param root the root layer address of that display list.
-   */
-  static void LogDirtyFrame(int regions, const Rect& unionRect, const void* displayList,
-                            const void* root);
 
   /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
