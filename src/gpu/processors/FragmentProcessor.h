@@ -265,15 +265,15 @@ class FragmentProcessor : public Processor {
                textureSamplers != nullptr ? textureSamplers->count() : 0, samplerValues) {
       ctx.ir = irBuilder;
       ctx.programBuilder = programBuilder;
-      ctx.input = inputValue;
-      ctx.output = outputValue;
-      ctx.subset = inputSubsetValue;
-      ctx.isCoverage = isCoverage;
-      ctx.coords = transformedCoords != nullptr ? transformedCoords->data() : nullptr;
-      ctx.coordCount = transformedCoords != nullptr ? transformedCoords->count() : 0;
-      ctx.samplers = textureSamplers != nullptr ? textureSamplers->data() : nullptr;
-      ctx.samplerCount = textureSamplers != nullptr ? textureSamplers->count() : 0;
-      ctx.samplerValues = samplerValues;
+      ctx.rawInput = inputValue;
+      ctx.rawOutput = outputValue;
+      ctx.rawSubset = inputSubsetValue;
+      ctx.rawIsCoverage = isCoverage;
+      ctx.rawCoords = transformedCoords != nullptr ? transformedCoords->data() : nullptr;
+      ctx.rawCoordCount = transformedCoords != nullptr ? transformedCoords->count() : 0;
+      ctx.rawSamplers = textureSamplers != nullptr ? textureSamplers->data() : nullptr;
+      ctx.rawSamplerCount = textureSamplers != nullptr ? textureSamplers->count() : 0;
+      ctx.rawSamplerValues = samplerValues;
     }
 
     /**
@@ -326,7 +326,7 @@ class FragmentProcessor : public Processor {
     void setCoordinateOverride(ValueID override) {
       coordinateOverride = override;
       emit.setCoordinateOverride(override);
-      ctx.coordinateOverride = override;
+      ctx.rawCoordinateOverride = override;
     }
   };
 

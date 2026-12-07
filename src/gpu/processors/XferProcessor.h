@@ -49,9 +49,9 @@ class XferProcessor : public Processor {
       this->outputValue = outputValue;
       ctx.ir = irBuilder;
       ctx.programBuilder = programBuilder;
-      ctx.input = inputColorValue;
-      ctx.inputCoverage = inputCoverageValue;
-      ctx.output = outputValue;
+      ctx.rawInput = inputColorValue;
+      ctx.rawInputCoverage = inputCoverageValue;
+      ctx.rawOutput = outputValue;
     }
     ValueID samplerValue(SamplerHandle handle) const {
       if (samplerValues == nullptr || handle.toIndex() >= samplerValues->size()) {

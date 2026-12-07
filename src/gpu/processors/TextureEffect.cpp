@@ -231,8 +231,7 @@ void TextureEffect::emitCode(EmitArgs& args) const {
 }
 
 void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto programBuilder = args.programBuilder;
+  auto& ctx = args.ctx;
   if (args.textureSamplers == nullptr || args.textureSamplers->count() == 0) {
     // The sampler the processor declares was not registered by the install walk: the tree and
     // the registration disagree, so emit a transparent pixel and report the offending processor
@@ -241,78 +240,47 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
          name().c_str(), static_cast<const void*>(getTextureView()));
     return;
   }
-  auto& textureSampler = (*args.textureSamplers)[0];
-  auto texCoord = e.perspCoord(0);
-  const auto overrideCoord = e.coordOverride();
-  if (overrideCoord.id() != INVALID_VALUE_ID) {
+  const auto textureSampler = (*args.textureSamplers)[0];
+  auto texCoord = ctx.perspCoord(0);
+  const auto overrideCoord = ctx.coordOverride();
+  if (overrideCoord.valid()) {
     texCoord = overrideCoord;
   }
-  Value<Float4> subset = {};
+  auto subset = Value<Float4>();
   if (needSubset()) {
-    subset = FSubsetParameters::declare(e.ir).Subset;
+    subset = FSubsetParameters::declare(ctx.ir).Subset;
   }
   const auto strictSubset =
-      SrcRectConstraint::Strict == constraint ? e.strictSubset() : Value<Float4>();
+      SrcRectConstraint::Strict == constraint ? ctx.strictSubset() : Value<Float4>();
   // The clamps are composed before the read, strict first and then the draw subset, the order the
-  // text route applied them. The sample itself only ever sees the final coordinate. The read chain
-  // still goes through the raw helpers: no typed texture read exists yet.
-  const auto finalCoord = Value<Float2>::Make(
-      e.ir, ClampToSubsetsIR(e.ir, texCoord.id(), strictSubset.id(), subset.id()));
-  bool recorded = false;
-  const auto readValue = Value<Float4>::Make(
-      e.ir,
-      ApplyReadSwizzle(
-          e.ir, ReadTextureIR(e.ir, finalCoord.id(), args.samplerValue(textureSampler), &recorded),
-          programBuilder->samplerSwizzle(textureSampler)));
-  if (readValue.id() == INVALID_VALUE_ID) {
-    return;
-  }
+  // text route applied them. The sample itself only ever sees the final coordinate.
+  const auto finalCoord = ctx.clampToSubsets(texCoord, strictSubset, subset);
+  const auto readValue = ctx.read(textureSampler, finalCoord);
   if (alphaStart == Point::Zero()) {
     // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
     // IR must record the same call or the printed body skips the modulation entirely.
     auto result = readValue;
-    if (args.inputValue != INVALID_VALUE_ID) {
-      result = textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(e.ir, readValue, e.input())
-                                           : MulAlphaOp::Emit(e.ir, readValue, e.input());
+    if (ctx.hasInput()) {
+      result = textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ctx.ir, readValue, ctx.input())
+                                           : MulAlphaOp::Emit(ctx.ir, readValue, ctx.input());
     }
-    e.out(result);
-    return;
-  }
-  const auto alphaStartValue = FAlphaStartParameters::declare(e.ir).AlphaStart;
-  const auto alphaSampler = args.samplerValue(textureSampler);
-  const auto coordValue =
-      finalCoord.id() != INVALID_VALUE_ID && alphaStartValue.id() != INVALID_VALUE_ID
-          ? Value<Float2>::Make(e.ir, e.ir->CreateBinary(IRBinaryOp::Add, finalCoord.id(),
-                                                         alphaStartValue.id(), "alphaVertexColor"))
-          : Value<Float2>();
-  if (alphaSampler == INVALID_VALUE_ID || coordValue.id() == INVALID_VALUE_ID) {
-    e.ir->MarkFailed("the alpha texture coordinate could not be recorded");
+    ctx.out(result);
     return;
   }
   // The alpha plane lives in the same texture, so the read carries the same channel selection the
   // color read does.
-  const auto alphaSample = Value<Float4>::Make(
-      e.ir,
-      ApplyReadSwizzle(e.ir, e.ir->CreateTextureSample(alphaSampler, coordValue.id(), "alphaRead"),
-                       programBuilder->samplerSwizzle(textureSampler)));
+  const auto alphaSample =
+      ctx.read(textureSampler, finalCoord + FAlphaStartParameters::declare(ctx.ir).AlphaStart);
   // The combine lives in one call: both reads clamp into range, and the color premultiplies by
   // the alpha plane's red channel.
-  auto output = RGBAAACombineOp::Emit(e.ir, readValue, alphaSample);
-  if (output.id() == INVALID_VALUE_ID) {
-    e.ir->MarkFailed("the alpha modulation could not be recorded");
-    return;
-  }
+  auto output = RGBAAACombineOp::Emit(ctx.ir, readValue, alphaSample);
   // The paint's input modulation applies once, after the alpha plane has premultiplied the color.
   // Only the store: assigning the result back into 'color' first would make the stored expression
   // read the already-premultiplied rgb and multiply by the alpha plane twice.
-  if (args.inputValue != INVALID_VALUE_ID) {
-    output = MulAlphaOp::Emit(e.ir, output, e.input());
-    if (output.id() == INVALID_VALUE_ID) {
-      e.ir->MarkFailed("the input modulation of the RGBAAA color could not be recorded");
-      return;
-    }
+  if (ctx.hasInput()) {
+    output = MulAlphaOp::Emit(ctx.ir, output, ctx.input());
   }
-  e.out(output);
+  ctx.out(output);
 }
 
 void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {

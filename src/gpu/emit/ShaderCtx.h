@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include "gpu/SamplerHandle.h"
+#include "gpu/Swizzle.h"
 #include "gpu/SLType.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/ir/CoordValue.h"
@@ -29,8 +30,11 @@
 
 namespace tgfx {
 
+class FragmentProcessor;
+class GeometryProcessor;
 class ProgramBuilder;
 class ShaderVar;
+class XferProcessor;
 
 /// One emission's typed surface. A processor that reads its inputs through the accessors below and
 /// writes its outputs through out() / outColor() / outCoverage() names no value id, no type
@@ -91,11 +95,23 @@ class ShaderCtx {
   /// own; every other accessor returns the declared width.
   Value<Float2> coordAttribute(const ShaderVar& var) const;
 
-  /// One sampler the stage declared, typed as the 2D reader.
+  /// One sampler the stage declared, typed as the reader its texture format needs.
   Value<Texture2D> sampler(size_t index) const;
+  Value<Texture2DRect> samplerRect(size_t index) const;
+  Value<TextureExternal> samplerExternal(size_t index) const;
 
   /// One texture read at the coordinate, with the sampler's channel selection applied.
   Value<Float4> read(Value<Texture2D> sampler, Value<Float2> coord) const;
+  Value<Float4> read(Value<Texture2DRect> sampler, Value<Float2> coord) const;
+  Value<Float4> read(Value<TextureExternal> sampler, Value<Float2> coord) const;
+
+  /// The same read through a sampler handle the stage declared, with its channel selection applied.
+  /// A processor that samples one texture at several coordinates names the handle once. The reader
+  /// follows the sampler's registered type, so one call serves every texture format.
+  Value<Float4> read(SamplerHandle handle, Value<Float2> coord) const;
+
+  /// The value a sampler handle resolves to, for a read that composes its own channel selection.
+  Value<Texture2D> samplerOf(SamplerHandle handle) const;
 
   /// The subset clamps that precede a texture read: the strict constraint first, then the draw
   /// subset. The coordinate passes through when neither applies.
@@ -116,6 +132,21 @@ class ShaderCtx {
 
   /// The strict subset a geometry processor published. Optional, like coordOverride().
   Value<Float4> strictSubset() const;
+
+  /// Whether the chain hands this processor an input color. A processor that modulates through the
+  /// input asks here instead of comparing a value id.
+  bool hasInput() const {
+    return rawInput != INVALID_VALUE_ID;
+  }
+
+  /// The input color. A missing value reports through the builder and yields the invalid handle.
+  Value<Float4> input() const;
+
+  /// The input color, or the constant vec4(1) when this processor starts a chain.
+  Value<Float4> inputOrWhite() const;
+
+  /// The fragment's framebuffer coordinate, xy.
+  Value<Float2> fragCoord() const;
 
   // ── Constants ──────────────────────────────────────────────────────────────────────────────
   /// The constant vec4(0) an absent optional takes.
@@ -161,27 +192,36 @@ class ShaderCtx {
   /// Records a failure reason. The first reason wins, so the earliest fault stays the reported one.
   void fail(std::string reason) const;
 
-  /// The raw facts the accessors read. The fields stay public because a stage's argument struct
-  /// fills them in place; no processor writes them.
-  ValueID input = INVALID_VALUE_ID;
-  ValueID inputCoverage = INVALID_VALUE_ID;
-  ValueID output = INVALID_VALUE_ID;
-  ValueID colorOutput = INVALID_VALUE_ID;
-  ValueID coverageOutput = INVALID_VALUE_ID;
-  ValueID subset = INVALID_VALUE_ID;
-  ValueID coordinateOverride = INVALID_VALUE_ID;
-  ValueID destinationColor = INVALID_VALUE_ID;
-  bool isCoverage = false;
-  const CoordValue* coords = nullptr;
-  size_t coordCount = 0;
-  const SamplerHandle* samplers = nullptr;
-  size_t samplerCount = 0;
-  const std::vector<ValueID>* samplerValues = nullptr;
-
  private:
+  friend class FragmentProcessor;
+  friend class GeometryProcessor;
+  friend class XferProcessor;
+  friend class ProgramBuilder;
+
   /// The name the emitter declares an interface value under. A driver that mangles names wins; a
   /// context built without one takes the name as written.
   std::string MangleName(const std::string& name) const;
+
+  /// One sample node with the channel selection a format needs applied over it. An identity swizzle
+  /// adds no node, so a format that needs no selection reads unchanged.
+  Value<Float4> ReadSample(ValueID sampler, Value<Float2> coord, const Swizzle& swizzle) const;
+
+  /// The raw facts the accessors read. They are private because a processor reads a coordinate, not
+  /// a value id: the stage's argument struct fills them in place and no processor writes them.
+  ValueID rawInput = INVALID_VALUE_ID;
+  ValueID rawInputCoverage = INVALID_VALUE_ID;
+  ValueID rawOutput = INVALID_VALUE_ID;
+  ValueID rawColorOutput = INVALID_VALUE_ID;
+  ValueID rawCoverageOutput = INVALID_VALUE_ID;
+  ValueID rawSubset = INVALID_VALUE_ID;
+  ValueID rawCoordinateOverride = INVALID_VALUE_ID;
+  ValueID rawDestinationColor = INVALID_VALUE_ID;
+  bool rawIsCoverage = false;
+  const CoordValue* rawCoords = nullptr;
+  size_t rawCoordCount = 0;
+  const SamplerHandle* rawSamplers = nullptr;
+  size_t rawSamplerCount = 0;
+  const std::vector<ValueID>* rawSamplerValues = nullptr;
 };
 
 }  // namespace tgfx

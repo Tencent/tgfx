@@ -124,21 +124,104 @@ Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
 }
 
 Value<Texture2D> ShaderCtx::sampler(size_t index) const {
-  if (ir == nullptr || samplers == nullptr || index >= samplerCount || samplerValues == nullptr ||
-      samplers[index].toIndex() >= samplerValues->size()) {
+  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount || rawSamplerValues == nullptr ||
+      rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
     if (ir != nullptr) {
       ir->ReportMissing("sampler value");
     }
     return {};
   }
-  return Value<Texture2D>::Make(ir, (*samplerValues)[samplers[index].toIndex()]);
+  return Value<Texture2D>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
 }
 
 Value<Float4> ShaderCtx::read(Value<Texture2D> sampler, Value<Float2> coord) const {
+  return ReadSample(sampler.id(), coord, Swizzle::RGBA());
+}
+
+Value<Texture2DRect> ShaderCtx::samplerRect(size_t index) const {
+  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
+      rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
+    if (ir != nullptr) {
+      ir->ReportMissing("sampler value");
+    }
+    return {};
+  }
+  return Value<Texture2DRect>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
+}
+
+Value<TextureExternal> ShaderCtx::samplerExternal(size_t index) const {
+  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
+      rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
+    if (ir != nullptr) {
+      ir->ReportMissing("sampler value");
+    }
+    return {};
+  }
+  return Value<TextureExternal>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
+}
+
+Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord,
+                                    const Swizzle& swizzle) const {
   if (ir == nullptr) {
     return {};
   }
-  return Value<Float4>::Make(ir, ir->CreateTextureSample(sampler.id(), coord.id(), ""));
+  const auto sample = ir->CreateTextureSample(sampler, coord.id(), "");
+  if (sample == INVALID_VALUE_ID) {
+    return {};
+  }
+  // A format that needs no channel selection adds no node, so an identity swizzle reads unchanged.
+  if (swizzle != Swizzle::RGBA()) {
+    return Value<Float4>::Make(ir, ir->CreateSwizzle(sample, swizzle.c_str()));
+  }
+  return Value<Float4>::Make(ir, sample);
+}
+
+Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
+  if (ir == nullptr || rawSamplerValues == nullptr || handle.toIndex() >= rawSamplerValues->size()) {
+    if (ir != nullptr) {
+      ir->ReportMissing("sampler value");
+    }
+    return {};
+  }
+  const auto id = (*rawSamplerValues)[handle.toIndex()];
+  if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
+    ir->ReportMissing("sampler value");
+    return {};
+  }
+  // A sampler is registered under the type its texture format needs, so a reader that assumes the
+  // 2D reader rejects the rect and external ones instead of sampling them through the wrong type.
+  if (ir->IR().values[id].type != SLType::Texture2DSampler) {
+    ir->MarkFailed("the sampler is not a 2D texture sampler");
+    return {};
+  }
+  return Value<Texture2D>::Make(ir, id);
+}
+
+Value<Float4> ShaderCtx::read(Value<Texture2DRect> sampler, Value<Float2> coord) const {
+  return ReadSample(sampler.id(), coord, Swizzle::RGBA());
+}
+
+Value<Float4> ShaderCtx::read(Value<TextureExternal> sampler, Value<Float2> coord) const {
+  return ReadSample(sampler.id(), coord, Swizzle::RGBA());
+}
+
+Value<Float4> ShaderCtx::read(SamplerHandle handle, Value<Float2> coord) const {
+  if (ir == nullptr || rawSamplerValues == nullptr || handle.toIndex() >= rawSamplerValues->size()) {
+    if (ir != nullptr) {
+      ir->ReportMissing("sampler value");
+    }
+    return {};
+  }
+  const auto id = (*rawSamplerValues)[handle.toIndex()];
+  if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
+    ir->ReportMissing("sampler value");
+    return {};
+  }
+  // The reader follows the sampler's registered type: a rect or external texture needs its own
+  // reader, and the handle carries no type for the caller to state.
+  const auto swizzle = programBuilder != nullptr ? programBuilder->samplerSwizzle(handle)
+                                                 : Swizzle::RGBA();
+  return ReadSample(id, coord, swizzle);
 }
 
 Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> strictSubset,
@@ -151,39 +234,66 @@ Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> stric
 }
 
 Value<Float2> ShaderCtx::coord(size_t index) const {
-  if (ir == nullptr || coords == nullptr || index >= coordCount) {
+  if (ir == nullptr || rawCoords == nullptr || index >= rawCoordCount) {
     if (ir != nullptr) {
       ir->ReportMissing("transformed coordinate");
     }
     return {};
   }
-  return Value<Float2>::Make(ir, ProjectCoord2D(ir, coords[index]));
+  return Value<Float2>::Make(ir, ProjectCoord2D(ir, rawCoords[index]));
 }
 
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
-  if (ir == nullptr || coords == nullptr || index >= coordCount) {
+  if (ir == nullptr || rawCoords == nullptr || index >= rawCoordCount) {
     if (ir != nullptr) {
       ir->ReportMissing("transformed coordinate");
     }
     return {};
   }
-  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, coords[index]));
+  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, rawCoords[index]));
 }
 
 Value<Float2> ShaderCtx::coordOverride() const {
   // An optional value: a top-level processor has none, and asking for it is not a fault.
-  if (ir == nullptr || coordinateOverride == INVALID_VALUE_ID) {
+  if (ir == nullptr || rawCoordinateOverride == INVALID_VALUE_ID) {
     return {};
   }
-  return Value<Float2>::Make(ir, coordinateOverride);
+  return Value<Float2>::Make(ir, rawCoordinateOverride);
 }
 
 Value<Float4> ShaderCtx::strictSubset() const {
   // An optional value: a draw that published no strict subset is not a fault.
-  if (ir == nullptr || subset == INVALID_VALUE_ID) {
+  if (ir == nullptr || rawSubset == INVALID_VALUE_ID) {
     return {};
   }
-  return Value<Float4>::Make(ir, subset);
+  return Value<Float4>::Make(ir, rawSubset);
+}
+
+Value<Float4> ShaderCtx::input() const {
+  if (ir == nullptr || rawInput == INVALID_VALUE_ID) {
+    if (ir != nullptr) {
+      ir->ReportMissing("input value");
+    }
+    return {};
+  }
+  return Value<Float4>::Make(ir, rawInput);
+}
+
+Value<Float4> ShaderCtx::inputOrWhite() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  if (rawInput != INVALID_VALUE_ID) {
+    return Value<Float4>::Make(ir, rawInput);
+  }
+  return one();
+}
+
+Value<Float2> ShaderCtx::fragCoord() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float2>::Make(ir, FragCoordXY(ir));
 }
 
 Value<Float4> ShaderCtx::zero() const {
@@ -249,33 +359,33 @@ void ShaderCtx::out(Value<Float4> color) const {
   if (ir == nullptr) {
     return;
   }
-  if (output == INVALID_VALUE_ID) {
+  if (rawOutput == INVALID_VALUE_ID) {
     ir->ReportMissing("output value");
     return;
   }
-  ir->StoreOutput(output, color);
+  ir->StoreOutput(rawOutput, color);
 }
 
 void ShaderCtx::outCoverage(Value<Float1> coverage) const {
   if (ir == nullptr) {
     return;
   }
-  if (coverageOutput == INVALID_VALUE_ID) {
+  if (rawCoverageOutput == INVALID_VALUE_ID) {
     ir->ReportMissing("coverage output value");
     return;
   }
-  ir->StoreOutput(coverageOutput, Value<Float4>::Make(ir, Splat4(ir, coverage.id())));
+  ir->StoreOutput(rawCoverageOutput, Value<Float4>::Make(ir, Splat4(ir, coverage.id())));
 }
 
 void ShaderCtx::outCoverage4(Value<Float4> coverage) const {
   if (ir == nullptr) {
     return;
   }
-  if (coverageOutput == INVALID_VALUE_ID) {
+  if (rawCoverageOutput == INVALID_VALUE_ID) {
     ir->ReportMissing("coverage output value");
     return;
   }
-  ir->StoreOutput(coverageOutput, coverage);
+  ir->StoreOutput(rawCoverageOutput, coverage);
 }
 
 void ShaderCtx::position(Value<Float4> clipSpace) const {
