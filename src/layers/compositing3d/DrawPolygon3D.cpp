@@ -59,15 +59,14 @@ static void CollectSplitPoints(const std::vector<Vec3>& points, const Vec3& star
   }
 }
 
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                             int depth, int sequenceIndex, float alpha, bool antiAlias)
-    : _depth(depth), _sequenceIndex(sequenceIndex), _alpha(alpha), _antiAlias(antiAlias),
-      _layer(layer), _localBounds(localBounds), _matrix(matrix) {
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& geometryBounds,
+                             const Matrix3D& matrix, int depth, int sequenceIndex)
+    : _depth(depth), _sequenceIndex(sequenceIndex), _layer(layer), _localBounds(localBounds) {
   Vec3 corners[4] = {
-      Vec3(localBounds.left, localBounds.top, 0.0f),
-      Vec3(localBounds.right, localBounds.top, 0.0f),
-      Vec3(localBounds.right, localBounds.bottom, 0.0f),
-      Vec3(localBounds.left, localBounds.bottom, 0.0f),
+      Vec3(geometryBounds.left, geometryBounds.top, 0.0f),
+      Vec3(geometryBounds.right, geometryBounds.top, 0.0f),
+      Vec3(geometryBounds.right, geometryBounds.bottom, 0.0f),
+      Vec3(geometryBounds.left, geometryBounds.bottom, 0.0f),
   };
 
   // Caller guarantees that vertices after transformation do not intersect the observer's z-plane.
@@ -79,41 +78,10 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix
   constructNormal();
 }
 
-std::unique_ptr<DrawPolygon3D> DrawPolygon3D::forPass(const Matrix3D& matrix, float alpha,
-                                                      bool antiAlias, float contentScale,
-                                                      const Point& renderOrigin, float baseScale,
-                                                      const Point& baseOrigin) const {
-  if (!_isSplit) {
-    return std::make_unique<DrawPolygon3D>(_layer, _localBounds, matrix, _depth, _sequenceIndex,
-                                           alpha, antiAlias);
-  }
-  if (contentScale == baseScale && renderOrigin.x == baseOrigin.x &&
-      renderOrigin.y == baseOrigin.y) {
-    // Keep cached geometry bit-identical when this pass already uses the same compositor space.
-    return std::unique_ptr<DrawPolygon3D>(new DrawPolygon3D(
-        _layer, _localBounds, matrix, _points, _normal, _depth, _sequenceIndex, alpha, antiAlias));
-  }
-  DEBUG_ASSERT(!FloatNearlyZero(baseScale));
-  auto ratio = contentScale / baseScale;
-  std::vector<Vec3> points = {};
-  points.reserve(_points.size());
-  for (const auto& point : _points) {
-    points.emplace_back(ratio * (point.x + baseOrigin.x) - renderOrigin.x,
-                        ratio * (point.y + baseOrigin.y) - renderOrigin.y, point.z);
-  }
-  auto polygon = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(_layer, _localBounds, matrix, std::move(points), Vec3(0, 0, 1), _depth,
-                        _sequenceIndex, alpha, antiAlias));
-  polygon->constructNormal();
-  return polygon;
-}
-
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                             std::vector<Vec3> points, const Vec3& normal, int depth,
-                             int sequenceIndex, float alpha, bool antiAlias)
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, std::vector<Vec3> points,
+                             const Vec3& normal, int depth, int sequenceIndex)
     : _points(std::move(points)), _normal(normal), _depth(depth), _sequenceIndex(sequenceIndex),
-      _isSplit(true), _alpha(alpha), _antiAlias(antiAlias), _layer(layer),
-      _localBounds(localBounds), _matrix(matrix) {
+      _isSplit(true), _layer(layer), _localBounds(localBounds) {
 }
 
 // Computes the normal by averaging cross products of opposite vertex pairs from the first vertex.
@@ -227,13 +195,11 @@ void DrawPolygon3D::splitAnother(std::unique_ptr<DrawPolygon3D> polygon,
                      frontBegin, &backPoints);
 
   *front = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
-                        std::move(frontPoints), polygon->_normal, polygon->_depth,
-                        polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, std::move(frontPoints),
+                        polygon->_normal, polygon->_depth, polygon->_sequenceIndex));
   *back = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
-                        std::move(backPoints), polygon->_normal, polygon->_depth,
-                        polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, std::move(backPoints),
+                        polygon->_normal, polygon->_depth, polygon->_sequenceIndex));
 
   DEBUG_ASSERT((*front)->_points.size() >= 3);
   DEBUG_ASSERT((*back)->_points.size() >= 3);
@@ -243,15 +209,16 @@ bool DrawPolygon3D::isFacingPositiveZ() const {
   return _normal.z > 0.0f;
 }
 
-std::vector<Quad> DrawPolygon3D::toQuads() const {
+std::vector<Quad> DrawPolygon3D::toQuads(const std::vector<Vec3>& points,
+                                         const Matrix3D& matrix) const {
   std::vector<Quad> quads;
-  size_t n = _points.size();
+  size_t n = points.size();
   if (n < 3) {
     DEBUG_ASSERT(false);
     return quads;
   }
   Matrix3D inverseMatrix;
-  if (!_matrix.invert(&inverseMatrix)) {
+  if (!matrix.invert(&inverseMatrix)) {
     DEBUG_ASSERT(false);
     return quads;
   }
@@ -259,7 +226,7 @@ std::vector<Quad> DrawPolygon3D::toQuads() const {
   // Project all 3D points to 2D local space
   std::vector<Point> localPoints;
   localPoints.reserve(n);
-  for (const auto& point : _points) {
+  for (const auto& point : points) {
     localPoints.push_back(ProjectPoint(inverseMatrix, point));
   }
 
@@ -285,14 +252,6 @@ std::vector<Quad> DrawPolygon3D::toQuads() const {
                                      localPoints[n - 1]));
   }
   return quads;
-}
-
-float DrawPolygon3D::rasterAlpha() const {
-  return (_layer != nullptr && _layer->allowsGroupOpacity()) ? 1.0f : _alpha;
-}
-
-float DrawPolygon3D::compositeAlpha() const {
-  return (_layer != nullptr && _layer->allowsGroupOpacity()) ? _alpha : 1.0f;
 }
 
 }  // namespace tgfx

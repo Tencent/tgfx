@@ -26,7 +26,10 @@ const FragmentSequence* FragmentSequenceCache::find(const Layer* root) const {
 }
 
 void FragmentSequenceCache::store(const Layer* root, FragmentSequence sequence) {
-  _sequences.try_emplace(root, std::move(sequence));
+  auto result = _sequences.try_emplace(root, std::move(sequence));
+  if (result.second) {
+    ++_storeCount;
+  }
 }
 
 }  // namespace tgfx

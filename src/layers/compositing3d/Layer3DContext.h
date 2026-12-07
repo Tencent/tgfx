@@ -19,6 +19,8 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include "layers/compositing3d/FragmentSequenceCache.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/Matrix3D.h"
@@ -89,10 +91,25 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
    * Each node is rasterized by invoking Layer::drawLayer (or Layer::drawContour for opaque mode)
    * with args.render3DContext pointing at this context, so drawChildren can detect the 3D
    * raster context and avoid double-drawing descendants that are themselves registered nodes.
+   * @param sequence An optional sequence from an earlier pass in this render. If null, the context
+   * builds a sequence and exposes it through takeBuiltSequence().
    */
-  virtual void finishAndDrawTo(const DrawArgs& args, Canvas* canvas) = 0;
+  virtual void finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
+                               const FragmentSequence* sequence) = 0;
+
+  /**
+   * Moves the sequence built by finishAndDrawTo() to the caller. Returns nullopt when the context
+   * reused an external sequence or does not build one.
+   */
+  std::optional<FragmentSequence> takeBuiltSequence() {
+    return std::move(_builtSequence);
+  }
 
  protected:
+  void setBuiltSequence(FragmentSequence sequence) {
+    _builtSequence.emplace(std::move(sequence));
+  }
+
   // Emits one descriptor per layer that should participate in 3D compositing. Subclasses push
   // it onto their own _pendingNodes container.
   virtual void emitNode(Layer* layer, const Rect& localBounds, const Matrix3D& transform,
@@ -107,6 +124,7 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
   LayerDrawFunc _drawFunc = nullptr;
   Layer* _rootLayer = nullptr;
+  std::optional<FragmentSequence> _builtSequence = std::nullopt;
 
  private:
   void collectNodes(Layer* layer, const Matrix3D& transform, float alpha, int depth);

@@ -58,15 +58,13 @@ class Context3DCompositor {
   /**
    * Adds a polygon for compositing. Geometry only — the layer's image is not produced here.
    * @param layer The layer this polygon represents (used as image cache key during traversal).
-   * @param localBounds Full layer-local bounds used to derive the polygon's corners. BSP ordering
-   * must not depend on the render viewport.
-   * @param matrix The 3D transformation applied to the local-space corners.
+   * @param localBounds Full layer-local bounds used as the original rectangle for AA edges.
+   * @param geometryBounds Layer-local bounds used to derive the polygon's corners.
+   * @param matrix The 3D transformation applied to the geometry bounds.
    * @param depth The depth level in the layer tree (used for sorting coplanar polygons).
-   * @param alpha The layer alpha for transparency.
-   * @param antiAlias Whether to enable edge antialiasing when MSAA is unavailable.
    */
-  void addPolygon(Layer* layer, const Rect& localBounds, const Matrix3D& matrix, int depth,
-                  float alpha, bool antiAlias);
+  void addPolygon(Layer* layer, const Rect& localBounds, const Rect& geometryBounds,
+                  const Matrix3D& matrix, int depth);
 
   /**
    * Builds the BSP tree from added polygons and returns fragments in back-to-front paint order.
@@ -78,8 +76,13 @@ class Context3DCompositor {
 
   /**
    * Draws a single fragment (returned by prepareTraversal) with its supplied raster image.
+   * @param points Fragment points in this pass's compositor space.
+   * @param matrix This pass's local-to-compositor transform.
+   * @param rasterBounds Layer-local rect covered by the supplied raster image.
+   * @param alpha Alpha to apply during compositing for this pass.
    */
-  void drawPolygon(const DrawPolygon3D* polygon, const Rect& rasterBounds,
+  void drawPolygon(const DrawPolygon3D* polygon, const std::vector<Vec3>& points,
+                   const Matrix3D& matrix, const Rect& rasterBounds, float alpha,
                    const std::shared_ptr<Image>& image);
 
   /**
@@ -106,8 +109,9 @@ class Context3DCompositor {
   std::shared_ptr<Image> flushToImage();
 
  private:
-  void drawQuads(const DrawPolygon3D* polygon, const Rect& rasterBounds,
-                 const std::shared_ptr<Image>& image, const std::vector<Quad>& subQuads);
+  void drawQuads(const DrawPolygon3D* polygon, const Matrix3D& matrix, const Rect& rasterBounds,
+                 float alpha, const std::shared_ptr<Image>& image,
+                 const std::vector<Quad>& subQuads);
 
   int _width = 0;
   int _height = 0;

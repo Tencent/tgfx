@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <unordered_map>
 #include <vector>
 #include "DrawPolygon3D.h"
@@ -46,9 +47,14 @@ class FragmentSequenceCache {
   // Stores the sequence a pass built for root. The first sequence for a root wins.
   void store(const Layer* root, FragmentSequence sequence);
 
+  size_t storeCount() const {
+    return _storeCount;
+  }
+
  private:
   // References to unordered_map values remain stable while nested contexts insert other sequences.
   std::unordered_map<const Layer*, FragmentSequence> _sequences = {};
+  size_t _storeCount = 0;
 };
 
 }  // namespace tgfx

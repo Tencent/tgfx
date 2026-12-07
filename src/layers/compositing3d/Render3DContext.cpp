@@ -26,7 +26,6 @@
 #include "core/utils/MathExtra.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/BackgroundSource.h"
-#include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
@@ -80,6 +79,43 @@ static Rect PolygonScreenBounds(const DrawPolygon3D* polygon) {
   return Rect::MakeLTRB(left, top, right, bottom);
 }
 
+static Vec3 TransformFragmentPoint(const Vec3& point, float ratio, const Point& baseOrigin,
+                                   const Point& renderOrigin) {
+  return Vec3(ratio * (point.x + baseOrigin.x) - renderOrigin.x,
+              ratio * (point.y + baseOrigin.y) - renderOrigin.y, point.z);
+}
+
+static Rect PolygonScreenBounds(const DrawPolygon3D* polygon, float ratio, const Point& baseOrigin,
+                                const Point& renderOrigin) {
+  const auto& points = polygon->points();
+  DEBUG_ASSERT(!points.empty());
+  auto first = TransformFragmentPoint(points.front(), ratio, baseOrigin, renderOrigin);
+  auto left = first.x;
+  auto top = first.y;
+  auto right = left;
+  auto bottom = top;
+  for (const auto& point : points) {
+    auto transformed = TransformFragmentPoint(point, ratio, baseOrigin, renderOrigin);
+    left = std::min(left, transformed.x);
+    top = std::min(top, transformed.y);
+    right = std::max(right, transformed.x);
+    bottom = std::max(bottom, transformed.y);
+  }
+  return Rect::MakeLTRB(left, top, right, bottom);
+}
+
+static std::vector<Vec3> TransformFragmentPoints(const DrawPolygon3D* polygon, float ratio,
+                                                 const Point& baseOrigin,
+                                                 const Point& renderOrigin) {
+  const auto& points = polygon->points();
+  std::vector<Vec3> transformed = {};
+  transformed.reserve(points.size());
+  for (const auto& point : points) {
+    transformed.push_back(TransformFragmentPoint(point, ratio, baseOrigin, renderOrigin));
+  }
+  return transformed;
+}
+
 }  // namespace
 
 std::atomic<size_t> Render3DContext::_sequenceBuildCount = {0};
@@ -106,7 +142,8 @@ void Render3DContext::emitNode(Layer* layer, const Rect& localBounds, const Matr
   _subtreeNeedsBackdrop = _subtreeNeedsBackdrop || hasBackgroundStyle;
 }
 
-void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
+void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
+                                      const FragmentSequence* sequence) {
   DEBUG_ASSERT(!FloatNearlyZero(_contentScale));
   if (_pendingNodes.empty() || args.context == nullptr) {
     return;
@@ -124,10 +161,6 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     RasterInfo rasterInfo = {};
     bool hasRasterInfo = false;
   };
-  const FragmentSequence* sequence = nullptr;
-  if (args.crossPassCache != nullptr && _rootLayer != nullptr) {
-    sequence = args.crossPassCache->fragmentSequences.find(_rootLayer);
-  }
   std::unordered_map<Layer*, PassNodeState> passNodes;
   passNodes.reserve(_pendingNodes.size());
   for (const auto& node : _pendingNodes) {
@@ -151,43 +184,25 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
       // when that pass's visible footprint is contained by this build footprint.
       auto geometryBounds =
           passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : node.localBounds;
-      _compositor->addPolygon(node.layer, geometryBounds, localToCompositor, node.depth, node.alpha,
-                              node.antialiasing);
+      _compositor->addPolygon(node.layer, node.localBounds, geometryBounds, localToCompositor,
+                              node.depth);
     }
   }
 
   const std::vector<const DrawPolygon3D*>* preparedFragments = nullptr;
-  std::vector<std::unique_ptr<DrawPolygon3D>> passPolygons = {};
   const bool usingSequence = sequence != nullptr;
-  if (usingSequence) {
-    passPolygons.reserve(sequence->fragments.size());
-    auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
-    for (const auto& fragment : sequence->fragments) {
-      auto nodeIt = passNodes.find(fragment.layer());
-      if (nodeIt == passNodes.end() || !nodeIt->second.hasRasterInfo) {
-        passPolygons.emplace_back();
-        continue;
-      }
-      const auto& passNode = nodeIt->second;
-      passPolygons.push_back(
-          fragment.forPass(passNode.localToCompositor, passNode.pendingNode->alpha,
-                           passNode.pendingNode->antialiasing, _contentScale, renderOrigin,
-                           sequence->baseScale, sequence->baseOrigin));
-    }
-  } else {
+  if (!usingSequence) {
     preparedFragments = &_compositor->prepareTraversal();
     _sequenceBuildCount.fetch_add(1, std::memory_order_relaxed);
-    if (args.crossPassCache != nullptr && _rootLayer != nullptr) {
-      FragmentSequence builtSequence = {};
-      builtSequence.baseScale = _contentScale;
-      builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
-      builtSequence.fragments.reserve(preparedFragments->size());
-      for (const auto* fragment : *preparedFragments) {
-        DEBUG_ASSERT(fragment != nullptr);
-        builtSequence.fragments.push_back(*fragment);
-      }
-      args.crossPassCache->fragmentSequences.store(_rootLayer, std::move(builtSequence));
+    FragmentSequence builtSequence = {};
+    builtSequence.baseScale = _contentScale;
+    builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
+    builtSequence.fragments.reserve(preparedFragments->size());
+    for (const auto* fragment : *preparedFragments) {
+      DEBUG_ASSERT(fragment != nullptr);
+      builtSequence.fragments.push_back(*fragment);
     }
+    setBuiltSequence(std::move(builtSequence));
   }
 
   // BackgroundBlur dispatches inside the subtree see two layers of backdrop: outer-canvas content
@@ -233,10 +248,11 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   }
   DrawArgs leafArgs = args;
 
-  const size_t fragmentCount = usingSequence ? passPolygons.size() : preparedFragments->size();
+  const size_t fragmentCount =
+      usingSequence ? sequence->fragments.size() : preparedFragments->size();
   for (size_t fragmentIndex = 0; fragmentIndex < fragmentCount; ++fragmentIndex) {
     const auto* fragment =
-        usingSequence ? passPolygons[fragmentIndex].get() : (*preparedFragments)[fragmentIndex];
+        usingSequence ? &sequence->fragments[fragmentIndex] : (*preparedFragments)[fragmentIndex];
     if (fragment == nullptr) {
       continue;
     }
@@ -250,16 +266,33 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     // pass expects. Plain layers keep the shared cache for cheap re-use across split fragments.
     auto bgIt = layerHasBackgroundStyle.find(layer);
     bool perFragmentRaster = bgIt != layerHasBackgroundStyle.end() && bgIt->second;
-    float rasterAlpha = fragment->rasterAlpha();
+    const auto& passNode = nodeIt->second;
+    const auto& pendingNode = *passNode.pendingNode;
+    // Alpha is recomputed for this pass because capture and consume can start from different roots.
+    auto groupOpacity = layer->allowsGroupOpacity();
+    float rasterAlpha = groupOpacity ? 1.0f : pendingNode.alpha;
+    float compositeAlpha = groupOpacity ? pendingNode.alpha : 1.0f;
     auto worldIt = layerLocalToWorld.find(layer);
     Matrix localToWorld = worldIt != layerLocalToWorld.end() ? worldIt->second : Matrix::I();
-    auto fragmentBounds = PolygonScreenBounds(fragment);
+    std::vector<Vec3> transformedPoints = {};
+    const std::vector<Vec3>* points = &fragment->points();
+    Rect fragmentBounds = {};
+    if (usingSequence) {
+      auto ratio = _contentScale / sequence->baseScale;
+      auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
+      fragmentBounds = PolygonScreenBounds(fragment, ratio, sequence->baseOrigin, renderOrigin);
+      transformedPoints =
+          TransformFragmentPoints(fragment, ratio, sequence->baseOrigin, renderOrigin);
+      points = &transformedPoints;
+    } else {
+      fragmentBounds = PolygonScreenBounds(fragment);
+    }
     if (!fragmentBounds.intersect(compositorViewport)) {
       // This target cannot display the fragment, so it records no raster or snapshot. The stable
       // fragment index keeps the snapshots of all other fragments aligned.
       continue;
     }
-    const RasterInfo& info = nodeIt->second.rasterInfo;
+    const RasterInfo& info = passNode.rasterInfo;
     leafArgs.backgroundFragmentIndex = static_cast<uint32_t>(fragmentIndex + 1);
     auto blendMode = layer->blendMode();
     std::shared_ptr<Image> image;
@@ -279,7 +312,8 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     if (image == nullptr) {
       continue;
     }
-    _compositor->drawPolygon(fragment, info.visibleLocal, image);
+    _compositor->drawPolygon(fragment, *points, passNode.localToCompositor, info.visibleLocal,
+                             compositeAlpha, image);
   }
 
   auto contextImage = _compositor->flushToImage();

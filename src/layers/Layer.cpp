@@ -1836,7 +1836,17 @@ void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const 
   }
 
   newContext->addLayer(this, matrix3D, alpha, drawFunc);
-  newContext->finishAndDrawTo(args, canvas);
+  const FragmentSequence* sequence = nullptr;
+  if (args.crossPassCache != nullptr) {
+    sequence = args.crossPassCache->fragmentSequences.find(this);
+  }
+  newContext->finishAndDrawTo(args, canvas, sequence);
+  if (args.crossPassCache != nullptr && sequence == nullptr) {
+    auto builtSequence = newContext->takeBuiltSequence();
+    if (builtSequence.has_value()) {
+      args.crossPassCache->fragmentSequences.store(this, std::move(*builtSequence));
+    }
+  }
 }
 
 bool Layer::drawChild(const DrawArgs& args, Canvas* canvas, Layer* child, float alpha,

@@ -46,7 +46,8 @@ class Render3DContext : public Layer3DContext {
                   float contentScale, std::shared_ptr<ColorSpace> colorSpace,
                   const std::vector<Rect>* styleSourceRects);
 
-  void finishAndDrawTo(const DrawArgs& args, Canvas* canvas) override;
+  void finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
+                       const FragmentSequence* sequence) override;
 
  private:
   struct PendingNode {

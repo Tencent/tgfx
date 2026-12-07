@@ -45,7 +45,8 @@ void Opaque3DContext::emitNode(Layer* layer, const Rect& localBounds, const Matr
   _pendingNodes.push_back(node);
 }
 
-void Opaque3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
+void Opaque3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
+                                      const FragmentSequence* /*sequence*/) {
   DEBUG_ASSERT(!FloatNearlyZero(_contentScale));
   if (_pendingNodes.empty()) {
     return;
