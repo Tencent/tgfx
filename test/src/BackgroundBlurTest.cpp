@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <vector>
 #include "layers/BackgroundSnapshotMap.h"
+#include "layers/BackgroundSource.h"
 #include "layers/CaptureCulling.h"
 #include "layers/RootLayer.h"
 #include "layers/compositing3d/FragmentSequenceCache.h"
@@ -3674,6 +3675,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
     auto map = list.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)},
                                        list.getViewMatrix(), nullptr);
     ASSERT_NE(map, nullptr);
+    // The I06 stage, tilted rectangle and panel produce three BSP fragments.
+    constexpr size_t ExpectedFragmentCount = 3;
     const SplitFragmentBlurScene* scenes[] = {&firstScene, &secondScene};
     for (auto* scene : scenes) {
       auto& panel = scene->panel;
@@ -3683,7 +3686,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
       BackgroundSnapshotKey aggregateKey{panel.get(), panel->layerStyles().front().get()};
       ASSERT_TRUE(map->snapshotDispatchCounts.find(aggregateKey) !=
                   map->snapshotDispatchCounts.end());
-      EXPECT_GT(map->snapshotDispatchCounts[aggregateKey], 1u);
+      EXPECT_EQ(map->snapshotDispatchCounts[aggregateKey], ExpectedFragmentCount);
       size_t fragmentKeys = 0;
       for (const auto& snapshot : map->snapshots) {
         if (snapshot.first.layer == panel.get() &&
@@ -3692,9 +3695,28 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
           ++fragmentKeys;
         }
       }
-      EXPECT_GT(fragmentKeys, 1u);
+      EXPECT_EQ(fragmentKeys, ExpectedFragmentCount);
     }
   });
+}
+
+TGFX_TEST(BackgroundBlurTest, FragmentSequenceSurvivesDownsampledCapture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 2048, 256);
+  ASSERT_NE(surface, nullptr);
+
+  auto source = BackgroundSource::Make(context, Rect::MakeWH(2048, 256), 0, 0, Matrix::I(),
+                                       surface->colorSpace());
+  ASSERT_NE(source, nullptr);
+  EXPECT_LT(source->surfaceScale(), 1.0f);
+
+  const std::vector<float> zoomSteps = {1.0f};
+  auto direct = RenderFragmentBlur(surface.get(), 1.0f, false, zoomSteps);
+  auto tiled = RenderFragmentBlur(surface.get(), 1.0f, true, zoomSteps);
+  EXPECT_GT(CountPixelsDifferentFrom(direct.pixels, 0), 1000u);
+  EXPECT_LT(CountDifferentPixelsBeyond(direct.pixels, tiled.pixels, 2), 6000u);
 }
 
 TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
