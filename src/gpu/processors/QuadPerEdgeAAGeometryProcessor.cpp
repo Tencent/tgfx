@@ -103,7 +103,7 @@ void QuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniformData
 
 static Value<Float2> TransformSubsetCorner(const ShaderCtx& ctx, Value<Float2> corner,
                                            Value<Float3x3> matrix, bool hasPerspective) {
-  const auto transformed = matrix * ctx.vec3(corner, ctx.constant(1.0f));
+  const auto transformed = matrix * ctx.construct<Float3>(corner, ctx.constant(1.0f));
   if (!hasPerspective) {
     return transformed.xy();
   }
@@ -117,7 +117,7 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     // The fallback is the transform matrix itself; only the uv-less case registers its own.
     auto matrix = transformMatrix;
     if (uvCoord.empty()) {
-      matrix = args.ctx.vertexUniform3x3(TEX_SUBSET_MATRIX);
+      matrix = args.ctx.vertexUniform<Float3x3>(TEX_SUBSET_MATRIX);
     }
     const auto subsetValue = args.ctx.attribute<Float4>(ShaderVar(subset));
     if (!subsetValue.valid()) {
@@ -126,9 +126,9 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     const auto leftTop = TransformSubsetCorner(args.ctx, subsetValue.xy(), matrix, hasPerspective);
     const auto rightBottom =
         TransformSubsetCorner(args.ctx, subsetValue.zw(), matrix, hasPerspective);
-    const auto corners = args.ctx.vec4(leftTop, rightBottom);
+    const auto corners = args.ctx.construct<Float4>(leftTop, rightBottom);
     const auto normalized =
-        args.ctx.vec4(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
+        args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
     const auto varying = args.ctx.varying<Float4>("vTexSubset", true);
     args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(normalized));
     *args.outputSubsetValue = ValueAccess::Id(varying);

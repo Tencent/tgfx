@@ -38,6 +38,21 @@ class ProgramBuilder;
 class Varying;
 class XferProcessor;
 
+/// What one construct operand contributes: whether it is a typed value at all, and how many
+/// components it supplies. Only a Value<Tag> is an operand, so anything else supplies nothing and
+/// fails the width check its call site carries.
+template <typename T>
+struct ConstructOperand {
+  static constexpr bool IS_VALUE = false;
+  static constexpr size_t WIDTH = 0;
+};
+
+template <typename Tag>
+struct ConstructOperand<Value<Tag>> {
+  static constexpr bool IS_VALUE = true;
+  static constexpr size_t WIDTH = SLTypeComponentCount(TagTraits<Tag>::kType);
+};
+
 /// One emission's typed surface. A processor that reads its inputs through the accessors below and
 /// writes its outputs through out() / outColor() / outCoverage() names no value id, no type
 /// spelling and no IR enum: every concept of the IR layer stays behind this class.
@@ -115,13 +130,32 @@ class ShaderCtx {
   Value<Float2> affineVarying(const std::string& name) const;
   Value<Float3> perspVarying(const std::string& name) const;
 
-  /// The program-level uniform of the tag's type a name declares, such as the viewport adjustment
-  /// every geometry processor maps its position through.
-  Value<Float4> uniform4(const std::string& name) const;
+  /// The program-level uniform of the tag's type a name already declared, such as the viewport
+  /// adjustment every geometry processor maps its position through. A name the program never
+  /// declared fails the emission, and so does a declared type the tag does not match.
+  template <typename Tag>
+  Value<Tag> uniform(const std::string& name) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    const auto value = ir->FindUniform(name);
+    if (value == INVALID_VALUE_ID) {
+      ir->MarkFailed("the uniform '" + name + "' is not declared");
+      return {};
+    }
+    return Value<Tag>::Make(ir, value);
+  }
 
-  /// A vertex-stage uniform this processor declares under its own context, such as the subset
-  /// matrix a quad without uv coordinates registers.
-  Value<Float3x3> vertexUniform3x3(const std::string& name) const;
+  /// A vertex-stage uniform of the tag's type this processor declares under its own context, such
+  /// as the subset matrix a quad without uv coordinates registers.
+  template <typename Tag>
+  Value<Tag> vertexUniform(const std::string& name) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    return Value<Tag>::Make(ir,
+                            ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Vertex));
+  }
 
   // ── Operator calls ────────────────────────────────────────────────────────────────────────
   /// Records one operator call. The generated glue for every operator routes through here, so a
@@ -174,10 +208,23 @@ class ShaderCtx {
   enum class SamplerKind { Texture2D, TextureRect, TextureExternal };
   SamplerKind samplerKind(SamplerHandle handle) const;
 
-  /// One sampler the stage declared, typed as the reader its texture format needs.
-  Value<Texture2D> sampler(size_t index) const;
-  Value<Texture2DRect> samplerRect(size_t index) const;
-  Value<TextureExternal> samplerExternal(size_t index) const;
+  /// One sampler the stage declared, typed as the reader its texture format needs. The tag states
+  /// the reader, so a call site that samples a rect or an external texture says so in one place.
+  template <typename Tag>
+  Value<Tag> sampler(size_t index) const {
+    static_assert(TagTraits<Tag>::kType == SLType::Texture2DSampler ||
+                      TagTraits<Tag>::kType == SLType::Texture2DRectSampler ||
+                      TagTraits<Tag>::kType == SLType::TextureExternalSampler,
+                  "a sampler handle carries one of the three texture reader types");
+    if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
+        rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
+      if (ir != nullptr) {
+        ir->ReportMissing("sampler value");
+      }
+      return {};
+    }
+    return Value<Tag>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
+  }
 
   /// One texture read at the coordinate, with the sampler's channel selection applied.
   Value<Float4> read(Value<Texture2D> sampler, Value<Float2> coord) const;
@@ -275,19 +322,25 @@ class ShaderCtx {
   Value<Int1> constant(int32_t value) const;
 
   // ── Construction ───────────────────────────────────────────────────────────────────────────
-  /// A vector assembled from its components; the component count is the method's, so a short or
-  /// long argument list fails the compile.
-  Value<Float2> vec2(Value<Float1> x, Value<Float1> y) const;
-  Value<Float3> vec3(Value<Float1> x, Value<Float1> y, Value<Float1> z) const;
-  /// A vec3 from a vec2 and its trailing component, the shape every homogeneous point takes.
-  Value<Float3> vec3(Value<Float2> xy, Value<Float1> z) const;
-  Value<Float4> vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z, Value<Float1> w) const;
-  /// A vec4 from two vec2 halves, the shape every packed pair of points takes.
-  Value<Float4> vec4(Value<Float2> xy, Value<Float2> zw) const;
-  /// A vec4 from a vec2 and two trailing components, the shape a clip-space position takes.
-  Value<Float4> vec4(Value<Float2> xy, Value<Float1> z, Value<Float1> w) const;
-  /// A vec4 from a vec3 and its trailing component, the shape an opaque color takes.
-  Value<Float4> vec4(Value<Float3> xyz, Value<Float1> w) const;
+  /// A scalar or a vector assembled from its operands; the operand widths must supply exactly the
+  /// tag's component count, so a short or long argument list fails the compile instead of building
+  /// a value the tag cannot carry.
+  template <typename Tag, typename... Parts>
+  Value<Tag> construct(const Parts&... parts) const {
+    static_assert((ConstructOperand<Parts>::IS_VALUE && ...),
+                  "a construct operand is a typed value");
+    static_assert((ConstructOperand<Parts>::WIDTH + ... + 0) ==
+                      SLTypeComponentCount(TagTraits<Tag>::kType),
+                  "the operands must supply exactly the tag's component count");
+    static_assert(SLTypeComponentCount(TagTraits<Tag>::kType) >= 1 &&
+                      SLTypeComponentCount(TagTraits<Tag>::kType) <= 4,
+                  "a construct assembles a scalar or a vector, never a matrix or a sampler");
+    if (ir == nullptr) {
+      return {};
+    }
+    return Value<Tag>::Make(
+        ir, ir->CreateConstruct(TagTraits<Tag>::kType, {ValueAccess::Id(parts)...}));
+  }
 
   /// The tag's vector or matrix with the scalar in every component.
   template <typename Tag>

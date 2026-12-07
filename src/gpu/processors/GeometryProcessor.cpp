@@ -82,7 +82,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
     const auto declaredName = args.ctx.declaredName(varyingName);
     // For perspective: pass vec3 directly, division happens in fragment shader.
     // For non-perspective: compute vec2 directly as an optimization.
-    const auto position = args.ctx.vec3(source, args.ctx.constant(1.0f));
+    const auto position = args.ctx.construct<Float3>(source, args.ctx.constant(1.0f));
     const auto transformed = matrix * position;
     if (hasPerspective) {
       const auto varying = args.ctx.perspVarying(varyingName);
@@ -106,13 +106,13 @@ void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position
   }
   // A position attribute may carry a coverage channel, and the viewport mapping reads its xy.
   const auto positionValue = ctx.coordAttribute(position);
-  const auto rtAdjust = ctx.uniform4(RTAdjustName);
+  const auto rtAdjust = ctx.uniform<Float4>(RTAdjustName);
   if (!positionValue.valid() || !rtAdjust.valid()) {
     return;
   }
   const auto shifted =
       positionValue * rtAdjust.Select<Float2>("xz") + rtAdjust.Select<Float2>("yw");
-  ctx.position(ctx.vec4(shifted, ctx.constant(0.0f), ctx.constant(1.0f)));
+  ctx.position(ctx.construct<Float4>(shifted, ctx.constant(0.0f), ctx.constant(1.0f)));
 }
 
 }  // namespace tgfx

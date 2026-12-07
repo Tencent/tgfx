@@ -35,7 +35,7 @@ void LinearGradientLayout::emitCode(EmitArgs& args) const {
   const auto t = LinearGradientOp::Emit(ctx, ctx.perspCoord(0));
   const auto one = Float(ctx.ir, 1.0f);
   const auto zero = Float(ctx.ir, 0.0f);
-  ctx.out(ctx.vec4(t, one, zero, zero));
+  ctx.out(ctx.construct<Float4>(t, one, zero, zero));
 }
 
 }  // namespace tgfx

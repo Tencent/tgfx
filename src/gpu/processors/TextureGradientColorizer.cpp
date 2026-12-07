@@ -33,7 +33,7 @@ void TextureGradientColorizer::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
   const auto t = ctx.input().x();
   const auto half = Float(ctx.ir, 0.5f);
-  const auto coord = ctx.vec2(t, half);
+  const auto coord = ctx.construct<Float2>(t, half);
   ctx.out(ctx.read((*args.textureSamplers)[0], coord));
 }
 

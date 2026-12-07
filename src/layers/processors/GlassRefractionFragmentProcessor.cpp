@@ -78,7 +78,7 @@ void GlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   // the call as int constants.
   auto& ctx = args.ctx;
   auto* ir = ctx.ir;
-  const auto sampler = ctx.sampler(0);
+  const auto sampler = ctx.sampler<Texture2D>(0);
   const auto texCoord = ctx.perspCoord(0);
   auto p = FParameters::declare(ir);
   const auto& opticsP0 = p.GlassOpticsP0;
@@ -87,7 +87,7 @@ void GlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto& mapping = p.GlassOpticsP3;
   const auto glassUV = texCoord * offsets.xy() + mapping.xy();
   const auto zero = ctx.constant(0.0f);
-  const auto geometryInput = ctx.vec4(glassUV, zero, zero);
+  const auto geometryInput = ctx.construct<Float4>(glassUV, zero, zero);
   const auto geometry = emitChild(geometryIndex, "glassGeometry", args, geometryInput);
   ctx.out(GlassRefractionOp::Emit(ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
                                   mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,

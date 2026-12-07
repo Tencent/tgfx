@@ -66,7 +66,7 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   // handed to it, so the local is declared here and passed rather than interned under a name.
   auto local = ctx.local<Float2>();
   local.assign(
-      (p.UVMatrix * ctx.vec3(ctx.coordAttribute(ShaderVar(position)), ctx.constant(1.0f))).xy());
+      (p.UVMatrix * ctx.construct<Float3>(ctx.coordAttribute(ShaderVar(position)), ctx.constant(1.0f))).xy());
   emitTransforms(args, local.value());
 
   const auto coverage = aa == AAType::Coverage
@@ -82,7 +82,7 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
     ctx.out(color);
   } else {
     const auto one = ctx.constant(1.0f);
-    ctx.out(ctx.vec4(one, one, one, one));
+    ctx.out(ctx.construct<Float4>(one, one, one, one));
   }
   ctx.outCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
 }

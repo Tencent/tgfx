@@ -117,10 +117,10 @@ PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcesso
 void GlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
   auto* ir = ctx.ir;
-  const auto maskSampler = ctx.sampler(0);
+  const auto maskSampler = ctx.sampler<Texture2D>(0);
   // The edge sampler rides the second slot when edge lighting is enabled; otherwise the mask
   // sampler fills the parameter and the folded branch never reads it.
-  const auto edgeSampler = enableEdgeLighting ? ctx.sampler(1) : maskSampler;
+  const auto edgeSampler = enableEdgeLighting ? ctx.sampler<Texture2D>(1) : maskSampler;
   auto p = FParameters::declare(ir);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;

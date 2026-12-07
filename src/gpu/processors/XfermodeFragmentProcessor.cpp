@@ -134,7 +134,7 @@ Value<Float4> EmitBlend(const ShaderCtx& ctx, BlendMode blendMode, Value<Float4>
 
 /// The opaque input the children read: vec4(input.rgb, 1.0).
 Value<Float4> OpaqueInput(const ShaderCtx& ctx, Value<Float4> input) {
-  return ctx.vec4(input.Select<Float3>("rgb"), ctx.constant(1.0f));
+  return ctx.construct<Float4>(input.Select<Float3>("rgb"), ctx.constant(1.0f));
 }
 
 void XfermodeFragmentProcessor::emitCode(EmitArgs& args) const {

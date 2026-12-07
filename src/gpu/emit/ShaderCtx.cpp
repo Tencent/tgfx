@@ -37,25 +37,6 @@ std::string ShaderCtx::declaredName(const std::string& name) const {
   return MangleName(name);
 }
 
-Value<Float4> ShaderCtx::uniform4(const std::string& name) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  const auto value = ir->FindUniform(name);
-  if (value == INVALID_VALUE_ID) {
-    ir->MarkFailed("the uniform '" + name + "' is not declared");
-    return {};
-  }
-  return Value<Float4>::Make(ir, value);
-}
-
-Value<Float3x3> ShaderCtx::vertexUniform3x3(const std::string& name) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float3x3>::Make(ir, ir->AddOpUniform(name, SLType::Float3x3, ShaderStage::Vertex));
-}
-
 Value<Float2> ShaderCtx::affineVarying(const std::string& name) const {
   return varying<Float2>(name);
 }
@@ -86,17 +67,6 @@ Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
   return Value<Float2>::Make(ir, ir->CreateSwizzle(value, "xy"));
 }
 
-Value<Texture2D> ShaderCtx::sampler(size_t index) const {
-  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
-      rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
-    if (ir != nullptr) {
-      ir->ReportMissing("sampler value");
-    }
-    return {};
-  }
-  return Value<Texture2D>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
-}
-
 Value<Float4> ShaderCtx::read(Value<Texture2D> sampler, Value<Float2> coord) const {
   return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
 }
@@ -118,28 +88,6 @@ ShaderCtx::SamplerKind ShaderCtx::samplerKind(SamplerHandle handle) const {
     default:
       return SamplerKind::Texture2D;
   }
-}
-
-Value<Texture2DRect> ShaderCtx::samplerRect(size_t index) const {
-  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
-      rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
-    if (ir != nullptr) {
-      ir->ReportMissing("sampler value");
-    }
-    return {};
-  }
-  return Value<Texture2DRect>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
-}
-
-Value<TextureExternal> ShaderCtx::samplerExternal(size_t index) const {
-  if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
-      rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
-    if (ir != nullptr) {
-      ir->ReportMissing("sampler value");
-    }
-    return {};
-  }
-  return Value<TextureExternal>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
 }
 
 Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord,
@@ -371,66 +319,6 @@ Value<Int1> ShaderCtx::constant(int32_t value) const {
   return Int(ir, value);
 }
 
-Value<Float2> ShaderCtx::vec2(Value<Float1> x, Value<Float1> y) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float2>::Make(
-      ir, ir->CreateConstruct(SLType::Float2, {ValueAccess::Id(x), ValueAccess::Id(y)}));
-}
-
-Value<Float3> ShaderCtx::vec3(Value<Float1> x, Value<Float1> y, Value<Float1> z) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float3>::Make(
-      ir, ir->CreateConstruct(SLType::Float3,
-                              {ValueAccess::Id(x), ValueAccess::Id(y), ValueAccess::Id(z)}));
-}
-
-Value<Float3> ShaderCtx::vec3(Value<Float2> xy, Value<Float1> z) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float3>::Make(
-      ir, ir->CreateConstruct(SLType::Float3, {ValueAccess::Id(xy), ValueAccess::Id(z)}));
-}
-
-Value<Float4> ShaderCtx::vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z,
-                              Value<Float1> w) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float4>::Make(
-      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(x), ValueAccess::Id(y),
-                                               ValueAccess::Id(z), ValueAccess::Id(w)}));
-}
-
-Value<Float4> ShaderCtx::vec4(Value<Float2> xy, Value<Float2> zw) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float4>::Make(
-      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(xy), ValueAccess::Id(zw)}));
-}
-
-Value<Float4> ShaderCtx::vec4(Value<Float3> xyz, Value<Float1> w) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float4>::Make(
-      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(xyz), ValueAccess::Id(w)}));
-}
-
-Value<Float4> ShaderCtx::vec4(Value<Float2> xy, Value<Float1> z, Value<Float1> w) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float4>::Make(
-      ir, ir->CreateConstruct(SLType::Float4,
-                              {ValueAccess::Id(xy), ValueAccess::Id(z), ValueAccess::Id(w)}));
-}
-
 void ShaderCtx::out(Value<Float4> color) const {
   if (ir == nullptr) {
     return;
@@ -489,18 +377,18 @@ void ShaderCtx::transformedPosition(Value<Float3x3> matrix, Value<Float2> positi
   if (ir == nullptr) {
     return;
   }
-  const auto rtAdjust = uniform4(RTAdjustName);
+  const auto rtAdjust = uniform<Float4>(RTAdjustName);
   if (!position.valid() || !rtAdjust.valid()) {
     return;
   }
   // A processor without an offset passes a zero vector: the addition is exact, so the emitted math
   // stays bit-identical to the offset-free spelling.
   const auto zero = constant(0.0f);
-  const auto offsetValue = offset.valid() ? offset : vec2(zero, zero);
+  const auto offsetValue = offset.valid() ? offset : construct<Float2>(zero, zero);
   const auto modelView = matrix.valid() ? matrix : Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
   const auto ndc = TransformPositionOp::Emit(*this, modelView, position, offsetValue);
   const auto shifted = ndc * rtAdjust.Select<Float2>("xz") + rtAdjust.Select<Float2>("yw");
-  this->position(vec4(shifted, zero, constant(1.0f)));
+  this->position(construct<Float4>(shifted, zero, constant(1.0f)));
 }
 
 void ShaderCtx::toFragment() const {

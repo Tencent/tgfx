@@ -98,7 +98,7 @@ void TextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto clippedAlpha = originalAlpha.x();
   const auto clippedRgb = Min(mixed.xyz(), ctx.splat<Float3>(clippedAlpha));
   ctx.out(sourceAlphaOnly ? originalAlpha * input
-                          : ctx.vec4(clippedRgb.x(), clippedRgb.y(), clippedRgb.z(), clippedAlpha) *
+                          : ctx.construct<Float4>(clippedRgb.x(), clippedRgb.y(), clippedRgb.z(), clippedAlpha) *
                                 input.aaaa());
 }
 
