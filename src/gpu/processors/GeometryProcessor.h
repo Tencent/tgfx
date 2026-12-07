@@ -167,9 +167,8 @@ class GeometryProcessor : public Processor {
   void emitPositionIR(EmitArgs& args, const ShaderVar& position) const;
 
   /**
-   * The IR side of storeVarying(): registers the varying on the IR interface (the name is
-   * deduplicated, so a later registration from the varying handler is a no-op) and stores the
-   * source attribute's value into it. The caller must run in the vertex stage.
+   * The IR side of storeVarying(): stores the source attribute's value into a varying the stage
+   * declared. The caller must run in the vertex stage.
    * @param varying The varying the text route declared through the varying handler.
    * @param source The vertex attribute feeding the varying.
    */

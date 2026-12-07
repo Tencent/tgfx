@@ -34,6 +34,7 @@ class FragmentProcessor;
 class GeometryProcessor;
 class ProgramBuilder;
 class ShaderVar;
+class Varying;
 class XferProcessor;
 
 /// One emission's typed surface. A processor that reads its inputs through the accessors below and
@@ -78,6 +79,19 @@ class ShaderCtx {
   /// and an affine one a Float2, so the caller states the fact and never the type.
   Value<Float2> affineVarying(const std::string& name) const;
   Value<Float3> perspVarying(const std::string& name) const;
+
+  /// The program-level uniform of the tag's type a name declares, such as the viewport adjustment
+  /// every geometry processor maps its position through.
+  Value<Float4> uniform4(const std::string& name) const;
+
+  /// Stores an attribute's value into a varying the stage declared. The varying is the one the
+  /// caller received from varying2/3/4, so the two cannot drift onto different values.
+  void varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const;
+  void varyingFrom(const Value<Float2>& varying, const ShaderVar& source) const;
+
+  /// The same store into a varying the varying handler declared. The handler's handle is the one
+  /// place a varying still arrives as a runtime record, so this overload unwraps it here.
+  void varyingFrom(const Varying& varying, const ShaderVar& source) const;
 
   /// The name an interface value is declared under, after the emitter's mangler. A caller that
   /// records a declaration beside its value asks here instead of spelling the base name twice.
@@ -166,6 +180,8 @@ class ShaderCtx {
   Value<Float4> vec4(Value<Float1> x, Value<Float1> y, Value<Float1> z, Value<Float1> w) const;
   /// A vec4 from two vec2 halves, the shape every packed pair of points takes.
   Value<Float4> vec4(Value<Float2> xy, Value<Float2> zw) const;
+  /// A vec4 from a vec2 and two trailing components, the shape a clip-space position takes.
+  Value<Float4> vec4(Value<Float2> xy, Value<Float1> z, Value<Float1> w) const;
 
   // ── Outputs ────────────────────────────────────────────────────────────────────────────────
   /// Writes the stage's color output the fragment and xfer stages share.

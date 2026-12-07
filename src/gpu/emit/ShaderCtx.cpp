@@ -19,6 +19,7 @@
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderVar.h"
+#include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 
@@ -33,6 +34,54 @@ std::string ShaderCtx::MangleName(const std::string& name) const {
 
 std::string ShaderCtx::declaredName(const std::string& name) const {
   return MangleName(name);
+}
+
+Value<Float4> ShaderCtx::uniform4(const std::string& name) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  const auto value = ir->FindUniform(name);
+  if (value == INVALID_VALUE_ID) {
+    ir->MarkFailed("the uniform '" + name + "' is not declared");
+    return {};
+  }
+  return Value<Float4>::Make(ir, value);
+}
+
+void ShaderCtx::varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const {
+  if (ir == nullptr) {
+    return;
+  }
+  const auto value = ir->FindAttribute(source.name());
+  if (value == INVALID_VALUE_ID) {
+    ir->MarkFailed("the varying source '" + source.name() + "' is not a declared attribute");
+    return;
+  }
+  ir->StoreVarying({varying.id(), ""}, value);
+}
+
+void ShaderCtx::varyingFrom(const Value<Float2>& varying, const ShaderVar& source) const {
+  if (ir == nullptr) {
+    return;
+  }
+  const auto value = ir->FindAttribute(source.name());
+  if (value == INVALID_VALUE_ID) {
+    ir->MarkFailed("the varying source '" + source.name() + "' is not a declared attribute");
+    return;
+  }
+  ir->StoreVarying({varying.id(), ""}, value);
+}
+
+void ShaderCtx::varyingFrom(const Varying& varying, const ShaderVar& source) const {
+  if (ir == nullptr) {
+    return;
+  }
+  const auto value = ir->FindAttribute(source.name());
+  if (value == INVALID_VALUE_ID) {
+    ir->MarkFailed("the varying source '" + source.name() + "' is not a declared attribute");
+    return;
+  }
+  ir->StoreVarying({varying.value(), ""}, value);
 }
 
 Value<Float2> ShaderCtx::affineVarying(const std::string& name) const {
@@ -355,6 +404,13 @@ Value<Float4> ShaderCtx::vec4(Value<Float2> xy, Value<Float2> zw) const {
   return Value<Float4>::Make(ir, ir->CreateConstruct(SLType::Float4, {xy.id(), zw.id()}));
 }
 
+Value<Float4> ShaderCtx::vec4(Value<Float2> xy, Value<Float1> z, Value<Float1> w) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float4>::Make(ir, ir->CreateConstruct(SLType::Float4, {xy.id(), z.id(), w.id()}));
+}
+
 void ShaderCtx::out(Value<Float4> color) const {
   if (ir == nullptr) {
     return;
@@ -392,7 +448,11 @@ void ShaderCtx::position(Value<Float4> clipSpace) const {
   if (ir == nullptr) {
     return;
   }
-  const auto value = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "");
+  // The clip-space position is a stage target, so the body never declares it: a language that keeps
+  // it in its own stage output writes there, and GLSL prints this name. The spelling is the stage's,
+  // not a key anything resolves by.
+  const auto value = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
+                                     "gl_Position");
   if (value == INVALID_VALUE_ID) {
     return;
   }

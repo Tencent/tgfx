@@ -103,48 +103,24 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
 }
 
 void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position) const {
-  auto ir = args.irBuilder;
-  if (ir == nullptr) {
+  auto& ctx = args.ctx;
+  if (ctx.ir == nullptr) {
     return;
   }
-  auto positionValue = ir->FindAttribute(position.name());
-  if (positionValue == INVALID_VALUE_ID) {
-    ir->MarkFailed("the position '" + position.name() + "' is not a declared attribute");
+  // A position attribute may carry a coverage channel, and the viewport mapping reads its xy.
+  const auto positionValue = ctx.coordAttribute(position);
+  const auto rtAdjust = ctx.uniform4(RTAdjustName);
+  if (!positionValue.valid() || !rtAdjust.valid()) {
     return;
   }
-  if (position.type() != SLType::Float2) {
-    positionValue = ir->CreateSwizzle(positionValue, "xy");
-  }
-  const auto rtAdjust = ir->FindUniform(RTAdjustName);
-  if (rtAdjust == INVALID_VALUE_ID) {
-    ir->MarkFailed("the RTAdjust uniform is not declared");
-    return;
-  }
-  const auto adjustXZ = ir->CreateSwizzle(rtAdjust, "xz");
-  const auto adjustYW = ir->CreateSwizzle(rtAdjust, "yw");
-  const auto scaled = Mul(ir, positionValue, adjustXZ);
-  const auto shifted = Add(ir, scaled, adjustYW);
-  const auto zero = ir->CreateConstant(0.0f);
-  const auto one = ir->CreateConstant(1.0f);
-  const auto position4 = ir->CreateConstruct(SLType::Float4, {shifted, zero, one});
-  const auto output =
-      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
-  ir->MarkStageRole(output, IRStageRole::VertexPosition);
-  ir->StoreOutput(output, position4);
+  const auto shifted = positionValue * rtAdjust.Select<Float2>("xz") +
+                       rtAdjust.Select<Float2>("yw");
+  ctx.position(ctx.vec4(shifted, ctx.constant(0.0f), ctx.constant(1.0f)));
 }
 
 void GeometryProcessor::emitVaryingIR(EmitArgs& args, const Varying& varying,
                                       const ShaderVar& source) const {
-  auto ir = args.irBuilder;
-  if (ir == nullptr) {
-    return;
-  }
-  const auto sourceValue = ir->FindAttribute(source.name());
-  if (sourceValue == INVALID_VALUE_ID) {
-    ir->MarkFailed("the varying source '" + source.name() + "' is not a declared attribute");
-    return;
-  }
-  ir->StoreVarying({varying.value(), ""}, sourceValue);
+  args.ctx.varyingFrom(varying, source);
 }
 
 }  // namespace tgfx
