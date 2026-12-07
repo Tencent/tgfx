@@ -34,6 +34,7 @@
 #include "layers/CaptureCulling.h"
 #include "layers/DrawArgs.h"
 #include "layers/RootLayer.h"
+#include "layers/TilePerformanceLog.h"
 #include "layers/TilePool.h"
 #include "tgfx/gpu/GPU.h"
 
@@ -703,6 +704,10 @@ void DisplayList::setMaxTileCount(int count) {
   totalTileCount = 0;
 }
 
+void DisplayList::SetTilePerformanceLog(bool enabled, const std::string& path) {
+  TilePerformanceLog::SetEnabled(enabled, path);
+}
+
 void DisplayList::setBackgroundColor(const Color& color) {
   if (_backgroundColor == color) {
     return;
@@ -882,6 +887,7 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                            const std::vector<Rect>& dirtyRegions) {
+  TilePerformanceLog::BeginFrame();
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
@@ -897,6 +903,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   // Skipped rects must keep the tiled path; only fall back when both are empty.
   if (screenTasks.empty() && skippedRects.empty()) {
     recycleCurrentTileTasks(tileTasks);
+    TilePerformanceLog::CancelFrame();
     return renderDirect(surface, autoClear);
   }
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
@@ -909,11 +916,29 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   budget.rtSwitches = _tileBudgetRTSwitches;
   budget.enabled = budget.manager != nullptr && _tileUpdateMode != TileUpdateMode::Immediate &&
                    (_tileBudgetTimeMs > 0 || _tileBudgetRTSwitches > 0);
+  const auto logEnabled = TilePerformanceLog::Enabled();
+  double captureMs = 0.0;
+  double tilesMs = 0.0;
   std::vector<ScaleCapture> scaleCaptures = {};
-  captureBackgroundsByScale(surface, tileTasks, &scaleCaptures, budget.enabled);
+  if (logEnabled) {
+    const auto captureStart = TileBudgetClock::Clock::now();
+    captureBackgroundsByScale(surface, tileTasks, &scaleCaptures, budget.enabled);
+    captureMs =
+        std::chrono::duration<double, std::milli>(TileBudgetClock::Clock::now() - captureStart)
+            .count();
+  } else {
+    captureBackgroundsByScale(surface, tileTasks, &scaleCaptures, budget.enabled);
+  }
   std::vector<DrawTask> droppedTasks = {};
-  auto dirtyRects =
-      drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale, budget, &droppedTasks);
+  std::vector<Rect> dirtyRects = {};
+  if (logEnabled) {
+    const auto tilesStart = TileBudgetClock::Clock::now();
+    dirtyRects = drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale, budget, &droppedTasks);
+    tilesMs = std::chrono::duration<double, std::milli>(TileBudgetClock::Clock::now() - tilesStart)
+                  .count();
+  } else {
+    dirtyRects = drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale, budget, &droppedTasks);
+  }
   if (!droppedTasks.empty()) {
     // The screen tasks may show the slots of the dropped tiles, so the viewport is assembled again
     // from the tiles left in the pool. The cells nothing covers show the background until the next
@@ -930,6 +955,22 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     screenTasks = assembleScreenTasks(surface, &skippedRects);
   }
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
+  if (logEnabled) {
+    TilePerfFrameInfo info = {};
+    info.zoomScale = zoomScale;
+    info.updateMode = static_cast<int>(_tileUpdateMode);
+    info.budgetEnabled = budget.enabled;
+    info.budgetTimeMs = budget.timeMs;
+    info.budgetRTSwitches = budget.rtSwitches;
+    info.rtSwitches = budget.manager != nullptr ? budget.usedSwitches() : 0;
+    info.starveFrames = budgetStarveFrames;
+    info.surfaceWidth = surface->width();
+    info.surfaceHeight = surface->height();
+    info.tileSize = _tileSize;
+    info.captureMs = captureMs;
+    info.tilesMs = tilesMs;
+    TilePerformanceLog::EndFrame(info);
+  }
   return dirtyRects;
 }
 
@@ -1003,6 +1044,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
   order.insert(order.end(), optionalOrder.begin(), optionalOrder.end());
   const bool starving = budgetStarveFrames >= BUDGET_STARVE_FRAMES;
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
+  const auto logEnabled = TilePerformanceLog::Enabled();
   int otherPicked = 0;
   int otherDrawn = 0;
   int gridDrawn = 0;
@@ -1063,6 +1105,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       }
       if (drop) {
         droppedTasks->push_back(task);
+        TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), false);
         continue;
       }
       if (!task.isBase()) {
@@ -1071,17 +1114,31 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       if (!isTreeTask) {
         gridDrawn++;
       }
+      TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), true);
+    } else {
+      TilePerformanceLog::CountRequired();
     }
-    const auto startMs = budget.elapsedMs();
-    const auto startSwitches = budget.manager != nullptr ? budget.usedSwitches() : 0;
+    const auto startMs = task.isBase() || logEnabled ? budget.elapsedMs() : 0.0;
+    const auto startSwitches =
+        (task.isBase() || logEnabled) && budget.manager != nullptr ? budget.usedSwitches() : 0;
     // An optional tile is captured on its own, so the budget can stop between any two tiles and a
     // dropped tile has paid for nothing.
     std::unique_ptr<BackgroundSnapshotMap> tileSnapshots = nullptr;
     BackgroundSnapshotMap* snapshots = nullptr;
+    double taskCaptureMs = 0.0;
     if (task.optional() && budget.enabled) {
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
-        tileSnapshots =
-            captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
+        if (logEnabled) {
+          const auto captureStart = TileBudgetClock::Clock::now();
+          tileSnapshots =
+              captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
+          taskCaptureMs = std::chrono::duration<double, std::milli>(TileBudgetClock::Clock::now() -
+                                                                    captureStart)
+                              .count();
+        } else {
+          tileSnapshots =
+              captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
+        }
         snapshots = tileSnapshots.get();
       }
     } else {
@@ -1091,6 +1148,13 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     if (task.isBase() && budget.manager != nullptr) {
       baseCosts[task.treeLevel()] = {budget.elapsedMs() - startMs,
                                      static_cast<double>(budget.usedSwitches() - startSwitches)};
+    }
+    if (logEnabled) {
+      const auto& tile = *task.getTiles().front();
+      auto taskMs = budget.elapsedMs() - startMs;
+      auto rtSwitches = budget.manager != nullptr ? budget.usedSwitches() - startSwitches : 0;
+      TilePerformanceLog::LogTask(task.treeLevel(), rasterScale, tile.tileX, tile.tileY, taskMs,
+                                  rtSwitches, taskCaptureMs, task.isBase());
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
