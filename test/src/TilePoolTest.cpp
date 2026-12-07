@@ -1375,13 +1375,12 @@ TGFX_TEST(TilePoolTest, TileBudgetEstimatesBaseTilesFromFootprints) {
   EXPECT_EQ(RenderBaseTileUnderBlurPanels(context, 40), OPAQUE_WHITE);
 }
 
-static size_t RenderAndCountDeepTreeTiles(Context* context, float minFallbackScale) {
+static size_t RenderAndCountDeepTreeTiles(Context* context) {
   auto surface = Surface::Make(context, 512, 512);
   auto displayList = std::make_unique<DisplayList>();
   displayList->setRenderMode(RenderMode::Tiled);
   displayList->setTileUpdateMode(TileUpdateMode::Smooth);
   displayList->setMaxTilesRefinedPerFrame(4);
-  displayList->setMinFallbackScale(minFallbackScale);
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
   displayList->render(surface.get());
   displayList->setZoomScale(0.0312f);
@@ -1395,12 +1394,11 @@ static size_t RenderAndCountDeepTreeTiles(Context* context, float minFallbackSca
   return count;
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleDropsCoarserTreeLevels) {
+TGFX_TEST_PRIVATE(TilePoolTest, NoFallbackScaleLimitKeepsDeepTreeLevels) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  EXPECT_GT(RenderAndCountDeepTreeTiles(context, 0.0f), 0u);
-  EXPECT_EQ(RenderAndCountDeepTreeTiles(context, 0.03f), 0u);
+  EXPECT_GT(RenderAndCountDeepTreeTiles(context), 0u);
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, ZoomInDrawsItsFallbackWithATinyBudget) {

@@ -337,26 +337,6 @@ class DisplayList {
   }
 
   /**
-   * Returns the smallest scale fallback tiles are rasterized at in tiled rendering mode. Zero means
-   * no limit. The default value is 0.03, which matches the minimum zoom of the product.
-   */
-  float minFallbackScale() const {
-    return _minFallbackScale;
-  }
-
-  /**
-   * Sets the smallest scale fallback tiles are rasterized at in tiled rendering mode. Fallback
-   * tiles are rasterized at power-of-two scales up to eight times smaller than the zoom scale, and
-   * this drops the ones smaller than the given scale: a coarse tile covers a large area of the
-   * layer tree, so rasterizing it costs nearly as much as the whole tree. Below this scale, missing
-   * tiles are rasterized at the zoom scale without any fallback, as in TileUpdateMode::Immediate.
-   * Zero or a negative value removes the limit.
-   */
-  void setMinFallbackScale(float scale) {
-    _minFallbackScale = scale > 0.0f ? scale : 0.0f;
-  }
-
-  /**
    * Returns the background color of the display list. The background is an infinite rectangle that
    * covers the entire display area and is drawn using the SrcOver blend mode during rendering.
    * It is only drawn in the DisplayList::render() path, not when calling Layer::draw() directly.
@@ -432,7 +412,8 @@ class DisplayList {
   int _maxTilesRefinedPerFrame = 5;
   float _tileBudgetTimeMs = 5.0f;
   int _tileBudgetRTSwitches = 250;
-  float _minFallbackScale = 0.03f;
+  // Kept for a future fallback cap. 0 keeps the whole L..L+3 window and is the current default.
+  float _minFallbackScale = 0.0f;
   // Frames in a row that had optional tiles other than base tiles but drew none of them.
   int budgetStarveFrames = 0;
   // Last measured cost of a base tile by tree level: milliseconds and render target switches.

@@ -1304,8 +1304,10 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
                  GetVisibleContentRect(viewportRect, _root->renderBounds, zoomScale));
   auto baseLevel = GetTileLevel(zoomScale);
   const auto maxLevel = maxTreeLevel();
+  const auto availableLevels = static_cast<int64_t>(maxLevel) - static_cast<int64_t>(baseLevel) + 1;
   const auto fallbackLevelCount =
-      maxLevel >= baseLevel ? std::min(treeLevelCount, maxLevel - baseLevel + 1) : 0;
+      availableLevels <= 0 ? 0
+                           : static_cast<int>(std::min<int64_t>(treeLevelCount, availableLevels));
   struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
     Rect viewportRect = {};
