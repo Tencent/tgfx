@@ -73,11 +73,11 @@ void ComposeFragmentProcessor::emitCode(EmitArgs& args) const {
   // A compose at the head of a chain has no input color; the text route treats that as white,
   // so the IR names the same constant.
   const size_t last = numChildProcessors() - 1;
-  ValueID inputValue = emitChildIR(0, "out0", args, e.inputOrWhite().id());
+  auto input = emitChild(0, "out0", args, e.inputOrWhite());
   for (size_t i = 1; i < last; ++i) {
-    inputValue = emitChildIR(i, "out" + std::to_string(i), args, inputValue);
+    input = emitChild(i, "out" + std::to_string(i), args, input);
   }
-  e.out(Value<Float4>::Make(e.ir, emitChildIR(last, "outLast", args, inputValue)));
+  e.out(emitChild(last, "outLast", args, input));
 }
 
 }  // namespace tgfx

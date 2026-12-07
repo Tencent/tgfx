@@ -48,8 +48,8 @@ struct TapChildEvaluator {
   size_t childIndex = 0;
   const char* name = nullptr;
 
-  ValueID Emit(ValueID tapCoord) const {
-    return processor->emitChildIR(childIndex, name, *args, INVALID_VALUE_ID, tapCoord);
+  Value<Float4> Emit(Value<Float2> tapCoord) const {
+    return processor->emitChildAt(childIndex, name, *args, tapCoord);
   }
 };
 
@@ -57,49 +57,40 @@ struct TapChildEvaluator {
 /// fires once inside the double loop body (its coordinate is the tap the loops update); the
 /// weights come from the caller's kernel axis uniforms, so the call is built directly rather than
 /// through the generated Emit (which would declare its own slot uniforms).
-ValueID emitWeightedTapLoop2D(ProgramIRBuilder* ir, ValueID radiusXValue, ValueID radiusYValue,
-                              ValueID stepXValue, ValueID stepYValue, ValueID originValue,
-                              ValueID kernelX0, ValueID kernelX1, ValueID kernelY0,
-                              ValueID kernelY1, const TapChildEvaluator& childEvaluator) {
+Value<Float4> emitWeightedTapLoop2D(ProgramIRBuilder* ir, Value<Int1> radiusX,
+                                    Value<Int1> radiusY, Value<Float2> stepX, Value<Float2> stepY,
+                                    Value<Float2> origin,
+                                    const std::array<Value<Float4>, 2>& kernelX,
+                                    const std::array<Value<Float4>, 2>& kernelY,
+                                    const TapChildEvaluator& childEvaluator) {
   if (ir == nullptr) {
-    return INVALID_VALUE_ID;
+    return {};
   }
-  const auto sumVar =
-      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "blur2DTapSum");
-  const auto zero4 = ConstantVec4(ir, 0.0f);
-  ir->Assign({sumVar, ""}, zero4);
-  const auto intZero = ir->CreateIntConstant(0);
-  const auto intOne = ir->CreateIntConstant(1);
+  auto sum = Local<Float4>(ir, "blur2DTapSum");
+  sum.assign(Splat<Float4>(ir, Float(ir, 0.0f)));
+  const auto intZero = Int(ir, 0);
+  const auto intOne = Int(ir, 1);
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
-  const auto initY = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusYValue);
-  ProgramIRBuilder::ForScope yLoop(ir, initY, radiusYValue, intOne, "blur2DY");
-  const auto yIndex = yLoop.counter();
-  const auto yFloat = ir->CreateConvert(yIndex, SLType::Float);
-  const auto weightY =
-      KernelWeight2Op::Emit(ir, Value<Float4>::Make(ir, kernelY0),
-                            Value<Float4>::Make(ir, kernelY1), Value<Float1>::Make(ir, yFloat))
-          .id();
-  const auto initX = ir->CreateBinary(IRBinaryOp::Sub, intZero, radiusXValue);
-  ProgramIRBuilder::ForScope xLoop(ir, initX, radiusXValue, intOne, "blur2DX");
-  const auto xIndex = xLoop.counter();
-  const auto xFloat = ir->CreateConvert(xIndex, SLType::Float);
-  const auto weightX =
-      KernelWeight2Op::Emit(ir, Value<Float4>::Make(ir, kernelX0),
-                            Value<Float4>::Make(ir, kernelX1), Value<Float1>::Make(ir, xFloat))
-          .id();
+  const auto initY = intZero - radiusY;
+  ForRange yLoop(ir, initY, radiusY, intOne, "blur2DY");
+  const auto yFloat = ToFloat(ir, yLoop.counter());
+  const auto weightY = KernelWeight2Op::Emit(ir, kernelY[0], kernelY[1], yFloat);
+  const auto initX = intZero - radiusX;
+  ForRange xLoop(ir, initX, radiusX, intOne, "blur2DX");
+  const auto xFloat = ToFloat(ir, xLoop.counter());
+  const auto weightX = KernelWeight2Op::Emit(ir, kernelX[0], kernelX[1], xFloat);
   // tapCoord = origin + stepX * float(x) + stepY * float(y) — updated each iteration.
-  const auto xStep = ir->CreateBinary(IRBinaryOp::Mul, stepXValue, xFloat);
-  const auto yStep = ir->CreateBinary(IRBinaryOp::Mul, stepYValue, yFloat);
-  const auto stepped = ir->CreateBinary(IRBinaryOp::Add, xStep, yStep);
-  const auto tapCoordValue = ir->CreateBinary(IRBinaryOp::Add, originValue, stepped);
+  const auto xStep = stepX * xFloat;
+  const auto yStep = stepY * yFloat;
+  const auto stepped = xStep + yStep;
+  const auto tapCoordValue = origin + stepped;
   const auto childValue = childEvaluator.Emit(tapCoordValue);
-  const auto weight = ir->CreateBinary(IRBinaryOp::Mul, weightX, weightY);
-  const auto weight4 = ir->CreateConstruct(SLType::Float4, {weight, weight, weight, weight});
-  const auto weighted = ir->CreateBinary(IRBinaryOp::Mul, childValue, weight4);
-  const auto newSum = ir->CreateBinary(IRBinaryOp::Add, sumVar, weighted);
-  ir->Assign({sumVar, ""}, newSum);
-  return sumVar;
+  const auto weight = weightX * weightY;
+  const auto weight4 = Splat<Float4>(ir, weight);
+  const auto weighted = childValue * weight4;
+  sum.assign(sum.value() + weighted);
+  return sum.value();
 }
 
 }  // namespace
@@ -122,34 +113,22 @@ void GaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; the
   // table registers them in the block order the hand-written registration used.
   auto p = FParameters::declare(ir);
-  const auto radiusXValue = p.RadiusX.id();
-  const auto radiusYValue = p.RadiusY.id();
-  const auto stepXValue = p.StepX.id();
-  const auto stepYValue = p.StepY.id();
-  const auto originValue = p.Origin.id();
 
   // The IR route: two nested runtime loops over one child emission, the same shape the text
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The
   // kernel slots are this processor's own uniforms, so the weight calls take them as arguments.
   // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
   // origin alone is a constant, so a loop based on it would sample one texel everywhere.
-  if (args.transformedCoords == nullptr) {
-    ir->MarkFailed("the gaussian blur 2D path has no child coordinate");
+  const auto childCoord = childCoord2D(0, 0, args);
+  if (childCoord.id() == INVALID_VALUE_ID) {
     return;
   }
-  auto childCoords = args.transformedCoords->childInputs(0);
-  if (childCoords.count() < 1 || childCoords[0].type() != SLType::Float2) {
-    ir->MarkFailed("the gaussian blur 2D coordinate is not a vec2");
-    return;
-  }
-  const auto childCoord = childCoords[0].value();
-  const auto baseCoord = Add(ir, childCoord, originValue);
-  const auto sumValue =
-      emitWeightedTapLoop2D(ir, radiusXValue, radiusYValue, stepXValue, stepYValue, baseCoord,
-                            p.KernelX[0].id(), p.KernelX[1].id(), p.KernelY[0].id(),
-                            p.KernelY[1].id(), TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
-  if (sumValue != INVALID_VALUE_ID) {
-    e.out(Value<Float4>::Make(ir, sumValue));
+  const auto baseCoord = childCoord + p.Origin;
+  const auto sum =
+      emitWeightedTapLoop2D(ir, p.RadiusX, p.RadiusY, p.StepX, p.StepY, baseCoord, p.KernelX,
+                            p.KernelY, TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
+  if (sum.id() != INVALID_VALUE_ID) {
+    e.out(sum);
     return;
   }
   ir->MarkFailed("the gaussian blur 2D path cannot express this child");

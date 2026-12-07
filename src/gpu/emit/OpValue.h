@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include "gpu/SLType.h"
@@ -337,6 +338,69 @@ inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
   }
   return Value<Float1>::Make(ir, ir->CreateConstant(value));
 }
+
+/// An int constant as a typed handle. A null builder yields the invalid handle instead of
+/// dereferencing it.
+inline Value<Int1> Int(ProgramIRBuilder* ir, int32_t value) {
+  if (ir == nullptr) {
+    return Value<Int1>();
+  }
+  return Value<Int1>::Make(ir, ir->CreateIntConstant(value));
+}
+
+/// The float value an int value converts to. A null builder yields the invalid handle instead of
+/// dereferencing it.
+inline Value<Float1> ToFloat(ProgramIRBuilder* ir, Value<Int1> value) {
+  if (ir == nullptr) {
+    return Value<Float1>();
+  }
+  return Value<Float1>::Make(ir, ir->CreateConvert(value.id(), SLType::Float));
+}
+
+/// The vector of the tag's width with the scalar in every component. A null builder yields the
+/// invalid handle instead of dereferencing it.
+template <typename Tag>
+inline Value<Tag> Splat(ProgramIRBuilder* ir, Value<Float1> scalar) {
+  if (ir == nullptr) {
+    return Value<Tag>();
+  }
+  const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
+  const std::vector<ValueID> operands(width, scalar.id());
+  return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
+}
+
+/// A runtime for loop whose counter is a typed int value: the body is emitted once between the
+/// constructor and the destructor, and the shader runs it once per iteration. The three bounds must
+/// be int scalars, which the type rules check. A null builder opens no loop.
+class ForRange {
+ public:
+  ForRange(ProgramIRBuilder* ir, Value<Int1> init, Value<Int1> bound, Value<Int1> step,
+           const char* counterName)
+      : ir_(ir) {
+    if (ir != nullptr) {
+      scope_.emplace(ir, init.id(), bound.id(), step.id(), counterName);
+    }
+  }
+
+  ForRange(const ForRange&) = delete;
+  ForRange& operator=(const ForRange&) = delete;
+
+  /// The counter the body reads, or the invalid handle when the loop could not be opened.
+  Value<Int1> counter() const {
+    if (ir_ == nullptr || !scope_.has_value()) {
+      return Value<Int1>();
+    }
+    const auto id = scope_->counter();
+    if (id == INVALID_VALUE_ID) {
+      return Value<Int1>();
+    }
+    return Value<Int1>::Make(ir_, id);
+  }
+
+ private:
+  ProgramIRBuilder* ir_ = nullptr;
+  std::optional<ProgramIRBuilder::ForScope> scope_ = {};
+};
 
 /// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
 /// keeps the builder and the type, so an assignment of another type does not compile. A null

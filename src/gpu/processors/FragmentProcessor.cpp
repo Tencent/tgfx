@@ -233,4 +233,47 @@ ValueID FragmentProcessor::emitChildIR(size_t childIndex, std::string outputColo
   return childOutput;
 }
 
+Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugName,
+                                           EmitArgs& parentArgs, Value<Float4> inputColor) const {
+  if (parentArgs.irBuilder == nullptr) {
+    return Value<Float4>();
+  }
+  return Value<Float4>::Make(
+      parentArgs.irBuilder, emitChildIR(childIndex, std::move(debugName), parentArgs, inputColor.id()));
+}
+
+Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
+                                             EmitArgs& parentArgs, Value<Float2> coordinate,
+                                             Value<Float4> inputColor) const {
+  if (parentArgs.irBuilder == nullptr) {
+    return Value<Float4>();
+  }
+  return Value<Float4>::Make(parentArgs.irBuilder,
+                             emitChildIR(childIndex, std::move(debugName), parentArgs,
+                                         inputColor.id(), coordinate.id()));
+}
+
+Value<Float2> FragmentProcessor::childCoord2D(size_t childIndex, size_t coordIndex,
+                                              EmitArgs& parentArgs) const {
+  auto* ir = parentArgs.irBuilder;
+  if (ir == nullptr) {
+    return Value<Float2>();
+  }
+  if (childIndex >= numChildProcessors() || parentArgs.transformedCoords == nullptr) {
+    ir->ReportMissing("child transformed coordinate");
+    return Value<Float2>();
+  }
+  const auto childCoords = parentArgs.transformedCoords->childInputs(childIndex);
+  if (coordIndex >= childCoords.count()) {
+    ir->ReportMissing("child transformed coordinate");
+    return Value<Float2>();
+  }
+  const auto& coord = childCoords[coordIndex];
+  if (coord.type() != SLType::Float2) {
+    ir->MarkFailed("the child coordinate is not a vec2");
+    return Value<Float2>();
+  }
+  return Value<Float2>::Make(ir, coord.value());
+}
+
 }  // namespace tgfx

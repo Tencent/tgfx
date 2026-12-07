@@ -341,7 +341,30 @@ class FragmentProcessor : public Processor {
    * first transformed coordinate; INVALID_VALUE_ID keeps it. Returns the child's output value id.
    */
   ValueID emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
-                      ValueID inputColorValue, ValueID coordinateOverride = INVALID_VALUE_ID) const;
+                     ValueID inputColorValue, ValueID coordinateOverride = INVALID_VALUE_ID) const;
+
+  /**
+   * The typed child emission: the same child scoping, mangling and value wiring as emitChildIR, with
+   * the input color and the result carried as typed handles. An invalid input handle keeps the
+   * parent's own input value.
+   */
+  Value<Float4> emitChild(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
+                          Value<Float4> inputColor = {}) const;
+
+  /**
+   * The typed child emission at a coordinate the parent supplies: the coordinate replaces the
+   * child's own first transformed coordinate, which is how a parent evaluates one child once per
+   * loop iteration. An invalid input handle keeps the parent's own input value.
+   */
+  Value<Float4> emitChildAt(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
+                            Value<Float2> coordinate, Value<Float4> inputColor = {}) const;
+
+  /**
+   * The child's own transformed coordinate at coordIndex, as a float2 value. A coordinate of another
+   * type reports through the builder and yields the invalid handle: a parent that needs the raw
+   * vec2 must not silently take a perspective varying.
+   */
+  Value<Float2> childCoord2D(size_t childIndex, size_t coordIndex, EmitArgs& parentArgs) const;
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
