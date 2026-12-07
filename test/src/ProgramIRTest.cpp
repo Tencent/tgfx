@@ -230,12 +230,14 @@ TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {
   builder.Assign({first, ""}, splat);
   builder.Assign({second, ""}, splat);
 
-  const auto names = BodyPlanner::BuildNames(builder.IR());
-  const auto& firstName = names[first];
-  const auto& secondName = names[second];
-  EXPECT_FALSE(firstName.empty());
-  EXPECT_FALSE(secondName.empty());
-  EXPECT_NE(firstName, secondName);
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  // The shared source is read twice, so it lands in a local first; both locals that share a debug
+  // name then read it through generated names, so neither shadows the other.
+  EXPECT_NE(body.find("highp vec4 v0 = vec4(1.0);\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 v1 = v0;\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 v2 = v0;\n"), std::string::npos);
+  EXPECT_EQ(body.find("vec4 shared"), std::string::npos);
 }
 
 TEST(ProgramIRTest, UniquifySkipsANameAnotherValueKept) {
@@ -244,14 +246,20 @@ TEST(ProgramIRTest, UniquifySkipsANameAnotherValueKept) {
   const auto nameless = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
   ASSERT_NE(kept, INVALID_VALUE_ID);
   ASSERT_NE(nameless, INVALID_VALUE_ID);
+  // Two distinct single-use sources, so neither expression is staged.
   const auto one = builder.CreateConstant(1.0f);
-  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  builder.Assign({kept, ""}, splat);
-  builder.Assign({nameless, ""}, splat);
+  const auto first = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto two = builder.CreateConstant(2.0f);
+  const auto second = builder.CreateConstruct(SLType::Float4, {two, two, two, two});
+  builder.Assign({nameless, ""}, first);
+  builder.Assign({kept, ""}, second);
 
-  const auto names = BodyPlanner::BuildNames(builder.IR());
-  EXPECT_EQ(names[kept], "v0");
-  EXPECT_EQ(names[nameless], "v1");
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  // The later declaration keeps v0, so the earlier nameless local must skip it.
+  EXPECT_NE(body.find("highp vec4 v1 = vec4(1.0);\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 v0 = vec4(2.0);\n"), std::string::npos);
+  EXPECT_EQ(body.find("highp vec4 v0 ="), body.rfind("highp vec4 v0 ="));
 }
 
 TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
@@ -266,9 +274,10 @@ TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
   const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
   builder.Assign({local, ""}, splat);
 
-  const auto names = BodyPlanner::BuildNames(builder.IR());
-  EXPECT_EQ(names[uniform], "size");
-  EXPECT_NE(names[local], "size");
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  EXPECT_NE(body.find("highp vec4 v0 = vec4(1.0);\n"), std::string::npos);
+  EXPECT_EQ(body.find("highp vec4 size"), std::string::npos);
 }
 
 TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
@@ -280,8 +289,131 @@ TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
   const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
   builder.Assign({local, ""}, splat);
 
-  const auto names = BodyPlanner::BuildNames(builder.IR());
-  EXPECT_EQ(names[local], "alpha");
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  EXPECT_NE(body.find("highp vec4 alpha = vec4(1.0);\n"), std::string::npos);
+}
+
+// Two builds of one program that create the same independent sub-expressions in the opposite
+// order. The operand positions and the statement order are identical, so only the value ids differ.
+// The builder cannot be copied or moved, so each build owns one and prints through it in place.
+static std::string PrintCreationOrderProgram(bool rightFirst) {
+  ProgramIRBuilder builder = {};
+  const auto a = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "a");
+  const auto b = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "b");
+  const auto c = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "c");
+  const auto d = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "d");
+  const auto zero = builder.CreateConstant(0.0f);
+  for (const auto value : {a, b, c, d}) {
+    builder.Assign({value, ""}, zero);
+  }
+  ValueID left = INVALID_VALUE_ID;
+  ValueID right = INVALID_VALUE_ID;
+  if (rightFirst) {
+    right = builder.CreateBinary(IRBinaryOp::Add, c, d);
+    left = builder.CreateBinary(IRBinaryOp::Add, a, b);
+  } else {
+    left = builder.CreateBinary(IRBinaryOp::Add, a, b);
+    right = builder.CreateBinary(IRBinaryOp::Add, c, d);
+  }
+  // Each operand is read twice, so both land in a local whatever their creation order.
+  const auto pair = builder.CreateConstruct(SLType::Float2, {left, right});
+  const auto swapped = builder.CreateConstruct(SLType::Float2, {right, left});
+  const auto first = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "p");
+  const auto second = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "q");
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {left, left, left, one});
+  const auto output = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
+                                          "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.Assign({first, ""}, pair);
+  builder.Assign({second, ""}, swapped);
+  builder.StoreOutput(output, color);
+  std::string error = {};
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  return PrintFragmentBody(builder.IR());
+}
+
+TEST(ProgramIRTest, BodyIgnoresTheExpressionCreationOrder) {
+  const auto leftFirst = PrintCreationOrderProgram(false);
+  const auto rightFirst = PrintCreationOrderProgram(true);
+  ASSERT_FALSE(leftFirst.empty());
+  ASSERT_FALSE(rightFirst.empty());
+  EXPECT_EQ(leftFirst, rightFirst);
+  // The first staged operand takes the first generated name whichever build created it first.
+  EXPECT_NE(leftFirst.find("highp float v0 = (a + b);\n"), std::string::npos);
+  EXPECT_NE(leftFirst.find("highp float v1 = (c + d);\n"), std::string::npos);
+}
+
+TEST(ProgramIRTest, AnInlineExpressionTakesNoName) {
+  ProgramIRBuilder builder = {};
+  const auto a = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "a");
+  const auto b = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "b");
+  const auto zero = builder.CreateConstant(0.0f);
+  builder.Assign({a, ""}, zero);
+  builder.Assign({b, ""}, zero);
+  const auto shared = builder.CreateBinary(IRBinaryOp::Add, a, b);
+  const auto pair = builder.CreateConstruct(SLType::Float2, {shared, shared});
+  const auto first = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "p");
+  const auto second = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "q");
+  // Read once, so this product expands in place and must not take a generated name.
+  const auto product = builder.CreateBinary(IRBinaryOp::Mul, a, b);
+  const auto withProduct = builder.CreateConstruct(SLType::Float2, {product, shared});
+  const auto output = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
+                                          "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.Assign({first, ""}, pair);
+  builder.Assign({second, ""}, withProduct);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {a, b, a, b}));
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  // The shared sum is the only staged value: it is v0, and nothing else is numbered.
+  EXPECT_NE(body.find("highp float v0 = (a + b);\n"), std::string::npos);
+  EXPECT_EQ(body.find(" v1 "), std::string::npos);
+  // The single-use product stays inline.
+  EXPECT_NE(body.find("vec2((a * b), v0)"), std::string::npos);
+}
+
+TEST(ProgramIRTest, DeclaresALocalOnceAndAComponentWriteAfterItsBase) {
+  ProgramIRBuilder builder = {};
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  builder.Assign({sum, ""}, zero4);
+  const auto yuv = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
+  builder.Assign({yuv, "x"}, zero);
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(2);
+  const auto step = builder.CreateIntConstant(1);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    // The accumulator was declared before the loop, so this is a plain assignment inside it.
+    builder.Assign({sum, ""}, zero4);
+  }
+  const auto output = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
+                                          "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, sum);
+
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  // The shared zero vector is staged ahead of its first reader; the accumulator is declared once.
+  EXPECT_NE(body.find("highp vec4 v0 = vec4(0.0);\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 sum = v0;\n"), std::string::npos);
+  EXPECT_EQ(body.find("highp vec4 sum ="), body.rfind("highp vec4 sum ="));
+  // A component write cannot declare through the whole-variable form.
+  EXPECT_NE(body.find("highp vec3 yuv;\n"), std::string::npos);
+  EXPECT_NE(body.find("yuv.x = 0.0;\n"), std::string::npos);
+  // The body writer indents every line one level, loop bodies included.
+  const std::string loopBody =
+      "for (int index = 0; index <= 2; ++index) {\n"
+      "  sum = v0;\n"
+      "  }\n";
+  EXPECT_NE(body.find(loopBody), std::string::npos);
 }
 
 TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {
@@ -892,17 +1024,13 @@ TEST(ProgramIRTest, StagesARepeatedCallIntoOneLocal) {
   builder.Assign({second, ""}, luma);
   builder.StoreOutput(output, first);
 
-  const auto names = BodyPlanner::BuildNames(builder.IR());
-  const auto& stagedName = names[luma];
-  ASSERT_FALSE(stagedName.empty());
   const auto body =
       PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec4 " + stagedName +
-                      " = pmApplyLuma(inputColor, kr, kg, kb);\n"),
+  EXPECT_NE(body.find("highp vec4 v0 = pmApplyLuma(inputColor, kr, kg, kb);\n"),
             std::string::npos);
-  EXPECT_NE(body.find("highp vec4 first = " + stagedName + ";\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 second = " + stagedName + ";\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 first = v0;\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 second = v0;\n"), std::string::npos);
   EXPECT_EQ(body.find("pmApplyLuma("), body.rfind("pmApplyLuma("));
 }
 
@@ -926,14 +1054,11 @@ TEST(ProgramIRTest, StagesAShortExpressionWhenReadTwice) {
   builder.Assign({secondLocal, ""}, second);
   builder.StoreOutput(output, firstLocal);
 
-  const auto names = BodyPlanner::BuildNames(builder.IR());
-  const auto& stagedName = names[channels];
-  ASSERT_FALSE(stagedName.empty());
   const auto body = PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec3 " + stagedName + " = color.xyz;\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 first = vec4(" + stagedName + ", 1.0);\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 second = vec4(" + stagedName + ", 1.0);\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec3 v0 = color.xyz;\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 first = vec4(v0, 1.0);\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 second = vec4(v0, 1.0);\n"), std::string::npos);
 }
 
 TEST(ProgramIRTest, KeepsASingleUseExpressionInline) {
@@ -978,16 +1103,20 @@ TEST(ProgramIRTest, PlansDeclarationsAheadOfTheStatementThatReadsThem) {
   builder.Assign({second, ""}, luma);
   builder.StoreOutput(output, first);
 
-  const BodyPlanner planner(builder.IR(), GLSLPrinter::Dialect(false));
-  EXPECT_NE(planner.staged()[luma], 0);
-  const auto items = planner.plan(ShaderStage::Fragment);
+  const auto& dialect = GLSLPrinter::Dialect(false);
+  const auto staged = BodyPlanner::ComputeStaged(builder.IR(), dialect);
+  EXPECT_NE(staged[luma], 0);
+  const auto items = BodyPlanner::Plan(builder.IR(), dialect, staged, ShaderStage::Fragment);
+  // A body-owned local is declared by its own first write, so it carries no separate declaration.
   ASSERT_EQ(items.size(), 4u);
-  EXPECT_EQ(items[0].kind, BodyItemKind::Declaration);
+  EXPECT_EQ(items[0].kind, BodyItemKind::DeclareExpr);
   EXPECT_EQ(items[0].declared, luma);
-  EXPECT_EQ(items[1].kind, BodyItemKind::Assign);
-  EXPECT_EQ(items[1].statement.dst.base, first);
-  EXPECT_EQ(items[2].kind, BodyItemKind::Assign);
-  EXPECT_EQ(items[2].statement.dst.base, second);
+  EXPECT_EQ(items[1].kind, BodyItemKind::DeclareLocal);
+  EXPECT_EQ(items[1].declared, first);
+  EXPECT_EQ(items[1].statement.src, luma);
+  EXPECT_EQ(items[2].kind, BodyItemKind::DeclareLocal);
+  EXPECT_EQ(items[2].declared, second);
+  EXPECT_EQ(items[2].statement.src, luma);
   EXPECT_EQ(items[3].kind, BodyItemKind::StoreOutput);
 }
 
@@ -1021,17 +1150,14 @@ TEST(ProgramIRTest, StagesALoopExpressionInsideTheLoop) {
   builder.MarkStageRole(output, IRStageRole::FragmentOutput);
   builder.StoreOutput(output, color);
 
-  const auto names = BodyPlanner::BuildNames(builder.IR());
-  const auto& stagedName = names[luma];
-  ASSERT_FALSE(stagedName.empty());
   const auto body =
       PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("for (int index = 0; index <= 2; ++index) {\n  highp vec4 " + stagedName +
-                      " = pmApplyLuma(inputColor, kr, kg, kb);\n"),
+  EXPECT_NE(body.find("for (int index = 0; index <= 2; ++index) {\n"
+                     "  highp vec4 v0 = pmApplyLuma(inputColor, kr, kg, kb);\n"),
             std::string::npos);
-  EXPECT_NE(body.find("highp vec4 first = " + stagedName + ";\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 second = " + stagedName + ";\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 first = v0;\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 second = v0;\n"), std::string::npos);
   EXPECT_EQ(body.find("pmApplyLuma("), body.rfind("pmApplyLuma("));
 }
 

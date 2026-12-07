@@ -41,7 +41,8 @@ namespace tgfx {
 //     |  pulls the operator sources the program calls (the library text)
 //     v
 //   BodyPlanner                                  src/gpu/printers/BodyPlanner.cpp
-//     |  names every value, decides which expressions become locals, orders the items
+//     |  decides which expressions become locals, where every local is declared, and names
+//     |  only what the stage body declares
 //     v
 //   ProgramBodyPrinter::Print                    src/gpu/printers/ProgramBodyPrinter.cpp
 //     |  items -> statements, each expression spelled by ExprPrinter

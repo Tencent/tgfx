@@ -4,49 +4,47 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  Unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-//  KIND, either express or implied. See the License for the specific language governing
-//  permissions and limitations under the license.
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "BodyPlanner.h"
+#include <functional>
 #include <map>
 #include <set>
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
 
 namespace tgfx {
 namespace {
 
-/// The values whose printed name is a stage target or a builtin the printer spells itself; the
-/// renamer must leave them alone. The two stage targets carry a role; gl_FragCoord is the one
-/// built-in the IR references by name.
-bool IsReservedName(const IRValue& value) {
-  return value.role == IRStageRole::VertexPosition || value.role == IRStageRole::FragmentOutput ||
-         value.debugName == "gl_FragCoord";
-}
-
-/// Adds the value and, through its defining expression, every value it reads. A value already in
-/// the set had its whole subtree added, so the walk visits each value once.
-void CollectReadValues(const ProgramIR& program, ValueID value, std::set<ValueID>* out) {
-  if (value == INVALID_VALUE_ID || value >= program.values.size() || !out->insert(value).second) {
-    return;
-  }
-  const auto& irValue = program.values[value];
-  if (irValue.definingExpr != INVALID_EXPR_ID && irValue.definingExpr < program.exprs.size()) {
-    for (const auto arg : ExprArgs(program.exprs[irValue.definingExpr])) {
-      CollectReadValues(program, arg, out);
-    }
-  }
-}
-
 bool IsExpression(const ProgramIR& program, ValueID value) {
   return value < program.values.size() && program.values[value].kind == IRValueKind::Expr;
+}
+
+/// Whether the stage body can declare a local of the type. The shell declares the types the body
+/// cannot spell, so a local of such a type is the shell's to name.
+bool IsBodyDeclaredType(const TextDialect& dialect, SLType type) {
+  return ValueTypeName(dialect.language, type) != nullptr;
+}
+
+/// Whether the stage body owns the declaration of a local: the language or the shell spells a stage
+/// target, and a type the body cannot declare stays with the shell.
+bool IsBodyOwnedLocal(const ProgramIR& program, const TextDialect& dialect, ValueID value) {
+  if (value >= program.values.size()) {
+    return false;
+  }
+  const auto& irValue = program.values[value];
+  return irValue.kind == IRValueKind::Local && irValue.role == IRStageRole::None &&
+         IsBodyDeclaredType(dialect, irValue.type);
 }
 
 /// Collects the staged expressions among the values a statement reads, operands before the
@@ -87,91 +85,54 @@ BodyItemKind ItemKindOf(IRStatementKind kind) {
     case IRStatementKind::Discard:
       return BodyItemKind::Discard;
     case IRStatementKind::ForLoopBegin:
+      return BodyItemKind::LoopBegin;
     case IRStatementKind::ForLoopEnd:
-      break;
+      return BodyItemKind::LoopEnd;
   }
   return BodyItemKind::Assign;
 }
 
-}  // namespace
-
-ValueNames BodyPlanner::BuildNames(const ProgramIR& program) {
-  ValueNames names = {};
-  names.reserve(program.values.size());
-  for (const auto& value : program.values) {
-    names.push_back(value.debugName);
-  }
-  std::set<ValueID> referenced = {};
-  for (const auto& statement : program.statements) {
-    for (const auto id : {statement.dst.base, statement.src, statement.loopInit, statement.loopBound,
-                          statement.loopStep}) {
-      CollectReadValues(program, id, &referenced);
-    }
-  }
-  // The interface owns the header's declarations, so a local must never take one of those names:
-  // the declaration the body printed would shadow the resource the header declared.
-  std::set<std::string> fixedNames = {};
-  for (const auto& attribute : program.interface.attributes) {
-    fixedNames.insert(attribute.name);
-  }
-  for (const auto& varying : program.interface.varyings) {
-    fixedNames.insert(varying.name);
-  }
-  for (const auto& uniform : program.interface.uniforms) {
-    fixedNames.insert(uniform.name);
-  }
-  for (const auto& sampler : program.interface.samplers) {
-    fixedNames.insert(sampler.name);
-  }
-  // Only local and expression values own renameable names; count how many reachable values share
-  // each. A name another kind of value carries is fixed as well.
-  std::map<std::string, size_t> counts = {};
-  for (const auto id : referenced) {
-    const auto& value = program.values[id];
-    if (value.kind == IRValueKind::Local || value.kind == IRValueKind::Expr) {
-      if (!IsReservedName(value)) {
-        ++counts[names[id]];
-      }
-    } else if (!names[id].empty()) {
-      fixedNames.insert(names[id]);
-    }
-  }
-
-  std::set<std::string> taken = fixedNames;
-  std::vector<ValueID> pending = {};
-  for (const auto id : referenced) {
-    const auto& value = program.values[id];
-    if (value.kind != IRValueKind::Local && value.kind != IRValueKind::Expr) {
-      continue;
-    }
-    if (IsReservedName(value)) {
-      continue;
-    }
-    const auto count = counts.find(names[id]);
-    const bool keepsName = !names[id].empty() && count != counts.end() && count->second == 1 &&
-                           fixedNames.count(names[id]) == 0;
-    if (keepsName) {
-      taken.insert(names[id]);
-    } else {
-      pending.push_back(id);
-    }
-  }
-  // A generated name skips every name already in use, so it can never collide with a value that
-  // kept its own name (the collision would print one declaration and two assignments).
-  size_t counter = 0;
-  for (const auto id : pending) {
-    std::string candidate = {};
-    do {
-      candidate = "v" + std::to_string(counter++);
-    } while (taken.count(candidate) != 0);
-    names[id] = candidate;
-    taken.insert(candidate);
-  }
-  return names;
+/// Whether a statement writes a destination the body may declare. A discard writes nothing.
+bool WritesDestination(IRStatementKind kind) {
+  return kind == IRStatementKind::Assign || kind == IRStatementKind::StoreOutput;
 }
 
-BodyPlanner::BodyPlanner(const ProgramIR& program, const TextDialect& dialect)
-    : program(&program), names_(BuildNames(program)), staged_(program.values.size(), 0) {
+/// The names a stage body may not hand to a local: the interface, the stage targets and the uniform
+/// block names. A local that took one would shadow what the header declared.
+void ReserveFixedNames(const ProgramIR& program, const TextDialect& dialect, ShaderStage stage,
+                       ValueNames* names, std::set<std::string>* reserved) {
+  reserved->insert(VertexUniformBlockName);
+  reserved->insert(FragmentUniformBlockName);
+  reserved->insert(CUSTOM_COLOR_OUTPUT_NAME);
+  for (size_t index = 0; index < program.values.size(); ++index) {
+    auto& irValue = program.values[index];
+    // A resource keeps the name the header declares it under, whichever way it was registered: the
+    // interface table and a value interned by name must print the same spelling.
+    if (irValue.kind != IRValueKind::Local && irValue.kind != IRValueKind::Expr) {
+      (*names)[index] = irValue.debugName;
+    } else if (irValue.kind == IRValueKind::Local && irValue.stage == stage) {
+      if (irValue.role == IRStageRole::VertexPosition) {
+        // A language that keeps the clip-space position in its stage output writes it there; GLSL
+        // keeps the IR name.
+        (*names)[index] =
+            dialect.positionTarget != nullptr ? dialect.positionTarget : irValue.debugName;
+      } else if (irValue.role == IRStageRole::FragmentOutput) {
+        (*names)[index] = CUSTOM_COLOR_OUTPUT_NAME;
+      } else if (irValue.role == IRStageRole::DestinationColor) {
+        // The shell binds the fetched destination under the local's own name.
+        (*names)[index] = irValue.debugName;
+      }
+    }
+    if (!(*names)[index].empty()) {
+      reserved->insert((*names)[index]);
+    }
+  }
+}
+
+}  // namespace
+
+StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program, const TextDialect& dialect) {
+  StagedExprs staged(program.values.size(), 0);
   // Every reference counts once: an operand slot of an expression and a statement source alike.
   std::vector<uint32_t> uses(program.values.size(), 0);
   for (const auto& expr : program.exprs) {
@@ -191,7 +152,7 @@ BodyPlanner::BodyPlanner(const ProgramIR& program, const TextDialect& dialect)
   }
   for (size_t value = 0; value < program.values.size(); ++value) {
     if (IsExpression(program, static_cast<ValueID>(value)) && uses[value] >= 2) {
-      staged_[value] = 1;
+      staged[value] = 1;
     }
   }
   // Two statements spell their source more than once: a discard tests three components of it, and
@@ -203,13 +164,14 @@ BodyPlanner::BodyPlanner(const ProgramIR& program, const TextDialect& dialect)
         program.values[statement.dst.base].role == IRStageRole::VertexPosition;
     const bool multipleReads = statement.kind == IRStatementKind::Discard || flippedPosition;
     if (multipleReads && IsExpression(program, statement.src)) {
-      staged_[statement.src] = 1;
+      staged[statement.src] = 1;
     }
   }
+  return staged;
 }
 
-std::vector<BodyItem> BodyPlanner::plan(ShaderStage stage) const {
-  const auto& program = *this->program;
+std::vector<BodyItem> BodyPlanner::Plan(const ProgramIR& program, const TextDialect& dialect,
+                                        const StagedExprs& staged, ShaderStage stage) {
   std::vector<BodyItem> items = {};
   items.reserve(program.statements.size());
   std::vector<uint32_t> visitStamps(program.values.size(), 0);
@@ -233,7 +195,7 @@ std::vector<BodyItem> BodyPlanner::plan(ShaderStage stage) const {
     }
     ++stamp;
     order.clear();
-    const StagedCollector collector = {program, staged_, &visitStamps, stamp, &order};
+    const StagedCollector collector = {program, staged, &visitStamps, stamp, &order};
     if (statement.kind == IRStatementKind::ForLoopBegin) {
       // The loop header reads its bound expressions before the loop opens, so their declarations
       // precede the loop.
@@ -248,18 +210,119 @@ std::vector<BodyItem> BodyPlanner::plan(ShaderStage stage) const {
       if (declared[value] != 0) {
         continue;
       }
-      items.push_back({BodyItemKind::Declaration, value, {}});
+      items.push_back({BodyItemKind::DeclareExpr, value, {}});
       declared[value] = 1;
       blocks.back().push_back(value);
     }
     if (statement.kind == IRStatementKind::ForLoopBegin) {
       items.push_back({BodyItemKind::LoopBegin, INVALID_VALUE_ID, statement});
       blocks.emplace_back();
+      // The loop header declares its own counter inside the block it opens.
+      declared[statement.loopCounter] = 1;
+      blocks.back().push_back(statement.loopCounter);
       continue;
+    }
+    if (IsBodyOwnedLocal(program, dialect, statement.dst.base) &&
+        declared[statement.dst.base] == 0 && WritesDestination(statement.kind)) {
+      declared[statement.dst.base] = 1;
+      blocks.back().push_back(statement.dst.base);
+      if (statement.dst.swizzle.empty()) {
+        // The first whole write declares and initializes the local in one line.
+        items.push_back({BodyItemKind::DeclareLocal, statement.dst.base, statement});
+        continue;
+      }
+      // A component write cannot declare through the whole-variable form, so the base is declared
+      // on its own line first and the write follows.
+      items.push_back({BodyItemKind::DeclareLocal, statement.dst.base, {}});
     }
     items.push_back({ItemKindOf(statement.kind), INVALID_VALUE_ID, statement});
   }
   return items;
+}
+
+ValueNames BodyPlanner::AssignNames(const ProgramIR& program, const TextDialect& dialect,
+                                    ShaderStage stage, const std::vector<BodyItem>& items) {
+  ValueNames names(program.values.size());
+  std::set<std::string> reserved = {};
+  ReserveFixedNames(program, dialect, stage, &names, &reserved);
+  std::vector<ValueID> order = {};
+  std::vector<uint8_t> listed(program.values.size(), 0);
+  auto list = [&](ValueID value) {
+    if (value == INVALID_VALUE_ID || value >= program.values.size() || listed[value] != 0) {
+      return;
+    }
+    listed[value] = 1;
+    order.push_back(value);
+  };
+  // The declarations come first, in the order the items declare them: they decide the numbering.
+  for (const auto& item : items) {
+    if (item.kind == BodyItemKind::LoopBegin) {
+      list(item.statement.loopCounter);
+    } else if (item.declared != INVALID_VALUE_ID) {
+      list(item.declared);
+    }
+  }
+  // A local a statement reads by name without declaring it in this body still needs a spelling:
+  // a nameless one gets a generated name here, after every declaration took its turn. The walk
+  // reaches every operand of every expression the statements read, because the printer spells a
+  // local operand through its name. Only locals join: an expression that expands in place never
+  // does, so it takes no name.
+  std::vector<uint8_t> seen(program.values.size(), 0);
+  std::function<void(ValueID)> reach = [&](ValueID value) {
+    if (value == INVALID_VALUE_ID || value >= program.values.size() || seen[value] != 0) {
+      return;
+    }
+    seen[value] = 1;
+    if (program.values[value].kind == IRValueKind::Local) {
+      list(value);
+    }
+    const auto& irValue = program.values[value];
+    if (irValue.definingExpr != INVALID_EXPR_ID && irValue.definingExpr < program.exprs.size()) {
+      for (const auto arg : ExprArgs(program.exprs[irValue.definingExpr])) {
+        reach(arg);
+      }
+    }
+  };
+  for (const auto& item : items) {
+    const auto& statement = item.statement;
+    reach(statement.dst.base);
+    reach(statement.src);
+    reach(statement.loopInit);
+    reach(statement.loopBound);
+    reach(statement.loopStep);
+    reach(statement.loopCounter);
+  }
+  // A debug name survives only when exactly one declared value carries it and nothing fixed owns
+  // it. Two emitters that named a value alike therefore both move to generated names.
+  std::map<std::string, size_t> counts = {};
+  for (const auto value : order) {
+    const auto& hint = program.values[value].debugName;
+    if (!hint.empty()) {
+      ++counts[hint];
+    }
+  }
+  for (const auto value : order) {
+    const auto& hint = program.values[value].debugName;
+    if (!hint.empty() && counts[hint] == 1 && reserved.count(hint) == 0) {
+      names[value] = hint;
+      reserved.insert(hint);
+    }
+  }
+  // The fixed and the kept names are all reserved before the first generated one, so a generated
+  // name can never collide with a name a later declaration keeps.
+  size_t counter = 0;
+  for (const auto value : order) {
+    if (!names[value].empty()) {
+      continue;
+    }
+    std::string candidate = {};
+    do {
+      candidate = "v" + std::to_string(counter++);
+    } while (reserved.count(candidate) != 0);
+    names[value] = candidate;
+    reserved.insert(candidate);
+  }
+  return names;
 }
 
 }  // namespace tgfx

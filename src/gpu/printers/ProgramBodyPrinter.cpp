@@ -4,15 +4,15 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  Unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-//  KIND, either express or implied. See the License for the specific language governing
-//  permissions and limitations under the license.
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -30,22 +30,26 @@ namespace {
 
 constexpr size_t kBodyReserve = 1024;
 
-/// Writes one stage. A local is declared at its first store inside each loop block, the way the
-/// planner declares a staged expression, so a block's declarations never leak past its loop.
+/// Writes the items of one stage. Every decision about what to declare and where was made by the
+/// planner; the writer only spells the items.
 class StageBodyWriter {
  public:
-  StageBodyWriter(const ProgramIR& program, const TextDialect& dialect, const BodyPlanner& planner,
-                  std::string* out)
-      : program(program), dialect(dialect), planner(planner), out(out),
-        declared(program.values.size(), 0), stagedView(planner.staged()), blocks(1) {
+  StageBodyWriter(const ProgramIR& program, const TextDialect& dialect, const StagedExprs& staged,
+                  const ValueNames& names, std::string* out)
+      : program(program), dialect(dialect), stagedView(staged), names(names), out(out) {
   }
 
-  bool write(ShaderStage stage) {
+  bool write(const std::vector<BodyItem>& items) {
     out->reserve(out->size() + kBodyReserve);
-    for (const auto& item : planner.plan(stage)) {
+    for (const auto& item : items) {
       switch (item.kind) {
-        case BodyItemKind::Declaration:
-          if (!writeDeclaration(item.declared)) {
+        case BodyItemKind::DeclareExpr:
+          if (!writeExpressionDeclaration(item.declared)) {
+            return false;
+          }
+          break;
+        case BodyItemKind::DeclareLocal:
+          if (!writeLocalDeclaration(item.declared, item.statement)) {
             return false;
           }
           break;
@@ -69,15 +73,10 @@ class StageBodyWriter {
           if (!writeLoopBegin(item.statement)) {
             return false;
           }
-          blocks.emplace_back();
           break;
         case BodyItemKind::LoopEnd:
           out->append(dialect.indent);
           out->append("}\n");
-          for (const auto value : blocks.back()) {
-            declared[value] = 0;
-          }
-          blocks.pop_back();
           break;
       }
     }
@@ -91,22 +90,15 @@ class StageBodyWriter {
   }
 
   bool appendValue(ValueID value) {
-    return ExprPrinter::Append(program, planner.names(), stagedView, dialect.language, value, out,
-                               &error);
+    return ExprPrinter::Append(program, names, stagedView, dialect.language, value, out, &error);
   }
 
   bool spellValue(ValueID value, std::string* text) {
-    return ExprPrinter::Append(program, planner.names(), stagedView, dialect.language, value, text,
-                               &error);
+    return ExprPrinter::Append(program, names, stagedView, dialect.language, value, text, &error);
   }
 
   const char* nameOf(ValueID value) const {
-    return planner.names()[value].c_str();
-  }
-
-  void declare(ValueID value) {
-    declared[value] = 1;
-    blocks.back().push_back(value);
+    return names[value].c_str();
   }
 
   /// The head of a local declaration: `initializer` is "" when the caller appends the expression
@@ -117,7 +109,7 @@ class StageBodyWriter {
                                    declaredValue.precision, initializer);
   }
 
-  bool writeDeclaration(ValueID value) {
+  bool writeExpressionDeclaration(ValueID value) {
     if (ValueTypeName(dialect.language, program.values[value].type) == nullptr) {
       error = "a staged expression has a type the body cannot declare";
       return fail("a staged expression");
@@ -132,12 +124,24 @@ class StageBodyWriter {
       return fail("a staged expression");
     }
     out->append(";\n");
-    declare(value);
     return true;
   }
 
-  /// Writes an assignment or an output store. Returns whether the statement stored the color
-  /// output, and no value when it cannot be printed.
+  bool writeLocalDeclaration(ValueID value, const IRStatement& statement) {
+    if (statement.src == INVALID_VALUE_ID) {
+      appendDeclaration(value, nullptr);
+      out->append(";\n");
+      return true;
+    }
+    appendDeclaration(value, "");
+    if (!appendValue(statement.src)) {
+      return fail("a statement source");
+    }
+    out->append(";\n");
+    return true;
+  }
+
+  /// Writes an assignment or an output store.
   bool writeStore(const IRStatement& statement) {
     const auto& dstValue = program.values[statement.dst.base];
     const bool isColorOutput = dstValue.role == IRStageRole::FragmentOutput;
@@ -145,8 +149,7 @@ class StageBodyWriter {
       // A language that keeps the clip-space position in its stage output writes it there.
       std::string source = {};
       if (!spellValue(statement.src, &source)) {
-        fail("the clip-space position");
-        return false;
+        return fail("the clip-space position");
       }
       out->append(dialect.indent);
       out->append(dialect.positionTarget);
@@ -169,27 +172,6 @@ class StageBodyWriter {
       }
       return true;
     }
-    // A local is declared by its first store in the block. A field store (yuv.x = ...) cannot
-    // declare through the whole-variable form, so it declares the base on its own line first. A
-    // stage target is never declared: the language owns it (the builtin or the shell's local).
-    const bool stageTarget = isColorOutput || dstValue.role == IRStageRole::VertexPosition;
-    const bool firstStore = !stageTarget && dstValue.kind == IRValueKind::Local &&
-                            declared[statement.dst.base] == 0 &&
-                            ValueTypeName(dialect.language, dstValue.type) != nullptr;
-    if (firstStore && !statement.dst.swizzle.empty()) {
-      appendDeclaration(statement.dst.base, nullptr);
-      out->append(";\n");
-      declare(statement.dst.base);
-    } else if (firstStore) {
-      appendDeclaration(statement.dst.base, "");
-      if (!appendValue(statement.src)) {
-        fail("a statement source");
-        return false;
-      }
-      out->append(";\n");
-      declare(statement.dst.base);
-      return true;
-    }
     out->append(dialect.indent);
     out->append(isColorOutput ? CUSTOM_COLOR_OUTPUT_NAME : nameOf(statement.dst.base));
     if (!statement.dst.swizzle.empty()) {
@@ -198,8 +180,7 @@ class StageBodyWriter {
     }
     out->append(" = ");
     if (!appendValue(statement.src)) {
-      fail("a statement source");
-      return false;
+      return fail("a statement source");
     }
     out->append(";\n");
     return true;
@@ -241,7 +222,7 @@ class StageBodyWriter {
   }
 
   bool writeLoopBegin(const IRStatement& statement) {
-    const auto& counter = planner.names()[statement.loopCounter];
+    const auto& counter = names[statement.loopCounter];
     if (counter.empty()) {
       error = "the loop counter has no name";
       return fail("a loop");
@@ -284,23 +265,28 @@ class StageBodyWriter {
 
   const ProgramIR& program;
   const TextDialect& dialect;
-  const BodyPlanner& planner;
-  std::string* out;
-  std::string error = {};
-  std::vector<uint8_t> declared;
   // The planner's staging flags, with the value being declared momentarily removed.
   StagedExprs stagedView;
-  // One list of declared locals per open loop; the first entry is the function body.
-  std::vector<std::vector<ValueID>> blocks;
+  const ValueNames& names;
+  std::string* out;
+  std::string error = {};
 };
 
 }  // namespace
 
 bool ProgramBodyPrinter::Print(const ProgramIR& program, const TextDialect& dialect,
                                std::string* vertexBody, std::string* fragmentBody) {
-  const BodyPlanner planner(program, dialect);
-  return StageBodyWriter(program, dialect, planner, vertexBody).write(ShaderStage::Vertex) &&
-         StageBodyWriter(program, dialect, planner, fragmentBody).write(ShaderStage::Fragment);
+  const auto staged = BodyPlanner::ComputeStaged(program, dialect);
+  const std::pair<ShaderStage, std::string*> outputs[2] = {{ShaderStage::Vertex, vertexBody},
+                                                           {ShaderStage::Fragment, fragmentBody}};
+  for (const auto& output : outputs) {
+    const auto items = BodyPlanner::Plan(program, dialect, staged, output.first);
+    const auto names = BodyPlanner::AssignNames(program, dialect, output.first, items);
+    if (!StageBodyWriter(program, dialect, staged, names, output.second).write(items)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace tgfx
