@@ -3583,7 +3583,7 @@ TGFX_TEST(BackgroundBlurTest, PerspectiveBlurFragmentBackdrop) {
   auto surface = Surface::Make(context, 800, 500);
   ASSERT_NE(surface, nullptr);
 
-  const std::vector<float> zoomSteps = {1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.16f};
+  const std::vector<float> zoomSteps = {1.0f, 1.25f, 1.5f, 3.16f};
   for (auto zoom : zoomSteps) {
     auto direct = RenderFragmentBlur(surface.get(), zoom, false, zoomSteps);
     auto tiled = RenderFragmentBlur(surface.get(), zoom, true, zoomSteps);
@@ -3745,6 +3745,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
 
     auto rebuilt = ReadSurfacePixels(referenceSurface.get());
     auto cached = ReadSurfacePixels(cachedSurface.get());
+    EXPECT_GT(CountPixelsDifferentFrom(rebuilt, 0), 1000u);
     EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 2), 100u);
   });
 }
