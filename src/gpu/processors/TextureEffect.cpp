@@ -168,13 +168,9 @@ struct YUVPlaneReader {
     // The plane layouts name their channels at the call site, so the selection is a runtime
     // spelling: a two-letter one carries two channels into adjacent fields.
     if (swizzle[1] == '\0') {
-      base.assignComponent(
-          field,
-          Value<Float1>::Make(ctx->ir, ctx->ir->CreateSwizzle(ValueAccess::Id(sample), swizzle)));
+      base.assignComponent(field, ctx->select<Float1>(sample, swizzle));
     } else {
-      base.assignComponent(
-          field,
-          Value<Float2>::Make(ctx->ir, ctx->ir->CreateSwizzle(ValueAccess::Id(sample), swizzle)));
+      base.assignComponent(field, ctx->select<Float2>(sample, swizzle));
     }
   }
 

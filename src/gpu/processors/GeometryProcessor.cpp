@@ -73,7 +73,8 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
   size_t index = 0;
   auto transformHandler = args.fpCoordTransformHandler;
   while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
-    const auto matrix = CoordinateBinder::MatrixUniform(args.irBuilder, index);
+    const auto matrix =
+        args.ctx.vertexUniform<Float3x3>(CoordinateBinder::MatrixUniformName(index));
     // The final UV transform combines GP's uvMatrix and FP's coordTransform->getTotalMatrix().
     // We use coordTransform->matrix here because getTotalMatrix() preserves its perspective property.
     const bool hasPerspective =
@@ -87,12 +88,11 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
     if (hasPerspective) {
       const auto varying = args.ctx.perspVarying(varyingName);
       args.fpCoordTransformHandler->specifyCoords(declaredName, Value<Float2>(), varying);
-      args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(transformed));
+      args.ctx.storeVarying(varying, transformed);
     } else {
       const auto varying = args.ctx.affineVarying(varyingName);
       args.fpCoordTransformHandler->specifyCoords(declaredName, varying, Value<Float3>());
-      args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""},
-                                   ValueAccess::Id(transformed.xy()));
+      args.ctx.storeVarying(varying, transformed.xy());
     }
     onEmitTransform(args, matrix, hasPerspective, index);
     ++index;

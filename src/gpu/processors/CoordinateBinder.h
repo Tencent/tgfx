@@ -21,9 +21,6 @@
 #include <cstddef>
 #include <string>
 #include "gpu/CoordTransform.h"
-#include "gpu/SLType.h"
-#include "gpu/emit/OpValue.h"
-#include "gpu/ir/ProgramIRBuilder.h"
 #include "tgfx/core/Matrix.h"
 
 namespace tgfx {
@@ -31,8 +28,9 @@ namespace tgfx {
 /**
  * The single place that decides how one FP coordinate transform becomes a vertex binding. The
  * matrix the vertex stage samples through combines the transform's total matrix with the
- * geometry's uvMatrix; the varying is Float3 only when that combination keeps the perspective
- * component, and the uniform/varying names are derived here so both emission and upload agree.
+ * geometry's uvMatrix; the uniform/varying names are derived here so both emission and upload
+ * agree. The varying's width follows the perspective answer, which the caller states through the
+ * varying accessor it declares.
  */
 class CoordinateBinder {
  public:
@@ -40,15 +38,7 @@ class CoordinateBinder {
 
   static bool HasPerspective(bool geometryHasPerspective, const CoordTransform& transform);
 
-  /// The varying a transform publishes: a perspective one carries the third component, so the
-  /// fragment stage divides there.
-  static SLType VaryingType(bool hasPerspective);
-
   static std::string MatrixUniformName(size_t index);
-
-  /// The matrix uniform's IR value; the registration is the same AddOpUniform the hand-written
-  /// addUniform call made, so the printed name and std140 offset are unchanged.
-  static Value<Float3x3> MatrixUniform(ProgramIRBuilder* ir, size_t index);
 
   static std::string VaryingName(size_t index);
 };

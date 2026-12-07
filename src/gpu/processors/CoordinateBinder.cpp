@@ -35,17 +35,8 @@ bool CoordinateBinder::HasPerspective(bool geometryHasPerspective,
   return geometryHasPerspective || transform.matrix.hasPerspective();
 }
 
-SLType CoordinateBinder::VaryingType(bool hasPerspective) {
-  return hasPerspective ? SLType::Float3 : SLType::Float2;
-}
-
 std::string CoordinateBinder::MatrixUniformName(size_t index) {
   return std::string(TRANSFORM_UNIFORM_PREFIX) + std::to_string(index);
-}
-
-Value<Float3x3> CoordinateBinder::MatrixUniform(ProgramIRBuilder* ir, size_t index) {
-  return Value<Float3x3>::Make(
-      ir, ir->AddOpUniform(MatrixUniformName(index), SLType::Float3x3, ShaderStage::Vertex));
 }
 
 std::string CoordinateBinder::VaryingName(size_t index) {

@@ -130,6 +130,16 @@ class ShaderCtx {
   Value<Float2> affineVarying(const std::string& name) const;
   Value<Float3> perspVarying(const std::string& name) const;
 
+  /// Stores a source into the varying the caller declared. The tag constrains both ends, so a
+  /// source of another width fails the compile instead of storing a value the varying cannot carry.
+  template <typename Tag>
+  void storeVarying(Value<Tag> varying, Value<Tag> source) const {
+    if (ir == nullptr) {
+      return;
+    }
+    ir->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(source));
+  }
+
   /// The program-level uniform of the tag's type a name already declared, such as the viewport
   /// adjustment every geometry processor maps its position through. A name the program never
   /// declared fails the emission, and so does a declared type the tag does not match.
@@ -202,6 +212,17 @@ class ShaderCtx {
   /// attribute may carry a coverage channel, so this is the one place the context narrows on its
   /// own; every other accessor returns the declared width.
   Value<Float2> coordAttribute(const ShaderVar& var) const;
+
+  /// The tag's width selected out of a wider value by a spelling the caller holds at runtime, such
+  /// as the channel names a YUV plane layout carries. Value::Select takes a compile-time literal,
+  /// so a layout that names its channels at the call site needs this one.
+  template <typename Tag>
+  Value<Tag> select(Value<Float4> source, const std::string& spelling) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    return Value<Tag>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(source), spelling));
+  }
 
   /// The reader a sampler's registered type calls for. A blend that picks one operator body per
   /// reader asks here instead of comparing an IR enum.

@@ -37,8 +37,6 @@ TEST(CoordinateBinderTest, PerspectiveComesFromEitherSource) {
   matrix.setAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.1f, 0.2f, 1.0f);
   CoordTransform projective(matrix);
   EXPECT_TRUE(CoordinateBinder::HasPerspective(false, projective));
-  EXPECT_EQ(CoordinateBinder::VaryingType(true), SLType::Float3);
-  EXPECT_EQ(CoordinateBinder::VaryingType(false), SLType::Float2);
 }
 
 TEST(CoordinateBinderTest, CombinedMatrixConcatenatesTransformAndUVMatrix) {
