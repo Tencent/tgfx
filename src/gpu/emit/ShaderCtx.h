@@ -334,7 +334,6 @@ class ShaderCtx {
   ValueID rawCoverageOutput = INVALID_VALUE_ID;
   ValueID rawSubset = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
-  ValueID rawDestinationColor = INVALID_VALUE_ID;
   bool rawIsCoverage = false;
   const CoordValue* rawCoords = nullptr;
   size_t rawCoordCount = 0;

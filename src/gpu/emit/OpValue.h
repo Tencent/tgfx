@@ -157,6 +157,9 @@ class Value {
   template <typename ResultTag, size_t N>
   Value<ResultTag> Select(const char (&spelling)[N]) const {
     static_assert(N >= 2 && N <= 5, "a swizzle spelling selects one to four of x y z w r g b a");
+    if (builder_ == nullptr) {
+      return Value<ResultTag>();
+    }
     return Value<ResultTag>::Make(builder_, builder_->CreateSwizzle(id_, std::string(spelling)));
   }
 
@@ -180,6 +183,12 @@ class Value {
 
   template <typename ResultTag>
   Value<ResultTag> Select(const SwizzleMask& mask) const {
+    // A handle that came from no program has no builder to create through. Every other value
+    // method guards the same way, so an unowned handle yields an invalid handle instead of a
+    // crash and the failure surfaces where a builder can report it.
+    if (builder_ == nullptr) {
+      return Value<ResultTag>();
+    }
     return Value<ResultTag>::Make(builder_, builder_->CreateSwizzle(id_, mask));
   }
 

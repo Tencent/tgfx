@@ -403,13 +403,18 @@ bool ShaderCtx::supportsFramebufferFetch() const {
 }
 
 Value<Float4> ShaderCtx::destinationColor() const {
-  if (ir == nullptr || rawDestinationColor == INVALID_VALUE_ID) {
-    if (ir != nullptr) {
-      ir->ReportMissing("destination color value");
-    }
+  if (ir == nullptr) {
     return {};
   }
-  return Value<Float4>::Make(ir, rawDestinationColor);
+  // The framebuffer fetch binds this local in the shell, so the emission mints it and marks the
+  // role: a caller that reads it twice must land on the one value the shell binds.
+  const auto id = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
+                                  CUSTOM_COLOR_OUTPUT_NAME);
+  if (id == INVALID_VALUE_ID) {
+    return {};
+  }
+  ir->MarkStageRole(id, IRStageRole::DestinationColor);
+  return Value<Float4>::Make(ir, id);
 }
 
 Value<Float2> ShaderCtx::fragCoord() const {
