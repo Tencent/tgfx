@@ -33,6 +33,9 @@ struct FrameCounters {
   uint64_t index = 0;
   LogClock::time_point start = {};
   int required = 0;
+  int reqBase = 0;
+  int reqGrid = 0;
+  int reqTree = 0;
   int gridPicked = 0;
   int gridDrawn = 0;
   int basePicked = 0;
@@ -76,7 +79,7 @@ void TilePerformanceLog::CancelFrame() {
   CurrentFrame().active = false;
 }
 
-void TilePerformanceLog::CountRequired() {
+void TilePerformanceLog::CountRequiredBase() {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -85,6 +88,31 @@ void TilePerformanceLog::CountRequired() {
     return;
   }
   ++frame.required;
+  ++frame.reqBase;
+}
+
+void TilePerformanceLog::CountRequiredGrid() {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  ++frame.required;
+  ++frame.reqGrid;
+}
+
+void TilePerformanceLog::CountRequiredTree() {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  ++frame.required;
+  ++frame.reqTree;
 }
 
 void TilePerformanceLog::CountOptional(bool grid, bool base, bool drawn) {
@@ -160,15 +188,15 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   const auto tasks = frame.required + frame.gridPicked + frame.basePicked + frame.treePicked;
   LOGI(
       "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
-      "rt=%u/%d starve=%d | tasks=%d req=%d grid=%d/%d base=%d/%d tree=%d/%d drop=%d read=%d | ms "
-      "cap=%.2f tiles=%.2f total=%.2f",
+      "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
+      "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
       static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
       info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
       info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
-      frame.required, frame.gridDrawn, frame.gridPicked, frame.baseDrawn, frame.basePicked,
-      frame.treeDrawn, frame.treePicked, frame.dropped, frame.readTiles, info.captureMs,
-      info.tilesMs, totalMs);
+      frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
+      frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
+      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs);
   frame.active = false;
 }
 

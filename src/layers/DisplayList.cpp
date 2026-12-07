@@ -1114,8 +1114,12 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
         gridDrawn++;
       }
       TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), true);
+    } else if (task.isBase()) {
+      TilePerformanceLog::CountRequiredBase();
+    } else if (rasterScale == zoomScale) {
+      TilePerformanceLog::CountRequiredGrid();
     } else {
-      TilePerformanceLog::CountRequired();
+      TilePerformanceLog::CountRequiredTree();
     }
     const auto startMs = task.isBase() || logEnabled ? budget.elapsedMs() : 0.0;
     const auto startSwitches =

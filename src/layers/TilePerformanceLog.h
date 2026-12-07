@@ -72,9 +72,20 @@ class TilePerformanceLog {
   static void CancelFrame();
 
   /**
-   * Counts a tile that a frame has to draw, whether the budget made it optional or not.
+   * Counts a required coarsest-level base tile.
    */
-  static void CountRequired();
+  static void CountRequiredBase();
+
+  /**
+   * Counts a required tile rasterized at the current zoom scale, which is a grid patch or a
+   * continuous tile.
+   */
+  static void CountRequiredGrid();
+
+  /**
+   * Counts a required tile rasterized at a tree level scale, which is a fallback patch.
+   */
+  static void CountRequiredTree();
 
   /**
    * Counts an optional tile and whether the budget let it draw.
