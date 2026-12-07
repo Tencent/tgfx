@@ -489,7 +489,7 @@ class DisplayList {
 
   size_t rasterizeTreeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
                             TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
-                            bool base = false);
+                            bool base = false, bool required = false);
 
   std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
 
