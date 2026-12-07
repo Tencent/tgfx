@@ -37,8 +37,7 @@ struct Float3 {};
 struct Float4 {};
 struct Float3x3 {};
 struct Float4x4 {};
-struct Int1 {};     // bakes into a shader constant at the call site, so its C++ slot is an int
-struct IntSlot {};  // a runtime int value (a uniform or a computed value), passed typed
+struct Int1 {};
 struct Texture2D {};
 struct Texture2DRect {};    // SLType::Texture2DRectSampler
 struct TextureExternal {};  // SLType::TextureExternalSampler
@@ -72,10 +71,6 @@ struct TagTraits<Float4x4> {
 };
 template <>
 struct TagTraits<Int1> {
-  static constexpr SLType kType = SLType::Int;
-};
-template <>
-struct TagTraits<IntSlot> {
   static constexpr SLType kType = SLType::Int;
 };
 template <>
@@ -259,11 +254,10 @@ template <>
 struct BinaryTag<Float4, Float4x4> {
   using Type = Float4;
 };
-// Integer arithmetic takes two int scalars; Int1 bakes into a shader constant, so a runtime int
-// value is IntSlot.
+// Integer arithmetic takes two int scalars, the only int shape the type rules accept.
 template <>
-struct BinaryTag<IntSlot, IntSlot> {
-  using Type = IntSlot;
+struct BinaryTag<Int1, Int1> {
+  using Type = Int1;
 };
 
 /// The result tag of a min or max. The type rules take two operands of one type and never widen a
@@ -283,8 +277,8 @@ struct MinMaxTag<Float4, Float4> {
   using Type = Float4;
 };
 template <>
-struct MinMaxTag<IntSlot, IntSlot> {
-  using Type = IntSlot;
+struct MinMaxTag<Int1, Int1> {
+  using Type = Int1;
 };
 
 // One operand pair may not straddle two programs: a handle copied from another builder names a
@@ -342,14 +336,6 @@ inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
     return Value<Float1>();
   }
   return Value<Float1>::Make(ir, ir->CreateConstant(value));
-}
-
-/// An int constant as a typed handle. A null builder yields the invalid handle.
-inline Value<Int1> Int(ProgramIRBuilder* ir, int32_t value) {
-  if (ir == nullptr) {
-    return Value<Int1>();
-  }
-  return Value<Int1>::Make(ir, ir->CreateIntConstant(value));
 }
 
 /// A shared local: the declaration names it, assign() writes it, value() reads it. The handle

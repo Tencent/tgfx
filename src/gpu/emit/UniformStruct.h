@@ -97,7 +97,7 @@ struct UniformField<Float4x4> {
   static constexpr size_t kComponents = 16;
 };
 template <>
-struct UniformField<IntSlot> {
+struct UniformField<Int1> {
   using Type = int32_t;
   using Scalar = int32_t;
   static constexpr size_t kComponents = 1;

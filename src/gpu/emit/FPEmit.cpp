@@ -148,4 +148,8 @@ void FPEmit::out(Value<Float4> color) {
   ir->StoreOutput(output_, color);
 }
 
+void FPEmit::setCoordinateOverride(ValueID override) {
+  coordinateOverride_ = override;
+}
+
 }  // namespace tgfx

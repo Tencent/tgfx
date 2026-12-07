@@ -187,7 +187,7 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
   EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
                      &coordVars, &textureSamplers, args.irBuilder, childInputValue,
                      irChildOutputValue, args.samplerValues);
-  childArgs.coordinateOverride = coordinateOverride;
+  childArgs.setCoordinateOverride(coordinateOverride);
   childProcessor(childIndex)->emitCode(childArgs);
 
   fragBuilder->onAfterChildProcEmitCode();

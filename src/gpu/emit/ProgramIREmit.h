@@ -202,34 +202,4 @@ inline void emitPositionTransformIR(ProgramIRBuilder* ir, const std::string& pos
   ir->StoreOutput(output, position4);
 }
 
-/// Emits the fragment color output: the source (a uniform or a varying name) becomes the stage's
-/// output color. The caller selects the source kind; the shape is identical either way.
-inline void emitOutputColorIR(ProgramIRBuilder* ir, ValueID outputValue, ValueID sourceValue) {
-  if (ir == nullptr) {
-    return;
-  }
-  if (sourceValue == INVALID_VALUE_ID) {
-    ir->ReportMissing("geometry color output value");
-    return;
-  }
-  ir->StoreOutput(outputValue, sourceValue);
-}
-
-/// Emits the fragment coverage output as vec4: a scalar source is splatted, a vec4 passes through.
-inline void emitOutputCoverageIR(ProgramIRBuilder* ir, ValueID outputValue, ValueID value,
-                                 bool valueIsFloat4) {
-  if (ir == nullptr) {
-    return;
-  }
-  if (value == INVALID_VALUE_ID) {
-    ir->ReportMissing("geometry coverage output value");
-    return;
-  }
-  ValueID coverage4 = value;
-  if (!valueIsFloat4) {
-    coverage4 = ir->CreateConstruct(SLType::Float4, {value, value, value, value});
-  }
-  ir->StoreOutput(outputValue, coverage4);
-}
-
 }  // namespace tgfx

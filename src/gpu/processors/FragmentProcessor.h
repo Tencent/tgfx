@@ -303,6 +303,14 @@ class FragmentProcessor : public Processor {
       }
       return (*samplerValues)[handle.toIndex()];
     }
+
+    /// Assigns the coordinate override on the raw field and the typed view together. The typed view
+    /// copied the field when this object was constructed, so a child emission that writes the raw
+    /// field alone would leave coordOverride() answering with the invalid value.
+    void setCoordinateOverride(ValueID override) {
+      coordinateOverride = override;
+      emit.setCoordinateOverride(override);
+    }
   };
 
   /**

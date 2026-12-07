@@ -91,7 +91,7 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
   // clang-format off
   TGFX_UNIFORM_STRUCT(FParameters,
                       (Float2, tapStep),
-                      (IntSlot, tapRadius),
+                      (Int1, tapRadius),
                       (Float4, kernelSlot, Blur1DFragmentProcessor::KERNEL_VEC4_COUNT))
   // clang-format on
 };

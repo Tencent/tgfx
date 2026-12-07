@@ -87,13 +87,6 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromTwoProcessors
   }
 }
 
-ValueID InputOrWhite(ProgramIRBuilder* ir, ValueID inputValue) {
-  if (inputValue != INVALID_VALUE_ID) {
-    return inputValue;
-  }
-  const auto one = ir->CreateConstant(1.0f);
-  return ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-};
 #define EMIT_XP_CASE(name)                                                                         \
   case BlendMode::name:                                                                            \
     return XpBlend##name##Op::Emit(ir, Value<Float4>::Make(ir, src), Value<Float4>::Make(ir, dst), \

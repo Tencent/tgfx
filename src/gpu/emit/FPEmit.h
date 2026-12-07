@@ -101,6 +101,11 @@ class FPEmit {
   /// Writes the stage's color output; the one tail a fragment processor has.
   void out(Value<Float4> color);
 
+  /// Replaces the coordinate a parent supplies in place of this processor's own first transformed
+  /// coordinate. A child emission assigns it after this view was constructed, so the caller must go
+  /// through EmitArgs::setCoordinateOverride, which updates the raw field and this view together.
+  void setCoordinateOverride(ValueID override);
+
   /// Whether this processor sits on the coverage leg of a chain.
   bool isCoverage() const {
     return isCoverage_;

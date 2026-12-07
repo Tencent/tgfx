@@ -77,8 +77,8 @@ class GaussianBlur2DFragmentProcessor : public FragmentProcessor {
   TGFX_UNIFORM_STRUCT(FParameters,
                       (Float4, KernelX, 2),
                       (Float4, KernelY, 2),
-                      (IntSlot, RadiusX),
-                      (IntSlot, RadiusY),
+                      (Int1, RadiusX),
+                      (Int1, RadiusY),
                       (Float2, StepX),
                       (Float2, StepY),
                       (Float2, Origin))
