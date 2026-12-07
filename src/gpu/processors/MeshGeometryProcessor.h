@@ -64,11 +64,14 @@ class MeshGeometryProcessor : public GeometryProcessor {
                FPCoordTransformIter* transformIter) const override;
 
  private:
-  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
-  /// The list order is the std140 block layout.
+  /// The uniform tables: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout. The fragment color is declared only when the
+  /// vertices carry no colors.
   // clang-format off
   TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
                             (Float3x3, Matrix))
+  TGFX_UNIFORM_STRUCT(FFragmentParameters,
+                      (Float4, Color))
   // clang-format on
 };
 

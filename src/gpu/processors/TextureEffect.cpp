@@ -139,9 +139,16 @@ void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
 }
 
 namespace {
-constexpr char SUBSET[] = "Subset";
-constexpr char ALPHA_START[] = "AlphaStart";
-constexpr char MAT3_COLOR_CONVERSION[] = "Mat3ColorConversion";
+/// The typed Float3x3 field uploads through the Matrix overload, which writes the columns of
+/// get9(); the conversion matrix is authored column by column, so it enters the Matrix transposed.
+Matrix YUVConversionMatrix(YUVColorSpace yuvColorSpace) {
+  const auto columns = GetYUVColorConversionMatrix(yuvColorSpace);
+  float transposed[9] = {columns[0], columns[4], columns[8], columns[1], columns[5],
+                         columns[9], columns[2], columns[6], columns[10]};
+  Matrix matrix = {};
+  matrix.set9(transposed);
+  return matrix;
+}
 }  // namespace
 
 namespace {
@@ -253,7 +260,7 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetValue = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);
+    subsetValue = FSubsetParameters::declare(args.irBuilder).Subset.id();
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
@@ -295,7 +302,7 @@ void TextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
       args.irBuilder->ReportMissing("output value");
       return;
     }
-    const auto alphaStartValue = FragmentUniform(args.irBuilder, ALPHA_START, SLType::Float2);
+    const auto alphaStartValue = FAlphaStartParameters::declare(args.irBuilder).AlphaStart.id();
     const auto alphaSampler = args.samplerValue(textureSampler);
     const auto coordValue =
         finalCoordValue != INVALID_VALUE_ID && alphaStartValue != INVALID_VALUE_ID
@@ -350,7 +357,7 @@ void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   }
   ValueID subsetValue = INVALID_VALUE_ID;
   if (needSubset()) {
-    subsetValue = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);
+    subsetValue = FSubsetParameters::declare(args.irBuilder).Subset.id();
   }
   const ValueID strictSubsetValue =
       SrcRectConstraint::Strict == constraint ? args.inputSubsetValue : INVALID_VALUE_ID;
@@ -376,7 +383,8 @@ void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {
         ClampToSubsetsIR(args.irBuilder, texCoordValue, strictSubsetValue, subsetValue);
     reader.Record(1, chromaCoord, yuvBase, "ra", "yz");
   }
-  const auto mat3Uniform = FragmentUniform(args.irBuilder, MAT3_COLOR_CONVERSION, SLType::Float3x3);
+  const auto mat3Uniform =
+      FYUVConversionParameters::declare(args.irBuilder).Mat3ColorConversion.id();
   if (alphaStart == Point::Zero()) {
     if (!EmitYUVToRGB(args, yuvBase, yuvAlpha, mat3Uniform, yuvTexture, false)) {
       return;
@@ -387,7 +395,7 @@ void TextureEffect::emitYUVTextureCode(EmitArgs& args) const {
 
       // The text route spells the offset coordinate as an alias; the IR needs the defining
       // binary, or the alpha sample below references a name nothing declares.
-      const auto alphaStartValue = FragmentUniform(args.irBuilder, ALPHA_START, SLType::Float2);
+      const auto alphaStartValue = FAlphaStartParameters::declare(args.irBuilder).AlphaStart.id();
       if (alphaStartValue == INVALID_VALUE_ID || finalCoordValue == INVALID_VALUE_ID) {
         args.irBuilder->MarkFailed("the alpha texture coordinate could not be recorded");
         return;
@@ -410,13 +418,15 @@ void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   }
   if (alphaStart != Point::Zero()) {
     auto alphaStartValue = textureView->getTextureCoord(alphaStart.x, alphaStart.y);
-    fragmentUniformData->setData(ALPHA_START,
-                                 std::array<float, 2>{alphaStartValue.x, alphaStartValue.y});
+    FAlphaStartParameters alphaStartParams = {};
+    alphaStartParams.AlphaStart = {alphaStartValue.x, alphaStartValue.y};
+    alphaStartParams.upload(fragmentUniformData);
   }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
-    fragmentUniformData->setData(MAT3_COLOR_CONVERSION,
-                                 GetYUVColorConversionMatrix(yuvTexture->yuvColorSpace()));
+    FYUVConversionParameters conversionParams = {};
+    conversionParams.Mat3ColorConversion = YUVConversionMatrix(yuvTexture->yuvColorSpace());
+    conversionParams.upload(fragmentUniformData);
   }
   if (needSubset()) {
     auto subsetRect = subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()));
@@ -447,7 +457,9 @@ void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,
       rect[2] = rb.x;
       rect[3] = rb.y;
     }
-    fragmentUniformData->setData(SUBSET, std::array<float, 4>{rect[0], rect[1], rect[2], rect[3]});
+    FSubsetParameters subsetParams = {};
+    subsetParams.Subset = {rect[0], rect[1], rect[2], rect[3]};
+    subsetParams.upload(fragmentUniformData);
   }
 }
 

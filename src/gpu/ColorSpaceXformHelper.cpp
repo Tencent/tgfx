@@ -25,27 +25,29 @@ void ColorSpaceXformHelper::emitCode(const ColorSpaceXformSteps* colorSpaceXform
   if (colorSpaceXform) {
     flags = colorSpaceXform->flags;
     if (this->applySrcTF()) {
-      srcTFVar0 = ir != nullptr ? FragmentUniform(ir, "SrcTF0", SLType::Float4) : INVALID_VALUE_ID;
-      srcTFVar1 = ir != nullptr ? FragmentUniform(ir, "SrcTF1", SLType::Float4) : INVALID_VALUE_ID;
+      const auto params =
+          ir != nullptr ? FSrcTFParameters::declare(ir) : FSrcTFParameters::Handles{};
+      srcTFVar0 = params.SrcTF0.id();
+      srcTFVar1 = params.SrcTF1.id();
       _srcTFType =
           gfx::skcms_TransferFunction_getType(reinterpret_cast<const gfx::skcms_TransferFunction*>(
               &colorSpaceXform->srcTransferFunction));
     }
     if (this->applySrcOOTF()) {
-      srcOOTFVar =
-          ir != nullptr ? FragmentUniform(ir, "SrcOOTF", SLType::Float4) : INVALID_VALUE_ID;
+      srcOOTFVar = ir != nullptr ? FSrcOOTFParameters::declare(ir).SrcOOTF.id() : INVALID_VALUE_ID;
     }
     if (this->applyGamutXform()) {
       gamutXformVar =
-          ir != nullptr ? FragmentUniform(ir, "ColorXform", SLType::Float3x3) : INVALID_VALUE_ID;
+          ir != nullptr ? FGamutXformParameters::declare(ir).ColorXform.id() : INVALID_VALUE_ID;
     }
     if (this->applyDstOOTF()) {
-      dstOOTFVar =
-          ir != nullptr ? FragmentUniform(ir, "DstOOTF", SLType::Float4) : INVALID_VALUE_ID;
+      dstOOTFVar = ir != nullptr ? FDstOOTFParameters::declare(ir).DstOOTF.id() : INVALID_VALUE_ID;
     }
     if (this->applyDstTF()) {
-      dstTFVar0 = ir != nullptr ? FragmentUniform(ir, "DstTF0", SLType::Float4) : INVALID_VALUE_ID;
-      dstTFVar1 = ir != nullptr ? FragmentUniform(ir, "DstTF1", SLType::Float4) : INVALID_VALUE_ID;
+      const auto params =
+          ir != nullptr ? FDstTFParameters::declare(ir) : FDstTFParameters::Handles{};
+      dstTFVar0 = params.DstTF0.id();
+      dstTFVar1 = params.DstTF1.id();
       _dstTFType =
           gfx::skcms_TransferFunction_getType(reinterpret_cast<const gfx::skcms_TransferFunction*>(
               &colorSpaceXform->dstTransferFunctionInverse));
@@ -58,44 +60,44 @@ void ColorSpaceXformHelper::setData(UniformData* uniformData,
   if (colorSpaceXform) {
     flags = colorSpaceXform->flags;
     if (this->applySrcTF()) {
-      uniformData->setData("SrcTF0", std::array<float, 4>{colorSpaceXform->srcTransferFunction.g,
-                                                          colorSpaceXform->srcTransferFunction.a,
-                                                          colorSpaceXform->srcTransferFunction.b,
-                                                          colorSpaceXform->srcTransferFunction.c});
-      uniformData->setData("SrcTF1",
-                           std::array<float, 4>{colorSpaceXform->srcTransferFunction.d,
-                                                colorSpaceXform->srcTransferFunction.e,
-                                                colorSpaceXform->srcTransferFunction.f, 0.0f});
+      FSrcTFParameters params = {};
+      params.SrcTF0 = {
+          colorSpaceXform->srcTransferFunction.g, colorSpaceXform->srcTransferFunction.a,
+          colorSpaceXform->srcTransferFunction.b, colorSpaceXform->srcTransferFunction.c};
+      params.SrcTF1 = {colorSpaceXform->srcTransferFunction.d,
+                       colorSpaceXform->srcTransferFunction.e,
+                       colorSpaceXform->srcTransferFunction.f, 0.0f};
+      params.upload(uniformData);
     }
     if (this->applySrcOOTF()) {
-      uniformData->setData(
-          "SrcOOTF",
-          std::array<float, 4>{colorSpaceXform->srcOOTF[0], colorSpaceXform->srcOOTF[1],
-                               colorSpaceXform->srcOOTF[2], colorSpaceXform->srcOOTF[3]});
+      FSrcOOTFParameters params = {};
+      params.SrcOOTF = {colorSpaceXform->srcOOTF[0], colorSpaceXform->srcOOTF[1],
+                        colorSpaceXform->srcOOTF[2], colorSpaceXform->srcOOTF[3]};
+      params.upload(uniformData);
     }
     if (this->applyGamutXform()) {
-      // The 3x3 gamut matrix uploads through the Matrix overload, the same column-major packing
-      // the typed field produced.
       Matrix gamutXform = Matrix::I();
       gamutXform.set9(&colorSpaceXform->srcToDstMatrix.values[0][0]);
-      uniformData->setData("ColorXform", gamutXform);
+      FGamutXformParameters params = {};
+      params.ColorXform = gamutXform;
+      params.upload(uniformData);
     }
     if (this->applyDstOOTF()) {
-      uniformData->setData(
-          "DstOOTF",
-          std::array<float, 4>{colorSpaceXform->dstOOTF[0], colorSpaceXform->dstOOTF[1],
-                               colorSpaceXform->dstOOTF[2], colorSpaceXform->dstOOTF[3]});
+      FDstOOTFParameters params = {};
+      params.DstOOTF = {colorSpaceXform->dstOOTF[0], colorSpaceXform->dstOOTF[1],
+                        colorSpaceXform->dstOOTF[2], colorSpaceXform->dstOOTF[3]};
+      params.upload(uniformData);
     }
     if (this->applyDstTF()) {
-      uniformData->setData("DstTF0",
-                           std::array<float, 4>{colorSpaceXform->dstTransferFunctionInverse.g,
-                                                colorSpaceXform->dstTransferFunctionInverse.a,
-                                                colorSpaceXform->dstTransferFunctionInverse.b,
-                                                colorSpaceXform->dstTransferFunctionInverse.c});
-      uniformData->setData(
-          "DstTF1", std::array<float, 4>{colorSpaceXform->dstTransferFunctionInverse.d,
-                                         colorSpaceXform->dstTransferFunctionInverse.e,
-                                         colorSpaceXform->dstTransferFunctionInverse.f, 0.0f});
+      FDstTFParameters params = {};
+      params.DstTF0 = {colorSpaceXform->dstTransferFunctionInverse.g,
+                       colorSpaceXform->dstTransferFunctionInverse.a,
+                       colorSpaceXform->dstTransferFunctionInverse.b,
+                       colorSpaceXform->dstTransferFunctionInverse.c};
+      params.DstTF1 = {colorSpaceXform->dstTransferFunctionInverse.d,
+                       colorSpaceXform->dstTransferFunctionInverse.e,
+                       colorSpaceXform->dstTransferFunctionInverse.f, 0.0f};
+      params.upload(uniformData);
     }
   }
 }

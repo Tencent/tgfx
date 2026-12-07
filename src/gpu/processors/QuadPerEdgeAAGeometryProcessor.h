@@ -21,6 +21,7 @@
 #include <optional>
 #include "GeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/emit/UniformStruct.h"
 #include "tgfx/core/Paint.h"
 
 namespace tgfx {
@@ -75,5 +76,12 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
 
  private:
   std::optional<std::string> subsetVaryingName = std::nullopt;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout. The color is declared only for a common color.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FFragmentParameters,
+                      (Float4, Color))
+  // clang-format on
 };
 }  // namespace tgfx

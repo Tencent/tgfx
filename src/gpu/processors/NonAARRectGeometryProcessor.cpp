@@ -62,7 +62,7 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
   } else {
     colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
@@ -137,9 +137,9 @@ void NonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,
                                           FPCoordTransformIter* transformIter) const {
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    fragmentUniformData->setData(
-        COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
-                                    commonColor->alpha});
+    FFragmentParameters params = {};
+    params.Color = {commonColor->red, commonColor->green, commonColor->blue, commonColor->alpha};
+    params.upload(fragmentUniformData);
   }
 }
 

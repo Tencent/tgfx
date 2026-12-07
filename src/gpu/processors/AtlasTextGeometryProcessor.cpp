@@ -76,7 +76,7 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
   } else {
     colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
@@ -141,9 +141,9 @@ void AtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
   vertexParams.upload(vertexUniformData);
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {
-    fragmentUniformData->setData(
-        COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
-                                    commonColor->alpha});
+    FFragmentParameters params = {};
+    params.Color = {commonColor->red, commonColor->green, commonColor->blue, commonColor->alpha};
+    params.upload(fragmentUniformData);
   }
 }
 

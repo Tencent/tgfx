@@ -21,6 +21,7 @@
 #include <cstdint>
 #include "UniformData.h"
 #include "core/ColorSpaceXformSteps.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
@@ -108,6 +109,23 @@ class ColorSpaceXformHelper {
   ColorSpaceXformSteps::Flags flags;
   gfx::skcms_TFType _srcTFType;
   gfx::skcms_TFType _dstTFType;
+
+  /// One table per flag: a group is declared and uploaded only while its flag holds. The field
+  /// name is the uniform name the IR registers, and the list order is the std140 layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FSrcTFParameters,
+                      (Float4, SrcTF0),
+                      (Float4, SrcTF1))
+  TGFX_UNIFORM_STRUCT(FSrcOOTFParameters,
+                      (Float4, SrcOOTF))
+  TGFX_UNIFORM_STRUCT(FGamutXformParameters,
+                      (Float3x3, ColorXform))
+  TGFX_UNIFORM_STRUCT(FDstOOTFParameters,
+                      (Float4, DstOOTF))
+  TGFX_UNIFORM_STRUCT(FDstTFParameters,
+                      (Float4, DstTF0),
+                      (Float4, DstTF1))
+  // clang-format on
 };
 
 /**

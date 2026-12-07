@@ -73,11 +73,14 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
  private:
   std::string atlasSizeUniformName = "atlasSizeInv";
 
-  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
-  /// The list order is the std140 block layout.
+  /// The uniform tables: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout. The fragment color is declared only for a common
+  /// color.
   // clang-format off
   TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
                             (Float2, atlasSizeInv))
+  TGFX_UNIFORM_STRUCT(FFragmentParameters,
+                      (Float4, Color))
   // clang-format on
 };
 }  // namespace tgfx

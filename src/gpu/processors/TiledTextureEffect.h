@@ -21,6 +21,7 @@
 #include <optional>
 #include "gpu/SamplerState.h"
 #include "gpu/TiledTextureSampling.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
 
@@ -146,5 +147,16 @@ class TiledTextureEffect : public FragmentProcessor {
 
   UniformIds initUniform(EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
                          const bool useClamp[2]) const;
+
+  /// One table per condition: a group is declared and uploaded only while its flag holds. The
+  /// field name is the uniform name the IR registers, and the list order is the std140 layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FSubsetParameters,
+                      (Float4, Subset))
+  TGFX_UNIFORM_STRUCT(FClampParameters,
+                      (Float4, Clamp))
+  TGFX_UNIFORM_STRUCT(FDimensionParameters,
+                      (Float2, Dimension))
+  // clang-format on
 };
 }  // namespace tgfx

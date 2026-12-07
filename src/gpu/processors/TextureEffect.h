@@ -20,6 +20,7 @@
 
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/YUVTextureView.h"
@@ -112,5 +113,16 @@ class TextureEffect : public FragmentProcessor {
   void emitDefaultTextureCode(EmitArgs& args) const;
   void emitYUVTextureCode(EmitArgs& args) const;
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// One table per condition: a group is declared and uploaded only while its condition holds.
+  /// The field name is the uniform name the IR registers, and the list order is the std140 layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FSubsetParameters,
+                      (Float4, Subset))
+  TGFX_UNIFORM_STRUCT(FAlphaStartParameters,
+                      (Float2, AlphaStart))
+  TGFX_UNIFORM_STRUCT(FYUVConversionParameters,
+                      (Float3x3, Mat3ColorConversion))
+  // clang-format on
 };
 }  // namespace tgfx

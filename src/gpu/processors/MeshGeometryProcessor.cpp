@@ -86,7 +86,7 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   if (hasColors) {
     colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   } else {
-    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
   }
 
   // Handle coverage for anti-aliasing
@@ -138,8 +138,10 @@ void MeshGeometryProcessor::setData(UniformData* vertexUniformData,
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
 
   if (!hasColors) {
-    fragmentUniformData->setData(COLOR, std::array<float, 4>{commonColor.red, commonColor.green,
-                                                             commonColor.blue, commonColor.alpha});
+    FFragmentParameters fragmentParams = {};
+    fragmentParams.Color = {commonColor.red, commonColor.green, commonColor.blue,
+                            commonColor.alpha};
+    fragmentParams.upload(fragmentUniformData);
   }
 }
 

@@ -300,9 +300,6 @@ void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
 }
 
 namespace {
-constexpr char SUBSET[] = "Subset";
-constexpr char CLAMP[] = "Clamp";
-constexpr char DIMENSION[] = "Dimension";
 
 // The per-axis mode the shared sampler receives: 0 none/clamp/border (the coordinate passes
 // through), 1 repeat, 2 repeat with the mipmap seam, 3 mirror.
@@ -411,13 +408,13 @@ TiledTextureEffect::UniformIds TiledTextureEffect::initUniform(EmitArgs& args,
   const auto flags = uniformFlags(sampling, textureView, useClamp);
   UniformIds ids = {};
   if (flags.subset) {
-    ids.subset = FragmentUniform(args.irBuilder, SUBSET, SLType::Float4);
+    ids.subset = FSubsetParameters::declare(args.irBuilder).Subset.id();
   }
   if (flags.clamp) {
-    ids.clamp = FragmentUniform(args.irBuilder, CLAMP, SLType::Float4);
+    ids.clamp = FClampParameters::declare(args.irBuilder).Clamp.id();
   }
   if (flags.dimension) {
-    ids.dimensions = FragmentUniform(args.irBuilder, DIMENSION, SLType::Float2);
+    ids.dimensions = FDimensionParameters::declare(args.irBuilder).Dimension.id();
   }
   return ids;
 }
@@ -490,11 +487,11 @@ bool TiledTextureEffect::describeTiledRead(EmitArgs& args, SamplerHandle sampler
 
 namespace {
 
-/// Uploads one rect uniform (the subset or the clamp) in the texture's coordinate space. The
+/// Returns one rect uniform (the subset or the clamp) in the texture's coordinate space. The
 /// bottom-left origin flip and the unorm normalization both depend on the view, so the view and
 /// the dimension-uniform flag travel as parameters instead of captures.
-void PushSubsetRect(UniformData* fragmentUniformData, const TextureView* textureView,
-                    bool hasDimensionUniform, Rect subset, const std::string& uniformName) {
+std::array<float, 4> SubsetRect(const TextureView* textureView, bool hasDimensionUniform,
+                                Rect subset) {
   float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};
   if (textureView->origin() == ImageOrigin::BottomLeft) {
     auto h = static_cast<float>(textureView->height());
@@ -513,7 +510,7 @@ void PushSubsetRect(UniformData* fragmentUniformData, const TextureView* texture
     rect[2] = rb.x;
     rect[3] = rb.y;
   }
-  fragmentUniformData->setData(uniformName, rect);
+  return {rect[0], rect[1], rect[2], rect[3]};
 }
 
 }  // namespace
@@ -530,14 +527,19 @@ void TiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   const auto flags = uniformFlags(sampling, textureView, useClamp);
   if (flags.dimension) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
-    fragmentUniformData->setData(DIMENSION, std::array<float, 2>{dimensions.x, dimensions.y});
+    FDimensionParameters dimensionParams = {};
+    dimensionParams.Dimension = {dimensions.x, dimensions.y};
+    dimensionParams.upload(fragmentUniformData);
   }
   if (flags.subset) {
-    PushSubsetRect(fragmentUniformData, textureView, flags.dimension, sampling.shaderSubset,
-                   SUBSET);
+    FSubsetParameters subsetParams = {};
+    subsetParams.Subset = SubsetRect(textureView, flags.dimension, sampling.shaderSubset);
+    subsetParams.upload(fragmentUniformData);
   }
   if (flags.clamp) {
-    PushSubsetRect(fragmentUniformData, textureView, flags.dimension, sampling.shaderClamp, CLAMP);
+    FClampParameters clampParams = {};
+    clampParams.Clamp = SubsetRect(textureView, flags.dimension, sampling.shaderClamp);
+    clampParams.upload(fragmentUniformData);
   }
 }
 
