@@ -25,6 +25,7 @@
 #include "layers/BackgroundSource.h"
 #include "layers/DrawArgs.h"
 #include "layers/LayerStyleSource.h"
+#include "layers/contents/LayerContent.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
@@ -436,7 +437,7 @@ const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
-bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/) const {
+bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*canvas*/) const {
   // When the bg source was down-sampled (extreme blur outset), capture and consume run at
   // different densities, so a cached source built in capture cannot be reused in consume.
   return snapshots != nullptr && (bgSource == nullptr || bgSource->surfaceScale() == 1.0f);
@@ -444,8 +445,12 @@ bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/) const {
 
 const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     Layer* layer, std::unique_ptr<LayerStyleSource> source) {
-  DEBUG_ASSERT(canCacheLayerStyleSource(layer));
-  if (source == nullptr) {
+  return CacheLayerStyleSource(snapshots, layer, std::move(source));
+}
+
+const LayerStyleSource* BackgroundHandler::CacheLayerStyleSource(
+    BackgroundSnapshotMap* snapshots, Layer* layer, std::unique_ptr<LayerStyleSource> source) {
+  if (snapshots == nullptr || source == nullptr) {
     return nullptr;
   }
   // Rasterize so the first draw uploads a GPU texture and the second reuses it. Wrapping an image
@@ -501,6 +506,110 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
+bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const {
+  if (styleSourceRects() == nullptr || canvas->getSurface() != tileBackdrop->surface) {
+    return false;
+  }
+  // A layer under a perspective matrix is projected after its source is drawn, and a rasterized
+  // source samples differently under that projection. The capture pass leaves those uncached too.
+  for (auto* current = layer; current != nullptr; current = current->_parent) {
+    if (!current->bitFields.matrix3DIsAffine) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const LayerStyleSource* BackgroundConsumer::cacheLayerStyleSource(
+    Layer* layer, std::unique_ptr<LayerStyleSource> source) {
+  return CacheLayerStyleSource(snapshots, layer, std::move(source));
+}
+
+const std::vector<Rect>* BackgroundConsumer::styleSourceRects() const {
+  if (!tileBackdrop.has_value() || snapshots == nullptr || snapshots->styleSourceRects.empty()) {
+    return nullptr;
+  }
+  return &snapshots->styleSourceRects;
+}
+
+bool BackgroundConsumer::CanReadTileBackdrop(const Layer* layer, const Rect& globalRect,
+                                             const std::vector<Rect>& drawnBounds) {
+  // The style samples its content area widened by the blur range.
+  auto sampleBounds = layer->renderBounds;
+  sampleBounds.outset(layer->maxBackgroundOutset, layer->maxBackgroundOutset);
+  if (!globalRect.contains(sampleBounds)) {
+    return false;
+  }
+  return std::none_of(drawnBounds.begin(), drawnBounds.end(),
+                      [&](const Rect& bounds) { return Rect::Intersects(bounds, sampleBounds); });
+}
+
+bool BackgroundConsumer::CoversOwnStyleOutput(Layer* layer, float alpha) {
+  if (alpha < 1.0f || layer->contentBounds == nullptr || layer->contentBounds->isEmpty()) {
+    return false;
+  }
+  auto content = layer->getContent();
+  if (content == nullptr || !content->contourEqualsOpaqueContent(false)) {
+    return false;
+  }
+  // A style drawing from the layer's whole content masks its output by the children too, so they
+  // must stay inside the opaque fill; one drawing from the geometry is masked by the fill alone.
+  for (const auto& style : layer->_layerStyles) {
+    if (style != nullptr && style->contentSource() != LayerStyleContentSource::Geometry) {
+      for (const auto& child : layer->_children) {
+        if (child->bitFields.visible && child->_alpha > 0 && child->maskOwner == nullptr &&
+            !child->renderBounds.isEmpty() &&
+            !layer->contentBounds->contains(child->renderBounds)) {
+          return false;
+        }
+      }
+      break;
+    }
+  }
+  return true;
+}
+
+std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args, Canvas* canvas,
+                                                            const Rect& contentBounds,
+                                                            float contentScale,
+                                                            Point* offset) const {
+  DEBUG_ASSERT(tileBackdrop.has_value());
+  Matrix deviceToLocal = Matrix::I();
+  if (!canvas->getMatrix().invert(&deviceToLocal)) {
+    return nullptr;
+  }
+  // Copy only the content rect out of the tile, then drop the snapshot before anything else is
+  // drawn into the tile: holding it past the next draw would trigger the surface's copy-on-write
+  // of the whole atlas. The copy also keeps the backdrop a separate texture from the tile it is
+  // composited back into.
+  auto snapshot = tileBackdrop->surface->makeImageSnapshot();
+  if (snapshot == nullptr) {
+    return nullptr;
+  }
+  Point copyOffset = {};
+  auto backdropCopy = MakeDetachedBgCopy(args.context, snapshot, deviceToLocal, contentBounds,
+                                         args.dstColorSpace, &copyOffset);
+  snapshot = nullptr;
+  if (backdropCopy == nullptr) {
+    return nullptr;
+  }
+  // Same layout as a captured snapshot: the layer's content rect in style space.
+  auto bounds = contentBounds;
+  bounds.scale(contentScale, contentScale);
+  bounds.roundOut();
+  PictureRecorder recorder = {};
+  auto* recording = recorder.beginRecording();
+  recording->scale(contentScale, contentScale);
+  recording->concat(deviceToLocal);
+  recording->translate(copyOffset.x, copyOffset.y);
+  recording->drawImage(std::move(backdropCopy));
+  auto picture = recorder.finishRecordingAsPicture();
+  if (picture == nullptr) {
+    return nullptr;
+  }
+  return PictureUtils::ToImageWithOffset(std::move(picture), offset, &bounds, args.dstColorSpace);
+}
+
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
                                              float alpha, LayerStyle* style,
                                              const LayerStyleSource* source) {
@@ -526,16 +635,35 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   const auto contentOffset = contentSource->imageOffset();
   const auto contentWidth = static_cast<float>(contentSource->image()->width());
   const auto contentHeight = static_cast<float>(contentSource->image()->height());
+  auto contentScaleToLocal = 1.0f / source->contentScale;
+  auto contentBounds =
+      Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
+                     contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
-  if (snapshots != nullptr) {
-    BackgroundSnapshotKey key{layer, style};
-    auto it = snapshots->snapshots.find(key);
-    if (it == snapshots->snapshots.end()) {
-      // Surface path: the map is authoritative, so a miss is a capture-side coverage bug.
-      // Silently skip rather than masking the bug with on-the-fly synthesis.
-      return;
+  // Reading the tile is preferred: when it is allowed, the tile holds exactly what a capture would
+  // have recorded, and a snapshot for this layer may cover only the tiles that needed one.
+  bool fromTile = false;
+  if (tileBackdrop.has_value()) {
+    fromTile = canvas->getSurface() == tileBackdrop->surface &&
+               style->position() == LayerStylePosition::Below &&
+               CanReadTileBackdrop(layer, tileBackdrop->globalRect, drawnBackdropBounds);
+    // Whatever its source, the style's output ends up in the tile, where later styles sample it,
+    // unless the layer's own opaque content hides it.
+    if (!CoversOwnStyleOutput(layer, alpha)) {
+      drawnBackdropBounds.push_back(layer->renderBounds);
     }
+    if (fromTile) {
+      bgImage = makeTileBackdrop(args, canvas, contentBounds, source->contentScale, &bgOffset);
+      fromTile = bgImage != nullptr;
+    }
+  }
+  BackgroundSnapshotKey key{layer, style};
+  if (fromTile) {
+    // The backdrop came from the tile.
+  } else if (snapshots != nullptr && (!tileBackdrop.has_value() || tileBackdrop->snapshotsCover) &&
+             snapshots->snapshots.count(key) > 0) {
+    auto it = snapshots->snapshots.find(key);
     auto& cursor = readCursors[key];
     DEBUG_ASSERT(cursor < it->second.size() && "capture/consume push-pop count mismatch");
     if (cursor >= it->second.size()) {
@@ -543,7 +671,7 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     }
     auto& entry = it->second[cursor++];
     if (entry.image == nullptr) {
-      // The capture produced no backdrop for this dispatch, so the style draws nothing here.
+      // The capture found the style outside its surface, so it draws nothing here.
       return;
     }
     bgImage = entry.image;
@@ -562,13 +690,19 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
       bgOffset.x *= scale;
       bgOffset.y *= scale;
     }
+  } else if (snapshots != nullptr && !tileBackdrop.has_value()) {
+    // Surface path without tile reads: the map is authoritative, so a miss is a capture-side
+    // coverage bug. Silently skip rather than masking the bug with on-the-fly synthesis.
+    return;
+  } else if (tileBackdrop.has_value()) {
+    // The tile was predicted to read its own backdrop but this dispatch cannot, and no capture
+    // covers it. Synthesizing here replays the ancestors for every such style and can stall a frame
+    // for seconds, so skip the style and let the caller redraw the tile with a capture.
+    ++missingCount;
+    return;
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the
     // backdrop on the fly by walking ancestors and prior siblings via PictureRecorder.
-    auto contentScaleToLocal = 1.0f / source->contentScale;
-    auto contentBounds =
-        Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
-                       contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
     bgImage =
         layer->synthesizeBackgroundImage(args, source->contentScale, contentBounds, &bgOffset);
     if (bgImage == nullptr) {

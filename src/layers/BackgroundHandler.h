@@ -148,16 +148,21 @@ class BackgroundHandler {
 
   // Whether this handler will cache a LayerStyleSource for `layer`. Used by Layer::drawDirectly
   // to decide if `cacheLayerStyleSource` should be called.
-  virtual bool canCacheLayerStyleSource(Layer* /*layer*/) const {
+  virtual bool canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*canvas*/) const {
     return false;
   }
 
   // Takes ownership of `source` and caches it under `layer`, returning the raw pointer to the
-  // cached entry. Precondition: canCacheLayerStyleSource(layer) returned true.
+  // cached entry. Precondition: canCacheLayerStyleSource(layer, canvas) returned true.
   virtual const LayerStyleSource* cacheLayerStyleSource(
       Layer* /*layer*/, std::unique_ptr<LayerStyleSource> /*source*/) {
     return nullptr;
   }
+
+  // Rasterizes source and stores it in snapshots under layer, returning the stored entry.
+  static const LayerStyleSource* CacheLayerStyleSource(BackgroundSnapshotMap* snapshots,
+                                                       Layer* layer,
+                                                       std::unique_ptr<LayerStyleSource> source);
 
   // During the capture pass, a subtree that sits before a later bg-style sibling must draw all
   // descendants so their content appears on the bg source surface. drawChildren wraps each such
@@ -204,7 +209,7 @@ class BackgroundCapturer : public BackgroundHandler {
 
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
-  bool canCacheLayerStyleSource(Layer* layer) const override;
+  bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
 
   const LayerStyleSource* cacheLayerStyleSource(Layer* layer,
                                                 std::unique_ptr<LayerStyleSource> source) override;
@@ -287,13 +292,67 @@ class BackgroundConsumer : public BackgroundHandler {
 
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
+  // The tile this consumer draws into, so a background style can read its backdrop from the pixels
+  // already drawn there instead of from a captured snapshot.
+  struct TileBackdrop {
+    Surface* surface = nullptr;
+    // The rect being drawn, in global coordinates.
+    Rect globalRect = {};
+    // Whether the snapshot map was captured for this rect. When false, a snapshot in the map may
+    // have been captured for another area and holds no valid backdrop here.
+    bool snapshotsCover = true;
+  };
+
+  void setTileBackdrop(const TileBackdrop& backdrop) {
+    tileBackdrop = backdrop;
+  }
+
+  /**
+   * Returns true when layer can read its backdrop from the tile: every pixel the style samples,
+   * widened by the blur range, lies inside the tile, and none of them carries the output of a
+   * background style drawn earlier in the tile, which a captured backdrop would not contain.
+   * drawnBounds holds the bounds of those earlier styles in global coordinates, in draw order.
+   */
+  static bool CanReadTileBackdrop(const Layer* layer, const Rect& globalRect,
+                                  const std::vector<Rect>& drawnBounds);
+
+  /**
+   * Returns true when layer, drawn at alpha, fully covers the output of its own background styles:
+   * its content is a single opaque fill whose bounds hold the whole style area. The tile then shows
+   * the layer's content wherever the style drew, the same pixels a captured backdrop holds, so
+   * later styles may still read the tile there.
+   */
+  static bool CoversOwnStyleOutput(Layer* layer, float alpha);
+
+  // Background-sourced styles skipped because neither the tile nor a covering snapshot could
+  // supply their backdrop. The caller redraws the tile with a capture.
+  int missingCount = 0;
+
+  // A tile pass caches the sources it records in the map of its group, so the other tiles of the
+  // group reuse them as they would reuse the ones recorded by a capture.
+  bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
+
+  const LayerStyleSource* cacheLayerStyleSource(Layer* layer,
+                                                std::unique_ptr<LayerStyleSource> source) override;
+
+  const std::vector<Rect>* styleSourceRects() const override;
+
  private:
+  // Copies the tile pixels the style samples into a detached image laid out like a captured
+  // snapshot: the layer's content rect in style space.
+  std::shared_ptr<Image> makeTileBackdrop(const DrawArgs& args, Canvas* canvas,
+                                          const Rect& contentBounds, float contentScale,
+                                          Point* offset) const;
+
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
   // Per-consumer read cursors: each (Layer, LayerStyle) entry list is consumed in dispatch order
   // through this map, so a shared snapshot map can be consumed by multiple consumers (e.g. one
   // per tile in tiled rendering) without cursors interfering.
   std::unordered_map<BackgroundSnapshotKey, std::size_t, BackgroundSnapshotKeyHash> readCursors;
+  std::optional<TileBackdrop> tileBackdrop = std::nullopt;
+  // Bounds of the background styles drawn so far into this tile, in global coordinates.
+  std::vector<Rect> drawnBackdropBounds = {};
 };
 
 }  // namespace tgfx

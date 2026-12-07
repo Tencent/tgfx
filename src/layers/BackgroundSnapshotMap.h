@@ -131,6 +131,9 @@ struct BackgroundSnapshotMap {
   };
   std::unordered_map<BackgroundSnapshotKey, StyleOutput, BackgroundSnapshotKeyHash> styleOutputs =
       {};
+  // World-space rects the cached layer style sources are recorded against: every pass drawing with
+  // this map reuses them, so they span all of those passes, widened by maxBackgroundOutset.
+  std::vector<Rect> styleSourceRects = {};
 };
 
 }  // namespace tgfx
