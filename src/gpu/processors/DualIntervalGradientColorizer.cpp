@@ -16,11 +16,20 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "GLSLDualIntervalGradientColorizer.h"
-#include "gpu/emit/ProgramIREmit.h"
+#include "DualIntervalGradientColorizer.h"
 #include "GeneratedOps.gen.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_UNIFORM_STRUCT(FParameters, (Float4, scale01), (Float4, bias01), (Float4, scale23),
+                    (Float4, bias23), (Float1, threshold))
+
+}  // namespace
+
 PlacementPtr<DualIntervalGradientColorizer> DualIntervalGradientColorizer::Make(
     BlockAllocator* allocator, Color c0, Color c1, Color c2, Color c3, float threshold) {
   Color scale01;
@@ -41,17 +50,10 @@ PlacementPtr<DualIntervalGradientColorizer> DualIntervalGradientColorizer::Make(
     bias23[i] = vc2 - threshold * scale23[i];
   }
 
-  return allocator->make<GLSLDualIntervalGradientColorizer>(scale01, c0, scale23, bias23,
-                                                            threshold);
+  return allocator->make<DualIntervalGradientColorizer>(scale01, c0, scale23, bias23, threshold);
 }
 
-GLSLDualIntervalGradientColorizer::GLSLDualIntervalGradientColorizer(Color scale01, Color bias01,
-                                                                     Color scale23, Color bias23,
-                                                                     float threshold)
-    : DualIntervalGradientColorizer(scale01, bias01, scale23, bias23, threshold) {
-}
-
-void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
+void DualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
@@ -67,8 +69,8 @@ void GLSLDualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   }
 }
 
-void GLSLDualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
-                                                  UniformData* fragmentUniformData) const {
+void DualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
+                                              UniformData* fragmentUniformData) const {
   FParameters p = {};
   p.scale01 = {scale01.red, scale01.green, scale01.blue, scale01.alpha};
   p.bias01 = {bias01.red, bias01.green, bias01.blue, bias01.alpha};
@@ -77,4 +79,5 @@ void GLSLDualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformDa
   p.threshold = threshold;
   p.upload(fragmentUniformData);
 }
+
 }  // namespace tgfx

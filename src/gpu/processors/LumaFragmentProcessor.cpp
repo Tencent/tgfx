@@ -17,9 +17,18 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/processors/LumaFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
 #include "core/utils/ColorSpaceHelper.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
+
 namespace tgfx {
 
+namespace {
+
+TGFX_UNIFORM_STRUCT(FParameters, (Float1, kr), (Float1, kg), (Float1, kb))
+
+}  // namespace
 
 LumaFragmentProcessor::LumaFragmentProcessor(std::shared_ptr<ColorSpace> colorSpace)
     : FragmentProcessor(ClassID()), _colorSpace(std::move(colorSpace)) {
@@ -52,6 +61,26 @@ LumaFragmentProcessor::LumaFactor LumaFragmentProcessor::AcquireLumaFactorFromCo
     return {0.2973f, 0.6274f, 0.0753f};
   }
   return LumaFactor{};
+}
+
+PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
+    BlockAllocator* allocator, std::shared_ptr<ColorSpace> colorSpace) {
+  return allocator->make<LumaFragmentProcessor>(std::move(colorSpace));
+}
+
+void LumaFragmentProcessor::emitCode(EmitArgs& args) const {
+  auto& e = args.emit;
+  auto p = FParameters::declare(e.ir);
+  e.out(LumaOp::Emit(e.ir, e.input(), p.kr, p.kg, p.kb));
+}
+
+void LumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
+                                      UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.kr = _lumaFactor.kr;
+  p.kg = _lumaFactor.kg;
+  p.kb = _lumaFactor.kb;
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

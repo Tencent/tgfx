@@ -54,6 +54,8 @@ class GaussianBlur2DFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   GaussianBlur2DFragmentProcessor(PlacementPtr<FragmentProcessor> processor, float sigmaX,
                                   float sigmaY, const Point& origin);
@@ -64,5 +66,8 @@ class GaussianBlur2DFragmentProcessor : public FragmentProcessor {
   // Normalized half-kernels, see GaussianBlur1DFragmentProcessor::ComputeHalfKernel().
   std::array<float, KERNEL_SIZE> kernelX = {};
   std::array<float, KERNEL_SIZE> kernelY = {};
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

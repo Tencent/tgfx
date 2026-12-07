@@ -35,6 +35,7 @@ class RRectEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * @param rRect       Rounded rectangle in local space. For Rect type, prefer RectEffect for
@@ -51,7 +52,6 @@ class RRectEffect : public FragmentProcessor {
   std::string name() const override {
     return "RRectEffect";
   }
-
 
   /** The rounded rect in local space, with the axis scales baked in by Make. */
   const Rect& getLocalRect() const {
@@ -96,6 +96,9 @@ class RRectEffect : public FragmentProcessor {
  private:
   Matrix _deviceToLocal = Matrix::I();
   bool _needTransform = false;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx

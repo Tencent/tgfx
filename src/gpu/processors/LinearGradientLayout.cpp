@@ -16,21 +16,19 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "GLSLLinearGradientLayout.h"
+#include "LinearGradientLayout.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "GeneratedOps.gen.h"
 
 namespace tgfx {
+
 PlacementPtr<LinearGradientLayout> LinearGradientLayout::Make(BlockAllocator* allocator,
                                                               Matrix matrix) {
-  return allocator->make<GLSLLinearGradientLayout>(matrix);
+  return allocator->make<LinearGradientLayout>(matrix);
 }
 
-GLSLLinearGradientLayout::GLSLLinearGradientLayout(Matrix matrix) : LinearGradientLayout(matrix) {
-}
-
-void GLSLLinearGradientLayout::emitCode(EmitArgs& args) const {
+void LinearGradientLayout::emitCode(EmitArgs& args) const {
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
   if (args.outputValue != INVALID_VALUE_ID) {
@@ -43,4 +41,5 @@ void GLSLLinearGradientLayout::emitCode(EmitArgs& args) const {
     ir->StoreOutput(args.outputValue, position);
   }
 }
+
 }  // namespace tgfx

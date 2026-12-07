@@ -38,6 +38,7 @@ class MeshGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   MeshGeometryProcessor(bool hasTexCoords, bool hasColors, bool hasCoverage, PMColor color,
                         const Matrix& viewMatrix);
@@ -54,6 +55,12 @@ class MeshGeometryProcessor : public GeometryProcessor {
   bool hasCoverage = false;
   PMColor commonColor = {};
   Matrix viewMatrix = {};
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
 };
 
 }  // namespace tgfx

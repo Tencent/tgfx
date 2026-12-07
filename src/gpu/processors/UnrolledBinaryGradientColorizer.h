@@ -26,6 +26,7 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static constexpr int MaxColorCount = 16;
   /// The per-interval slot count: eight vec4 slots each pack two intervals' scales (or biases).
@@ -71,5 +72,8 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
   Color biases[kSlotCount];
   Rect thresholds1_7;
   Rect thresholds9_13;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

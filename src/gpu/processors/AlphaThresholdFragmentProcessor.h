@@ -32,7 +32,6 @@ class AlphaThresholdFragmentProcessor : public FragmentProcessor {
     return "AlphaThresholdFragmentProcessor";
   }
 
-
   /** The alpha cutoff the processor was built with. */
   float getThreshold() const {
     return threshold;
@@ -44,5 +43,10 @@ class AlphaThresholdFragmentProcessor : public FragmentProcessor {
   }
 
   float threshold = 0.0f;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

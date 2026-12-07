@@ -17,8 +17,22 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/RRectBlurFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
+#include "gpu/emit/UniformStruct.h"
+#include "layers/processors/ShapeBlurFunctions.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_UNIFORM_STRUCT(FParameters, (Float2, HalfSizeOverSigma), (Float2, CornerOverSigma),
+                    (Float4, Color))
+
+}  // namespace
 
 RRectBlurFragmentProcessor::RRectBlurFragmentProcessor(const Point& halfSizeOverSigma,
                                                        const Point& cornerOverSigma, PMColor color,
@@ -35,4 +49,48 @@ void RRectBlurFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const
   // baked into the shader source, so instances differing in it need separate programs.
   bytesKey->write(static_cast<uint32_t>(quadratureCount));
 }
+
+PlacementPtr<FragmentProcessor> RRectBlurFragmentProcessor::Make(BlockAllocator* allocator,
+                                                                 const Point& halfSizeOverSigma,
+                                                                 const Point& cornerOverSigma,
+                                                                 PMColor color,
+                                                                 const Matrix& coordMatrix) {
+  DEBUG_ASSERT(halfSizeOverSigma.x > 0.0f && halfSizeOverSigma.y > 0.0f &&
+               cornerOverSigma.x <= halfSizeOverSigma.x &&
+               cornerOverSigma.y <= halfSizeOverSigma.y);
+  return allocator->make<RRectBlurFragmentProcessor>(halfSizeOverSigma, cornerOverSigma, color,
+                                                     coordMatrix,
+                                                     GetRRectBlurQuadratureCount(cornerOverSigma));
+}
+
+void RRectBlurFragmentProcessor::emitCode(EmitArgs& args) const {
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  // The effect's own per-draw constants register here, in the block order the hand-written
+  // registration used.
+  auto p = FParameters::declare(ir);
+  const auto& halfSize = p.HalfSizeOverSigma;
+  const auto& corner = p.CornerOverSigma;
+  const auto& color = p.Color;
+
+  // Only the input alpha is consumed; the shadow color comes from the uniform.
+  // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
+  // into visible bands on an 8-bit target.
+
+  const auto coord = e.perspCoord(0);
+  const bool highQuadrature = quadratureCount >= 8;
+  const auto coverage = highQuadrature
+                            ? ShapeBlurRRectCoverageHighOp::Emit(ir, coord, halfSize, corner)
+                            : ShapeBlurRRectCoverageLowOp::Emit(ir, coord, halfSize, corner);
+  e.out(color * e.splat<Float4>(coverage) * e.inputOrWhite().aaaa());
+}
+
+void RRectBlurFragmentProcessor::onSetData(UniformData*, UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.HalfSizeOverSigma = {halfSizeOverSigma.x, halfSizeOverSigma.y};
+  p.CornerOverSigma = {cornerOverSigma.x, cornerOverSigma.y};
+  p.Color = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
+}
+
 }  // namespace tgfx

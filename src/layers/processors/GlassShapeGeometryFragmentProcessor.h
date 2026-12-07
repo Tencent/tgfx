@@ -100,6 +100,8 @@ class GlassShapeGeometryFragmentProcessor : public FragmentProcessor {
 class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProcessor {
  public:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<GlassSDFGeometryFragmentProcessor> Make(BlockAllocator* allocator,
                                                               GlassShapeType shapeType,
@@ -123,12 +125,14 @@ class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
   GlassShapeType shapeType = GlassShapeType::RoundedRect;
   GlassSDFGeometryParams params = {};
 
-  friend class GLSLGlassSDFGeometryFragmentProcessor;
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProcessor {
  public:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * @description Creates the processor.
@@ -177,7 +181,11 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
   GlassUDFGeometryParams params = {};
   bool enableEdgeLighting = false;
 
-  friend class GLSLGlassUDFGeometryFragmentProcessor;
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx

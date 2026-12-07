@@ -36,7 +36,6 @@ class ComposeFragmentProcessor : public FragmentProcessor {
     return "ComposeFragmentProcessor";
   }
 
-
   /**
    * Moves all child processors out of this ComposeFragmentProcessor. After calling this method,
    * the processor is left in an empty state and should not be used.
@@ -47,5 +46,8 @@ class ComposeFragmentProcessor : public FragmentProcessor {
 
  protected:
   explicit ComposeFragmentProcessor(std::vector<PlacementPtr<FragmentProcessor>> processors);
+
+ public:
+  void emitCode(EmitArgs& args) const override;
 };
 }  // namespace tgfx

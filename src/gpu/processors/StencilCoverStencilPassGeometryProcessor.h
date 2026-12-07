@@ -46,6 +46,7 @@ class StencilCoverStencilPassGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   explicit StencilCoverStencilPassGeometryProcessor(const Matrix& viewMatrix);
 
@@ -58,5 +59,13 @@ class StencilCoverStencilPassGeometryProcessor : public GeometryProcessor {
   Attribute klm;
 
   Matrix viewMatrix = {};
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+ private:
 };
 }  // namespace tgfx

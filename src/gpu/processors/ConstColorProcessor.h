@@ -34,9 +34,9 @@ class ConstColorProcessor : public FragmentProcessor {
     return "ConstColorProcessor";
   }
 
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   ConstColorProcessor(PMColor color, InputMode mode)
@@ -45,5 +45,8 @@ class ConstColorProcessor : public FragmentProcessor {
 
   PMColor color;
   InputMode inputMode;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

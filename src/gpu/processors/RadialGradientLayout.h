@@ -37,5 +37,8 @@ class RadialGradientLayout : public FragmentProcessor {
   explicit RadialGradientLayout(Matrix matrix);
 
   CoordTransform coordTransform;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
 };
 }  // namespace tgfx

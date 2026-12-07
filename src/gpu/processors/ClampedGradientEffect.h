@@ -27,6 +27,7 @@ class ClampedGradientEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   static PlacementPtr<ClampedGradientEffect> Make(BlockAllocator* allocator,
                                                   PlacementPtr<FragmentProcessor> colorizer,
                                                   PlacementPtr<FragmentProcessor> gradLayout,
@@ -35,7 +36,6 @@ class ClampedGradientEffect : public FragmentProcessor {
   std::string name() const override {
     return "ClampedGradientEffect";
   }
-
 
  protected:
   ClampedGradientEffect(PlacementPtr<FragmentProcessor> colorizer,
@@ -46,5 +46,8 @@ class ClampedGradientEffect : public FragmentProcessor {
   size_t gradLayoutIndex = ULONG_MAX;
   Color leftBorderColor;
   Color rightBorderColor;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

@@ -51,6 +51,8 @@ class TextureGrainNoiseFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   TextureGrainNoiseFragmentProcessor(std::shared_ptr<TextureView> gradientView,
                                      const TextureGrainParams& params, const Matrix& coordMatrix);
@@ -59,7 +61,8 @@ class TextureGrainNoiseFragmentProcessor : public FragmentProcessor {
   TextureGrainParams params = {};
   CoordTransform coordTransform;
 
-  friend class GLSLTextureGrainNoiseFragmentProcessor;
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx

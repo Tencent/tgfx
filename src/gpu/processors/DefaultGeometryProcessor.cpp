@@ -17,8 +17,22 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DefaultGeometryProcessor.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/VaryingHandler.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, Matrix))
+
+TGFX_UNIFORM_STRUCT(FFragmentParameters, (Float4, Color))
+
+}  // namespace
+
 DefaultGeometryProcessor::DefaultGeometryProcessor(PMColor color, int width, int height, AAType aa,
                                                    const Matrix& viewMatrix, const Matrix& uvMatrix)
     : GeometryProcessor(ClassID()), color(color), width(width), height(height), aa(aa),
@@ -34,4 +48,72 @@ void DefaultGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = aa == AAType::Coverage ? 1 : 0;
   bytesKey->write(flags);
 }
+
+PlacementPtr<DefaultGeometryProcessor> DefaultGeometryProcessor::Make(BlockAllocator* allocator,
+                                                                      PMColor color, int width,
+                                                                      int height, AAType aa,
+                                                                      const Matrix& viewMatrix,
+                                                                      const Matrix& uvMatrix) {
+  return allocator->make<DefaultGeometryProcessor>(color, width, height, aa, viewMatrix, uvMatrix);
+}
+
+void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto varyingHandler = args.varyingHandler;
+
+  // The declaration order (Matrix, then Color) keeps the uniform block layout the hand-written
+  // registration produced.
+  auto vertexParams = FVertexParameters::declare(args.irBuilder);
+  auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
+  const auto matrixValue = vertexParams.Matrix.id();
+  const auto colorValue = fragmentParams.Color.id();
+  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
+
+  emitTransforms(args, varyingHandler, ShaderVar(position));
+
+  if (aa == AAType::Coverage) {
+    auto coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
+    {
+
+      const auto coverageVarying =
+          args.irBuilder->AddVarying({coverageVar.name(), coverageVar.type(), Precision::High, 0});
+      const auto coverageValue = args.irBuilder->FindValue(coverage.name());
+      if (coverageValue == INVALID_VALUE_ID) {
+        args.irBuilder->MarkFailed("the geometry coverage has no attribute value");
+        return;
+      }
+      args.irBuilder->StoreVarying({coverageVarying, ""}, coverageValue);
+      args.emit.toFragment();
+      const auto coverageInput = coverageVar.value();
+      const auto coverage4 = args.irBuilder->CreateConstruct(
+          SLType::Float4, {coverageInput, coverageInput, coverageInput, coverageInput});
+      args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
+    }
+  } else {
+    {
+
+      args.emit.toFragment();
+      const auto coverage4 = ConstantVec4(args.irBuilder, 1.0f);
+      args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
+    }
+  }
+
+  {
+
+    args.emit.toFragment();
+    args.irBuilder->StoreOutput(args.colorOutput, colorValue);
+  }
+}
+
+void DefaultGeometryProcessor::setData(UniformData* vertexUniformData,
+                                       UniformData* fragmentUniformData,
+                                       FPCoordTransformIter* transformIter) const {
+  setTransformDataHelper(uvMatrix, vertexUniformData, transformIter);
+  FFragmentParameters fragmentParams = {};
+  fragmentParams.Color = {color.red, color.green, color.blue, color.alpha};
+  fragmentParams.upload(fragmentUniformData);
+  FVertexParameters vertexParams = {};
+  vertexParams.Matrix = viewMatrix;
+  vertexParams.upload(vertexUniformData);
+}
+
 }  // namespace tgfx

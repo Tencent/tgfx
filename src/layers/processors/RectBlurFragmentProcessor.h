@@ -47,14 +47,17 @@ class RectBlurFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   RectBlurFragmentProcessor(const Point& halfSizeOverSigma, PMColor color,
-                           const Matrix& coordMatrix);
-
-
+                            const Matrix& coordMatrix);
 
   Point halfSizeOverSigma = {};
   PMColor color = {};
   CoordTransform coordTransform;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

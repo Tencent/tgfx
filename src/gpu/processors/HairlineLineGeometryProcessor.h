@@ -46,6 +46,8 @@ class HairlineLineGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   HairlineLineGeometryProcessor(const PMColor& color, const Matrix& viewMatrix,
                                 std::optional<Matrix> uvMatrix, float coverage, AAType aaType);
@@ -60,6 +62,10 @@ class HairlineLineGeometryProcessor : public GeometryProcessor {
 
   Attribute position = {};
   Attribute edgeDistance = {};
+
+ private:
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* coordTransformIter) const override;
 };
 
 }  // namespace tgfx

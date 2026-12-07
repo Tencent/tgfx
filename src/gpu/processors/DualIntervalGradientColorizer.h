@@ -26,6 +26,7 @@ class DualIntervalGradientColorizer : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   static PlacementPtr<DualIntervalGradientColorizer> Make(BlockAllocator* allocator, Color c0,
                                                           Color c1, Color c2, Color c3,
                                                           float threshold);
@@ -66,5 +67,8 @@ class DualIntervalGradientColorizer : public FragmentProcessor {
   Color scale23;
   Color bias23;
   float threshold;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

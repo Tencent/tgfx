@@ -19,10 +19,19 @@
 #include "gpu/processors/PerlinNoiseFragmentProcessor.h"
 #include <algorithm>
 #include <cstring>
+#include "GeneratedOps.gen.h"
 #include "core/shaders/PerlinNoiseShader.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_UNIFORM_STRUCT(FParameters, (Float2, baseFrequency), (Float2, stitchData))
+
+}  // namespace
 
 PerlinNoiseFragmentProcessor::PerlinNoiseFragmentProcessor(
     PerlinNoiseType noiseType, int numOctaves, bool stitchTiles,
@@ -61,6 +70,74 @@ void PerlinNoiseFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) con
     key |= 0x4;
   }
   bytesKey->write(key);
+}
+
+PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::MakeFromViews(
+    BlockAllocator* allocator, PerlinNoiseType noiseType, int numOctaves, bool stitchTiles,
+    std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,
+    std::shared_ptr<TextureView> permutationsView, std::shared_ptr<TextureView> noiseView,
+    const Matrix* uvMatrix) {
+  if (paintingData == nullptr || permutationsView == nullptr || noiseView == nullptr) {
+    return nullptr;
+  }
+  return allocator->make<PerlinNoiseFragmentProcessor>(
+      noiseType, numOctaves, stitchTiles, std::move(paintingData), std::move(permutationsView),
+      std::move(noiseView), uvMatrix);
+}
+
+PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
+    BlockAllocator* allocator, Context* context, PerlinNoiseType noiseType, int numOctaves,
+    bool stitchTiles, std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,
+    const Matrix* uvMatrix) {
+  if (paintingData == nullptr) {
+    return nullptr;
+  }
+
+  // Upload permutations texture: 256x1 A8.
+  auto permutationsView = TextureView::MakeAlpha(
+      context, PerlinNoiseShader::BLOCK_SIZE, 1, paintingData->latticeSelector,
+      static_cast<size_t>(PerlinNoiseShader::BLOCK_SIZE), false);
+  if (permutationsView == nullptr) {
+    return nullptr;
+  }
+
+  // Upload noise texture: 256x4 RGBA8888.
+  // noise[4][256][2] is uint16_t array. Each row is one channel (R/G/B/A of the output noise).
+  // Each uint16_t pair [gradX, gradY] maps to one RGBA pixel:
+  //   R = low8(gradX), G = high8(gradX), B = low8(gradY), A = high8(gradY)
+  auto noiseView =
+      TextureView::MakeRGBA(context, PerlinNoiseShader::BLOCK_SIZE, 4,
+                            reinterpret_cast<const uint8_t*>(&paintingData->noise[0][0][0]),
+                            static_cast<size_t>(PerlinNoiseShader::BLOCK_SIZE) * 4, false);
+  if (noiseView == nullptr) {
+    return nullptr;
+  }
+
+  return allocator->make<PerlinNoiseFragmentProcessor>(
+      noiseType, numOctaves, stitchTiles, std::move(paintingData), std::move(permutationsView),
+      std::move(noiseView), uvMatrix);
+}
+
+void PerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  auto p = FParameters::declare(ir);
+  e.out(PerlinNoiseKernelOp::Emit(ir, e.sampler(kPermSlot), e.sampler(kNoiseSlot), e.coord(0),
+                                  p.baseFrequency, p.stitchData, numOctaves,
+                                  static_cast<int>(noiseType), stitchTiles));
+}
+
+void PerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
+                                             UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.baseFrequency = {paintingData->baseFrequencyX, paintingData->baseFrequencyY};
+  // The kernel always reads the member, and the uniform buffer is pooled and reused, so a skipped
+  // write would expose the previous draw's bytes. Zero is the no-stitching value the shader's step
+  // term expects.
+  p.stitchData = stitchTiles ? std::array<float, 2>{static_cast<float>(paintingData->stitchWidth),
+                                                    static_cast<float>(paintingData->stitchHeight)}
+                             : std::array<float, 2>{0.0f, 0.0f};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

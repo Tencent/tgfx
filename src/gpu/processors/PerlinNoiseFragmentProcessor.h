@@ -35,6 +35,7 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   static PlacementPtr<PerlinNoiseFragmentProcessor> Make(
@@ -97,5 +98,8 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
   std::shared_ptr<TextureView> permutationsView;
   std::shared_ptr<TextureView> noiseView;
   CoordTransform coordTransform;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

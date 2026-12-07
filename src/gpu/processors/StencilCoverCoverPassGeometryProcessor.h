@@ -50,6 +50,7 @@ class StencilCoverCoverPassGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   StencilCoverCoverPassGeometryProcessor(PMColor color, const Matrix& viewMatrix);
 
@@ -57,5 +58,13 @@ class StencilCoverCoverPassGeometryProcessor : public GeometryProcessor {
 
   PMColor color = PMColor::Transparent();
   Matrix viewMatrix = {};
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+ private:
 };
 }  // namespace tgfx

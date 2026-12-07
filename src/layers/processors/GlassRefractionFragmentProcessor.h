@@ -44,6 +44,8 @@ struct GlassRefractionParams {
 class GlassRefractionFragmentProcessor : public FragmentProcessor {
  public:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<GlassRefractionFragmentProcessor> Make(
       BlockAllocator* allocator, std::shared_ptr<TextureProxy> source,
@@ -62,7 +64,6 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
     return params.dispersion >= 0.01f;
   }
 
-
   size_t onCountTextureSamplers() const override;
 
   std::shared_ptr<Texture> onTextureAt(size_t index) const override;
@@ -79,7 +80,8 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
   CoordTransform coordTransform;
   size_t geometryIndex = 0;
 
-  friend class GLSLGlassRefractionFragmentProcessor;
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx

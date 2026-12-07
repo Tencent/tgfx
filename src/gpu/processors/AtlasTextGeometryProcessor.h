@@ -40,6 +40,7 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy, AAType aa,
                              std::optional<PMColor> commonColor, const SamplingOptions& sampling);
@@ -61,5 +62,14 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
   std::optional<PMColor> commonColor = std::nullopt;
   std::vector<std::shared_ptr<Texture>> textures;
   SamplerState samplerState = {};
+
+ public:
+  void emitCode(EmitArgs&) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* coordTransformIter) const override;
+
+ private:
+  std::string atlasSizeUniformName = "atlasSizeInv";
 };
 }  // namespace tgfx

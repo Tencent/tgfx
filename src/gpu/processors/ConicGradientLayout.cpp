@@ -16,23 +16,27 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "GLSLConicGradientLayout.h"
+#include "ConicGradientLayout.h"
+#include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "GeneratedOps.gen.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_UNIFORM_STRUCT(FParameters, (Float1, bias), (Float1, scale))
+
+}  // namespace
+
 PlacementPtr<ConicGradientLayout> ConicGradientLayout::Make(BlockAllocator* allocator,
                                                             Matrix matrix, float bias,
                                                             float scale) {
-  return allocator->make<GLSLConicGradientLayout>(matrix, bias, scale);
+  return allocator->make<ConicGradientLayout>(matrix, bias, scale);
 }
 
-GLSLConicGradientLayout::GLSLConicGradientLayout(Matrix matrix, float bias, float scale)
-    : ConicGradientLayout(matrix, bias, scale) {
-}
-
-void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
+void ConicGradientLayout::emitCode(EmitArgs& args) const {
   // The IR route: the angle position through the shared function, splatted to vec4.
   if (args.outputValue != INVALID_VALUE_ID) {
     auto ir = args.irBuilder;
@@ -47,11 +51,12 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   }
 }
 
-void GLSLConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,
-                                        UniformData* fragmentUniformData) const {
+void ConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,
+                                    UniformData* fragmentUniformData) const {
   FParameters p = {};
   p.bias = bias;
   p.scale = scale;
   p.upload(fragmentUniformData);
 }
+
 }  // namespace tgfx

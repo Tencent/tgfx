@@ -17,9 +17,22 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "HairlineQuadGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/VaryingHandler.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, Matrix))
+
+TGFX_UNIFORM_STRUCT(FFragmentParameters, (Float4, Color), (Float1, coverageScale))
+
+}  // namespace
 
 HairlineQuadGeometryProcessor::HairlineQuadGeometryProcessor(const PMColor& color,
                                                              const Matrix& viewMatrix,
@@ -35,6 +48,59 @@ HairlineQuadGeometryProcessor::HairlineQuadGeometryProcessor(const PMColor& colo
 void HairlineQuadGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = aaType == AAType::Coverage ? 1 : 0;
   bytesKey->write(flags);
+}
+
+PlacementPtr<HairlineQuadGeometryProcessor> HairlineQuadGeometryProcessor::Make(
+    BlockAllocator* allocator, const PMColor& color, const Matrix& viewMatrix,
+    std::optional<Matrix> uvMatrix, float coverage, AAType aaType) {
+  return allocator->make<HairlineQuadGeometryProcessor>(color, viewMatrix, uvMatrix, coverage,
+                                                        aaType);
+}
+
+void HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto varyingHandler = args.varyingHandler;
+
+  auto vertexParams = FVertexParameters::declare(args.irBuilder);
+  auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
+  const auto matrixUniform = vertexParams.Matrix.id();
+  const auto colorUniform = fragmentParams.Color.id();
+  auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", SLType::Float4);
+  // The coverage scale registers before the transform walk, the same position the retired
+  // EnsureUniforms call held, so the uniform block order stays put.
+  const auto coverageScaleValue = fragmentParams.coverageScale;
+  const std::string positionName = "transformedPosition";
+  emitTransforms(args, varyingHandler, ShaderVar(positionName, SLType::Float2));
+
+  // The IR route: the transformed position, the edge varying and the coverage call as SSA values.
+  {
+
+    auto ir = args.irBuilder;
+    emitVaryingIR(args, edgeVarying, ShaderVar(hairQuadEdge));
+    emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
+    args.emit.toFragment();
+    args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorUniform));
+    const auto edgeValue = edgeVarying.value();
+    const auto coverageResult =
+        HairlineQuadCoverageOp::Emit(ir, Value<Float4>::Make(ir, edgeValue), coverageScaleValue,
+                                     aaType == AAType::Coverage ? 1 : 0)
+            .id();
+    args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageResult));
+  }
+}
+
+void HairlineQuadGeometryProcessor::setData(UniformData* vertexUniformData,
+                                            UniformData* fragmentUniformData,
+                                            FPCoordTransformIter* transformIter) const {
+  if (uvMatrix.has_value()) {
+    setTransformDataHelper(*uvMatrix, vertexUniformData, transformIter);
+  }
+  FFragmentParameters fragmentParams = {};
+  fragmentParams.Color = {color.red, color.green, color.blue, color.alpha};
+  fragmentParams.coverageScale = coverage;
+  fragmentParams.upload(fragmentUniformData);
+  FVertexParameters vertexParams = {};
+  vertexParams.Matrix = viewMatrix;
+  vertexParams.upload(vertexUniformData);
 }
 
 }  // namespace tgfx

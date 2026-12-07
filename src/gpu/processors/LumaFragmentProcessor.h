@@ -24,6 +24,7 @@ class LumaFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator,
                                               std::shared_ptr<ColorSpace> colorSpace = nullptr);
 
@@ -33,7 +34,6 @@ class LumaFragmentProcessor : public FragmentProcessor {
   std::string name() const override {
     return "LumaFragmentProcessor";
   }
-
 
   /** The luminance coefficients the processor was built with. */
   float getKr() const {
@@ -65,5 +65,8 @@ class LumaFragmentProcessor : public FragmentProcessor {
 
  private:
   static LumaFactor AcquireLumaFactorFromColorSpace(const ColorMatrix33& matrix);
+
+ protected:
+  void onSetData(UniformData*, UniformData*) const override;
 };
 }  // namespace tgfx

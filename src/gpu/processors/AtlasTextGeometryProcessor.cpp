@@ -17,8 +17,22 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "AtlasTextGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ProgramBuilder.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/VaryingHandler.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float2, atlasSizeInv))
+
+}  // namespace
+
 AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy,
                                                        AAType aa,
                                                        std::optional<PMColor> commonColor,
@@ -43,4 +57,101 @@ void AtlasTextGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const
   flags |= textureProxy->isAlphaOnly() ? 4 : 0;
   bytesKey->write(flags);
 }
+
+PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
+    BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, AAType aa,
+    std::optional<PMColor> commonColor, const SamplingOptions& sampling) {
+  return allocator->make<AtlasTextGeometryProcessor>(std::move(textureProxy), aa, commonColor,
+                                                     sampling);
+}
+
+void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
+  auto varyingHandler = args.varyingHandler;
+  auto programBuilder = args.programBuilder;
+
+  ValueID atlasUniform = INVALID_VALUE_ID;
+  { atlasUniform = FVertexParameters::declare(args.irBuilder).atlasSizeInv.id(); }
+
+  auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
+  emitTransforms(args, varyingHandler, ShaderVar(position));
+
+  Varying coverageVar = {};
+  if (aa == AAType::Coverage) {
+    coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
+  }
+
+  ValueID colorUniformValue = INVALID_VALUE_ID;
+  Varying colorVar = {};
+  if (commonColor.has_value()) {
+    colorUniformValue = FragmentUniform(args.irBuilder, COLOR, SLType::Float4);
+  } else {
+    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
+  }
+  auto textureView = textureProxy->getTextureView();
+  DEBUG_ASSERT(textureView != nullptr);
+  DEBUG_ASSERT(textureView->getTexture() != nullptr);
+  auto samplerHandle = programBuilder->makeSampler(textureView->getTexture(), "TextureSampler");
+
+  // The IR route: the atlas coordinate multiply, the texture read and the two text operators as
+  // SSA values. The finalize step pulls the operator function sources the IR references.
+  auto ir = args.irBuilder;
+  // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
+  const auto atlasValue = atlasUniform;
+  const auto maskCoordValue = ir->FindValue(maskCoord.name());
+  if (maskCoordValue == INVALID_VALUE_ID) {
+    ir->MarkFailed("the atlas text mask coordinate has no attribute value");
+    return;
+  }
+  const auto atlasCoord = Mul(ir, maskCoordValue, atlasValue);
+  const auto textureCoordsVarying =
+      ir->AddVarying({samplerVarying.name(), SLType::Float2, Precision::High, 0, false});
+  ir->StoreVarying({textureCoordsVarying, ""}, atlasCoord);
+  if (aa == AAType::Coverage) {
+    emitVaryingIR(args, coverageVar, ShaderVar(coverage));
+  }
+  if (!commonColor.has_value()) {
+    emitVaryingIR(args, colorVar, ShaderVar(color));
+  }
+  emitPositionIR(args, ShaderVar(position));
+  args.emit.toFragment();
+  if (commonColor.has_value()) {
+    const auto colorValue = colorUniformValue;
+    args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+  } else {
+    const auto colorValue = colorVar.value();
+    args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+  }
+  const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
+  const auto samplerValue = ir->FindValue(samplerVariableName);
+  if (samplerValue != INVALID_VALUE_ID) {
+    const auto textureCoordsIn = samplerVarying.value();
+    // The atlas is a mask, so the read carries its sampler's own channel swizzle.
+    const auto textTexel =
+        ApplyReadSwizzle(ir, ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel"),
+                         programBuilder->samplerSwizzle(samplerHandle));
+    const auto textCoverage =
+        TextCoverageFromAlphaOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
+    args.emit.outCoverage4(Value<Float4>::Make(ir, textCoverage));
+    if (!textureView->isAlphaOnly()) {
+      const auto textColor = TextColorUnpremulOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
+      args.emit.outColor(Value<Float4>::Make(ir, textColor));
+    }
+  }
+}
+
+void AtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
+                                         UniformData* fragmentUniformData,
+                                         FPCoordTransformIter* transformIter) const {
+  auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
+  FVertexParameters vertexParams = {};
+  vertexParams.atlasSizeInv = {atlasSizeInv.x, atlasSizeInv.y};
+  vertexParams.upload(vertexUniformData);
+  setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
+  if (commonColor.has_value()) {
+    fragmentUniformData->setData(
+        COLOR, std::array<float, 4>{commonColor->red, commonColor->green, commonColor->blue,
+                                    commonColor->alpha});
+  }
+}
+
 }  // namespace tgfx

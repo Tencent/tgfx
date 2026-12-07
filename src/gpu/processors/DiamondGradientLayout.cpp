@@ -16,29 +16,30 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "GLSLLumaFragmentProcessor.h"
+#include "DiamondGradientLayout.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
-    BlockAllocator* allocator, std::shared_ptr<ColorSpace> colorSpace) {
-  return allocator->make<GLSLLumaFragmentProcessor>(std::move(colorSpace));
+
+PlacementPtr<DiamondGradientLayout> DiamondGradientLayout::Make(BlockAllocator* allocator,
+                                                                Matrix matrix) {
+  return allocator->make<DiamondGradientLayout>(matrix);
 }
 
-void GLSLLumaFragmentProcessor::emitCode(EmitArgs& args) const {
-  auto& e = args.emit;
-  auto p = FParameters::declare(e.ir);
-  e.out(LumaOp::Emit(e.ir, e.input(), p.kr, p.kg, p.kb));
-}
-
-void GLSLLumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
-                                          UniformData* fragmentUniformData) const {
-  FParameters p = {};
-  p.kr = _lumaFactor.kr;
-  p.kg = _lumaFactor.kg;
-  p.kb = _lumaFactor.kb;
-  p.upload(fragmentUniformData);
+void DiamondGradientLayout::emitCode(EmitArgs& args) const {
+  // The IR route: the ramp position through the shared function, splatted to the layout's
+  // vec4 form (t, 1, 0, 0).
+  if (args.outputValue != INVALID_VALUE_ID) {
+    auto ir = args.irBuilder;
+    const auto coord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
+    const auto t = DiamondGradientOp::Emit(ir, Value<Float2>::Make(ir, coord));
+    const auto one = ir->CreateConstant(1.0f);
+    const auto zero = ir->CreateConstant(0.0f);
+    const auto position = ir->CreateConstruct(SLType::Float4, {t.id(), one, zero, zero});
+    ir->StoreOutput(args.outputValue, position);
+  }
 }
 
 }  // namespace tgfx

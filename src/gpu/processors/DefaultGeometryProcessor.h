@@ -35,6 +35,7 @@ class DefaultGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   DefaultGeometryProcessor(PMColor color, int width, int height, AAType aa,
                            const Matrix& viewMatrix, const Matrix& uvMatrix);
@@ -54,5 +55,13 @@ class DefaultGeometryProcessor : public GeometryProcessor {
   AAType aa = AAType::None;
   Matrix viewMatrix = {};
   Matrix uvMatrix = {};
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+ private:
 };
 }  // namespace tgfx

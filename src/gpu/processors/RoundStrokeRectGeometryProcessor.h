@@ -36,6 +36,7 @@ class RoundStrokeRectGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
   RoundStrokeRectGeometryProcessor(AAType aa, std::optional<PMColor> commonColor,
                                    std::optional<Matrix> uvMatrix);
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
@@ -54,5 +55,11 @@ class RoundStrokeRectGeometryProcessor : public GeometryProcessor {
   AAType aaType = AAType::None;
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;
+
+ public:
+  void emitCode(EmitArgs&) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* coordTransformIter) const override;
 };
 }  // namespace tgfx

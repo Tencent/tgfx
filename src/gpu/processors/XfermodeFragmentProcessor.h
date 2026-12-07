@@ -53,7 +53,6 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
 
   std::string name() const override;
 
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
@@ -65,5 +64,8 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
 
   Child child;
   BlendMode mode;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
 };
 }  // namespace tgfx

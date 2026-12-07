@@ -26,13 +26,13 @@ class ColorMatrixFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   static PlacementPtr<ColorMatrixFragmentProcessor> Make(BlockAllocator* allocator,
                                                          const std::array<float, 20>& matrix);
 
   std::string name() const override {
     return "ColorMatrixFragmentProcessor";
   }
-
 
   bool isChannelPermutation() const;
 
@@ -42,5 +42,8 @@ class ColorMatrixFragmentProcessor : public FragmentProcessor {
   }
 
   std::array<float, 20> matrix;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

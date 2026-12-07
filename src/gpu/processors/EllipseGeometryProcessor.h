@@ -42,6 +42,7 @@ class EllipseGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   EllipseGeometryProcessor(int width, int height, bool stroke, std::optional<PMColor> commonColor);
 
@@ -56,5 +57,11 @@ class EllipseGeometryProcessor : public GeometryProcessor {
   int height = 1;
   bool stroke;
   std::optional<PMColor> commonColor = std::nullopt;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
 };
 }  // namespace tgfx

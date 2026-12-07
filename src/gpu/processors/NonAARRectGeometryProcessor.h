@@ -39,6 +39,7 @@ class NonAARRectGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   NonAARRectGeometryProcessor(int width, int height, bool stroke,
                               std::optional<PMColor> commonColor);
@@ -57,5 +58,11 @@ class NonAARRectGeometryProcessor : public GeometryProcessor {
   int height = 1;
   bool stroke = false;
   std::optional<PMColor> commonColor = std::nullopt;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
 };
 }  // namespace tgfx

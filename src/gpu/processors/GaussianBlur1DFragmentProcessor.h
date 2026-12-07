@@ -28,6 +28,7 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * Creates a gaussian blur processor that samples the child along the given direction with the
@@ -64,7 +65,6 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
     return stepLength;
   }
 
-
   int kernelLoopUpperBound() const override {
     return 4 * maxSigma;
   }
@@ -81,5 +81,8 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
   int maxSigma = 10;
 
   void computeKernel(float strength) override;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

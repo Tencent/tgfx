@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2026 Tencent. All rights reserved.
+//  Copyright (C) 2024 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -16,30 +16,35 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#pragma once
-
+#include "AlphaThresholdFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/UniformStruct.h"
-#include "gpu/processors/RectEffect.h"
 
 namespace tgfx {
 
-class GLSLRectEffect : public RectEffect {
- public:
-  GLSLRectEffect(const Rect& localRect, const Matrix& deviceToLocal, bool antiAlias);
+namespace {
 
-  void emitCode(EmitArgs& args) const override;
+TGFX_UNIFORM_STRUCT(FParameters, (Float1, threshold))
 
- private:
-  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+}  // namespace
 
-  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
-  /// The list order is the std140 block layout.
-  // clang-format off
-  TGFX_UNIFORM_STRUCT(FParameters,
-                      (Float4, rect),
-                      (Float1, antiAlias),
-                      (Float3x3, deviceToLocal))
-  // clang-format on
-};
+PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::Make(
+    BlockAllocator* allocator, float threshold) {
+  return allocator->make<AlphaThresholdFragmentProcessor>(threshold);
+}
+
+void AlphaThresholdFragmentProcessor::emitCode(EmitArgs& args) const {
+  auto& e = args.emit;
+  auto p = FParameters::declare(e.ir);
+  e.out(AlphaThresholdOp::Emit(e.ir, e.input(), p.threshold));
+}
+
+void AlphaThresholdFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
+                                                UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.threshold = threshold;
+  p.upload(fragmentUniformData);
+}
 
 }  // namespace tgfx

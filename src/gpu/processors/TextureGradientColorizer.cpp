@@ -16,22 +16,19 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "GLSLTextureGradientColorizer.h"
+#include "TextureGradientColorizer.h"
 
 namespace tgfx {
+
 PlacementPtr<TextureGradientColorizer> TextureGradientColorizer::Make(
     BlockAllocator* allocator, std::shared_ptr<TextureProxy> gradient) {
   if (gradient == nullptr) {
     return nullptr;
   }
-  return allocator->make<GLSLTextureGradientColorizer>(std::move(gradient));
+  return allocator->make<TextureGradientColorizer>(std::move(gradient));
 }
 
-GLSLTextureGradientColorizer::GLSLTextureGradientColorizer(std::shared_ptr<TextureProxy> gradient)
-    : TextureGradientColorizer(std::move(gradient)) {
-}
-
-void GLSLTextureGradientColorizer::emitCode(EmitArgs& args) const {
+void TextureGradientColorizer::emitCode(EmitArgs& args) const {
   // The IR route: the ramp coordinate from the input's x, a fixed half, one texture read.
   auto ir = args.irBuilder;
   if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID ||
@@ -50,4 +47,5 @@ void GLSLTextureGradientColorizer::emitCode(EmitArgs& args) const {
   const auto result = ir->CreateTextureSample(samplerValue, coord, "gradientColor");
   ir->StoreOutput(args.outputValue, result);
 }
+
 }  // namespace tgfx

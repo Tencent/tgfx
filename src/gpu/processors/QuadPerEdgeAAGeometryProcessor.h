@@ -37,6 +37,7 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
   QuadPerEdgeAAGeometryProcessor(int width, int height, AAType aa,
                                  std::optional<PMColor> commonColor, std::optional<Matrix> uvMatrix,
                                  bool hasSubset);
@@ -59,5 +60,20 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;
   bool hasSubset = false;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+  void onSetTransformData(UniformData* uniformData, const CoordTransform* coordTransform,
+                          int index) const override;
+
+  void onEmitTransform(EmitArgs& args, VaryingHandler* varyingHandler, ValueID transformUniform,
+                       bool hasPerspective, int index) const override;
+
+ private:
+  std::optional<std::string> subsetVaryingName = std::nullopt;
 };
 }  // namespace tgfx

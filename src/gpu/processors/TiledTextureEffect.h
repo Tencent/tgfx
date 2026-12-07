@@ -73,7 +73,6 @@ class TiledTextureEffect : public FragmentProcessor {
   /// The texture view the sampling references; null while the texture is not instantiated yet.
   const TextureView* getTextureView() const;
 
-
  protected:
   struct Sampling {
     Sampling(const SamplingSource& source, SamplerState sampler, const Rect& subset);
@@ -112,5 +111,40 @@ class TiledTextureEffect : public FragmentProcessor {
   CoordTransform coordTransform;
   Rect subset = Rect::MakeEmpty();
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  bool describeTiledRead(EmitArgs& args, SamplerHandle sampler,
+                         TiledReadDescription* description) const override;
+
+ private:
+  struct UniformIds {
+    ValueID subset = INVALID_VALUE_ID;
+    ValueID clamp = INVALID_VALUE_ID;
+    ValueID dimensions = INVALID_VALUE_ID;
+  };
+
+  /// Which of the three sampling uniforms this draw declares. Both the declaration and the upload
+  /// read this, so the two cannot drift onto different conditions the way two hand-written tests
+  /// can -- the clamp test used to read one expression on the declaration side and another on the
+  /// upload side.
+  struct UniformFlags {
+    bool subset = false;
+    bool clamp = false;
+    bool dimension = false;
+  };
+
+  UniformFlags uniformFlags(const Sampling& sampling, const TextureView* textureView,
+                            const bool useClamp[2]) const;
+
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  static bool ShaderModeUsesSubset(TiledTextureEffect::ShaderMode m);
+
+  static bool ShaderModeUsesClamp(TiledTextureEffect::ShaderMode m);
+
+  UniformIds initUniform(EmitArgs& args, const TextureView* textureView, const Sampling& sampling,
+                         const bool useClamp[2]) const;
 };
 }  // namespace tgfx

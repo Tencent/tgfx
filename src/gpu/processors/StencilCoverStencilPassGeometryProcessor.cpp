@@ -18,8 +18,19 @@
 
 #include "StencilCoverStencilPassGeometryProcessor.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/VaryingHandler.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters, (Float3x3, Matrix))
+
+}  // namespace
+
 StencilCoverStencilPassGeometryProcessor::StencilCoverStencilPassGeometryProcessor(
     const Matrix& viewMatrix)
     : GeometryProcessor(ClassID()), viewMatrix(viewMatrix) {
@@ -32,4 +43,32 @@ StencilCoverStencilPassGeometryProcessor::StencilCoverStencilPassGeometryProcess
                reinterpret_cast<const Attribute*>(&position) + 1);
   setVertexAttributes(&position, 2);
 }
+
+PlacementPtr<StencilCoverStencilPassGeometryProcessor>
+StencilCoverStencilPassGeometryProcessor::Make(BlockAllocator* allocator,
+                                               const Matrix& viewMatrix) {
+  return allocator->make<StencilCoverStencilPassGeometryProcessor>(viewMatrix);
+}
+
+void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
+  // The Loop-Blinn test and the placeholder colour output are documented on the base class; this
+  // body only emits the transform, the RTAdjust mapping and the KLM varying store.
+  auto varyingHandler = args.varyingHandler;
+
+  auto p = FVertexParameters::declare(args.irBuilder);
+  const ValueID matrixUniform = p.Matrix.id();
+  // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
+  // stage's only statements; the cover pass re-shades whatever the stencil keeps.
+  emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixUniform);
+  auto klmVarying = varyingHandler->addVarying("KLM", SLType::Float3);
+  emitVaryingIR(args, klmVarying, ShaderVar(klm));
+}
+
+void StencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,
+                                                       FPCoordTransformIter*) const {
+  FVertexParameters p = {};
+  p.Matrix = viewMatrix;
+  p.upload(vertexUniformData);
+}
+
 }  // namespace tgfx

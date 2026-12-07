@@ -37,5 +37,8 @@ class DiamondGradientLayout : public FragmentProcessor {
   explicit DiamondGradientLayout(Matrix matrix);
 
   CoordTransform coordTransform;
+
+ public:
+  void emitCode(EmitArgs& args) const override;
 };
 }  // namespace tgfx

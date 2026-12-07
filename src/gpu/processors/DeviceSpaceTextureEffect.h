@@ -25,6 +25,7 @@ class DeviceSpaceTextureEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   static PlacementPtr<DeviceSpaceTextureEffect> Make(BlockAllocator* allocator,
                                                      std::shared_ptr<TextureProxy> textureProxy,
                                                      const Matrix& uvMatrix);
@@ -49,7 +50,6 @@ class DeviceSpaceTextureEffect : public FragmentProcessor {
     return uvMatrix;
   }
 
-
  protected:
   DeviceSpaceTextureEffect(std::shared_ptr<TextureProxy> textureProxy, const Matrix& uvMatrix);
 
@@ -59,5 +59,8 @@ class DeviceSpaceTextureEffect : public FragmentProcessor {
 
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   Matrix uvMatrix = {};
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

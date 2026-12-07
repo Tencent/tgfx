@@ -50,6 +50,8 @@ class RRectBlurFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   RRectBlurFragmentProcessor(const Point& halfSizeOverSigma, const Point& cornerOverSigma,
                              PMColor color, const Matrix& coordMatrix, int quadratureCount);
@@ -61,5 +63,8 @@ class RRectBlurFragmentProcessor : public FragmentProcessor {
   PMColor color = {};
   int quadratureCount = 0;
   CoordTransform coordTransform;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

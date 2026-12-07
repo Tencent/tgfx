@@ -64,6 +64,8 @@ class RRectInnerShadowFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   RRectInnerShadowFragmentProcessor(const Point& shadowHalfSize, const Point& shadowCornerRadius,
                                     const Point& maskHalfOverSigma,
@@ -81,5 +83,8 @@ class RRectInnerShadowFragmentProcessor : public FragmentProcessor {
   int quadratureCount = 0;
   CoordTransform shadowCoordTransform;
   CoordTransform maskCoordTransform;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

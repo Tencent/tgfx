@@ -16,21 +16,25 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "GLSLSingleIntervalGradientColorizer.h"
-#include "gpu/emit/ProgramIREmit.h"
+#include "SingleIntervalGradientColorizer.h"
 #include "GeneratedOps.gen.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_UNIFORM_STRUCT(FParameters, (Float4, start), (Float4, end))
+
+}  // namespace
+
 PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::Make(
     BlockAllocator* allocator, Color start, Color end) {
-  return allocator->make<GLSLSingleIntervalGradientColorizer>(start, end);
+  return allocator->make<SingleIntervalGradientColorizer>(start, end);
 }
 
-GLSLSingleIntervalGradientColorizer::GLSLSingleIntervalGradientColorizer(Color start, Color end)
-    : SingleIntervalGradientColorizer(start, end) {
-}
-
-void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
+void SingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   if (!RequireInputOutput(InputsOf(args))) {
     return;
   }
@@ -45,11 +49,12 @@ void GLSLSingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
   args.irBuilder->StoreOutput(args.outputValue, result);
 }
 
-void GLSLSingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
-                                                    UniformData* fragmentUniformData) const {
+void SingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,
+                                                UniformData* fragmentUniformData) const {
   FParameters p = {};
   p.start = {start.red, start.green, start.blue, start.alpha};
   p.end = {end.red, end.green, end.blue, end.alpha};
   p.upload(fragmentUniformData);
 }
+
 }  // namespace tgfx

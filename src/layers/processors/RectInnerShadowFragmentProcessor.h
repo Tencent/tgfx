@@ -60,6 +60,8 @@ class RectInnerShadowFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   RectInnerShadowFragmentProcessor(const Point& shadowHalfSize, const Point& maskHalfOverSigma,
                                    PMColor color, const Matrix& shadowCoordMatrix,
@@ -70,5 +72,8 @@ class RectInnerShadowFragmentProcessor : public FragmentProcessor {
   PMColor color = {};
   CoordTransform shadowCoordTransform;
   CoordTransform maskCoordTransform;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

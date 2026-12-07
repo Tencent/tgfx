@@ -38,6 +38,8 @@ class TextureGrainFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
+  friend class BlockAllocator;
 
   TextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
                                 PlacementPtr<FragmentProcessor> originalSource,
@@ -47,7 +49,8 @@ class TextureGrainFragmentProcessor : public FragmentProcessor {
   TextureGrainParams params = {};
   bool sourceAlphaOnly = false;
 
-  friend class GLSLTextureGrainFragmentProcessor;
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx

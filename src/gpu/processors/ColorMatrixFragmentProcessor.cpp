@@ -17,8 +17,17 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/processors/ColorMatrixFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/emit/ProgramIREmit.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
+
+namespace {
+
+TGFX_UNIFORM_STRUCT(FParameters, (Float4x4, matrix), (Float4, vector))
+
+}  // namespace
 
 bool ColorMatrixFragmentProcessor::isChannelPermutation() const {
   bool usedInput[3] = {false, false, false};
@@ -42,6 +51,28 @@ bool ColorMatrixFragmentProcessor::isChannelPermutation() const {
          matrix[19] == 0.0f;
 }
 
+PlacementPtr<ColorMatrixFragmentProcessor> ColorMatrixFragmentProcessor::Make(
+    BlockAllocator* allocator, const std::array<float, 20>& matrix) {
+  return allocator->make<ColorMatrixFragmentProcessor>(matrix);
+}
 
+void ColorMatrixFragmentProcessor::emitCode(EmitArgs& args) const {
+  auto& e = args.emit;
+  auto p = FParameters::declare(e.ir);
+  e.out(ColorMatrixOp::Emit(e.ir, e.input(), p.matrix, p.vector));
+}
+
+void ColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
+                                             UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  // The 20-element source is a 4x4 row-major matrix followed by a 4-element translation; the
+  // uniform is column-major, so the transpose below is the whole conversion.
+  p.matrix = {
+      matrix[0], matrix[5], matrix[10], matrix[15], matrix[1], matrix[6], matrix[11], matrix[16],
+      matrix[2], matrix[7], matrix[12], matrix[17], matrix[3], matrix[8], matrix[13], matrix[18],
+  };
+  p.vector = {matrix[4], matrix[9], matrix[14], matrix[19]};
+  p.upload(fragmentUniformData);
+}
 
 }  // namespace tgfx

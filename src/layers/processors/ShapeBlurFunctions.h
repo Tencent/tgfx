@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2023 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -18,14 +18,14 @@
 
 #pragma once
 
-#include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "tgfx/core/Point.h"
 
 namespace tgfx {
-class GLSLXfermodeFragmentProcessor : public XfermodeFragmentProcessor {
- public:
-  GLSLXfermodeFragmentProcessor(PlacementPtr<FragmentProcessor> src,
-                                PlacementPtr<FragmentProcessor> dst, BlendMode mode);
 
-  void emitCode(EmitArgs& args) const override;
-};
+/**
+ * Returns the number of quadrature points the rounded-rect coverage form should use for a corner
+ * whose two semi-axes are given in sigma units.
+ */
+int GetRRectBlurQuadratureCount(const Point& cornerOverSigma);
+
 }  // namespace tgfx

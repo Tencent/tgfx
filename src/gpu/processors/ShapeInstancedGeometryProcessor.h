@@ -35,6 +35,7 @@ class ShapeInstancedGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   ShapeInstancedGeometryProcessor(int width, int height, AAType aa, bool hasColors,
                                   const Matrix& uvMatrix, const Matrix& viewMatrix);
@@ -52,5 +53,13 @@ class ShapeInstancedGeometryProcessor : public GeometryProcessor {
   bool hasColors = false;
   Matrix uvMatrix = {};
   Matrix viewMatrix = {};
+
+ public:
+  void emitCode(EmitArgs& args) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+ private:
 };
 }  // namespace tgfx

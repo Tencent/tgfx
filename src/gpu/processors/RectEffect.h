@@ -31,6 +31,7 @@ class RectEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
+  void emitCode(EmitArgs& args) const override;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * @param localRect    The rectangle in local space.
@@ -65,7 +66,6 @@ class RectEffect : public FragmentProcessor {
     return _deviceToLocal;
   }
 
-
  protected:
   RectEffect(const Rect& localRect, const Matrix& deviceToLocal, bool antiAlias)
       : FragmentProcessor(ClassID()), localRect(localRect), antiAlias(antiAlias),
@@ -89,6 +89,9 @@ class RectEffect : public FragmentProcessor {
   Matrix _deviceToLocal = Matrix::I();
   // Whether a transform is needed, derived from whether _deviceToLocal is identity.
   bool _needTransform = false;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx
