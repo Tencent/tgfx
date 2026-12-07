@@ -535,6 +535,26 @@ void ShaderCtx::toFragment() const {
   }
 }
 
+size_t ShaderCtx::markStatements() const {
+  return ir != nullptr ? ir->IR().statements.size() : 0;
+}
+
+bool ShaderCtx::isDefinedSince(size_t mark, ValueID value) const {
+  if (ir == nullptr || value == INVALID_VALUE_ID) {
+    return false;
+  }
+  const auto& ir = this->ir->IR();
+  for (size_t index = mark; index < ir.statements.size(); ++index) {
+    const auto& statement = ir.statements[index];
+    if ((statement.kind == IRStatementKind::Assign ||
+         statement.kind == IRStatementKind::StoreOutput) &&
+        statement.dst.base == value) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool ShaderCtx::failed() const {
   return ir != nullptr && ir->Failed();
 }

@@ -67,6 +67,14 @@ class ShaderCtx {
     return Local<Tag>(ir, "");
   }
 
+  /// A local the emitter's own wiring declares under a name: the child-input alias a parent mints
+  /// for its child is the one local a name still belongs to, because the emitter dedupes that
+  /// declaration against the chain's output value.
+  template <typename Tag>
+  Local<Tag> namedLocal(const std::string& name) const {
+    return Local<Tag>(ir, name.c_str());
+  }
+
   /// A varying of the tag's type both stages read and write. A varying is an interface value, so its
   /// name is a real key: the declaration table resolves it and a repeat registration returns the
   /// same value. The name passes through the emitter's mangler first, so a varying declared inside
@@ -221,6 +229,15 @@ class ShaderCtx {
   /// Moves the emission to the fragment stage: the tail of every geometry processor writes the
   /// fragment outputs, and the varying stores above must stay in the vertex stage.
   void toFragment() const;
+
+  // ── Contract ───────────────────────────────────────────────────────────────────────────────
+  /// Records the statement count a child emission starts from, so a later check only reads the
+  /// statements that child appended.
+  size_t markStatements() const;
+
+  /// Whether any statement from the mark onward writes the value. A child that returns an output
+  /// must define it, or the printed body references a value nothing writes.
+  bool isDefinedSince(size_t mark, ValueID value) const;
 
   // ── Failure ────────────────────────────────────────────────────────────────────────────────
   /// Whether the emission already failed. A processor checks this once at its end instead of

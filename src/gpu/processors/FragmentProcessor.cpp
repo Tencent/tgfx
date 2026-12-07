@@ -175,15 +175,14 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
   if (inputColorValue != INVALID_VALUE_ID) {
     std::string inputName = "_childInput";
     inputName += programInfo->getMangledSuffix(childProc);
-    childInputValue = args.irBuilder->CreateValue(SLType::Float4, Precision::High,
-                                                  IRValueKind::Local, inputName);
-    args.irBuilder->Assign({childInputValue, ""}, inputColorValue);
+    auto childInput = args.ctx.namedLocal<Float4>(inputName);
+    childInput.assign(Value<Float4>::Make(args.irBuilder, inputColorValue));
+    childInputValue = childInput.value().id();
   }
   // The interned lookup dedupes by name: when the parent already registered this name (the
   // chain's output value), the child's store lands on that exact value instead of minting a
   // same-named twin the registry never sees.
-  const auto irChildOutputValue = args.irBuilder->CreateValue(
-      SLType::Float4, Precision::High, IRValueKind::Local, outputColor);
+  const auto irChildOutputValue = args.ctx.namedLocal<Float4>(outputColor).value().id();
   EmitArgs childArgs(fragBuilder, args.programBuilder, outputColor, args.inputSubsetValue,
                      &coordVars, &textureSamplers, args.irBuilder, childInputValue,
                      irChildOutputValue, args.samplerValues);
@@ -204,31 +203,19 @@ ValueID FragmentProcessor::emitChildIR(size_t childIndex, std::string outputColo
   ValueID childOutput = INVALID_VALUE_ID;
   // Only the statements this child appended can define its output; scanning the whole program
   // would also match a statement some unrelated processor wrote.
-  const auto statementsBefore = args.irBuilder->IR().statements.size();
+  const auto statementsBefore = args.ctx.markStatements();
   internalEmitChild(childIndex, outputColor, args, inputColorValue, coordinateOverride,
                     &childOutput);
   // The IR contract: a child that returns an output value must define it, or the printed body
   // references a value nothing writes and the stage silently draws nothing.
-  if (childOutput != INVALID_VALUE_ID) {
+  if (childOutput != INVALID_VALUE_ID && !args.ctx.isDefinedSince(statementsBefore, childOutput)) {
+    const auto* child = childProcessor(childIndex);
     const auto& ir = args.irBuilder->IR();
-    bool defined = false;
-    for (size_t index = statementsBefore; index < ir.statements.size(); ++index) {
-      const auto& statement = ir.statements[index];
-      if ((statement.kind == IRStatementKind::Assign ||
-           statement.kind == IRStatementKind::StoreOutput) &&
-          statement.dst.base == childOutput) {
-        defined = true;
-        break;
-      }
-    }
-    if (!defined) {
-      const auto* child = childProcessor(childIndex);
-      const std::string outputName =
-          childOutput < ir.values.size() ? ir.values[childOutput].debugName : std::string();
-      const std::string childName = child != nullptr ? child->name() : "?";
-      LOGE("IRContract: child %zu '%s' never defines its output '%s' (id=%u)", childIndex,
-           childName.c_str(), outputName.c_str(), childOutput);
-    }
+    const std::string outputName =
+        childOutput < ir.values.size() ? ir.values[childOutput].debugName : std::string();
+    const std::string childName = child != nullptr ? child->name() : "?";
+    LOGE("IRContract: child %zu '%s' never defines its output '%s' (id=%u)", childIndex,
+         childName.c_str(), outputName.c_str(), childOutput);
   }
   return childOutput;
 }
