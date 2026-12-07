@@ -132,24 +132,23 @@ Context3DCompositor::Context3DCompositor(const Context& context, int width, int 
   DEBUG_ASSERT(_targetColorProxy != nullptr);
 }
 
-void Context3DCompositor::addPolygon(Layer* layer, const Rect& localBounds,
-                                     const Rect& rasterBounds, const Matrix3D& matrix, int depth,
-                                     float alpha, bool antiAlias) {
+void Context3DCompositor::addPolygon(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
+                                     int depth, float alpha, bool antiAlias) {
   const auto sequenceIndex = _depthSequenceCounters[depth]++;
-  auto polygon = std::make_unique<DrawPolygon3D>(layer, localBounds, rasterBounds, matrix, depth,
-                                                 sequenceIndex, alpha, antiAlias);
+  auto polygon = std::make_unique<DrawPolygon3D>(layer, localBounds, matrix, depth, sequenceIndex,
+                                                 alpha, antiAlias);
   _polygons.push_back(std::move(polygon));
 }
 
-void Context3DCompositor::drawPolygon(const DrawPolygon3D* polygon,
+void Context3DCompositor::drawPolygon(const DrawPolygon3D* polygon, const Rect& rasterBounds,
                                       const std::shared_ptr<Image>& image) {
   if (image == nullptr) {
     return;
   }
   if (!polygon->isSplit()) {
-    drawQuads(polygon, image, {});
+    drawQuads(polygon, rasterBounds, image, {});
   } else {
-    drawQuads(polygon, image, polygon->toQuads());
+    drawQuads(polygon, rasterBounds, image, polygon->toQuads());
   }
 }
 
@@ -165,7 +164,7 @@ struct CollectFragmentsAction {
 };
 }  // namespace
 
-void Context3DCompositor::drawQuads(const DrawPolygon3D* polygon,
+void Context3DCompositor::drawQuads(const DrawPolygon3D* polygon, const Rect& rasterBounds,
                                     const std::shared_ptr<Image>& image,
                                     const std::vector<Quad>& subQuads) {
   DEBUG_ASSERT(_targetColorProxy != nullptr);
@@ -173,7 +172,6 @@ void Context3DCompositor::drawQuads(const DrawPolygon3D* polygon,
   DEBUG_ASSERT(context != nullptr);
   auto aaType = GetAAType(_targetColorProxy->sampleCount(), polygon->antiAlias());
   const auto& localBounds = polygon->localBounds();
-  const auto& rasterBounds = polygon->rasterBounds();
   Rect originalRect = localBounds;
 
   auto allocator = context->drawingAllocator();
@@ -205,7 +203,7 @@ void Context3DCompositor::drawQuads(const DrawPolygon3D* polygon,
     return;
   }
   auto sourceTextureProxy = std::static_pointer_cast<TextureImage>(textureImage)->getTextureProxy();
-  // Map quad-local coordinates (within polygon->rasterBounds) to texture UV space. The texture
+  // Map quad-local coordinates (within rasterBounds) to texture UV space. The texture
   // proxy size may differ from the image size due to draw scaling, so the UV factor scales by the
   // actual texture dimensions.
   DEBUG_ASSERT(rasterBounds.width() > 0 && rasterBounds.height() > 0);
@@ -266,9 +264,9 @@ void Context3DCompositor::primeWithImage(const std::shared_ptr<Image>& image) {
   auto fullRect = Rect::MakeWH(width, height);
   auto identity3D = Matrix3D::I();
   auto polygon = std::make_unique<DrawPolygon3D>(
-      /*layer=*/nullptr, fullRect, fullRect, identity3D, /*depth=*/0, /*sequenceIndex=*/0,
+      /*layer=*/nullptr, fullRect, identity3D, /*depth=*/0, /*sequenceIndex=*/0,
       /*alpha=*/1.0f, /*antiAlias=*/false);
-  drawQuads(polygon.get(), image, {});
+  drawQuads(polygon.get(), fullRect, image, {});
 }
 
 std::shared_ptr<Image> Context3DCompositor::flushToImage() {

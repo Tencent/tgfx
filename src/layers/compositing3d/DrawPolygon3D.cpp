@@ -59,11 +59,10 @@ static void CollectSplitPoints(const std::vector<Vec3>& points, const Vec3& star
   }
 }
 
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
-                             const Matrix3D& matrix, int depth, int sequenceIndex, float alpha,
-                             bool antiAlias)
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
+                             int depth, int sequenceIndex, float alpha, bool antiAlias)
     : _depth(depth), _sequenceIndex(sequenceIndex), _alpha(alpha), _antiAlias(antiAlias),
-      _layer(layer), _localBounds(localBounds), _rasterBounds(rasterBounds), _matrix(matrix) {
+      _layer(layer), _localBounds(localBounds), _matrix(matrix) {
   Vec3 corners[4] = {
       Vec3(localBounds.left, localBounds.top, 0.0f),
       Vec3(localBounds.right, localBounds.top, 0.0f),
@@ -80,21 +79,19 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& 
   constructNormal();
 }
 
-std::unique_ptr<DrawPolygon3D> DrawPolygon3D::forPass(const Matrix3D& matrix,
-                                                      const Rect& rasterBounds, float alpha,
+std::unique_ptr<DrawPolygon3D> DrawPolygon3D::forPass(const Matrix3D& matrix, float alpha,
                                                       bool antiAlias, float contentScale,
                                                       const Point& renderOrigin, float baseScale,
                                                       const Point& baseOrigin) const {
   if (!_isSplit) {
-    return std::make_unique<DrawPolygon3D>(_layer, _localBounds, rasterBounds, matrix, _depth,
-                                           _sequenceIndex, alpha, antiAlias);
+    return std::make_unique<DrawPolygon3D>(_layer, _localBounds, matrix, _depth, _sequenceIndex,
+                                           alpha, antiAlias);
   }
   if (contentScale == baseScale && renderOrigin.x == baseOrigin.x &&
       renderOrigin.y == baseOrigin.y) {
     // Keep cached geometry bit-identical when this pass already uses the same compositor space.
-    return std::unique_ptr<DrawPolygon3D>(new DrawPolygon3D(_layer, _localBounds, rasterBounds,
-                                                            matrix, _points, _normal, _depth,
-                                                            _sequenceIndex, alpha, antiAlias));
+    return std::unique_ptr<DrawPolygon3D>(new DrawPolygon3D(
+        _layer, _localBounds, matrix, _points, _normal, _depth, _sequenceIndex, alpha, antiAlias));
   }
   DEBUG_ASSERT(!FloatNearlyZero(baseScale));
   auto ratio = contentScale / baseScale;
@@ -105,18 +102,18 @@ std::unique_ptr<DrawPolygon3D> DrawPolygon3D::forPass(const Matrix3D& matrix,
                         ratio * (point.y + baseOrigin.y) - renderOrigin.y, point.z);
   }
   auto polygon = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(_layer, _localBounds, rasterBounds, matrix, std::move(points),
-                        Vec3(0, 0, 1), _depth, _sequenceIndex, alpha, antiAlias));
+      new DrawPolygon3D(_layer, _localBounds, matrix, std::move(points), Vec3(0, 0, 1), _depth,
+                        _sequenceIndex, alpha, antiAlias));
   polygon->constructNormal();
   return polygon;
 }
 
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
-                             const Matrix3D& matrix, std::vector<Vec3> points, const Vec3& normal,
-                             int depth, int sequenceIndex, float alpha, bool antiAlias)
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
+                             std::vector<Vec3> points, const Vec3& normal, int depth,
+                             int sequenceIndex, float alpha, bool antiAlias)
     : _points(std::move(points)), _normal(normal), _depth(depth), _sequenceIndex(sequenceIndex),
       _isSplit(true), _alpha(alpha), _antiAlias(antiAlias), _layer(layer),
-      _localBounds(localBounds), _rasterBounds(rasterBounds), _matrix(matrix) {
+      _localBounds(localBounds), _matrix(matrix) {
 }
 
 // Computes the normal by averaging cross products of opposite vertex pairs from the first vertex.
@@ -230,12 +227,12 @@ void DrawPolygon3D::splitAnother(std::unique_ptr<DrawPolygon3D> polygon,
                      frontBegin, &backPoints);
 
   *front = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_rasterBounds,
-                        polygon->_matrix, std::move(frontPoints), polygon->_normal, polygon->_depth,
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
+                        std::move(frontPoints), polygon->_normal, polygon->_depth,
                         polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
   *back = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_rasterBounds,
-                        polygon->_matrix, std::move(backPoints), polygon->_normal, polygon->_depth,
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
+                        std::move(backPoints), polygon->_normal, polygon->_depth,
                         polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
 
   DEBUG_ASSERT((*front)->_points.size() >= 3);

@@ -149,11 +149,10 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     if (sequence == nullptr) {
       // The sequence is built from this pass's visible footprint. A later pass may reuse it only
       // when that pass's visible footprint is contained by this build footprint.
-      auto rasterBounds = passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : Rect{};
       auto geometryBounds =
           passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : node.localBounds;
-      _compositor->addPolygon(node.layer, geometryBounds, rasterBounds, localToCompositor,
-                              node.depth, node.alpha, node.antialiasing);
+      _compositor->addPolygon(node.layer, geometryBounds, localToCompositor, node.depth, node.alpha,
+                              node.antialiasing);
     }
   }
 
@@ -171,9 +170,9 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
       }
       const auto& passNode = nodeIt->second;
       passPolygons.push_back(
-          fragment.forPass(passNode.localToCompositor, passNode.rasterInfo.visibleLocal,
-                           passNode.pendingNode->alpha, passNode.pendingNode->antialiasing,
-                           _contentScale, renderOrigin, sequence->baseScale, sequence->baseOrigin));
+          fragment.forPass(passNode.localToCompositor, passNode.pendingNode->alpha,
+                           passNode.pendingNode->antialiasing, _contentScale, renderOrigin,
+                           sequence->baseScale, sequence->baseOrigin));
     }
   } else {
     preparedFragments = &_compositor->prepareTraversal();
@@ -280,7 +279,7 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     if (image == nullptr) {
       continue;
     }
-    _compositor->drawPolygon(fragment, image);
+    _compositor->drawPolygon(fragment, info.visibleLocal, image);
   }
 
   auto contextImage = _compositor->flushToImage();

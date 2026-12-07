@@ -60,15 +60,13 @@ class Context3DCompositor {
    * @param layer The layer this polygon represents (used as image cache key during traversal).
    * @param localBounds Full layer-local bounds used to derive the polygon's corners. BSP ordering
    * must not depend on the render viewport.
-   * @param rasterBounds Layer-local bounds covered by the raster image, used for texture UVs. It may
-   * be smaller than localBounds when the layer extends outside the compositor viewport.
    * @param matrix The 3D transformation applied to the local-space corners.
    * @param depth The depth level in the layer tree (used for sorting coplanar polygons).
    * @param alpha The layer alpha for transparency.
    * @param antiAlias Whether to enable edge antialiasing when MSAA is unavailable.
    */
-  void addPolygon(Layer* layer, const Rect& localBounds, const Rect& rasterBounds,
-                  const Matrix3D& matrix, int depth, float alpha, bool antiAlias);
+  void addPolygon(Layer* layer, const Rect& localBounds, const Matrix3D& matrix, int depth,
+                  float alpha, bool antiAlias);
 
   /**
    * Builds the BSP tree from added polygons and returns fragments in back-to-front paint order.
@@ -81,7 +79,8 @@ class Context3DCompositor {
   /**
    * Draws a single fragment (returned by prepareTraversal) with its supplied raster image.
    */
-  void drawPolygon(const DrawPolygon3D* polygon, const std::shared_ptr<Image>& image);
+  void drawPolygon(const DrawPolygon3D* polygon, const Rect& rasterBounds,
+                   const std::shared_ptr<Image>& image);
 
   /**
    * Returns an immutable snapshot of the compositor's render target with all currently queued
@@ -107,8 +106,8 @@ class Context3DCompositor {
   std::shared_ptr<Image> flushToImage();
 
  private:
-  void drawQuads(const DrawPolygon3D* polygon, const std::shared_ptr<Image>& image,
-                 const std::vector<Quad>& subQuads);
+  void drawQuads(const DrawPolygon3D* polygon, const Rect& rasterBounds,
+                 const std::shared_ptr<Image>& image, const std::vector<Quad>& subQuads);
 
   int _width = 0;
   int _height = 0;
