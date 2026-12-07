@@ -20,24 +20,22 @@
 #include "BoxFilterDownsample.h"
 #include "core/PixelBuffer.h"
 #include "core/utils/MathExtra.h"
-#include "core/utils/USE.h"
 #include "core/utils/WeakMap.h"
 #include "tgfx/core/Buffer.h"
+#include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Pixmap.h"
 #include "tgfx/core/Stream.h"
 
-#if defined(TGFX_USE_WEBP_DECODE) || defined(TGFX_USE_WEBP_ENCODE)
+#ifdef TGFX_USE_WEBP_DECODE
 #include "core/codecs/webp/WebpCodec.h"
 #endif
 
-#if defined(TGFX_USE_PNG_DECODE) || defined(TGFX_USE_PNG_ENCODE)
-
+#ifdef TGFX_USE_PNG_DECODE
 #include "core/codecs/png/PngCodec.h"
-
 #endif
 
-#if defined(TGFX_USE_JPEG_DECODE) || defined(TGFX_USE_JPEG_ENCODE)
+#ifdef TGFX_USE_JPEG_DECODE
 #include "core/codecs/jpeg/JpegCodec.h"
 #endif
 
@@ -123,32 +121,7 @@ std::shared_ptr<ImageCodec> ImageCodec::MakeFrom(std::shared_ptr<Data> imageByte
 }
 
 std::shared_ptr<Data> ImageCodec::Encode(const Pixmap& pixmap, EncodedFormat format, int quality) {
-  if (pixmap.isEmpty()) {
-    return nullptr;
-  }
-  USE(format);
-  if (quality > 100) {
-    quality = 100;
-  }
-  if (quality < 0) {
-    quality = 0;
-  }
-#ifdef TGFX_USE_JPEG_ENCODE
-  if (format == EncodedFormat::JPEG) {
-    return JpegCodec::Encode(pixmap, quality);
-  }
-#endif
-#ifdef TGFX_USE_WEBP_ENCODE
-  if (format == EncodedFormat::WEBP) {
-    return WebpCodec::Encode(pixmap, quality);
-  }
-#endif
-#ifdef TGFX_USE_PNG_ENCODE
-  if (format == EncodedFormat::PNG) {
-    return PngCodec::Encode(pixmap, quality);
-  }
-#endif
-  return nullptr;
+  return ImageEncoder::Encode(pixmap, format, quality);
 }
 
 std::pair<int, int> ImageCodec::getScaledDimensions(float scale) const {
