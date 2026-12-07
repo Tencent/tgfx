@@ -346,8 +346,9 @@ class FragmentProcessor : public Processor {
    * INVALID_VALUE_ID uses the parent's input value. coordinateOverride replaces the child's own
    * first transformed coordinate; INVALID_VALUE_ID keeps it. Returns the child's output value id.
    */
-  ValueID emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
-                      Value<Float4> inputColor = {}, Value<Float2> coordinateOverride = {}) const;
+  Value<Float4> emitChildIR(size_t childIndex, std::string debugName, EmitArgs& parentArgs,
+                            Value<Float4> inputColor = {},
+                            Value<Float2> coordinateOverride = {}) const;
 
   /**
    * The typed child emission: the same child scoping, mangling and value wiring as emitChildIR, with
@@ -424,9 +425,9 @@ class FragmentProcessor : public Processor {
     return {};
   }
 
-  void internalEmitChild(size_t childIndex, const std::string& outputColor, EmitArgs& args,
-                         Value<Float4> inputColor = {}, Value<Float2> coordinateOverride = {},
-                         ValueID* childOutputValue = nullptr) const;
+  Value<Float4> internalEmitChild(size_t childIndex, const std::string& outputColor, EmitArgs& args,
+                                  Value<Float4> inputColor = {},
+                                  Value<Float2> coordinateOverride = {}) const;
 
   std::vector<const CoordTransform*> coordTransforms;
 };

@@ -144,6 +144,11 @@ class ShaderCtx {
   /// own; every other accessor returns the declared width.
   Value<Float2> coordAttribute(const ShaderVar& var) const;
 
+  /// The reader a sampler's registered type calls for. A blend that picks one operator body per
+  /// reader asks here instead of comparing an IR enum.
+  enum class SamplerKind { Texture2D, TextureRect, TextureExternal };
+  SamplerKind samplerKind(SamplerHandle handle) const;
+
   /// One sampler the stage declared, typed as the reader its texture format needs.
   Value<Texture2D> sampler(size_t index) const;
   Value<Texture2DRect> samplerRect(size_t index) const;

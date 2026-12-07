@@ -155,10 +155,10 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
   onSetData(vertexUniformData, fragmentUniformData);
 }
 
-void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& outputColor,
-                                          EmitArgs& args, Value<Float4> inputColor,
-                                          Value<Float2> coordinateOverride,
-                                          ValueID* childOutputValue) const {
+Value<Float4> FragmentProcessor::internalEmitChild(size_t childIndex,
+                                                   const std::string& outputColor, EmitArgs& args,
+                                                   Value<Float4> inputColor,
+                                                   Value<Float2> coordinateOverride) const {
   auto fragBuilder = args.fragBuilder;
   const auto childProc = childProcessor(childIndex);
   fragBuilder->onBeforeChildProcEmitCode(childProc);  // call first so mangleString is updated
@@ -191,32 +191,32 @@ void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& 
   childProcessor(childIndex)->emitCode(childArgs);
 
   fragBuilder->onAfterChildProcEmitCode();
-  if (childOutputValue != nullptr) {
-    *childOutputValue = irChildOutputValue;
-  }
+  return Value<Float4>::Make(args.irBuilder, irChildOutputValue);
 }
 
-ValueID FragmentProcessor::emitChildIR(size_t childIndex, std::string outputColor, EmitArgs& args,
-                                       Value<Float4> inputColor,
-                                       Value<Float2> coordinateOverride) const {
+Value<Float4> FragmentProcessor::emitChildIR(size_t childIndex, std::string outputColor,
+                                             EmitArgs& args, Value<Float4> inputColor,
+                                             Value<Float2> coordinateOverride) const {
   auto fragBuilder = args.fragBuilder;
   auto programInfo = fragBuilder->getProgramInfo();
   outputColor.append(programInfo->getMangledSuffix(this));
-  ValueID childOutput = INVALID_VALUE_ID;
   // Only the statements this child appended can define its output; scanning the whole program
   // would also match a statement some unrelated processor wrote.
   const auto statementsBefore = args.ctx.markStatements();
-  internalEmitChild(childIndex, outputColor, args, inputColor, coordinateOverride, &childOutput);
+  const auto childOutput =
+      internalEmitChild(childIndex, outputColor, args, inputColor, coordinateOverride);
   // The IR contract: a child that returns an output value must define it, or the printed body
   // references a value nothing writes and the stage silently draws nothing.
-  if (childOutput != INVALID_VALUE_ID && !args.ctx.isDefinedSince(statementsBefore, childOutput)) {
+  if (childOutput.valid() &&
+      !args.ctx.isDefinedSince(statementsBefore, ValueAccess::Id(childOutput))) {
     const auto* child = childProcessor(childIndex);
     const auto& ir = args.irBuilder->IR();
-    const std::string outputName =
-        childOutput < ir.values.size() ? ir.values[childOutput].debugName : std::string();
+    const std::string outputName = ValueAccess::Id(childOutput) < ir.values.size()
+                                       ? ir.values[ValueAccess::Id(childOutput)].debugName
+                                       : std::string();
     const std::string childName = child != nullptr ? child->name() : "?";
     LOGE("IRContract: child %zu '%s' never defines its output '%s' (id=%u)", childIndex,
-         childName.c_str(), outputName.c_str(), childOutput);
+         childName.c_str(), outputName.c_str(), ValueAccess::Id(childOutput));
   }
   return childOutput;
 }
@@ -226,8 +226,7 @@ Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugN
   if (parentArgs.irBuilder == nullptr) {
     return Value<Float4>();
   }
-  return Value<Float4>::Make(parentArgs.irBuilder,
-                             emitChildIR(childIndex, std::move(debugName), parentArgs, inputColor));
+  return emitChildIR(childIndex, std::move(debugName), parentArgs, inputColor);
 }
 
 Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
@@ -236,31 +235,27 @@ Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debu
   if (parentArgs.irBuilder == nullptr) {
     return Value<Float4>();
   }
-  return Value<Float4>::Make(parentArgs.irBuilder, emitChildIR(childIndex, std::move(debugName),
-                                                               parentArgs, inputColor, coordinate));
+  return emitChildIR(childIndex, std::move(debugName), parentArgs, inputColor, coordinate);
 }
 
 Value<Float2> FragmentProcessor::childCoord2D(size_t childIndex, size_t coordIndex,
                                               EmitArgs& parentArgs) const {
-  auto* ir = parentArgs.irBuilder;
-  if (ir == nullptr) {
+  auto& ctx = parentArgs.ctx;
+  if (ctx.ir == nullptr) {
     return Value<Float2>();
   }
   if (childIndex >= numChildProcessors() || parentArgs.transformedCoords == nullptr) {
-    ir->ReportMissing("child transformed coordinate");
+    ctx.fail("child transformed coordinate");
     return Value<Float2>();
   }
   const auto childCoords = parentArgs.transformedCoords->childInputs(childIndex);
   if (coordIndex >= childCoords.count()) {
-    ir->ReportMissing("child transformed coordinate");
+    ctx.fail("child transformed coordinate");
     return Value<Float2>();
   }
-  const auto& coord = childCoords[coordIndex];
-  if (coord.type() != SLType::Float2) {
-    ir->MarkFailed("the child coordinate is not a vec2");
-    return Value<Float2>();
-  }
-  return Value<Float2>::Make(ir, coord.value());
+  // The wrapper checks the coordinate's declared width, so a coordinate that is not a vec2 fails
+  // here instead of being read as one.
+  return Value<Float2>::Make(ctx.ir, childCoords[coordIndex].value());
 }
 
 }  // namespace tgfx

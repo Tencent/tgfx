@@ -686,19 +686,19 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
         // step that picks a body per sampler type. Every other step is type-neutral and the taps
         // above went through the IR sample node. The sampler tag follows the runtime type, so
         // this one place still wraps the raw sampler id.
-        const auto isRect =
-            args.programBuilder->samplerVariable(sampler).type() == SLType::Texture2DRectSampler;
-        const auto isExternal =
-            args.programBuilder->samplerVariable(sampler).type() == SLType::TextureExternalSampler;
-        if (isRect) {
-          color = TiledRepeatBlendRectOp::Emit(ctx, ctx.samplerRect(0), color, scaled, repeatCoord,
-                                               errX, errY, repeatOnX, repeatOnY);
-        } else if (isExternal) {
-          color = TiledRepeatBlendExternalOp::Emit(ctx, ctx.samplerExternal(0), color, scaled,
-                                                   repeatCoord, errX, errY, repeatOnX, repeatOnY);
-        } else {
-          color = TiledRepeatBlendOp::Emit(ctx, ctx.sampler(0), color, scaled, repeatCoord, errX,
-                                           errY, repeatOnX, repeatOnY);
+        switch (ctx.samplerKind(sampler)) {
+          case ShaderCtx::SamplerKind::TextureRect:
+            color = TiledRepeatBlendRectOp::Emit(ctx, ctx.samplerRect(0), color, scaled,
+                                                 repeatCoord, errX, errY, repeatOnX, repeatOnY);
+            break;
+          case ShaderCtx::SamplerKind::TextureExternal:
+            color = TiledRepeatBlendExternalOp::Emit(ctx, ctx.samplerExternal(0), color, scaled,
+                                                     repeatCoord, errX, errY, repeatOnX, repeatOnY);
+            break;
+          default:
+            color = TiledRepeatBlendOp::Emit(ctx, ctx.sampler(0), color, scaled, repeatCoord, errX,
+                                             errY, repeatOnX, repeatOnY);
+            break;
         }
       }
       if (borderLinearX || borderLinearY) {

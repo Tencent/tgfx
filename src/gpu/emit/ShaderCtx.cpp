@@ -195,6 +195,25 @@ Value<Float4> ShaderCtx::read(Value<Texture2D> sampler, Value<Float2> coord) con
   return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
 }
 
+ShaderCtx::SamplerKind ShaderCtx::samplerKind(SamplerHandle handle) const {
+  if (ir == nullptr || rawSamplerValues == nullptr ||
+      handle.toIndex() >= rawSamplerValues->size()) {
+    return SamplerKind::Texture2D;
+  }
+  const auto id = (*rawSamplerValues)[handle.toIndex()];
+  if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
+    return SamplerKind::Texture2D;
+  }
+  switch (ir->IR().values[id].type) {
+    case SLType::Texture2DRectSampler:
+      return SamplerKind::TextureRect;
+    case SLType::TextureExternalSampler:
+      return SamplerKind::TextureExternal;
+    default:
+      return SamplerKind::Texture2D;
+  }
+}
+
 Value<Texture2DRect> ShaderCtx::samplerRect(size_t index) const {
   if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
       rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
