@@ -1384,7 +1384,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   // viewport spends the budget on tree tiles, which stay valid across zoom scales.
   const auto viewportChanged =
       lastContentOffset != _contentOffset || lastZoomScaleInt != _zoomScaleInt;
-  const auto zoomingIn = _zoomScaleInt > lastZoomScaleInt;
   if (viewportChanged) {
     updateMousePosition();
     lastContentOffset = _contentOffset;
@@ -1491,17 +1490,14 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       if (!uncoveredRects.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
-        // On a zoom-in the coarsest level is the only content those cells can show this frame, so it
-        // is drawn regardless of the budget, the way Figma's mandatory first pass always draws its
-        // coarsest fallback.
-        if (_tileUpdateMode == TileUpdateMode::Fast && !zoomingIn) {
+        if (_tileUpdateMode == TileUpdateMode::Fast) {
           if (cells.size() > static_cast<size_t>(refineBudget)) {
             cells.resize(static_cast<size_t>(refineBudget));
           }
           refineBudget -=
               static_cast<int>(rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true));
         } else {
-          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true, zoomingIn);
+          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true);
         }
       }
       // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels
@@ -1658,9 +1654,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     for (auto& tile : taskTiles) {
       tile->rasterized = true;
       DrawTask task(tile, _tileSize, zoomScale);
-      // Without any fallback to show, a zoom-in has to draw the exact tiles or the cells keep the
-      // background, so they bypass the budget in that case.
-      task.setOptional(!(zoomingIn && !useFallback));
+      task.setOptional(true);
       tileTasks->push_back(std::move(task));
     }
   }
@@ -1719,7 +1713,7 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
 size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
                                        const std::vector<std::pair<int, int>>& cells,
                                        TreeLevelCoverage* coverage,
-                                       std::vector<DrawTask>* tileTasks, bool base, bool required) {
+                                       std::vector<DrawTask>* tileTasks, bool base) {
   if (cells.empty()) {
     return 0;
   }
@@ -1733,7 +1727,7 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
     tile->rasterized = true;
     DrawTask task(tile, _tileSize, coverage->rasterScale);
     task.setTreeLevel(coverage->level);
-    task.setOptional(!required);
+    task.setOptional(true);
     task.setBase(base);
     tileTasks->push_back(std::move(task));
   }

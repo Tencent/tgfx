@@ -248,12 +248,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
   // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind cannot serve as
   // a fallback.
-  displayList->setZoomScale(0.7f);
+  displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
 
-  // Zooming out may leave uncovered cells on the background, unlike zooming in, which always draws
-  // its coarsest fallback.
-  displayList->setZoomScale(0.6f);
+  displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
   // A zero budget leaves every cell without a tile, and Fast spends that budget on the coarsest
   // level, so it rasterizes none of them and they show the background instead. The Smooth mode
@@ -263,7 +261,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   // Fast leaves those cells to the background and the zero budget leaves the grid empty, so no
   // frame would ever change them and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
-  // The tiles of 0.7 stay in the pool while it has room, in case the zoom returns to it.
+  // The tiles of 0.6 stay in the pool while it has room, in case the zoom returns to it.
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 0u);
                       EXPECT_EQ(CountLevelTiles(pool, displayList->zoomScale()), 0u);
@@ -1401,31 +1399,6 @@ TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleDropsCoarserTreeLevels) {
   ASSERT_NE(context, nullptr);
   EXPECT_GT(RenderAndCountDeepTreeTiles(context, 0.0f), 0u);
   EXPECT_EQ(RenderAndCountDeepTreeTiles(context, 0.03f), 0u);
-}
-
-TGFX_TEST_PRIVATE(TilePoolTest, ZoomInDrawsItsFallbackWithATinyBudget) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto surface = Surface::Make(context, 512, 512);
-  ASSERT_NE(surface, nullptr);
-  auto displayList = std::make_unique<DisplayList>();
-  displayList->setRenderMode(RenderMode::Tiled);
-  displayList->setTileUpdateMode(TileUpdateMode::Immediate);
-  displayList->setBackgroundColor(Color::White());
-  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-  displayList->setZoomScale(0.7f);
-  displayList->render(surface.get());
-
-  // The frame has no fallback but the exact tiles it would have to draw, so a zoom-in has to draw
-  // them even though the budget is exhausted.
-  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
-  displayList->setTileBudget(0.0001f, 0);
-  displayList->setZoomScale(1.4f);
-  displayList->render(surface.get());
-  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
-  EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
-  EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_RED);
 }
 
 }  // namespace tgfx
