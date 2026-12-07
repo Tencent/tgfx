@@ -502,7 +502,17 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const;
+  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
+                    bool readTileBackdrop = false) const;
+
+  /**
+   * Returns true when every background style a tile draws can read its backdrop from the tile,
+   * instead of needing the capture pass.
+   */
+  bool canReadTileBackdrop(const DrawTask& task) const;
+
+  void canReadTileBackdrop(Layer* layer, const Rect& globalRect, float parentAlpha, float scale,
+                           bool offscreen, std::vector<Rect>* drawnBounds, bool* readable) const;
 
   void captureBackgroundsByScale(Surface* surface, const std::vector<DrawTask>& tileTasks,
                                  std::vector<ScaleCapture>* scaleCaptures,
@@ -523,7 +533,8 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, BackgroundSnapshotMap* snapshots) const;
+                     bool autoClear, BackgroundSnapshotMap* snapshots,
+                     bool readTileBackdrop = false) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 

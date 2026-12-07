@@ -501,6 +501,62 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
+bool BackgroundConsumer::CanReadTileBackdrop(const Layer* layer, const Rect& globalRect,
+                                             const std::vector<Rect>& drawnBounds) {
+  auto sampleBounds = layer->renderBounds;
+  sampleBounds.outset(layer->maxBackgroundOutset, layer->maxBackgroundOutset);
+  if (!globalRect.contains(sampleBounds)) {
+    return false;
+  }
+  for (const auto& bounds : drawnBounds) {
+    if (Rect::Intersects(bounds, sampleBounds)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args, Canvas* canvas,
+                                                            const Rect& contentBounds,
+                                                            float contentScale,
+                                                            Point* offset) const {
+  DEBUG_ASSERT(tileBackdrop.has_value());
+  Matrix deviceToLocal = Matrix::I();
+  if (!canvas->getMatrix().invert(&deviceToLocal)) {
+    return nullptr;
+  }
+  // Copy only the content rect out of the tile, then drop the snapshot before anything else is
+  // drawn into the tile: holding it past the next draw would trigger the surface's copy-on-write
+  // of the whole atlas. The copy also keeps the backdrop a separate texture from the tile it is
+  // composited back into.
+  auto snapshot = tileBackdrop->surface->makeImageSnapshot();
+  if (snapshot == nullptr) {
+    return nullptr;
+  }
+  Point copyOffset = {};
+  auto backdropCopy = MakeDetachedBgCopy(args.context, snapshot, deviceToLocal, contentBounds,
+                                         args.dstColorSpace, &copyOffset);
+  snapshot = nullptr;
+  if (backdropCopy == nullptr) {
+    return nullptr;
+  }
+  // Same layout as a captured snapshot: the layer's content rect in style space.
+  auto bounds = contentBounds;
+  bounds.scale(contentScale, contentScale);
+  bounds.roundOut();
+  PictureRecorder recorder = {};
+  auto* recording = recorder.beginRecording();
+  recording->scale(contentScale, contentScale);
+  recording->concat(deviceToLocal);
+  recording->translate(copyOffset.x, copyOffset.y);
+  recording->drawImage(std::move(backdropCopy));
+  auto picture = recorder.finishRecordingAsPicture();
+  if (picture == nullptr) {
+    return nullptr;
+  }
+  return PictureUtils::ToImageWithOffset(std::move(picture), offset, &bounds, args.dstColorSpace);
+}
+
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
                                              float alpha, LayerStyle* style,
                                              const LayerStyleSource* source) {
@@ -528,6 +584,10 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   const auto contentHeight = static_cast<float>(contentSource->image()->height());
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
+  auto contentScaleToLocal = 1.0f / source->contentScale;
+  auto contentBounds =
+      Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
+                     contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
   if (snapshots != nullptr) {
     BackgroundSnapshotKey key{layer, style};
     auto it = snapshots->snapshots.find(key);
@@ -562,13 +622,16 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
       bgOffset.x *= scale;
       bgOffset.y *= scale;
     }
+  } else if (tileBackdrop.has_value()) {
+    // Tile path: read the backdrop from the pixels the tile already holds instead of capturing the
+    // layer tree into a separate surface.
+    bgImage = makeTileBackdrop(args, canvas, contentBounds, source->contentScale, &bgOffset);
+    if (bgImage == nullptr) {
+      return;
+    }
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the
     // backdrop on the fly by walking ancestors and prior siblings via PictureRecorder.
-    auto contentScaleToLocal = 1.0f / source->contentScale;
-    auto contentBounds =
-        Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
-                       contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
     bgImage =
         layer->synthesizeBackgroundImage(args, source->contentScale, contentBounds, &bgOffset);
     if (bgImage == nullptr) {
@@ -654,6 +717,9 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     }
   }
 
+  if (tileBackdrop.has_value()) {
+    drawnBackdropBounds.push_back(layer->renderBounds);
+  }
   style->draw(canvas, styleInput, alpha);
 }
 

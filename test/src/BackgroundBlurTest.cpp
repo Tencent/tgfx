@@ -3452,4 +3452,57 @@ TGFX_TEST(BackgroundBlurTest, PerspectiveBlurTiles) {
   EXPECT_LT(CountDifferentPixelsBeyond(direct, tiled, 2), 5000u);
 }
 
+static void BuildTileBackdropScene(DisplayList* list) {
+  auto base = SolidLayer::Make();
+  base->setColor(Color::Red());
+  base->setWidth(4096);
+  base->setHeight(4096);
+  list->root()->addChild(base);
+
+  auto panel = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(60, 60));
+  panel->setPath(path);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 255, 255, 60)));
+  panel->setMatrix(Matrix::MakeTrans(40, 40));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(8, 8)});
+  list->root()->addChild(panel);
+}
+
+TGFX_TEST(BackgroundBlurTest, TileBackdropMatchesCapture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int SurfaceSize = 256;
+
+  auto directList = std::make_unique<DisplayList>();
+  directList->setRenderMode(RenderMode::Direct);
+  directList->setZoomScale(1.4f);
+  BuildTileBackdropScene(directList.get());
+  auto directSurface = Surface::Make(context, SurfaceSize, SurfaceSize);
+  ASSERT_NE(directSurface, nullptr);
+  directList->render(directSurface.get());
+  auto direct = ReadSurfacePixels(directSurface.get());
+
+  auto tiledList = std::make_unique<DisplayList>();
+  tiledList->setRenderMode(RenderMode::Tiled);
+  tiledList->setTileUpdateMode(TileUpdateMode::Smooth);
+  tiledList->setTileSize(SurfaceSize);
+  tiledList->setMaxTilesRefinedPerFrame(4);
+  tiledList->setBackgroundColor(Color::White());
+  BuildTileBackdropScene(tiledList.get());
+  auto tiledSurface = Surface::Make(context, SurfaceSize, SurfaceSize);
+  ASSERT_NE(tiledSurface, nullptr);
+  tiledList->setZoomScale(0.7f);
+  tiledList->render(tiledSurface.get());
+  tiledList->setTileBudget(0.0001f, 0);
+  tiledList->setZoomScale(1.4f);
+  tiledList->render(tiledSurface.get());
+  for (int i = 0; i < 4; ++i) {
+    tiledList->render(tiledSurface.get());
+  }
+  auto tiled = ReadSurfacePixels(tiledSurface.get());
+  ExpectMatchingRenders(direct, tiled);
+}
+
 }  // namespace tgfx

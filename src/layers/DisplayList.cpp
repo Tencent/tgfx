@@ -38,6 +38,7 @@
 #include "layers/TilePerformanceLog.h"
 #include "layers/TilePool.h"
 #include "tgfx/gpu/GPU.h"
+#include "tgfx/layers/layerstyles/LayerStyle.h"
 
 namespace tgfx {
 static constexpr size_t MAX_DIRTY_REGION_FRAMES = 5;
@@ -1124,8 +1125,14 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     std::unique_ptr<BackgroundSnapshotMap> tileSnapshots = nullptr;
     BackgroundSnapshotMap* snapshots = nullptr;
     double taskCaptureMs = 0.0;
+    bool readTileBackdrop = false;
     if (task.optional() && budget.enabled) {
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
+        // A tile that holds every backdrop its styles sample needs no capture at all; the consumer
+        // copies those pixels out of the tile while it draws.
+        readTileBackdrop = canReadTileBackdrop(task);
+      }
+      if (hasBackgroundStyle && !FloatNearlyZero(rasterScale) && !readTileBackdrop) {
         if (logEnabled) {
           const auto captureStart = TileBudgetClock::Clock::now();
           tileSnapshots =
@@ -1142,7 +1149,8 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     } else {
       snapshots = FindScaleSnapshots(scaleCaptures, rasterScale);
     }
-    auto hasContent = drawTileTask(task, snapshots);
+    auto hasContent = drawTileTask(task, snapshots, readTileBackdrop);
+    TilePerformanceLog::CountTileBackdrop(readTileBackdrop);
     if (task.isBase() && budget.manager != nullptr) {
       baseCosts[task.treeLevel()] = {budget.elapsedMs() - startMs,
                                      static_cast<double>(budget.usedSwitches() - startSwitches)};
@@ -1152,7 +1160,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       auto taskMs = budget.elapsedMs() - startMs;
       auto rtSwitches = budget.manager != nullptr ? budget.usedSwitches() - startSwitches : 0;
       TilePerformanceLog::LogTask(task.treeLevel(), rasterScale, tile.tileX, tile.tileY, taskMs,
-                                  rtSwitches, taskCaptureMs, task.isBase());
+                                  rtSwitches, taskCaptureMs, task.isBase(), readTileBackdrop);
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
@@ -1870,7 +1878,81 @@ int DisplayList::getMaxTileCountPerAtlas(Context* context) const {
   return (maxTextureSize / _tileSize) * (maxTextureSize / _tileSize);
 }
 
-bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const {
+bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
+  auto rasterScale = task.rasterScale();
+  if (FloatNearlyZero(rasterScale)) {
+    return false;
+  }
+  auto viewMatrix = Matrix::MakeScale(rasterScale);
+  auto& tileRect = task.tileRect();
+  auto& sourceRect = task.sourceRect();
+  auto offsetX = sourceRect.left - tileRect.left;
+  auto offsetY = sourceRect.top - tileRect.top;
+  viewMatrix.postTranslate(offsetX, offsetY);
+  auto clipRect = tileRect;
+  clipRect.offset(offsetX, offsetY);
+  Matrix inverse = Matrix::I();
+  if (!viewMatrix.invert(&inverse)) {
+    return false;
+  }
+  auto globalRect = inverse.mapRect(clipRect);
+  globalRect.roundOut();
+  std::vector<Rect> drawnBounds = {};
+  bool readable = true;
+  canReadTileBackdrop(_root.get(), globalRect, 1.0f, rasterScale, false, &drawnBounds, &readable);
+  return readable;
+}
+
+// Mirrors the order Layer::drawLayer paints a tile in: a layer's Below styles before its children,
+// children in order. Any condition that sends drawing to an offscreen canvas makes the styles below
+// it read something other than the tile.
+void DisplayList::canReadTileBackdrop(Layer* layer, const Rect& globalRect, float parentAlpha,
+                                      float scale, bool offscreen, std::vector<Rect>* drawnBounds,
+                                      bool* readable) const {
+  if (!*readable) {
+    return;
+  }
+  // The root is drawn without its own visibility, alpha or matrix, so only its children apply them.
+  const bool isRoot = layer == _root.get();
+  if (!isRoot && (!layer->bitFields.visible || layer->_alpha <= 0 || layer->maskOwner != nullptr)) {
+    return;
+  }
+  if (!Rect::Intersects(layer->renderBounds, globalRect)) {
+    return;
+  }
+  const float alpha = isRoot ? 1.0f : parentAlpha * layer->_alpha;
+  const auto layerScale =
+      isRoot ? scale : scale * layer->getMatrixWithScrollRect().asMatrix().getMaxScale();
+  const auto blendMode =
+      isRoot ? BlendMode::SrcOver : static_cast<BlendMode>(layer->bitFields.blendMode);
+  offscreen = offscreen || (!isRoot && !layer->bitFields.matrix3DIsAffine) ||
+              layer->canPreserve3D() || blendMode != BlendMode::SrcOver ||
+              layer->bitFields.hasBlendMode || !layer->bitFields.passThroughBackground ||
+              (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) || !layer->_filters.empty() ||
+              layer->hasValidMask();
+  for (const auto& style : layer->_layerStyles) {
+    if (style == nullptr || !layer->needsBackgroundStyleOutput(style.get(), alpha) ||
+        BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), layerScale)) {
+      continue;
+    }
+    if (offscreen || style->position() != LayerStylePosition::Below ||
+        !BackgroundConsumer::CanReadTileBackdrop(layer, globalRect, *drawnBounds)) {
+      *readable = false;
+      return;
+    }
+    drawnBounds->push_back(layer->renderBounds);
+  }
+  for (const auto& child : layer->_children) {
+    canReadTileBackdrop(child.get(), globalRect, alpha, layerScale, offscreen, drawnBounds,
+                        readable);
+    if (!*readable) {
+      return;
+    }
+  }
+}
+
+bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
+                               bool readTileBackdrop) const {
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -1885,7 +1967,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snap
   viewMatrix.postTranslate(offsetX, offsetY);
   auto clipRect = tileRect;
   clipRect.offset(offsetX, offsetY);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots, readTileBackdrop);
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -1993,7 +2075,8 @@ void DisplayList::resetCaches() {
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, BackgroundSnapshotMap* snapshots) const {
+                                bool autoClear, BackgroundSnapshotMap* snapshots,
+                                bool readTileBackdrop) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -2029,7 +2112,14 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   // passes, so sharing is gated on both.
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
-  args.backgroundHandler = snapshots ? &consumer : BackgroundHandler::NoOp();
+  if (readTileBackdrop) {
+    BackgroundConsumer::TileBackdrop backdrop = {};
+    backdrop.surface = surface;
+    backdrop.globalRect = renderRect;
+    consumer.setTileBackdrop(backdrop);
+  }
+  args.backgroundHandler =
+      snapshots != nullptr || readTileBackdrop ? &consumer : BackgroundHandler::NoOp();
   // The clear and the background color above must not count as content.
   auto drawingManager = context->drawingManager();
   auto drawMark = drawingManager->drawMark();
