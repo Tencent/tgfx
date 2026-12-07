@@ -406,6 +406,9 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
     args.emit = GPEmit(&programIRBuilder(), args.colorOutput, args.coverageOutput);
     args.emit.varyingHandler = varyingHandler();
     args.emit.programBuilder = this;
+    args.ctx.ir = &programIRBuilder();
+    args.ctx.colorOutput = args.colorOutput;
+    args.ctx.coverageOutput = args.coverageOutput;
   }
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.

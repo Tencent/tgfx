@@ -23,6 +23,7 @@
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/UniformData.h"
 #include "gpu/emit/XferEmit.h"
+#include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
@@ -46,6 +47,10 @@ class XferProcessor : public Processor {
       this->inputColorValue = inputColorValue;
       this->inputCoverageValue = inputCoverageValue;
       this->outputValue = outputValue;
+      ctx.ir = irBuilder;
+      ctx.input = inputColorValue;
+      ctx.inputCoverage = inputCoverageValue;
+      ctx.output = outputValue;
     }
     ValueID samplerValue(SamplerHandle handle) const {
       if (samplerValues == nullptr || handle.toIndex() >= samplerValues->size()) {
@@ -60,6 +65,10 @@ class XferProcessor : public Processor {
     /// The typed view of this emission. It reads the fields above when an accessor is called, so
     /// the sampler table the program builder fills in after construction is seen by it.
     const XferEmit emit;
+    /// The one emission surface every processor kind shares. It names the same builder and the same
+    /// values as the fields above, so a processor may read through it while the stage-specific
+    /// views are retired.
+    ShaderCtx ctx = {};
   };
 
   virtual const TextureView* dstTextureView() const {

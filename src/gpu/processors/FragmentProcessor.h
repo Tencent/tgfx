@@ -25,6 +25,7 @@
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
 #include "gpu/emit/FPEmit.h"
+#include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/processors/Processor.h"
@@ -262,6 +263,16 @@ class FragmentProcessor : public Processor {
                transformedCoords != nullptr ? transformedCoords->count() : 0,
                textureSamplers != nullptr ? textureSamplers->data() : nullptr,
                textureSamplers != nullptr ? textureSamplers->count() : 0, samplerValues) {
+      ctx.ir = irBuilder;
+      ctx.input = inputValue;
+      ctx.output = outputValue;
+      ctx.subset = inputSubsetValue;
+      ctx.isCoverage = isCoverage;
+      ctx.coords = transformedCoords != nullptr ? transformedCoords->data() : nullptr;
+      ctx.coordCount = transformedCoords != nullptr ? transformedCoords->count() : 0;
+      ctx.samplers = textureSamplers != nullptr ? textureSamplers->data() : nullptr;
+      ctx.samplerCount = textureSamplers != nullptr ? textureSamplers->count() : 0;
+      ctx.samplerValues = samplerValues;
     }
 
     /**
@@ -296,6 +307,10 @@ class FragmentProcessor : public Processor {
     /// through this instead of the raw fields above; the two name the same builder and the same
     /// values, so a processor may mix them while it migrates.
     FPEmit emit = {};
+    /// The one emission surface every processor kind shares. It names the same builder and the same
+    /// values as the fields above, so a processor may read through it while the stage-specific
+    /// views are retired.
+    ShaderCtx ctx = {};
 
     ValueID samplerValue(SamplerHandle handle) const {
       if (samplerValues == nullptr || handle.toIndex() >= samplerValues->size()) {
@@ -304,12 +319,13 @@ class FragmentProcessor : public Processor {
       return (*samplerValues)[handle.toIndex()];
     }
 
-    /// Assigns the coordinate override on the raw field and the typed view together. The typed view
+    /// Assigns the coordinate override on the raw field and the typed views together. The views
     /// copied the field when this object was constructed, so a child emission that writes the raw
     /// field alone would leave coordOverride() answering with the invalid value.
     void setCoordinateOverride(ValueID override) {
       coordinateOverride = override;
       emit.setCoordinateOverride(override);
+      ctx.coordinateOverride = override;
     }
   };
 

@@ -21,6 +21,7 @@
 #include <vector>
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/GPEmit.h"
+#include "gpu/emit/ShaderCtx.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/Processor.h"
 #include "tgfx/gpu/Attribute.h"
@@ -101,6 +102,10 @@ class GeometryProcessor : public Processor {
     /// same values, so a processor may mix them while it migrates. ProgramBuilder fills it once
     /// the two output values exist.
     GPEmit emit = {};
+    /// The one emission surface every processor kind shares. It names the same builder and the same
+    /// values as the fields above, so a processor may read through it while the stage-specific
+    /// views are retired.
+    ShaderCtx ctx = {};
   };
 
   virtual void emitCode(EmitArgs&) const = 0;
