@@ -1015,7 +1015,24 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
       // One capture serves every tile of this scale: the capturer culls the layers no background
       // style samples inside the rects it covers, so a capture spanning more than the tiles that
       // need it costs the surface, not the drawing.
+      const auto logEnabled = TilePerformanceLog::Enabled();
+      auto captureStart = std::chrono::steady_clock::time_point();
+      if (logEnabled) {
+        captureStart = std::chrono::steady_clock::now();
+      }
       auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale));
+      if (logEnabled) {
+        auto captureMs = std::chrono::duration<double, std::milli>(
+                             std::chrono::steady_clock::now() - captureStart)
+                             .count();
+        auto unionRect = Rect::MakeEmpty();
+        for (const auto& rect : groupRects) {
+          unionRect.join(rect);
+        }
+        TilePerformanceLog::LogCapture(true, static_cast<int>(groupRects.size()),
+                                       FloatCeilToInt(unionRect.width()),
+                                       FloatCeilToInt(unionRect.height()), rasterScale, captureMs);
+      }
       scaleCaptures->push_back({rasterScale, std::move(map)});
     }
   }
@@ -1144,6 +1161,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
           taskCaptureMs = std::chrono::duration<double, std::milli>(TileBudgetClock::Clock::now() -
                                                                     captureStart)
                               .count();
+          const auto& captureRect = task.tileRect();
+          TilePerformanceLog::LogCapture(false, 1, FloatCeilToInt(captureRect.width()),
+                                         FloatCeilToInt(captureRect.height()), rasterScale,
+                                         taskCaptureMs);
         } else {
           tileSnapshots =
               captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));

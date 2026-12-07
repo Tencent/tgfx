@@ -172,6 +172,20 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       tileX, tileY, ms, rtSwitches, captureMs, base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
+void TilePerformanceLog::LogCapture(bool required, int rects, int width, int height,
+                                    float rasterScale, double ms) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI("[TileCapture] f=%llu kind=%s rects=%d size=%dx%d scale=%.4f ms=%.2f",
+       static_cast<unsigned long long>(frame.index), required ? "req" : "opt", rects, width, height,
+       static_cast<double>(rasterScale), ms);
+}
+
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;

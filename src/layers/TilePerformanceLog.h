@@ -117,6 +117,18 @@ class TilePerformanceLog {
                       uint32_t rtSwitches, double captureMs, bool base, bool readTileBackdrop);
 
   /**
+   * Appends a [TileCapture] line for one background capture call.
+   * @param required true for the bulk capture of the required tasks of one scale.
+   * @param rects the number of rects captured.
+   * @param width the width of their union, in surface pixels.
+   * @param height the height of their union, in surface pixels.
+   * @param rasterScale the scale the capture renders at.
+   * @param ms the time the capture took, in milliseconds.
+   */
+  static void LogCapture(bool required, int rects, int width, int height, float rasterScale,
+                         double ms);
+
+  /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
    * frame is active.
    * @param info the environment of the frame.
