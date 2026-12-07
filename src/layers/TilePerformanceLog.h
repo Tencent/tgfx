@@ -25,9 +25,10 @@ namespace tgfx {
 /**
  * Set to true to print the temporary performance log of tiled rendering to the console. The log
  * adds a [TilePerf] line per tiled frame and a [TilePerfTile] line for every slow tile, which the
- * caller can copy out of the console and process afterwards. Leave it false for normal runs.
+ * caller can copy out of the console and process afterwards. Set it back to false once the
+ * performance experiment ends.
  */
-static constexpr bool TILE_PERF_LOG_ENABLED = false;
+static constexpr bool TILE_PERF_LOG_ENABLED = true;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
