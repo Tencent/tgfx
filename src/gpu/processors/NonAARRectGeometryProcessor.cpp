@@ -59,10 +59,10 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   // Emit attributes
 
   // Setup color output
-  ValueID colorUniformValue = INVALID_VALUE_ID;
+  Value<Float4> colorUniformValue = {};
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
     colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
@@ -104,31 +104,22 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
     }
     args.emit.toFragment();
     if (commonColor.has_value()) {
-      const auto colorValue = colorUniformValue;
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(colorUniformValue);
     } else {
-      const auto colorValue = colorVarying.value();
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(Value<Float4>::Make(ir, colorVarying.value()));
     }
-    const auto localCoordIn = localCoordVarying.value();
-    const auto boundsIn = boundsVarying.value();
-    const auto radiiIn = radiiVarying.value();
-    ValueID strokeWidthIn = INVALID_VALUE_ID;
+    const auto localCoordIn = Value<Float2>::Make(ir, localCoordVarying.value());
+    const auto boundsIn = Value<Float4>::Make(ir, boundsVarying.value());
+    const auto radiiIn = Value<Float2>::Make(ir, radiiVarying.value());
+    Value<Float2> strokeWidthIn = {};
     if (stroke) {
-      strokeWidthIn = strokeWidthVarying.value();
+      strokeWidthIn = Value<Float2>::Make(ir, strokeWidthVarying.value());
     } else {
-      const auto zero = ir->CreateConstant(0.0f);
-      strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
+      const auto zero = Float(ir, 0.0f);
+      strokeWidthIn = Splat<Float2>(ir, zero);
     }
-    const auto coverageValue =
-        NonAARRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, localCoordIn),
-                                   Value<Float4>::Make(ir, boundsIn),
-                                   Value<Float2>::Make(ir, radiiIn),
-                                   Value<Float2>::Make(ir, strokeWidthIn), stroke ? 1 : 0)
-            .id();
-    const auto coverage4 = ir->CreateConstruct(
-        SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    args.emit.outCoverage4(Value<Float4>::Make(ir, coverage4));
+    args.emit.outCoverage(NonAARRectCoverageOp::Emit(ir, localCoordIn, boundsIn, radiiIn,
+                                                     strokeWidthIn, stroke ? 1 : 0));
   }
 }
 

@@ -81,12 +81,12 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
     emitTransforms(args, varyingHandler, ShaderVar(position));
   }
 
-  ValueID colorUniformValue = INVALID_VALUE_ID;
+  Value<Float4> colorUniformValue = {};
   Varying colorVar = {};
   if (hasColors) {
     colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   } else {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   }
 
   // Handle coverage for anti-aliasing
@@ -109,18 +109,17 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
       emitVaryingIR(args, coverageVar, ShaderVar(coverage));
     }
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
-    const auto one = ir->CreateConstant(1.0f);
+    const auto one = Float(ir, 1.0f);
     args.emit.toFragment();
     if (hasColors) {
       args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorVar.value()));
     } else {
-      args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorUniformValue));
+      args.emit.outColor(colorUniformValue);
     }
     if (hasCoverage) {
-      const auto coverageIn = coverageVar.value();
-      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageIn));
+      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageVar.value()));
     } else {
-      args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, one));
+      args.emit.outCoverage(one);
     }
   }
 }

@@ -50,7 +50,6 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
   // Brush colour uniform — matches DefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.
   auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
-  const ValueID colorUniform = fragmentParams.Color.id();
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.
@@ -58,10 +57,10 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
 
     auto ir = args.irBuilder;
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
-    const auto one = ir->CreateConstant(1.0f);
+    const auto one = Float(ir, 1.0f);
     args.emit.toFragment();
-    args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorUniform));
-    args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, one));
+    args.emit.outColor(fragmentParams.Color);
+    args.emit.outCoverage(one);
   }
 }
 

@@ -28,18 +28,10 @@ PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::M
 }
 
 void SingleIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  const auto t =
-      Value<Float1>::Make(args.irBuilder, args.irBuilder->CreateSwizzle(args.inputValue, "x"));
-  auto p = FParameters::declare(args.irBuilder);
-  const auto result = SingleGradientColorOp::Emit(args.irBuilder, t, p.start, p.end);
-  if (result.id() == INVALID_VALUE_ID) {
-    args.irBuilder->MarkFailed("the single-interval colorizer could not be emitted");
-    return;
-  }
-  args.irBuilder->StoreOutput(args.outputValue, result);
+  auto& e = args.emit;
+  const auto t = e.input().x();
+  auto p = FParameters::declare(e.ir);
+  e.out(SingleGradientColorOp::Emit(e.ir, t, p.start, p.end));
 }
 
 void SingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,

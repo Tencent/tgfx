@@ -46,19 +46,10 @@ PlacementPtr<DualIntervalGradientColorizer> DualIntervalGradientColorizer::Make(
 }
 
 void DualIntervalGradientColorizer::emitCode(EmitArgs& args) const {
-  if (!RequireInputOutput(InputsOf(args))) {
-    return;
-  }
-  const auto t =
-      Value<Float1>::Make(args.irBuilder, args.irBuilder->CreateSwizzle(args.inputValue, "x"));
-  auto p = FParameters::declare(args.irBuilder);
-  const auto result = DualGradientColorOp::Emit(args.irBuilder, t, p.scale01, p.bias01, p.scale23,
-                                                p.bias23, p.threshold);
-  args.irBuilder->StoreOutput(args.outputValue, result);
-  if (result.id() == INVALID_VALUE_ID) {
-    args.irBuilder->MarkFailed("the dual-interval colorizer could not be emitted");
-    return;
-  }
+  auto& e = args.emit;
+  const auto t = e.input().x();
+  auto p = FParameters::declare(e.ir);
+  e.out(DualGradientColorOp::Emit(e.ir, t, p.scale01, p.bias01, p.scale23, p.bias23, p.threshold));
 }
 
 void DualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,

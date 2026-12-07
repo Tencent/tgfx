@@ -54,7 +54,6 @@ void HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
   auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
   const auto matrixUniform = vertexParams.Matrix.id();
-  const auto colorUniform = fragmentParams.Color.id();
   auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", SLType::Float4);
   // The coverage scale registers before the transform walk, the same position the retired
   // EnsureUniforms call held, so the uniform block order stays put.
@@ -69,13 +68,10 @@ void HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
     emitVaryingIR(args, edgeVarying, ShaderVar(hairQuadEdge));
     emitPositionTransformIR(ir, position.name(), SLType::Float2, matrixUniform);
     args.emit.toFragment();
-    args.emit.outColor(Value<Float4>::Make(args.emit.ir, colorUniform));
-    const auto edgeValue = edgeVarying.value();
-    const auto coverageResult =
-        HairlineQuadCoverageOp::Emit(ir, Value<Float4>::Make(ir, edgeValue), coverageScaleValue,
-                                     aaType == AAType::Coverage ? 1 : 0)
-            .id();
-    args.emit.outCoverage(Value<Float1>::Make(args.emit.ir, coverageResult));
+    args.emit.outColor(fragmentParams.Color);
+    const auto edgeValue = Value<Float4>::Make(ir, edgeVarying.value());
+    args.emit.outCoverage(HairlineQuadCoverageOp::Emit(ir, edgeValue, coverageScaleValue,
+                                                       aaType == AAType::Coverage ? 1 : 0));
   }
 }
 

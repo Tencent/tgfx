@@ -59,10 +59,10 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", SLType::Float4);
 
   // setup pass through color
-  ValueID colorUniformValue = INVALID_VALUE_ID;
+  Value<Float4> colorUniformValue = {};
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
     colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
@@ -84,21 +84,14 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionIR(args, ShaderVar(inPosition));
     args.emit.toFragment();
     if (commonColor.has_value()) {
-      const auto colorValue = colorUniformValue;
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(colorUniformValue);
     } else {
-      const auto colorValue = colorVarying.value();
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(Value<Float4>::Make(ir, colorVarying.value()));
     }
-    const auto offsetsIn = ellipseOffsets.value();
-    const auto radiiIn = ellipseRadii.value();
-    const auto coverageValue =
-        EllipseCoverageOp::Emit(ir, Value<Float2>::Make(ir, offsetsIn),
-                                Value<Float4>::Make(ir, radiiIn), stroke ? 1 : 0)
-            .id();
-    const auto coverage4 = ir->CreateConstruct(
-        SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    args.emit.outCoverage4(Value<Float4>::Make(ir, coverage4));
+    const auto offsetsIn = Value<Float2>::Make(ir, ellipseOffsets.value());
+    const auto radiiIn = Value<Float4>::Make(ir, ellipseRadii.value());
+    args.emit.outCoverage(
+        EllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, stroke ? 1 : 0));
   }
   // For stroked ellipses, we use the full ellipse equation (x^2/a^2 + y^2/b^2 = 1)
   // to compute both the edges because we need two separate test equations for

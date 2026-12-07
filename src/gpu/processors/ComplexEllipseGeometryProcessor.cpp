@@ -70,10 +70,10 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   // Setup pass through color
-  ValueID colorUniformValue = INVALID_VALUE_ID;
+  Value<Float4> colorUniformValue = {};
   Varying colorVarying = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
     colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
@@ -99,31 +99,22 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionIR(args, ShaderVar(inPosition));
     args.emit.toFragment();
     if (commonColor.has_value()) {
-      const auto colorValue = colorUniformValue;
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(colorUniformValue);
     } else {
-      const auto colorValue = colorVarying.value();
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(Value<Float4>::Make(ir, colorVarying.value()));
     }
-    const auto offsetsIn = ellipseOffsets.value();
-    const auto radiiIn = ellipseRadii.value();
-    const auto edgeDistIn = edgeDist.value();
-    ValueID strokeWidthIn = INVALID_VALUE_ID;
+    const auto offsetsIn = Value<Float2>::Make(ir, ellipseOffsets.value());
+    const auto radiiIn = Value<Float4>::Make(ir, ellipseRadii.value());
+    const auto edgeDistIn = Value<Float2>::Make(ir, edgeDist.value());
+    Value<Float2> strokeWidthIn = {};
     if (stroke) {
-      strokeWidthIn = strokeWidthVarying.value();
+      strokeWidthIn = Value<Float2>::Make(ir, strokeWidthVarying.value());
     } else {
-      const auto zero = ir->CreateConstant(0.0f);
-      strokeWidthIn = ir->CreateConstruct(SLType::Float2, {zero, zero});
+      const auto zero = Float(ir, 0.0f);
+      strokeWidthIn = Splat<Float2>(ir, zero);
     }
-    const auto coverageValue =
-        ComplexEllipseCoverageOp::Emit(ir, Value<Float2>::Make(ir, offsetsIn),
-                                       Value<Float4>::Make(ir, radiiIn),
-                                       Value<Float2>::Make(ir, edgeDistIn),
-                                       Value<Float2>::Make(ir, strokeWidthIn), stroke ? 1 : 0)
-            .id();
-    const auto coverage4 = ir->CreateConstruct(
-        SLType::Float4, {coverageValue, coverageValue, coverageValue, coverageValue});
-    args.emit.outCoverage4(Value<Float4>::Make(ir, coverage4));
+    args.emit.outCoverage(ComplexEllipseCoverageOp::Emit(ir, offsetsIn, radiiIn, edgeDistIn,
+                                                        strokeWidthIn, stroke ? 1 : 0));
   }
 }
 

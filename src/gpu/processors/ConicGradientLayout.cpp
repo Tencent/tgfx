@@ -31,17 +31,13 @@ PlacementPtr<ConicGradientLayout> ConicGradientLayout::Make(BlockAllocator* allo
 
 void ConicGradientLayout::emitCode(EmitArgs& args) const {
   // The IR route: the angle position through the shared function, splatted to vec4.
-  if (args.outputValue != INVALID_VALUE_ID) {
-    auto ir = args.irBuilder;
-    const auto coord =
-        Value<Float2>::Make(ir, EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]));
-    auto p = FParameters::declare(ir);
-    const auto t = ConicGradientOp::Emit(ir, coord, p.bias, p.scale);
-    const auto one = ir->CreateConstant(1.0f);
-    const auto zero = ir->CreateConstant(0.0f);
-    const auto position = ir->CreateConstruct(SLType::Float4, {t.id(), one, zero, zero});
-    ir->StoreOutput(args.outputValue, position);
-  }
+  auto& e = args.emit;
+  const auto coord = e.perspCoord(0);
+  auto p = FParameters::declare(e.ir);
+  const auto t = ConicGradientOp::Emit(e.ir, coord, p.bias, p.scale);
+  const auto one = Float(e.ir, 1.0f);
+  const auto zero = Float(e.ir, 0.0f);
+  e.out(e.vec4(t, one, zero, zero));
 }
 
 void ConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,

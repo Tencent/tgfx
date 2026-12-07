@@ -56,7 +56,6 @@ void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
   auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
   const auto matrixValue = vertexParams.Matrix.id();
-  const auto colorValue = fragmentParams.Color.id();
   emitPositionTransformIR(args.irBuilder, position.name(), SLType::Float2, matrixValue);
 
   emitTransforms(args, varyingHandler, ShaderVar(position));
@@ -74,24 +73,20 @@ void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
       }
       args.irBuilder->StoreVarying({coverageVarying, ""}, coverageValue);
       args.emit.toFragment();
-      const auto coverageInput = coverageVar.value();
-      const auto coverage4 = args.irBuilder->CreateConstruct(
-          SLType::Float4, {coverageInput, coverageInput, coverageInput, coverageInput});
-      args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
+      args.emit.outCoverage(Value<Float1>::Make(args.irBuilder, coverageVar.value()));
     }
   } else {
     {
 
       args.emit.toFragment();
-      const auto coverage4 = ConstantVec4(args.irBuilder, 1.0f);
-      args.irBuilder->Assign({args.coverageOutput, ""}, coverage4);
+      args.emit.outCoverage(Float(args.irBuilder, 1.0f));
     }
   }
 
   {
 
     args.emit.toFragment();
-    args.irBuilder->StoreOutput(args.colorOutput, colorValue);
+    args.emit.outColor(fragmentParams.Color);
   }
 }
 

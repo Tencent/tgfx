@@ -30,22 +30,13 @@ PlacementPtr<TextureGradientColorizer> TextureGradientColorizer::Make(
 
 void TextureGradientColorizer::emitCode(EmitArgs& args) const {
   // The IR route: the ramp coordinate from the input's x, a fixed half, one texture read.
-  auto ir = args.irBuilder;
-  if (args.inputValue == INVALID_VALUE_ID || args.outputValue == INVALID_VALUE_ID ||
-      args.textureSamplers == nullptr || args.textureSamplers->count() == 0) {
-    ir->MarkFailed("the gradient colorizer has no input, output or ramp sampler");
-    return;
-  }
-  const auto samplerValue = args.samplerValue((*args.textureSamplers)[0]);
-  if (samplerValue == INVALID_VALUE_ID) {
-    ir->MarkFailed("the gradient colorizer's ramp sampler is not a declared sampler");
-    return;
-  }
-  const auto t = ir->CreateSwizzle(args.inputValue, "x");
-  const auto half = ir->CreateConstant(0.5f);
-  const auto coord = ir->CreateConstruct(SLType::Float2, {t, half});
-  const auto result = ir->CreateTextureSample(samplerValue, coord, "gradientColor");
-  ir->StoreOutput(args.outputValue, result);
+  auto& e = args.emit;
+  const auto t = e.input().x();
+  const auto half = Float(e.ir, 0.5f);
+  const auto coord = e.vec2(t, half);
+  // The read still goes through the raw builder: no typed texture read exists yet.
+  e.out(Value<Float4>::Make(
+      e.ir, e.ir->CreateTextureSample(e.sampler(0).id(), coord.id(), "gradientColor")));
 }
 
 }  // namespace tgfx

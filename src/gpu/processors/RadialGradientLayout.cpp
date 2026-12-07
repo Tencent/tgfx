@@ -31,15 +31,11 @@ PlacementPtr<RadialGradientLayout> RadialGradientLayout::Make(BlockAllocator* al
 void RadialGradientLayout::emitCode(EmitArgs& args) const {
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
-  if (args.outputValue != INVALID_VALUE_ID) {
-    auto ir = args.irBuilder;
-    const auto coord = EmitPerspCoordIR(args.irBuilder, (*args.transformedCoords)[0]);
-    const auto t = RadialGradientOp::Emit(ir, Value<Float2>::Make(ir, coord));
-    const auto one = ir->CreateConstant(1.0f);
-    const auto zero = ir->CreateConstant(0.0f);
-    const auto position = ir->CreateConstruct(SLType::Float4, {t.id(), one, zero, zero});
-    ir->StoreOutput(args.outputValue, position);
-  }
+  auto& e = args.emit;
+  const auto t = RadialGradientOp::Emit(e.ir, e.perspCoord(0));
+  const auto one = Float(e.ir, 1.0f);
+  const auto zero = Float(e.ir, 0.0f);
+  e.out(e.vec4(t, one, zero, zero));
 }
 
 }  // namespace tgfx

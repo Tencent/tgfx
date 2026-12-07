@@ -72,10 +72,10 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
 
   auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", SLType::Float2);
 
-  ValueID colorUniformValue = INVALID_VALUE_ID;
+  Value<Float4> colorUniformValue = {};
   Varying colorVar = {};
   if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
+    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
     colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
@@ -96,33 +96,25 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
     emitPositionIR(args, ShaderVar(inPosition));
     args.emit.toFragment();
     if (commonColor.has_value()) {
-      const auto colorValue = colorUniformValue;
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(colorUniformValue);
     } else {
-      const auto colorValue = colorVar.value();
-      args.emit.outColor(Value<Float4>::Make(ir, colorValue));
+      args.emit.outColor(Value<Float4>::Make(ir, colorVar.value()));
     }
-    const auto offsetsValue = ellipseOffsets.value();
-    ValueID radiiValue = INVALID_VALUE_ID;
-    ValueID coverageValue = INVALID_VALUE_ID;
+    const auto offsetsValue = Value<Float2>::Make(ir, ellipseOffsets.value());
+    Value<Float2> radiiValue = {};
+    Value<Float1> coverageValue = {};
     int32_t aaFlag = 0;
     if (aaType == AAType::Coverage) {
-      radiiValue = ellipseRadii.value();
-      coverageValue = coverageVar.value();
+      radiiValue = Value<Float2>::Make(ir, ellipseRadii.value());
+      coverageValue = Value<Float1>::Make(ir, coverageVar.value());
       aaFlag = 1;
     } else {
-      const auto zero = ir->CreateConstant(0.0f);
-      radiiValue = ir->CreateConstruct(SLType::Float2, {zero, zero});
-      coverageValue = ir->CreateConstant(1.0f);
+      const auto zero = Float(ir, 0.0f);
+      radiiValue = Splat<Float2>(ir, zero);
+      coverageValue = Float(ir, 1.0f);
     }
-    const auto coverageResult =
-        RoundStrokeRectCoverageOp::Emit(ir, Value<Float2>::Make(ir, offsetsValue),
-                                        Value<Float2>::Make(ir, radiiValue),
-                                        Value<Float1>::Make(ir, coverageValue), aaFlag)
-            .id();
-    const auto coverage4 = ir->CreateConstruct(
-        SLType::Float4, {coverageResult, coverageResult, coverageResult, coverageResult});
-    args.emit.outCoverage4(Value<Float4>::Make(ir, coverage4));
+    args.emit.outCoverage(
+        RoundStrokeRectCoverageOp::Emit(ir, offsetsValue, radiiValue, coverageValue, aaFlag));
   }
 }
 
