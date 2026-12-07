@@ -52,7 +52,7 @@ void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
   args.ctx.transformedPosition(p.Matrix, args.ctx.coordAttribute(ShaderVar(position)));
-  auto klmVarying = varyingHandler->addVarying("KLM", SLType::Float3);
+  auto klmVarying = varyingHandler->addVarying("KLM", Float3{});
   args.ctx.varyingFrom(klmVarying, ShaderVar(klm));
 }
 

@@ -25,11 +25,8 @@ namespace tgfx {
 
 namespace {
 /// The color the transform reads: the child's output, or the white a top-level emission sees.
-ValueID InputColorIR(FragmentProcessor::EmitArgs& args) {
-  if (args.inputValue != INVALID_VALUE_ID) {
-    return args.inputValue;
-  }
-  return ConstantVec4(args.irBuilder, 1.0f);
+Value<Float4> InputColor(const ShaderCtx& ctx) {
+  return ctx.inputOrWhite();
 }
 
 }  // namespace
@@ -49,14 +46,8 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
   ColorSpaceXformHelper helper{};
   helper.emitCode(colorSpaceXformSteps.get(), args.irBuilder);
-  const bool recordIR = args.outputValue != INVALID_VALUE_ID;
   if (helper.isNoop()) {
-    if (recordIR) {
-      const auto source = InputColorIR(args);
-      if (source != INVALID_VALUE_ID) {
-        args.irBuilder->StoreOutput(args.outputValue, source);
-      }
-    }
+    ctx.out(ctx.inputOrWhite());
     return;
   }
   uint32_t flags = helper.flagsMask();
@@ -72,12 +63,10 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
     flags &= ~8u;
     dstTFType = 0;
   }
-  if (!recordIR) {
-    return;
-  }
+
   // The IR form of the same call: the disabled stages pass the identity value the text route
   // spells as a literal, and the flags mask keeps the function from reading them.
-  const auto color = Value<Float4>::Make(ctx.ir, InputColorIR(args));
+  const auto color = InputColor(ctx);
   const auto srcTF0 = helper.applySrcTF() ? helper.srcTFUniform0()
                                           : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
   const auto srcTF1 = helper.applySrcTF() ? helper.srcTFUniform1()
@@ -97,7 +86,7 @@ void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
                                               static_cast<int>(srcTFType), srcOOTF, gamutXform,
                                               dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType));
   if (!result.valid()) {
-    ctx.ir->MarkFailed("the color-space transform could not be recorded");
+    ctx.fail("the color-space transform could not be recorded");
     return;
   }
   ctx.out(result);

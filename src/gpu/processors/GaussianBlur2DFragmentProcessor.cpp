@@ -130,7 +130,7 @@ void GaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
     ctx.out(sum);
     return;
   }
-  ctx.ir->MarkFailed("the gaussian blur 2D path cannot express this child");
+  ctx.fail("the gaussian blur 2D path cannot express this child");
 }
 
 void GaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

@@ -64,7 +64,9 @@ class GeometryProcessor : public Processor {
       return iter.next();
     }
 
-    void specifyCoordsForCurrCoordTransform(const std::string& name, SLType type, ValueID fsValue) {
+    void specifyCoords(const std::string& name, Value<Float2> affine, Value<Float3> perspective) {
+      const auto type = affine.valid() ? SLType::Float2 : SLType::Float3;
+      const auto fsValue = affine.valid() ? ValueAccess::Id(affine) : ValueAccess::Id(perspective);
       transformedCoordVars->push_back({name, type, fsValue});
     }
 

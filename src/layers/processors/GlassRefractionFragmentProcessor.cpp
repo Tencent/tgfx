@@ -86,12 +86,9 @@ void GlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   const auto& offsets = p.GlassOpticsP2;
   const auto& mapping = p.GlassOpticsP3;
   const auto glassUV = texCoord * offsets.xy() + mapping.xy();
-  const auto zero = Float(ir, 0.0f);
-  const auto geometryInput = Value<Float4>::Make(
-      ir, ir->CreateConstruct(SLType::Float4, {ValueAccess::Id(glassUV), ValueAccess::Id(zero),
-                                               ValueAccess::Id(zero)}));
-  const auto geometry = Value<Float4>::Make(
-      ir, emitChildIR(geometryIndex, "glassGeometry", args, ValueAccess::Id(geometryInput)));
+  const auto zero = ctx.constant(0.0f);
+  const auto geometryInput = ctx.vec4(glassUV, zero, zero);
+  const auto geometry = emitChild(geometryIndex, "glassGeometry", args, geometryInput);
   ctx.out(GlassRefractionOp::Emit(ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
                                   mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,
                                   params.dispersion >= 0.01f ? 1 : 0,

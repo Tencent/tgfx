@@ -20,7 +20,6 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/VaryingHandler.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/processors/CoordinateBinder.h"
 
 namespace tgfx {
@@ -87,13 +86,11 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
     const auto transformed = matrix * position;
     if (hasPerspective) {
       const auto varying = args.ctx.perspVarying(varyingName);
-      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(declaredName, SLType::Float3,
-                                                                       ValueAccess::Id(varying));
+      args.fpCoordTransformHandler->specifyCoords(declaredName, Value<Float2>(), varying);
       args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(transformed));
     } else {
       const auto varying = args.ctx.affineVarying(varyingName);
-      args.fpCoordTransformHandler->specifyCoordsForCurrCoordTransform(declaredName, SLType::Float2,
-                                                                       ValueAccess::Id(varying));
+      args.fpCoordTransformHandler->specifyCoords(declaredName, varying, Value<Float3>());
       args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""},
                                    ValueAccess::Id(transformed.xy()));
     }

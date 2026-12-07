@@ -19,9 +19,9 @@
 #pragma once
 
 #include <string>
-#include "gpu/emit/OpValue.h"
-#include "gpu/ShaderVar.h"
 #include "gpu/SLType.h"
+#include "gpu/ShaderVar.h"
+#include "gpu/emit/OpValue.h"
 #include "gpu/ir/ProgramIR.h"
 #include "tgfx/gpu/ShaderStage.h"
 
@@ -71,6 +71,9 @@ class VaryingHandler {
   }
   Varying addVarying(const std::string& name, Float2, bool isFlat = false) {
     return addVarying(name, SLType::Float2, isFlat);
+  }
+  Varying addVarying(const std::string& name, Float3, bool isFlat = false) {
+    return addVarying(name, SLType::Float3, isFlat);
   }
   Varying addVarying(const std::string& name, Float4, bool isFlat = false) {
     return addVarying(name, SLType::Float4, isFlat);

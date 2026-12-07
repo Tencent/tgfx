@@ -162,6 +162,12 @@ class ShaderCtx {
   /// The value a sampler handle resolves to, for a read that composes its own channel selection.
   Value<Texture2D> samplerOf(SamplerHandle handle) const;
 
+  /// Whether the stage registered a value for this sampler handle, whatever its reader type.
+  bool hasSampler(SamplerHandle handle) const {
+    return rawSamplerValues != nullptr && handle.toIndex() < rawSamplerValues->size() &&
+           (*rawSamplerValues)[handle.toIndex()] != INVALID_VALUE_ID;
+  }
+
   /// The subset clamps that precede a texture read: the strict constraint first, then the draw
   /// subset. The coordinate passes through when neither applies.
   Value<Float2> clampToSubsets(Value<Float2> coord, Value<Float4> strictSubset,

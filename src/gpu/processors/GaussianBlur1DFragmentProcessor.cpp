@@ -192,7 +192,7 @@ void GaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
       return;
     }
   }
-  ctx.ir->MarkFailed("the gaussian blur loop cannot express this child");
+  ctx.fail("the gaussian blur loop cannot express this child");
 }
 
 void GaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

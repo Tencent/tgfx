@@ -66,28 +66,27 @@ GlassUDFTentBlurFragmentProcessor::GlassUDFTentBlurFragmentProcessor(
 
 void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
-  if (args.outputValue == INVALID_VALUE_ID || args.textureSamplers == nullptr ||
-      args.transformedCoords == nullptr) {
-    args.irBuilder->ReportMissing("output value");
+  if (args.textureSamplers == nullptr || args.transformedCoords == nullptr) {
+    ctx.fail("the UDF tent blur has no samplers or coordinates");
     return;
   }
   auto childSamplers = args.textureSamplers->childInputs(0);
   auto childCoords = args.transformedCoords->childInputs(0);
   const auto* child = childProcessor(0);
   if (child == nullptr || child->numChildProcessors() != 0 || childSamplers.count() != 1 ||
-      childCoords.count() < 1 || childCoords[0].type() != SLType::Float2) {
-    args.irBuilder->MarkFailed("the UDF tent blur child input is not a single vec2 texture read");
+      childCoords.count() < 1 ||
+      Value<Float2>::Make(ctx.ir, childCoords[0].value()).valid() == false) {
+    ctx.fail("the UDF tent blur child input is not a single vec2 texture read");
     return;
   }
-  auto ir = args.irBuilder;
   const auto sampler = childSamplers[0];
   const auto texCoord = Value<Float2>::Make(ctx.ir, childCoords[0].value());
   if (!texCoord.valid()) {
-    args.irBuilder->MarkFailed("the UDF tent blur sampler or coordinate has no IR value");
+    ctx.fail("the UDF tent blur sampler or coordinate has no IR value");
     return;
   }
   // The kernel reads the radius and the step.
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx.ir);
   const auto radiusValue = p.Radius;
   const auto stepValue = p.Step;
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
@@ -108,7 +107,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(EmitArgs& args) const {
   const bool tiledRead = described && !tiled.plainRead;
   if (!plainRead && !tiledRead) {
     LOGE("GlassUDF: the tent blur source has a sampling the kernel cannot read per tap");
-    args.irBuilder->MarkFailed("the UDF tent blur source sampling is not a plain or tiled read");
+    ctx.fail("the UDF tent blur source sampling is not a plain or tiled read");
     return;
   }
   const auto one = ctx.constant(1.0f);

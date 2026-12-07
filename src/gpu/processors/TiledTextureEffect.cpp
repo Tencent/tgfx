@@ -563,7 +563,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
   Value<Float4> textureValue = {};
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
-    if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
+    if (ctx.hasSampler(sampler)) {
       // The read chain still goes through the raw helpers: no typed texture read exists yet.
       textureValue = Value<Float4>::Make(
           ctx.ir,
@@ -599,7 +599,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
     // Only a read that normalizes carries the dimensions; the handle stays invalid otherwise and
     // every reader below guards on the flag first.
     auto dimensions = hasDimensions ? ids.dimensions : Value<Float2>();
-    if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
+    if (ctx.hasSampler(sampler)) {
       Value<Float4> strictSubset = {};
       if (constraint == SrcRectConstraint::Strict) {
         strictSubset = ctx.strictSubset();
@@ -686,11 +686,14 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
         // step that picks a body per sampler type. Every other step is type-neutral and the taps
         // above went through the IR sample node. The sampler tag follows the runtime type, so
         // this one place still wraps the raw sampler id.
-        const auto samplerType = args.programBuilder->samplerVariable(sampler).type();
-        if (samplerType == SLType::Texture2DRectSampler) {
+        const auto isRect =
+            args.programBuilder->samplerVariable(sampler).type() == SLType::Texture2DRectSampler;
+        const auto isExternal =
+            args.programBuilder->samplerVariable(sampler).type() == SLType::TextureExternalSampler;
+        if (isRect) {
           color = TiledRepeatBlendRectOp::Emit(ctx, ctx.samplerRect(0), color, scaled, repeatCoord,
                                                errX, errY, repeatOnX, repeatOnY);
-        } else if (samplerType == SLType::TextureExternalSampler) {
+        } else if (isExternal) {
           color = TiledRepeatBlendExternalOp::Emit(ctx, ctx.samplerExternal(0), color, scaled,
                                                    repeatCoord, errX, errY, repeatOnX, repeatOnY);
         } else {

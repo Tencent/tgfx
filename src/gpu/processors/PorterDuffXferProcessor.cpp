@@ -25,7 +25,6 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
 
@@ -206,7 +205,7 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     const auto srcWithCoeff = ApplyBlendFactor(terms, primary, formula.srcFactor());
     const auto dstWithCoeff = ApplyBlendFactor(terms, dst, formula.dstFactor());
     if (!srcWithCoeff.valid() || !dstWithCoeff.valid()) {
-      ctx.ir->ReportMissing("blend coefficient value");
+      ctx.fail("blend coefficient value");
       return;
     }
     blended = ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
@@ -244,7 +243,7 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
 #undef EMIT_SEP_CASE
   }
   if (!blended.valid()) {
-    ir->MarkFailed("the porter-duff blend mode has no XpBlend operator");
+    ctx.fail("the porter-duff blend mode has no XpBlend operator");
     return;
   }
   auto result = blended;
