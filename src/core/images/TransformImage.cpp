@@ -59,8 +59,9 @@ std::shared_ptr<TextureProxy> TransformImage::lockTextureProxySubset(
   return renderTarget->asTextureProxy();
 }
 
-std::shared_ptr<Image> TransformImage::onMakeDecoded(Context* context, bool tryHardware) const {
-  auto newSource = source->onMakeDecoded(context, tryHardware);
+std::shared_ptr<Image> TransformImage::onMakeDecoded(Context* context, bool tryHardware,
+                                                     bool tryAsync) const {
+  auto newSource = source->onMakeDecoded(context, tryHardware, tryAsync);
   if (newSource == nullptr) {
     return nullptr;
   }

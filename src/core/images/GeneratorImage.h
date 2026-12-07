@@ -53,7 +53,8 @@ class GeneratorImage : public PixelImage {
     return Type::Generator;
   }
 
-  std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware) const override;
+  std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware,
+                                       bool tryAsync) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 
