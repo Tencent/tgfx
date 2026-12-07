@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/catalog/CatalogAnnotations.h"
 #include <cctype>
 #include <string>
-#include "cli/catalog/CatalogAnnotations.h"
 #include "cli/catalog/CatalogSource.h"
 
 namespace tgfx {
@@ -91,7 +91,9 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
   std::string source = {};
   std::string declaredName = {};
   size_t lineStart = 0;
+  size_t lineNo = 0;
   while (lineStart <= text.size()) {
+    ++lineNo;
     size_t lineEnd = text.find('\n', lineStart);
     if (lineEnd == std::string::npos) {
       lineEnd = text.size();
@@ -124,6 +126,7 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
         return false;
       }
       entry->opName = rest;
+      entry->opLine = lineNo;
     } else if (line == "//@frag" || line == "//@vert") {
       if (!entry->opStage.empty()) {
         *error = "a file declares the stage twice";

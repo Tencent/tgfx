@@ -372,11 +372,4 @@ class Local {
   Value<Tag> value_;
 };
 
-/// One parameter of an operator's generated declaration: the name a processor spells its uniform
-/// and its upload with, and the type the .inc signature carries.
-struct OpParam {
-  const char* name = "";
-  SLType type = SLType::Void;
-};
-
 }  // namespace tgfx

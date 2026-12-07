@@ -35,6 +35,8 @@ struct CatalogEntry {
   /// The operator name of a `//@op <Name>` annotation; empty for helpers. The stage is a separate
   /// `//@vert` or `//@frag` line, never a suffix of the name line.
   std::string opName = {};
+  /// The one-based line the `//@op` annotation sits on; zero when the file declares no operator.
+  size_t opLine = 0;
   /// The stage the annotation declares ("vertex" or "fragment").
   std::string opStage = {};
 };

@@ -34,23 +34,29 @@ namespace {
 // read as source, so they carry the same header as the handwritten files.
 const std::string& LicenseHeader() {
   static const std::string text =
-      "///////////////////////////////////////////////////////////////////////////////////////////////\n"
+      "////////////////////////////////////////////////////////////////////////////////////////////"
+      "///\n"
       "//\n"
       "//  Tencent is pleased to support the open source community by making tgfx available.\n"
       "//\n"
       "//  Copyright (C) 2026 Tencent. All rights reserved.\n"
       "//\n"
-      "//  Licensed under the BSD 3-Clause License (the \"License\"); you may not use this file except\n"
+      "//  Licensed under the BSD 3-Clause License (the \"License\"); you may not use this file "
+      "except\n"
       "//  in compliance with the License. You may obtain a copy of the License at\n"
       "//\n"
       "//      https://opensource.org/licenses/BSD-3-Clause\n"
       "//\n"
-      "//  unless required by applicable law or agreed to in writing, software distributed under the\n"
-      "//  License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OF ANY KIND, either express\n"
-      "//  or implied. see the license for the specific language governing permissions and limitations\n"
+      "//  unless required by applicable law or agreed to in writing, software distributed under "
+      "the\n"
+      "//  License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OF ANY KIND, either "
+      "express\n"
+      "//  or implied. see the license for the specific language governing permissions and "
+      "limitations\n"
       "//  under the license.\n"
       "//\n"
-      "///////////////////////////////////////////////////////////////////////////////////////////////\n";
+      "////////////////////////////////////////////////////////////////////////////////////////////"
+      "///\n";
   return text;
 }
 
@@ -206,11 +212,18 @@ const char* CppArgTypeOf(const std::string& glslType) {
   return info != nullptr ? info->cppArgType : nullptr;
 }
 
-/// One operator's typed glue: the parameter names a processor spells its uniform and its upload
-/// with, the parameter table in signature order, and the Emit that records the call.
+/// One operator's typed glue: the Emit that records the call, headed by the source it was
+/// generated from.
+///
+/// The build passes the repository's shader directory (CMakeLists.txt), so the source is spelled
+/// repository-relative: a reader of the generated struct opens the file at that line directly.
 void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
+  constexpr char SHADER_SOURCE_ROOT[] = "src/gpu/shaders/glsl/";
   *text += "/// Source: ";
+  *text += SHADER_SOURCE_ROOT;
   *text += signature.includes.empty() ? std::string() : signature.includes.back();
+  *text += ":";
+  *text += std::to_string(signature.opLine);
   *text += "\n///   ";
   *text += signature.returnType;
   *text += " ";
@@ -232,27 +245,6 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
   *text += "Op {\n";
   *text += "  static constexpr OperatorID kId = OperatorID::";
   *text += signature.opName;
-  *text += ";\n\n";
-  *text += "  /// The parameter names: a processor spells its uniform and its upload with the same\n";
-  *text += "  /// constant, so the two sides cannot drift onto different spellings.\n";
-  for (const auto& param : signature.params) {
-    *text += "  static constexpr char ";
-    *text += param.name;
-    *text += "[] = \"";
-    *text += param.name;
-    *text += "\";\n";
-  }
-  *text += "\n  static constexpr OpParam kParams[] = {\n";
-  for (const auto& param : signature.params) {
-    *text += "      {";
-    *text += param.name;
-    *text += ", SLType::";
-    *text += SLTypeNameOf(param.type);
-    *text += "},\n";
-  }
-  *text += "  };\n";
-  *text += "  static constexpr uint32_t kParamCount = ";
-  *text += std::to_string(signature.params.size());
   *text += ";\n\n";
   const auto* returnTag = TagNameOf(signature.returnType);
   *text += "  static Value<";

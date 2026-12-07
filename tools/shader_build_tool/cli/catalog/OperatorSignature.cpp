@@ -16,12 +16,12 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/catalog/OperatorSignature.h"
 #include <set>
 #include <string>
 #include <vector>
 #include "cli/catalog/CatalogScan.h"
 #include "cli/catalog/Dependency.h"
-#include "cli/catalog/OperatorSignature.h"
 #include "cli/catalog/Signature.h"
 #include "compile/GlslTypeTable.h"
 
@@ -80,6 +80,7 @@ bool CollectOperatorSignatures(const std::string& shaderDir,
     }
     OperatorSignature signature = {};
     signature.opName = entry.opName;
+    signature.opLine = entry.opLine;
     signature.functionName = entry.name;
     signature.stage = entry.opStage;
     if (!DeriveOperatorParams(entry, &signature.returnType, &signature.params, error)) {

@@ -40,6 +40,8 @@ struct OperatorParamInfo {
 struct OperatorSignature {
   /// The operator name from `//@op <Name>`, Pascal-cased ("Luma").
   std::string opName;
+  /// The one-based line the `//@op` annotation sits on, in the operator's own source file.
+  size_t opLine = 0;
   /// The GLSL function name the printers spell at the call site.
   std::string functionName;
   /// "vertex" or "fragment".
