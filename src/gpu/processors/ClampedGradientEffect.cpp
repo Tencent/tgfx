@@ -58,7 +58,7 @@ void ClampedGradientEffect::emitCode(EmitArgs& args) const {
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
   // values, not lazily-evaluated branches) — the colorizer's own subset clamp keeps the read in
   // bounds. The WebGPU uniform-control-flow form is a phase-4 concern.
-  const auto tValue = emitChildIR(gradLayoutIndex, "_child1", args, INVALID_VALUE_ID);
+  const auto tValue = emitChild(gradLayoutIndex, "_child1", args, Value<Float4>()).id();
   const auto colorizedValue = emitChildIR(colorizerIndex, "_child0", args, tValue);
   // The bounds come from this processor's own uniforms: the operator's declared pair would be a
   // second set nothing uploads, and the call would read zeros.

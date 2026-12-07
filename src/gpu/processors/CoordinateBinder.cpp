@@ -43,8 +43,9 @@ std::string CoordinateBinder::MatrixUniformName(size_t index) {
   return std::string(TRANSFORM_UNIFORM_PREFIX) + std::to_string(index);
 }
 
-ValueID CoordinateBinder::MatrixUniform(ProgramIRBuilder* ir, size_t index) {
-  return ir->AddOpUniform(MatrixUniformName(index), SLType::Float3x3, ShaderStage::Vertex);
+Value<Float3x3> CoordinateBinder::MatrixUniform(ProgramIRBuilder* ir, size_t index) {
+  return Value<Float3x3>::Make(
+      ir, ir->AddOpUniform(MatrixUniformName(index), SLType::Float3x3, ShaderStage::Vertex));
 }
 
 std::string CoordinateBinder::VaryingName(size_t index) {

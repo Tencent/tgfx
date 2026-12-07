@@ -85,7 +85,7 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   }
 
   // Emit transforms using position as UV coordinates.
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(inPosition.name(), SLType::Float2)));
+  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(inPosition)));
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path
   // serves this geometry without the text emission.

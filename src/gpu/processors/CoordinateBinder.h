@@ -22,6 +22,7 @@
 #include <string>
 #include "gpu/CoordTransform.h"
 #include "gpu/SLType.h"
+#include "gpu/emit/OpValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "tgfx/core/Matrix.h"
 
@@ -39,13 +40,15 @@ class CoordinateBinder {
 
   static bool HasPerspective(bool geometryHasPerspective, const CoordTransform& transform);
 
+  /// The varying a transform publishes: a perspective one carries the third component, so the
+  /// fragment stage divides there.
   static SLType VaryingType(bool hasPerspective);
 
   static std::string MatrixUniformName(size_t index);
 
   /// The matrix uniform's IR value; the registration is the same AddOpUniform the hand-written
   /// addUniform call made, so the printed name and std140 offset are unchanged.
-  static ValueID MatrixUniform(ProgramIRBuilder* ir, size_t index);
+  static Value<Float3x3> MatrixUniform(ProgramIRBuilder* ir, size_t index);
 
   static std::string VaryingName(size_t index);
 };

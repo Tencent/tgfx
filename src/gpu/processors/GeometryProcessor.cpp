@@ -74,8 +74,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
   size_t index = 0;
   auto transformHandler = args.fpCoordTransformHandler;
   while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
-    const auto matrix = Value<Float3x3>::Make(
-        args.ctx.ir, CoordinateBinder::MatrixUniform(args.irBuilder, index));
+    const auto matrix = CoordinateBinder::MatrixUniform(args.irBuilder, index);
     // The final UV transform combines GP's uvMatrix and FP's coordTransform->getTotalMatrix().
     // We use coordTransform->matrix here because getTotalMatrix() preserves its perspective property.
     const bool hasPerspective =
