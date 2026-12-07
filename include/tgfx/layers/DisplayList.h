@@ -19,7 +19,6 @@
 #pragma once
 
 #include <deque>
-#include <string>
 #include <unordered_map>
 #include <utility>
 #include "tgfx/core/Surface.h"
@@ -336,20 +335,6 @@ class DisplayList {
     _tileBudgetTimeMs = timeMs;
     _tileBudgetRTSwitches = rtSwitches;
   }
-
-  /**
-   * Enables or disables the temporary performance log of tiled rendering. The log is off by default
-   * and can also be turned on by setting the environment variable TGFX_TILE_PERF_LOG to a non-zero
-   * value. While it is on, every tiled frame appends a [TilePerf] line with the tiles it drew or
-   * dropped, the time it spent capturing backgrounds and drawing tiles, and the render target
-   * switches it recorded; a tile that takes longer than the slow threshold also appends a
-   * [TilePerfTile] line. The log is meant for performance experiments: it adds file writes on the
-   * render thread, so leave it off in normal runs.
-   * @param enabled true to start writing, false to stop.
-   * @param path the file to append to. An empty path uses TGFX_TILE_PERF_LOG_PATH when set, and
-   * .codebuddy/designs/analysis12071049.log otherwise.
-   */
-  static void SetTilePerformanceLog(bool enabled, const std::string& path = {});
 
   /**
    * Returns the background color of the display list. The background is an infinite rectangle that

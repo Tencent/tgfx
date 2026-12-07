@@ -16,9 +16,6 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <cstdio>
-#include <fstream>
-#include <string>
 #include "layers/BackgroundHandler.h"
 #include "layers/TilePool.h"
 #include "tgfx/layers/DisplayList.h"
@@ -1374,53 +1371,6 @@ TGFX_TEST(TilePoolTest, TileBudgetEstimatesBaseTilesFromFootprints) {
   // Forty footprints are estimated at far more switches than the limit, so the tile is dropped
   // before it captures anything, and the cells keep the background color.
   EXPECT_EQ(RenderBaseTileUnderBlurPanels(context, 40), OPAQUE_WHITE);
-}
-
-namespace {
-struct TilePerformanceLogScope {
-  explicit TilePerformanceLogScope(const std::string& path) {
-    DisplayList::SetTilePerformanceLog(true, path);
-  }
-
-  ~TilePerformanceLogScope() {
-    DisplayList::SetTilePerformanceLog(false);
-  }
-};
-}  // namespace
-
-TGFX_TEST_PRIVATE(TilePoolTest, TilePerformanceLogRecordsTiledFrames) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto surface = Surface::Make(context, 512, 512);
-  ASSERT_NE(surface, nullptr);
-  const std::string path = "/tmp/tgfx_tile_perf_log_test.txt";
-  std::remove(path.c_str());
-  {
-    TilePerformanceLogScope logScope(path);
-    auto displayList = std::make_unique<DisplayList>();
-    displayList->setRenderMode(RenderMode::Tiled);
-    displayList->setTileUpdateMode(TileUpdateMode::Smooth);
-    displayList->setMaxTilesRefinedPerFrame(4);
-    displayList->setBackgroundColor(Color::White());
-    displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-    displayList->render(surface.get());
-    displayList->setTileBudget(0.0001f, 0);
-    displayList->setZoomScale(0.7f);
-    displayList->render(surface.get());
-    displayList->render(surface.get());
-  }
-  std::ifstream input(path);
-  ASSERT_TRUE(input.is_open());
-  std::string line = {};
-  int frameLines = 0;
-  while (std::getline(input, line)) {
-    if (line.rfind("[TilePerf] ", 0) == 0) {
-      ++frameLines;
-    }
-  }
-  EXPECT_GE(frameLines, 2);
-  std::remove(path.c_str());
 }
 
 }  // namespace tgfx

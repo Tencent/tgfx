@@ -19,9 +19,15 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 
 namespace tgfx {
+
+/**
+ * Set to true to print the temporary performance log of tiled rendering to the console. The log
+ * adds a [TilePerf] line per tiled frame and a [TilePerfTile] line for every slow tile, which the
+ * caller can copy out of the console and process afterwards. Leave it false for normal runs.
+ */
+static constexpr bool TILE_PERF_LOG_ENABLED = false;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
@@ -43,30 +49,16 @@ struct TilePerfFrameInfo {
 };
 
 /**
- * Temporary performance log of the tiled renderer. The log is off by default; turning it on appends
- * one [TilePerf] line per tiled frame with the work it recorded, and one [TilePerfTile] line for
- * every tile that costs more than the slow threshold. The switch is process wide, so a run turns it
- * on once, either through DisplayList::SetTilePerformanceLog() or by setting TGFX_TILE_PERF_LOG to a
- * non-zero value. The file path defaults to .codebuddy/designs/analysis12071049.log and can be
- * overridden with TGFX_TILE_PERF_LOG_PATH or the path argument. Logging stays compiled in and a
- * disabled log only costs one flag check per frame and per task.
+ * Temporary performance log of the tiled renderer, printed through LOGI so it shows up in the
+ * console. Switched by TILE_PERF_LOG_ENABLED; while it is false every call returns immediately and
+ * the compiler removes the work around it.
  */
 class TilePerformanceLog {
  public:
   /**
-   * Returns true when the log is enabled. The environment variables are read once, on the first
-   * call, so a later change to them has no effect.
+   * Returns true when the log is enabled.
    */
   static bool Enabled();
-
-  /**
-   * Starts or stops the log. Enabling opens the file in append mode, creating its directory when
-   * needed; a file that cannot be opened leaves the log disabled. An empty path keeps the current
-   * path, or the default when the log was never enabled before.
-   * @param enabled true to start writing, false to close the current file.
-   * @param path the file to append to, or empty for the default.
-   */
-  static void SetEnabled(bool enabled, const std::string& path = {});
 
   /**
    * Starts the counters of a tiled frame. Does nothing while the log is disabled.
@@ -79,7 +71,7 @@ class TilePerformanceLog {
   static void CancelFrame();
 
   /**
-   * Counts a tile that a frame had to draw, whether the budget made it optional or not.
+   * Counts a tile that a frame has to draw, whether the budget made it optional or not.
    */
   static void CountRequired();
 

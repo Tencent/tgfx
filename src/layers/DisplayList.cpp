@@ -704,10 +704,6 @@ void DisplayList::setMaxTileCount(int count) {
   totalTileCount = 0;
 }
 
-void DisplayList::SetTilePerformanceLog(bool enabled, const std::string& path) {
-  TilePerformanceLog::SetEnabled(enabled, path);
-}
-
 void DisplayList::setBackgroundColor(const Color& color) {
   if (_backgroundColor == color) {
     return;
