@@ -66,18 +66,18 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying ellipseRadii;
   Varying coverageVar;
   if (aaType == AAType::Coverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
-    ellipseRadii = varyingHandler->addVarying("EllipseRadii", SLType::Float2);
+    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
+    ellipseRadii = varyingHandler->addVarying("EllipseRadii", Float2{});
   }
 
-  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", SLType::Float2);
+  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", Float2{});
 
   Value<Float4> colorUniformValue = {};
   Varying colorVar = {};
   if (commonColor.has_value()) {
     colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
-    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, Float4{});
   }
 
   // The IR route: the same varyings and the coverage call as SSA values, so the SPIR-V path

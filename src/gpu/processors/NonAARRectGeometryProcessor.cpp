@@ -64,24 +64,24 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   if (commonColor.has_value()) {
     colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
-    colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
+    colorVarying = varyingHandler->addVarying(COLOR, Float4{});
   }
 
   // Output position using RTAdjust uniform
 
   // Pass local coordinates to fragment shader
-  auto localCoordVarying = varyingHandler->addVarying("localCoord", SLType::Float2);
+  auto localCoordVarying = varyingHandler->addVarying("localCoord", Float2{});
 
   // Pass radii to fragment shader
-  auto radiiVarying = varyingHandler->addVarying("radii", SLType::Float2);
+  auto radiiVarying = varyingHandler->addVarying("radii", Float2{});
 
   // Pass rect bounds to fragment shader
-  auto boundsVarying = varyingHandler->addVarying("rectBounds", SLType::Float4);
+  auto boundsVarying = varyingHandler->addVarying("rectBounds", Float4{});
 
   // Pass stroke width to fragment shader (stroke mode only)
   Varying strokeWidthVarying;
   if (stroke) {
-    strokeWidthVarying = varyingHandler->addVarying("strokeWidth", SLType::Float2);
+    strokeWidthVarying = varyingHandler->addVarying("strokeWidth", Float2{});
   }
 
   // Emit transforms using position as UV coordinates.

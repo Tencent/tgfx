@@ -54,7 +54,7 @@ void HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   auto vertexParams = FVertexParameters::declare(args.irBuilder);
   auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
   const auto matrixUniform = vertexParams.Matrix.id();
-  auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", SLType::Float4);
+  auto edgeVarying = varyingHandler->addVarying("HairQuadEdge", Float4{});
   // The coverage scale registers before the transform walk, the same position the retired
   // EnsureUniforms call held, so the uniform block order stays put.
   const auto coverageScaleValue = fragmentParams.coverageScale;

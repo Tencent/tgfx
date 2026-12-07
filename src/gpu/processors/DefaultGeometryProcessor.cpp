@@ -61,7 +61,7 @@ void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
 
   if (aa == AAType::Coverage) {
-    auto coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
+    auto coverageVar = varyingHandler->addVarying("Coverage", Float1{});
     ctx.varyingFrom(coverageVar, ShaderVar(coverage));
     ctx.toFragment();
     ctx.outCoverage(ctx.varyingValue(coverageVar));

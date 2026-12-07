@@ -73,13 +73,13 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
+    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
   }
 
   // Color: per-instance color or opaque white (overridden by shader FP).
   Varying colorVar = {};
   if (hasColors) {
-    colorVar = varyingHandler->addVarying("InstanceColor", SLType::Float4);
+    colorVar = varyingHandler->addVarying("InstanceColor", Float4{});
   }
 
   // The IR route: both matrix steps (local and the offset-shifted device position) and every

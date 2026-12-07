@@ -64,12 +64,12 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
 
   auto& ctx = args.ctx;
   auto vertexParams = FVertexParameters::declare(ctx.ir);
-  auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
+  auto samplerVarying = varyingHandler->addVarying("textureCoords", Float2{});
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
+    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
   }
 
   Varying colorVar = {};
@@ -77,7 +77,7 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   if (commonColor.has_value()) {
     colorValue = FFragmentParameters::declare(ctx.ir).Color;
   } else {
-    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, Float4{});
   }
   auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);

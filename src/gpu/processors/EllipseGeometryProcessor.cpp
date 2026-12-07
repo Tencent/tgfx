@@ -54,9 +54,9 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // emit attributes
 
-  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", SLType::Float2);
+  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", Float2{});
 
-  auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", SLType::Float4);
+  auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", Float4{});
 
   // setup pass through color
   Value<Float4> colorUniformValue = {};
@@ -64,7 +64,7 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   if (commonColor.has_value()) {
     colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
-    colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
+    colorVarying = varyingHandler->addVarying(COLOR, Float4{});
   }
 
   // Setup position

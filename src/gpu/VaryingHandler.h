@@ -19,6 +19,7 @@
 #pragma once
 
 #include <string>
+#include "gpu/emit/OpValue.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/SLType.h"
 #include "gpu/ir/ProgramIR.h"
@@ -62,6 +63,18 @@ class VaryingHandler {
   }
 
   Varying addVarying(const std::string& name, SLType type, bool isFlat = false);
+
+  /// The same declaration with the width stated by the call site, so a processor names the shape
+  /// it wants instead of the IR enum that carries it.
+  Varying addVarying(const std::string& name, Float1, bool isFlat = false) {
+    return addVarying(name, SLType::Float, isFlat);
+  }
+  Varying addVarying(const std::string& name, Float2, bool isFlat = false) {
+    return addVarying(name, SLType::Float2, isFlat);
+  }
+  Varying addVarying(const std::string& name, Float4, bool isFlat = false) {
+    return addVarying(name, SLType::Float4, isFlat);
+  }
 
  private:
   // This is not owned by the class

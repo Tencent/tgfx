@@ -56,7 +56,7 @@ void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   auto fragmentParams = FFragmentParameters::declare(args.irBuilder);
   const auto matrixUniform = vertexParams.Matrix.id();
   // The position's transform lives in the IR block below; the text path is gone.
-  auto edgeVarying = varyingHandler->addVarying("EdgeDistance", SLType::Float);
+  auto edgeVarying = varyingHandler->addVarying("EdgeDistance", Float1{});
   // The coverage scale registers before the transform walk, the same position the retired
   // EnsureUniforms call held, so the uniform block order stays put.
   const auto coverageScaleValue = fragmentParams.coverageScale;

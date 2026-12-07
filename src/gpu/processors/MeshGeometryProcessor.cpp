@@ -74,7 +74,7 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying texCoordVar = {};
   if (hasTexCoords) {
     // User provided texCoords, pass them through
-    texCoordVar = varyingHandler->addVarying("TexCoord", SLType::Float2);
+    texCoordVar = varyingHandler->addVarying("TexCoord", Float2{});
     emitTransforms(args, args.ctx.coordAttribute(ShaderVar(texCoord)));
   } else {
     // No user texCoords, use position with uvMatrix (like DefaultGeometryProcessor)
@@ -84,7 +84,7 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   Value<Float4> colorUniformValue = {};
   Varying colorVar = {};
   if (hasColors) {
-    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, Float4{});
   } else {
     colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   }
@@ -92,7 +92,7 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   // Handle coverage for anti-aliasing
   Varying coverageVar = {};
   if (hasCoverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
+    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
   }
 
   // The IR route: the transformed position and every optional varying as SSA values.

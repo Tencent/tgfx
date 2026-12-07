@@ -58,15 +58,15 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // Emit attributes
 
-  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", SLType::Float2);
+  auto ellipseOffsets = varyingHandler->addVarying("EllipseOffsets", Float2{});
 
-  auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", SLType::Float4);
+  auto ellipseRadii = varyingHandler->addVarying("EllipseRadii", Float4{});
 
-  auto edgeDist = varyingHandler->addVarying("EdgeDist", SLType::Float2);
+  auto edgeDist = varyingHandler->addVarying("EdgeDist", Float2{});
 
   Varying strokeWidthVarying;
   if (stroke) {
-    strokeWidthVarying = varyingHandler->addVarying("StrokeWidth", SLType::Float2);
+    strokeWidthVarying = varyingHandler->addVarying("StrokeWidth", Float2{});
   }
 
   // Setup pass through color
@@ -75,7 +75,7 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   if (commonColor.has_value()) {
     colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color;
   } else {
-    colorVarying = varyingHandler->addVarying(COLOR, SLType::Float4);
+    colorVarying = varyingHandler->addVarying(COLOR, Float4{});
   }
 
   // Setup position

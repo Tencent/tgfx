@@ -76,13 +76,13 @@ void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   Varying colorVar = {};
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {
-    coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
+    coverageVar = varyingHandler->addVarying("Coverage", Float1{});
   }
 
   if (commonColor.has_value()) {
     colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
   } else {
-    colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
+    colorVar = varyingHandler->addVarying(COLOR, Float4{});
   }
 
   // The IR route: the same varyings and outputs as SSA values, so the SPIR-V path serves this
