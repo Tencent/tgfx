@@ -62,21 +62,20 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   auto varyingHandler = args.varyingHandler;
   auto programBuilder = args.programBuilder;
 
-  ValueID atlasUniform = INVALID_VALUE_ID;
-  { atlasUniform = FVertexParameters::declare(args.irBuilder).atlasSizeInv.id(); }
-
+  auto& ctx = args.ctx;
+  auto vertexParams = FVertexParameters::declare(ctx.ir);
   auto samplerVarying = varyingHandler->addVarying("textureCoords", SLType::Float2);
-  emitTransforms(args, args.ctx.coordAttribute(ShaderVar(position)));
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
 
   Varying coverageVar = {};
   if (aa == AAType::Coverage) {
     coverageVar = varyingHandler->addVarying("Coverage", SLType::Float);
   }
 
-  ValueID colorUniformValue = INVALID_VALUE_ID;
   Varying colorVar = {};
+  auto colorValue = Value<Float4>();
   if (commonColor.has_value()) {
-    colorUniformValue = FFragmentParameters::declare(args.irBuilder).Color.id();
+    colorValue = FFragmentParameters::declare(ctx.ir).Color;
   } else {
     colorVar = varyingHandler->addVarying(COLOR, SLType::Float4);
   }
@@ -87,18 +86,10 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The IR route: the atlas coordinate multiply, the texture read and the two text operators as
   // SSA values. The finalize step pulls the operator function sources the IR references.
-  auto ir = args.irBuilder;
   // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
-  const auto atlasValue = atlasUniform;
-  const auto maskCoordValue = ir->FindValue(maskCoord.name());
-  if (maskCoordValue == INVALID_VALUE_ID) {
-    ir->MarkFailed("the atlas text mask coordinate has no attribute value");
-    return;
-  }
-  const auto atlasCoord = Mul(ir, maskCoordValue, atlasValue);
-  const auto textureCoordsVarying =
-      ir->AddVarying({samplerVarying.name(), SLType::Float2, Precision::High, 0, false});
-  ir->StoreVarying({textureCoordsVarying, ""}, atlasCoord);
+  const auto atlasCoord = ctx.attribute2(ShaderVar(maskCoord)) * vertexParams.atlasSizeInv;
+  const auto textureCoordsVarying = ctx.varying2("textureCoords");
+  ctx.ir->StoreVarying({textureCoordsVarying.id(), ""}, atlasCoord.id());
   if (aa == AAType::Coverage) {
     emitVaryingIR(args, coverageVar, ShaderVar(coverage));
   }
@@ -106,29 +97,13 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     emitVaryingIR(args, colorVar, ShaderVar(color));
   }
   emitPositionIR(args, ShaderVar(position));
-  args.emit.toFragment();
-  if (commonColor.has_value()) {
-    const auto colorValue = colorUniformValue;
-    args.emit.outColor(Value<Float4>::Make(ir, colorValue));
-  } else {
-    const auto colorValue = colorVar.value();
-    args.emit.outColor(Value<Float4>::Make(ir, colorValue));
-  }
-  const auto samplerVariableName = programBuilder->samplerVariable(samplerHandle).name();
-  const auto samplerValue = ir->FindValue(samplerVariableName);
-  if (samplerValue != INVALID_VALUE_ID) {
-    const auto textureCoordsIn = samplerVarying.value();
-    // The atlas is a mask, so the read carries its sampler's own channel swizzle.
-    const auto textTexel =
-        ApplyReadSwizzle(ir, ir->CreateTextureSample(samplerValue, textureCoordsIn, "textTexel"),
-                         programBuilder->samplerSwizzle(samplerHandle));
-    const auto textCoverage =
-        TextCoverageFromAlphaOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
-    args.emit.outCoverage4(Value<Float4>::Make(ir, textCoverage));
-    if (!textureView->isAlphaOnly()) {
-      const auto textColor = TextColorUnpremulOp::Emit(ir, Value<Float4>::Make(ir, textTexel)).id();
-      args.emit.outColor(Value<Float4>::Make(ir, textColor));
-    }
+  ctx.toFragment();
+  ctx.out(colorValue.valid() ? colorValue : ctx.varying4(COLOR));
+  // The atlas is a mask, so the read carries its sampler's own channel swizzle.
+  const auto textTexel = ctx.read(samplerHandle, textureCoordsVarying);
+  ctx.outCoverage4(TextCoverageFromAlphaOp::Emit(ctx.ir, textTexel));
+  if (!textureView->isAlphaOnly()) {
+    ctx.out(TextColorUnpremulOp::Emit(ctx.ir, textTexel));
   }
 }
 

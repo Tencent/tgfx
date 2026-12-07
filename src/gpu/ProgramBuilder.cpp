@@ -410,6 +410,9 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
     args.ctx.programBuilder = this;
     args.ctx.rawColorOutput = args.colorOutput;
     args.ctx.rawCoverageOutput = args.coverageOutput;
+    // A geometry processor may sample: makeSampler registers into these tables, and the context
+    // reads the value the handle resolves to.
+    args.ctx.rawSamplerValues = &samplerValues;
   }
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.

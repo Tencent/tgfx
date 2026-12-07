@@ -415,11 +415,14 @@ void ShaderCtx::out(Value<Float4> color) const {
   if (ir == nullptr) {
     return;
   }
-  if (rawOutput == INVALID_VALUE_ID) {
+  // A fragment or xfer stage names its one output; a geometry stage writes its color output, which
+  // the program builder minted before the emission ran.
+  const auto target = rawOutput != INVALID_VALUE_ID ? rawOutput : rawColorOutput;
+  if (target == INVALID_VALUE_ID) {
     ir->ReportMissing("output value");
     return;
   }
-  ir->StoreOutput(rawOutput, color);
+  ir->StoreOutput(target, color);
 }
 
 void ShaderCtx::outCoverage(Value<Float1> coverage) const {
