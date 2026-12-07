@@ -215,7 +215,7 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     const BlendTerms terms{primary, secondary, dst, oneVec, zeroVec};
     const auto srcWithCoeff = ApplyBlendFactor(terms, primary, formula.srcFactor());
     const auto dstWithCoeff = ApplyBlendFactor(terms, dst, formula.dstFactor());
-    if (srcWithCoeff.id() == INVALID_VALUE_ID || dstWithCoeff.id() == INVALID_VALUE_ID) {
+    if (!srcWithCoeff.valid() || !dstWithCoeff.valid()) {
       args.irBuilder->ReportMissing("blend coefficient value");
       return;
     }
@@ -253,7 +253,7 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
     }
 #undef EMIT_SEP_CASE
   }
-  if (blended.id() == INVALID_VALUE_ID) {
+  if (!blended.valid()) {
     ir->MarkFailed("the porter-duff blend mode has no XpBlend operator");
     return;
   }

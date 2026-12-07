@@ -184,10 +184,10 @@ void GaussianBlur1DFragmentProcessor::emitCode(EmitArgs& args) const {
   // carries (repeat, mirror, mipmap, border) applies per tap without this parent knowing about
   // it.
   const auto baseCoord = childCoord2D(0, 0, args);
-  if (baseCoord.id() != INVALID_VALUE_ID) {
+  if (baseCoord.valid()) {
     const auto sum = emitWeightedTapLoop(ir, baseCoord, p.tapStep, p.tapRadius, p.kernelSlot,
                                          TapChildEvaluator{this, &args, 0, "blurTapChild"});
-    if (sum.id() != INVALID_VALUE_ID) {
+    if (sum.valid()) {
       e.out(sum);
       return;
     }

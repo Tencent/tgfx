@@ -342,8 +342,8 @@ Value<Float2> ScaledByDimensions(Value<Float2> coord, Value<Float2> dimensions,
 
 // One tap of the tiled read. It goes through the IR sample node, which picks the 2D, rectangle or
 // external reader from the sampler value's own type: no other tiled step names a sampler type.
-Value<Float4> TiledTap(ProgramIRBuilder* ir, ValueID sampler, Value<Float2> coord) {
-  return Value<Float4>::Make(ir, ir->CreateTextureSample(sampler, coord.id(), "tiledTap"));
+Value<Float4> TiledTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2> coord) {
+  return ctx.read(sampler, coord);
 }
 }  // namespace
 
@@ -555,7 +555,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
   }
   auto texCoord = e.perspCoord(0);
   const auto overrideCoord = e.coordOverride();
-  if (overrideCoord.id() != INVALID_VALUE_ID) {
+  if (overrideCoord.valid()) {
     texCoord = overrideCoord;
   }
   Sampling sampling(textureView, samplerState, subset);
@@ -591,6 +591,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
         sampling.shaderModeX == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
     const bool borderNearestY =
         sampling.shaderModeY == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
+    auto& ctx = args.ctx;
     auto ir = e.ir;
     const auto subset =
         ids.subset != INVALID_VALUE_ID ? Value<Float4>::Make(ir, ids.subset) : e.zero();
@@ -601,11 +602,10 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
     // every reader below guards on the flag first.
     auto dimensions = hasDimensions ? Value<Float2>::Make(ir, ids.dimensions) : Value<Float2>();
     if (args.samplerValue(sampler) != INVALID_VALUE_ID) {
-      const auto samplerValue = args.samplerValue(sampler);
       Value<Float4> strictSubset = {};
       if (constraint == SrcRectConstraint::Strict) {
         strictSubset = e.strictSubset();
-        if (strictSubset.id() != INVALID_VALUE_ID && hasDimensions) {
+        if (strictSubset.valid() && hasDimensions) {
           const auto low = strictSubset.xy() / dimensions;
           const auto high = strictSubset.zw() / dimensions;
           strictSubset = e.vec4(low.x(), low.y(), high.x(), high.y());
@@ -627,7 +627,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
       auto clampedY = TiledAxisClampOp::Emit(ir, axisY.x(), Component(clamp, "y"),
                                              Component(clamp, "w"), useClamp[1] ? 1 : 0);
       auto clamped = e.vec2(clampedX, clampedY);
-      if (strictSubset.id() != INVALID_VALUE_ID) {
+      if (strictSubset.valid()) {
         clamped = ClampSubsetOp::Emit(ir, clamped, strictSubset);
       }
       const auto scaled = ScaledByDimensions(clamped, dimensions, hasDimensions);
@@ -645,7 +645,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
       }
       const auto weightX = axisX.z();
       const auto weightY = axisY.z();
-      const auto base = TiledTap(ir, samplerValue, scaled);
+      const auto base = TiledTap(ctx, sampler, scaled);
       auto color = base;
       const auto clampedXValue = clamped.x();
       const auto clampedYValue = clamped.y();
@@ -655,17 +655,17 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
         const auto tapY =
             ScaledByDimensions(e.vec2(clampedXValue, extraY), dimensions, hasDimensions);
         const auto tapXY = ScaledByDimensions(e.vec2(extraX, extraY), dimensions, hasDimensions);
-        color = TiledBlend4Op::Emit(ir, base, TiledTap(ir, samplerValue, tapX),
-                                    TiledTap(ir, samplerValue, tapY),
-                                    TiledTap(ir, samplerValue, tapXY), weightX, weightY);
+        color = TiledBlend4Op::Emit(ir, base, TiledTap(ctx, sampler, tapX),
+                                    TiledTap(ctx, sampler, tapY),
+                                    TiledTap(ctx, sampler, tapXY), weightX, weightY);
       } else if (modeX == kAxisModeMipmapSeam) {
         const auto tapX =
             ScaledByDimensions(e.vec2(extraX, clampedYValue), dimensions, hasDimensions);
-        color = TiledBlend2Op::Emit(ir, base, TiledTap(ir, samplerValue, tapX), weightX);
+        color = TiledBlend2Op::Emit(ir, base, TiledTap(ctx, sampler, tapX), weightX);
       } else if (modeY == kAxisModeMipmapSeam) {
         const auto tapY =
             ScaledByDimensions(e.vec2(clampedXValue, extraY), dimensions, hasDimensions);
-        color = TiledBlend2Op::Emit(ir, base, TiledTap(ir, samplerValue, tapY), weightY);
+        color = TiledBlend2Op::Emit(ir, base, TiledTap(ctx, sampler, tapY), weightY);
       }
       // The seam blend and the linear border read the clamp overshoot.
       const auto errX = axisX.x() - clampedXValue;
@@ -690,16 +690,14 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
         // this one place still wraps the raw sampler id.
         const auto samplerType = args.programBuilder->samplerVariable(sampler).type();
         if (samplerType == SLType::Texture2DRectSampler) {
-          color =
-              TiledRepeatBlendRectOp::Emit(ir, Value<Texture2DRect>::Make(ir, samplerValue), color,
-                                           scaled, repeatCoord, errX, errY, repeatOnX, repeatOnY);
+          color = TiledRepeatBlendRectOp::Emit(ir, ctx.samplerRect(0), color, scaled, repeatCoord,
+                                               errX, errY, repeatOnX, repeatOnY);
         } else if (samplerType == SLType::TextureExternalSampler) {
-          color = TiledRepeatBlendExternalOp::Emit(
-              ir, Value<TextureExternal>::Make(ir, samplerValue), color, scaled, repeatCoord, errX,
-              errY, repeatOnX, repeatOnY);
+          color = TiledRepeatBlendExternalOp::Emit(ir, ctx.samplerExternal(0), color, scaled,
+                                                  repeatCoord, errX, errY, repeatOnX, repeatOnY);
         } else {
-          color = TiledRepeatBlendOp::Emit(ir, Value<Texture2D>::Make(ir, samplerValue), color,
-                                           scaled, repeatCoord, errX, errY, repeatOnX, repeatOnY);
+          color = TiledRepeatBlendOp::Emit(ir, ctx.sampler(0), color, scaled, repeatCoord, errX,
+                                           errY, repeatOnX, repeatOnY);
         }
       }
       if (borderLinearX || borderLinearY) {
@@ -714,7 +712,7 @@ void TiledTextureEffect::emitCode(EmitArgs& args) const {
           ir, ApplyReadSwizzle(ir, color.id(), args.programBuilder->samplerSwizzle(sampler)));
     }
   }
-  if (textureValue.id() != INVALID_VALUE_ID) {
+  if (textureValue.valid()) {
     // A top-level emission has no input value: the text route multiplies by the literal
     // vec4(1.0), so the IR falls back to the same constant instead of skipping the output.
     const auto input = e.inputOrWhite();

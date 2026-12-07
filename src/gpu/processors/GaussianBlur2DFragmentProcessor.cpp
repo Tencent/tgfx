@@ -120,14 +120,14 @@ void GaussianBlur2DFragmentProcessor::emitCode(EmitArgs& args) const {
   // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
   // origin alone is a constant, so a loop based on it would sample one texel everywhere.
   const auto childCoord = childCoord2D(0, 0, args);
-  if (childCoord.id() == INVALID_VALUE_ID) {
+  if (!childCoord.valid()) {
     return;
   }
   const auto baseCoord = childCoord + p.Origin;
   const auto sum =
       emitWeightedTapLoop2D(ir, p.RadiusX, p.RadiusY, p.StepX, p.StepY, baseCoord, p.KernelX,
                             p.KernelY, TapChildEvaluator{this, &args, 0, "blur2DTapChild"});
-  if (sum.id() != INVALID_VALUE_ID) {
+  if (sum.valid()) {
     e.out(sum);
     return;
   }
