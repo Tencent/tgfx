@@ -1394,7 +1394,7 @@ static size_t RenderAndCountDeepTreeTiles(Context* context) {
   return count;
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, NoFallbackScaleLimitKeepsDeepTreeLevels) {
+TGFX_TEST_PRIVATE(TilePoolTest, DefaultFallbackScaleKeepsLPlusOne) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);

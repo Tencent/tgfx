@@ -412,8 +412,9 @@ class DisplayList {
   int _maxTilesRefinedPerFrame = 5;
   float _tileBudgetTimeMs = 5.0f;
   int _tileBudgetRTSwitches = 250;
-  // Kept for a future fallback cap. 0 keeps the whole L..L+3 window and is the current default.
-  float _minFallbackScale = 0.0f;
+  // Caps the coarsest fallback at level 6 (raster scale 1/64). At the 3.125% minimum zoom this
+  // allows L+1, at 5.2% it allows L+2, and L+3 is never used below 12.5%.
+  float _minFallbackScale = 0.015625f;
   // Frames in a row that had optional tiles other than base tiles but drew none of them.
   int budgetStarveFrames = 0;
   // Last measured cost of a base tile by tree level: milliseconds and render target switches.
