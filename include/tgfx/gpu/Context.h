@@ -163,15 +163,18 @@ class Context {
   /**
    * Submit the provided recording object to the GPU for execution. The recording must have been
    * created by this context via a call to Context::flush(). Window frames of each batch are
-   * presented after its commands. If the syncCpu flag is true, this function will return once the
-   * gpu has finished with all submitted work.
+   * presented after its commands. If a command encoder cannot be created, the batch is discarded
+   * without presentation. If syncCpu is true, this function returns once the GPU has finished
+   * all submitted work.
+   * @param recording The recording to submit, which also submits earlier pending batches in order.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
    */
   void submit(std::unique_ptr<Recording> recording, bool syncCpu = false);
 
   /**
-   * Call to ensure all drawing to the context has been flushed and submitted to the underlying 3D
-   * API. This is equivalent to calling Context::flush() followed by Context::submit().
-   * Returns false if there are no pending drawing operations and nothing was flushed to the GPU.
+   * Flushes pending drawing operations and submits the resulting batch to the GPU. Returns false
+   * if there are no pending operations or the resulting batch could not be encoded.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
    */
   bool flushAndSubmit(bool syncCpu = false);
 
@@ -203,6 +206,7 @@ class Context {
 
  private:
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
+  bool submitRecording(const Recording* recording, bool syncCpu);
 
   Device* _device = nullptr;
   GPU* _gpu = nullptr;

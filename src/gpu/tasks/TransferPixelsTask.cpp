@@ -21,8 +21,10 @@
 namespace tgfx {
 TransferPixelsTask::TransferPixelsTask(BlockAllocator* allocator,
                                        std::shared_ptr<RenderTargetProxy> source,
-                                       const Rect& srcRect, std::shared_ptr<GPUBufferProxy> dest)
-    : RenderTask(allocator), source(std::move(source)), srcRect(srcRect), dest(std::move(dest)) {
+                                       const Rect& srcRect, std::shared_ptr<GPUBufferProxy> dest,
+                                       size_t bufferSize)
+    : RenderTask(allocator), source(std::move(source)), srcRect(srcRect), dest(std::move(dest)),
+      bufferSize(bufferSize) {
 }
 
 void TransferPixelsTask::execute(CommandEncoder* encoder) {
@@ -31,12 +33,16 @@ void TransferPixelsTask::execute(CommandEncoder* encoder) {
     LOGE("TransferPixelsTask::execute() Failed to get the source render target!");
     return;
   }
-  auto readbackBuffer = dest->getBuffer();
+  auto readbackBuffer =
+      BufferResource::FindOrCreate(dest->getContext(), bufferSize, GPUBufferUsage::READBACK);
   if (readbackBuffer == nullptr) {
-    LOGE("TransferPixelsTask::execute() Failed to get the dest readback buffer!");
+    LOGE("TransferPixelsTask::execute() Failed to create the readback buffer!");
     return;
   }
-  encoder->copyTextureToBuffer(renderTarget->getSampleTexture(), srcRect,
-                               readbackBuffer->gpuBuffer());
+  auto buffer = readbackBuffer->gpuBuffer();
+  // An abandoned readback may leave a recycled buffer mapped.
+  buffer->unmap();
+  encoder->copyTextureToBuffer(renderTarget->getSampleTexture(), srcRect, std::move(buffer));
+  dest->resource = std::move(readbackBuffer);
 }
 }  // namespace tgfx
