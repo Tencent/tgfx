@@ -75,7 +75,7 @@ class Context3DCompositor {
   const std::vector<const DrawPolygon3D*>& prepareTraversal();
 
   /**
-   * Draws a single fragment (returned by prepareTraversal) with its supplied raster image.
+   * Draws a single fragment, either returned by prepareTraversal() or reused from a render cache.
    * @param points Fragment points in this pass's compositor space.
    * @param matrix This pass's local-to-compositor transform.
    * @param rasterBounds Layer-local rect covered by the supplied raster image.

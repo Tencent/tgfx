@@ -233,8 +233,8 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
   layerImages.reserve(_pendingNodes.size());
   // Pre-compute each pending layer's local→world matrix in this context's world space (== outer
   // canvas-local for the top 3D context; == enclosing leaf's local for a nested 3D context).
-  // This is exactly node.transform; the polygon's matrix has been remapped into compositor pixel
-  // space and is the wrong basis for the bgSource.
+  // This is exactly node.transform; the compositor-space fragment matrix is the wrong basis for
+  // the bgSource.
   std::unordered_map<Layer*, Matrix> layerLocalToWorld;
   std::unordered_map<Layer*, bool> layerHasBackgroundStyle;
   layerLocalToWorld.reserve(_pendingNodes.size());
