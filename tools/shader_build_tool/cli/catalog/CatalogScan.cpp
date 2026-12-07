@@ -11,94 +11,166 @@
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
 //  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
-//  either express or implied. See the license for the specific language governing permissions
-//  and limitations under the license.
+//  either express or implied. See the License for the specific language governing permissions
+//  and limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/catalog/CatalogScan.h"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 #include "cli/catalog/CatalogAnnotations.h"
-#include "cli/catalog/CatalogScan.h"
 
 namespace tgfx {
+namespace {
+
+namespace fs = std::filesystem;
+
+/// Reads one annotated source into an entry and appends it. A name the catalog already carries is
+/// reported as a duplicate: two sources cannot define one function.
+bool AppendCatalogFile(const fs::path& path, const std::string& shaderDir,
+                       std::vector<CatalogEntry>* entries, std::string* error) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file.is_open()) {
+    *error = "cannot read " + path.string();
+    return false;
+  }
+  std::ostringstream buffer;
+  buffer << file.rdbuf();
+  CatalogEntry entry = {};
+  std::error_code relativeError = {};
+  entry.path = fs::relative(path, fs::path(shaderDir), relativeError).generic_string();
+  if (relativeError) {
+    *error = "cannot make " + path.string() + " relative to " + shaderDir + ": " +
+             relativeError.message();
+    return false;
+  }
+  std::string parseError = {};
+  if (!ParseAnnotatedFunction(buffer.str(), &entry, &parseError)) {
+    *error = path.string() + ": " + parseError;
+    return false;
+  }
+  for (const auto& existing : *entries) {
+    if (existing.name == entry.name) {
+      *error = "duplicate function " + entry.name + " (" + path.string() + ")";
+      return false;
+    }
+  }
+  entries->push_back(std::move(entry));
+  return true;
+}
+
+bool EntryNameLess(const CatalogEntry& left, const CatalogEntry& right) {
+  return left.name < right.name;
+}
+
+/// Depth-first walk of the requirement graph that reports the first cycle it closes.
+class RequirementCycleCheck {
+ public:
+  /// Visits every entry; returns false with the cycle named in error.
+  bool run(const std::vector<CatalogEntry>& entries, std::string* error) {
+    states.assign(entries.size(), 0);
+    for (size_t index = 0; index < entries.size(); ++index) {
+      if (!visit(index, entries, error)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+ private:
+  bool visit(size_t index, const std::vector<CatalogEntry>& entries, std::string* error) {
+    if (states[index] == 1) {
+      return true;
+    }
+    if (states[index] == -1) {
+      *error = "requirement cycle through " + entries[index].name;
+      return false;
+    }
+    states[index] = -1;
+    for (const auto& required : entries[index].requires) {
+      for (size_t other = 0; other < entries.size(); ++other) {
+        if (entries[other].name == required && !visit(other, entries, error)) {
+          return false;
+        }
+      }
+    }
+    states[index] = 1;
+    return true;
+  }
+
+  // 0 is unvisited, -1 is on the current path, 1 is done.
+  std::vector<int> states = {};
+};
+
+}  // namespace
 
 bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntry>* collected,
                            std::string* error) {
-  namespace fs = std::filesystem;
   if (collected == nullptr || error == nullptr) {
     return false;
   }
+  // Every file system call reports through an error code: a throwing overload would skip the
+  // tool's error channel and end the process with no message at all.
+  std::error_code scanError = {};
   const fs::path root = fs::path(shaderDir) / "fn";
-  if (!fs::exists(root)) {
+  const bool hasRoot = fs::exists(root, scanError);
+  if (scanError) {
+    *error = "cannot inspect " + root.string() + ": " + scanError.message();
+    return false;
+  }
+  if (!hasRoot) {
     *error = "no fn directory under " + shaderDir;
     return false;
   }
   // The geometry directory carries per-pixel edge-coverage formulas beside the vertex-side
   // layouts the printers append as plain text; only the coverage files join the scan, by name.
-  const fs::path geometryRoot = fs::path(shaderDir) / "geometry";
   std::vector<CatalogEntry> entries = {};
-  for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator();
-       ++it) {
-    if (!it->is_regular_file()) {
+  auto files = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied,
+                                                scanError);
+  for (; !scanError && files != fs::recursive_directory_iterator(); files.increment(scanError)) {
+    std::error_code kindError = {};
+    if (!files->is_regular_file(kindError)) {
       continue;
     }
-    std::ifstream file(it->path(), std::ios::binary);
-    if (!file.is_open()) {
-      *error = "cannot read " + it->path().string();
+    if (!AppendCatalogFile(files->path(), shaderDir, &entries, error)) {
       return false;
     }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    CatalogEntry entry = {};
-    entry.path = fs::relative(it->path(), shaderDir).generic_string();
-    std::string parseError;
-    if (!ParseAnnotatedFunction(buffer.str(), &entry, &parseError)) {
-      *error = it->path().string() + ": " + parseError;
-      return false;
-    }
-    for (const auto& existing : entries) {
-      if (existing.name == entry.name) {
-        *error = "duplicate function " + entry.name + " (" + it->path().string() + ")";
-        return false;
-      }
-    }
-    entries.push_back(std::move(entry));
   }
-  if (fs::exists(geometryRoot)) {
-    for (auto it = fs::directory_iterator(geometryRoot); it != fs::directory_iterator(); ++it) {
-      if (!it->is_regular_file() ||
-          it->path().filename().string().rfind("_coverage.inc") == std::string::npos) {
+  if (scanError) {
+    *error = "cannot scan " + root.string() + ": " + scanError.message();
+    return false;
+  }
+  const fs::path geometryRoot = fs::path(shaderDir) / "geometry";
+  std::error_code geometryError = {};
+  const bool hasGeometry = fs::exists(geometryRoot, geometryError);
+  if (geometryError) {
+    *error = "cannot inspect " + geometryRoot.string() + ": " + geometryError.message();
+    return false;
+  }
+  if (hasGeometry) {
+    auto coverages = fs::directory_iterator(
+        geometryRoot, fs::directory_options::skip_permission_denied, scanError);
+    for (; !scanError && coverages != fs::directory_iterator(); coverages.increment(scanError)) {
+      std::error_code kindError = {};
+      if (!coverages->is_regular_file(kindError) ||
+          coverages->path().filename().string().rfind("_coverage.inc") == std::string::npos) {
         continue;
       }
-      std::ifstream file(it->path(), std::ios::binary);
-      if (!file.is_open()) {
-        *error = "cannot read " + it->path().string();
+      if (!AppendCatalogFile(coverages->path(), shaderDir, &entries, error)) {
         return false;
       }
-      std::ostringstream buffer;
-      buffer << file.rdbuf();
-      CatalogEntry entry = {};
-      entry.path = fs::relative(it->path(), shaderDir).generic_string();
-      std::string parseError;
-      if (!ParseAnnotatedFunction(buffer.str(), &entry, &parseError)) {
-        *error = it->path().string() + ": " + parseError;
-        return false;
-      }
-      for (const auto& existing : entries) {
-        if (existing.name == entry.name) {
-          *error = "duplicate function " + entry.name + " (" + it->path().string() + ")";
-          return false;
-        }
-      }
-      entries.push_back(std::move(entry));
+    }
+    if (scanError) {
+      *error = "cannot scan " + geometryRoot.string() + ": " + scanError.message();
+      return false;
     }
   }
   if (entries.empty()) {
@@ -138,37 +210,14 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
     }
     entry.requires.assign(called.begin(), called.end());
   }
-  std::vector<int> state(entries.size(), 0);  // -1 visiting, 1 done
-  std::function<bool(size_t)> visit = [&](size_t index) {
-    if (state[index] == 1) {
-      return true;
-    }
-    if (state[index] == -1) {
-      *error = "requirement cycle through " + entries[index].name;
-      return false;
-    }
-    state[index] = -1;
-    for (const auto& required : entries[index].requires) {
-      for (size_t other = 0; other < entries.size(); ++other) {
-        if (entries[other].name == required && !visit(other)) {
-          return false;
-        }
-      }
-    }
-    state[index] = 1;
-    return true;
-  };
-  for (size_t index = 0; index < entries.size(); ++index) {
-    if (!visit(index)) {
-      return false;
-    }
+  RequirementCycleCheck cycleCheck = {};
+  if (!cycleCheck.run(entries, error)) {
+    return false;
   }
   // The file system decides the iteration order, so every consumer downstream (the sections, the
   // support text, the operator signatures) is ordered by name here instead of by directory entry.
   // Without this the same sources produce different bundle bytes on different machines.
-  std::sort(
-      entries.begin(), entries.end(),
-      [](const CatalogEntry& left, const CatalogEntry& right) { return left.name < right.name; });
+  std::sort(entries.begin(), entries.end(), EntryNameLess);
   *collected = std::move(entries);
   return true;
 }

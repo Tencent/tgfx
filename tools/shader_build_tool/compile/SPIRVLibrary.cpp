@@ -21,8 +21,8 @@
 #include <set>
 #include <unordered_map>
 #include <vector>
-#include "compile/StageCompiler.h"
 #include "compile/GlslTypeTable.h"
+#include "compile/StageCompiler.h"
 #include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
@@ -41,14 +41,14 @@ std::string BuildOperatorWrapperSource(const char* symbol, SLType returnType,
     }
   }
   if (needsLeafSampler) {
-    text += "layout(set = " + std::to_string(TEXTURE_DESCRIPTOR_SET) + ", binding = " +
-            std::to_string(DUMMY_LEAF_SAMPLER_BINDING) + ") uniform sampler2D " +
+    text += "layout(set = " + std::to_string(TEXTURE_DESCRIPTOR_SET) +
+            ", binding = " + std::to_string(DUMMY_LEAF_SAMPLER_BINDING) + ") uniform sampler2D " +
             DUMMY_LEAF_SAMPLER_NAME + ";\n";
   }
   if (needsRectSampler) {
-    text += "layout(set = " + std::to_string(TEXTURE_DESCRIPTOR_SET) + ", binding = " +
-            std::to_string(DUMMY_RECT_SAMPLER_BINDING) + ") uniform sampler2DRect " +
-            DUMMY_RECT_SAMPLER_NAME + ";\n";
+    text += "layout(set = " + std::to_string(TEXTURE_DESCRIPTOR_SET) +
+            ", binding = " + std::to_string(DUMMY_RECT_SAMPLER_BINDING) +
+            ") uniform sampler2DRect " + DUMMY_RECT_SAMPLER_NAME + ";\n";
   }
   for (const auto& include : includeSources) {
     text += include;
@@ -347,9 +347,10 @@ namespace {
 
 // The dummy entry's sampler exists only so the wrapper compiles; the entry is dropped with the
 // export patch and the variable must go with it (a sampler at a fixed binding in every module would
-// collide after linking).
+// collide after linking). The names are the binding contract's, so a renamed dummy cannot survive
+// the drop.
 bool IsDummySamplerName(const std::string& name) {
-  return name == "dummyLeafTex" || name == "dummyDstTex";
+  return name == DUMMY_LEAF_SAMPLER_NAME || name == DUMMY_RECT_SAMPLER_NAME;
 }
 
 std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, std::string* error) {
@@ -435,7 +436,8 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(const std::string& wrapperSource
 }
 
 std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t>& words,
-                                                     const char* functionName, std::string* error) {
+                                                      const char* functionName,
+                                                      std::string* error) {
   if (error == nullptr) {
     return {};
   }

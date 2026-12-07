@@ -256,10 +256,13 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   std::string ops((std::istreambuf_iterator<char>(opsFile)), std::istreambuf_iterator<char>());
   EXPECT_NE(ops.find("struct GlueOp {"), std::string::npos);
   EXPECT_NE(ops.find("static constexpr OperatorID kId = OperatorID::Glue;"), std::string::npos);
-  EXPECT_NE(ops.find("static constexpr char color[] = \"color\";"), std::string::npos);
-  EXPECT_NE(ops.find("static constexpr char mode[] = \"mode\";"), std::string::npos);
-  EXPECT_NE(ops.find("{color, SLType::Float4}"), std::string::npos);
-  EXPECT_NE(ops.find("{mode, SLType::Int}"), std::string::npos);
+  // The header carries no parameter-name table: a processor spells a uniform through its
+  // TGFX_UNIFORM_STRUCT table, and nothing reads per-operator names.
+  EXPECT_EQ(ops.find("static constexpr char color[]"), std::string::npos);
+  EXPECT_EQ(ops.find("kParams"), std::string::npos);
+  // The source reference carries the operator's own line, so a reader opens the file at it.
+  EXPECT_NE(ops.find("/// Source: "), std::string::npos);
+  EXPECT_NE(ops.find("op_glue.inc:1"), std::string::npos);
   EXPECT_NE(ops.find("static Value<Float4> Emit(ProgramIRBuilder* ir, Value<Float4> color, int mode, "
                      "Value<Texture2D> tex)"),
             std::string::npos);

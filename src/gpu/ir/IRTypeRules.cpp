@@ -255,8 +255,11 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error) {
   if (sourceFamily == targetFamily) {
     return Fail(error, "a conversion needs one integer side and one float side");
   }
-  if (TypeWidth(source) != TypeWidth(target)) {
-    return Fail(error, "a conversion needs matching component counts");
+  // The text printers spell a conversion of any width, but the SPIR-V builder emits only the
+  // scalar forms: a vector conversion that passed here would fail on Vulkan at draw time instead
+  // of at build time.
+  if (TypeWidth(source) != 1 || TypeWidth(target) != 1) {
+    return Fail(error, "only a scalar converts between float and int");
   }
   return true;
 }

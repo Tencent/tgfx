@@ -16,14 +16,14 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/SpirvSection.h"
 #include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
-#include "cli/emit/SpirvSection.h"
-#include "compile/SPIRVLibrary.h"
 #include "compile/GlslTypeTable.h"
+#include "compile/SPIRVLibrary.h"
 #include "core/ShaderSources.h"
 
 namespace tgfx {
@@ -64,9 +64,11 @@ bool AppendSpirvSection(const std::string& shaderDir,
                  param.name + "' of type '" + param.type + "', which has no SLType";
         return false;
       }
-      // An external sampler exists on OpenGL ES alone: it has no SPIR-V type, so a Vulkan program
-      // can never call an operator that takes one and the module has nothing to compile.
-      if (type == SLType::TextureExternalSampler) {
+      // An external or rectangle sampler exists on OpenGL alone: it has no SPIR-V type Vulkan
+      // accepts, so a Vulkan program can never call an operator that takes one and the module has
+      // nothing to compile. The other catalogs drop the same operators through
+      // TakesOpenGLOnlySampler.
+      if (type == SLType::TextureExternalSampler || type == SLType::Texture2DRectSampler) {
         unsupported = true;
         break;
       }

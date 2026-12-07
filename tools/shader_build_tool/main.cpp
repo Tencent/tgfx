@@ -25,10 +25,49 @@
 //
 // main.cpp is the only file that knows argv exists; no command or sublayer ever sees it again.
 
+#include <algorithm>
 #include <iostream>
 #include <string>
+#include <vector>
 #include "cli/BuildCommand.h"
 #include "compile/StageCompiler.h"
+
+namespace {
+
+/// Splits the comma-separated --library-languages list and rejects a name the bundle has no
+/// section for, so a typo reports a usage mistake instead of a bundle without that section.
+bool ParseLibraryLanguages(const std::string& text, std::vector<std::string>* languages,
+                           std::string* error) {
+  size_t start = 0;
+  for (;;) {
+    const auto comma = text.find(',', start);
+    const auto end = comma == std::string::npos ? text.size() : comma;
+    auto name = text.substr(start, end - start);
+    const auto first = name.find_first_not_of(" \t");
+    const auto last = name.find_last_not_of(" \t");
+    name = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
+    if (name != "glsl" && name != "msl" && name != "wgsl" && name != "hlsl" && name != "spirv") {
+      *error = "unknown library language '" + name + "' in --library-languages";
+      return false;
+    }
+    languages->push_back(name);
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  if (languages->empty()) {
+    *error = "--library-languages names no language";
+    return false;
+  }
+  return true;
+}
+
+bool HasLanguage(const std::vector<std::string>& languages, const char* name) {
+  return std::find(languages.begin(), languages.end(), name) != languages.end();
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
   tgfx::BuildOptions options;
@@ -42,15 +81,22 @@ int main(int argc, char** argv) {
     tgfx::PrintUsage();
     return 2;
   }
+  std::vector<std::string> languages = {};
+  std::string languageError = {};
+  if (!ParseLibraryLanguages(options.libraryLanguages, &languages, &languageError)) {
+    std::cerr << "ERROR: " << languageError << "\n";
+    tgfx::PrintUsage();
+    return 2;
+  }
   std::string bundleError;
-  const bool withMSL = options.libraryLanguages.find("msl") != std::string::npos;
-  const bool withWgsl = options.libraryLanguages.find("wgsl") != std::string::npos;
-  const bool withHlsl = options.libraryLanguages.find("hlsl") != std::string::npos;
-  const bool withSpirv = options.libraryLanguages.find("spirv") != std::string::npos;
+  const bool withMSL = HasLanguage(languages, "msl");
+  const bool withWgsl = HasLanguage(languages, "wgsl");
+  const bool withHlsl = HasLanguage(languages, "hlsl");
+  const bool withSpirv = HasLanguage(languages, "spirv");
   tgfx::StageCompiler stageCompiler;
   if (!tgfx::WriteShaderLibraryBundle(options.shaderDir, options.libraryBundlePath,
-                                     (withMSL || withWgsl || withHlsl) ? &stageCompiler : nullptr,
-                                     withWgsl, withHlsl, withSpirv, &bundleError)) {
+                                      (withMSL || withWgsl || withHlsl) ? &stageCompiler : nullptr,
+                                      withWgsl, withHlsl, withSpirv, &bundleError)) {
     std::cerr << "ERROR: " << bundleError << "\n";
     return 1;
   }

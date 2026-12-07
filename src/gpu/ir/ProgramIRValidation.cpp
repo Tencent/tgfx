@@ -37,6 +37,19 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
     }
   }
   for (const auto& uniform : interface.uniforms) {
+    if (uniform.type == SLType::Float3 || uniform.type == SLType::Int3) {
+      // std140 packs the next member right behind a vec3, at +12; MSL and WGSL give float3 an
+      // alignment of 16 and start the member at +16, so the CPU upload would land four bytes
+      // early on Metal and WebGPU. HLSL can pin the offset; these two languages cannot.
+      for (const auto& next : interface.uniforms) {
+        if (next.stage == uniform.stage && next.offset == uniform.offset + 12) {
+          *error = "uniform '" + uniform.name +
+                   "' is a vec3 with its next member packed at +12, which Metal and WebGPU place "
+                   "at +16";
+          return false;
+        }
+      }
+    }
     if (uniform.count < 2) {
       continue;
     }
