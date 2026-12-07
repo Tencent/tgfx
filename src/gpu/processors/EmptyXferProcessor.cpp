@@ -18,7 +18,6 @@
 
 #include "EmptyXferProcessor.h"
 #include "gpu/emit/ProgramIREmit.h"
-#include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
 

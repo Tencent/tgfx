@@ -135,9 +135,7 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args, Value<Float
     // The fallback is the transform matrix itself; only the uv-less case registers its own.
     auto matrix = transformMatrix;
     if (uvCoord.empty()) {
-      matrix = Value<Float3x3>::Make(
-          args.irBuilder,
-          args.irBuilder->AddOpUniform(TEX_SUBSET_MATRIX, SLType::Float3x3, ShaderStage::Vertex));
+      matrix = args.ctx.vertexUniform3x3(TEX_SUBSET_MATRIX);
     }
     const auto subsetValue = args.ctx.attribute4(ShaderVar(subset));
     if (!subsetValue.valid()) {

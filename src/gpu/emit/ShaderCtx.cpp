@@ -48,6 +48,13 @@ Value<Float4> ShaderCtx::uniform4(const std::string& name) const {
   return Value<Float4>::Make(ir, value);
 }
 
+Value<Float3x3> ShaderCtx::vertexUniform3x3(const std::string& name) const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float3x3>::Make(ir, ir->AddOpUniform(name, SLType::Float3x3, ShaderStage::Vertex));
+}
+
 void ShaderCtx::varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const {
   if (ir == nullptr) {
     return;

@@ -92,6 +92,10 @@ class ShaderCtx {
   /// every geometry processor maps its position through.
   Value<Float4> uniform4(const std::string& name) const;
 
+  /// A vertex-stage uniform this processor declares under its own context, such as the subset
+  /// matrix a quad without uv coordinates registers.
+  Value<Float3x3> vertexUniform3x3(const std::string& name) const;
+
   /// Stores an attribute's value into a varying the stage declared. The varying is the one the
   /// caller received from varying2/3/4, so the two cannot drift onto different values.
   void varyingFrom(const Value<Float4>& varying, const ShaderVar& source) const;
