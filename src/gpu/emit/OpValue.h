@@ -335,24 +335,35 @@ TGFX_VALUE_MINMAX(Max, Max)
 #undef TGFX_VALUE_MINMAX
 #undef TGFX_VALUE_OPERANDS
 
-/// A scalar constant as a typed handle.
+/// A scalar constant as a typed handle. A null builder yields the invalid handle instead of
+/// dereferencing it.
 inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
+  if (ir == nullptr) {
+    return Value<Float1>();
+  }
   return Value<Float1>::Make(ir, ir->CreateConstant(value));
 }
 
-/// An int constant as a typed handle.
+/// An int constant as a typed handle. A null builder yields the invalid handle.
 inline Value<Int1> Int(ProgramIRBuilder* ir, int32_t value) {
+  if (ir == nullptr) {
+    return Value<Int1>();
+  }
   return Value<Int1>::Make(ir, ir->CreateIntConstant(value));
 }
 
 /// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
-/// keeps the builder and the type, so an assignment of another type does not compile.
+/// keeps the builder and the type, so an assignment of another type does not compile. A null
+/// builder yields the invalid handle and a no-op assign.
 template <typename Tag>
 class Local {
  public:
   Local(ProgramIRBuilder* ir, const char* name)
-      : ir_(ir), value_(Value<Tag>::Make(ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High,
-                                                             IRValueKind::Local, name))) {
+      : ir_(ir),
+        value_(ir != nullptr
+                   ? Value<Tag>::Make(ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High,
+                                                          IRValueKind::Local, name))
+                   : Value<Tag>()) {
   }
 
   Local(ProgramIRBuilder* ir, const char* name, const Value<Tag>& initial) : Local(ir, name) {
@@ -360,6 +371,9 @@ class Local {
   }
 
   void assign(const Value<Tag>& value) {
+    if (ir_ == nullptr) {
+      return;
+    }
     ir_->Assign({value_.id(), ""}, value.id());
   }
 

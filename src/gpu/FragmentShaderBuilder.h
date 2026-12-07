@@ -20,13 +20,12 @@
 
 #include "ShaderBuilder.h"
 #include "ShaderVar.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/CoordValue.h"
 
 namespace tgfx {
 class FragmentProcessor;
 class ProgramIRBuilder;
-
-static constexpr char CUSTOM_COLOR_OUTPUT_NAME[] = "tgfx_FragColor";
 
 class FragmentShaderBuilder : public ShaderBuilder {
  public:

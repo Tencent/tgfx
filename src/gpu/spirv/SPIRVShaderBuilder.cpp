@@ -274,6 +274,12 @@ uint32_t SPIRVShaderBuilder::PointerTypeIdFor(uint32_t pointeeType, uint32_t sto
   return id;
 }
 
+// ExprPayload carries exactly ten payload types. ConstantBits reads the two constant payloads by
+// hand rather than through the exhaustive visitor, so a new constant payload would silently become
+// a literal zero; the assert makes the addition a compile error until this chain is extended.
+static_assert(std::variant_size_v<ExprPayload> == 10,
+              "a new expression payload must be reflected in ConstantBits");
+
 static uint32_t ConstantBits(const IRExpr& expr) {
   if (const auto* constant = ExprData<FloatConstantData>(expr)) {
     return constant->bits;

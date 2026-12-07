@@ -42,6 +42,10 @@ inline constexpr char RTAdjustName[] = "tgfx_RTAdjust";
 inline constexpr char COLOR[] = "Color";
 inline constexpr char MATRIX[] = "Matrix";
 
+/// The name of the fragment color output. Every text language spells it the same way, so the stage
+/// printers and the text builder name it from here instead of reaching into each other's headers.
+inline constexpr char CUSTOM_COLOR_OUTPUT_NAME[] = "tgfx_FragColor";
+
 // Descriptor set indices. The runtime pipelines build the same three descriptor sets / bind groups
 // for every shader form (one per uniform block plus one for the textures): vertex UBO in set 0,
 // fragment UBO in set 1, textures in set 2. The framebuffer-fetch variants add the subpass input

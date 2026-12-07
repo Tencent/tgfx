@@ -31,6 +31,10 @@ class Value;
 class ProgramIRBuilder {
  public:
   ProgramIRBuilder() = default;
+  // ForScope and the typed Value handles hold a pointer to this builder, so a copied or moved
+  // builder would leave them aimed at the old object.
+  ProgramIRBuilder(const ProgramIRBuilder&) = delete;
+  ProgramIRBuilder& operator=(const ProgramIRBuilder&) = delete;
 
   ValueID CreateValue(SLType type, Precision precision, IRValueKind kind,
                       std::string debugName = {});

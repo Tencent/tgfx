@@ -19,7 +19,7 @@
 #include "ProgramBodyPrinter.h"
 #include <vector>
 #include "core/utils/Log.h"
-#include "gpu/FragmentShaderBuilder.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/BodyPlanner.h"
 #include "gpu/printers/ExprPrinter.h"

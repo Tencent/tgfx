@@ -290,6 +290,12 @@ struct HasOperands<T, std::void_t<decltype(std::declval<const T&>().args)>>
 
 /// The operand list of an expression, whichever payload kind carries it. A constant or a builtin
 /// has none.
+// ExprPayload carries exactly ten payload types. OperandList decides by the presence of an args
+// member rather than by the exhaustive visitor, so a new payload would silently read as
+// operand-less; the assert makes the addition a compile error until this trait is revisited.
+static_assert(std::variant_size_v<ExprPayload> == 10,
+              "a new expression payload must be reflected in OperandList");
+
 struct OperandList {
   template <typename T>
   const std::vector<ValueID>& operator()(const T& payload) const {
@@ -411,9 +417,10 @@ struct InterfaceIR {
 /// The backend-neutral program representation. Values are SSA, expressions only refer to earlier
 /// values, and statements preserve the FP tree's emission order.
 ///
-/// ProgramIRBuilder is the only producer: the default constructor is private, so no caller can
-/// assemble a program whose SSA links, interface layout or statement order were never checked at
-/// construction. The members stay public because every consumer only reads them.
+/// ProgramIRBuilder is the only producer: the default constructor is private and copying is
+/// deleted, so no caller can assemble a program whose SSA links, interface layout or statement
+/// order were never checked at construction, nor fork a validated one and edit its statements.
+/// The members stay public because every consumer only reads them.
 struct ProgramIR {
   InterfaceIR interface = {};
   std::vector<IRValue> values = {};
@@ -423,6 +430,8 @@ struct ProgramIR {
  private:
   friend class ProgramIRBuilder;
   ProgramIR() = default;
+  ProgramIR(const ProgramIR&) = delete;
+  ProgramIR& operator=(const ProgramIR&) = delete;
 };
 
 /// Returns the IEEE-754 binary32 bits of a float, without a double round-trip.

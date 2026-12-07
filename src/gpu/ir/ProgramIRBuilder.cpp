@@ -413,6 +413,9 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID righ
 
 ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& args,
                                      std::string debugName) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
   const auto* desc = FindOperator(op);
   if (desc == nullptr) {
     MarkFailed("a call names an operator the manifest does not carry");
