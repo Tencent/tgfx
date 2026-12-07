@@ -19,10 +19,11 @@
 #pragma once
 
 #include <memory>
+#include "XferFacts.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/UniformData.h"
+#include "gpu/emit/XferEmit.h"
 #include "gpu/ir/ProgramIR.h"
-#include "XferFacts.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
 
@@ -31,16 +32,20 @@ class ProgramIRBuilder;
 
 class XferProcessor : public Processor {
  public:
-  struct EmitArgs {
+  /// The raw emission facts live in the base struct so the typed view can read them without the
+  /// two headers including each other.
+  struct EmitArgs : public detail::XferEmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
              std::string outputColor, const SamplerHandle dstTextureSamplerHandle,
-             ProgramIRBuilder* irBuilder = nullptr,
-             ValueID inputColorValue = INVALID_VALUE_ID,
+             ProgramIRBuilder* irBuilder = nullptr, ValueID inputColorValue = INVALID_VALUE_ID,
              ValueID inputCoverageValue = INVALID_VALUE_ID, ValueID outputValue = INVALID_VALUE_ID)
         : fragBuilder(fragBuilder), programBuilder(programBuilder),
           outputColor(std::move(outputColor)), dstTextureSamplerHandle(dstTextureSamplerHandle),
-          irBuilder(irBuilder), inputColorValue(inputColorValue),
-          inputCoverageValue(inputCoverageValue), outputValue(outputValue) {
+          emit(irBuilder, this) {
+      this->irBuilder = irBuilder;
+      this->inputColorValue = inputColorValue;
+      this->inputCoverageValue = inputCoverageValue;
+      this->outputValue = outputValue;
     }
     ValueID samplerValue(SamplerHandle handle) const {
       if (samplerValues == nullptr || handle.toIndex() >= samplerValues->size()) {
@@ -52,11 +57,9 @@ class XferProcessor : public Processor {
     ProgramBuilder* programBuilder;
     const std::string outputColor;
     const SamplerHandle dstTextureSamplerHandle;
-    ProgramIRBuilder* irBuilder = nullptr;
-    ValueID inputColorValue = INVALID_VALUE_ID;
-    ValueID inputCoverageValue = INVALID_VALUE_ID;
-    ValueID outputValue = INVALID_VALUE_ID;
-    const std::vector<ValueID>* samplerValues = nullptr;
+    /// The typed view of this emission. It reads the fields above when an accessor is called, so
+    /// the sampler table the program builder fills in after construction is seen by it.
+    const XferEmit emit;
   };
 
   virtual const TextureView* dstTextureView() const {

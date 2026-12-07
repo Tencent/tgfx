@@ -50,96 +50,108 @@ namespace {
 
 /// One BlendFormula output-type selection expressed as IR. The primary and the secondary output
 /// use the same set of transforms, so both switches collapse onto this one function.
-ValueID BlendOutputIR(ProgramIRBuilder* ir, BlendFormula::OutputType type, ValueID srcValue,
-                      ValueID covValue, ValueID oneVec, ValueID zeroVec) {
+Value<Float4> BlendOutput(BlendFormula::OutputType type, Value<Float4> src, Value<Float4> cov,
+                          Value<Float4> one, Value<Float4> zero) {
   switch (type) {
     case BlendFormula::OutputType::None:
-      return zeroVec;
+      return zero;
     case BlendFormula::OutputType::Coverage:
-      return covValue;
+      return cov;
     case BlendFormula::OutputType::Modulate:
-      return Mul(ir, srcValue, covValue);
+      return src * cov;
     case BlendFormula::OutputType::SAModulate:
-      return Mul(ir, ir->CreateSwizzle(srcValue, "aaaa"), covValue);
-    case BlendFormula::OutputType::ISAModulate:
-      return Mul(ir, ir->CreateBinary(IRBinaryOp::Sub, oneVec, ir->CreateSwizzle(srcValue, "aaaa")),
-                 covValue);
-    case BlendFormula::OutputType::ISCModulate:
-      return Mul(ir, ir->CreateBinary(IRBinaryOp::Sub, oneVec, srcValue), covValue);
+      return src.aaaa() * cov;
+    case BlendFormula::OutputType::ISAModulate: {
+      const auto inverse = one - src.aaaa();
+      return inverse * cov;
+    }
+    case BlendFormula::OutputType::ISCModulate: {
+      const auto inverse = one - src;
+      return inverse * cov;
+    }
   }
-  return zeroVec;
+  return zero;
 }
 
 /// The blend formula's shared values: the primary and secondary coefficient sources, the
 /// destination, and the 0/1 vec4 constants. The two coefficient helpers below take it by
 /// reference instead of capturing five locals each.
 struct BlendTerms {
-  ValueID primary = INVALID_VALUE_ID;
-  ValueID secondary = INVALID_VALUE_ID;
-  ValueID dst = INVALID_VALUE_ID;
-  ValueID one = INVALID_VALUE_ID;
-  ValueID zero = INVALID_VALUE_ID;
+  Value<Float4> primary = {};
+  Value<Float4> secondary = {};
+  Value<Float4> dst = {};
+  Value<Float4> one = {};
+  Value<Float4> zero = {};
 };
 
-ValueID ApplyBlendFactor(ProgramIRBuilder* ir, const BlendTerms& terms, ValueID base,
-                         BlendFactor factor) {
+Value<Float4> ApplyBlendFactor(const BlendTerms& terms, Value<Float4> base, BlendFactor factor) {
   switch (factor) {
     case BlendFactor::Zero:
       return terms.zero;
     case BlendFactor::One:
       return base;
     case BlendFactor::Src:
-      return Mul(ir, base, terms.primary);
-    case BlendFactor::OneMinusSrc:
-      return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, terms.one, terms.primary));
+      return base * terms.primary;
+    case BlendFactor::OneMinusSrc: {
+      const auto inverse = terms.one - terms.primary;
+      return base * inverse;
+    }
     case BlendFactor::Dst:
-      return Mul(ir, base, terms.dst);
-    case BlendFactor::OneMinusDst:
-      return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, terms.one, terms.dst));
+      return base * terms.dst;
+    case BlendFactor::OneMinusDst: {
+      const auto inverse = terms.one - terms.dst;
+      return base * inverse;
+    }
     case BlendFactor::SrcAlpha:
-      return Mul(ir, base, ir->CreateSwizzle(terms.primary, "aaaa"));
-    case BlendFactor::OneMinusSrcAlpha:
-      return ir->CreateBinary(
-          IRBinaryOp::Mul, base,
-          ir->CreateBinary(IRBinaryOp::Sub, terms.one, ir->CreateSwizzle(terms.primary, "aaaa")));
+      return base * terms.primary.aaaa();
+    case BlendFactor::OneMinusSrcAlpha: {
+      const auto alpha = terms.primary.aaaa();
+      const auto inverse = terms.one - alpha;
+      return base * inverse;
+    }
     case BlendFactor::DstAlpha:
-      return Mul(ir, base, ir->CreateSwizzle(terms.dst, "aaaa"));
-    case BlendFactor::OneMinusDstAlpha:
-      return ir->CreateBinary(
-          IRBinaryOp::Mul, base,
-          ir->CreateBinary(IRBinaryOp::Sub, terms.one, ir->CreateSwizzle(terms.dst, "aaaa")));
+      return base * terms.dst.aaaa();
+    case BlendFactor::OneMinusDstAlpha: {
+      const auto alpha = terms.dst.aaaa();
+      const auto inverse = terms.one - alpha;
+      return base * inverse;
+    }
     case BlendFactor::Src1:
-      return Mul(ir, base, terms.secondary);
-    case BlendFactor::OneMinusSrc1:
-      return Mul(ir, base, ir->CreateBinary(IRBinaryOp::Sub, terms.one, terms.secondary));
+      return base * terms.secondary;
+    case BlendFactor::OneMinusSrc1: {
+      const auto inverse = terms.one - terms.secondary;
+      return base * inverse;
+    }
     case BlendFactor::Src1Alpha:
-      return Mul(ir, base, ir->CreateSwizzle(terms.secondary, "aaaa"));
-    case BlendFactor::OneMinusSrc1Alpha:
-      return ir->CreateBinary(
-          IRBinaryOp::Mul, base,
-          ir->CreateBinary(IRBinaryOp::Sub, terms.one, ir->CreateSwizzle(terms.secondary, "aaaa")));
+      return base * terms.secondary.aaaa();
+    case BlendFactor::OneMinusSrc1Alpha: {
+      const auto alpha = terms.secondary.aaaa();
+      const auto inverse = terms.one - alpha;
+      return base * inverse;
+    }
   }
-  return INVALID_VALUE_ID;
+  return {};
 }
-ValueID ApplyBlendOperation(ProgramIRBuilder* ir, const BlendTerms& terms, ValueID srcTerm,
-                            ValueID dstTerm, BlendOperation operation) {
+
+Value<Float4> ApplyBlendOperation(const BlendTerms& terms, Value<Float4> srcTerm,
+                                  Value<Float4> dstTerm, BlendOperation operation) {
   switch (operation) {
     case BlendOperation::Min:
-      return ir->CreateBinary(IRBinaryOp::Min, srcTerm, dstTerm);
+      return Min(srcTerm, dstTerm);
     case BlendOperation::Max:
-      return ir->CreateBinary(IRBinaryOp::Max, srcTerm, dstTerm);
+      return Max(srcTerm, dstTerm);
     case BlendOperation::Add:
     case BlendOperation::Subtract:
     case BlendOperation::ReverseSubtract: {
-      const auto sum = operation == BlendOperation::Add ? Add(ir, srcTerm, dstTerm)
-                       : operation == BlendOperation::Subtract
-                           ? ir->CreateBinary(IRBinaryOp::Sub, srcTerm, dstTerm)
-                           : ir->CreateBinary(IRBinaryOp::Sub, dstTerm, srcTerm);
-      return ir->CreateBinary(IRBinaryOp::Min, ir->CreateBinary(IRBinaryOp::Max, sum, terms.zero),
-                              terms.one);
+      const auto sum = operation == BlendOperation::Add        ? srcTerm + dstTerm
+                       : operation == BlendOperation::Subtract ? srcTerm - dstTerm
+                                                               : dstTerm - srcTerm;
+      // The additive modes clamp to [0, 1].
+      const auto clamped = Max(sum, terms.zero);
+      return Min(clamped, terms.one);
     }
   }
-  return INVALID_VALUE_ID;
+  return {};
 }
 }  // namespace
 
@@ -150,127 +162,110 @@ PlacementPtr<PorterDuffXferProcessor> PorterDuffXferProcessor::Make(BlockAllocat
 }
 
 void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
-  auto programBuilder = args.programBuilder;
-  if (args.inputColorValue != INVALID_VALUE_ID && args.inputCoverageValue != INVALID_VALUE_ID &&
-      args.outputValue != INVALID_VALUE_ID) {
-    auto ir = args.irBuilder;
-    // The IR route carries the whole blend: the named chain values, the coefficient-mode primary
-    // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
-    // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
-    // destination. The chain values arrive as ids; the guard above already rejected the invalid
-    // ones.
-    const auto srcValue = args.inputColorValue;
-    const auto covValue = args.inputCoverageValue;
-    // The text route's zero-coverage early-out: the discard tests the coverage chain, never the
-    // color chain, so a premultiplied transparent source still blends against the destination.
-    ir->CreateDiscard(covValue);
-    ValueID dstValue = INVALID_VALUE_ID;
-    if (args.dstTextureSamplerHandle.isValid()) {
-      const auto dstSampler = args.samplerValue(args.dstTextureSamplerHandle);
-      if (dstSampler == INVALID_VALUE_ID) {
-        ir->MarkFailed("the porter-duff dst sampler has no IR value");
-        return;
-      }
-      const auto upperLeft = FragmentUniform<Float2>(ir, DST_TEXTURE_UPPER_LEFT);
-      const auto coordScale = FragmentUniform<Float2>(ir, DST_TEXTURE_COORD_SCALE);
-      const auto dstCoord = (FragCoord2D(ir) - upperLeft) * coordScale;
-      // The read lands in a named local: every blend form reads the destination more than once,
-      // and the text route's single _dstColor sample is what the printed body must reproduce.
-      const auto dstRead = Local<Float4>(
-          ir, "dstRead",
-          Value<Float4>::Make(
-              ir, ApplyReadSwizzle(ir, ir->CreateTextureSample(dstSampler, dstCoord.id()),
-                                   programBuilder->samplerSwizzle(args.dstTextureSamplerHandle))));
-      dstValue = dstRead.value().id();
-    } else if (args.fragBuilder->getProgramInfo()
-                   ->getContext()
-                   ->shaderCaps()
-                   ->frameBufferFetchSupport) {
-      dstValue = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                 CUSTOM_COLOR_OUTPUT_NAME);
-      ir->MarkStageRole(dstValue, IRStageRole::DestinationColor);
-    } else {
-      const auto one = ir->CreateConstant(1.0f);
-      dstValue = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-    }
-    // The coefficient modes follow the BlendFormula fields exactly: the primary-output
-    // transform, the src/dst coefficient handlers, the blend operation and the clamp — the text
-    // route's AppendCoeffBlend spelled out with IR expressions. The separable modes keep the text
-    // route's xpBlendColors-missing fallback: the source chain value passes through unchanged
-    // (the coverage mix below still applies).
-    BlendFormula formula = {};
-    ValueID blended = INVALID_VALUE_ID;
-    if (BlendModeAsCoeff(blendMode, true, &formula)) {
-      const auto one = ir->CreateConstant(1.0f);
-      const auto oneVec = ir->CreateConstruct(SLType::Float4, {one, one, one, one});
-      const auto zeroVec = ConstantVec4(ir, 0.0f);
-      const auto primary =
-          BlendOutputIR(ir, formula.primaryOutputType(), srcValue, covValue, oneVec, zeroVec);
-      // The dual-source coefficient modes read a second stage output; the blend formula names its
-      // transform with the same output-type set as the primary one.
-      const auto secondary =
-          BlendOutputIR(ir, formula.secondaryOutputType(), srcValue, covValue, oneVec, zeroVec);
-      const BlendTerms terms{primary, secondary, dstValue, oneVec, zeroVec};
-      const auto srcWithCoeff = ApplyBlendFactor(ir, terms, primary, formula.srcFactor());
-      const auto dstWithCoeff = ApplyBlendFactor(ir, terms, dstValue, formula.dstFactor());
-      if (srcWithCoeff == INVALID_VALUE_ID || dstWithCoeff == INVALID_VALUE_ID) {
-        args.irBuilder->ReportMissing("blend coefficient value");
-        return;
-      }
-      blended = ApplyBlendOperation(ir, terms, srcWithCoeff, dstWithCoeff, formula.operation());
-    } else {
-      // The separable modes call their XpBlend operator: the text route's inline generators
-      // (Darken's min, HardLight's component branches, ...) now live in fn/xp/xpBlend_*.inc, one
-      // function per mode, and the coverage mix below finishes the tail.
-      const auto sepSrcAlpha = ir->CreateSwizzle(srcValue, "aaaa");
-      const auto sepDstAlpha = ir->CreateSwizzle(dstValue, "aaaa");
-      const auto sepDstSrcAlpha = Mul(ir, dstValue, sepSrcAlpha);
-      const auto sepSrcDstAlpha = Mul(ir, srcValue, sepDstAlpha);
-#define EMIT_SEP_CASE(name)                                                    \
-  case BlendMode::name:                                                        \
-    blended = XpBlend##name##Op::Emit(ir, Value<Float4>::Make(ir, srcValue),   \
-                                      Value<Float4>::Make(ir, dstValue),       \
-                                      Value<Float4>::Make(ir, sepDstSrcAlpha), \
-                                      Value<Float4>::Make(ir, sepSrcDstAlpha)) \
-                  .id();                                                       \
-    break;
-      switch (blendMode) {
-        EMIT_SEP_CASE(Overlay)
-        EMIT_SEP_CASE(Darken)
-        EMIT_SEP_CASE(Lighten)
-        EMIT_SEP_CASE(ColorDodge)
-        EMIT_SEP_CASE(ColorBurn)
-        EMIT_SEP_CASE(HardLight)
-        EMIT_SEP_CASE(SoftLight)
-        EMIT_SEP_CASE(Difference)
-        EMIT_SEP_CASE(Exclusion)
-        EMIT_SEP_CASE(Multiply)
-        EMIT_SEP_CASE(Hue)
-        EMIT_SEP_CASE(Saturation)
-        EMIT_SEP_CASE(Color)
-        EMIT_SEP_CASE(Luminosity)
-        EMIT_SEP_CASE(PlusDarker)
-        default:
-          break;
-      }
-#undef EMIT_SEP_CASE
-    }
-    if (blended == INVALID_VALUE_ID) {
-      ir->MarkFailed("the porter-duff blend mode has no XpBlend operator");
+  auto& e = args.emit;
+  auto* ir = e.ir;
+  // The IR route carries the whole blend: the named chain values, the coefficient-mode primary
+  // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
+  // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
+  // destination.
+  const auto src = Value<Float4>::Make(ir, args.inputColorValue);
+  const auto cov = e.inputCoverage();
+  // The zero-coverage early-out: the discard tests the coverage chain, never the color chain, so a
+  // premultiplied transparent source still blends against the destination.
+  e.discard(cov);
+  Value<Float4> dst = {};
+  if (args.dstTextureSamplerHandle.isValid()) {
+    const auto dstSampler = e.samplerValue(args.dstTextureSamplerHandle);
+    if (dstSampler == INVALID_VALUE_ID) {
+      ir->MarkFailed("the porter-duff dst sampler has no IR value");
       return;
     }
-    ValueID result = blended;
-    if (!BlendModeAsCoeff(blendMode, true)) {
-      const auto covered = Mul(ir, blended, args.inputCoverageValue);
-      const auto white = ConstantVec4(ir, 1.0f);
-      const auto oneMinusCoverage =
-          ir->CreateBinary(IRBinaryOp::Sub, white, args.inputCoverageValue);
-      const auto uncovered = Mul(ir, oneMinusCoverage, dstValue);
-      result = Add(ir, covered, uncovered);
+    const auto upperLeft = FragmentUniform<Float2>(ir, DST_TEXTURE_UPPER_LEFT);
+    const auto coordScale = FragmentUniform<Float2>(ir, DST_TEXTURE_COORD_SCALE);
+    const auto dstCoord = (e.fragCoord() - upperLeft) * coordScale;
+    // The read lands in a named local: every blend form reads the destination more than once,
+    // and the text route's single _dstColor sample is what the printed body must reproduce.
+    const auto swizzled = Value<Float4>::Make(
+        ir, ApplyReadSwizzle(ir, ir->CreateTextureSample(dstSampler, dstCoord.id()),
+                             args.programBuilder->samplerSwizzle(args.dstTextureSamplerHandle)));
+    const Local<Float4> dstRead(ir, "dstRead", swizzled);
+    dst = dstRead.value();
+  } else if (args.fragBuilder->getProgramInfo()
+                 ->getContext()
+                 ->shaderCaps()
+                 ->frameBufferFetchSupport) {
+    dst = e.destinationColor();
+  } else {
+    dst = e.one();
+  }
+  // The coefficient modes follow the BlendFormula fields exactly: the primary-output transform,
+  // the src/dst coefficient handlers, the blend operation and the clamp — the text route's
+  // AppendCoeffBlend spelled out with IR expressions. The separable modes keep the text route's
+  // xpBlendColors-missing fallback: the source chain value passes through unchanged (the coverage
+  // mix below still applies).
+  BlendFormula formula = {};
+  Value<Float4> blended = {};
+  if (BlendModeAsCoeff(blendMode, true, &formula)) {
+    const auto oneVec = Value<Float4>::Make(ir, ConstantVec4(ir, 1.0f));
+    const auto zeroVec = e.zero();
+    const auto primary = BlendOutput(formula.primaryOutputType(), src, cov, oneVec, zeroVec);
+    // The dual-source coefficient modes read a second stage output; the blend formula names its
+    // transform with the same output-type set as the primary one.
+    const auto secondary = BlendOutput(formula.secondaryOutputType(), src, cov, oneVec, zeroVec);
+    const BlendTerms terms{primary, secondary, dst, oneVec, zeroVec};
+    const auto srcWithCoeff = ApplyBlendFactor(terms, primary, formula.srcFactor());
+    const auto dstWithCoeff = ApplyBlendFactor(terms, dst, formula.dstFactor());
+    if (srcWithCoeff.id() == INVALID_VALUE_ID || dstWithCoeff.id() == INVALID_VALUE_ID) {
+      args.irBuilder->ReportMissing("blend coefficient value");
+      return;
     }
-    ir->StoreOutput(args.outputValue, result);
+    blended = ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
+  } else {
+    // The separable modes call their XpBlend operator: the text route's inline generators
+    // (Darken's min, HardLight's component branches, ...) now live in fn/xp/xpBlend_*.inc, one
+    // function per mode, and the coverage mix below finishes the tail.
+    const auto sepSrcAlpha = src.aaaa();
+    const auto sepDstAlpha = dst.aaaa();
+    const auto sepDstSrcAlpha = dst * sepSrcAlpha;
+    const auto sepSrcDstAlpha = src * sepDstAlpha;
+#define EMIT_SEP_CASE(name)                                                          \
+  case BlendMode::name:                                                              \
+    blended = XpBlend##name##Op::Emit(ir, src, dst, sepDstSrcAlpha, sepSrcDstAlpha); \
+    break;
+    switch (blendMode) {
+      EMIT_SEP_CASE(Overlay)
+      EMIT_SEP_CASE(Darken)
+      EMIT_SEP_CASE(Lighten)
+      EMIT_SEP_CASE(ColorDodge)
+      EMIT_SEP_CASE(ColorBurn)
+      EMIT_SEP_CASE(HardLight)
+      EMIT_SEP_CASE(SoftLight)
+      EMIT_SEP_CASE(Difference)
+      EMIT_SEP_CASE(Exclusion)
+      EMIT_SEP_CASE(Multiply)
+      EMIT_SEP_CASE(Hue)
+      EMIT_SEP_CASE(Saturation)
+      EMIT_SEP_CASE(Color)
+      EMIT_SEP_CASE(Luminosity)
+      EMIT_SEP_CASE(PlusDarker)
+      default:
+        break;
+    }
+#undef EMIT_SEP_CASE
+  }
+  if (blended.id() == INVALID_VALUE_ID) {
+    ir->MarkFailed("the porter-duff blend mode has no XpBlend operator");
     return;
   }
+  auto result = blended;
+  if (!BlendModeAsCoeff(blendMode, true)) {
+    const auto covered = blended * cov;
+    const auto white = e.one();
+    const auto oneMinusCoverage = white - cov;
+    const auto uncovered = oneMinusCoverage * dst;
+    result = covered + uncovered;
+  }
+  e.out(result);
 }
 
 void PorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
