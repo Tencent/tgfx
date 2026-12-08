@@ -32,7 +32,8 @@ std::shared_ptr<Program> ProgramBuilder::finalizeGLSLText() {
   if (ReadsDestinationColor(programIRBuilder().IR()) && shaderCaps->frameBufferFetchSupport &&
       !shaderCaps->frameBufferFetchUsesSubpassInput &&
       !shaderCaps->frameBufferFetchExtensionString.empty()) {
-    fragmentShaderBuilder()->enableFramebufferFetch(shaderCaps->frameBufferFetchExtensionString);
+    glslFactsOf(ShaderStage::Fragment)
+        .addFeature(PrivateFeature::FramebufferFetch, shaderCaps->frameBufferFetchExtensionString);
   }
   return buildTextProgram(GLSLPrinter::Dialect(*shaderCaps), GLSLPrinter::PrintStage);
 }

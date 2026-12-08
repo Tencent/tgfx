@@ -21,6 +21,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/emit/TextureRead.h"
@@ -44,24 +45,6 @@ ValueID FragCoordXY(ProgramIRBuilder* ir) {
     return INVALID_VALUE_ID;
   }
   return ir->CreateSwizzle(ir->CreateBuiltin(IRBuiltin::FragCoord), "xy");
-}
-
-/// The 2D coordinate at one coord transform: a Float3 (perspective) varying divides xy/zz, a
-/// Float2 varying passes through.
-ValueID ProjectCoord2D(ProgramIRBuilder* ir, const CoordValue& coord) {
-  if (ir == nullptr) {
-    return INVALID_VALUE_ID;
-  }
-  const auto id = coord.value();
-  if (id == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  if (coord.coordType != SLType::Float3) {
-    return id;
-  }
-  const auto xy = ir->CreateSwizzle(id, "xy");
-  const auto zz = ir->CreateSwizzle(id, "zz");
-  return ir->CreateBinary(IRBinaryOp::Div, xy, zz);
 }
 
 /// The vec4 every component of which is the float constant.
@@ -227,7 +210,9 @@ Value<Float2> ShaderCtx::coord(size_t index) const {
     }
     return {};
   }
-  return Value<Float2>::Make(ir, ProjectCoord2D(ir, rawCoords[index]));
+  // One projection implementation for both accessors: a Float2 passes through, a Float3
+  // divides by its w component and remembers the result.
+  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, rawCoords[index]));
 }
 
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
@@ -484,7 +469,7 @@ Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordInde
     fail("child transformed coordinate");
     return {};
   }
-  return Value<Float2>::Make(ir, ProjectCoord2D(ir, coords[coordIndex]));
+  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, coords[coordIndex]));
 }
 
 SamplerHandle ShaderCtx::childSamplerHandle(size_t childIndex, size_t samplerIndex) const {

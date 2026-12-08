@@ -16,7 +16,6 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/metal/MSLPrinter.h"
 #include "gtest/gtest.h"

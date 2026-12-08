@@ -141,8 +141,9 @@ struct TextDialect {
                                  const char* initializer) = nullptr;
 };
 
-/// What a stage shell receives: the stage, the interface it declares, the texts it embeds and the
-/// GLSL-only facts that come from the stage's shader builder (the other shells ignore them).
+struct GLSLShellFacts;
+
+/// What a stage shell receives: the stage, the interface it declares and the texts it embeds.
 struct StageShellInputs {
   ShaderStage stage = ShaderStage::Vertex;
   const InterfaceIR* interface = nullptr;
@@ -153,10 +154,8 @@ struct StageShellInputs {
   std::string_view body;
   /// Whether the fragment body reads the fetched destination color.
   bool readsDestinationColor = false;
-  std::string_view versionDecl;
-  std::string_view extensions;
-  std::string_view precisionQualifier;
-  const std::vector<ShaderVar>* outputs = nullptr;
+  /// The GLSL-only facts, or null for a language whose shell spells everything from its dialect.
+  const GLSLShellFacts* glslFacts = nullptr;
 };
 
 /// Prints the complete source text of one stage around its body: the dialect spells, the inputs

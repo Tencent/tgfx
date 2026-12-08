@@ -20,6 +20,7 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
+#include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
@@ -173,7 +174,8 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   }
   std::string inputText = {};
   std::string outputText = {};
-  for (const auto& output : *inputs.outputs) {
+  for (const auto& output :
+       inputs.glslFacts != nullptr ? inputs.glslFacts->outputs : std::vector<ShaderVar>{}) {
     AppendGlobal(&outputText, dialect, output.name(), output.type(), output.modifier(),
                  inputs.stage);
   }
@@ -192,9 +194,11 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
 
   std::string out = {};
   out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
-  StageText::AppendSection(&out, inputs.versionDecl);
-  StageText::AppendSection(&out, inputs.extensions);
-  StageText::AppendSection(&out, inputs.precisionQualifier);
+  if (inputs.glslFacts != nullptr) {
+    StageText::AppendSection(&out, inputs.glslFacts->versionDecl);
+    StageText::AppendSection(&out, inputs.glslFacts->extensions);
+    StageText::AppendSection(&out, inputs.glslFacts->precisionQualifier);
+  }
   StageText::AppendSection(&out, uniforms);
   StageText::AppendSection(&out, inputText);
   StageText::AppendSection(&out, outputText);

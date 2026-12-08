@@ -18,10 +18,9 @@
 
 #pragma once
 
-#include "FragmentShaderBuilder.h"
 #include "ProgramInfo.h"
-#include "ShaderBuilder.h"
 #include "UniformData.h"
+#include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
@@ -88,12 +87,10 @@ class ProgramBuilder {
     return samplerSwizzles[handle.toIndex()];
   }
 
-  ShaderBuilder* vertexShaderBuilder() {
-    return &_vertexBuilder;
-  }
-
-  FragmentShaderBuilder* fragmentShaderBuilder() {
-    return &_fragBuilder;
+  /// The GLSL-only facts one stage's shell prints. Only the GLSL route reads them; the other
+  /// languages spell everything from their dialect.
+  GLSLShellFacts& glslFactsOf(ShaderStage stage) {
+    return glslFacts[stage == ShaderStage::Vertex ? 0 : 1];
   }
 
  protected:
@@ -168,8 +165,7 @@ class ProgramBuilder {
   std::shared_ptr<Program> finalizeVulkanIR();
 
   BackendProgramConfig backendConfig = {};
-  ShaderBuilder _vertexBuilder;
-  FragmentShaderBuilder _fragBuilder;
+  GLSLShellFacts glslFacts[2] = {};
 
   std::vector<const Processor*> currentProcessors = {};
   std::vector<CoordValue> transformedCoordVars = {};
@@ -211,7 +207,6 @@ class ProgramBuilder {
 
   void syncProcessorScope();
 
-  friend class FragmentShaderBuilder;
   friend class ProgramAssembler;
   friend class ShaderBuilder;
   friend class ShaderCtx;

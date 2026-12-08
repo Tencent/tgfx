@@ -19,7 +19,6 @@
 #include "MSLPrinter.h"
 #include <set>
 #include "core/utils/Log.h"
-#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
