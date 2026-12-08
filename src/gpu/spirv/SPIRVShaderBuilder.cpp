@@ -1615,25 +1615,6 @@ uint32_t SPIRVShaderBuilder::EmitFunctionCall(ValueID result, SLType returnType,
     return 0;
   }
   writer.Sink(&writer.func);
-  auto declareFunctionVariable = [&](uint32_t pointerType, uint32_t id) {
-    size_t offset = 0;
-    while (offset < writer.func.size()) {
-      const auto instruction = writer.func[offset];
-      const auto wordCount = instruction >> 16;
-      const auto opcode = instruction & 0xFFFFu;
-      if (wordCount == 0) {
-        break;
-      }
-      if (opcode == spirv::kOpLabel) {
-        const std::vector<uint32_t> variable = {(4u << 16) | spirv::kOpVariable, pointerType, id,
-                                                spirv::kStorageFunction};
-        writer.func.insert(writer.func.begin() + static_cast<ptrdiff_t>(offset + wordCount),
-                           variable.begin(), variable.end());
-        return;
-      }
-      offset += wordCount;
-    }
-  };
   std::vector<uint32_t> callArgs = {};
   for (size_t index = 0; index < args.size(); ++index) {
     if (samplerPointerArgs.count(args[index]) != 0) {
@@ -1644,9 +1625,12 @@ uint32_t SPIRVShaderBuilder::EmitFunctionCall(ValueID result, SLType returnType,
       continue;
     }
     // Every other parameter is a Function-storage pointer while the argument is the plain value:
-    // stage the value into a matching local and pass the local.
+    // stage the value into a matching local and pass the local. The variable joins the entry
+    // block at Finish instead of here: inserting it per call shifted the whole function body
+    // once per parameter.
     const auto variableId = writer.NewId();
-    declareFunctionVariable(imported->paramTypeIds[index], variableId);
+    entryVariables.push_back({(4u << 16) | spirv::kOpVariable, imported->paramTypeIds[index],
+                              variableId, spirv::kStorageFunction});
     writer.Inst(spirv::kOpStore, {variableId, args[index]});
     callArgs.push_back(variableId);
   }
@@ -1674,6 +1658,30 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
   writer.Inst(spirv::kOpFunctionEnd, {});
   auto mainFunction = std::move(writer.func);
   writer.func.clear();
+  // The staged call locals join the entry block here, newest first — the same order the per-call
+  // entry insertion used to leave them in — so the emitted module stays byte for byte what the
+  // shifting path produced.
+  if (!entryVariables.empty()) {
+    size_t offset = 0;
+    while (offset < mainFunction.size()) {
+      const auto instruction = mainFunction[offset];
+      const auto wordCount = instruction >> 16;
+      if (wordCount == 0) {
+        break;
+      }
+      if ((instruction & 0xFFFFu) == spirv::kOpLabel) {
+        std::vector<uint32_t> block = {};
+        for (auto variable = entryVariables.rbegin(); variable != entryVariables.rend();
+             ++variable) {
+          block.insert(block.end(), variable->begin(), variable->end());
+        }
+        mainFunction.insert(mainFunction.begin() + static_cast<ptrdiff_t>(offset + wordCount),
+                            block.begin(), block.end());
+        break;
+      }
+      offset += wordCount;
+    }
+  }
 
   for (const auto& imported : importedFunctions) {
     writer.Sink(&writer.ann);
