@@ -201,7 +201,7 @@ class FragmentProcessor : public Processor {
     }
 
     size_t count() const {
-      return (fragmentProcessor->*COUNT)();
+      return t == nullptr ? 0 : (fragmentProcessor->*COUNT)();
     }
 
     BuilderInputProvider childInputs(size_t childIndex) const {
@@ -212,6 +212,11 @@ class FragmentProcessor : public Processor {
         const FragmentProcessor* processor = iter.next();
         if (processor == child) {
           return BuilderInputProvider(child, t + numToSkip);
+        }
+        if (processor == nullptr) {
+          // The child is not in this subtree. The empty provider reports zero inputs instead of
+          // reading past the array the metric on the child claims it owns.
+          return BuilderInputProvider(child, nullptr);
         }
         numToSkip += (processor->*COUNT)();
       }

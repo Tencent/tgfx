@@ -31,8 +31,14 @@ inline ValueID EmitPerspCoordIR(ProgramIRBuilder* ir, const CoordValue& coordVar
   if (coordVar.type() == SLType::Float2) {
     return coordVar.value();
   }
-  if (ir == nullptr || coordVar.type() != SLType::Float3) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  if (coordVar.type() != SLType::Float3) {
+    // Release has no assert, so the builder records the reason the way every other missing input
+    // does; the first failure wins, which keeps the root cause in the report.
     DEBUG_ASSERT(false);
+    ir->ReportMissing("a transformed coordinate of a type neither float2 nor float3");
     return INVALID_VALUE_ID;
   }
   const auto sourceValue = coordVar.value();

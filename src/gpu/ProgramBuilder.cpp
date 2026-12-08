@@ -57,7 +57,7 @@ ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo,
   }
 }
 
-const ProgramBuilder::BackendProgramConfig& ProgramBuilder::ConfigFor(Backend backend) {
+const ProgramBuilder::BackendProgramConfig* ProgramBuilder::ConfigFor(Backend backend) {
   // One row per backend: the bundle section, the shared walk's ending, and whether the sampler
   // ceiling applies. Only the entries this binary was built for exist, because each finalize body
   // lives in its backend's conditionally compiled directory.
@@ -83,28 +83,31 @@ const ProgramBuilder::BackendProgramConfig& ProgramBuilder::ConfigFor(Backend ba
   };
   for (const auto& config : backends) {
     if (config.backend == backend) {
-      return config;
+      return &config;
     }
   }
   // A context only carries a backend this binary was built for, so a miss means the two disagree.
   // Falling through to the OpenGL row would print another language's shaders and fail later at
   // module creation with no hint about the cause.
   LOGE("ProgramBuilder: backend %d has no program-build configuration", static_cast<int>(backend));
-  return backends[0];
+  return nullptr;
 }
 
 std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
                                                        const ProgramInfo* programInfo) {
   auto backend = context != nullptr ? context->backend() : Backend::OpenGL;
-  const auto& config = ConfigFor(backend);
-  if (!ShaderLibraryBundle::ValidateForBackend(config.language, config.name)) {
+  const auto* config = ConfigFor(backend);
+  if (config == nullptr) {
     return nullptr;
   }
-  ProgramBuilder builder(context, programInfo, config);
+  if (!ShaderLibraryBundle::ValidateForBackend(config->language, config->name)) {
+    return nullptr;
+  }
+  ProgramBuilder builder(context, programInfo, *config);
   if (!builder.emitAndInstallProcessors()) {
     return nullptr;
   }
-  return (builder.*(config.finalize))();
+  return (builder.*(config->finalize))();
 }
 
 bool ProgramBuilder::checkSamplerCounts() const {

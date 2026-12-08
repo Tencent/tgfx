@@ -182,8 +182,10 @@ class ProgramBuilder {
   bool checkSamplerCounts() const;
 
  private:
-  /// The table row this build runs under, looked up once from the context's backend.
-  static const BackendProgramConfig& ConfigFor(Backend backend);
+  /// The table row this build runs under, or null when the binary carries no configuration for the
+  /// backend. A miss means the context and the binary disagree — a build problem, not a reason to
+  /// print another language's shaders.
+  static const BackendProgramConfig* ConfigFor(Backend backend);
 
   std::shared_ptr<Program> finalizeGLSLText();
   std::shared_ptr<Program> finalizeMetalText();

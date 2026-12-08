@@ -247,7 +247,8 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
   if (!success) {
     char infoLog[512];
     gl->getShaderInfoLog(shader, 512, nullptr, infoLog);
-    LOGE("Could not compile shader:\n%s\ntype:%d info%s", code.c_str(), shaderType, infoLog);
+    LOGE("Could not compile shader:\ntype:%d info%s\nsource (first 1024 chars):\n%.1024s",
+         shaderType, infoLog, code.c_str());
     gl->deleteShader(shader);
     return nullptr;
   }
