@@ -78,11 +78,12 @@ void RRectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto blur = highQuadrature
                         ? ShapeBlurRRectCoverageHighOp::Emit(ctx, maskCoord, maskHalf, maskCorner)
                         : ShapeBlurRRectCoverageLowOp::Emit(ctx, maskCoord, maskHalf, maskCorner);
-  const auto inverted = ctx.one() - ctx.splat<Float4>(blur);
   const auto sdf = ShapeMaskRRectSDFOp::Emit(ctx, shadowCoord, shadowHalf, shadowCorner);
-  const auto maskCoverage = ShapeMaskCoverageOp::Emit(ctx, sdf);
-  const auto coverage = inverted * ctx.splat<Float4>(maskCoverage);
-  ctx.out(color * coverage * ctx.inputOrWhite().aaaa());
+  const auto mask = ShapeMaskCoverageOp::Emit(ctx, sdf);
+  // Both coverage terms stay scalars: the blurred coverage inverted, times the shape mask.
+  const auto inverted = ctx.constant(1.0f) - blur;
+  const auto coverage = inverted * mask;
+  ctx.out(color * coverage * ctx.inputOrWhite().a());
 }
 
 void RRectInnerShadowFragmentProcessor::onSetData(UniformData*,
