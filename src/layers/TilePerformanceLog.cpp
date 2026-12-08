@@ -202,6 +202,14 @@ void TilePerformanceLog::LogBackdrop(float rasterScale, int tiles, int needed, i
       readable, outside, overlap, offscreen, reason);
 }
 
+void TilePerformanceLog::LogResidentArea(float width, float height, int level) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[TileResident] size=%.0fx%.0f level=%d", static_cast<double>(width),
+       static_cast<double>(height), level);
+}
+
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;

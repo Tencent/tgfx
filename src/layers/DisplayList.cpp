@@ -1569,15 +1569,20 @@ static int ResidentLevel(const Rect& area, int tileSize) {
 }
 
 void DisplayList::setResidentTileArea(const Rect& area) {
-  if (area == _residentTileArea) {
+  auto level = ResidentLevel(area, _tileSize);
+  if (level == residentLevel) {
+    // The area only picks the level: the tiles are rasterized for whatever the viewport shows, so a
+    // slightly different area needs no rebuild.
+    _residentTileArea = area;
     return;
   }
   releaseResidentTiles();
   _residentTileArea = area;
-  residentLevel = ResidentLevel(area, _tileSize);
+  residentLevel = level;
   if (tilePool != nullptr) {
     tilePool->setResidentScale(residentLevel < 0 ? 0.0f : GetTileRasterScale(residentLevel));
   }
+  TilePerformanceLog::LogResidentArea(area.width(), area.height(), residentLevel);
 }
 
 void DisplayList::releaseResidentTiles() {
