@@ -263,12 +263,12 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   // The source reference carries the operator's own line, so a reader opens the file at it.
   EXPECT_NE(ops.find("/// Source: "), std::string::npos);
   EXPECT_NE(ops.find("op_glue.inc:1"), std::string::npos);
-  EXPECT_NE(ops.find("static Value<Float4> Emit(ProgramIRBuilder* ir, Value<Float4> color, int mode, "
+  EXPECT_NE(ops.find("static Value<Float4> Emit(const ShaderCtx& ctx, Value<Float4> color, int mode, "
                      "Value<Texture2D> tex)"),
             std::string::npos);
   // The int parameter bakes into a shader constant; a typed value passes its id.
-  EXPECT_NE(ops.find("ir->CreateIntConstant(mode)"), std::string::npos);
-  EXPECT_NE(ops.find("color.id()"), std::string::npos);
+  EXPECT_NE(ops.find("ctx.intConstant(mode)"), std::string::npos);
+  EXPECT_NE(ops.find("ValueAccess::Id(color)"), std::string::npos);
 }
 
 TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {
