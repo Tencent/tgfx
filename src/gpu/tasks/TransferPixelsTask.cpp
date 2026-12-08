@@ -43,6 +43,16 @@ void TransferPixelsTask::execute(CommandEncoder* encoder) {
   // An abandoned readback may leave a recycled buffer mapped.
   buffer->unmap();
   encoder->copyTextureToBuffer(renderTarget->getSampleTexture(), srcRect, std::move(buffer));
-  dest->resource = std::move(readbackBuffer);
+  // Recording the copy is not proof that the batch will be submitted; publish it only after the
+  // encoder finishes successfully so a failed batch cannot hand out an unwritten buffer.
+  pendingBuffer = std::move(readbackBuffer);
+}
+
+void TransferPixelsTask::onEncodingFinished(bool succeeded) {
+  if (succeeded) {
+    dest->resource = std::move(pendingBuffer);
+  } else {
+    pendingBuffer = nullptr;
+  }
 }
 }  // namespace tgfx

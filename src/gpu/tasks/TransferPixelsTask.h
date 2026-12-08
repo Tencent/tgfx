@@ -30,10 +30,13 @@ class TransferPixelsTask : public RenderTask {
 
   void execute(CommandEncoder* encoder) override;
 
+  void onEncodingFinished(bool succeeded) override;
+
  private:
   std::shared_ptr<RenderTargetProxy> source = nullptr;
   Rect srcRect = {};
   std::shared_ptr<GPUBufferProxy> dest = nullptr;
   size_t bufferSize = 0;
+  std::shared_ptr<BufferResource> pendingBuffer = nullptr;
 };
 }  // namespace tgfx
