@@ -59,7 +59,7 @@ Value<Float4> BlendOutput(BlendFormula::OutputType type, Value<Float4> src, Valu
     case BlendFormula::OutputType::Modulate:
       return src * cov;
     case BlendFormula::OutputType::SAModulate:
-      return src.aaaa() * cov;
+      return src.a() * cov;
     case BlendFormula::OutputType::ISAModulate: {
       const auto inverse = one - src.aaaa();
       return inverse * cov;
@@ -102,17 +102,17 @@ Value<Float4> ApplyBlendFactor(const BlendTerms& terms, Value<Float4> base, Blen
       return base * inverse;
     }
     case BlendFactor::SrcAlpha:
-      return base * terms.primary.aaaa();
+      return base * terms.primary.a();
     case BlendFactor::OneMinusSrcAlpha: {
-      const auto alpha = terms.primary.aaaa();
-      const auto inverse = terms.one - alpha;
+      // The complement stays a vector difference: the helper carries the vec4 one, and a scalar
+      // complement would have to carry a second scalar constant through both coefficient helpers.
+      const auto inverse = terms.one - terms.primary.aaaa();
       return base * inverse;
     }
     case BlendFactor::DstAlpha:
-      return base * terms.dst.aaaa();
+      return base * terms.dst.a();
     case BlendFactor::OneMinusDstAlpha: {
-      const auto alpha = terms.dst.aaaa();
-      const auto inverse = terms.one - alpha;
+      const auto inverse = terms.one - terms.dst.aaaa();
       return base * inverse;
     }
     case BlendFactor::Src1:
@@ -122,10 +122,9 @@ Value<Float4> ApplyBlendFactor(const BlendTerms& terms, Value<Float4> base, Blen
       return base * inverse;
     }
     case BlendFactor::Src1Alpha:
-      return base * terms.secondary.aaaa();
+      return base * terms.secondary.a();
     case BlendFactor::OneMinusSrc1Alpha: {
-      const auto alpha = terms.secondary.aaaa();
-      const auto inverse = terms.one - alpha;
+      const auto inverse = terms.one - terms.secondary.aaaa();
       return base * inverse;
     }
   }
@@ -211,8 +210,8 @@ void PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
     // The separable modes call their XpBlend operator: the text route's inline generators
     // (Darken's min, HardLight's component branches, ...) now live in fn/xp/xpBlend_*.inc, one
     // function per mode, and the coverage mix below finishes the tail.
-    const auto sepSrcAlpha = src.aaaa();
-    const auto sepDstAlpha = dst.aaaa();
+    const auto sepSrcAlpha = src.a();
+    const auto sepDstAlpha = dst.a();
     const auto sepDstSrcAlpha = dst * sepSrcAlpha;
     const auto sepSrcDstAlpha = src * sepDstAlpha;
 #define EMIT_SEP_CASE(name)                                                           \
