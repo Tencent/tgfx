@@ -655,6 +655,9 @@ void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       // The seam blend and the linear border read the clamp overshoot.
       const auto errX = axisX.x() - clampedXValue;
       const auto errY = axisY.x() - clampedYValue;
+      // The seam blend samples on a runtime condition: the overshoot the clamp threw away decides
+      // whether the neighbouring texel is fetched at all, so this step keeps its sampling in the
+      // open instead of folding it into a shared helper.
       if (repeatX || repeatY) {
         const auto zero = ctx.constant(0.0f);
         const auto repeatCoordX =
@@ -696,6 +699,9 @@ void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
         color = TiledBorderNearestOp::Emit(ctx, color, inCoord, subset, borderNearestX ? 1 : 0,
                                            borderNearestY ? 1 : 0);
       }
+      // The channel selection is applied once, over the finished color: the taps above read raw
+      // texels, so moving the selection onto a single tap would change which channels the seam
+      // blend mixes.
       textureValue = ctx.applySamplerSwizzle(sampler, color);
     }
   }
