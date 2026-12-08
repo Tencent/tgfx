@@ -135,6 +135,12 @@ class RenderTargetProxy {
   virtual void onPresentFrame(Context* context);
 
   /**
+   * Reclaims this frame without presenting it because the batch was not submitted.
+   */
+  virtual void onDiscardFrame(Context*) {
+  }
+
+  /**
    * Associates this target with the window that created it.
    */
   void setPresentingWindow(std::weak_ptr<Window> window) {

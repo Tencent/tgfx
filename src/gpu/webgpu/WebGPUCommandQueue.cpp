@@ -30,18 +30,19 @@ WebGPUCommandQueue::WebGPUCommandQueue(WebGPUGPU* gpu) : _gpu(gpu) {
   queue = wgpuDeviceGetQueue(gpu->device());
 }
 
-bool WebGPUCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+CommandQueue::SubmitResult WebGPUCommandQueue::submit(
+    std::shared_ptr<CommandBuffer> commandBuffer) {
   if (!commandBuffer) {
-    return false;
+    return SubmitResult::Failed;
   }
   auto webgpuCommandBuffer = std::static_pointer_cast<WebGPUCommandBuffer>(commandBuffer);
   auto cmdBuffer = webgpuCommandBuffer->webgpuCommandBuffer();
   if (cmdBuffer == nullptr) {
-    return false;
+    return SubmitResult::Failed;
   }
   wgpuQueueSubmit(queue, 1, &cmdBuffer);
   _gpu->processUnreferencedResources();
-  return true;
+  return SubmitResult::Submitted;
 }
 
 void WebGPUCommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset,

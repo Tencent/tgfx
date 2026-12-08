@@ -30,7 +30,7 @@ class TransferPixelsTask : public RenderTask {
 
   void execute(CommandEncoder* encoder) override;
 
-  void onEncodingFinished(bool succeeded) override;
+  void onSubmitted(bool submitted) override;
 
  private:
   std::shared_ptr<RenderTargetProxy> source = nullptr;

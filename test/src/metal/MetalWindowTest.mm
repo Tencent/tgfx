@@ -265,6 +265,7 @@ TGFX_TEST(MetalWindowTest, SignalSemaphoreFollowsTargetSubmission) {
   MetalSyncInfo info = {};
   ASSERT_TRUE(signal.getMetalSync(&info));
   EXPECT_NE(info.event, nullptr);
+  CFRelease(info.event);
 
   surface->getCanvas()->clear(Color::Green());
   auto dropped = context->flush();

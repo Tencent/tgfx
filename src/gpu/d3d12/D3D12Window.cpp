@@ -97,6 +97,10 @@ class D3D12SwapchainProxy : public RenderTargetProxy {
     }
     releaseFrame();
   }
+
+  void onDiscardFrame(Context*) override {
+    releaseFrame();
+  }
   std::shared_ptr<TextureView> getTextureView() const override {
     return nullptr;
   }
