@@ -509,7 +509,14 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   ctx.rawSamplerCount = textureSamplers.count();
   ctx.rawSamplerValues = &samplerValues;
 
+  const auto mark = ctx.markStatements();
   processor->emitCode(ctx);
+  // The chain reads this output as the next link's input: a processor that returns without
+  // defining it would leave that read pointing at a value nothing writes, and no later stage can
+  // tell that apart from an intended no-op.
+  if (!ctx.isDefinedSince(mark, outputValue)) {
+    programIR.MarkFailed("the processor '" + processor->name() + "' never defines its output");
+  }
   return {output, outputValue};
 }
 
