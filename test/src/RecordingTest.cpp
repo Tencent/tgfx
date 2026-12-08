@@ -334,6 +334,9 @@ class TestCommandEncoder final : public CommandEncoder {
 };
 }  // namespace
 
+// MSVC has no equivalent of clang's -fno-access-control. This test inspects the current drawing
+// buffer to inject encoding failures, so it only runs where the test target enables private access.
+#ifdef TGFX_TEST_ACCESS_PRIVATE
 TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -387,5 +390,6 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   EXPECT_EQ(rejected->status(context), ReadbackStatus::Failed);
   EXPECT_EQ(rejected->getGPUBuffer(context), nullptr);
 }
+#endif
 
 }  // namespace tgfx
