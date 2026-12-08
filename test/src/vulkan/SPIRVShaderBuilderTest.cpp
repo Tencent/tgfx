@@ -375,6 +375,9 @@ std::vector<uint8_t> WordsToBytes(const std::vector<uint32_t>& words) {
 
 std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* error) {
   ProgramIRBuilder program = {};
+  // An attribute belongs to the vertex stage whatever stage is emitting, so the vertex reads below
+  // must run with the vertex stage current or the cross-stage check rejects them.
+  program.SetStage(ShaderStage::Vertex);
   const auto positionAttr = program.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
   const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
   const auto zero = program.CreateConstant(0.0f);
