@@ -157,7 +157,12 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   // The support types the translator emitted travel once, ahead of the functions that use them.
   std::set<std::string> emitted = {};
   std::string supportText = {};
-  ShaderLibraryBundle::Get().appendFunction(kLanguage, "__hlsl_support__", &emitted, &supportText);
+  if (!ShaderLibraryBundle::Get().appendFunction(kLanguage, "__hlsl_support__", &emitted,
+                                                 &supportText)) {
+    // The support types precede every function that uses them; a missing entry would surface as a
+    // driver error inside the generated text.
+    return {};
+  }
   StageText::AppendSection(&out, supportText);
   StageText::AppendUniformBlock(&out, dialect, blockName, blockRegister, uniforms);
   for (const auto& sampler : samplers) {

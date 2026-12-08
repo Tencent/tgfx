@@ -308,8 +308,12 @@ bool ShaderLibraryBundle::appendInSection(const Section& section, const char* na
   if (!emitted->insert(name).second) {
     return true;
   }
+  // The name goes in before the lookup so a requires cycle terminates, but every failure below
+  // rolls it back: leaving it in would make the next request for the same name report success with
+  // nothing appended, which is how a missing entry turns into a silently incomplete shader.
   const auto found = section.byName.find(std::string_view(name));
   if (found == section.byName.end()) {
+    emitted->erase(name);
     LOGE("ShaderLibraryBundle: '%s' is not in the catalog!", name);
     return false;
   }
@@ -317,6 +321,7 @@ bool ShaderLibraryBundle::appendInSection(const Section& section, const char* na
   if (function.source.empty()) {
     // The build asserts every entry carries text; an empty one would let the program assemble
     // with a call to a function the driver never sees.
+    emitted->erase(name);
     LOGE("ShaderLibraryBundle: '%s' has no source in this section!", name);
     return false;
   }
@@ -326,6 +331,7 @@ bool ShaderLibraryBundle::appendInSection(const Section& section, const char* na
     const std::string dependency(function.requires.substr(
         start, comma == std::string::npos ? std::string::npos : comma - start));
     if (!dependency.empty() && !appendInSection(section, dependency.c_str(), emitted, out)) {
+      emitted->erase(name);
       return false;
     }
     if (comma == std::string::npos) {

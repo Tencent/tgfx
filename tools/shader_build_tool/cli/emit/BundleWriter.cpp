@@ -41,9 +41,6 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   }
   std::string bundle = {};
   SerializeBundle(sections, &bundle);
-  if (!WriteIfChanged(outPath, bundle, error)) {
-    return false;
-  }
   const std::filesystem::path outputPath(outPath);
   const std::filesystem::path operatorSource =
       outputPath.parent_path() / "GeneratedOperatorManifest.cpp";
@@ -51,9 +48,15 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   const std::filesystem::path operatorManifest =
       outputPath.parent_path() / "GeneratedOperatorManifest.h";
   const std::filesystem::path opsHeader = outputPath.parent_path() / "GeneratedOps.gen.h";
-  return WriteGeneratedOperators(signatures, operatorSource.string(), operatorIds.string(),
-                                 operatorManifest.string(), error) &&
-         WriteGeneratedOpsHeader(signatures, opsHeader.string(), error);
+  // The headers land first and the bundle last: the bundle is the stamp that says the whole run
+  // finished, so a failure above leaves the previous bundle in place and the next build redoes the
+  // step instead of trusting a bundle paired with stale headers.
+  if (!WriteGeneratedOperators(signatures, operatorSource.string(), operatorIds.string(),
+                               operatorManifest.string(), error) ||
+      !WriteGeneratedOpsHeader(signatures, opsHeader.string(), error)) {
+    return false;
+  }
+  return WriteIfChanged(outPath, bundle, error);
 }
 
 }  // namespace tgfx

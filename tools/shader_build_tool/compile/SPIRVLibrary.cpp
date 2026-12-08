@@ -155,6 +155,8 @@ constexpr uint16_t kOpTypeFunction = 33;
 constexpr uint16_t kOpFunctionCall = 57;
 constexpr uint16_t kOpFunctionEnd = 56;
 constexpr uint16_t kCapabilityLinkage = 5;
+constexpr uint16_t kDecorationBinding = 33;
+constexpr uint16_t kDecorationDescriptorSet = 34;
 constexpr uint16_t kDecorationLinkageAttributes = 41;
 constexpr uint16_t kLinkageTypeExport = 0;
 
@@ -347,45 +349,46 @@ namespace {
 
 // The dummy entry's sampler exists only so the wrapper compiles; the entry is dropped with the
 // export patch and the variable must go with it (a sampler at a fixed binding in every module would
-// collide after linking). The names are the binding contract's, so a renamed dummy cannot survive
-// the drop.
-bool IsDummySamplerName(const std::string& name) {
-  return name == DUMMY_LEAF_SAMPLER_NAME || name == DUMMY_RECT_SAMPLER_NAME;
-}
-
-std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, std::string* error) {
+// collide after linking). The decoration identifies it rather than the debug name: a compile that
+// strips debug info keeps the binding but loses every OpName, and a leftover sampler then surfaces
+// as a link failure instead of a build error.
+std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, bool expectsDummy,
+                                        std::string* error) {
   const auto instructions = Parse(words);
   if (instructions.empty()) {
     *error = "the module's instructions do not parse";
     return {};
   }
-  std::unordered_map<uint32_t, std::string> names = {};
+  std::unordered_map<uint32_t, uint32_t> bindings = {};
+  std::unordered_map<uint32_t, uint32_t> sets = {};
   for (const auto& instruction : instructions) {
-    if (instruction.opcode != kOpName || instruction.wordCount < 3) {
+    if (instruction.opcode != kOpDecorate || instruction.wordCount < 4) {
       continue;
     }
     const uint32_t targetId = words[instruction.offset + 1];
-    std::string name = {};
-    for (size_t word = instruction.offset + 2; word < instruction.offset + instruction.wordCount;
-         ++word) {
-      const uint32_t value = words[word];
-      for (int byte = 0; byte < 4; ++byte) {
-        const char c = static_cast<char>((value >> (byte * 8)) & 0xFFu);
-        if (c == '\0') {
-          break;
-        }
-        name.push_back(c);
-      }
+    const uint32_t decoration = words[instruction.offset + 2];
+    const uint32_t value = words[instruction.offset + 3];
+    if (decoration == kDecorationBinding) {
+      bindings[targetId] = value;
+    } else if (decoration == kDecorationDescriptorSet) {
+      sets[targetId] = value;
     }
-    names[targetId] = name;
   }
   std::set<uint32_t> drop = {};
-  for (const auto& pair : names) {
-    if (IsDummySamplerName(pair.second)) {
+  for (const auto& pair : bindings) {
+    const bool isDummyBinding = pair.second == static_cast<uint32_t>(DUMMY_RECT_SAMPLER_BINDING) ||
+                                pair.second == static_cast<uint32_t>(DUMMY_LEAF_SAMPLER_BINDING);
+    const auto set = sets.find(pair.first);
+    if (isDummyBinding && set != sets.end() &&
+        set->second == static_cast<uint32_t>(TEXTURE_DESCRIPTOR_SET)) {
       drop.insert(pair.first);
     }
   }
   if (drop.empty()) {
+    if (expectsDummy) {
+      *error = "the wrapper's dummy sampler is missing from the module";
+      return {};
+    }
     return words;
   }
   std::vector<uint32_t> out = {};
@@ -420,8 +423,12 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(const std::string& wrapperSource
   if (compiled.empty()) {
     return {};
   }
+  // The wrapper declares a dummy sampler only when an operator parameter takes one. The source is
+  // the tool's own text, so its names are the reliable signal of what the module should carry.
+  const bool expectsDummy = wrapperSource.find(DUMMY_LEAF_SAMPLER_NAME) != std::string::npos ||
+                            wrapperSource.find(DUMMY_RECT_SAMPLER_NAME) != std::string::npos;
   std::string dummyError;
-  auto withoutDummy = DropDummySamplers(compiled, &dummyError);
+  auto withoutDummy = DropDummySamplers(compiled, expectsDummy, &dummyError);
   if (withoutDummy.empty()) {
     *error = dummyError;
     return {};

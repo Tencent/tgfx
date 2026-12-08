@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -25,7 +26,9 @@
 namespace tgfx {
 
 /// Writes text only when it differs from the file's current content, so an unchanged input leaves
-/// the timestamp alone and the build does not recompile consumers for nothing.
+/// the timestamp alone and the build does not recompile consumers for nothing. The write lands in a
+/// sibling temporary file that is renamed over the target: a killed or failed write leaves the old
+/// file whole, never a truncated one the next build would mistake for fresh output.
 inline bool WriteIfChanged(const std::string& path, const std::string& text, std::string* error) {
   std::ifstream existing(path, std::ios::binary);
   if (existing.is_open()) {
@@ -36,14 +39,28 @@ inline bool WriteIfChanged(const std::string& path, const std::string& text, std
       return true;
     }
   }
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out.is_open()) {
-    *error = "cannot write " + path;
-    return false;
+  const std::string temporary = path + ".tmp";
+  {
+    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      *error = "cannot write " + temporary;
+      return false;
+    }
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    if (!out) {
+      *error = "cannot write " + temporary;
+      out.close();
+      std::error_code ignored;
+      std::filesystem::remove(temporary, ignored);
+      return false;
+    }
   }
-  out.write(text.data(), static_cast<std::streamsize>(text.size()));
-  if (!out) {
-    *error = "cannot write " + path;
+  std::error_code renameError;
+  std::filesystem::rename(temporary, path, renameError);
+  if (renameError) {
+    *error = "cannot replace " + path + ": " + renameError.message();
+    std::error_code ignored;
+    std::filesystem::remove(temporary, ignored);
     return false;
   }
   return true;

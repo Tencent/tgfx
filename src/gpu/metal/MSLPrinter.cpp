@@ -137,7 +137,12 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   // assembled shader, ahead of the structs that use it.
   std::set<std::string> emitted = {};
   std::string supportText = {};
-  ShaderLibraryBundle::Get().appendFunction(kLanguage, "__msl_support__", &emitted, &supportText);
+  if (!ShaderLibraryBundle::Get().appendFunction(kLanguage, "__msl_support__", &emitted,
+                                                 &supportText)) {
+    // The support types (the array wrapper, the untouched builtins) precede every struct that uses
+    // them; a missing entry would surface as a driver error inside the generated text.
+    return {};
+  }
   StageText::AppendSection(&out, supportText);
   StageText::AppendUniformBlock(&out, dialect, blockName, 0, uniforms);
   if (isVertex) {
