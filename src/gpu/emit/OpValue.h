@@ -131,6 +131,11 @@ class Value {
   Value<Float1> w() const {
     return Select<Float1>(SwizzleMask::W());
   }
+  /// The alpha component. Alpha is component 3, which is the mask w() already carries: the node
+  /// and its printed spelling are the ones a read of that channel always had.
+  Value<Float1> a() const {
+    return Select<Float1>(SwizzleMask::W());
+  }
   Value<Float2> xy() const {
     return Select<Float2>(SwizzleMask::XY());
   }
@@ -139,6 +144,10 @@ class Value {
   }
   Value<Float3> xyz() const {
     return Select<Float3>(SwizzleMask::XYZ());
+  }
+  /// The three color components, the shape a premultiplied color splits into.
+  Value<Float3> rgb() const {
+    return Select<Float3>(SwizzleMask::RGB());
   }
   Value<Float4> xyzw() const {
     return Select<Float4>(SwizzleMask::XYZW());
