@@ -687,25 +687,22 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   auto leftoverScale = displayList->zoomScale();
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
-  // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is cached but out of range.
+  // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is cached but out of range. The
+  // read-only coarse lookup still lets the cells use it, so the L+3 level is not rasterized.
   displayList->setZoomScale(4.0f);
   displayList->render(surface.get());
-  std::shared_ptr<Tile> coarseTile = nullptr;
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
                       EXPECT_NE(pool->find({0, 0, leftoverScale}), nullptr);
-                      coarseTile = pool->find({0, 0, GetTileRasterScale(1)}));
-  ASSERT_NE(coarseTile, nullptr);
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
 
   auto blue = MakeSolid(20, 20, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(10, 10));
   displayList->root()->addChild(blue);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 80, 80), OPAQUE_BLUE);
-  // Every tile the edit reaches outside the current scale is dropped rather than patched: the
-  // level outside the window, the tile left over from 0.6, and the coarsest retained level alike.
-  // The zero budget leaves the grid empty, so the coarsest level is what the screen shows and the
-  // same frame rasterizes it again, with the edit in it.
+  // The edit drops the out-of-window tile and the leftover rather than patching them, so the L+3
+  // level is rasterized again with the edit in it.
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
                       EXPECT_EQ(pool->find({0, 0, leftoverScale}), nullptr);
                       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
