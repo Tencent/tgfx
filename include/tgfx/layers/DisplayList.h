@@ -410,8 +410,8 @@ class DisplayList {
   int _maxTileCount = 0;
   TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
   int _maxTilesRefinedPerFrame = 5;
-  float _tileBudgetTimeMs = 8.0f;
-  int _tileBudgetRTSwitches = 600;
+  float _tileBudgetTimeMs = 5.0f;
+  int _tileBudgetRTSwitches = 250;
   // Caps the coarsest fallback at level 6 (raster scale 1/64). At the 3.125% minimum zoom this
   // allows L+1, at 5.2% it allows L+2, and L+3 is never used below 12.5%.
   float _minFallbackScale = 0.015625f;
