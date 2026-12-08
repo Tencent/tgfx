@@ -44,9 +44,6 @@ struct FrameCounters {
   int treeDrawn = 0;
   int dropped = 0;
   int readTiles = 0;
-  // Time spent drawing background-sourced styles into tiles, and how many of them were drawn.
-  double styleMs = 0.0;
-  int styleCount = 0;
 };
 
 FrameCounters& CurrentFrame() {
@@ -158,20 +155,8 @@ void TilePerformanceLog::CountTileBackdrop(bool read) {
   ++frame.readTiles;
 }
 
-void TilePerformanceLog::CountStyleDraw(double ms, int count) {
-  if (!TILE_PERF_LOG_ENABLED || count <= 0) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  frame.styleMs += ms;
-  frame.styleCount += count;
-}
-
 void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
-                                 uint32_t rtSwitches, double captureMs, double styleMs, bool base,
+                                 uint32_t rtSwitches, double captureMs, bool base,
                                  bool readTileBackdrop) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
@@ -181,10 +166,10 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
     return;
   }
   LOGI(
-      "[TilePerfTile] f=%llu lvl=%d scale=%.4f tile=%d,%d ms=%.2f rt=%u cap=%.2f sty=%.2f base=%d "
+      "[TilePerfTile] f=%llu lvl=%d scale=%.4f tile=%d,%d ms=%.2f rt=%u cap=%.2f base=%d "
       "read=%d",
       static_cast<unsigned long long>(frame.index), treeLevel, static_cast<double>(rasterScale),
-      tileX, tileY, ms, rtSwitches, captureMs, styleMs, base ? 1 : 0, readTileBackdrop ? 1 : 0);
+      tileX, tileY, ms, rtSwitches, captureMs, base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
 void TilePerformanceLog::LogCapture(bool required, int rects, int width, int height,
@@ -234,15 +219,14 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   LOGI(
       "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
       "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
-      "tree=%d/%d drop=%d read=%d sty=%d | ms cap=%.2f stydraw=%.2f tiles=%.2f total=%.2f",
+      "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
       static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
       info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
       info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
       frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
       frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, frame.styleCount, info.captureMs, frame.styleMs, info.tilesMs,
-      totalMs);
+      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs);
   frame.active = false;
 }
 
