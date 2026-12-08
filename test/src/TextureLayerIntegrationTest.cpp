@@ -244,9 +244,8 @@ std::shared_ptr<Image> MakeTilePhasePatternImage(int width, int height) {
     for (int x = 0; x < width; ++x) {
       auto checker = ((x / 17) + (y / 13)) & 1;
       auto stripe = static_cast<uint8_t>((x * 7 + y * 11) & 255);
-      auto wave = static_cast<uint8_t>(
-          127.5f + 127.5f * std::sin(static_cast<float>(x) * 0.071f +
-                                     static_cast<float>(y) * 0.053f));
+      auto wave = static_cast<uint8_t>(127.5f + 127.5f * std::sin(static_cast<float>(x) * 0.071f +
+                                                                  static_cast<float>(y) * 0.053f));
       auto offset =
           (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4;
       pixels[offset] = checker ? stripe : wave;
@@ -324,8 +323,7 @@ std::shared_ptr<Layer> MakeTilePhaseTextureLayer(bool filtered, bool preserveInp
   auto layer = ImageLayer::Make();
   layer->setImage(MakeTilePhasePatternImage(900, 760));
   if (filtered) {
-    layer->setFilters(
-        {TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, preserveInputAlpha)});
+    layer->setFilters({TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, preserveInputAlpha)});
   }
   return layer;
 }
@@ -336,8 +334,7 @@ std::shared_ptr<Layer> MakeTilePhaseNoiseLayer(bool filtered) {
   layer->setHeight(760.0f);
   layer->setColor(Color::FromRGBA(60, 120, 200));
   if (filtered) {
-    layer->setFilters({NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 0, 0, 255),
-                                             42.0f)});
+    layer->setFilters({NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 0, 0, 255), 42.0f)});
   }
   return layer;
 }
@@ -368,8 +365,7 @@ std::shared_ptr<Layer> MakeTilePhaseStyledShapeLayer(bool backgroundBlur, bool p
   if (backgroundBlur) {
     layer->setLayerStyles({BackgroundBlurStyle::Make(8.0f, 8.0f)});
   } else {
-    layer->setLayerStyles(
-        {GlassStyle::Make(70.0f, 50.0f, 20.0f, 25.0f, 20.0f, 135.0f, 60.0f)});
+    layer->setLayerStyles({GlassStyle::Make(70.0f, 50.0f, 20.0f, 25.0f, 20.0f, 135.0f, 60.0f)});
   }
   return layer;
 }
@@ -380,8 +376,8 @@ std::shared_ptr<Layer> MakeTilePhaseBackgroundLayer() {
   return layer;
 }
 
-RenderedScene RenderTilePhaseScene(Context* context, const LayerFactory& makeLayer,
-                                   RenderMode mode, const LayerFactory& makeBackground = {}) {
+RenderedScene RenderTilePhaseScene(Context* context, const LayerFactory& makeLayer, RenderMode mode,
+                                   const LayerFactory& makeBackground = {}) {
   auto surface = Surface::Make(context, 512, 512);
   if (surface == nullptr) {
     return {};
@@ -1104,16 +1100,13 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
   };
 
   verify(
-      "texture clip off",
-      [] { return MakeTilePhaseTextureLayer(true, false); },
+      "texture clip off", [] { return MakeTilePhaseTextureLayer(true, false); },
       [] { return MakeTilePhaseTextureLayer(false, false); });
   verify(
-      "texture clip on",
-      [] { return MakeTilePhaseTextureLayer(true, true); },
+      "texture clip on", [] { return MakeTilePhaseTextureLayer(true, true); },
       [] { return MakeTilePhaseTextureLayer(false, true); });
   verify(
-      "noise",
-      [] { return MakeTilePhaseNoiseLayer(true); },
+      "noise", [] { return MakeTilePhaseNoiseLayer(true); },
       [] { return MakeTilePhaseNoiseLayer(false); });
 }
 
@@ -1130,20 +1123,21 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
     SCOPED_TRACE(name);
     auto direct =
         RenderTilePhaseScene(context, layerFactory, RenderMode::Direct, backgroundFactory);
-    auto tiled =
-        RenderTilePhaseScene(context, layerFactory, RenderMode::Tiled, backgroundFactory);
+    auto tiled = RenderTilePhaseScene(context, layerFactory, RenderMode::Tiled, backgroundFactory);
     ASSERT_TRUE(HasRenderedContent(direct));
     ASSERT_TRUE(HasRenderedContent(tiled));
     auto difference = CompareScenes(direct, tiled);
-    EXPECT_LE(difference.mean, 0.001);
+    // WebGL and WebGPU can round a small fraction of subpixel samples by one level when chaining
+    // filtered sources. Keep the max bound strict while allowing that bounded shader variance.
+    EXPECT_LE(difference.mean, 0.002);
     EXPECT_LE(difference.max, 2);
     auto control =
         RenderTilePhaseScene(context, controlFactory, RenderMode::Direct, backgroundFactory);
     ASSERT_TRUE(HasRenderedContent(control));
     EXPECT_GT(CompareScenes(direct, control).max, 0);
     if (backgroundFactory) {
-      auto backgroundOnly = RenderTilePhaseScene(context, [] { return Layer::Make(); },
-                                                 RenderMode::Direct, backgroundFactory);
+      auto backgroundOnly = RenderTilePhaseScene(
+          context, [] { return Layer::Make(); }, RenderMode::Direct, backgroundFactory);
       ASSERT_TRUE(HasRenderedContent(backgroundOnly));
       EXPECT_GT(CompareScenes(direct, backgroundOnly).fractionOverFour, 0.01);
       EXPECT_GT(CompareScenes(control, backgroundOnly).fractionOverFour, 0.01);

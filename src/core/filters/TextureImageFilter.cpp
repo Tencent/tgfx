@@ -35,6 +35,7 @@ namespace {
 
 constexpr float QuantizedGradientMagnitudeBound = 1.008f;
 constexpr float FractionDiagonalMagnitudeBound = 1.41421356f;
+constexpr float TextureGrainSamplingPadding = 4.0f;
 static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
                   TextureGrainWeightSum() <
               TextureGrainDisplacementScale);
@@ -64,8 +65,9 @@ std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Imag
   textureScale = std::min(textureScale, 1.0f);
   auto textureWidth = std::max(1, static_cast<int>(std::lround(crop.width() * textureScale)));
   auto textureHeight = std::max(1, static_cast<int>(std::lround(crop.height() * textureScale)));
-  // Nearest sampling copies the target texels without applying a second resampling step.
-  auto copySampling = SamplingOptions(FilterMode::Nearest, MipmapMode::None);
+  // Preserve exact texels at 1:1; use linear filtering when this pass also downsamples the source.
+  auto copyFilterMode = textureScale == 1.0f ? FilterMode::Nearest : FilterMode::Linear;
+  auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
   auto renderTarget =
       RenderTargetProxy::Make(args.context, textureWidth, textureHeight, source->isAlphaOnly(), 1,
                               false, ImageOrigin::TopLeft, BackingFit::Exact);
@@ -114,7 +116,7 @@ bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& source
   auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
   // Both forward output and reverse sampling bounds must fit Image's integer dimensions.
   // Use doubles for bounds arithmetic so adding a finite displacement cannot overflow.
-  auto outset = static_cast<double>(maximumDisplacement) + 3.0;
+  auto outset = static_cast<double>(maximumDisplacement) + TextureGrainSamplingPadding;
   auto integerLimit = static_cast<double>(MaxS32FitsInFloat);
   auto boundsRepresentable =
       sourceBounds.left - outset >= -integerLimit && sourceBounds.top - outset >= -integerLimit &&
@@ -158,10 +160,9 @@ Rect TextureImageFilter::onFilterBounds(const Rect& rect, MapDirection direction
     return rect;
   }
   // Reverse is the source-sampling direction. It must account for displaced reads outside the
-  // requested output, even when Forward output bounds intentionally stay clipped. The extra
-  // pixel beyond the displacement bound prevents linear-filtering edge artifacts when a displaced
-  // sample lands on the crop boundary.
-  auto outset = TextureGrainMaximumDisplacement(params) + 3.0f;
+  // requested output, even when Forward output bounds intentionally stay clipped. The padding
+  // covers linear filtering and filtered source sampling at the crop boundary.
+  auto outset = TextureGrainMaximumDisplacement(params) + TextureGrainSamplingPadding;
   return rect.makeOutset(outset, outset);
 }
 
