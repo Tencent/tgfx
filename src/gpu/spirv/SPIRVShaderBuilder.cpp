@@ -746,8 +746,13 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
   }
   uint32_t initId = 0;
   uint32_t boundId = 0;
-  if (!EmitValue(program, statement.loopInit, &initId, error) ||
-      !EmitValue(program, statement.loopBound, &boundId, error)) {
+  // The three header operands resolve before the loop structure opens, so every definition they
+  // mint dominates all uses inside the loop and after it. The value form also covers a bare
+  // local: its storage pointer would otherwise reach the counter store and the guard compare.
+  initId = EmitValueAsValue(program, statement.loopInit, error);
+  boundId = EmitValueAsValue(program, statement.loopBound, error);
+  const auto stepId = EmitValueAsValue(program, statement.loopStep, error);
+  if (initId == 0 || boundId == 0 || stepId == 0) {
     return false;
   }
   const auto intType = TypeId(SLType::Int, error);
@@ -770,10 +775,6 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
   writer.Inst(spirv::kOpLoopMerge, {exitLabel, continueLabel, 0});
   writer.Inst(spirv::kOpBranchConditional, {guard, bodyLabel, exitLabel});
   writer.Inst(spirv::kOpLabel, {bodyLabel});
-  uint32_t stepId = 0;
-  if (!EmitValue(program, statement.loopStep, &stepId, error)) {
-    return false;
-  }
   loopStack.push_back({headerLabel, continueLabel, exitLabel, counterVariable, stepId});
   return true;
 }
@@ -798,6 +799,11 @@ bool SPIRVShaderBuilder::EndForLoop(std::string* error) {
   writer.Inst(spirv::kOpStore, {loop.counterVariable, next});
   writer.Inst(spirv::kOpBranch, {loop.headerLabel});
   writer.Inst(spirv::kOpLabel, {loop.exitLabel});
+  // The loop's blocks are closed: the ids they defined stop dominating anything after them, so
+  // the cache drops them and a later read re-emits at its own position.
+  for (const auto value : loopStack.back().emittedValues) {
+    valueIds.erase(value);
+  }
   loopStack.pop_back();
   return true;
 }
@@ -1478,7 +1484,7 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
     if (id == 0) {
       return false;
     }
-    valueIds.emplace(value, id);
+    CacheValueId(program, value, id);
     *resultId = id;
     return true;
   }
@@ -1487,7 +1493,7 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
     if (id == 0) {
       return false;
     }
-    valueIds.emplace(value, id);
+    CacheValueId(program, value, id);
     *resultId = id;
     return true;
   }
@@ -1503,7 +1509,7 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
     writer.Sink(&writer.func);
     const auto id = writer.NewId();
     writer.Inst(spirv::kOpLoad, {typeId, id, variable});
-    valueIds.emplace(value, id);
+    CacheValueId(program, value, id);
     *resultId = id;
     return true;
   }
@@ -1516,7 +1522,7 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
       return false;
     }
     samplerPointerArgs.insert(variable);
-    valueIds.emplace(value, variable);
+    CacheValueId(program, value, variable);
     *resultId = variable;
     return true;
   }
@@ -1529,9 +1535,22 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
   if (id == 0) {
     return false;
   }
-  valueIds.emplace(value, id);
+  CacheValueId(program, value, id);
   *resultId = id;
   return true;
+}
+
+void SPIRVShaderBuilder::CacheValueId(const ProgramIR& program, ValueID value, uint32_t id) {
+  valueIds.emplace(value, id);
+  if (loopStack.empty() || value >= program.values.size()) {
+    return;
+  }
+  const auto kind = program.values[value].kind;
+  const bool bodyBound = kind == IRValueKind::Expr || kind == IRValueKind::Uniform ||
+                         kind == IRValueKind::Attribute || kind == IRValueKind::Varying;
+  if (bodyBound) {
+    loopStack.back().emittedValues.push_back(value);
+  }
 }
 
 bool SPIRVShaderBuilder::StoreOutput(const ProgramIR& program, ValueID value, std::string* error) {

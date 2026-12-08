@@ -99,4 +99,77 @@ TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
   WriteIfRequested("TGFX_SPIRV_FRAGMENT_OUT", modules.fragment);
 }
 
+TEST(SPIRVProgramBuilderTest, ReemitsAnExpressionReadAfterTheLoop) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Vertex);
+  const auto attribute = program.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
+  const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  const auto clipPosition = program.CreateConstruct(SLType::Float4, {attribute, zero, one});
+  const auto positionOutput =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
+  program.StoreOutput(positionOutput, clipPosition);
+
+  program.SetStage(ShaderStage::Fragment);
+  const auto colorOutput =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(colorOutput, IRStageRole::FragmentOutput);
+  const auto intZero = program.CreateIntConstant(0);
+  const auto intTwo = program.CreateIntConstant(2);
+  const auto intOne = program.CreateIntConstant(1);
+  // The expression is minted outside the loop but its first reader sits inside the body, so its
+  // definition lands in a loop block and the read after the loop needs a fresh one.
+  const auto expr = program.CreateBinary(IRBinaryOp::Add, varying, varying);
+  {
+    ProgramIRBuilder::ForScope loop(&program, intZero, intTwo, intOne, "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    const auto body =
+        program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "body");
+    program.Assign({body, ""}, expr);
+  }
+  program.StoreOutput(colorOutput, expr);
+
+  SPIRVProgramModules modules = {};
+  std::string error = {};
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
+  EXPECT_FALSE(modules.fragment.empty());
+}
+
+TEST(SPIRVProgramBuilderTest, LoadsALocalLoopBound) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Vertex);
+  const auto attribute = program.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  const auto clipPosition = program.CreateConstruct(SLType::Float4, {attribute, zero, one});
+  const auto positionOutput =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
+  program.StoreOutput(positionOutput, clipPosition);
+
+  program.SetStage(ShaderStage::Fragment);
+  const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
+  const auto colorOutput =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(colorOutput, IRStageRole::FragmentOutput);
+  const auto intOne = program.CreateIntConstant(1);
+  const auto intThree = program.CreateIntConstant(3);
+  // A bare local carries the loop bounds, so the loop header must load its value rather than pass
+  // the local's storage pointer to the counter store and the guard comparison.
+  const auto start = program.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "start");
+  const auto bound = program.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "bound");
+  program.Assign({start, ""}, intOne);
+  program.Assign({bound, ""}, intThree);
+  {
+    ProgramIRBuilder::ForScope loop(&program, start, bound, intOne, "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+  }
+  program.StoreOutput(colorOutput, varying);
+
+  SPIRVProgramModules modules = {};
+  std::string error = {};
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
+  EXPECT_FALSE(modules.fragment.empty());
+}
+
 }  // namespace tgfx

@@ -113,6 +113,13 @@ class SPIRVShaderBuilder {
                                  std::string* error);
   bool EnsureUniformBlock(const ProgramIR& program, std::string* error);
   uint32_t EmitUniformValue(const ProgramIR& program, const IRValue& value, std::string* error);
+  /// Caches the SPIR-V id a value first resolved to. A value whose definition lands in the
+  /// function body at its first reader's position (a load, an expression, a call result) cannot
+  /// outlive the loop it was minted inside, so the innermost open loop records it: EndForLoop
+  /// drops those entries and a later read re-emits, the same per-block lifetime the text route's
+  /// declarations carry. Interface variables, constants and sampler descriptors live in the
+  /// declaration section and never expire.
+  void CacheValueId(const ProgramIR& program, ValueID value, uint32_t id);
   uint32_t EmitExpr(const ProgramIR& program, const IRExpr& expr, ValueID resultId,
                     std::string* error);
   /// A component assignment ("color.rgb = value") is a read-modify-write: load the value, insert
@@ -180,8 +187,12 @@ class SPIRVShaderBuilder {
     uint32_t continueLabel = 0;
     uint32_t exitLabel = 0;
     uint32_t counterVariable = 0;
-    /// The already-emitted increment; loop-invariant, so it resolves once before the loop body.
+    /// The already-emitted increment; it resolves once before the loop opens, so the header's
+    /// operands all dominate every use inside the loop and after it.
     uint32_t stepId = 0;
+    /// The values whose definitions landed inside this loop's blocks, innermost readers first;
+    /// EndForLoop drops them from the cache so no later use reaches into the loop.
+    std::vector<ValueID> emittedValues = {};
   };
   std::vector<LoopInfo> loopStack = {};
   bool finished = false;
