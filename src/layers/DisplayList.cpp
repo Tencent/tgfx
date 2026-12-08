@@ -825,7 +825,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         "[TILE-BD] gap=%.3f total=%.3f inval=%.3f screen=%.3f tiles=%.3f blit=%.3f "
         "tasks=%zu groups=%zu capturedTasks=%zu emptyGroups=%zu pre=%.3f cap=%.3f missing=%zu "
         "force=%zu deferred=%zu borrowed=%zu copy=%d reads=%zu styles=%zu "
-        "flush=%.2f passes=%zu px=%.0f sw=%zu",
+        "flush=%.2f passes=%zu px=%.0f sw=%zu capRun=%.2f capCopy=%.2f capStyles=%zu",
         gapMs, totalMs, tileBackdropProbe.invalMs, tileBackdropProbe.screenMs,
         tileBackdropProbe.tileMs, tileBackdropProbe.blitMs, tileBackdropProbe.tasks,
         tileBackdropProbe.groups, tileBackdropProbe.capturedTasks, tileBackdropProbe.emptyGroups,
@@ -833,7 +833,8 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         tileBackdropProbe.forceCaptured, tileBackdropProbe.deferred, tileBackdropProbe.borrowed,
         _readTileBackdrop ? 1 : 0, tileBackdropReadProbe.tileReads,
         tileBackdropReadProbe.styleDispatches, gpuFlushProbe.encodeMs, gpuFlushProbe.passes,
-        gpuFlushProbe.pixels, gpuFlushProbe.targetSwitches);
+        gpuFlushProbe.pixels, gpuFlushProbe.targetSwitches, tileBackdropReadProbe.captureRunMs,
+        tileBackdropReadProbe.captureCopyMs, tileBackdropReadProbe.captureStyles);
     // The flush of this frame happens after renderTiled returns, so what is printed here belongs to
     // the previous frame.
     gpuFlushProbe = {};

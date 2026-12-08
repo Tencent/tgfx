@@ -18,6 +18,7 @@
 
 #include "BackgroundHandler.h"
 #include <algorithm>
+#include <chrono>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -394,6 +395,8 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
                        visibleLocal.top * contentScale - contentOffset.y,
                        visibleLocal.width() * contentScale, visibleLocal.height() * contentScale);
   }
+  ++tileBackdropReadProbe.captureStyles;
+  const auto copyStart = std::chrono::steady_clock::now();
   auto bgImage = bgSource->getBackgroundImage();
   if (bgImage == nullptr) {
     return;
@@ -422,6 +425,9 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   Point offset = {};
   auto image =
       PictureUtils::ToImageWithOffset(std::move(picture), &offset, &bounds, args.dstColorSpace);
+  tileBackdropReadProbe.captureCopyMs +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copyStart)
+          .count();
   if (image == nullptr) {
     return;
   }
@@ -815,7 +821,11 @@ void BackgroundCapturer::Run(Layer* captureRoot, const DrawArgs& baseArgs,
   captureArgs.backgroundHandler = &capturer;
   // A layer outside a display list has no render bounds to cull by.
   captureArgs.renderRects = captureRoot->root() != nullptr ? &renderRects : nullptr;
+  const auto runStart = std::chrono::steady_clock::now();
   captureRoot->drawLayer(captureArgs, bgCanvas, alpha, BlendMode::SrcOver);
+  tileBackdropReadProbe.captureRunMs +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - runStart)
+          .count();
 }
 
 }  // namespace tgfx
