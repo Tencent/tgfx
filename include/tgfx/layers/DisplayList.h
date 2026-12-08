@@ -492,6 +492,24 @@ class DisplayList {
                     bool readTileBackdrop = false) const;
 
   /**
+   * Why a style cannot read its backdrop from the tile even though the style itself fits inside it:
+   * the layer, or a layer above it, paints through an offscreen surface, which puts the pixels the
+   * style samples somewhere other than the tile. Only used by the demand log.
+   */
+  enum class TileBackdropOffscreen {
+    None,
+    Perspective,
+    ThreeD,
+    BlendMode,
+    BlendSubtree,
+    NoPassThrough,
+    GroupOpacity,
+    Filter,
+    Mask,
+    Position,
+  };
+
+  /**
    * What the tile-backdrop dry run found for one tile: whether the tile draws a background style at
    * all, and, if it does, whether every such style could read its backdrop from the tile. The miss
    * reasons are only meaningful when needed is true and the tile is not readable.
@@ -500,10 +518,10 @@ class DisplayList {
     bool needed = false;
     bool outside = false;
     bool overlap = false;
-    bool offscreen = false;
+    TileBackdropOffscreen offscreen = TileBackdropOffscreen::None;
 
     bool readable() const {
-      return needed && !outside && !overlap && !offscreen;
+      return needed && !outside && !overlap && offscreen == TileBackdropOffscreen::None;
     }
   };
 
@@ -516,7 +534,8 @@ class DisplayList {
   TileBackdropVerdict tileBackdropVerdict(const DrawTask& task) const;
 
   void collectTileBackdropVerdict(Layer* layer, const Rect& globalRect, float parentAlpha,
-                                  float scale, bool offscreen, std::vector<Rect>* drawnBounds,
+                                  float scale, TileBackdropOffscreen offscreen,
+                                  std::vector<Rect>* drawnBounds,
                                   TileBackdropVerdict* verdict) const;
 
   /**

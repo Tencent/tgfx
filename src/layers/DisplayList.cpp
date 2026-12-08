@@ -1000,6 +1000,10 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
     int outside = 0;
     int overlap = 0;
     int offscreen = 0;
+    // How many tiles each offscreen condition rejected, and the one that rejected the most.
+    int reasonCounts[static_cast<int>(TileBackdropOffscreen::Position) + 1] = {};
+    TileBackdropOffscreen reason = TileBackdropOffscreen::None;
+    int reasonCount = 0;
   };
   std::vector<ScaleDemand> demands = {};
   for (auto& task : tileTasks) {
@@ -1038,12 +1042,22 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
       ++demand->overlap;
     } else {
       ++demand->offscreen;
+      auto reasonIndex = static_cast<int>(verdict.offscreen);
+      ++demand->reasonCounts[reasonIndex];
+      if (demand->reasonCounts[reasonIndex] > demand->reasonCount) {
+        demand->reasonCount = demand->reasonCounts[reasonIndex];
+        demand->reason = verdict.offscreen;
+      }
     }
   }
+  // Names of TileBackdropOffscreen, in the order the enum declares them.
+  static const char* const ReasonNames[] = {
+      "none",          "perspective", "threeD", "blendMode", "blendSubtree",
+      "noPassThrough", "groupAlpha",  "filter", "mask",      "position"};
   for (auto& demand : demands) {
     TilePerformanceLog::LogBackdrop(demand.rasterScale, demand.tiles, demand.needed,
                                     demand.readable, demand.outside, demand.overlap,
-                                    demand.offscreen);
+                                    demand.offscreen, ReasonNames[static_cast<int>(demand.reason)]);
   }
 }
 
@@ -2015,8 +2029,8 @@ DisplayList::TileBackdropVerdict DisplayList::tileBackdropVerdict(const DrawTask
   auto globalRect = inverse.mapRect(clipRect);
   globalRect.roundOut();
   std::vector<Rect> drawnBounds = {};
-  collectTileBackdropVerdict(_root.get(), globalRect, 1.0f, rasterScale, false, &drawnBounds,
-                             &verdict);
+  collectTileBackdropVerdict(_root.get(), globalRect, 1.0f, rasterScale,
+                             TileBackdropOffscreen::None, &drawnBounds, &verdict);
   return verdict;
 }
 
@@ -2030,10 +2044,11 @@ bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
 // children in order. Any condition that sends drawing to an offscreen canvas makes the styles below
 // it read something other than the tile.
 void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRect,
-                                             float parentAlpha, float scale, bool offscreen,
+                                             float parentAlpha, float scale,
+                                             TileBackdropOffscreen offscreen,
                                              std::vector<Rect>* drawnBounds,
                                              TileBackdropVerdict* verdict) const {
-  if (verdict->outside || verdict->overlap || verdict->offscreen) {
+  if (verdict->outside || verdict->overlap || verdict->offscreen != TileBackdropOffscreen::None) {
     return;
   }
   // The root is drawn without its own visibility, alpha or matrix, so only its children apply them.
@@ -2049,19 +2064,37 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
       isRoot ? scale : scale * layer->getMatrixWithScrollRect().asMatrix().getMaxScale();
   const auto blendMode =
       isRoot ? BlendMode::SrcOver : static_cast<BlendMode>(layer->bitFields.blendMode);
-  offscreen = offscreen || (!isRoot && !layer->bitFields.matrix3DIsAffine) ||
-              layer->canPreserve3D() || blendMode != BlendMode::SrcOver ||
-              layer->bitFields.hasBlendMode || !layer->bitFields.passThroughBackground ||
-              (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) || !layer->_filters.empty() ||
-              layer->hasValidMask();
+  if (offscreen == TileBackdropOffscreen::None) {
+    if (!isRoot && !layer->bitFields.matrix3DIsAffine) {
+      offscreen = TileBackdropOffscreen::Perspective;
+    } else if (layer->canPreserve3D()) {
+      offscreen = TileBackdropOffscreen::ThreeD;
+    } else if (blendMode != BlendMode::SrcOver) {
+      offscreen = TileBackdropOffscreen::BlendMode;
+    } else if (layer->bitFields.hasBlendMode) {
+      offscreen = TileBackdropOffscreen::BlendSubtree;
+    } else if (!layer->bitFields.passThroughBackground) {
+      offscreen = TileBackdropOffscreen::NoPassThrough;
+    } else if (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) {
+      offscreen = TileBackdropOffscreen::GroupOpacity;
+    } else if (!layer->_filters.empty()) {
+      offscreen = TileBackdropOffscreen::Filter;
+    } else if (layer->hasValidMask()) {
+      offscreen = TileBackdropOffscreen::Mask;
+    }
+  }
   for (const auto& style : layer->_layerStyles) {
     if (style == nullptr || !layer->needsBackgroundStyleOutput(style.get(), alpha) ||
         BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), layerScale)) {
       continue;
     }
     verdict->needed = true;
-    if (offscreen || style->position() != LayerStylePosition::Below) {
-      verdict->offscreen = true;
+    if (offscreen != TileBackdropOffscreen::None) {
+      verdict->offscreen = offscreen;
+      return;
+    }
+    if (style->position() != LayerStylePosition::Below) {
+      verdict->offscreen = TileBackdropOffscreen::Position;
       return;
     }
     switch (BackgroundConsumer::TileBackdropFitFor(layer, globalRect, *drawnBounds)) {
@@ -2079,7 +2112,7 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
   for (const auto& child : layer->_children) {
     collectTileBackdropVerdict(child.get(), globalRect, alpha, layerScale, offscreen, drawnBounds,
                                verdict);
-    if (verdict->outside || verdict->overlap || verdict->offscreen) {
+    if (verdict->outside || verdict->overlap || verdict->offscreen != TileBackdropOffscreen::None) {
       return;
     }
   }

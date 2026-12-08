@@ -139,9 +139,10 @@ class TilePerformanceLog {
    * @param overlap the number of them whose style samples an earlier background style's output.
    * @param offscreen the number of them whose style is drawn through an offscreen subtree or from
    * another style position.
+   * @param reason the offscreen condition that rejected the most of them.
    */
   static void LogBackdrop(float rasterScale, int tiles, int needed, int readable, int outside,
-                          int overlap, int offscreen);
+                          int overlap, int offscreen, const char* reason);
 
   /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
