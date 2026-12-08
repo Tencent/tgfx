@@ -1862,8 +1862,15 @@ bool DisplayList::collectMissingBackdrops(const DrawTask& task,
   Rect clipRect = {};
   auto rasterScale = GetTileDrawGeometry(task, &viewMatrix, &clipRect);
   std::vector<Rect> drawnBounds = {};
+  std::vector<Rect> styleRects = {};
   collectMissingBackdrops(_root.get(), GlobalRenderRect(clipRect, viewMatrix), 1.0f, rasterScale,
-                          false, &drawnBounds, missingRects);
+                          false, &drawnBounds, missingRects, &styleRects);
+  if (missingRects->empty()) {
+    return false;
+  }
+  // Once any style needs a capture, the capture covers every style of the tile so the tile itself
+  // never has to read its own pixels on top of it.
+  missingRects->swap(styleRects);
   return !missingRects->empty();
 }
 
@@ -1873,7 +1880,8 @@ bool DisplayList::collectMissingBackdrops(const DrawTask& task,
 void DisplayList::collectMissingBackdrops(Layer* layer, const Rect& globalRect, float parentAlpha,
                                           float scale, bool offscreen,
                                           std::vector<Rect>* drawnBounds,
-                                          std::vector<Rect>* missingRects) const {
+                                          std::vector<Rect>* missingRects,
+                                          std::vector<Rect>* styleRects) const {
   // The root is drawn without its own visibility, alpha or matrix, so only its children apply them.
   const bool isRoot = layer == _root.get();
   if (!isRoot && (!layer->bitFields.visible || layer->_alpha <= 0 || layer->maskOwner != nullptr)) {
@@ -1902,12 +1910,13 @@ void DisplayList::collectMissingBackdrops(Layer* layer, const Rect& globalRect, 
     }
     const bool onTile =
         _readTileBackdrop && !offscreen && style->position() == LayerStylePosition::Below;
-    if (!onTile || !BackgroundConsumer::CanReadTileBackdrop(layer, globalRect, *drawnBounds)) {
-      // A style drawn into an offscreen composite (a 3D context, a pass-through group) samples the
-      // backdrop the composite was seeded with, which spans more than the style's own bounds.
-      auto missingRect = offscreen ? globalRect : layer->renderBounds;
-      if (missingRect.intersect(globalRect)) {
-        missingRects->push_back(missingRect);
+    // A style drawn into an offscreen composite (a 3D context, a pass-through group) samples the
+    // backdrop the composite was seeded with, which spans more than the style's own bounds.
+    auto styleRect = offscreen ? globalRect : layer->renderBounds;
+    if (styleRect.intersect(globalRect)) {
+      styleRects->push_back(styleRect);
+      if (!onTile || !BackgroundConsumer::CanReadTileBackdrop(layer, globalRect, *drawnBounds)) {
+        missingRects->push_back(styleRect);
       }
     }
     // Whatever its source, the style's output ends up in the tile, where later styles sample it,
@@ -1921,7 +1930,7 @@ void DisplayList::collectMissingBackdrops(Layer* layer, const Rect& globalRect, 
     // misses is caught at draw time, which redraws the tile with a capture of its own.
     if (child->maxBackgroundOutset > 0) {
       collectMissingBackdrops(child.get(), globalRect, alpha, layerScale, offscreen, drawnBounds,
-                              missingRects);
+                              missingRects, styleRects);
     }
   }
 }

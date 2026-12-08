@@ -563,7 +563,8 @@ class DisplayList {
 
   void collectMissingBackdrops(Layer* layer, const Rect& globalRect, float parentAlpha, float scale,
                                bool offscreen, std::vector<Rect>* drawnBounds,
-                               std::vector<Rect>* missingRects) const;
+                               std::vector<Rect>* missingRects,
+                               std::vector<Rect>* styleRects) const;
 
   bool isForceCaptured(const DrawTask& task) const;
 
