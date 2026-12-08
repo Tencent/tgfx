@@ -59,6 +59,11 @@ class ProgramBuilder {
    */
   static std::shared_ptr<Program> CreateProgram(Context* context, const ProgramInfo* programInfo);
 
+  /// One builder per program: every field below accumulates across the processor emissions, so a
+  /// copy would fork state that nothing resets. CreateProgram builds it on the stack and drops it.
+  ProgramBuilder(const ProgramBuilder&) = delete;
+  ProgramBuilder& operator=(const ProgramBuilder&) = delete;
+
   ~ProgramBuilder() = default;
 
   Context* getContext() const {

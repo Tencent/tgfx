@@ -459,7 +459,7 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   while (const auto subFP = fpIter.next()) {
     const auto spanBegin = samplerHandles.size();
     for (size_t i = 0; i < subFP->numTextureSamplers(); ++i) {
-      std::string name = "TextureSampler_";
+      std::string name = SamplerContract::TextureSamplerPrefix;
       name += std::to_string(samplerIndex++);
       makeSampler(subFP->textureAt(i), name);
     }
@@ -495,7 +495,8 @@ void ProgramBuilder::emitAndInstallXferProc() {
 
   SamplerHandle dstTextureSamplerHandle;
   if (auto dstTextureView = xferProcessor->dstTextureView()) {
-    dstTextureSamplerHandle = makeSampler(dstTextureView->getTexture(), "DstTextureSampler");
+    dstTextureSamplerHandle =
+        makeSampler(dstTextureView->getTexture(), SamplerContract::DstTexture);
   }
 
   // The id protocol: the chain tails come from the registry, not from a name search. A chain

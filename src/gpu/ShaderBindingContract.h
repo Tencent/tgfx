@@ -85,14 +85,13 @@ inline constexpr char DUMMY_LEAF_SAMPLER_NAME[] = "dummyLeafTex";
 namespace SamplerContract {
 
 // The prefix of every ordinary texture sampler: TextureSampler_<N>, with N dense from zero in
-// declaration order. shader_build_tool checks the reflected samplers against this pattern.
+// declaration order. The runtime emitter and the shader sources both spell it from here.
 constexpr const char* TextureSamplerPrefix = "TextureSampler_";
 
 // Every semantic sampler name a shader may declare. Ordinary texture bindings use the generic
-// TextureSampler_<N> pattern (N dense from zero, checked by shader_build_tool); the names below
-// carry dedicated meaning and appear verbatim in the shaders, the runtime emitters, and the
-// uniform writers. A new semantic sampler must be registered here or the bundle build fails — the
-// point is that adding a binding interface is a deliberate contract change, not a typo.
+// TextureSampler_<N> pattern; the names below carry dedicated meaning and appear verbatim in the
+// shaders, the runtime emitters, and the uniform writers. Declaring a new semantic sampler means
+// adding it here and to the shader that reads it.
 constexpr const char* DstTexture = "DstTextureSampler";
 constexpr const char* MaskTexture = "MaskTextureSampler";
 constexpr const char* Mask = "MaskSampler";

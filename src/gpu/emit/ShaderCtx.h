@@ -69,11 +69,6 @@ class ShaderCtx {
  public:
   ShaderCtx() = default;
 
-  /// The emitter's name mangler: it appends the current processor's suffix so two processors cannot
-  /// declare one interface name. The context holds the driver instead of reaching for it through an
-  /// emission argument, so a processor declares a varying without knowing which driver mangles it.
-  ProgramBuilder* programBuilder = nullptr;
-
   // ── Declaration ────────────────────────────────────────────────────────────────────────────
   /// A local of the tag's type that the caller assigns and reads. The value is created without a
   /// debug name, so no lookup by name can ever claim it; a reader receives the handle instead.
@@ -549,6 +544,11 @@ class ShaderCtx {
   friend class GeometryProcessor;
   friend class XferProcessor;
   friend class ProgramBuilder;
+
+  /// The emitter that mangles the interface names and owns the samplers. A processor never reaches
+  /// it: the accessors above are the whole surface a body needs, and the entry guard the context
+  /// used to require lives in the accessor that asks for a missing input.
+  ProgramBuilder* programBuilder = nullptr;
 
   /// The builder every accessor creates its nodes through. It is private because a processor reads
   /// a coordinate, not a builder: every node a body needs comes from an accessor above.
