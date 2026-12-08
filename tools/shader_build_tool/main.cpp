@@ -19,7 +19,7 @@
 // The thin command line of the tool: parse the arguments, pin the compiler targets, and hand the
 // run to the one command the tool has — writing the shader library bundle the runtime embeds.
 //
-//   main ─▶ cli (BuildCommand, FunctionCatalog, OperatorCodegen)
+//   main ─▶ cli (BuildCommand, OperatorCodegen)
 //             ├─▶ compile     the compiler primitives, the stage caches and the SPIR-V library
 //             └─▶ core        the shared sources and diagnostics helpers
 //

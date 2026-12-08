@@ -504,13 +504,6 @@ Value<Float3x3> ShaderCtx::identityMatrix() const {
   return Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
 }
 
-std::string ShaderCtx::mangledSuffix(const Processor* processor) const {
-  if (programBuilder == nullptr || processor == nullptr) {
-    return {};
-  }
-  return programBuilder->getProgramInfo()->getMangledSuffix(processor);
-}
-
 bool ShaderCtx::is2DSampler(SamplerHandle handle) const {
   if (programBuilder == nullptr) {
     return false;
@@ -582,10 +575,6 @@ ShaderCtx::ChildScope::~ChildScope() {
   if (childProcessor_ != nullptr && child_.programBuilder != nullptr) {
     child_.programBuilder->leaveProcessorScope();
   }
-}
-
-bool ShaderCtx::failed() const {
-  return ir != nullptr && ir->Failed();
 }
 
 void ShaderCtx::fail(std::string reason) const {

@@ -201,8 +201,12 @@ bool ProgramBuilder::checkVaryingWriters() const {
 
 std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dialect,
                                                           StageShellPrinter printShell) {
-  glslFactsOf(ShaderStage::Fragment)
-      .declareColorOutput(context->shaderCaps()->frameBufferFetchUsesSubpassInput);
+  // Only the GLSL shell prints the color output declaration; the other languages spell their
+  // stage targets from their own dialect.
+  if (dialect.language == ShaderLibraryLanguage::GLSL) {
+    glslFactsOf(ShaderStage::Fragment)
+        .declareColorOutput(context->shaderCaps()->frameBufferFetchUsesSubpassInput);
+  }
   ProgramAssembler assembler(this);
   std::string vertexBody = {};
   std::string fragmentBody = {};
@@ -538,8 +542,12 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   UniformFormat format;
   switch (texture->type()) {
     case TextureType::External:
-      glslFactsOf(ShaderStage::Fragment)
-          .addFeature(PrivateFeature::OESTexture, "GL_OES_EGL_image_external_essl3");
+      // The OES extension is a GLSL-only fact; the other backends read an external texture
+      // through their own dialect.
+      if (backendConfig.language == ShaderLibraryLanguage::GLSL) {
+        glslFactsOf(ShaderStage::Fragment)
+            .addFeature(PrivateFeature::OESTexture, "GL_OES_EGL_image_external_essl3");
+      }
       format = UniformFormat::TextureExternalSampler;
       break;
     case TextureType::Rectangle:

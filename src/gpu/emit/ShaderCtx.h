@@ -227,10 +227,6 @@ class ShaderCtx {
     return programBuilder != nullptr;
   }
 
-  /// The suffix the program appends to a processor's names, so two processors cannot declare one
-  /// interface name. An emission without a program takes no suffix.
-  std::string mangledSuffix(const Processor* processor) const;
-
   /// Whether the program registered this sampler as a 2D texture reader. A caller that can only
   /// describe a 2D read refuses the others instead of spelling their type.
   bool is2DSampler(SamplerHandle handle) const;
@@ -545,10 +541,6 @@ class ShaderCtx {
   ProcessorScope processorScope(const FragmentProcessor* child) const;
 
   // ── Failure ────────────────────────────────────────────────────────────────────────────────
-  /// Whether the emission already failed. A processor checks this once at its end instead of
-  /// guarding every accessor call.
-  bool failed() const;
-
   /// Records a failure reason. The first reason wins, so the earliest fault stays the reported one.
   void fail(std::string reason) const;
 

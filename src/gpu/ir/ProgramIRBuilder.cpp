@@ -86,8 +86,8 @@ ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueK
   }
   // An expression carries a name for the dump only: it expands in place, nothing resolves it by
   // name, and the body planner names its locals independently of it. A storage-backed value's name
-  // is the key InternValue and FindValue resolve by, and two of them sharing a name is a legal
-  // local declaration the body planner renames apart.
+  // is the key InternValue resolves by, and two of them sharing a name is a legal local
+  // declaration the body planner renames apart.
   const bool namedStorage = !debugName.empty() && kind != IRValueKind::Expr;
   IRValue value = {};
   value.id = static_cast<ValueID>(ir.values.size());
@@ -130,14 +130,6 @@ ValueID ProgramIRBuilder::InternValue(const std::string& name, SLType type, Prec
     return found->second;
   }
   return CreateValue(type, precision, kind, name);
-}
-
-ValueID ProgramIRBuilder::FindValue(const std::string& name) const {
-  const auto found = valuesByName.find(name);
-  if (found == valuesByName.end()) {
-    return INVALID_VALUE_ID;
-  }
-  return found->second;
 }
 
 ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {

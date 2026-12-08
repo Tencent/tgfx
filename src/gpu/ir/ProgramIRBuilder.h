@@ -43,10 +43,6 @@ class ProgramIRBuilder {
   /// after processor mangling, so this keeps the interface and the dual-write path on one ID.
   ValueID InternValue(const std::string& name, SLType type, Precision precision, IRValueKind kind);
 
-  /// The value registered under a name, or INVALID_VALUE_ID. The id is the lookup result on
-  /// purpose: a pointer into the growing value table would dangle after the next CreateValue.
-  ValueID FindValue(const std::string& name) const;
-
   /// The counters for the temporary names the emitters mint (texture reads, clamped coordinates).
   /// The IR owns the name space, so they live here instead of on a text builder.
   uint32_t NextReadIndex() {
