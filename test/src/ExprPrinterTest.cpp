@@ -16,11 +16,29 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/printers/ExprPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/printers/ExprPrinter.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+namespace {
+
+// The call and sample creators anchor their result: the value is a local whose one statement reads
+// the expression, so printing that statement's source is what checks the argument spelling.
+bool AppendAnchoredExpression(const ProgramIRBuilder& builder, ValueID anchored, std::string* out,
+                              std::string* error) {
+  for (const auto& statement : builder.IR().statements) {
+    if (statement.kind == IRStatementKind::Assign && statement.dst.base == anchored) {
+      return ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{},
+                                 ShaderLibraryLanguage::GLSL, statement.src, out, error);
+    }
+  }
+  *error = "the value carries no anchoring statement";
+  return false;
+}
+
+}  // namespace
 
 TEST(ExprPrinterTest, EmitsLumaCall) {
   ProgramIRBuilder builder = {};
@@ -33,10 +51,7 @@ TEST(ExprPrinterTest, EmitsLumaCall) {
 
   std::string expression = {};
   std::string error = {};
-  ASSERT_TRUE(
-      ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, ShaderLibraryLanguage::GLSL, result,
-                      &expression, &error))
-      << error;
+  ASSERT_TRUE(AppendAnchoredExpression(builder, result, &expression, &error)) << error;
   EXPECT_EQ(expression, "pmApplyLuma(inputColor, kr, kg, kb)");
 }
 
@@ -49,10 +64,7 @@ TEST(ExprPrinterTest, FormatsFloatConstants) {
 
   std::string expression = {};
   std::string error = {};
-  ASSERT_TRUE(
-      ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, ShaderLibraryLanguage::GLSL, result,
-                      &expression, &error))
-      << error;
+  ASSERT_TRUE(AppendAnchoredExpression(builder, result, &expression, &error)) << error;
   EXPECT_EQ(expression, "pmApplyAlphaThreshold(inputColor, 0.0)");
 }
 
@@ -70,14 +82,12 @@ TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {
 
   std::string expression = {};
   std::string error = {};
-  ASSERT_TRUE(
-      ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, ShaderLibraryLanguage::GLSL, result,
-                      &expression, &error))
-      << error;
-  EXPECT_EQ(expression,
-            "tgfxKernelWeight(kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
-            "kernelSlot5, kernelSlot6, kernelSlot7, kernelSlot8, kernelSlot9, kernelSlot10, "
-            "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16, 2.0)");
+  ASSERT_TRUE(AppendAnchoredExpression(builder, result, &expression, &error)) << error;
+  EXPECT_EQ(
+      expression,
+      "tgfxKernelWeight(kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
+      "kernelSlot5, kernelSlot6, kernelSlot7, kernelSlot8, kernelSlot9, kernelSlot10, "
+      "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16, 2.0)");
 }
 
 TEST(ExprPrinterTest, RejectsAnInvalidValue) {

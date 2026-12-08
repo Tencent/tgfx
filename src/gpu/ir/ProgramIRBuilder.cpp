@@ -336,6 +336,19 @@ ValueID ProgramIRBuilder::AddExpr(IRExpr expr, const std::string& debugName) {
   return result;
 }
 
+ValueID ProgramIRBuilder::Anchor(ValueID expression) {
+  if (Failed() || expression == INVALID_VALUE_ID) {
+    return expression;
+  }
+  const auto& source = ir.values[expression];
+  const auto anchored = CreateValue(source.type, source.precision, IRValueKind::Local);
+  if (anchored == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  Assign({anchored}, expression);
+  return Failed() ? INVALID_VALUE_ID : anchored;
+}
+
 ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
   const auto result = AddExpr(IRExpr(SLType::Float, FloatConstantData{FloatBits(value)}));
   if (result != INVALID_VALUE_ID) {
@@ -460,7 +473,7 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
     return INVALID_VALUE_ID;
   }
   ir.operandPool.insert(ir.operandPool.end(), args.begin(), args.end());
-  return result;
+  return Anchor(result);
 }
 
 namespace {
@@ -499,8 +512,8 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  return AddExpr(IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type}),
-                 debugName);
+  return Anchor(
+      AddExpr(IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type}), debugName));
 }
 
 ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {

@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/emit/OpValue.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
@@ -58,9 +59,10 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
 
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  ASSERT_EQ(builder.IR().values.size(), 5u);
+  ASSERT_EQ(builder.IR().values.size(), 6u);
   ASSERT_EQ(builder.IR().exprs.size(), 4u);
-  ASSERT_EQ(builder.IR().statements.size(), 1u);
+  // The call is anchored: one statement reads the call into a local, and the output stores it.
+  ASSERT_EQ(builder.IR().statements.size(), 2u);
   const auto& call = builder.IR().exprs.back();
   EXPECT_TRUE(std::holds_alternative<CallData>(call.data));
   ASSERT_NE(ExprData<CallData>(call), nullptr);
@@ -69,7 +71,42 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   EXPECT_EQ(callArgs.size(), 4u);
   EXPECT_EQ(std::vector<ValueID>(callArgs.begin(), callArgs.end()),
             (std::vector<ValueID>{input, kr, kg, kb}));
-  EXPECT_EQ(builder.IR().statements[0].kind, IRStatementKind::StoreOutput);
+  EXPECT_EQ(builder.IR().statements[0].kind, IRStatementKind::Assign);
+  EXPECT_EQ(builder.IR().statements[0].dst.base, result);
+  EXPECT_EQ(builder.IR().statements[1].kind, IRStatementKind::StoreOutput);
+  EXPECT_EQ(builder.IR().statements[1].src, result);
+}
+
+TEST(ProgramIRTest, ReadsALocalAtThePointTheReadWasWritten) {
+  // A read is one statement at its own position: the value it returns keeps what the slot carried
+  // there, so a later write does not reach back into it. This is what makes a shader's arithmetic
+  // readable without knowing how either backend schedules evaluation.
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto white =
+      Value<Float4>::Make(&builder, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  ASSERT_TRUE(white.valid());
+  Local<Float4> slot(&builder, "slot");
+  slot.assign(white);
+  const auto before = slot.read();
+  const auto five = builder.CreateConstant(5.0f);
+  const auto gray = Value<Float4>::Make(
+      &builder, builder.CreateConstruct(SLType::Float4, {five, five, five, five}));
+  ASSERT_TRUE(gray.valid());
+  slot.assign(gray);
+  const auto after = slot.read();
+  ASSERT_TRUE(before.valid());
+  ASSERT_TRUE(after.valid());
+
+  EXPECT_NE(ValueAccess::Id(before), ValueAccess::Id(after));
+  const auto& statements = builder.IR().statements;
+  ASSERT_EQ(statements.size(), 4u);
+  EXPECT_EQ(statements[0].src, ValueAccess::Id(white));
+  EXPECT_EQ(statements[1].dst.base, ValueAccess::Id(before));
+  EXPECT_EQ(statements[1].src, ValueAccess::Id(slot.value()));
+  EXPECT_EQ(statements[2].src, ValueAccess::Id(gray));
+  EXPECT_EQ(statements[3].dst.base, ValueAccess::Id(after));
+  EXPECT_EQ(statements[3].src, ValueAccess::Id(slot.value()));
 }
 
 TEST(ProgramIRTest, KeepsFloatConstantsAsBits) {
@@ -88,7 +125,9 @@ TEST(ProgramIRTest, RecordsFieldAssignment) {
       builder.CreateValue(SLType::Texture2DSampler, Precision::Default, IRValueKind::Sampler);
   const auto coord = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
   const auto sample = builder.CreateTextureSample(sampler, coord, "tgfxRead0");
-  EXPECT_EQ(builder.IR().values[sample].debugName, "tgfxRead0");
+  // The read is anchored: the returned value is a local whose one statement reads the named
+  // sample expression, so the name belongs to that expression.
+  EXPECT_EQ(builder.IR().values[sample].kind, IRValueKind::Local);
   const auto* sampleData = ExprData<SampleData>(builder.IR().exprs.back());
   ASSERT_NE(sampleData, nullptr);
   EXPECT_EQ(sampleData->samplerType, SLType::Texture2DSampler);
@@ -101,10 +140,10 @@ TEST(ProgramIRTest, RecordsFieldAssignment) {
 
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  ASSERT_EQ(builder.IR().statements.size(), 2u);
-  EXPECT_EQ(builder.IR().statements[0].dst.base, yuv);
-  EXPECT_EQ(builder.IR().statements[0].dst.swizzle.count, 1u);
-  EXPECT_EQ(builder.IR().statements[0].dst.swizzle.components[0], 0u);
+  ASSERT_EQ(builder.IR().statements.size(), 3u);
+  EXPECT_EQ(builder.IR().statements[1].dst.base, yuv);
+  EXPECT_EQ(builder.IR().statements[1].dst.swizzle.count, 1u);
+  EXPECT_EQ(builder.IR().statements[1].dst.swizzle.components[0], 0u);
 }
 
 TEST(ProgramIRTest, InternsInterfaceResources) {
@@ -214,11 +253,19 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
 
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  ASSERT_EQ(builder.IR().statements.size(), 1u);
+  // Every creator anchored its result: the coordinate call, the sample and the blend each add a
+  // statement that reads the expression into a local.
+  ASSERT_EQ(builder.IR().statements.size(), 4u);
   EXPECT_TRUE(std::holds_alternative<CallData>(builder.IR().exprs.back().data));
   EXPECT_EQ(ExprData<CallData>(builder.IR().exprs.back())->op, OperatorID::MulAlpha);
-  EXPECT_EQ(builder.IR().values[coord].debugName, "deviceCoord");
-  EXPECT_EQ(builder.IR().values[read].debugName, "deviceRead");
+  bool foundCoord = false;
+  bool foundRead = false;
+  for (const auto& value : builder.IR().values) {
+    foundCoord = foundCoord || value.debugName == "deviceCoord";
+    foundRead = foundRead || value.debugName == "deviceRead";
+  }
+  EXPECT_TRUE(foundCoord);
+  EXPECT_TRUE(foundRead);
 }
 
 TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {
@@ -1121,13 +1168,16 @@ TEST(ProgramIRTest, PlansDeclarationsAheadOfTheStatementThatReadsThem) {
   builder.StoreOutput(output, first);
 
   const auto& dialect = GLSLPrinter::Dialect(false);
-  const auto staged = BodyPlanner::ComputeStaged(builder.IR(), dialect);
-  EXPECT_NE(staged[luma], 0);
+  const auto staged = BodyPlanner::ComputeStaged(builder.IR());
+  // The call is anchored: its result is a local declared by the statement that reads the call, so
+  // the staging scan no longer has to predict it.
+  EXPECT_EQ(staged[luma], 0);
   const auto items = BodyPlanner::Plan(builder.IR(), dialect, staged, ShaderStage::Fragment);
   // A body-owned local is declared by its own first write, so it carries no separate declaration.
   ASSERT_EQ(items.size(), 4u);
-  EXPECT_EQ(items[0].kind, BodyItemKind::DeclareExpr);
+  EXPECT_EQ(items[0].kind, BodyItemKind::DeclareLocal);
   EXPECT_EQ(items[0].declared, luma);
+  EXPECT_EQ(items[0].statement.kind, IRStatementKind::Assign);
   EXPECT_EQ(items[1].kind, BodyItemKind::DeclareLocal);
   EXPECT_EQ(items[1].declared, first);
   EXPECT_EQ(items[1].statement.src, luma);

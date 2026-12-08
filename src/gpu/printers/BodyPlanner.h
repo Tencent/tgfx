@@ -36,10 +36,11 @@ namespace tgfx {
 //                                         DeclareExpr(v17)   v17 = ...
 //                                         StoreOutput        output = ...(v9, v13, v17)...
 //
-//   Staging rule: an expression the IR references twice or more becomes a local, declared ahead
-//   of the first statement that reads it, operands before the expressions that read them. An
-//   expression referenced once expands in place. This gives the text route the same evaluation
-//   count as the SPIR-V route, which gives every value one instruction.
+//   Staging rule: a pure expression the IR references twice or more becomes a local, declared
+//   ahead of the first statement that reads it, operands before the expressions that read them.
+//   A pure expression referenced once expands in place. This is a text-length choice only: an
+//   effectful node (a sample, an operator call, a local read) carries its own anchored statement
+//   in the IR, so its evaluation count and position never depend on this scan.
 //
 //   Scope rule: a declaration lands in the loop block of the statement that first reads it. The
 //   block is forgotten when its loop closes, so a value read again afterwards is declared again
@@ -76,9 +77,10 @@ struct BodyItem {
 /// Decides what a stage body declares and in which order, and names only what it declares.
 class BodyPlanner {
  public:
-  /// Which expression values print as a local, indexed by ValueID. Computed once per program and
-  /// read by both stages.
-  static StagedExprs ComputeStaged(const ProgramIR& program, const TextDialect& dialect);
+  /// Which pure expression values print as a local, indexed by ValueID. Computed once per program
+  /// and read by both stages. Only a repeated pure expression is staged, and only to keep the
+  /// printed text short; an effectful node is already anchored by its own statement.
+  static StagedExprs ComputeStaged(const ProgramIR& program);
 
   /// Orders one stage: the declarations each statement needs, then the statement. The staging
   /// flags come from ComputeStaged so both stages share one computation.

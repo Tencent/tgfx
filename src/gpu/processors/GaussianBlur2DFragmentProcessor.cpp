@@ -86,10 +86,10 @@ void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
       const auto tapCoord = baseCoord + stepped;
       const auto texel = emitChildAt(0, "blur2DTapChild", ctx, tapCoord);
       const auto weight = weightX * weightY;
-      sum.assign(sum.value() + texel * weight);
+      sum.assign(sum.read() + texel * weight);
     }
   }
-  ctx.out(sum.value());
+  ctx.out(sum.read());
 }
 
 void GaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

@@ -109,6 +109,24 @@ class StageBodyWriter {
                                    declaredValue.precision, initializer);
   }
 
+  /// Pins a statement's source in a local this printer names, so the statement can spell it more
+  /// than once without re-evaluating it. Pinning is this printer's own choice: the IR never has to
+  /// know how many times a statement expands its source.
+  bool writeSourceLocal(ValueID source, const char* name) {
+    const auto& sourceValue = program.values[source];
+    if (ValueTypeName(dialect.language, sourceValue.type) == nullptr) {
+      error = "a pinned source has a type the body cannot declare";
+      return false;
+    }
+    dialect.appendLocalDeclaration(out, dialect.indent, name, sourceValue.type,
+                                   sourceValue.precision, "");
+    if (!appendValue(source)) {
+      return false;
+    }
+    out->append(";\n");
+    return true;
+  }
+
   bool writeExpressionDeclaration(ValueID value) {
     if (ValueTypeName(dialect.language, program.values[value].type) == nullptr) {
       error = "a staged expression has a type the body cannot declare";
@@ -147,6 +165,20 @@ class StageBodyWriter {
     const bool isColorOutput = dstValue.role == IRStageRole::FragmentOutput;
     if (dialect.positionTarget != nullptr && dstValue.role == IRStageRole::VertexPosition) {
       // A language that keeps the clip-space position in its stage output writes it there.
+      if (dialect.flipPositionY) {
+        // The store reads the source four times, so it is pinned in a local first.
+        if (!writeSourceLocal(statement.src, "positionSource")) {
+          return fail("the clip-space position");
+        }
+        out->append(dialect.indent);
+        out->append(dialect.positionTarget);
+        out->append(" = ");
+        out->append(ValueTypeName(dialect.language, SLType::Float4));
+        out->append(
+            "((positionSource).x, -(positionSource).y, (positionSource).z, "
+            "(positionSource).w);\n");
+        return true;
+      }
       std::string source = {};
       if (!spellValue(statement.src, &source)) {
         return fail("the clip-space position");
@@ -154,22 +186,8 @@ class StageBodyWriter {
       out->append(dialect.indent);
       out->append(dialect.positionTarget);
       out->append(" = ");
-      if (dialect.flipPositionY) {
-        // The source is staged, so each of the four reads spells its name.
-        out->append(ValueTypeName(dialect.language, SLType::Float4));
-        out->append("((");
-        out->append(source);
-        out->append(").x, -(");
-        out->append(source);
-        out->append(").y, (");
-        out->append(source);
-        out->append(").z, (");
-        out->append(source);
-        out->append(").w);\n");
-      } else {
-        out->append(source);
-        out->append(";\n");
-      }
+      out->append(source);
+      out->append(";\n");
       return true;
     }
     out->append(dialect.indent);
@@ -199,19 +217,14 @@ class StageBodyWriter {
 
   bool writeDiscard(const IRStatement& statement) {
     // The zero-coverage early-out: a fully transparent premultiplied source writes nothing, so
-    // the pixel keeps the destination (a Clear that reaches it would zero it).
-    std::string condition = {};
-    if (!spellValue(statement.src, &condition)) {
+    // the pixel keeps the destination (a Clear that reaches it would zero it). The test reads
+    // three components, so the source is pinned in a local here.
+    if (!writeSourceLocal(statement.src, "discardSource")) {
       return fail("the discard condition");
     }
     out->append(dialect.indent);
-    out->append("if (");
-    out->append(condition);
-    out->append(".r <= 0.0 && ");
-    out->append(condition);
-    out->append(".g <= 0.0 && ");
-    out->append(condition);
-    out->append(".b <= 0.0) {\n");
+    out->append("if (discardSource.r <= 0.0 && discardSource.g <= 0.0 && ");
+    out->append("discardSource.b <= 0.0) {\n");
     out->append(dialect.indent);
     out->append(dialect.indent);
     out->append(dialect.discardStatement);
@@ -276,7 +289,7 @@ class StageBodyWriter {
 
 bool ProgramBodyPrinter::Print(const ProgramIR& program, const TextDialect& dialect,
                                std::string* vertexBody, std::string* fragmentBody) {
-  const auto staged = BodyPlanner::ComputeStaged(program, dialect);
+  const auto staged = BodyPlanner::ComputeStaged(program);
   const std::pair<ShaderStage, std::string*> outputs[2] = {{ShaderStage::Vertex, vertexBody},
                                                            {ShaderStage::Fragment, fragmentBody}};
   for (const auto& output : outputs) {

@@ -131,7 +131,7 @@ void ReserveFixedNames(const ProgramIR& program, const TextDialect& dialect, Sha
 
 }  // namespace
 
-StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program, const TextDialect& dialect) {
+StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program) {
   StagedExprs staged(program.values.size(), 0);
   // Every reference counts once: an operand slot of an expression and a statement source alike.
   std::vector<uint32_t> uses(program.values.size(), 0);
@@ -155,18 +155,9 @@ StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program, const TextDiale
       staged[value] = 1;
     }
   }
-  // Two statements spell their source more than once: a discard tests three components of it, and
-  // the clip-space store of a language that flips y reads it four times.
-  for (const auto& statement : program.statements) {
-    const bool flippedPosition =
-        statement.kind == IRStatementKind::StoreOutput && dialect.flipPositionY &&
-        statement.dst.base < program.values.size() &&
-        program.values[statement.dst.base].role == IRStageRole::VertexPosition;
-    const bool multipleReads = statement.kind == IRStatementKind::Discard || flippedPosition;
-    if (multipleReads && IsExpression(program, statement.src)) {
-      staged[statement.src] = 1;
-    }
-  }
+  // Nothing else is staged. A statement that spells its source more than once (the discard test,
+  // the flipped position store) pins that source in a local of its own when it prints, so the
+  // printer's expansion count never reaches this scan.
   return staged;
 }
 

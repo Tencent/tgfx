@@ -213,6 +213,11 @@ class ProgramIRBuilder {
 
   ValueID AddExpr(IRExpr expr, const std::string& debugName = {});
 
+  /// Fixes an effectful expression's evaluation at the point it was created: one statement reads
+  /// it into a nameless local, so every later reference reads that local instead of re-evaluating
+  /// the node at its first consumer. Pure expressions never go through here.
+  ValueID Anchor(ValueID expression);
+
   /// The uniform declaration that owns the value, or null when the value is not a uniform.
   const UniformIR* FindUniformByValue(ValueID id) const;
 

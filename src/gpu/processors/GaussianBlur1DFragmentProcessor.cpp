@@ -156,9 +156,9 @@ void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     // The child evaluates once, at the tap coordinate; its own sampling applies per tap.
     const auto texel = emitChildAt(0, "blurTapChild", ctx, tapCoord);
     const auto weight = EmitKernelWeight(ctx, p.kernelSlot, offset);
-    sum.assign(sum.value() + texel * weight);
+    sum.assign(sum.read() + texel * weight);
   }
-  ctx.out(sum.value());
+  ctx.out(sum.read());
 }
 
 void GaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

@@ -284,11 +284,13 @@ void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   }
   const auto matrix = FYUVConversionParameters::declare(ctx).Mat3ColorConversion;
   if (alphaStart == Point::Zero()) {
-    EmitYUVToRGB(ctx, yuvBase.value(), yuvAlpha.value(), matrix, yuvTexture, false);
+    // No alpha plane was written, so nothing reads that local: reading an unwritten slot here
+    // would print a load of an uninitialized value.
+    EmitYUVToRGB(ctx, yuvBase.read(), Value<Float1>(), matrix, yuvTexture, false);
     return;
   }
   reader.RecordAlpha(0, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart, yuvAlpha);
-  EmitYUVToRGB(ctx, yuvBase.value(), yuvAlpha.value(), matrix, yuvTexture, true);
+  EmitYUVToRGB(ctx, yuvBase.read(), yuvAlpha.read(), matrix, yuvTexture, true);
 }
 
 void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,

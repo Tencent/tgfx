@@ -67,7 +67,7 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   auto local = ctx.local<Float2>();
   local.assign(
       (p.UVMatrix * ctx.construct<Float3>(ctx.coordAttribute(ShaderVar(position)), ctx.constant(1.0f))).xy());
-  emitTransforms(args, local.value());
+  emitTransforms(args, local.read());
 
   const auto coverage = aa == AAType::Coverage
                             ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))

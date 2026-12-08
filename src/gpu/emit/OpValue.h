@@ -505,6 +505,23 @@ class Local {
     ir_->Assign({ValueAccess::Id(value_), mask}, ValueAccess::Id(value));
   }
 
+  /// Reads the slot's current value here, as one statement: the returned handle keeps what the
+  /// slot holds at this point, and a later write does not change it. A caller that wants the
+  /// value a write just produced reads again after it.
+  Value<Tag> read() {
+    if (ir_ == nullptr || !value_.valid()) {
+      return Value<Tag>();
+    }
+    const auto read = ir_->CreateValue(TagTraits<Tag>::kType, Precision::High, IRValueKind::Local);
+    if (read == INVALID_VALUE_ID) {
+      return Value<Tag>();
+    }
+    ir_->Assign({read}, ValueAccess::Id(value_));
+    return Value<Tag>::Make(ir_, read);
+  }
+
+  /// The slot handle itself. It names storage, not a reading: passing it where a value is expected
+  /// makes the consumer read the slot when it runs, so prefer read().
   Value<Tag> value() const {
     return value_;
   }
