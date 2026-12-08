@@ -211,7 +211,7 @@ void D3D12CommandQueue::flushUploads(ID3D12GraphicsCommandList* commandList,
     }
     auto current = tex->currentState();
     enterBatch.addTransition(tex->d3d12Resource(), current, D3D12_RESOURCE_STATE_COPY_DEST);
-    // Snapshot the CPU-tracked state on first touch so reclaimAbandonedSession can roll back
+    // Snapshot the CPU-tracked state on first touch so ReclaimAbandonedSession can roll back
     // if these copies never reach the GPU. emplace() preserves the earliest snapshot.
     session.initialTextureStates.emplace(tex, current);
     tex->setCurrentState(D3D12_RESOURCE_STATE_COPY_DEST);

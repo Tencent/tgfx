@@ -77,7 +77,7 @@ struct D3D12FrameSession {
   // retainedResources for the session's lifetime). Populated by the helper recordTextureState-
   // Change(): the first call for a given texture saves its current state, subsequent calls do
   // nothing. If the session is abandoned (~D3D12CommandBuffer or ~D3D12CommandEncoder before
-  // submit), reclaimAbandonedSession walks this map to roll D3D12Texture::_currentState back
+  // submit), ReclaimAbandonedSession walks this map to roll D3D12Texture::_currentState back
   // to what the GPU still sees, preventing the next render pass from emitting transitions
   // whose StateBefore disagrees with reality.
   std::unordered_map<D3D12Texture*, D3D12_RESOURCE_STATES> initialTextureStates;

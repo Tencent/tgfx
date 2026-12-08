@@ -16,11 +16,17 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <array>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <thread>
 #include <utility>
 #include "gpu/d3d12/D3D12GPU.h"
 #include "gpu/d3d12/D3D12Semaphore.h"
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/Texture.h"
+#include "tgfx/gpu/d3d12/D3D12Device.h"
 #include "tgfx/gpu/d3d12/D3D12Types.h"
 #include "utils/TestUtils.h"
 
@@ -118,6 +124,76 @@ TGFX_TEST(D3D12BackendTextureTest, ReadbackWaitsForSubmittedCopy) {
   EXPECT_TRUE(buffer->isReady());
   auto pixels = buffer->map();
   ASSERT_TRUE(pixels != nullptr);
+  buffer->unmap();
+}
+
+static void DestroyD3D12Device(std::shared_ptr<D3D12Device> device) {
+  device.reset();
+}
+
+TGFX_TEST(D3D12BackendTextureTest, DeviceDestructionKeepsBlockedUploadAlive) {
+  auto device = D3D12Device::MakeWarp();
+  if (device == nullptr) {
+    GTEST_SKIP() << "D3D12 WARP not available";
+  }
+  auto context = device->lockContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  ComPtr<ID3D12Device> nativeDevice = gpu->device();
+  ComPtr<ID3D12Fence> gate;
+  auto gateResult = nativeDevice->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate));
+  auto dependency = SUCCEEDED(gateResult) ? D3D12Semaphore::MakeFrom(gpu, gate, 1) : nullptr;
+  TextureDescriptor descriptor(1, 1, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::TEXTURE_BINDING);
+  auto texture = gpu->createTexture(descriptor);
+  auto buffer = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  auto encoder = gpu->createCommandEncoder();
+  std::weak_ptr<Texture> submittedTexture = texture;
+  const std::array<uint8_t, 4> pixels = {24, 48, 96, 255};
+  auto result = CommandQueue::SubmitResult::Failed;
+  if (dependency != nullptr && texture != nullptr && buffer != nullptr && encoder != nullptr) {
+    auto queue = gpu->queue();
+    queue->writeTexture(texture, Rect::MakeWH(1, 1), pixels.data(), pixels.size());
+    if (encoder->copyTextureToBuffer(texture, Rect::MakeWH(1, 1), buffer, 0, 256)) {
+      if (auto commands = encoder->finish()) {
+        queue->waitSemaphore(std::move(dependency));
+        result = queue->submit(std::move(commands));
+      }
+    }
+  }
+  device->unlock();
+  encoder.reset();
+  texture.reset();
+  ASSERT_TRUE(gate != nullptr);
+  ASSERT_TRUE(buffer != nullptr);
+  if (result != CommandQueue::SubmitResult::Submitted) {
+    gate->Signal(1);
+    FAIL() << "Could not submit the gated upload and readback";
+  }
+
+  std::packaged_task<void(std::shared_ptr<D3D12Device>)> destroy(DestroyD3D12Device);
+  auto completion = destroy.get_future();
+  std::thread destroyer(std::move(destroy), std::move(device));
+  auto destruction = completion.wait_for(std::chrono::seconds(3));
+  if (destruction == std::future_status::ready) {
+    EXPECT_FALSE(buffer->isReady());
+    EXPECT_FALSE(submittedTexture.expired());
+  }
+  auto signalResult = gate->Signal(1);
+  destroyer.join();
+
+  ASSERT_EQ(destruction, std::future_status::ready);
+  ASSERT_TRUE(SUCCEEDED(signalResult));
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while ((!buffer->isReady() || !submittedTexture.expired()) &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_TRUE(submittedTexture.expired()) << "Retirement did not reclaim the submitted texture";
+  EXPECT_TRUE(SUCCEEDED(nativeDevice->GetDeviceRemovedReason()));
+  auto data = static_cast<const uint8_t*>(buffer->map());
+  ASSERT_TRUE(data != nullptr);
+  EXPECT_EQ((std::array<uint8_t, 4>{data[0], data[1], data[2], data[3]}), pixels);
   buffer->unmap();
 }
 
