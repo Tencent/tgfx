@@ -22,6 +22,17 @@
 #include "tgfx/gpu/CommandEncoder.h"
 
 namespace tgfx {
+// Probe counters for the GPU flush: render passes, render-target switches and the pixels they
+// cover. The display list reads them each frame and then resets them.
+struct GpuFlushProbe {
+  size_t passes = 0;
+  size_t targetSwitches = 0;
+  double pixels = 0.0;
+  double encodeMs = 0.0;
+  const void* lastTarget = nullptr;
+};
+extern thread_local GpuFlushProbe gpuFlushProbe;
+
 class RenderTask {
  public:
   explicit RenderTask(BlockAllocator* allocator) : allocator(allocator) {
