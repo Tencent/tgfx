@@ -708,6 +708,32 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
                       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, CoarseCachedLevelIsNotRefined) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+  // At 4.0 the fallback levels are -2 to 1, so only the cached level 3 tile can serve the cells.
+  // The refine pass only walks the retained levels, so it skips those cells instead of looking for
+  // a level finer than one this frame never collected.
+  displayList->setZoomScale(4.0f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
+}
+
 TGFX_TEST_PRIVATE(TilePoolTest, ImmediateReservesOnlyTheGrid) {
   ContextScope scope;
   auto context = scope.getContext();
