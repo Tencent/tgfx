@@ -167,6 +167,12 @@ Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debu
   if (!ctx.hasBuilder() || !ctx.hasProgram()) {
     return Value<Float4>();
   }
+  // The child list is indexed, not searched: an index past it is a wiring fault the emission
+  // reports instead of reading past the end.
+  if (childIndex >= numChildProcessors()) {
+    ctx.fail("child index " + std::to_string(childIndex) + " is out of range");
+    return Value<Float4>();
+  }
   const auto* child = childProcessor(childIndex);
   if (child == nullptr) {
     ctx.fail("child processor");
