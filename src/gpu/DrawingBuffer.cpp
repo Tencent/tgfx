@@ -49,12 +49,19 @@ std::shared_ptr<CommandBuffer> DrawingBuffer::encode(std::shared_ptr<CommandEnco
   DEBUG_ASSERT(encoder != nullptr);
   for (auto& task : renderTasks) {
     task->execute(encoder.get());
-    task = nullptr;
   }
   vertexMaxValueTracker.addValue(vertexAllocator.size());
   instanceMaxValueTracker.addValue(instanceAllocator.size());
   drawingMaxValueTracker.addValue(drawingAllocator.size());
   auto commandBuffer = encoder->finish();
+  // Outputs prepared while recording, such as a readback buffer, must not become visible to their
+  // owners unless this batch will actually be submitted.
+  for (auto& task : renderTasks) {
+    if (task) {
+      task->onEncodingFinished(commandBuffer != nullptr);
+      task = nullptr;
+    }
+  }
   context->globalCache()->resetUniformBuffer();
   return commandBuffer;
 }
