@@ -71,8 +71,7 @@ void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformDa
 
 void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) const {
   size_t index = 0;
-  auto transformHandler = args.fpCoordTransformHandler;
-  while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
+  while (const CoordTransform* coordTransform = args.coordTransforms.next()) {
     const auto matrix =
         args.ctx.vertexUniform<Float3x3>(CoordinateBinder::MatrixUniformName(index));
     // The final UV transform combines GP's uvMatrix and FP's coordTransform->getTotalMatrix().
@@ -87,11 +86,11 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
     const auto transformed = matrix * position;
     if (hasPerspective) {
       const auto varying = args.ctx.perspVarying(varyingName);
-      args.fpCoordTransformHandler->specifyCoords(declaredName, Value<Float2>(), varying);
+      args.ctx.specifyCoord(declaredName, varying);
       args.ctx.storeVarying(varying, transformed);
     } else {
       const auto varying = args.ctx.affineVarying(varyingName);
-      args.fpCoordTransformHandler->specifyCoords(declaredName, varying, Value<Float3>());
+      args.ctx.specifyCoord(declaredName, varying);
       args.ctx.storeVarying(varying, transformed.xy());
     }
     onEmitTransform(args, matrix, hasPerspective, index);

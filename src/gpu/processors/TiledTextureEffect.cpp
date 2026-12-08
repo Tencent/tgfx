@@ -702,9 +702,7 @@ void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
         color = TiledBorderNearestOp::Emit(ctx, color, inCoord, subset, borderNearestX ? 1 : 0,
                                            borderNearestY ? 1 : 0);
       }
-      textureValue =
-          Value<Float4>::Make(ir, ApplyReadSwizzle(ir, ValueAccess::Id(color),
-                                                   ctx.programBuilder->samplerSwizzle(sampler)));
+      textureValue = ctx.applySamplerSwizzle(sampler, color);
     }
   }
   if (textureValue.valid()) {

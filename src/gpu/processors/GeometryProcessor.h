@@ -53,55 +53,16 @@ class GeometryProcessor : public Processor {
 
   void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;
 
-  class FPCoordTransformHandler {
-   public:
-    FPCoordTransformHandler(const ProgramInfo* programInfo,
-                            std::vector<CoordValue>* transformedCoordVars)
-        : iter(programInfo), transformedCoordVars(transformedCoordVars) {
-    }
-
-    const CoordTransform* nextCoordTransform() {
-      return iter.next();
-    }
-
-    void specifyCoords(const std::string& name, Value<Float2> affine, Value<Float3> perspective) {
-      const auto type = affine.valid() ? SLType::Float2 : SLType::Float3;
-      const auto fsValue = affine.valid() ? ValueAccess::Id(affine) : ValueAccess::Id(perspective);
-      transformedCoordVars->push_back({name, type, fsValue});
-    }
-
-   private:
-    FragmentProcessor::CoordTransformIter iter;
-    std::vector<CoordValue>* transformedCoordVars;
-  };
-
   struct EmitArgs {
-    EmitArgs(FragmentShaderBuilder* fragBuilder, VaryingHandler* varyingHandler,
-             ProgramBuilder* programBuilder, const ShaderCaps* caps, std::string outputColor,
-             std::string outputCoverage, FPCoordTransformHandler* transformHandler,
-             ValueID* outputSubsetValue, ProgramIRBuilder* irBuilder = nullptr)
-        : fragBuilder(fragBuilder), varyingHandler(varyingHandler), programBuilder(programBuilder),
-          caps(caps), outputColor(std::move(outputColor)),
-          outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
-          outputSubsetValue(outputSubsetValue), irBuilder(irBuilder) {
+    explicit EmitArgs(const ProgramInfo* programInfo) : coordTransforms(programInfo) {
     }
-    FragmentShaderBuilder* fragBuilder;
-    VaryingHandler* varyingHandler;
-    ProgramBuilder* programBuilder;
-    const ShaderCaps* caps;
-    const std::string outputColor;
-    const std::string outputCoverage;
-    /// In: the fragment stage's output locals, created by the program builder before the geometry
-    /// emits. The geometry stores into them, so no same-named twin is ever minted.
-    ValueID colorOutput = INVALID_VALUE_ID;
-    ValueID coverageOutput = INVALID_VALUE_ID;
-    FPCoordTransformHandler* fpCoordTransformHandler;
-    ValueID* outputSubsetValue = nullptr;
-    ProgramIRBuilder* irBuilder = nullptr;
-    /// The one emission surface every processor kind shares. It names the same builder and the same
-    /// values as the fields above, so a processor may read through it while the stage-specific
-    /// views are retired.
+    /// The one emission surface every processor kind shares: the builder, the stage's output
+    /// locals, the samplers and the subset all travel through it, so a geometry processor reads
+    /// and writes values without naming an id.
     ShaderCtx ctx = {};
+    /// The program's coord transforms in emission order. The walk belongs to the program, not to
+    /// the IR, so it stays beside the context instead of moving into it.
+    FragmentProcessor::CoordTransformIter coordTransforms;
   };
 
   virtual void emitCode(EmitArgs&) const = 0;

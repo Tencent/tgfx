@@ -73,12 +73,12 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
   auto samplerHandle =
-      args.programBuilder->makeSampler(textureView->getTexture(), "TextureSampler");
+      ctx.programBuilder->makeSampler(textureView->getTexture(), "TextureSampler");
 
   // atlasCoord = maskCoord * atlasSize (the varying the texture read samples through).
   const auto atlasCoord = ctx.attribute<Float2>(ShaderVar(maskCoord)) * vertexParams.atlasSizeInv;
   const auto textureCoords = ctx.varying<Float2>("textureCoords");
-  ctx.ir->StoreVarying({ValueAccess::Id(textureCoords), ""}, ValueAccess::Id(atlasCoord));
+  ctx.storeVarying(textureCoords, atlasCoord);
   emitPositionIR(args, ShaderVar(position));
   ctx.toFragment();
   ctx.out(color);

@@ -130,8 +130,8 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     const auto normalized =
         args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
     const auto varying = args.ctx.varying<Float4>("vTexSubset", true);
-    args.irBuilder->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(normalized));
-    *args.outputSubsetValue = ValueAccess::Id(varying);
+    args.ctx.storeVarying(varying, normalized);
+    args.ctx.publishStrictSubset(varying);
   }
 }
 

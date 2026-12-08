@@ -390,38 +390,34 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
     programIRBuilder().AddAttribute(
         {ShaderVar(attribute).name(), ShaderVar(attribute).type(), Precision::High, 0});
   }
-  GeometryProcessor::FPCoordTransformHandler transformHandler(programInfo, &transformedCoordVars);
-
-  GeometryProcessor::EmitArgs args(fragmentShaderBuilder(), varyingHandler(), this,
-                                   getContext()->shaderCaps(), *outputColor, *outputCoverage,
-                                   &transformHandler, &subsetValue, &programIRBuilder());
+  GeometryProcessor::EmitArgs args(programInfo);
   // The fragment outputs exist before the geometry emits: the emission stores into these values
   // instead of minting the same names again, and the chain link reads them back by id.
   {
     programIRBuilder().SetStage(ShaderStage::Fragment);
-    args.colorOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
-                                                      IRValueKind::Local, *outputColor);
-    args.coverageOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
-                                                         IRValueKind::Local, *outputCoverage);
+    args.ctx.rawColorOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
+                                                             IRValueKind::Local, *outputColor);
+    args.ctx.rawCoverageOutput = programIRBuilder().CreateValue(
+        SLType::Float4, Precision::High, IRValueKind::Local, *outputCoverage);
     args.ctx.ir = &programIRBuilder();
     args.ctx.programBuilder = this;
-    args.ctx.rawColorOutput = args.colorOutput;
-    args.ctx.rawCoverageOutput = args.coverageOutput;
+    args.ctx.rawCoordSink = &transformedCoordVars;
     // A geometry processor may sample: makeSampler registers into these tables, and the context
     // reads the value the handle resolves to.
     args.ctx.rawSamplerValues = &samplerValues;
   }
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.
-  DEBUG_ASSERT(args.irBuilder != nullptr);
+  DEBUG_ASSERT(args.ctx.ir != nullptr);
   programIRBuilder().SetStage(ShaderStage::Vertex);
   geometryProcessor->emitCode(args);
   programIRBuilder().SetStage(ShaderStage::Fragment);
   programIRBuilder().SetOutputSwizzle(programInfo->getOutputSwizzle().c_str());
-  // The id protocol: the geometry's emission reported the values it stored through the args, so
+  // The id protocol: the geometry's emission reported the values it stored through the context, so
   // the chain link reads them back without searching values by name.
-  geoColorValue = args.colorOutput;
-  geoCoverageValue = args.coverageOutput;
+  geoColorValue = args.ctx.rawColorOutput;
+  geoCoverageValue = args.ctx.rawCoverageOutput;
+  subsetValue = args.ctx.rawPublishedSubset;
 }
 
 void ProgramBuilder::emitAndInstallFragProcessors(std::string* color, std::string* coverage) {

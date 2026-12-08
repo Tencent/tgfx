@@ -32,36 +32,6 @@ namespace tgfx {
 /// The shared IR emission templates: the statement shapes every processor used to copy by hand.
 /// One place per template, so a change (a new uniform, a type fix) lands once instead of N times.
 
-/// The IR-side view of one emission: the builder and the input/output values a processor must have
-/// before its body runs. The text builder and the program builder are absent on purpose, so a
-/// template that only produces IR does not need the emission arguments of a processor class.
-struct IRInputs {
-  ProgramIRBuilder* ir = nullptr;
-  ValueID input = INVALID_VALUE_ID;
-  ValueID output = INVALID_VALUE_ID;
-};
-
-/// The IR view of an emission's arguments: any type carrying the three fields works, so the
-/// templates here never need a processor's argument class.
-template <typename Args>
-inline IRInputs InputsOf(const Args& args) {
-  return {args.irBuilder, args.inputValue, args.outputValue};
-}
-
-/// The shared entry guard of a fragment processor's emission: the input and output values must be
-/// present before the body can run.
-inline bool RequireInputOutput(const IRInputs& inputs) {
-  if (inputs.ir == nullptr) {
-    LOGE("the emission has no IR builder");
-    return false;
-  }
-  if (inputs.input == INVALID_VALUE_ID || inputs.output == INVALID_VALUE_ID) {
-    inputs.ir->ReportMissing("input or output value");
-    return false;
-  }
-  return true;
-}
-
 /// A vec4 with the scalar in every component.
 inline ValueID Splat4(ProgramIRBuilder* ir, ValueID scalar) {
   if (ir == nullptr) {

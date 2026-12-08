@@ -467,6 +467,21 @@ SamplerHandle ShaderCtx::childSamplerHandle(size_t childIndex, size_t samplerInd
   return samplers[samplerIndex];
 }
 
+void ShaderCtx::publishStrictSubset(Value<Float4> subset) {
+  if (subset.valid()) {
+    rawPublishedSubset = ValueAccess::Id(subset);
+  }
+}
+
+Value<Float4> ShaderCtx::applySamplerSwizzle(SamplerHandle handle, Value<Float4> value) const {
+  const auto swizzle =
+      programBuilder != nullptr ? programBuilder->samplerSwizzle(handle) : Swizzle::RGBA();
+  if (ir == nullptr || !value.valid() || swizzle == Swizzle::RGBA()) {
+    return value;
+  }
+  return Value<Float4>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(value), swizzle.c_str()));
+}
+
 ShaderCtx::ProcessorScope ShaderCtx::processorScope(const FragmentProcessor* child) const {
   if (child == nullptr || programBuilder == nullptr) {
     return ProcessorScope(nullptr);

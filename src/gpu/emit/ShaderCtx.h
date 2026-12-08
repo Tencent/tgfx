@@ -140,6 +140,22 @@ class ShaderCtx {
     ir->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(source));
   }
 
+  /// Records one coord transform's published coordinate: the interface name the fragment stage
+  /// spells and the value its context reads. The width comes from the tag, so a caller states the
+  /// fact and never the type.
+  template <typename Tag>
+  void specifyCoord(const std::string& name, Value<Tag> value) const {
+    if (rawCoordSink == nullptr) {
+      return;
+    }
+    rawCoordSink->push_back({name, TagTraits<Tag>::kType, ValueAccess::Id(value)});
+  }
+
+  /// Publishes the strict subset a geometry processor computed, for the fragment stage to read.
+  /// An invalid handle publishes nothing, so a processor that computes no subset leaves the
+  /// program's value untouched.
+  void publishStrictSubset(Value<Float4> subset);
+
   /// The program-level uniform of the tag's type a name already declared, such as the viewport
   /// adjustment every geometry processor maps its position through. A name the program never
   /// declared fails the emission, and so does a declared type the tag does not match.
@@ -259,6 +275,10 @@ class ShaderCtx {
 
   /// The value a sampler handle resolves to, for a read that composes its own channel selection.
   Value<Texture2D> samplerOf(SamplerHandle handle) const;
+
+  /// A sampler's read swizzle applied over a vec4 the tiling math already produced, for a read that
+  /// composes its own channel selection after the fact. An identity swizzle adds no node.
+  Value<Float4> applySamplerSwizzle(SamplerHandle handle, Value<Float4> value) const;
 
   /// The handle of the sampler this stage declared at an index, for a caller that hands the handle
   /// to something else instead of reading through it here. An index the stage never declared yields
@@ -509,6 +529,11 @@ class ShaderCtx {
   size_t rawCoordCount = 0;
   const SamplerHandle* rawSamplers = nullptr;
   size_t rawSamplerCount = 0;
+  /// The table a geometry processor appends its published coordinates to, and the subset it
+  /// publishes for the fragment stage. Both stay in the emit layer: a processor names a coordinate
+  /// and a subset, never the value ids these carry.
+  std::vector<CoordValue>* rawCoordSink = nullptr;
+  ValueID rawPublishedSubset = INVALID_VALUE_ID;
   const std::vector<ValueID>* rawSamplerValues = nullptr;
   SamplerHandle destinationSampler = {};
 };
