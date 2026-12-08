@@ -81,6 +81,44 @@ bool ContainsOpcode(const std::vector<uint32_t>& words, uint16_t opcode) {
   return false;
 }
 
+// The SPIR-V id of the float constant carrying the given value, or 0 when the module has none.
+uint32_t FindFloatConstantId(const std::vector<uint32_t>& words, float value) {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if ((instruction & 0xFFFFu) == spirv::kOpConstant && wordCount == 4 &&
+        words[index + 3] == bits) {
+      return words[index + 2];
+    }
+    index += wordCount;
+  }
+  return 0;
+}
+
+// The operands of the first instruction with the given opcode, past its result type and result id.
+bool FindInstructionOperands(const std::vector<uint32_t>& words, uint16_t opcode,
+                             std::vector<uint32_t>* operands) {
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if ((instruction & 0xFFFFu) == opcode) {
+      operands->assign(words.begin() + static_cast<std::ptrdiff_t>(index) + 3,
+                       words.begin() + static_cast<std::ptrdiff_t>(index + wordCount));
+      return true;
+    }
+    index += wordCount;
+  }
+  return false;
+}
+
 }  // namespace
 
 TEST(SPIRVShaderBuilderTest, EmitsConstantsConstructAndStore) {
@@ -129,6 +167,53 @@ TEST(SPIRVShaderBuilderTest, EmitsSwizzleAndBinary) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpVectorShuffle));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFMul));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpCompositeConstruct));
+}
+
+TEST(SPIRVShaderBuilderTest, OrdersMinAndMaxOperandsLikeGLSL) {
+  // GLSL min(a, b) yields b when b < a and a otherwise; max(a, b) mirrors it with >. Which operand
+  // comes out is observable when the two compare equal (the signed zeros), so the module has to
+  // read (b, a) in both the comparison and the select instead of mirroring the pair.
+  struct Case {
+    IRBinaryOp op;
+    uint16_t comparisonOpcode;
+    const char* name;
+  };
+  const Case cases[] = {{IRBinaryOp::Min, spirv::kOpFOrdLessThan, "min"},
+                        {IRBinaryOp::Max, spirv::kOpFOrdGreaterThan, "max"}};
+  for (const auto& testCase : cases) {
+    ProgramIRBuilder program = {};
+    const auto one = program.CreateConstant(1.0f);
+    const auto two = program.CreateConstant(2.0f);
+    const auto picked = program.CreateBinary(testCase.op, one, two);
+    const auto zero = program.CreateConstant(0.0f);
+    const auto output = program.CreateConstruct(SLType::Float4, {picked, zero, zero, zero});
+
+    SPIRVShaderBuilder builder(ShaderStage::Fragment);
+    std::string error = {};
+    ASSERT_TRUE(builder.Begin(&error)) << error;
+    uint32_t valueId = 0;
+    ASSERT_TRUE(builder.EmitValue(program.IR(), output, &valueId, &error)) << error;
+    const auto words = builder.Finish(&error);
+    ASSERT_FALSE(words.empty()) << error;
+
+    const auto oneId = FindFloatConstantId(words, 1.0f);
+    const auto twoId = FindFloatConstantId(words, 2.0f);
+    ASSERT_NE(oneId, 0u) << testCase.name;
+    ASSERT_NE(twoId, 0u) << testCase.name;
+
+    std::vector<uint32_t> operands = {};
+    ASSERT_TRUE(FindInstructionOperands(words, testCase.comparisonOpcode, &operands))
+        << testCase.name;
+    ASSERT_EQ(operands.size(), 2u) << testCase.name;
+    EXPECT_EQ(operands[0], twoId) << testCase.name << " compares the second operand first";
+    EXPECT_EQ(operands[1], oneId) << testCase.name;
+
+    operands.clear();
+    ASSERT_TRUE(FindInstructionOperands(words, spirv::kOpSelect, &operands)) << testCase.name;
+    ASSERT_EQ(operands.size(), 3u) << testCase.name;
+    EXPECT_EQ(operands[1], twoId) << testCase.name << " selects the second operand when it wins";
+    EXPECT_EQ(operands[2], oneId) << testCase.name;
+  }
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsBuiltinFragCoord) {

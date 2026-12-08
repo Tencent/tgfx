@@ -48,12 +48,18 @@ bool AppendSpirvSection(const std::string& shaderDir,
                         const std::vector<OperatorSignature>& signatures, LibrarySection* section,
                         std::string* error) {
   for (const auto& signature : signatures) {
+    // An operator with no dependency has no module to export: its body is a closed expression the
+    // text printers inline, and no program ever links it. Skipping it here is the contract, not a
+    // gap; only an operator that declares modules and loses one is a build error.
     if (signature.includes.empty()) {
       continue;
     }
     std::vector<OperatorModuleParam> params = {};
     bool unsupported = false;
     for (const auto& param : signature.params) {
+      // A fixed-size array parameter has no ABI class the reflection can compare, so the offline
+      // build refuses it. The operator stays available to the text routes; a Vulkan program that
+      // calls it fails while lowering the call, with the operator named.
       if (param.arrayCount > 0) {
         unsupported = true;
         break;

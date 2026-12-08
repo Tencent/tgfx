@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WGSLPrinter.h"
+#include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/StageDeclarations.h"
@@ -31,6 +32,8 @@ constexpr ShaderLibraryLanguage kLanguage = ShaderLibraryLanguage::WGSL;
 
 const char* TypeName(SLType type) {
   const char* name = ShellTypeName(kLanguage, type);
+  // The interface validation rejects a type no shell can spell, so the fallback is unreachable.
+  DEBUG_ASSERT(name != nullptr);
   return name != nullptr ? name : "vec4<f32>";
 }
 

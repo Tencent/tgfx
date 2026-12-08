@@ -1067,12 +1067,16 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(SLType resultType, IRBinaryOp compa
     Fail(error, "a float min or max has an unsupported result type");
     return 0;
   }
+  // The comparison and the select read the operands in the order GLSL's min/max does: min(a, b)
+  // yields b when b < a and a otherwise. A mirrored pair would pick the other operand whenever
+  // the two compare equal, which is observable for the signed zeros and for NaN, so the text and
+  // SPIR-V routes would disagree on the pixels.
   writer.Sink(&writer.func);
   const auto comparison = writer.NewId();
   writer.Inst(comparisonOp == IRBinaryOp::Min ? spirv::kOpFOrdLessThan : spirv::kOpFOrdGreaterThan,
-              {conditionType, comparison, left, right});
+              {conditionType, comparison, right, left});
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpSelect, {type, id, comparison, left, right});
+  writer.Inst(spirv::kOpSelect, {type, id, comparison, right, left});
   return id;
 }
 

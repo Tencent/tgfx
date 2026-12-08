@@ -38,6 +38,11 @@ namespace {
 struct OperatorModuleStore {
   std::vector<std::vector<uint32_t>> words = {};
   OperatorBundle bundle = OperatorBundle({});
+  /// The operators the manifest declares but the bundle carries no module for: the ones the offline
+  /// build cannot export (an array parameter, an OpenGL-only sampler). Lowering a call to one of
+  /// them fails, so the list is reported once here instead of leaving the gap invisible until the
+  /// first draw that reaches it.
+  std::vector<const char*> missing = {};
 };
 
 const OperatorModuleStore& OperatorModules() {
@@ -52,6 +57,7 @@ const OperatorModuleStore& OperatorModules() {
       }
       const auto module = bundle.findOperatorModule(desc->id);
       if (module.data == nullptr || module.size % sizeof(uint32_t) != 0) {
+        result.missing.push_back(desc->debugName);
         continue;
       }
       std::vector<uint32_t> words(module.size / sizeof(uint32_t));
@@ -64,14 +70,25 @@ const OperatorModuleStore& OperatorModules() {
       artifacts.push_back(std::move(artifact));
     }
     result.bundle = OperatorBundle(std::move(artifacts));
+    if (!result.missing.empty()) {
+      std::string names = {};
+      for (const auto* name : result.missing) {
+        if (!names.empty()) {
+          names += ", ";
+        }
+        names += name != nullptr ? name : "?";
+      }
+      LOGE("VulkanProgram: %zu operators carry no SPIR-V module and cannot be linked: %s",
+           result.missing.size(), names.c_str());
+    }
     return result;
   }();
   return store;
 }
 
-/// The immutable bundle every Vulkan program build links against. The section is the single source
-/// the route links against; a missing module is a build-contract violation, and the call site logs
-/// it instead of silently shrinking the operator set.
+/// The immutable bundle every Vulkan program build links against. An operator the offline build
+/// cannot export carries no module: the list is reported once by OperatorModules(), and a program
+/// that calls one fails while its call is lowered instead of drawing without the operator.
 const OperatorBundle& BuildOperatorBundle() {
   return OperatorModules().bundle;
 }

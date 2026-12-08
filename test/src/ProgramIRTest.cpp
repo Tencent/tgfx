@@ -894,6 +894,25 @@ TEST(ProgramIRTest, RejectsAFragmentProgramWithoutAColorOutput) {
   EXPECT_NE(error.find("never stores the color output"), std::string::npos);
 }
 
+TEST(ProgramIRTest, RejectsAnInterfaceTypeNoShellCanSpell) {
+  // A shell used to fall back to a vec4 when a declaration's type had no spelling, which produced
+  // a shader compiled against a type the upload never wrote. The validation now names the
+  // declaration instead.
+  ProgramIRBuilder builder = {};
+  const auto attribute = builder.AddAttribute({"aPosition", SLType::Void, Precision::High, 0});
+  ASSERT_NE(attribute, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, value);
+
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("aPosition"), std::string::npos) << error;
+}
+
 TEST(ProgramIRTest, AcceptsAStencilPlaceholderOutput) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);

@@ -28,7 +28,35 @@ namespace {
 /// rather than about the program: what no printer can spell, and what two backends lay out
 /// differently. Everything the builder itself guarantees — locations, bindings, block sizes and
 /// member offsets — is assigned by its own cursors and needs no second opinion here.
+/// Whether a stage shell can spell the type. The four shell spelling tables cover the whole SLType
+/// set except Void, so a declaration that carries Void is exactly the one a shell would previously
+/// have replaced with a vec4 fallback.
+bool IsShellSpellable(SLType type) {
+  return type != SLType::Void;
+}
+
 bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
+  // Every declaration the shells print must carry a type they can spell. A shell used to fall back
+  // to a vec4 when a spelling was missing, which produced a shader compiled against a type the
+  // upload never wrote; rejecting the declaration here names it instead of hiding it.
+  for (const auto& attribute : interface.attributes) {
+    if (!IsShellSpellable(attribute.type)) {
+      *error = "attribute '" + attribute.name + "' has no type a stage shell can spell";
+      return false;
+    }
+  }
+  for (const auto& varying : interface.varyings) {
+    if (!IsShellSpellable(varying.type)) {
+      *error = "varying '" + varying.name + "' has no type a stage shell can spell";
+      return false;
+    }
+  }
+  for (const auto& sampler : interface.samplers) {
+    if (!IsShellSpellable(sampler.type)) {
+      *error = "sampler '" + sampler.name + "' has no type a stage shell can spell";
+      return false;
+    }
+  }
   // Half-typed attributes are rejected here instead of at print time: no printer can spell a
   // half vertex attribute, and a silent drop would lose the draw without a trace.
   for (const auto& attribute : interface.attributes) {
@@ -39,6 +67,10 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
     }
   }
   for (const auto& uniform : interface.uniforms) {
+    if (!IsShellSpellable(uniform.type)) {
+      *error = "uniform '" + uniform.name + "' has no type a stage shell can spell";
+      return false;
+    }
     if (uniform.type == SLType::Float3 || uniform.type == SLType::Int3) {
       // std140 packs the next member right behind a vec3, at +12; MSL and WGSL give float3 an
       // alignment of 16 and start the member at +16, so the CPU upload would land four bytes

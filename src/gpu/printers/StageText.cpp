@@ -24,9 +24,12 @@ namespace tgfx {
 namespace StageText {
 namespace {
 
-/// The language's spelling of a declared type, or the vec4 the legacy shells fell back to.
+/// The language's spelling of a declared type. The interface validation rejects a type no shell
+/// can spell, so the fallback below is unreachable; the assert turns a validation gap into a
+/// debug-build failure instead of a shader compiled against a type nothing uploads.
 const char* DeclaredTypeName(const TextDialect& dialect, SLType type) {
   const char* name = ShellTypeName(dialect.language, type);
+  DEBUG_ASSERT(name != nullptr);
   if (name == nullptr) {
     LOGE("StageText: type %d has no %u spelling", static_cast<int>(type),
          static_cast<unsigned>(dialect.language));

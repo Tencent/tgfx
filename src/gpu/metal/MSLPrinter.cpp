@@ -18,6 +18,7 @@
 
 #include "MSLPrinter.h"
 #include <set>
+#include "core/utils/Log.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/StageDeclarations.h"
@@ -34,7 +35,9 @@ constexpr ShaderLibraryLanguage kLanguage = ShaderLibraryLanguage::MSL;
 
 const char* TypeName(SLType type) {
   const char* name = ShellTypeName(kLanguage, type);
-  // The translator's array wrapper and the shell types cover the set a shell declares.
+  // The translator's array wrapper and the shell types cover the set a shell declares. The
+  // interface validation rejects a type outside that set, so the fallback is unreachable.
+  DEBUG_ASSERT(name != nullptr);
   return name != nullptr ? name : "float4";
 }
 
