@@ -16,18 +16,24 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/WgslRewrite.h"
 #include <cctype>
 #include <map>
 #include <regex>
 #include <set>
 #include <string>
-#include "cli/emit/WgslRewrite.h"
 
 namespace tgfx {
 namespace {
 
 bool IsWgslWordChar(char character) {
   return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
+}
+
+/// Whether the character can end an operand: a `&` right after one of these is the bitwise AND,
+/// never the translator's address-of.
+bool IsWgslValueEnd(char character) {
+  return IsWgslWordChar(character) || character == ')' || character == ']';
 }
 
 void ReplaceWgslWord(std::string* text, const std::string& from, const std::string& to) {
@@ -77,8 +83,20 @@ bool StripWgslPointers(std::string* text, std::string* error) {
   std::string stripped;
   for (size_t index = 0; index < text->size(); ++index) {
     const char character = (*text)[index];
-    const bool addressOf = character == '&' && (index == 0 || (*text)[index - 1] != '&') &&
-                           index + 1 < text->size() &&
+    if (character != '&') {
+      stripped += character;
+      continue;
+    }
+    // `&&` is the logical operator, and a `&` that follows an operand is the bitwise AND; only a
+    // `&` in value position is the translator's address-of.
+    const bool partOfLogicalAnd = (index > 0 && (*text)[index - 1] == '&') ||
+                                  (index + 1 < text->size() && (*text)[index + 1] == '&');
+    size_t previous = index;
+    while (previous > 0 && std::isspace(static_cast<unsigned char>((*text)[previous - 1])) != 0) {
+      --previous;
+    }
+    const bool bitwiseAnd = previous > 0 && IsWgslValueEnd((*text)[previous - 1]);
+    const bool addressOf = !partOfLogicalAnd && !bitwiseAnd && index + 1 < text->size() &&
                            (std::isalpha(static_cast<unsigned char>((*text)[index + 1])) != 0 ||
                             (*text)[index + 1] == '_' || (*text)[index + 1] == '(');
     if (!addressOf) {
@@ -101,9 +119,9 @@ bool StripWgslPointers(std::string* text, std::string* error) {
       continue;
     }
     const bool valueBefore =
-        index > 0 && (std::isalnum(static_cast<unsigned char>((*text)[index - 1])) != 0 ||
-                      (*text)[index - 1] == '_' || (*text)[index - 1] == ')' ||
-                      (*text)[index - 1] == ']');
+        index > 0 &&
+        (std::isalnum(static_cast<unsigned char>((*text)[index - 1])) != 0 ||
+         (*text)[index - 1] == '_' || (*text)[index - 1] == ')' || (*text)[index - 1] == ']');
     if (!valueBefore) {
       *error = "a WGSL body still dereferences a translator pointer";
       return false;

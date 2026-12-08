@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "compile/ShaderCompiler.h"
+#include <cstdlib>
 #include <regex>
 #include <string>
 #include <vector>
@@ -258,6 +259,47 @@ std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType 
 #endif
 
 #ifdef TGFX_SHADER_TOOL_HAS_TINT
+namespace {
+
+/// The preprocessed text carries no #line, so a compiler diagnostic's line number points into the
+/// assembled source rather than the .inc it came from. Return the named line with its neighbours,
+/// annotated, so the reader does not have to count includes by hand.
+std::string ExtractSourceContext(const std::string& source, const std::string& diagnostic) {
+  static const std::regex linePattern(R"(:(\d+):)");
+  std::smatch match;
+  if (!std::regex_search(diagnostic, match, linePattern)) {
+    return {};
+  }
+  const long line = std::strtol(match[1].str().c_str(), nullptr, 10);
+  if (line <= 0) {
+    return {};
+  }
+  std::vector<std::string> lines;
+  size_t start = 0;
+  while (start <= source.size()) {
+    const size_t newline = source.find('\n', start);
+    lines.push_back(
+        source.substr(start, newline == std::string::npos ? std::string::npos : newline - start));
+    if (newline == std::string::npos) {
+      break;
+    }
+    start = newline + 1;
+  }
+  const size_t target = static_cast<size_t>(line) - 1;
+  if (target >= lines.size()) {
+    return {};
+  }
+  const size_t first = target > 2 ? target - 2 : 0;
+  const size_t last = target + 2 < lines.size() ? target + 2 : lines.size() - 1;
+  std::string context;
+  for (size_t index = first; index <= last; ++index) {
+    context += std::to_string(index + 1) + " | " + lines[index] + "\n";
+  }
+  return context;
+}
+
+}  // namespace
+
 static std::vector<uint32_t> compileSPIRVForWGSL(const std::string& source, ShaderStageType stage,
                                                  std::string* error) {
   shaderc::Compiler compiler;
@@ -271,7 +313,9 @@ static std::vector<uint32_t> compileSPIRVForWGSL(const std::string& source, Shad
       (stage == ShaderStageType::Vertex) ? shaderc_vertex_shader : shaderc_fragment_shader;
   auto spvResult = compiler.CompileGlslToSpv(source, shaderKind, "shader", "main", options);
   if (spvResult.GetCompilationStatus() != shaderc_compilation_status_success) {
-    *error = spvResult.GetErrorMessage();
+    const std::string diagnostic = spvResult.GetErrorMessage();
+    const auto context = ExtractSourceContext(source, diagnostic);
+    *error = context.empty() ? diagnostic : diagnostic + "\n" + context;
     return {};
   }
   return {spvResult.cbegin(), spvResult.cend()};

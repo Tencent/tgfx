@@ -27,11 +27,12 @@ namespace {
 // The call and sample creators anchor their result: the value is a local whose one statement reads
 // the expression, so printing that statement's source is what checks the argument spelling.
 bool AppendAnchoredExpression(const ProgramIRBuilder& builder, ValueID anchored, std::string* out,
-                              std::string* error) {
+                              std::string* error,
+                              ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL) {
   for (const auto& statement : builder.IR().fragmentStatements) {
     if (statement.kind == IRStatementKind::Assign && statement.dst.base == anchored) {
-      return ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{},
-                                 ShaderLibraryLanguage::GLSL, statement.src, out, error);
+      return ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, language, statement.src,
+                                 out, error);
     }
   }
   *error = "the value carries no anchoring statement";
@@ -88,6 +89,34 @@ TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {
       "tgfxKernelWeight(kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
       "kernelSlot5, kernelSlot6, kernelSlot7, kernelSlot8, kernelSlot9, kernelSlot10, "
       "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16, 2.0)");
+}
+
+TEST(ExprPrinterTest, TransposesAMatrixConstructForHlslOnly) {
+  ProgramIRBuilder builder = {};
+  std::vector<ValueID> arguments = {};
+  for (int index = 1; index <= 9; ++index) {
+    arguments.push_back(builder.CreateConstant(static_cast<float>(index)));
+  }
+  const auto matrix = builder.CreateConstruct(SLType::Float3x3, arguments);
+  ASSERT_NE(matrix, INVALID_VALUE_ID);
+  const auto target =
+      builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local, "matrix");
+  ASSERT_NE(target, INVALID_VALUE_ID);
+  builder.Assign({target}, matrix);
+  ASSERT_FALSE(builder.Failed());
+
+  std::string glsl = {};
+  std::string error = {};
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &glsl, &error)) << error;
+  // GLSL fills a matrix column by column, so the arguments keep their order.
+  EXPECT_NE(glsl.find("mat3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)"), std::string::npos);
+
+  std::string hlsl = {};
+  error.clear();
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &hlsl, &error, ShaderLibraryLanguage::HLSL))
+      << error;
+  // HLSL fills it row by row: storing the transpose keeps m[i] reading the same components.
+  EXPECT_NE(hlsl.find("float3x3(1.0, 4.0, 7.0, 2.0, 5.0, 8.0, 3.0, 6.0, 9.0)"), std::string::npos);
 }
 
 TEST(ExprPrinterTest, RejectsAnInvalidValue) {

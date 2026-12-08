@@ -173,10 +173,23 @@ struct ExpressionPrinter {
     }
     out->append(typeName);
     out->append("(");
-    // GLSL, MSL and WGSL splat a single argument across the constructor's components; HLSL has
-    // no such form (float4(1.0) is "incorrect number of arguments"), so every argument is
-    // spelled there.
-    if (sameArgument && language != ShaderLibraryLanguage::HLSL) {
+    const size_t dimension = SLTypeInfoOf(expr.type).dimension;
+    if (language == ShaderLibraryLanguage::HLSL && dimension != 0 && !sameArgument &&
+        arguments.size() == dimension * dimension) {
+      // HLSL fills a matrix row by row while GLSL fills it column by column. Writing the transpose
+      // keeps m[i] (a row in HLSL, a column in GLSL) reading the same components and matches the
+      // operand order the binary path's mul() already relies on.
+      for (size_t row = 0; row < dimension; ++row) {
+        for (size_t column = 0; column < dimension; ++column) {
+          if (row != 0 || column != 0) {
+            out->append(", ");
+          }
+          if (!append(arguments[column * dimension + row])) {
+            return false;
+          }
+        }
+      }
+    } else if (sameArgument && language != ShaderLibraryLanguage::HLSL) {
       if (!append(arguments[0])) {
         return false;
       }
