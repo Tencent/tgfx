@@ -57,17 +57,25 @@ bool HasRepresentableGrainCoordinates(const TextureGrainParams& params, const Re
 
 std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Image>& source,
                                                       const FPArgs& args, const Rect& crop) {
-  // A 1:1 crop copies exact source texels, so nearest sampling avoids intermediate quantization.
+  auto textureScale =
+      std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
+  textureScale = std::min(textureScale, 1.0f);
+  auto textureWidth = std::max(1, static_cast<int>(std::lround(crop.width() * textureScale)));
+  auto textureHeight = std::max(1, static_cast<int>(std::lround(crop.height() * textureScale)));
+  // The crop is rasterized at the same density as the final draw. Nearest sampling then copies
+  // exact target texels without applying a second resampling step.
   auto copySampling = SamplingOptions(FilterMode::Nearest, MipmapMode::None);
-  auto renderTarget = RenderTargetProxy::Make(
-      args.context, static_cast<int>(crop.width()), static_cast<int>(crop.height()),
-      source->isAlphaOnly(), 1, false, ImageOrigin::TopLeft, BackingFit::Exact);
+  auto renderTarget =
+      RenderTargetProxy::Make(args.context, textureWidth, textureHeight, source->isAlphaOnly(), 1,
+                              false, ImageOrigin::TopLeft, BackingFit::Exact);
   if (renderTarget == nullptr) {
     return nullptr;
   }
   FPArgs sourceArgs(args.context, args.renderFlags,
-                    Rect::MakeWH(renderTarget->width(), renderTarget->height()));
-  auto sourceMatrix = Matrix::MakeTrans(crop.left, crop.top);
+                    Rect::MakeWH(renderTarget->width(), renderTarget->height()), textureScale);
+  auto sourceMatrix = Matrix::MakeScale(crop.width() / static_cast<float>(renderTarget->width()),
+                                        crop.height() / static_cast<float>(renderTarget->height()));
+  sourceMatrix.postTranslate(crop.left, crop.top);
   // The copy target covers exactly this crop. Clamp supports YUV texture views, while the Decal
   // specialization cannot sample buffers exposed as separate Y/U/V textures.
   auto sourceFP = FragmentProcessor::Make(source, sourceArgs, TileMode::Clamp, TileMode::Clamp,
@@ -214,7 +222,10 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
         return nullptr;
       }
     }
-    auto cropMatrix = Matrix::MakeTrans(-crop.left, -crop.top);
+    auto cropMatrix =
+        Matrix::MakeScale(static_cast<float>(croppedSourceProxy->width()) / crop.width(),
+                          static_cast<float>(croppedSourceProxy->height()) / crop.height());
+    cropMatrix.preTranslate(-crop.left, -crop.top);
     if (uvMatrix != nullptr) {
       cropMatrix.preConcat(*uvMatrix);
     }

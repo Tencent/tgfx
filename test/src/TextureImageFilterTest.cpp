@@ -853,6 +853,61 @@ TGFX_TEST(TextureImageFilterTest, LargeCropKeepsFullResolution) {
   EXPECT_LE(maximumAlphaDifference, 1);
 }
 
+TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysVisible) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto maxTextureSize = context->gpu()->limits()->maxTextureDimension2D;
+  auto sourceWidth = maxTextureSize + 4096;
+  constexpr int sourceHeight = 64;
+  auto source = MakeLargePatternImage(sourceWidth, sourceHeight);
+  ASSERT_TRUE(source != nullptr);
+
+  auto countVisible = [&](bool preserveInputAlpha) {
+    auto params = MakeTextureGrainParams(16.0f, 16.0f, 1.0f,
+                                         Point::Make(static_cast<float>(sourceWidth) * 0.5f,
+                                                     static_cast<float>(sourceHeight) * 0.5f),
+                                         3491, 1.0f, preserveInputAlpha);
+    auto filter = std::make_shared<TextureImageFilter>(params);
+    Point offset = {};
+    auto filtered = source->makeWithFilter(filter, &offset);
+    if (filtered == nullptr) {
+      return -1;
+    }
+    constexpr float drawScale = 0.25f;
+    auto surfaceWidth =
+        std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceWidth) * drawScale)));
+    auto surfaceHeight =
+        std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceHeight) * drawScale)));
+    auto surface = Surface::Make(context, surfaceWidth, surfaceHeight, false, 1, false, 0,
+                                 filtered->colorSpace());
+    if (surface == nullptr) {
+      return -2;
+    }
+    auto canvas = surface->getCanvas();
+    canvas->scale(drawScale, drawScale);
+    canvas->drawImage(filtered, offset.x, offset.y);
+
+    TestImage result = {surfaceWidth, surfaceHeight, {}};
+    result.pixels.resize(static_cast<size_t>(result.width) * static_cast<size_t>(result.height) *
+                         4);
+    auto info = ImageInfo::Make(result.width, result.height, ColorType::RGBA_8888,
+                                AlphaType::Premultiplied);
+    if (!surface->readPixels(info, result.pixels.data())) {
+      return -3;
+    }
+    int visiblePixels = 0;
+    for (size_t pixelOffset = 3; pixelOffset < result.pixels.size(); pixelOffset += 4) {
+      visiblePixels += result.pixels[pixelOffset] > 0;
+    }
+    return visiblePixels;
+  };
+
+  EXPECT_GT(countVisible(false), 0);
+  EXPECT_GT(countVisible(true), 0);
+}
+
 TGFX_TEST(TextureImageFilterTest, ScaledDrawUsesUnscaledSourceCrop) {
   ContextScope scope;
   auto context = scope.getContext();

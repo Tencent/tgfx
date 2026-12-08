@@ -342,27 +342,29 @@ std::shared_ptr<Layer> MakeTilePhaseNoiseLayer(bool filtered) {
   return layer;
 }
 
-std::shared_ptr<Layer> MakeTilePhaseShapeLayer(bool noise, bool preserveInputAlpha) {
+std::shared_ptr<Layer> MakeTilePhaseShapeLayer(bool noise, bool preserveInputAlpha,
+                                               bool texture = true) {
   auto layer = ShapeLayer::Make();
   Path path = {};
   path.addOval(Rect::MakeXYWH(20.0f, 10.0f, 760.0f, 700.0f));
   layer->setPath(path);
-  layer->setFillStyle(ShapeStyle::Make(
-      Shader::MakeLinearGradient(Point::Make(20.0f, 10.0f), Point::Make(780.0f, 710.0f),
-                                 {Color::Red(), Color::Blue()})));
+  layer->setFillStyle(ShapeStyle::Make(Shader::MakeImageShader(
+      MakeTilePhasePatternImage(64, 64), TileMode::Repeat, TileMode::Repeat)));
   auto filters = std::vector<std::shared_ptr<LayerFilter>>();
   if (noise) {
     filters.push_back(
         NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 255, 255, 180), 42.0f));
   }
-  filters.push_back(TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, preserveInputAlpha));
+  if (texture) {
+    filters.push_back(TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, preserveInputAlpha));
+  }
   layer->setFilters(filters);
   return layer;
 }
 
-std::shared_ptr<Layer> MakeTilePhaseStyledShapeLayer(bool backgroundBlur,
-                                                     bool preserveInputAlpha) {
-  auto layer = MakeTilePhaseShapeLayer(false, preserveInputAlpha);
+std::shared_ptr<Layer> MakeTilePhaseStyledShapeLayer(bool backgroundBlur, bool preserveInputAlpha,
+                                                     bool texture = true) {
+  auto layer = MakeTilePhaseShapeLayer(false, preserveInputAlpha, texture);
   if (backgroundBlur) {
     layer->setLayerStyles({BackgroundBlurStyle::Make(8.0f, 8.0f)});
   } else {
@@ -1121,6 +1123,7 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
   ASSERT_TRUE(context != nullptr);
 
   auto verify = [&](const char* name, const LayerFactory& layerFactory,
+                    const LayerFactory& controlFactory,
                     const LayerFactory& backgroundFactory = {}) {
     SCOPED_TRACE(name);
     auto direct =
@@ -1132,23 +1135,42 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
     auto difference = CompareScenes(direct, tiled);
     EXPECT_LE(difference.mean, 0.001);
     EXPECT_LE(difference.max, 2);
+    auto control =
+        RenderTilePhaseScene(context, controlFactory, RenderMode::Direct, backgroundFactory);
+    ASSERT_TRUE(HasRenderedContent(control));
+    EXPECT_GT(CompareScenes(direct, control).max, 0);
+    if (backgroundFactory) {
+      auto backgroundOnly = RenderTilePhaseScene(context, [] { return Layer::Make(); },
+                                                 RenderMode::Direct, backgroundFactory);
+      ASSERT_TRUE(HasRenderedContent(backgroundOnly));
+      EXPECT_GT(CompareScenes(direct, backgroundOnly).fractionOverFour, 0.01);
+      EXPECT_GT(CompareScenes(control, backgroundOnly).fractionOverFour, 0.01);
+    }
   };
 
   for (auto preserveInputAlpha : {false, true}) {
     SCOPED_TRACE(preserveInputAlpha);
     verify(
         "shape texture",
-        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(false, preserveInputAlpha); });
+        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(false, preserveInputAlpha); },
+        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(false, preserveInputAlpha, false); });
     verify(
         "shape noise then texture",
-        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha); });
+        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha); },
+        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha, false); });
     verify(
         "texture and glass",
         [preserveInputAlpha] { return MakeTilePhaseStyledShapeLayer(false, preserveInputAlpha); },
+        [preserveInputAlpha] {
+          return MakeTilePhaseStyledShapeLayer(false, preserveInputAlpha, false);
+        },
         [] { return MakeTilePhaseBackgroundLayer(); });
     verify(
         "texture and background blur",
         [preserveInputAlpha] { return MakeTilePhaseStyledShapeLayer(true, preserveInputAlpha); },
+        [preserveInputAlpha] {
+          return MakeTilePhaseStyledShapeLayer(true, preserveInputAlpha, false);
+        },
         [] { return MakeTilePhaseBackgroundLayer(); });
   }
 }
