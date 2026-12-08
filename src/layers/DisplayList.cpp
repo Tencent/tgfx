@@ -146,8 +146,8 @@ class DrawTask {
   }
 
   /**
-   * Returns true if the frame budget may drop the task. Only tasks that repair dirty regions and
-   * the continuous tiles of a frame without any cached tile are always drawn.
+   * Returns true if the frame budget may drop the task. Only the continuous tiles of a frame without
+   * any cached tile are always drawn.
    */
   bool optional() const {
     return _optional;
@@ -1420,6 +1420,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       // A patch that covers whole tiles can be judged blank like a full rasterization, though the
       // task itself decides that from the area it covers.
       DrawTask task(std::move(tiles), _tileSize, zoomScale, dirtyRect);
+      task.setOptional(true);
       tileTasks->push_back(std::move(task));
       continue;
     }
@@ -1439,6 +1440,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       // keep stale pixels in the part outside the viewport.
       if (drawRect.intersect(dirtyRect)) {
         DrawTask task(tile, _tileSize, zoomScale, drawRect);
+        task.setOptional(true);
         tileTasks->push_back(std::move(task));
       }
     }
@@ -1513,6 +1515,10 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       auto drawRect = tileRect;
       if (drawRect.intersect(dirtyRect)) {
         DrawTask task(tile, _tileSize, key.rasterScale, drawRect);
+        // A large edit touches many tiles at once; the budget spreads them so one frame does not
+        // redraw the whole viewport. A dropped patch recycles its tile, which the next frame
+        // selects again as a missing cell.
+        task.setOptional(true);
         tileTasks->push_back(std::move(task));
       }
     }
