@@ -49,6 +49,10 @@ struct LayerStyleSource;
 struct TileBackdropReadProbe {
   size_t styleDispatches = 0;
   size_t tileReads = 0;
+  // Capture side: the tree replay, and the per-style backdrop copies it produces.
+  double captureRunMs = 0.0;
+  double captureCopyMs = 0.0;
+  size_t captureStyles = 0;
 };
 extern thread_local TileBackdropReadProbe tileBackdropReadProbe;
 
