@@ -18,6 +18,7 @@
 
 #include "tgfx/layers/DisplayList.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <unordered_map>
@@ -38,6 +39,7 @@
 
 namespace tgfx {
 static constexpr size_t MAX_DIRTY_REGION_FRAMES = 5;
+
 static constexpr float DIRTY_REGION_ANTIALIAS_MARGIN = 0.5f;
 static constexpr int MIN_TILE_SIZE = 16;
 static constexpr int MAX_TILE_SIZE = 2048;
@@ -45,6 +47,24 @@ static constexpr int MAX_ATLAS_SIZE = 4096;
 static constexpr size_t BLANK_MARKS_PER_TILE = 4;
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
+
+// TEMP: frame-level probes for the tile backdrop measurement. Remove with the probes.
+struct TileBackdropProbe {
+  double gapMs = 0.0;
+  double invalMs = 0.0;
+  double screenMs = 0.0;
+  double preMs = 0.0;
+  double captureMs = 0.0;
+  double tileMs = 0.0;
+  double blitMs = 0.0;
+  size_t tasks = 0;
+  size_t groups = 0;
+  size_t capturedTasks = 0;
+  size_t emptyGroups = 0;
+  size_t missing = 0;
+  size_t forceCaptured = 0;
+};
+static thread_local TileBackdropProbe tileBackdropProbe = {};
 
 static bool captureCullingEnabledForTests = true;
 
@@ -789,6 +809,32 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                            const std::vector<Rect>& dirtyRegions) {
+  const auto frameStart = std::chrono::steady_clock::now();
+  auto elapsedMs = [](const std::chrono::steady_clock::time_point& from) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from)
+        .count();
+  };
+  auto printProbe = [&](double totalMs, double gapMs) {
+    if (!_root->hasBackgroundStyle(1.0f)) {
+      return;
+    }
+    LOGI(
+        "[TILE-BD] gap=%.3f total=%.3f inval=%.3f screen=%.3f tiles=%.3f blit=%.3f "
+        "tasks=%zu groups=%zu capturedTasks=%zu emptyGroups=%zu pre=%.3f cap=%.3f missing=%zu "
+        "force=%zu",
+        gapMs, totalMs, tileBackdropProbe.invalMs, tileBackdropProbe.screenMs,
+        tileBackdropProbe.tileMs, tileBackdropProbe.blitMs, tileBackdropProbe.tasks,
+        tileBackdropProbe.groups, tileBackdropProbe.capturedTasks, tileBackdropProbe.emptyGroups,
+        tileBackdropProbe.preMs, tileBackdropProbe.captureMs, tileBackdropProbe.missing,
+        tileBackdropProbe.forceCaptured);
+  };
+  static thread_local double lastFrameEndMs = 0.0;
+  const auto gapMs =
+      lastFrameEndMs > 0.0
+          ? std::chrono::duration<double, std::milli>(frameStart.time_since_epoch()).count() -
+                lastFrameEndMs
+          : 0.0;
+  tileBackdropProbe = {};
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
@@ -798,21 +844,37 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   if (lastZoomScaleInt != _zoomScaleInt) {
     blankTiles->dropStaleScales(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
   }
+  auto phaseStart = std::chrono::steady_clock::now();
   auto tileTasks = invalidateTiles(dirtyRegions, GetViewportRect(surface, _contentOffset));
+  tileBackdropProbe.invalMs = elapsedMs(phaseStart);
+  phaseStart = std::chrono::steady_clock::now();
   std::vector<Rect> skippedRects = {};
   auto screenTasks = collectScreenTasks(surface, &tileTasks, &skippedRects);
+  tileBackdropProbe.screenMs = elapsedMs(phaseStart);
   // Skipped rects must keep the tiled path; only fall back when both are empty.
   if (screenTasks.empty() && skippedRects.empty()) {
     recycleCurrentTileTasks(tileTasks);
-    return renderDirect(surface, autoClear);
+    auto rects = renderDirect(surface, autoClear);
+    auto now = std::chrono::steady_clock::now();
+    printProbe(elapsedMs(frameStart), gapMs);
+    lastFrameEndMs = std::chrono::duration<double, std::milli>(now.time_since_epoch()).count();
+    return rects;
   }
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
   if (forceCaptureZoomScaleInt != _zoomScaleInt) {
     forceCaptureTiles.clear();
     forceCaptureZoomScaleInt = _zoomScaleInt;
   }
+  const auto tileStart = std::chrono::steady_clock::now();
   auto dirtyRects = drawTileTasks(tileTasks, surface, zoomScale);
+  tileBackdropProbe.tileMs = elapsedMs(tileStart);
+  phaseStart = std::chrono::steady_clock::now();
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
+  tileBackdropProbe.blitMs = elapsedMs(phaseStart);
+  printProbe(elapsedMs(frameStart), gapMs);
+  lastFrameEndMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
+          .count();
   return dirtyRects;
 }
 
@@ -832,12 +894,15 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
   std::vector<Rect> taskRects = {};
   std::vector<size_t> capturedTasks = {};
   taskRects.reserve(taskIndices.size());
+  const auto preStart = std::chrono::steady_clock::now();
+  tileBackdropProbe.tasks += taskIndices.size();
   for (auto index : taskIndices) {
     const auto& task = tileTasks[index];
     taskRects.push_back(task.tileRect());
     if (isForceCaptured(task)) {
       captureRects.push_back(task.tileRect());
       capturedTasks.push_back(index);
+      ++tileBackdropProbe.forceCaptured;
       continue;
     }
     std::vector<Rect> missingRects = {};
@@ -855,12 +920,20 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
     captureRects.push_back(captureRect);
     capturedTasks.push_back(index);
   }
+  tileBackdropProbe.preMs +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preStart).count();
   std::unique_ptr<BackgroundSnapshotMap> map = nullptr;
   if (!captureRects.empty()) {
+    const auto captureStart = std::chrono::steady_clock::now();
     // Every task of this scale draws with the map, so the layer style sources it caches are
     // recorded against all task rects rather than the narrowed capture rects.
     map = captureBackgrounds(surface, captureRects, viewMatrix, taskRects);
+    tileBackdropProbe.captureMs += std::chrono::duration<double, std::milli>(
+                                       std::chrono::steady_clock::now() - captureStart)
+                                       .count();
+    tileBackdropProbe.capturedTasks += capturedTasks.size();
   } else {
+    ++tileBackdropProbe.emptyGroups;
     // Every task reads its backdrops from the tile, but the layer style sources are still shared:
     // the first task records each one and the others reuse it.
     map = std::make_unique<BackgroundSnapshotMap>();
@@ -901,12 +974,14 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       snapshots = captureTaskBackgrounds(surface, tileTasks, group.second, group.first,
                                          &taskSnapshotCover);
     }
+    tileBackdropProbe.groups++;
     for (auto taskIndex : group.second) {
       const auto& task = tileTasks[taskIndex];
       int missingBackdrops = 0;
       auto hasContent =
           drawTileTask(task, snapshots.get(), taskSnapshotCover[taskIndex], &missingBackdrops);
       updateForceCapture(task, missingBackdrops > 0);
+      tileBackdropProbe.missing += static_cast<size_t>(missingBackdrops);
       if (missingBackdrops > 0) {
         // Some styles predicted to read the tile could not, so redraw the task with a capture of
         // its own rather than leave those styles out of the tile.
