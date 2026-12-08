@@ -39,61 +39,6 @@ GaussianBlur2DFragmentProcessor::GaussianBlur2DFragmentProcessor(
   radiusY = GaussianBlur1DFragmentProcessor::ComputeHalfKernel(sigmaY, kernelY.data(), MAX_RADIUS);
 }
 
-namespace {
-
-// The child evaluation the tap loop runs inside its loop body: one child emission at build time.
-struct TapChildEvaluator {
-  const FragmentProcessor* processor = nullptr;
-  ShaderCtx* ctx = nullptr;
-  size_t childIndex = 0;
-  const char* name = nullptr;
-
-  Value<Float4> Emit(Value<Float2> tapCoord) const {
-    return processor->emitChildAt(childIndex, name, *ctx, tapCoord);
-  }
-};
-
-/// The gaussian blur 2D slow path: two nested runtime loops over one child evaluation. The child
-/// fires once inside the double loop body (its coordinate is the tap the loops update); the
-/// weights come from the caller's kernel axis uniforms, so the call is built directly rather than
-/// through the generated Emit (which would declare its own slot uniforms).
-Value<Float4> emitWeightedTapLoop2D(ShaderCtx& ctx, Value<Int1> radiusX, Value<Int1> radiusY,
-                                    Value<Float2> stepX, Value<Float2> stepY, Value<Float2> origin,
-                                    const std::array<Value<Float4>, 2>& kernelX,
-                                    const std::array<Value<Float4>, 2>& kernelY,
-                                    const TapChildEvaluator& childEvaluator) {
-  if (!ctx.hasBuilder()) {
-    return {};
-  }
-  auto sum = ctx.namedLocal<Float4>("blur2DTapSum");
-  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
-  const auto intZero = ctx.constant(0);
-  const auto intOne = ctx.constant(1);
-  // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
-  // j form plus early break folds to the same taps: out-of-range weights read as zero).
-  const auto initY = intZero - radiusY;
-  auto yLoop = ctx.forRange(initY, radiusY, intOne, "blur2DY");
-  const auto yFloat = ctx.toFloat(yLoop.counter());
-  const auto weightY = KernelWeight2Op::Emit(ctx, kernelY[0], kernelY[1], yFloat);
-  const auto initX = intZero - radiusX;
-  auto xLoop = ctx.forRange(initX, radiusX, intOne, "blur2DX");
-  const auto xFloat = ctx.toFloat(xLoop.counter());
-  const auto weightX = KernelWeight2Op::Emit(ctx, kernelX[0], kernelX[1], xFloat);
-  // tapCoord = origin + stepX * float(x) + stepY * float(y) — updated each iteration.
-  const auto xStep = stepX * xFloat;
-  const auto yStep = stepY * yFloat;
-  const auto stepped = xStep + yStep;
-  const auto tapCoordValue = origin + stepped;
-  const auto childValue = childEvaluator.Emit(tapCoordValue);
-  const auto weight = weightX * weightY;
-  const auto weight4 = ctx.splat<Float4>(weight);
-  const auto weighted = childValue * weight4;
-  sum.assign(sum.value() + weighted);
-  return sum.value();
-}
-
-}  // namespace
-
 PlacementPtr<FragmentProcessor> GaussianBlur2DFragmentProcessor::Make(
     BlockAllocator* allocator, PlacementPtr<FragmentProcessor> processor, float sigmaX,
     float sigmaY, const Point& origin) {
@@ -111,24 +56,41 @@ void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // table registers them in the block order the hand-written registration used.
   auto p = FParameters::declare(ctx);
 
-  // The IR route: two nested runtime loops over one child emission, the same shape the text
-  // loops had (the child fires once; the loops update its tap coordinate at runtime). The
-  // kernel slots are this processor's own uniforms, so the weight calls take them as arguments.
-  // The tap starts at the child's own coordinate displaced by the draw's origin offset: the
-  // origin alone is a constant, so a loop based on it would sample one texel everywhere.
+  // The tap starts at the child's own coordinate displaced by the draw's origin offset: the origin
+  // alone is a constant, so a loop based on it would sample one texel everywhere.
   const auto childCoord = ctx.childCoord(0, 0);
   if (!childCoord.valid()) {
     return;
   }
   const auto baseCoord = childCoord + p.Origin;
-  const auto sum =
-      emitWeightedTapLoop2D(ctx, p.RadiusX, p.RadiusY, p.StepX, p.StepY, baseCoord, p.KernelX,
-                            p.KernelY, TapChildEvaluator{this, &ctx, 0, "blur2DTapChild"});
-  if (sum.valid()) {
-    ctx.out(sum);
-    return;
+  // sum: the accumulator, a local with Load/Store semantics on both backends.
+  auto sum = ctx.namedLocal<Float4>("blur2DTapSum");
+  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
+  const auto intZero = ctx.constant(0);
+  const auto intOne = ctx.constant(1);
+  // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
+  // j form plus early break folds to the same taps: out-of-range weights read as zero).
+  const auto initY = intZero - p.RadiusY;
+  {
+    auto yLoop = ctx.forRange(initY, p.RadiusY, intOne, "blur2DY");
+    const auto yFloat = ctx.toFloat(yLoop.counter());
+    const auto weightY = KernelWeight2Op::Emit(ctx, p.KernelY[0], p.KernelY[1], yFloat);
+    const auto initX = intZero - p.RadiusX;
+    {
+      auto xLoop = ctx.forRange(initX, p.RadiusX, intOne, "blur2DX");
+      const auto xFloat = ctx.toFloat(xLoop.counter());
+      const auto weightX = KernelWeight2Op::Emit(ctx, p.KernelX[0], p.KernelX[1], xFloat);
+      // tapCoord = origin + stepX * float(x) + stepY * float(y)
+      const auto xStep = p.StepX * xFloat;
+      const auto yStep = p.StepY * yFloat;
+      const auto stepped = xStep + yStep;
+      const auto tapCoord = baseCoord + stepped;
+      const auto texel = emitChildAt(0, "blur2DTapChild", ctx, tapCoord);
+      const auto weight = ctx.splat<Float4>(weightX * weightY);
+      sum.assign(sum.value() + texel * weight);
+    }
   }
-  ctx.fail("the gaussian blur 2D path cannot express this child");
+  ctx.out(sum.value());
 }
 
 void GaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
