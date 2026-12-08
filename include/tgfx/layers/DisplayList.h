@@ -28,8 +28,7 @@ class Tile;
 class TilePool;
 class BlankTileSet;
 class DrawTask;
-struct BackgroundSnapshotMap;
-struct ScaleCapture;
+struct CrossPassCache;
 struct TreeLevelCoverage;
 
 /**
@@ -429,13 +428,13 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const;
+  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const;
 
-  void captureBackgroundsByScale(Surface* surface, const std::vector<DrawTask>& tileTasks,
-                                 std::vector<ScaleCapture>* scaleCaptures) const;
+  std::unique_ptr<CrossPassCache> captureBackgroundsByScale(
+      Surface* surface, const std::vector<DrawTask>& tileTasks) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
-                                  const std::vector<ScaleCapture>& scaleCaptures, Surface* surface,
+                                  CrossPassCache* crossPassCache, Surface* surface,
                                   float zoomScale);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -448,7 +447,7 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, BackgroundSnapshotMap* snapshots) const;
+                     bool autoClear, CrossPassCache* crossPassCache) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
@@ -469,15 +468,19 @@ class DisplayList {
   static bool HasVisibleBackgroundStyle(const Layer* layer, const Rect& unionRect,
                                         const std::vector<Rect>& rects, float scale);
 
+  bool captureBackgroundsInto(Surface* surface, const std::vector<Rect>& renderRects,
+                              const Matrix& viewMatrix, CrossPassCache* cache) const;
+
   /**
    * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
    * `viewMatrix`, which maps the layer space to those pixels; a tile passes its own raster scale so
    * the snapshot density matches the tile it is drawn into. The layers drawn are culled to the
-   * footprints those styles sample inside it.
+   * footprints those styles sample inside it. The returned cache carries the snapshots and 3D
+   * fragment sequences for this raster-scale capture; consume passes at the same scale reuse both.
    */
-  std::unique_ptr<BackgroundSnapshotMap> captureBackgrounds(Surface* surface,
-                                                            const std::vector<Rect>& renderRects,
-                                                            const Matrix& viewMatrix) const;
+  std::unique_ptr<CrossPassCache> captureBackgrounds(Surface* surface,
+                                                     const std::vector<Rect>& renderRects,
+                                                     const Matrix& viewMatrix) const;
 
   void updateMousePosition();
 };
