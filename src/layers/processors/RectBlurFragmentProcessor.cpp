@@ -52,7 +52,7 @@ void RectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // into visible bands on an 8-bit target.
 
   const auto coverage = ShapeBlurRectCoverageOp::Emit(ctx, ctx.perspCoord(0), halfSize);
-  ctx.out(color * ctx.splat<Float4>(coverage) * ctx.inputOrWhite().aaaa());
+  ctx.out(color * coverage * ctx.inputOrWhite().a());
 }
 
 void RectBlurFragmentProcessor::onSetData(UniformData*, UniformData* fragmentUniformData) const {

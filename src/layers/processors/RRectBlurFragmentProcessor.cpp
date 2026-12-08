@@ -72,7 +72,7 @@ void RRectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto coverage = highQuadrature
                             ? ShapeBlurRRectCoverageHighOp::Emit(ctx, coord, halfSize, corner)
                             : ShapeBlurRRectCoverageLowOp::Emit(ctx, coord, halfSize, corner);
-  ctx.out(color * ctx.splat<Float4>(coverage) * ctx.inputOrWhite().aaaa());
+  ctx.out(color * coverage * ctx.inputOrWhite().a());
 }
 
 void RRectBlurFragmentProcessor::onSetData(UniformData*, UniformData* fragmentUniformData) const {
