@@ -1488,10 +1488,22 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       continue;
     }
     auto isResident = residentLevel >= 0 && key.rasterScale == GetTileRasterScale(residentLevel);
-    // A resident tile is dropped rather than patched: its area is much wider than the dirty region,
-    // so patching it would redraw a whole page for one edit, and the next visit rebuilds it.
-    auto isShown = !isResident && !currentCoversViewport &&
-                   IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
+    if (isResident) {
+      // A resident tile spans a page-sized region, so a dirty region only covers a small part of it:
+      // patching that part keeps the coarse content current for a fraction of the cost of drawing
+      // the whole tile again, and the tile stays available to every later zoom-out. It is patched
+      // whether or not the window shows it, because the next zoom-out will.
+      auto residentTile = tilePool->find(key);
+      for (auto& dirtyRect : rects.dirtyRects) {
+        auto drawRect = tileRect;
+        if (drawRect.intersect(dirtyRect)) {
+          tileTasks->push_back(DrawTask(residentTile, _tileSize, key.rasterScale, drawRect));
+        }
+      }
+      continue;
+    }
+    auto isShown =
+        !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
     if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
       continue;

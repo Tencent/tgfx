@@ -1512,7 +1512,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ResidentTileAreaKeepsTheCoarsestLevel) {
   EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_RED);
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsResidentTiles) {
+TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionPatchesResidentTiles) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1531,13 +1531,13 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsResidentTiles) {
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_EQ(CountTilesAtScale(pool, GetTileRasterScale(7)), 1u));
 
-  // The resident level is inside the window here, so it would be patched in place; it is dropped
-  // instead, because one edit anywhere in the page would otherwise redraw the whole page.
+  // The edit only covers a small part of the resident tile, so that part is patched: the tile stays
+  // available for every later zoom-out instead of being rasterized again.
   auto blue = MakeSolid(20, 20, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(10, 10));
   displayList->root()->addChild(blue);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(CountTilesAtScale(pool, GetTileRasterScale(7)), 0u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(CountTilesAtScale(pool, GetTileRasterScale(7)), 1u));
 }
 
 }  // namespace tgfx
