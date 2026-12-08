@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <vector>
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanFrameSession.h"
@@ -109,9 +110,9 @@ class VulkanCommandEncoder : public CommandEncoder, public VulkanResource {
     session.retainedResources.push_back(std::move(texture));
   }
 
-  // Records the texture's layout before this session transitions it, so that abandoning the
-  // session can restore the layout the image is still in.
-  void trackTextureLayout(std::shared_ptr<VulkanTexture> texture);
+  VkImageLayout textureLayout(const VulkanTexture& texture) const;
+  void setTextureLayout(const VulkanTexture& texture, std::optional<VkImageLayout> initialLayout,
+                        VkImageLayout finalLayout);
 
   friend class VulkanGPU;
   friend class VulkanRenderPass;

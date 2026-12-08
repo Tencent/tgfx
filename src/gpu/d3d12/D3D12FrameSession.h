@@ -26,6 +26,7 @@
 
 namespace tgfx {
 
+class D3D12Buffer;
 class D3D12Texture;
 
 /**
@@ -62,6 +63,7 @@ struct D3D12FrameSession {
   // When cleared after the fence signals, refcounts decrement; resources reaching zero enter the
   // ReturnQueue and are safely destroyed during processUnreferencedResources().
   std::vector<std::shared_ptr<D3D12Resource>> retainedResources;
+  std::vector<D3D12Buffer*> readbacks;
   // Auxiliary command allocators/lists used to record one-off work (texture uploads) outside the
   // main command list. Captured here so they outlive GPU execution; freed after the fence signals.
   std::vector<ComPtr<ID3D12CommandAllocator>> auxAllocators;

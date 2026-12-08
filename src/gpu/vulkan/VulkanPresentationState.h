@@ -42,6 +42,11 @@ struct VulkanSubmissionPlan {
   }
 };
 
+struct VulkanAcquireSync {
+  VkSemaphore semaphore = VK_NULL_HANDLE;
+  VkFence fence = VK_NULL_HANDLE;
+};
+
 struct VulkanSwapchainImageState {
   std::shared_ptr<VkImageLayout> layout =
       std::make_shared<VkImageLayout>(VK_IMAGE_LAYOUT_UNDEFINED);
