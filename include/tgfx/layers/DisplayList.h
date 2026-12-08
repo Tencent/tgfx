@@ -466,7 +466,7 @@ class DisplayList {
                                            std::vector<Rect>* skippedRects);
 
   /**
-   * Returns the coarsest tree level fallback tiles may use, following minFallbackScale().
+   * Returns the coarsest tree level fallback tiles may use.
    */
   int maxTreeLevel() const;
 
