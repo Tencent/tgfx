@@ -34,7 +34,7 @@ TEST(OperatorBundleTest, FindsModuleArtifactsByOperator) {
   EXPECT_EQ(lumaArtifact->spirv, moduleWords);
   EXPECT_EQ(lumaArtifact->spirvCount, 2u);
 
-  EXPECT_EQ(bundle.Find(OperatorID::ConstColor), nullptr);
+  EXPECT_EQ(bundle.Find(OperatorID::MulAlpha), nullptr);
 }
 
 TEST(OperatorBundleTest, KeepsLogicalArrayParameterInManifest) {
