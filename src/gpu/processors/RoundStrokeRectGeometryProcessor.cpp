@@ -73,12 +73,12 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
   ctx.out(color);
-  // The fill path passes the zero radii and full coverage the operator needs, created in the
-  // fragment stage the coverage call reads them from.
-  ctx.outCoverage(RoundStrokeRectCoverageOp::Emit(
-      ctx, offsets, aaType == AAType::Coverage ? radii : ctx.splat<Float2>(ctx.constant(0.0f)),
-      aaType == AAType::Coverage ? coverage : ctx.constant(1.0f),
-      aaType == AAType::Coverage ? 1 : 0));
+  // The fill path passes the zero radii and the full coverage the operator reads.
+  const auto coverageRadii =
+      aaType == AAType::Coverage ? radii : ctx.splat<Float2>(ctx.constant(0.0f));
+  const auto coverageValue = aaType == AAType::Coverage ? coverage : ctx.constant(1.0f);
+  ctx.outCoverage(RoundStrokeRectCoverageOp::Emit(ctx, offsets, coverageRadii, coverageValue,
+                                                  aaType == AAType::Coverage ? 1 : 0));
 }
 
 void RoundStrokeRectGeometryProcessor::setData(UniformData* vertexUniformData,

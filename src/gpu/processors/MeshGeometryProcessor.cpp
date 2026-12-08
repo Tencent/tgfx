@@ -66,8 +66,10 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
 
   auto vertexParams = FVertexParameters::declare(ctx);
-  emitTransforms(args, hasTexCoords ? ctx.coordAttribute(ShaderVar(texCoord))
-                                    : ctx.coordAttribute(ShaderVar(position)));
+  // The position attribute is the coordinate source when the mesh carries no texture coordinates,
+  // and it also places the vertex: read it once.
+  const auto positionCoord = ctx.coordAttribute(ShaderVar(position));
+  emitTransforms(args, hasTexCoords ? ctx.coordAttribute(ShaderVar(texCoord)) : positionCoord);
   // The texture coordinate varying feeds the chain downstream; this stage only stores it.
   if (hasTexCoords) {
     ctx.varying<Float2>("TexCoord", ShaderVar(this->texCoord));
@@ -76,7 +78,7 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
                                : FFragmentParameters::declare(ctx).Color;
   const auto coverage =
       hasCoverage ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage)) : Value<Float1>();
-  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
+  ctx.transformedPosition(vertexParams.Matrix, positionCoord);
   ctx.toFragment();
   ctx.out(color);
   ctx.outCoverage(hasCoverage ? coverage : ctx.constant(1.0f));

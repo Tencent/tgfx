@@ -68,11 +68,10 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
   ctx.out(color);
-  // The stroked width always rides a varying; a fill passes the zero the operator needs, created
-  // in the fragment stage the coverage call reads it from.
-  ctx.outCoverage(NonAARRectCoverageOp::Emit(
-      ctx, localCoord, bounds, radii, stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f)),
-      stroke ? 1 : 0));
+  // The stroked width always rides a varying; a fill passes the zero width the operator reads.
+  const auto width = stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f));
+  ctx.outCoverage(
+      NonAARRectCoverageOp::Emit(ctx, localCoord, bounds, radii, width, stroke ? 1 : 0));
 }
 
 void NonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,

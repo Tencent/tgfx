@@ -51,14 +51,10 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.
-  {
-
-    ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
-    const auto one = ctx.constant(1.0f);
-    args.ctx.toFragment();
-    args.ctx.out(fragmentParams.Color);
-    args.ctx.outCoverage(one);
-  }
+  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
+  ctx.toFragment();
+  ctx.out(fragmentParams.Color);
+  ctx.outCoverage(ctx.constant(1.0f));
 }
 
 void StencilCoverCoverPassGeometryProcessor::setData(UniformData* vertexUniformData,

@@ -52,9 +52,11 @@ void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
 
   auto vertexParams = FVertexParameters::declare(ctx);
   auto fragmentParams = FFragmentParameters::declare(ctx);
-  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
+  // One coordinate attribute feeds both the clip-space position and the coordinate transform.
+  const auto positionCoord = ctx.coordAttribute(ShaderVar(position));
+  ctx.transformedPosition(vertexParams.Matrix, positionCoord);
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
+  emitTransforms(args, positionCoord);
   const auto coverage = aa == AAType::Coverage
                             ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
                             : Value<Float1>();
