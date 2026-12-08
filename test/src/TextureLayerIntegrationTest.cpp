@@ -1127,9 +1127,7 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
     ASSERT_TRUE(HasRenderedContent(direct));
     ASSERT_TRUE(HasRenderedContent(tiled));
     auto difference = CompareScenes(direct, tiled);
-    // WebGL and WebGPU can round a small fraction of subpixel samples by one level when chaining
-    // filtered sources. Keep the max bound strict while allowing that bounded shader variance.
-    EXPECT_LE(difference.mean, 0.002);
+    EXPECT_LE(difference.mean, 0.001);
     EXPECT_LE(difference.max, 2);
     auto control =
         RenderTilePhaseScene(context, controlFactory, RenderMode::Direct, backgroundFactory);
