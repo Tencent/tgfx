@@ -66,6 +66,7 @@ struct TileBackdropProbe {
   size_t forceCaptured = 0;
   size_t deferred = 0;
   size_t borrowed = 0;
+  size_t maxGroupTasks = 0;
 };
 static thread_local TileBackdropProbe tileBackdropProbe = {};
 
@@ -825,7 +826,8 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         "[TILE-BD] gap=%.3f total=%.3f inval=%.3f screen=%.3f tiles=%.3f blit=%.3f "
         "tasks=%zu groups=%zu capturedTasks=%zu emptyGroups=%zu pre=%.3f cap=%.3f missing=%zu "
         "force=%zu deferred=%zu borrowed=%zu copy=%d reads=%zu styles=%zu "
-        "flush=%.2f passes=%zu px=%.0f sw=%zu capRun=%.2f capCopy=%.2f capStyles=%zu",
+        "flush=%.2f passes=%zu px=%.0f sw=%zu capRun=%.2f capCopy=%.2f capStyles=%zu "
+        "zoom=%.4f levels=%d maxGroup=%zu",
         gapMs, totalMs, tileBackdropProbe.invalMs, tileBackdropProbe.screenMs,
         tileBackdropProbe.tileMs, tileBackdropProbe.blitMs, tileBackdropProbe.tasks,
         tileBackdropProbe.groups, tileBackdropProbe.capturedTasks, tileBackdropProbe.emptyGroups,
@@ -834,7 +836,9 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         _readTileBackdrop ? 1 : 0, tileBackdropReadProbe.tileReads,
         tileBackdropReadProbe.styleDispatches, gpuFlushProbe.encodeMs, gpuFlushProbe.passes,
         gpuFlushProbe.pixels, gpuFlushProbe.targetSwitches, tileBackdropReadProbe.captureRunMs,
-        tileBackdropReadProbe.captureCopyMs, tileBackdropReadProbe.captureStyles);
+        tileBackdropReadProbe.captureCopyMs, tileBackdropReadProbe.captureStyles,
+        ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision), treeLevelCount,
+        tileBackdropProbe.maxGroupTasks);
     // The flush of this frame happens after renderTiled returns, so what is printed here belongs to
     // the previous frame.
     gpuFlushProbe = {};
@@ -1004,15 +1008,22 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     std::vector<size_t> taskIndices = {};
   };
   std::vector<TaskGroup> groups = {};
+  // Block coordinates live in the zoom grid, so a block is 2x2 cells of the screen at every raster
+  // scale. Counting in a tile's own grid instead would make a block 2x2 tiles of that scale, which
+  // covers a different area at each level.
+  const auto blockSize = 2.0f * static_cast<float>(_tileSize);
   for (size_t i = 0; i < tileTasks.size(); ++i) {
     const auto& tiles = tileTasks[i].getTiles();
+    auto rasterScale = tileTasks[i].rasterScale();
     auto blockX = 0;
     auto blockY = 0;
     if (splitBlocks && !tiles.empty()) {
-      blockX = FloatFloorToInt(static_cast<float>(tiles.front()->tileX) / 2.0f);
-      blockY = FloatFloorToInt(static_cast<float>(tiles.front()->tileY) / 2.0f);
+      auto blockRect = tileTasks[i].tileRect();
+      auto displayScale = zoomScale / rasterScale;
+      blockRect.scale(displayScale, displayScale);
+      blockX = FloatFloorToInt(blockRect.left / blockSize);
+      blockY = FloatFloorToInt(blockRect.top / blockSize);
     }
-    auto rasterScale = tileTasks[i].rasterScale();
     auto found = false;
     for (auto& group : groups) {
       if (group.rasterScale == rasterScale && group.blockX == blockX && group.blockY == blockY) {
@@ -1024,6 +1035,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     if (!found) {
       groups.push_back({rasterScale, blockX, blockY, {i}});
     }
+  }
+  for (const auto& group : groups) {
+    tileBackdropProbe.maxGroupTasks =
+        std::max(tileBackdropProbe.maxGroupTasks, group.taskIndices.size());
   }
   for (const auto& group : groups) {
     if (timeExpired()) {
