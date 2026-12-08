@@ -179,9 +179,19 @@ class TilePool {
    * Removes up to count tiles and returns them. Tiles at a scale that is neither currentScale nor a
    * tree level's raster scale go first, because only a return to that exact zoom scale can show
    * them again; the rest follow in least recently used order. Tiles that are referenced outside
-   * the pool are in use by the current frame and stay in the pool.
+   * the pool are in use by the current frame and stay in the pool. Tiles at the resident raster
+   * scale never leave the pool through eviction.
    */
   std::vector<std::shared_ptr<Tile>> evict(size_t count, float currentScale);
+
+  /**
+   * Sets the raster scale whose tiles eviction skips, or 0 when nothing is exempt. Those tiles are
+   * the coarsest content the display can fall back to, so they are kept until the content under
+   * them changes.
+   */
+  void setResidentScale(float scale) {
+    residentScale = scale;
+  }
 
   /**
    * Removes every tile and returns them.
@@ -207,6 +217,7 @@ class TilePool {
 
   std::unordered_map<TileKey, Entry, TileKeyHash> entries = {};
   std::list<TileKey> lru = {};
+  float residentScale = 0.0f;
 
   void evictFromTail(size_t count, float currentScale, bool staleOnly,
                      std::vector<std::shared_ptr<Tile>>* tiles);

@@ -55,6 +55,8 @@ static constexpr double BUDGET_RT_PER_FOOTPRINT = 14.0;
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
 
+static int ResidentLevel(const Rect& area, int tileSize);
+
 static bool captureCullingEnabledForTests = true;
 
 bool CaptureCullingEnabledForTests() {
@@ -391,6 +393,38 @@ static TileRange GetTileRange(const Rect& rect, int tileSize) {
   return range;
 }
 
+// Looks up the tiles of one level inside the viewport. Hits are touched, which keeps them alive.
+static TreeLevelCoverage BuildLevelCoverage(TilePool* tilePool, const BlankTileSet* blankTiles,
+                                            int level, float zoomScale, const Rect& renderRect,
+                                            int tileSize) {
+  TreeLevelCoverage coverage = {};
+  coverage.level = level;
+  coverage.rasterScale = GetTileRasterScale(level);
+  coverage.zoomToRaster = coverage.rasterScale / zoomScale;
+  auto rasterRect = coverage.toRaster(renderRect);
+  auto range = GetTileRange(rasterRect, tileSize);
+  coverage.startX = range.startX;
+  coverage.startY = range.startY;
+  coverage.countX = range.countX;
+  coverage.countY = range.countY;
+  auto cellCount = static_cast<size_t>(coverage.countX * coverage.countY);
+  coverage.tiles.resize(cellCount);
+  coverage.blanks.resize(cellCount, false);
+  for (auto tileY = coverage.startY; tileY < coverage.startY + coverage.countY; ++tileY) {
+    for (auto tileX = coverage.startX; tileX < coverage.startX + coverage.countX; ++tileX) {
+      TileKey key = {tileX, tileY, coverage.rasterScale};
+      auto tile = tilePool->find(key);
+      if (tile != nullptr) {
+        tilePool->touch(key);
+        coverage.tileAt(tileX, tileY) = std::move(tile);
+      } else if (blankTiles->contains(key)) {
+        coverage.blanks[coverage.indexOf(tileX, tileY)] = true;
+      }
+    }
+  }
+  return coverage;
+}
+
 // Looks up every tile of the retained fallback levels inside the viewport, levelCount levels in all
 // starting from L, capped at maxLevel. Hits are touched regardless of whether the frame displays
 // them, which is what keeps the coarse levels from being evicted.
@@ -403,32 +437,8 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
   coverages.reserve(static_cast<size_t>(levelCount));
   auto baseLevel = GetTileLevel(zoomScale);
   for (int i = 0; i < levelCount && baseLevel + i <= maxLevel; ++i) {
-    TreeLevelCoverage coverage = {};
-    coverage.level = baseLevel + i;
-    coverage.rasterScale = GetTileRasterScale(coverage.level);
-    coverage.zoomToRaster = coverage.rasterScale / zoomScale;
-    auto rasterRect = coverage.toRaster(renderRect);
-    auto range = GetTileRange(rasterRect, tileSize);
-    coverage.startX = range.startX;
-    coverage.startY = range.startY;
-    coverage.countX = range.countX;
-    coverage.countY = range.countY;
-    auto cellCount = static_cast<size_t>(coverage.countX * coverage.countY);
-    coverage.tiles.resize(cellCount);
-    coverage.blanks.resize(cellCount, false);
-    for (auto tileY = coverage.startY; tileY < coverage.startY + coverage.countY; ++tileY) {
-      for (auto tileX = coverage.startX; tileX < coverage.startX + coverage.countX; ++tileX) {
-        TileKey key = {tileX, tileY, coverage.rasterScale};
-        auto tile = tilePool->find(key);
-        if (tile != nullptr) {
-          tilePool->touch(key);
-          coverage.tileAt(tileX, tileY) = std::move(tile);
-        } else if (blankTiles->contains(key)) {
-          coverage.blanks[coverage.indexOf(tileX, tileY)] = true;
-        }
-      }
-    }
-    coverages.push_back(std::move(coverage));
+    coverages.push_back(
+        BuildLevelCoverage(tilePool, blankTiles, baseLevel + i, zoomScale, renderRect, tileSize));
   }
   return coverages;
 }
@@ -451,6 +461,36 @@ static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* cov
     }
   }
   return nullptr;
+}
+
+// Returns the finest level covering the rect among the retained levels, then the resident one: the
+// resident level is only a stand-in for cells nothing else covers, so it comes last.
+static TreeLevelCoverage* FindAnyCoverage(std::vector<TreeLevelCoverage>* coverages,
+                                          std::vector<TreeLevelCoverage>* residentCoverages,
+                                          const Rect& zoomRect, int tileSize) {
+  auto* coverage = FindFinestCoverage(coverages, zoomRect, tileSize);
+  if (coverage == nullptr) {
+    coverage = FindFinestCoverage(residentCoverages, zoomRect, tileSize);
+  }
+  return coverage;
+}
+
+// Looks up the resident level when the retained window does not reach it. A zoom-in leaves it out:
+// the levels the viewport just left are the sharper ones, and a blurry stand-in must not delay them.
+static std::vector<TreeLevelCoverage> CollectResidentCoverage(
+    TilePool* tilePool, const BlankTileSet* blankTiles, int residentLevel, int windowLevelCount,
+    float zoomScale, const Rect& renderRect, int tileSize, bool zoomingIn) {
+  std::vector<TreeLevelCoverage> coverages = {};
+  if (residentLevel < 0 || zoomingIn) {
+    return coverages;
+  }
+  auto baseLevel = GetTileLevel(zoomScale);
+  if (residentLevel >= baseLevel && residentLevel < baseLevel + windowLevelCount) {
+    return coverages;
+  }
+  coverages.push_back(
+      BuildLevelCoverage(tilePool, blankTiles, residentLevel, zoomScale, renderRect, tileSize));
+  return coverages;
 }
 
 // Returns the tiles of a level that are neither cached nor blank under any of the given zoomed
@@ -690,6 +730,11 @@ void DisplayList::setTileSize(int tileSize) {
     return;
   }
   _tileSize = tileSize;
+  // Another tile size gives another tile grid, so the resident level is a different one.
+  residentLevel = ResidentLevel(_residentTileArea, _tileSize);
+  if (tilePool != nullptr) {
+    tilePool->setResidentScale(residentLevel < 0 ? 0.0f : GetTileRasterScale(residentLevel));
+  }
   if (_renderMode == RenderMode::Tiled) {
     resetCaches();
   }
@@ -1441,8 +1486,11 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     if (!IntersectsAnyRect(tileRect, rects.dirtyRects)) {
       continue;
     }
-    auto isShown =
-        !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
+    auto isResident = residentLevel >= 0 && key.rasterScale == GetTileRasterScale(residentLevel);
+    // A resident tile is dropped rather than patched: its area is much wider than the dirty region,
+    // so patching it would redraw a whole page for one edit, and the next visit rebuilds it.
+    auto isShown = !isResident && !currentCoversViewport &&
+                   IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
     if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
       continue;
@@ -1488,10 +1536,65 @@ void DisplayList::recycleBlankTiles(const DrawTask& task) {
 }
 
 int DisplayList::maxTreeLevel() const {
-  if (_minFallbackScale <= 0.0f) {
-    return std::numeric_limits<int>::max();
+  auto limit = _minFallbackScale <= 0.0f ? std::numeric_limits<int>::max()
+                                         : static_cast<int>(std::ilogb(1.0f / _minFallbackScale));
+  // The resident level is coarser than the fallback window usually allows: it is the last content a
+  // zoomed-out viewport can show, so the window has to reach it.
+  return std::max(limit, residentLevel);
+}
+
+// Returns the coarsest level at which a resident area fits in a handful of tiles, or -1 when the
+// area is empty or too large to cover that way.
+static int ResidentLevel(const Rect& area, int tileSize) {
+  // Four tiles cover a viewport at the zoom where the window's coarsest level is this one, and a
+  // page is never larger than the viewport that shows it, so the coarse level stays affordable.
+  constexpr int MaxResidentTiles = 4;
+  // A level this coarse renders a whole document in a single tile; going further only blurs it.
+  constexpr int MaxResidentLevel = 12;
+  if (area.isEmpty()) {
+    return -1;
   }
-  return std::ilogb(1.0f / _minFallbackScale);
+  // The area may straddle a tile boundary in both directions, hence the extra tile on each axis.
+  auto width = static_cast<float>(tileSize);
+  for (int level = 0; level <= MaxResidentLevel; ++level) {
+    auto scale = GetTileRasterScale(level);
+    auto countX = FloatCeilToInt(area.width() * scale / width) + 1;
+    auto countY = FloatCeilToInt(area.height() * scale / width) + 1;
+    if (countX * countY <= MaxResidentTiles) {
+      return level;
+    }
+  }
+  return -1;
+}
+
+void DisplayList::setResidentTileArea(const Rect& area) {
+  if (area == _residentTileArea) {
+    return;
+  }
+  releaseResidentTiles();
+  _residentTileArea = area;
+  residentLevel = ResidentLevel(area, _tileSize);
+  if (tilePool != nullptr) {
+    tilePool->setResidentScale(residentLevel < 0 ? 0.0f : GetTileRasterScale(residentLevel));
+  }
+}
+
+void DisplayList::releaseResidentTiles() {
+  if (tilePool == nullptr || residentLevel < 0) {
+    return;
+  }
+  auto rasterScale = GetTileRasterScale(residentLevel);
+  std::vector<TileKey> keys = {};
+  for (const auto& key : tilePool->keys()) {
+    if (key.rasterScale == rasterScale) {
+      keys.push_back(key);
+    }
+  }
+  for (const auto& key : keys) {
+    if (auto recycled = tilePool->erase(key)) {
+      emptyTiles.push_back(std::move(recycled));
+    }
+  }
 }
 
 std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
@@ -1538,9 +1641,13 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   // the recently touched ones, which is what keeps the viewport safe without per-role quotas. A new
   // allocation must not be added above this point.
   std::vector<TreeLevelCoverage> coverages = {};
+  std::vector<TreeLevelCoverage> residentCoverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, treeLevelCount, maxTreeLevel());
+    residentCoverages =
+        CollectResidentCoverage(tilePool.get(), blankTiles.get(), residentLevel, treeLevelCount,
+                                zoomScale, renderRect, _tileSize, zoomingIn);
   }
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
@@ -1601,7 +1708,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        if (FindFinestCoverage(&coverages, gridRect, _tileSize) == nullptr) {
+        if (FindAnyCoverage(&coverages, &residentCoverages, gridRect, _tileSize) == nullptr) {
           uncoveredRects.push_back(gridRect);
         }
       }
@@ -1684,7 +1791,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // complete level is displayed, and cells nothing covers fall back to the background.
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
+        auto coverage = FindAnyCoverage(&coverages, &residentCoverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
@@ -1761,7 +1868,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       }
       for (auto i = freeTiles.size(); i < dirtyGrids.size(); ++i) {
         auto gridRect = GetClippedGridRect(dirtyGrids[i], _tileSize, renderRect);
-        auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
+        auto coverage = FindAnyCoverage(&coverages, &residentCoverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
@@ -1826,9 +1933,13 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
   const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0 &&
                            GetTileLevel(zoomScale) <= maxTreeLevel();
   std::vector<TreeLevelCoverage> coverages = {};
+  std::vector<TreeLevelCoverage> residentCoverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, treeLevelCount, maxTreeLevel());
+    residentCoverages =
+        CollectResidentCoverage(tilePool.get(), blankTiles.get(), residentLevel, treeLevelCount,
+                                zoomScale, renderRect, _tileSize, false);
   }
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
@@ -1840,7 +1951,7 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
       } else if (blankTiles->contains(key)) {
         skippedRects->push_back(gridRect);
       } else if (useFallback) {
-        auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
+        auto coverage = FindAnyCoverage(&coverages, &residentCoverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {

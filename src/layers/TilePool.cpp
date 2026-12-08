@@ -132,6 +132,10 @@ void TilePool::evictFromTail(size_t count, float currentScale, bool staleOnly,
     if (staleOnly && !IsStaleScale(iterator->rasterScale, currentScale)) {
       continue;
     }
+    // The resident level is the coarsest content the display can fall back to, so its tiles stay.
+    if (residentScale > 0.0f && iterator->rasterScale == residentScale) {
+      continue;
+    }
     auto result = entries.find(*iterator);
     DEBUG_ASSERT(result != entries.end());
     if (result->second.tile.use_count() > 1) {

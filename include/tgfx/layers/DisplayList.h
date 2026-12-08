@@ -256,6 +256,27 @@ class DisplayList {
   void setMaxTileCount(int count);
 
   /**
+   * Returns the area the resident tiles cover, or an empty rect when there are none.
+   */
+  Rect residentTileArea() const {
+    return _residentTileArea;
+  }
+
+  /**
+   * Sets the area covered by resident tiles: the coarsest rendering of that area is kept in the
+   * pool for as long as the area is covered, so zooming out shows it instead of the background and
+   * zooming back in finds it already rasterized. Call it with the page's bounds when the visible
+   * page changes, and with an empty rect to release the resident tiles.
+   *
+   * The area is rasterized at the level where it fits in at most four tiles, so a page larger than
+   * that at the coarsest fallback level is still covered, at the price of a blurrier image. The
+   * tiles are kept outside the tile budget: pressing down the eviction order, they only leave the
+   * pool when a dirty region touches them or the area changes.
+   * @param area the area to keep resident, in content coordinates, or an empty rect to release it.
+   */
+  void setResidentTileArea(const Rect& area);
+
+  /**
    * Returns the current tile update mode. This setting only applies in tiled rendering mode and
    * controls how missing tiles are produced when the zoomScale changes. The default is
    * TileUpdateMode::Immediate.
@@ -434,6 +455,10 @@ class DisplayList {
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
   int treeLevelCount = 0;
+  // The area whose coarsest rendering stays in the pool, and the level it is rasterized at, or -1
+  // when there is none.
+  Rect _residentTileArea = {};
+  int residentLevel = -1;
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
@@ -537,6 +562,12 @@ class DisplayList {
                                   float scale, TileBackdropOffscreen offscreen,
                                   std::vector<Rect>* drawnBounds,
                                   TileBackdropVerdict* verdict) const;
+
+  /**
+   * Removes every resident tile from the pool, so the area is rasterized again when it is next
+   * reached.
+   */
+  void releaseResidentTiles();
 
   /**
    * Reports, per raster scale, how many of the tiles the capture pass serves draw a background
