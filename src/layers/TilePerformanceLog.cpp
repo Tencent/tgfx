@@ -186,6 +186,22 @@ void TilePerformanceLog::LogCapture(bool required, int rects, int width, int hei
        static_cast<double>(rasterScale), ms);
 }
 
+void TilePerformanceLog::LogBackdrop(float rasterScale, int tiles, int needed, int readable,
+                                     int outside, int overlap, int offscreen) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active || needed == 0) {
+    return;
+  }
+  LOGI(
+      "[TileBackdrop] f=%llu scale=%.4f tiles=%d needed=%d readable=%d "
+      "miss=outside:%d,overlap:%d,offscreen:%d",
+      static_cast<unsigned long long>(frame.index), static_cast<double>(rasterScale), tiles, needed,
+      readable, outside, overlap, offscreen);
+}
+
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;

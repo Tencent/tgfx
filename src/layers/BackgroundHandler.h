@@ -296,10 +296,30 @@ class BackgroundConsumer : public BackgroundHandler {
   }
 
   /**
-   * Returns true when layer can read its backdrop from the tile: every pixel the style samples,
-   * widened by the blur range, lies inside the tile, and none of them carries the output of a
-   * background style drawn earlier in the tile, which a captured backdrop would not contain.
-   * drawnBounds holds the bounds of those earlier styles in global coordinates, in draw order.
+   * Why a background style cannot read its backdrop from the tile it is drawn into.
+   */
+  enum class TileBackdropFit {
+    /** Every pixel the style samples lies in the tile and carries no earlier background output. */
+    Readable,
+    /** The style samples content outside the tile, which only a captured backdrop holds. */
+    Outside,
+    /** The style samples the output of a background style drawn earlier in the tile, which a
+     * captured backdrop does not contain. */
+    Overlap,
+  };
+
+  /**
+   * Returns why layer cannot read its backdrop from the tile. Every pixel the style samples,
+   * widened by the blur range, must lie inside the tile, and none of them may carry the output of a
+   * background style drawn earlier in the tile. drawnBounds holds the bounds of those earlier
+   * styles in global coordinates, in draw order.
+   */
+  static TileBackdropFit TileBackdropFitFor(const Layer* layer, const Rect& globalRect,
+                                            const std::vector<Rect>& drawnBounds);
+
+  /**
+   * Returns true when layer can read its backdrop from the tile, i.e. TileBackdropFitFor() reports
+   * TileBackdropFit::Readable.
    */
   static bool CanReadTileBackdrop(const Layer* layer, const Rect& globalRect,
                                   const std::vector<Rect>& drawnBounds);

@@ -919,6 +919,8 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   double captureMs = 0.0;
   double tilesMs = 0.0;
   std::vector<ScaleCapture> scaleCaptures = {};
+  // Measures the tile path the frame does not take yet, before the capture it still takes.
+  logTileBackdropDemand(tileTasks, budget.enabled);
   if (logEnabled) {
     const auto captureStart = TileBudgetClock::Clock::now();
     captureBackgroundsByScale(surface, tileTasks, &scaleCaptures, budget.enabled);
@@ -983,6 +985,66 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     TilePerformanceLog::EndFrame(info);
   }
   return dirtyRects;
+}
+
+void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
+                                        bool budgetEnabled) const {
+  if (!TilePerformanceLog::Enabled()) {
+    return;
+  }
+  struct ScaleDemand {
+    float rasterScale = 0.0f;
+    int tiles = 0;
+    int needed = 0;
+    int readable = 0;
+    int outside = 0;
+    int overlap = 0;
+    int offscreen = 0;
+  };
+  std::vector<ScaleDemand> demands = {};
+  for (auto& task : tileTasks) {
+    // The tiles that already read their backdrop from the tile are not in question here.
+    if (task.optional() && budgetEnabled) {
+      continue;
+    }
+    auto rasterScale = task.rasterScale();
+    if (FloatNearlyZero(rasterScale)) {
+      continue;
+    }
+    ScaleDemand* demand = nullptr;
+    for (auto& candidate : demands) {
+      if (candidate.rasterScale == rasterScale) {
+        demand = &candidate;
+        break;
+      }
+    }
+    if (demand == nullptr) {
+      demands.push_back({rasterScale});
+      demand = &demands.back();
+    }
+    ++demand->tiles;
+    // A tile that draws no background style needs neither a capture nor a tile backdrop, so only
+    // the ones that draw a style move the counters.
+    auto verdict = tileBackdropVerdict(task);
+    if (!verdict.needed) {
+      continue;
+    }
+    ++demand->needed;
+    if (verdict.readable()) {
+      ++demand->readable;
+    } else if (verdict.outside) {
+      ++demand->outside;
+    } else if (verdict.overlap) {
+      ++demand->overlap;
+    } else {
+      ++demand->offscreen;
+    }
+  }
+  for (auto& demand : demands) {
+    TilePerformanceLog::LogBackdrop(demand.rasterScale, demand.tiles, demand.needed,
+                                    demand.readable, demand.outside, demand.overlap,
+                                    demand.offscreen);
+  }
 }
 
 void DisplayList::captureBackgroundsByScale(Surface* surface,
@@ -1932,10 +1994,11 @@ int DisplayList::getMaxTileCountPerAtlas(Context* context) const {
   return (maxTextureSize / _tileSize) * (maxTextureSize / _tileSize);
 }
 
-bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
+DisplayList::TileBackdropVerdict DisplayList::tileBackdropVerdict(const DrawTask& task) const {
+  TileBackdropVerdict verdict = {};
   auto rasterScale = task.rasterScale();
   if (FloatNearlyZero(rasterScale)) {
-    return false;
+    return verdict;
   }
   auto viewMatrix = Matrix::MakeScale(rasterScale);
   auto& tileRect = task.tileRect();
@@ -1947,23 +2010,30 @@ bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
   clipRect.offset(offsetX, offsetY);
   Matrix inverse = Matrix::I();
   if (!viewMatrix.invert(&inverse)) {
-    return false;
+    return verdict;
   }
   auto globalRect = inverse.mapRect(clipRect);
   globalRect.roundOut();
   std::vector<Rect> drawnBounds = {};
-  bool readable = true;
-  canReadTileBackdrop(_root.get(), globalRect, 1.0f, rasterScale, false, &drawnBounds, &readable);
-  return readable;
+  collectTileBackdropVerdict(_root.get(), globalRect, 1.0f, rasterScale, false, &drawnBounds,
+                             &verdict);
+  return verdict;
+}
+
+bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
+  auto verdict = tileBackdropVerdict(task);
+  // A tile without any background style needs no capture either.
+  return !verdict.needed || verdict.readable();
 }
 
 // Mirrors the order Layer::drawLayer paints a tile in: a layer's Below styles before its children,
 // children in order. Any condition that sends drawing to an offscreen canvas makes the styles below
 // it read something other than the tile.
-void DisplayList::canReadTileBackdrop(Layer* layer, const Rect& globalRect, float parentAlpha,
-                                      float scale, bool offscreen, std::vector<Rect>* drawnBounds,
-                                      bool* readable) const {
-  if (!*readable) {
+void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRect,
+                                             float parentAlpha, float scale, bool offscreen,
+                                             std::vector<Rect>* drawnBounds,
+                                             TileBackdropVerdict* verdict) const {
+  if (verdict->outside || verdict->overlap || verdict->offscreen) {
     return;
   }
   // The root is drawn without its own visibility, alpha or matrix, so only its children apply them.
@@ -1989,17 +2059,27 @@ void DisplayList::canReadTileBackdrop(Layer* layer, const Rect& globalRect, floa
         BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), layerScale)) {
       continue;
     }
-    if (offscreen || style->position() != LayerStylePosition::Below ||
-        !BackgroundConsumer::CanReadTileBackdrop(layer, globalRect, *drawnBounds)) {
-      *readable = false;
+    verdict->needed = true;
+    if (offscreen || style->position() != LayerStylePosition::Below) {
+      verdict->offscreen = true;
       return;
+    }
+    switch (BackgroundConsumer::TileBackdropFitFor(layer, globalRect, *drawnBounds)) {
+      case BackgroundConsumer::TileBackdropFit::Outside:
+        verdict->outside = true;
+        return;
+      case BackgroundConsumer::TileBackdropFit::Overlap:
+        verdict->overlap = true;
+        return;
+      case BackgroundConsumer::TileBackdropFit::Readable:
+        break;
     }
     drawnBounds->push_back(layer->renderBounds);
   }
   for (const auto& child : layer->_children) {
-    canReadTileBackdrop(child.get(), globalRect, alpha, layerScale, offscreen, drawnBounds,
-                        readable);
-    if (!*readable) {
+    collectTileBackdropVerdict(child.get(), globalRect, alpha, layerScale, offscreen, drawnBounds,
+                               verdict);
+    if (verdict->outside || verdict->overlap || verdict->offscreen) {
       return;
     }
   }

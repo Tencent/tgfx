@@ -501,19 +501,24 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
-bool BackgroundConsumer::CanReadTileBackdrop(const Layer* layer, const Rect& globalRect,
-                                             const std::vector<Rect>& drawnBounds) {
+BackgroundConsumer::TileBackdropFit BackgroundConsumer::TileBackdropFitFor(
+    const Layer* layer, const Rect& globalRect, const std::vector<Rect>& drawnBounds) {
   auto sampleBounds = layer->renderBounds;
   sampleBounds.outset(layer->maxBackgroundOutset, layer->maxBackgroundOutset);
   if (!globalRect.contains(sampleBounds)) {
-    return false;
+    return TileBackdropFit::Outside;
   }
   for (const auto& bounds : drawnBounds) {
     if (Rect::Intersects(bounds, sampleBounds)) {
-      return false;
+      return TileBackdropFit::Overlap;
     }
   }
-  return true;
+  return TileBackdropFit::Readable;
+}
+
+bool BackgroundConsumer::CanReadTileBackdrop(const Layer* layer, const Rect& globalRect,
+                                             const std::vector<Rect>& drawnBounds) {
+  return TileBackdropFitFor(layer, globalRect, drawnBounds) == TileBackdropFit::Readable;
 }
 
 std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args, Canvas* canvas,

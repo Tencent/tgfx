@@ -129,6 +129,21 @@ class TilePerformanceLog {
                          double ms);
 
   /**
+   * Appends a [TileBackdrop] line with what the tile path would have done for the tiles of one
+   * raster scale that the frame still sends through the capture pass.
+   * @param rasterScale the scale the tiles are rasterized with.
+   * @param tiles the number of tiles the capture pass serves at this scale.
+   * @param needed the number of them that draw a background style at all.
+   * @param readable the number of those that could read every backdrop from the tile.
+   * @param outside the number of them whose style samples content outside the tile.
+   * @param overlap the number of them whose style samples an earlier background style's output.
+   * @param offscreen the number of them whose style is drawn through an offscreen subtree or from
+   * another style position.
+   */
+  static void LogBackdrop(float rasterScale, int tiles, int needed, int readable, int outside,
+                          int overlap, int offscreen);
+
+  /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
    * frame is active.
    * @param info the environment of the frame.

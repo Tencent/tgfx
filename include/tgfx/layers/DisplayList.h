@@ -492,13 +492,39 @@ class DisplayList {
                     bool readTileBackdrop = false) const;
 
   /**
+   * What the tile-backdrop dry run found for one tile: whether the tile draws a background style at
+   * all, and, if it does, whether every such style could read its backdrop from the tile. The miss
+   * reasons are only meaningful when needed is true and the tile is not readable.
+   */
+  struct TileBackdropVerdict {
+    bool needed = false;
+    bool outside = false;
+    bool overlap = false;
+    bool offscreen = false;
+
+    bool readable() const {
+      return needed && !outside && !overlap && !offscreen;
+    }
+  };
+
+  /**
    * Returns true when every background style a tile draws can read its backdrop from the tile,
-   * instead of needing the capture pass.
+   * instead of needing the capture pass. A tile that draws no background style also needs none.
    */
   bool canReadTileBackdrop(const DrawTask& task) const;
 
-  void canReadTileBackdrop(Layer* layer, const Rect& globalRect, float parentAlpha, float scale,
-                           bool offscreen, std::vector<Rect>* drawnBounds, bool* readable) const;
+  TileBackdropVerdict tileBackdropVerdict(const DrawTask& task) const;
+
+  void collectTileBackdropVerdict(Layer* layer, const Rect& globalRect, float parentAlpha,
+                                  float scale, bool offscreen, std::vector<Rect>* drawnBounds,
+                                  TileBackdropVerdict* verdict) const;
+
+  /**
+   * Reports, per raster scale, how many of the tiles the capture pass serves draw a background
+   * style and how many of them could read it from the tile instead. Logging only: the frame still
+   * uses the capture pass for all of them, so this measures what enabling the tile path would save.
+   */
+  void logTileBackdropDemand(const std::vector<DrawTask>& tileTasks, bool budgetEnabled) const;
 
   void captureBackgroundsByScale(Surface* surface, const std::vector<DrawTask>& tileTasks,
                                  std::vector<ScaleCapture>* scaleCaptures,
