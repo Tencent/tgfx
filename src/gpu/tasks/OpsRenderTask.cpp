@@ -23,6 +23,14 @@
 
 namespace tgfx {
 void OpsRenderTask::execute(CommandEncoder* encoder) {
+  ++gpuFlushProbe.passes;
+  gpuFlushProbe.pixels +=
+      static_cast<double>(renderTargetProxy->width()) * renderTargetProxy->height();
+  auto* target = static_cast<const void*>(renderTargetProxy.get());
+  if (gpuFlushProbe.lastTarget != target) {
+    ++gpuFlushProbe.targetSwitches;
+    gpuFlushProbe.lastTarget = target;
+  }
   auto renderTarget = renderTargetProxy->getRenderTarget();
   if (renderTarget == nullptr) {
     LOGE("OpsRenderTask::execute() Render target is null!");

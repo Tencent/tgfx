@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DrawingBuffer.h"
+#include <chrono>
 #include "core/utils/UniqueID.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -32,8 +33,11 @@ DrawingBuffer::DrawingBuffer(Context* context)
   DEBUG_ASSERT(context != nullptr);
 }
 
+thread_local GpuFlushProbe gpuFlushProbe = {};
+
 std::shared_ptr<CommandBuffer> DrawingBuffer::encode() {
   DEBUG_ASSERT(!empty());
+  const auto encodeStart = std::chrono::steady_clock::now();
   {
     for (auto& task : resourceTasks) {
       task->execute(context);
@@ -56,6 +60,9 @@ std::shared_ptr<CommandBuffer> DrawingBuffer::encode() {
   drawingMaxValueTracker.addValue(drawingAllocator.size());
   auto commandBuffer = commandEncoder->finish();
   context->globalCache()->resetUniformBuffer();
+  gpuFlushProbe.encodeMs +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStart)
+          .count();
   return commandBuffer;
 }
 

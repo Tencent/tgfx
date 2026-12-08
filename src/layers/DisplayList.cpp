@@ -28,6 +28,7 @@
 #include "core/utils/MathExtra.h"
 #include "core/utils/TileSortCompareFunc.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/tasks/RenderTask.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/BackgroundSource.h"
@@ -823,14 +824,19 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     LOGI(
         "[TILE-BD] gap=%.3f total=%.3f inval=%.3f screen=%.3f tiles=%.3f blit=%.3f "
         "tasks=%zu groups=%zu capturedTasks=%zu emptyGroups=%zu pre=%.3f cap=%.3f missing=%zu "
-        "force=%zu deferred=%zu borrowed=%zu copy=%d reads=%zu styles=%zu",
+        "force=%zu deferred=%zu borrowed=%zu copy=%d reads=%zu styles=%zu "
+        "flush=%.2f passes=%zu px=%.0f sw=%zu",
         gapMs, totalMs, tileBackdropProbe.invalMs, tileBackdropProbe.screenMs,
         tileBackdropProbe.tileMs, tileBackdropProbe.blitMs, tileBackdropProbe.tasks,
         tileBackdropProbe.groups, tileBackdropProbe.capturedTasks, tileBackdropProbe.emptyGroups,
         tileBackdropProbe.preMs, tileBackdropProbe.captureMs, tileBackdropProbe.missing,
         tileBackdropProbe.forceCaptured, tileBackdropProbe.deferred, tileBackdropProbe.borrowed,
         _readTileBackdrop ? 1 : 0, tileBackdropReadProbe.tileReads,
-        tileBackdropReadProbe.styleDispatches);
+        tileBackdropReadProbe.styleDispatches, gpuFlushProbe.encodeMs, gpuFlushProbe.passes,
+        gpuFlushProbe.pixels, gpuFlushProbe.targetSwitches);
+    // The flush of this frame happens after renderTiled returns, so what is printed here belongs to
+    // the previous frame.
+    gpuFlushProbe = {};
   };
   static thread_local double lastFrameEndMs = 0.0;
   const auto gapMs =
