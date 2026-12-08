@@ -713,6 +713,13 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
     MarkFailed("an assignment cannot write a stage output");
     return;
   }
+  // A uniform, an attribute, a varying and a constant are interface values: the shell declares
+  // them and the body only reads. A store to one would print as an assignment to a declaration the
+  // stage does not own.
+  if (ir.values[dst.base].kind != IRValueKind::Local) {
+    MarkFailed("an assignment targets a value that is not a local");
+    return;
+  }
   std::string error = {};
   if (!TypeCheckAssign(ir.values[dst.base].type, dst.swizzle, ir.values[src].type, &error)) {
     MarkFailed(std::move(error));
@@ -754,6 +761,11 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
       MarkFailed("the clip-space position is written from the fragment stage");
       return;
     }
+  } else if (role == IRStageRole::DestinationColor) {
+    // The shell binds and writes the framebuffer fetch; a body store would target a declaration the
+    // stage does not own, and the plain assign below would let it through.
+    MarkFailed("the fetched destination color is read only");
+    return;
   }
   // The role decides where the write lands. A value without a stage-output role has no
   // framebuffer target, so the write is an ordinary local store; treating it as an output is

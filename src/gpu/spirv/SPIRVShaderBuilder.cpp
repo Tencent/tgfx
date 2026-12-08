@@ -1299,6 +1299,12 @@ struct SPIRVPayloadEmitter {
       self->writer.Inst(spirv::kOpCompositeConstruct, matrixOperands);
       return matrixId;
     }
+    const auto width = SLTypeComponentCount(expr.type);
+    if (width > 1 && args.size() == 1) {
+      // GLSL's vec4(x) broadcasts one scalar to every component; SPIR-V takes one operand per
+      // component, so the single operand repeats before the instruction is emitted.
+      args.resize(static_cast<size_t>(width), args[0]);
+    }
     self->writer.Sink(&self->writer.func);
     const auto id = self->writer.NewId();
     std::vector<uint32_t> operands = {type, id};

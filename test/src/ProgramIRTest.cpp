@@ -1423,6 +1423,36 @@ TEST(ProgramIRTest, RejectsAnAssignmentToTheDestinationColor) {
   EXPECT_NE(builder.Failure().find("cannot write a stage output"), std::string::npos);
 }
 
+TEST(ProgramIRTest, RejectsAnAssignmentToAUniform) {
+  ProgramIRBuilder builder = {};
+  const auto uniform =
+      builder.AddUniform({"size", SLType::Float4, Precision::Default, ShaderStage::Fragment, 1});
+  ASSERT_NE(uniform, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  ASSERT_NE(color, INVALID_VALUE_ID);
+  builder.Assign({uniform}, color);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("not a local"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAStoreIntoTheDestinationColor) {
+  ProgramIRBuilder builder = {};
+  const auto destination =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "destination");
+  ASSERT_NE(destination, INVALID_VALUE_ID);
+  builder.MarkStageRole(destination, IRStageRole::DestinationColor);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  ASSERT_NE(color, INVALID_VALUE_ID);
+  builder.StoreOutput(destination, color);
+
+  EXPECT_TRUE(builder.Failed());
+  // The plain assign path must not swallow the write the role forbids.
+  EXPECT_NE(builder.Failure().find("read only"), std::string::npos);
+}
+
 TEST(ProgramIRTest, RejectsAnAttributeReadInTheFragmentStage) {
   ProgramIRBuilder builder = {};
   const auto attribute = builder.AddAttribute({"inPosition", SLType::Float2, Precision::High, 0});
