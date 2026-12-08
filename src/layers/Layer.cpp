@@ -76,6 +76,7 @@ static bool IsInvertedMaskType(LayerMaskType type) {
 // The minimum size (longest edge) for subtree cache. This prevents creating excessively small
 // mipmap levels that would be inefficient to cache.
 static constexpr int SUBTREE_CACHE_MIN_SIZE = 32;
+static constexpr float TextureFilterSourcePadding = 3.0f;
 static std::atomic_bool AllowsEdgeAntialiasing = true;
 static std::atomic_bool AllowsGroupOpacity = false;
 
@@ -1169,9 +1170,18 @@ Rect Layer::getScaledContentBounds(float scale) {
 
 Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
   auto bounds = srcRect;
-  for (auto it = _filters.rbegin(); it != _filters.rend(); ++it) {
-    DEBUG_ASSERT(*it != nullptr);
-    bounds = (*it)->filterBounds(bounds, contentScale, MapDirection::Reverse);
+  auto hasBackgroundSource = hasOwnBackgroundStyle(1.0f);
+  for (size_t index = _filters.size(); index > 0; --index) {
+    const auto& filter = _filters[index - 1];
+    DEBUG_ASSERT(filter != nullptr);
+    bounds = filter->filterBounds(bounds, contentScale, MapDirection::Reverse);
+    // The texture filter reserves three texels for interpolation of a raster input. Its source may
+    // itself be another filtered image or a background-sourced style, so reserve the same guard
+    // again for that source preparation pass.
+    if (Types::Get(filter.get()) == Types::LayerFilterType::TextureFilter &&
+        (index > 1 || hasBackgroundSource)) {
+      bounds.outset(TextureFilterSourcePadding, TextureFilterSourcePadding);
+    }
   }
   return bounds;
 }

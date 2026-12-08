@@ -35,7 +35,7 @@ namespace {
 
 constexpr float QuantizedGradientMagnitudeBound = 1.008f;
 constexpr float FractionDiagonalMagnitudeBound = 1.41421356f;
-constexpr float TextureGrainSamplingPadding = 4.0f;
+constexpr float TextureGrainSamplingPadding = 3.0f;
 static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
                   TextureGrainWeightSum() <
               TextureGrainDisplacementScale);
