@@ -63,6 +63,8 @@ struct TileBackdropProbe {
   size_t emptyGroups = 0;
   size_t missing = 0;
   size_t forceCaptured = 0;
+  size_t deferred = 0;
+  size_t borrowed = 0;
 };
 static thread_local TileBackdropProbe tileBackdropProbe = {};
 
@@ -821,12 +823,12 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     LOGI(
         "[TILE-BD] gap=%.3f total=%.3f inval=%.3f screen=%.3f tiles=%.3f blit=%.3f "
         "tasks=%zu groups=%zu capturedTasks=%zu emptyGroups=%zu pre=%.3f cap=%.3f missing=%zu "
-        "force=%zu",
+        "force=%zu deferred=%zu borrowed=%zu",
         gapMs, totalMs, tileBackdropProbe.invalMs, tileBackdropProbe.screenMs,
         tileBackdropProbe.tileMs, tileBackdropProbe.blitMs, tileBackdropProbe.tasks,
         tileBackdropProbe.groups, tileBackdropProbe.capturedTasks, tileBackdropProbe.emptyGroups,
         tileBackdropProbe.preMs, tileBackdropProbe.captureMs, tileBackdropProbe.missing,
-        tileBackdropProbe.forceCaptured);
+        tileBackdropProbe.forceCaptured, tileBackdropProbe.deferred, tileBackdropProbe.borrowed);
   };
   static thread_local double lastFrameEndMs = 0.0;
   const auto gapMs =
@@ -1057,6 +1059,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       ++drawnCount;
     }
     if (budget.borrowedCache) {
+      ++tileBackdropProbe.borrowed;
       // Layers of this group drew subtree caches of other sizes, so its tiles show that instead of
       // what their own scale needs. They are drawn again in a later frame.
       budget.borrowedCache = false;
@@ -1079,6 +1082,7 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
       continue;
     }
     const auto& task = tileTasks[i];
+    ++tileBackdropProbe.deferred;
     if (!task.coversTiles()) {
       // A patch keeps its tiles: they already hold content, so the cell shows it until the patch is
       // drawn.
