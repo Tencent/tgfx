@@ -177,6 +177,12 @@ void VulkanSwapchainProxy::onPresentFrame(Context*) {
 }
 
 void VulkanSwapchainProxy::onDiscardFrame(Context*) {
+  // An acquisition that never reached the queue keeps its image acquired, so the swapchain has to
+  // be rebuilt before the image pool runs dry. Presentations abandoned by the queue already mark
+  // the swapchain out of date themselves.
+  if (_pendingImageAvailableSemaphore != VK_NULL_HANDLE && _outOfDate != nullptr) {
+    *_outOfDate = true;
+  }
   // The queue already abandoned the scheduled presentation; drop the frame handle as well.
   releaseFrame();
 }

@@ -132,6 +132,19 @@ GPU* VulkanCommandEncoder::gpu() const {
   return _gpu;
 }
 
+void VulkanCommandEncoder::trackTextureLayout(std::shared_ptr<VulkanTexture> texture) {
+  if (texture == nullptr) {
+    return;
+  }
+  auto state = texture->layoutStatePtr();
+  for (auto& snapshot : session.initialLayouts) {
+    if (snapshot.state == state) {
+      return;
+    }
+  }
+  session.initialLayouts.push_back({std::move(state), texture->currentLayout()});
+}
+
 std::shared_ptr<RenderPass> VulkanCommandEncoder::onBeginRenderPass(
     const RenderPassDescriptor& descriptor) {
   return VulkanRenderPass::Make(this, descriptor);
@@ -163,6 +176,7 @@ void VulkanCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcText
     auto vulkanDst = std::static_pointer_cast<VulkanTexture>(dstTexture);
     if (vulkanDst->currentLayout() == VK_IMAGE_LAYOUT_UNDEFINED) {
       retainTexture(vulkanDst);
+      trackTextureLayout(vulkanDst);
       TransitionImageLayout(session.commandBuffer, vulkanDst->vulkanImage(),
                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
       vulkanDst->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
@@ -175,6 +189,8 @@ void VulkanCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcText
   auto vulkanDst = std::static_pointer_cast<VulkanTexture>(dstTexture);
   retainTexture(vulkanSrc);
   retainTexture(vulkanDst);
+  trackTextureLayout(vulkanSrc);
+  trackTextureLayout(vulkanDst);
 
   auto srcAspect = VkFormatToAspectFlags(vulkanSrc->vulkanFormat());
   auto dstAspect = VkFormatToAspectFlags(vulkanDst->vulkanFormat());
@@ -233,6 +249,7 @@ bool VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextu
   auto vulkanDst = std::static_pointer_cast<VulkanBuffer>(dstBuffer);
   retainTexture(vulkanSrc);
   retainResource(vulkanDst);
+  trackTextureLayout(vulkanSrc);
 
   auto aspectMask = VkFormatToAspectFlags(vulkanSrc->vulkanFormat());
 
@@ -271,6 +288,7 @@ void VulkanCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> te
     return;
   }
   retainTexture(vulkanTexture);
+  trackTextureLayout(vulkanTexture);
 
   auto commandBuffer = session.commandBuffer;
   auto image = vulkanTexture->vulkanImage();
