@@ -84,57 +84,14 @@ constexpr size_t TapKernelSlotCount = 17;
 static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
               "the blur kernel table and tgfxKernelWeight must carry the same vec4 slot count");
 
-// The child evaluation the tap loop runs inside its loop body: one child emission at build time.
-struct TapChildEvaluator {
-  const FragmentProcessor* processor = nullptr;
-  ShaderCtx* ctx = nullptr;
-  size_t childIndex = 0;
-  const char* name = nullptr;
-
-  Value<Float4> Emit(Value<Float2> tapCoord) const {
-    return processor->emitChildAt(childIndex, name, *ctx, tapCoord);
-  }
-};
-
-// The weighted tap loop: the gaussian blur family's slow path, expressed as a runtime loop over
-// one child evaluation. The loop body holds a single child emission (the child evaluator
-// callback fires once at build time inside the loop), so the IR stays as compact as the text
-// route's for loop.
-template <size_t SlotCount>
-Value<Float4> emitWeightedTapLoop(ShaderCtx& ctx, Value<Float2> baseCoord, Value<Float2> tapStep,
-                                  Value<Int1> radiusValue,
-                                  const std::array<Value<Float4>, SlotCount>& kernelSlots,
-                                  const TapChildEvaluator& childEvaluator) {
-  static_assert(SlotCount == TapKernelSlotCount,
-                "the blur tap loop passes one kernel slot per tgfxKernelWeight parameter");
-  if (!ctx.hasBuilder()) {
-    return {};
-  }
-  // sum: the accumulator (a local, Load/Store semantics on both backends).
-  auto sum = ctx.namedLocal<Float4>("blurTapSum");
-  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
-  // i runs from -radius to +radius; the counter is int.
-  const auto intZero = ctx.constant(0);
-  const auto intOne = ctx.constant(1);
-  const auto initValue = intZero - radiusValue;
-  auto tapLoop = ctx.forRange(initValue, radiusValue, intOne, "blurTapIndex");
-  // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
-  const auto indexFloat = ctx.toFloat(tapLoop.counter());
-  const auto scaled = tapStep * indexFloat;
-  const auto tapCoordValue = baseCoord + scaled;
-  // The child evaluates once, at the tap coordinate.
-  const auto childValue = childEvaluator.Emit(tapCoordValue);
-  // weight: kernelWeight(i) splatted to vec4. The slots are the caller's own uniforms; the
-  // offset parameter is a float, so the loop counter converts first.
-  const auto weight = KernelWeightOp::Emit(
-      ctx, kernelSlots[0], kernelSlots[1], kernelSlots[2], kernelSlots[3], kernelSlots[4],
-      kernelSlots[5], kernelSlots[6], kernelSlots[7], kernelSlots[8], kernelSlots[9],
-      kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
-      kernelSlots[15], kernelSlots[16], indexFloat);
-  const auto weight4 = ctx.splat<Float4>(weight);
-  const auto weighted = childValue * weight4;
-  sum.assign(sum.value() + weighted);
-  return sum.value();
+// The kernel weight one tap reads: tgfxKernelWeight takes one vec4 slot per parameter, so the
+// array the table declares is spelled out here and nowhere else.
+Value<Float1> EmitKernelWeight(const ShaderCtx& ctx,
+                               const std::array<Value<Float4>, TapKernelSlotCount>& slots,
+                               Value<Float1> offset) {
+  return KernelWeightOp::Emit(
+      ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5], slots[6], slots[7], slots[8],
+      slots[9], slots[10], slots[11], slots[12], slots[13], slots[14], slots[15], slots[16], offset);
 }
 }  // namespace
 
@@ -182,15 +139,27 @@ void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // carries (repeat, mirror, mipmap, border) applies per tap without this parent knowing about
   // it.
   const auto baseCoord = ctx.childCoord(0, 0);
-  if (baseCoord.valid()) {
-    const auto sum = emitWeightedTapLoop(ctx, baseCoord, p.tapStep, p.tapRadius, p.kernelSlot,
-                                         TapChildEvaluator{this, &ctx, 0, "blurTapChild"});
-    if (sum.valid()) {
-      ctx.out(sum);
-      return;
-    }
+  if (!baseCoord.valid()) {
+    ctx.fail("the gaussian blur loop cannot express this child");
+    return;
   }
-  ctx.fail("the gaussian blur loop cannot express this child");
+  // sum: the accumulator, a local with Load/Store semantics on both backends.
+  auto sum = ctx.namedLocal<Float4>("blurTapSum");
+  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
+  // i runs from -radius to +radius; the counter is int.
+  const auto intZero = ctx.constant(0);
+  const auto intOne = ctx.constant(1);
+  {
+    auto tap = ctx.forRange(intZero - p.tapRadius, p.tapRadius, intOne, "blurTapIndex");
+    // tapCoord = baseCoord + tapStep * float(i), updated inside the loop body each iteration.
+    const auto offset = ctx.toFloat(tap.counter());
+    const auto tapCoord = baseCoord + p.tapStep * offset;
+    // The child evaluates once, at the tap coordinate; its own sampling applies per tap.
+    const auto texel = emitChildAt(0, "blurTapChild", ctx, tapCoord);
+    const auto weight = ctx.splat<Float4>(EmitKernelWeight(ctx, p.kernelSlot, offset));
+    sum.assign(sum.value() + texel * weight);
+  }
+  ctx.out(sum.value());
 }
 
 void GaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
