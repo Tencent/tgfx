@@ -144,8 +144,7 @@ void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     return;
   }
   // sum: the accumulator, a local with Load/Store semantics on both backends.
-  auto sum = ctx.namedLocal<Float4>("blurTapSum");
-  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
+  auto sum = ctx.namedLocal<Float4>("blurTapSum", ctx.zero());
   // i runs from -radius to +radius; the counter is int.
   const auto intZero = ctx.constant(0);
   const auto intOne = ctx.constant(1);
@@ -156,7 +155,7 @@ void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     const auto tapCoord = baseCoord + p.tapStep * offset;
     // The child evaluates once, at the tap coordinate; its own sampling applies per tap.
     const auto texel = emitChildAt(0, "blurTapChild", ctx, tapCoord);
-    const auto weight = ctx.splat<Float4>(EmitKernelWeight(ctx, p.kernelSlot, offset));
+    const auto weight = EmitKernelWeight(ctx, p.kernelSlot, offset);
     sum.assign(sum.value() + texel * weight);
   }
   ctx.out(sum.value());
