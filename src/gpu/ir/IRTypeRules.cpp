@@ -308,16 +308,12 @@ bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* er
   return true;
 }
 
-bool TypeCheckAssign(SLType dstType, const std::string& swizzle, SLType srcType,
+bool TypeCheckAssign(SLType dstType, const SwizzleMask& swizzle, SLType srcType,
                      std::string* error) {
   auto selected = dstType;
-  if (!swizzle.empty()) {
-    SwizzleMask mask = {};
-    if (!ParseSwizzleMask(swizzle, &mask)) {
-      return Fail(error, "an assignment writes a component spelling the destination does not have");
-    }
+  if (swizzle.count != 0) {
     selected = SLType::Void;
-    if (!TypeCheckSwizzle(dstType, mask, &selected, error)) {
+    if (!TypeCheckSwizzle(dstType, swizzle, &selected, error)) {
       return false;
     }
   }

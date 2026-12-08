@@ -102,7 +102,7 @@ bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* er
 
 /// Checks that a value of srcType can be written into a destination of dstType, narrowed to the
 /// component spelling when one is given: the two sides must share a numeric family.
-bool TypeCheckAssign(SLType dstType, const std::string& swizzle, SLType srcType,
+bool TypeCheckAssign(SLType dstType, const SwizzleMask& swizzle, SLType srcType,
                      std::string* error);
 
 }  // namespace tgfx

@@ -67,8 +67,8 @@ bool AppendValue(const ProgramIR& program, const ValueNames& names, const Staged
                  std::string* error);
 
 /// The declared name of a resource, a local or a staged expression.
-bool AppendName(const ProgramIR& program, const ValueNames& names, ValueID value,
-                std::string* out, std::string* error) {
+bool AppendName(const ProgramIR& program, const ValueNames& names, ValueID value, std::string* out,
+                std::string* error) {
   const auto& irValue = program.values[value];
   if (value < names.size() && !names[value].empty()) {
     out->append(names[value]);
@@ -147,10 +147,10 @@ struct ExpressionPrinter {
   }
 
   bool operator()(const SwizzleData& data) const {
-    if (data.args.size() != 1) {
+    if (data.source == INVALID_VALUE_ID) {
       return Fail(error, "a component selection needs one operand");
     }
-    if (!append(data.args[0])) {
+    if (!append(data.source)) {
       return false;
     }
     out->append(".");
@@ -158,17 +158,18 @@ struct ExpressionPrinter {
     return true;
   }
 
-  bool operator()(const ConstructData& data) const {
+  bool operator()(const ConstructData&) const {
     const char* typeName = ValueTypeName(language, expr.type);
     if (typeName == nullptr) {
       return Fail(error, "a construct expression has no type name in the target language");
     }
-    if (data.args.empty()) {
+    const auto arguments = ExprArgs(program, expr);
+    if (arguments.empty()) {
       return Fail(error, "a construct expression has no arguments");
     }
     bool sameArgument = true;
-    for (const auto argument : data.args) {
-      sameArgument = sameArgument && argument == data.args[0];
+    for (const auto argument : arguments) {
+      sameArgument = sameArgument && argument == arguments[0];
     }
     out->append(typeName);
     out->append("(");
@@ -176,15 +177,15 @@ struct ExpressionPrinter {
     // no such form (float4(1.0) is "incorrect number of arguments"), so every argument is
     // spelled there.
     if (sameArgument && language != ShaderLibraryLanguage::HLSL) {
-      if (!append(data.args[0])) {
+      if (!append(arguments[0])) {
         return false;
       }
     } else {
-      for (size_t index = 0; index < data.args.size(); ++index) {
+      for (size_t index = 0; index < arguments.size(); ++index) {
         if (index != 0) {
           out->append(", ");
         }
-        if (!append(data.args[index])) {
+        if (!append(arguments[index])) {
           return false;
         }
       }
@@ -194,9 +195,6 @@ struct ExpressionPrinter {
   }
 
   bool operator()(const BinaryData& data) const {
-    if (data.args.size() != 2) {
-      return Fail(error, "a binary expression needs two operands");
-    }
     if (data.op == IRBinaryOp::Min || data.op == IRBinaryOp::Max) {
       out->append(data.op == IRBinaryOp::Min ? "min(" : "max(");
       if (!append(data.args[0]) || !appendComma() || !append(data.args[1])) {
@@ -209,10 +207,10 @@ struct ExpressionPrinter {
     // mul(). The operand order matches the SPIRV-Cross spelling (row-major matrix, vector
     // first): the two forms are mathematically equal but compile to different FMA groupings, so
     // only the same order reproduces the reference route's pixels bit for bit.
-    const bool matrixProduct =
-        data.op == IRBinaryOp::Mul && language == ShaderLibraryLanguage::HLSL &&
-        (IsMatrix(program.values[data.args[0]].type) ||
-         IsMatrix(program.values[data.args[1]].type));
+    const bool matrixProduct = data.op == IRBinaryOp::Mul &&
+                               language == ShaderLibraryLanguage::HLSL &&
+                               (IsMatrix(program.values[data.args[0]].type) ||
+                                IsMatrix(program.values[data.args[1]].type));
     const char* symbol = nullptr;
     switch (data.op) {
       case IRBinaryOp::Add:
@@ -263,13 +261,14 @@ struct ExpressionPrinter {
     if (desc == nullptr || desc->glslSymbol == nullptr) {
       return Fail(error, "the operator has no text symbol");
     }
-    if (data.args.size() != desc->params.size()) {
+    const auto arguments = ExprArgs(program, expr);
+    if (arguments.size() != desc->params.size()) {
       return Fail(error, "the operator argument count does not match the manifest");
     }
     out->append(CallSymbolName(language, desc->glslSymbol));
     out->append("(");
-    for (size_t index = 0; index < data.args.size(); ++index) {
-      const auto argument = data.args[index];
+    for (size_t index = 0; index < arguments.size(); ++index) {
+      const auto argument = arguments[index];
       if (index != 0 && !appendComma()) {
         return false;
       }
@@ -290,9 +289,6 @@ struct ExpressionPrinter {
   }
 
   bool operator()(const SampleData& data) const {
-    if (data.args.size() != 2) {
-      return Fail(error, "a texture sample needs a sampler and a coordinate");
-    }
     // The rect and external readers take the sampler and coordinate alone: no sampler pair. A
     // channel selection is an ordinary swizzle expression over the result, so no reader takes a code.
     const char* reader = "tgfxTextureSample";
@@ -324,7 +320,7 @@ struct ExpressionPrinter {
   }
 
   bool operator()(const ConvertData& data) const {
-    if (data.args.size() != 1) {
+    if (data.source == INVALID_VALUE_ID) {
       return Fail(error, "a conversion needs one source");
     }
     // The conversion cast is the type name itself in every language, so the shared table spells
@@ -335,7 +331,7 @@ struct ExpressionPrinter {
     }
     out->append(typeName);
     out->append("(");
-    if (!append(data.args[0])) {
+    if (!append(data.source)) {
       return false;
     }
     out->append(")");
@@ -343,9 +339,6 @@ struct ExpressionPrinter {
   }
 
   bool operator()(const IndexData& data) const {
-    if (data.args.size() != 2) {
-      return Fail(error, "an array element needs an array and an index");
-    }
     if (!AppendName(program, names, data.args[0], out, error)) {
       return false;
     }

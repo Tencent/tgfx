@@ -365,7 +365,7 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, const SwizzleMask& mask,
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  return AddExpr(IRExpr(type, SwizzleData{{source}, mask}), debugName);
+  return AddExpr(IRExpr(type, SwizzleData{source, mask}), debugName);
 }
 
 ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
@@ -394,7 +394,17 @@ ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  return AddExpr(IRExpr(type, ConstructData{args}));
+  // The slice is spelled into the pool after the expression exists, so an AddExpr failure leaves
+  // no orphaned operands behind.
+  const auto poolOffset = ir.operandPool.size();
+  const auto result = AddExpr(IRExpr(type, ConstructData{static_cast<uint32_t>(poolOffset),
+                                                         static_cast<uint8_t>(args.size())}),
+                              std::string());
+  if (result == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  ir.operandPool.insert(ir.operandPool.end(), args.begin(), args.end());
+  return result;
 }
 
 ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID right,
@@ -439,7 +449,18 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  return AddExpr(IRExpr(desc->returnType, CallData{op, args}), debugName);
+  // The slice is spelled into the pool after the expression exists, so an AddExpr failure leaves
+  // no orphaned operands behind.
+  const auto poolOffset = ir.operandPool.size();
+  const auto result = AddExpr(
+      IRExpr(desc->returnType,
+             CallData{op, static_cast<uint32_t>(poolOffset), static_cast<uint8_t>(args.size())}),
+      std::move(debugName));
+  if (result == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  ir.operandPool.insert(ir.operandPool.end(), args.begin(), args.end());
+  return result;
 }
 
 namespace {
@@ -533,7 +554,7 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
       }
     }
   }
-  return AddExpr(IRExpr(uniform->type, IndexData{{array, index}}), {});
+  return AddExpr(IRExpr(uniform->type, IndexData{{array, index}}), std::string());
 }
 
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
@@ -637,7 +658,7 @@ ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  return AddExpr(IRExpr(target, ConvertData{{source}}), {});
+  return AddExpr(IRExpr(target, ConvertData{source}), std::string());
 }
 
 void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
@@ -701,7 +722,8 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   const bool isStageOutput =
       role == IRStageRole::FragmentOutput || role == IRStageRole::VertexPosition;
   std::string shapeError = {};
-  if (!TypeCheckAssign(ir.values[dst].type, "", ir.values[src].type, &shapeError)) {
+  const SwizzleMask wholeValue = {};
+  if (!TypeCheckAssign(ir.values[dst].type, wholeValue, ir.values[src].type, &shapeError)) {
     MarkFailed("an output store writes a value of another type: " + shapeError);
     return;
   }

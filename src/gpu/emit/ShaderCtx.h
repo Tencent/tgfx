@@ -117,7 +117,7 @@ class ShaderCtx {
     if (!value.valid()) {
       return {};
     }
-    ir->StoreVarying({ValueAccess::Id(declared), ""}, ValueAccess::Id(value));
+    ir->StoreVarying({ValueAccess::Id(declared)}, ValueAccess::Id(value));
     return declared;
   }
 
@@ -143,7 +143,7 @@ class ShaderCtx {
     if (ir == nullptr) {
       return;
     }
-    ir->StoreVarying({ValueAccess::Id(varying), ""}, ValueAccess::Id(source));
+    ir->StoreVarying({ValueAccess::Id(varying)}, ValueAccess::Id(source));
   }
 
   /// Records one coord transform's published coordinate: the interface name the fragment stage
@@ -185,8 +185,7 @@ class ShaderCtx {
     if (ir == nullptr) {
       return {};
     }
-    return Value<Tag>::Make(ir,
-                            ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Vertex));
+    return Value<Tag>::Make(ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Vertex));
   }
 
   /// A fragment-stage uniform of the tag's type this processor declares under its own context.
@@ -195,8 +194,8 @@ class ShaderCtx {
     if (ir == nullptr) {
       return {};
     }
-    return Value<Tag>::Make(
-        ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
+    return Value<Tag>::Make(ir,
+                            ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
   }
 
   /// A fragment-stage array uniform of the tag's type, one handle per element at a compile-time
@@ -462,9 +461,9 @@ class ShaderCtx {
   Value<Tag> construct(const Parts&... parts) const {
     static_assert((ConstructOperand<Parts>::IS_VALUE && ...),
                   "a construct operand is a typed value");
-    static_assert((ConstructOperand<Parts>::WIDTH + ... + 0) ==
-                      SLTypeComponentCount(TagTraits<Tag>::kType),
-                  "the operands must supply exactly the tag's component count");
+    static_assert(
+        (ConstructOperand<Parts>::WIDTH + ... + 0) == SLTypeComponentCount(TagTraits<Tag>::kType),
+        "the operands must supply exactly the tag's component count");
     static_assert(SLTypeComponentCount(TagTraits<Tag>::kType) >= 1 &&
                       SLTypeComponentCount(TagTraits<Tag>::kType) <= 4,
                   "a construct assembles a scalar or a vector, never a matrix or a sampler");

@@ -120,10 +120,10 @@ std::string ValueRef(ValueID id) {
 }
 
 std::string LValueRef(const LValue& lvalue) {
-  return ValueRef(lvalue.base) + "." + lvalue.swizzle;
+  return ValueRef(lvalue.base) + "." + SwizzleText(lvalue.swizzle);
 }
 
-void AppendIds(std::string* out, const std::vector<ValueID>& ids) {
+void AppendIds(std::string* out, const ExprArgView& ids) {
   *out += "[";
   for (size_t index = 0; index < ids.size(); ++index) {
     if (index > 0) {
@@ -137,6 +137,8 @@ void AppendIds(std::string* out, const std::vector<ValueID>& ids) {
 // One overload per payload type, so a payload this cannot take fails the compile: a new expression
 // kind cannot slip past the dump unnoticed.
 struct PayloadDumper {
+  const ProgramIR& program;
+  const IRExpr& expr;
   std::string* out = nullptr;
 
   void operator()(const FloatConstantData& data) const {
@@ -151,17 +153,17 @@ struct PayloadDumper {
 
   void operator()(const SwizzleData& data) const {
     *out += "Swizzle " + SwizzleText(data.mask) + " ";
-    AppendIds(out, data.args);
+    AppendIds(out, ExprArgs(program, expr));
   }
 
-  void operator()(const ConstructData& data) const {
+  void operator()(const ConstructData&) const {
     *out += "Construct ";
-    AppendIds(out, data.args);
+    AppendIds(out, ExprArgs(program, expr));
   }
 
   void operator()(const BinaryData& data) const {
     *out += std::string("Binary ") + BinaryOpName(data.op) + " ";
-    AppendIds(out, data.args);
+    AppendIds(out, ExprArgs(program, expr));
   }
 
   void operator()(const CallData& data) const {
@@ -169,26 +171,26 @@ struct PayloadDumper {
     *out += "Call ";
     *out += desc != nullptr && desc->debugName != nullptr ? desc->debugName : "?";
     *out += " ";
-    AppendIds(out, data.args);
+    AppendIds(out, ExprArgs(program, expr));
   }
 
   void operator()(const SampleData& data) const {
     *out += std::string("Sample ") + SLTypeName(data.samplerType) + " ";
-    AppendIds(out, data.args);
+    AppendIds(out, ExprArgs(program, expr));
   }
 
   void operator()(const BuiltinData& data) const {
     *out += std::string("Builtin ") + (data.builtin == IRBuiltin::FragCoord ? "FragCoord" : "?");
   }
 
-  void operator()(const ConvertData& data) const {
+  void operator()(const ConvertData&) const {
     *out += "Convert ";
-    AppendIds(out, data.args);
+    AppendIds(out, ExprArgs(program, expr));
   }
 
-  void operator()(const IndexData& data) const {
+  void operator()(const IndexData&) const {
     *out += "Index ";
-    AppendIds(out, data.args);
+    AppendIds(out, ExprArgs(program, expr));
   }
 };
 
@@ -238,11 +240,11 @@ void AppendValues(std::string* out, const std::vector<IRValue>& values) {
   }
 }
 
-void AppendExprs(std::string* out, const std::vector<IRExpr>& exprs) {
+void AppendExprs(std::string* out, const ProgramIR& program) {
   *out += "exprs\n";
-  for (const auto& expr : exprs) {
+  for (const auto& expr : program.exprs) {
     *out += "  e" + std::to_string(expr.id) + " " + SLTypeName(expr.type) + " ";
-    VisitExpr(expr, PayloadDumper{out});
+    VisitExpr(expr, PayloadDumper{program, expr, out});
     *out += "\n";
   }
 }
@@ -295,7 +297,7 @@ std::string DumpProgramIR(const ProgramIR& program) {
   std::string out = {};
   AppendInterface(&out, program.interface);
   AppendValues(&out, program.values);
-  AppendExprs(&out, program.exprs);
+  AppendExprs(&out, program);
   AppendStatements(&out, program.statements);
   return out;
 }

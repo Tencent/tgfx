@@ -469,7 +469,7 @@ class Local {
     if (ir_ == nullptr) {
       return;
     }
-    ir_->Assign({ValueAccess::Id(value_), ""}, ValueAccess::Id(value));
+    ir_->Assign({ValueAccess::Id(value_)}, ValueAccess::Id(value));
   }
 
   /// Writes one component of the local: the plane readers of a YUV texture accumulate into a shared
@@ -479,7 +479,12 @@ class Local {
     if (ir_ == nullptr) {
       return;
     }
-    ir_->Assign({ValueAccess::Id(value_), component}, ValueAccess::Id(value));
+    SwizzleMask mask = {};
+    if (!ParseSwizzleMask(component, &mask)) {
+      ir_->MarkFailed("an assignment names a component the local does not carry");
+      return;
+    }
+    ir_->Assign({ValueAccess::Id(value_), mask}, ValueAccess::Id(value));
   }
 
   /// Writes two components of the local at once: a subsampled chroma plane carries two channels
@@ -488,7 +493,12 @@ class Local {
     if (ir_ == nullptr) {
       return;
     }
-    ir_->Assign({ValueAccess::Id(value_), component}, ValueAccess::Id(value));
+    SwizzleMask mask = {};
+    if (!ParseSwizzleMask(component, &mask)) {
+      ir_->MarkFailed("an assignment names a component the local does not carry");
+      return;
+    }
+    ir_->Assign({ValueAccess::Id(value_), mask}, ValueAccess::Id(value));
   }
 
   Value<Tag> value() const {

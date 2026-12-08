@@ -49,7 +49,7 @@ inline ValueID EmitPerspCoordIR(ProgramIRBuilder* ir, const CoordValue& coordVar
   if (perspValue == INVALID_VALUE_ID) {
     return INVALID_VALUE_ID;
   }
-  ir->Assign({perspValue, ""}, projected);
+  ir->Assign({perspValue}, projected);
   return perspValue;
 }
 
@@ -76,7 +76,7 @@ inline ValueID ClampToSubsetsIR(ProgramIRBuilder* ir, ValueID coordValue, ValueI
   if (drawSubset != INVALID_VALUE_ID) {
     current = ir->CreateCall(OperatorID::ClampSubset, {current, drawSubset}, out);
   }
-  ir->Assign({outValue, ""}, current);
+  ir->Assign({outValue}, current);
   return outValue;
 }
 

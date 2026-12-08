@@ -49,7 +49,7 @@ TEST(SPIRVProgramBuilderTest, BuildsVertexAndFragmentModules) {
   const auto positionOutput =
       vertex.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
   vertex.StoreOutput(positionOutput, clipPosition);
-  vertex.StoreVarying({varying, ""}, red);
+  vertex.StoreVarying({varying}, red);
 
   ProgramIRBuilder fragment = {};
   const auto fragmentVarying = fragment.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
@@ -82,7 +82,7 @@ TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
   const auto positionOutput =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
   program.StoreOutput(positionOutput, clipPosition);
-  program.StoreVarying({varying, ""}, red);
+  program.StoreVarying({varying}, red);
 
   program.SetStage(ShaderStage::Fragment);
   const auto colorOutput =
@@ -126,7 +126,7 @@ TEST(SPIRVProgramBuilderTest, ReemitsAnExpressionReadAfterTheLoop) {
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     const auto body =
         program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "body");
-    program.Assign({body, ""}, expr);
+    program.Assign({body}, expr);
   }
   program.StoreOutput(colorOutput, expr);
 
@@ -158,8 +158,8 @@ TEST(SPIRVProgramBuilderTest, LoadsALocalLoopBound) {
   // the local's storage pointer to the counter store and the guard comparison.
   const auto start = program.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "start");
   const auto bound = program.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "bound");
-  program.Assign({start, ""}, intOne);
-  program.Assign({bound, ""}, intThree);
+  program.Assign({start}, intOne);
+  program.Assign({bound}, intThree);
   {
     ProgramIRBuilder::ForScope loop(&program, start, bound, intOne, "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);

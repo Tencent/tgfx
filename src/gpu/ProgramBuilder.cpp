@@ -179,7 +179,7 @@ bool ProgramBuilder::checkVaryingWriters() const {
     }
   }
   for (const auto& expr : program.exprs) {
-    for (const auto arg : ExprArgs(expr)) {
+    for (const auto arg : ExprArgs(program, expr)) {
       if (arg < program.values.size()) {
         readValues.insert(arg);
       }

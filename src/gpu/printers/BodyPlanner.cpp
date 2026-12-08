@@ -64,7 +64,7 @@ struct StagedCollector {
     }
     (*visitStamps)[value] = stamp;
     const auto& irValue = program.values[value];
-    for (const auto arg : ExprArgs(program.exprs[irValue.definingExpr])) {
+    for (const auto arg : ExprArgs(program, program.exprs[irValue.definingExpr])) {
       visit(arg);
     }
     if (staged[value] != 0) {
@@ -136,7 +136,7 @@ StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program, const TextDiale
   // Every reference counts once: an operand slot of an expression and a statement source alike.
   std::vector<uint32_t> uses(program.values.size(), 0);
   for (const auto& expr : program.exprs) {
-    for (const auto arg : ExprArgs(expr)) {
+    for (const auto arg : ExprArgs(program, expr)) {
       if (IsExpression(program, arg)) {
         ++uses[arg];
       }
@@ -226,7 +226,7 @@ std::vector<BodyItem> BodyPlanner::Plan(const ProgramIR& program, const TextDial
         declared[statement.dst.base] == 0 && WritesDestination(statement.kind)) {
       declared[statement.dst.base] = 1;
       blocks.back().push_back(statement.dst.base);
-      if (statement.dst.swizzle.empty()) {
+      if (statement.dst.swizzle.count == 0) {
         // The first whole write declares and initializes the local in one line.
         items.push_back({BodyItemKind::DeclareLocal, statement.dst.base, statement});
         continue;
@@ -278,7 +278,7 @@ ValueNames BodyPlanner::AssignNames(const ProgramIR& program, const TextDialect&
     }
     const auto& irValue = program.values[value];
     if (irValue.definingExpr != INVALID_EXPR_ID && irValue.definingExpr < program.exprs.size()) {
-      for (const auto arg : ExprArgs(program.exprs[irValue.definingExpr])) {
+      for (const auto arg : ExprArgs(program, program.exprs[irValue.definingExpr])) {
         reach(arg);
       }
     }

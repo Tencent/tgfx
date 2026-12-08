@@ -167,7 +167,7 @@ TEST(SPIRVShaderBuilderTest, EmitsLocalLoadAndAssign) {
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
   ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(builder.Assign(program.IR(), {local, ""}, color, &error)) << error;
+  ASSERT_TRUE(builder.Assign(program.IR(), {local}, color, &error)) << error;
   ASSERT_TRUE(builder.StoreOutput(program.IR(), local, &error)) << error;
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
@@ -332,8 +332,8 @@ TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
   const auto output =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
   program.StoreOutput(output, position);
-  program.StoreVarying({flatVarying, ""}, color);
-  program.StoreVarying({smoothVarying, ""}, color);
+  program.StoreVarying({flatVarying}, color);
+  program.StoreVarying({smoothVarying}, color);
 
   SPIRVVertexShaderBuilder builder;
   std::string error = {};
@@ -341,8 +341,8 @@ TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
   uint32_t valueId = 0;
   ASSERT_TRUE(builder.EmitValue(program.IR(), position, &valueId, &error)) << error;
   ASSERT_TRUE(builder.StoreOutput(program.IR(), position, &error)) << error;
-  ASSERT_TRUE(builder.StoreVarying(program.IR(), {flatVarying, ""}, color, &error)) << error;
-  ASSERT_TRUE(builder.StoreVarying(program.IR(), {smoothVarying, ""}, color, &error)) << error;
+  ASSERT_TRUE(builder.StoreVarying(program.IR(), {flatVarying}, color, &error)) << error;
+  ASSERT_TRUE(builder.StoreVarying(program.IR(), {smoothVarying}, color, &error)) << error;
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
@@ -387,7 +387,7 @@ std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* e
   const auto output =
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
   program.StoreOutput(output, clipPosition);
-  program.StoreVarying({varying, ""}, red);
+  program.StoreVarying({varying}, red);
 
   SPIRVVertexShaderBuilder builder;
   if (!builder.Begin(error)) {
@@ -396,7 +396,7 @@ std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* e
   uint32_t value = 0;
   if (!builder.EmitValue(program.IR(), clipPosition, &value, error) ||
       !builder.StoreOutput(program.IR(), clipPosition, error) ||
-      !builder.StoreVarying(program.IR(), {varying, ""}, red, error)) {
+      !builder.StoreVarying(program.IR(), {varying}, red, error)) {
     return nullptr;
   }
   const auto words = builder.Finish(error);

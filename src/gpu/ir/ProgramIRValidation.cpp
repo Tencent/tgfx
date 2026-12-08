@@ -98,7 +98,7 @@ bool ReachesWritten(const ProgramIR& program, ValueID value, const std::set<Valu
   if (irValue.definingExpr == INVALID_EXPR_ID || irValue.definingExpr >= program.exprs.size()) {
     return false;
   }
-  for (const auto argument : ExprArgs(program.exprs[irValue.definingExpr])) {
+  for (const auto argument : ExprArgs(program, program.exprs[irValue.definingExpr])) {
     if (ReachesWritten(program, argument, written, visited)) {
       return true;
     }

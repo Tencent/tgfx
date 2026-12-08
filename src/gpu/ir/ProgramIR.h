@@ -195,7 +195,9 @@ inline std::string SwizzleText(const SwizzleMask& mask) {
 // ---- The per-kind payloads: each expression kind carries its operands and only its own facts.
 // ----
 // Values are always referenced by ValueID; the constant payload keeps IEEE-754 bits so a text
-// backend cannot lose precision before it formats them.
+// backend cannot lose precision before it formats them. The fixed-arity kinds carry their
+// operands inline — no allocation, no indirection — while the two variadic kinds spell their
+// operands once into the program's operand pool and carry a slice of it.
 /// The bit pattern of a float constant (FloatBits of the value). The float and int constants are
 /// separate payload types so the expression kind follows from the payload alone.
 struct FloatConstantData {
@@ -209,32 +211,35 @@ struct IntConstantData {
 
 /// The component selection over its single operand.
 struct SwizzleData {
-  std::vector<ValueID> args = {};
+  ValueID source = INVALID_VALUE_ID;
   SwizzleMask mask = {};
 };
 
-/// The constructed vector's component operands.
+/// The constructed vector's operand slice, held in the program's operand pool.
 struct ConstructData {
-  std::vector<ValueID> args = {};
+  uint32_t poolOffset = 0;
+  uint8_t count = 0;
 };
 
 /// The binary operator and its two operands, left then right.
 struct BinaryData {
   IRBinaryOp op = IRBinaryOp::Add;
-  std::vector<ValueID> args = {};
+  ValueID args[2] = {INVALID_VALUE_ID, INVALID_VALUE_ID};
 };
 
-/// The operator a call invokes and the arguments it passes, in declaration order.
+/// The operator a call invokes and its argument slice in the program's operand pool, in
+/// declaration order.
 struct CallData {
   OperatorID op = INVALID_OPERATOR_ID;
-  std::vector<ValueID> args = {};
+  uint32_t poolOffset = 0;
+  uint8_t count = 0;
 };
 
 /// The sampling facts a texture read carries; the sampler and the coordinate are its operands. The
 /// channel selection a read applies is an ordinary swizzle expression on top of the sample, so no
 /// read-specific code travels with the node.
 struct SampleData {
-  std::vector<ValueID> args = {};
+  ValueID args[2] = {INVALID_VALUE_ID, INVALID_VALUE_ID};
   SLType samplerType = SLType::Void;
 };
 
@@ -245,14 +250,14 @@ struct BuiltinData {
 
 /// The conversion's single operand.
 struct ConvertData {
-  std::vector<ValueID> args = {};
+  ValueID source = INVALID_VALUE_ID;
 };
 
 /// One element of an array: the array value and the element index, in that order. The index is a
 /// value so a loop counter can address an element, and the element type comes from the array
 /// declaration instead of a spelling such as "arrayName[3]".
 struct IndexData {
-  std::vector<ValueID> args = {};
+  ValueID args[2] = {INVALID_VALUE_ID, INVALID_VALUE_ID};
 };
 
 /// One payload type per expression kind. An expression always carries exactly one, so there is no
@@ -281,40 +286,6 @@ decltype(auto) VisitExpr(const IRExpr& expr, Handler&& handler) {
   return std::visit(std::forward<Handler>(handler), expr.data);
 }
 
-/// Whether a payload type carries an operand list.
-template <typename T, typename = void>
-struct HasOperands : std::false_type {};
-
-/// Only a payload whose operand list is exactly the shared type counts: ExprArgs returns that
-/// list by reference, so a payload carrying any other args type would silently bind a temporary.
-template <typename T>
-struct HasOperands<T, std::void_t<decltype(std::declval<const T&>().args)>>
-    : std::is_same<decltype(std::declval<const T&>().args), std::vector<ValueID>> {};
-
-/// The operand list of an expression, whichever payload kind carries it. A constant or a builtin
-/// has none.
-// ExprPayload carries exactly ten payload types. OperandList decides by the presence of an args
-// member rather than by the exhaustive visitor, so a new payload would silently read as
-// operand-less; the assert makes the addition a compile error until this trait is revisited.
-static_assert(std::variant_size_v<ExprPayload> == 10,
-              "a new expression payload must be reflected in OperandList");
-
-struct OperandList {
-  template <typename T>
-  const std::vector<ValueID>& operator()(const T& payload) const {
-    if constexpr (HasOperands<T>::value) {
-      return payload.args;
-    } else {
-      static const std::vector<ValueID> NO_OPERANDS = {};
-      return NO_OPERANDS;
-    }
-  }
-};
-
-inline const std::vector<ValueID>& ExprArgs(const IRExpr& expr) {
-  return std::visit(OperandList{}, expr.data);
-}
-
 /// The kind-specific payload of an expression, or null when the expression is not that kind. The
 /// no-exception Android build forbids std::get, so every consumer goes through this pointer check.
 template <typename T>
@@ -322,10 +293,11 @@ const T* ExprData(const IRExpr& expr) {
   return std::get_if<T>(&expr.data);
 }
 
-/// A destination value, optionally narrowed to a swizzle such as yuv.x.
+/// A destination value, optionally narrowed to a component selection such as yuv.x. An empty
+/// mask (count == 0) writes the whole value.
 struct LValue {
   ValueID base = INVALID_VALUE_ID;
-  std::string swizzle = {};
+  SwizzleMask swizzle = {};
 };
 
 enum class IRStatementKind : uint8_t {
@@ -436,6 +408,9 @@ struct ProgramIR {
   InterfaceIR interface = {};
   std::vector<IRValue> values = {};
   std::vector<IRExpr> exprs = {};
+  /// The operand slices of the variadic expressions (Construct, Call), appended once as the
+  /// expressions are built; the fixed-arity kinds keep their operands inline instead.
+  std::vector<ValueID> operandPool = {};
   std::vector<IRStatement> statements = {};
 
  private:
@@ -444,6 +419,100 @@ struct ProgramIR {
   ProgramIR(const ProgramIR&) = delete;
   ProgramIR& operator=(const ProgramIR&) = delete;
 };
+
+/// The operands of one expression: a borrowed view into the payload or the program's operand
+/// pool, never a copy.
+class ExprArgView {
+ public:
+  ExprArgView() = default;
+
+  ExprArgView(const ValueID* data, size_t count) : data_(data), count_(count) {
+  }
+
+  const ValueID* begin() const {
+    return data_;
+  }
+
+  const ValueID* end() const {
+    return data_ + count_;
+  }
+
+  bool empty() const {
+    return count_ == 0;
+  }
+
+  size_t size() const {
+    return count_;
+  }
+
+  ValueID operator[](size_t index) const {
+    return data_[index];
+  }
+
+ private:
+  const ValueID* data_ = nullptr;
+  size_t count_ = 0;
+};
+
+// A payload type without an overload below resolves to this deleted template, so a new expression
+// kind cannot slip past a consumer unnoticed.
+template <typename T>
+ExprArgView PayloadArgs(const ProgramIR&, const T&) = delete;
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const FloatConstantData&) {
+  return {};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const IntConstantData&) {
+  return {};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const BuiltinData&) {
+  return {};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const SwizzleData& payload) {
+  return {&payload.source, 1};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const ConvertData& payload) {
+  return {&payload.source, 1};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const BinaryData& payload) {
+  return {payload.args, 2};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const SampleData& payload) {
+  return {payload.args, 2};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR&, const IndexData& payload) {
+  return {payload.args, 2};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR& program, const ConstructData& payload) {
+  return {program.operandPool.data() + payload.poolOffset, payload.count};
+}
+
+inline ExprArgView PayloadArgs(const ProgramIR& program, const CallData& payload) {
+  return {program.operandPool.data() + payload.poolOffset, payload.count};
+}
+
+/// The operand walk every consumer shares, whichever payload kind carries the operands: a
+/// constant or a builtin view is empty.
+struct ArgViewVisitor {
+  const ProgramIR& program;
+
+  template <typename T>
+  ExprArgView operator()(const T& payload) const {
+    return PayloadArgs(program, payload);
+  }
+};
+
+inline ExprArgView ExprArgs(const ProgramIR& program, const IRExpr& expr) {
+  return VisitExpr(expr, ArgViewVisitor{program});
+}
 
 /// Returns the IEEE-754 binary32 bits of a float, without a double round-trip.
 uint32_t FloatBits(float value);
@@ -466,7 +535,7 @@ inline bool WritesVertexPosition(const ProgramIR& program) {
 /// Whether any expression argument or statement source reads the fetched destination color.
 inline bool ReadsDestinationColor(const ProgramIR& program) {
   for (const auto& expr : program.exprs) {
-    for (const auto arg : ExprArgs(expr)) {
+    for (const auto arg : ExprArgs(program, expr)) {
       if (arg < program.values.size() &&
           program.values[arg].role == IRStageRole::DestinationColor) {
         return true;

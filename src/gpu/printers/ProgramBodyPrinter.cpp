@@ -174,9 +174,9 @@ class StageBodyWriter {
     }
     out->append(dialect.indent);
     out->append(isColorOutput ? CUSTOM_COLOR_OUTPUT_NAME : nameOf(statement.dst.base));
-    if (!statement.dst.swizzle.empty()) {
+    if (statement.dst.swizzle.count != 0) {
       out->append(".");
-      out->append(statement.dst.swizzle);
+      out->append(SwizzleText(statement.dst.swizzle));
     }
     out->append(" = ");
     if (!appendValue(statement.src)) {

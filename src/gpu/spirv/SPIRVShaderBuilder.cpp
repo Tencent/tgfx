@@ -97,30 +97,6 @@ size_t FloatComponentCount(SLType type) {
   return SLTypeComponentCount(type);
 }
 
-/// Maps the spelling of one component ("xyzw" or "rgba") to its index.
-bool SwizzleComponentIndex(char character, uint32_t* index) {
-  switch (character) {
-    case 'x':
-    case 'r':
-      *index = 0;
-      return true;
-    case 'y':
-    case 'g':
-      *index = 1;
-      return true;
-    case 'z':
-    case 'b':
-      *index = 2;
-      return true;
-    case 'w':
-    case 'a':
-      *index = 3;
-      return true;
-    default:
-      return false;
-  }
-}
-
 }  // namespace
 
 SPIRVShaderBuilder::SPIRVShaderBuilder(ShaderStage stage) : stage(stage) {
@@ -404,7 +380,7 @@ bool SPIRVShaderBuilder::StoreVarying(const ProgramIR& program, const LValue& ds
   if (stage != ShaderStage::Vertex) {
     return Fail(error, "varying stores are only valid in vertex shaders");
   }
-  if (!dst.swizzle.empty()) {
+  if (dst.swizzle.count != 0) {
     return Fail(error, "the SPIR-V builder does not support swizzled varying stores yet");
   }
   if (dst.base == INVALID_VALUE_ID || dst.base >= program.values.size() ||
@@ -921,7 +897,7 @@ bool SPIRVShaderBuilder::Assign(const ProgramIR& program, const LValue& dst, Val
   if (!begun) {
     return Fail(error, "the SPIR-V shader builder has not begun");
   }
-  if (!dst.swizzle.empty()) {
+  if (dst.swizzle.count != 0) {
     return AssignSwizzled(program, dst, value, error);
   }
   uint32_t target = 0;
@@ -953,18 +929,15 @@ bool SPIRVShaderBuilder::AssignSwizzled(const ProgramIR& program, const LValue& 
   }
   const auto sourceType = program.values[value].type;
   const auto sourceComponents = FloatComponentCount(sourceType);
-  if (sourceComponents == 0 || (sourceComponents != 1 && sourceComponents != dst.swizzle.size())) {
+  if (sourceComponents == 0 || (sourceComponents != 1 && sourceComponents != dst.swizzle.count)) {
     return Fail(error, "a swizzled assignment needs a scalar or a vector of the swizzle's width");
   }
   writer.Sink(&writer.func);
   const auto loaded = writer.NewId();
   writer.Inst(spirv::kOpLoad, {baseType, loaded, target});
   uint32_t composite = loaded;
-  for (size_t index = 0; index < dst.swizzle.size(); ++index) {
-    uint32_t componentIndex = 0;
-    if (!SwizzleComponentIndex(dst.swizzle[index], &componentIndex)) {
-      return Fail(error, "the swizzled assignment contains an unsupported component");
-    }
+  for (size_t index = 0; index < dst.swizzle.count; ++index) {
+    const auto componentIndex = dst.swizzle.components[index];
     uint32_t component = source;
     if (sourceType != SLType::Float) {
       const auto floatType = TypeId(SLType::Float, error);
@@ -1120,13 +1093,13 @@ struct SPIRVPayloadEmitter {
   }
 
   uint32_t operator()(const ConvertData& data) const {
-    if (data.args.size() != 1) {
+    if (data.source == INVALID_VALUE_ID) {
       Fail(error, "a conversion needs one source");
       return 0;
     }
-    const auto sourceType = program.values[data.args[0]].type;
+    const auto sourceType = program.values[data.source].type;
     if (sourceType == expr.type) {
-      return self->EmitValueAsValue(program, data.args[0], error);
+      return self->EmitValueAsValue(program, data.source, error);
     }
     uint16_t opcode = 0;
     if (sourceType == SLType::Int && expr.type == SLType::Float) {
@@ -1138,7 +1111,7 @@ struct SPIRVPayloadEmitter {
       Fail(error, "the conversion is not supported by the SPIR-V builder yet");
       return 0;
     }
-    const auto source = self->EmitValueAsValue(program, data.args[0], error);
+    const auto source = self->EmitValueAsValue(program, data.source, error);
     if (source == 0) {
       return 0;
     }
@@ -1153,10 +1126,6 @@ struct SPIRVPayloadEmitter {
   }
 
   uint32_t operator()(const IndexData& data) const {
-    if (data.args.size() != 2) {
-      Fail(error, "an array element needs an array and an index");
-      return 0;
-    }
     if (!self->EnsureUniformBlock(program, error)) {
       return 0;
     }
@@ -1203,10 +1172,6 @@ struct SPIRVPayloadEmitter {
   uint32_t operator()(const SampleData& data) const {
     if (self->stage != ShaderStage::Fragment) {
       Fail(error, "implicit-lod texture sampling is only available in fragment shaders");
-      return 0;
-    }
-    if (data.args.size() != 2) {
-      Fail(error, "a texture sample needs a sampler and a coordinate");
       return 0;
     }
     const auto sampledImage = self->LoadSampler(program, data.args[0], error);
@@ -1260,7 +1225,7 @@ struct SPIRVPayloadEmitter {
       return 0;
     }
     std::vector<uint32_t> arguments = {};
-    for (const auto argument : data.args) {
+    for (const auto argument : ExprArgs(program, expr)) {
       uint32_t id = 0;
       if (!self->LoadCallArgument(program, argument, &id, error)) {
         return 0;
@@ -1270,9 +1235,9 @@ struct SPIRVPayloadEmitter {
     return self->EmitFunctionCall(resultId, expr.type, arguments, functionId, error);
   }
 
-  uint32_t operator()(const ConstructData& data) const {
+  uint32_t operator()(const ConstructData&) const {
     std::vector<uint32_t> args = {};
-    for (const auto argument : data.args) {
+    for (const auto argument : ExprArgs(program, expr)) {
       const auto id = self->EmitValueAsValue(program, argument, error);
       if (id == 0) {
         return 0;
@@ -1318,11 +1283,11 @@ struct SPIRVPayloadEmitter {
   }
 
   uint32_t operator()(const SwizzleData& data) const {
-    if (data.args.size() != 1 || data.mask.count == 0) {
+    if (data.source == INVALID_VALUE_ID || data.mask.count == 0) {
       Fail(error, "a swizzle needs one source and a swizzle spelling");
       return 0;
     }
-    const auto source = self->EmitValueAsValue(program, data.args[0], error);
+    const auto source = self->EmitValueAsValue(program, data.source, error);
     if (source == 0) {
       return 0;
     }
@@ -1356,10 +1321,6 @@ struct SPIRVPayloadEmitter {
   }
 
   uint32_t operator()(const BinaryData& data) const {
-    if (data.args.size() != 2) {
-      Fail(error, "a binary expression needs two operands");
-      return 0;
-    }
     const auto left = self->EmitValueAsValue(program, data.args[0], error);
     const auto right = self->EmitValueAsValue(program, data.args[1], error);
     if (left == 0 || right == 0) {
