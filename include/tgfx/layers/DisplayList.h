@@ -301,6 +301,22 @@ class DisplayList {
   }
 
   /**
+   * Returns whether a background style reads its backdrop from the tile it is drawn into. When
+   * false, every background style is captured, which is the behavior without tile backdrop reads.
+   * The default value is true.
+   */
+  bool readTileBackdrop() const {
+    return _readTileBackdrop;
+  }
+
+  /**
+   * Sets whether a background style reads its backdrop from the tile it is drawn into.
+   */
+  void setReadTileBackdrop(bool value) {
+    _readTileBackdrop = value;
+  }
+
+  /**
    * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
    * Zero means no limit. The default value is 0.
    */
@@ -396,6 +412,7 @@ class DisplayList {
   float _tileTimeBudget = 0.0f;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
+  bool _readTileBackdrop = true;
   bool _hasContentChanged = false;
   bool hasZoomBlurTiles = false;
   int64_t lastZoomScaleInt = 1000;

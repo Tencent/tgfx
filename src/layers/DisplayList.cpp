@@ -1818,8 +1818,8 @@ bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snap
   Matrix viewMatrix = Matrix::I();
   Rect clipRect = {};
   GetTileDrawGeometry(task, &viewMatrix, &clipRect);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots, true, snapshotsCover,
-                       missingBackdrops);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots, _readTileBackdrop,
+                       snapshotsCover, missingBackdrops);
 }
 
 bool DisplayList::isForceCaptured(const DrawTask& task) const {
@@ -1890,7 +1890,8 @@ void DisplayList::collectMissingBackdrops(Layer* layer, const Rect& globalRect, 
         BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), layerScale)) {
       continue;
     }
-    const bool onTile = !offscreen && style->position() == LayerStylePosition::Below;
+    const bool onTile =
+        _readTileBackdrop && !offscreen && style->position() == LayerStylePosition::Below;
     if (!onTile || !BackgroundConsumer::CanReadTileBackdrop(layer, globalRect, *drawnBounds)) {
       // A style drawn into an offscreen composite (a 3D context, a pass-through group) samples the
       // backdrop the composite was seeded with, which spans more than the style's own bounds.
