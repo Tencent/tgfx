@@ -319,6 +319,12 @@ RenderedScene ReadScene(const std::shared_ptr<Surface>& surface) {
   return result;
 }
 
+void SaveRenderedScene(const RenderedScene& scene, const std::string& key) {
+  auto info =
+      ImageInfo::Make(scene.width, scene.height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  SaveImage(Pixmap(info, const_cast<uint8_t*>(scene.pixels.data())), key);
+}
+
 std::shared_ptr<Layer> MakeTilePhaseTextureLayer(bool filtered, bool preserveInputAlpha) {
   auto layer = ImageLayer::Make();
   layer->setImage(MakeTilePhasePatternImage(900, 760));
@@ -1132,6 +1138,12 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
     ASSERT_TRUE(HasRenderedContent(direct));
     ASSERT_TRUE(HasRenderedContent(tiled));
     auto difference = CompareScenes(direct, tiled);
+    if (std::string(name) == "shape noise then texture" && difference.max > 8) {
+      static int debugIndex = 0;
+      auto suffix = "_" + std::to_string(debugIndex++);
+      SaveRenderedScene(direct, "TextureTileDebug/noise_texture_direct" + suffix);
+      SaveRenderedScene(tiled, "TextureTileDebug/noise_texture_tiled" + suffix);
+    }
     // A seam or missing source coverage produces a large transition or a sizeable over-four area.
     EXPECT_LE(difference.fractionOverFour, 0.001);
     EXPECT_LE(difference.max, 8);
