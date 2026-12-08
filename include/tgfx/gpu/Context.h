@@ -164,8 +164,10 @@ class Context {
    * If the target batch cannot be encoded or submitted, it is discarded without presentation.
    *
    * If signalSemaphore is not nullptr, a new semaphore is created and assigned to it only when the
-   * target batch has been submitted; the signal covers the target batch's commands. The caller must
-   * delete the underlying semaphore and must not wait on it when the batch was not submitted.
+   * target batch was submitted and its signal was successfully encoded; the signal covers the
+   * target batch's commands. The caller owns the underlying native semaphore and must release it
+   * after waiting, and must not wait on it when the batch was not submitted or the signal could not
+   * be encoded.
    * @param recording The recording to submit, which also submits earlier pending batches in order.
    * @param syncCpu Whether to wait for submitted work to complete before returning.
    * @param signalSemaphore Optional output for a semaphore signaled after the target batch.

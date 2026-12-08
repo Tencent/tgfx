@@ -121,9 +121,14 @@ MetalCommandQueue::~MetalCommandQueue() {
   [commandQueue release];
 }
 
-bool MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
   if (!commandBuffer) {
-    return false;
+    pendingSignalSemaphore = nullptr;
+    for (auto& drawable : pendingDrawables) {
+      [drawable release];
+    }
+    pendingDrawables.clear();
+    return SubmitResult::Failed;
   }
   flushTextureUploads();
   @autoreleasepool {
@@ -135,7 +140,7 @@ bool MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
         [drawable release];
       }
       pendingDrawables.clear();
-      return false;
+      return SubmitResult::Failed;
     }
     // Signal the pending semaphore after this command buffer completes
     if (pendingSignalSemaphore != nullptr) {
@@ -172,7 +177,7 @@ bool MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
   // Process unreferenced resources after submission
   gpu->processUnreferencedResources();
   collectCompletedTextureUploads();
-  return true;
+  return SubmitResult::Submitted;
 }
 
 void MetalCommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset,

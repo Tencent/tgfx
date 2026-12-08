@@ -51,8 +51,8 @@ void TransferPixelsTask::execute(CommandEncoder* encoder) {
   pendingBuffer = std::move(readbackBuffer);
 }
 
-void TransferPixelsTask::onEncodingFinished(bool succeeded) {
-  if (succeeded) {
+void TransferPixelsTask::onSubmitted(bool submitted) {
+  if (submitted) {
     dest->resource = std::move(pendingBuffer);
   } else {
     pendingBuffer = nullptr;

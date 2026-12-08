@@ -539,7 +539,17 @@ BackendSemaphore VulkanGPU::stealBackendSemaphore(std::shared_ptr<Semaphore> sem
   if (semaphore == nullptr || semaphore.use_count() > 2) {
     return {};
   }
-  return semaphore->getBackendSemaphore();
+  // The submission keeps the semaphore alive until the GPU executes the signal, which accounts for
+  // the extra reference in the use_count check. Ownership of the native semaphore is transferred to
+  // the caller, so it stays valid until the caller destroys it after waiting. Imported semaphores
+  // are not owned by tgfx and cannot be transferred.
+  auto vulkanSemaphore = static_cast<VulkanSemaphore*>(semaphore.get());
+  if (!vulkanSemaphore->isOwned()) {
+    return {};
+  }
+  auto backendSemaphore = vulkanSemaphore->getBackendSemaphore();
+  vulkanSemaphore->detach();
+  return backendSemaphore;
 }
 
 uint32_t VulkanGPU::MakeSamplerKey(const SamplerDescriptor& descriptor) {

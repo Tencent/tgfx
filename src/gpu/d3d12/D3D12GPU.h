@@ -159,7 +159,7 @@ class D3D12GPU : public GPU {
    * session/uploads into the inflight queue. Polls completed submissions before submitting and
    * applies backpressure if more than MAX_FRAMES_IN_FLIGHT submissions are outstanding.
    */
-  bool executeSubmission(SubmitRequest request);
+  bool executeSubmission(SubmitRequest request, bool* signalFailed = nullptr);
 
   /**
    * Blocks until every outstanding submission's fence value has signalled, reclaiming each

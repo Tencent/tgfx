@@ -59,6 +59,13 @@ class D3D12Semaphore : public Semaphore, public D3D12Resource {
 
   BackendSemaphore getBackendSemaphore() const override;
 
+  /**
+   * Transfers ownership of the fence to the caller. The semaphore no longer releases it.
+   */
+  void detachFence() {
+    _fence.Detach();
+  }
+
  protected:
   void onRelease(D3D12GPU* gpu) override;
 

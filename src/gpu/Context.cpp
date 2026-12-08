@@ -129,12 +129,17 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
   auto queue = gpu()->queue();
   auto targetBuffer = getDrawingBuffer(recording);
   bool targetSubmitted = false;
+  std::shared_ptr<Semaphore> pendingFence = nullptr;
   if (targetBuffer != nullptr) {
     while (!pendingDrawingBuffers.empty()) {
       auto drawingBuffer = pendingDrawingBuffers.front();
       queue->advanceFrameTime();
       _resourceCache->syncFrameTime();
       bool isLast = (drawingBuffer == targetBuffer);
+      if (pendingFence != nullptr) {
+        queue->waitSemaphore(std::move(pendingFence));
+        pendingFence = nullptr;
+      }
       auto encoder = drawingBuffer->prepareEncoding();
       if (encoder == nullptr) {
         LOGE("Context::submit() Failed to create a command encoder; dropping the drawing batch.");
@@ -144,34 +149,35 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
         auto commandBuffer = drawingBuffer->encode(std::move(encoder));
         _resourceCache->recordFrameAndPurge();
         std::shared_ptr<Semaphore> targetSemaphore = nullptr;
-        if (isLast && commandBuffer != nullptr && signalSemaphore != nullptr) {
-          targetSemaphore = queue->insertSemaphore();
-        }
-        if (!isLast && commandBuffer != nullptr) {
-          // The next batch may sample this batch's render targets. Set up the signal before
-          // submission so it is part of this command buffer.
-          auto semaphore = queue->insertSemaphore();
-          if (semaphore != nullptr) {
-            queue->waitSemaphore(std::move(semaphore));
+        std::shared_ptr<Semaphore> fenceSemaphore = nullptr;
+        if (commandBuffer != nullptr) {
+          if (isLast && signalSemaphore != nullptr) {
+            targetSemaphore = queue->insertSemaphore();
+          } else if (!isLast) {
+            fenceSemaphore = queue->insertSemaphore();
           }
         }
         // Some backends need the frame usage and null submission to reclaim resources if
         // encoding started but could not finish (for example, Vulkan acquired images).
         drawingBuffer->attachFrameUsages(this);
         drawingBuffer->schedulePresents(this);
-        bool accepted = false;
+        CommandQueue::SubmitResult submitResult = CommandQueue::SubmitResult::Failed;
         if (commandBuffer != nullptr) {
-          accepted = queue->submit(std::move(commandBuffer));
+          submitResult = queue->submit(std::move(commandBuffer));
         } else {
           queue->submit(nullptr);
         }
-        if (isLast && accepted) {
-          targetSubmitted = true;
-          if (targetSemaphore != nullptr) {
+        bool submitted = submitResult != CommandQueue::SubmitResult::Failed;
+        drawingBuffer->completeSubmission(submitted);
+        if (isLast) {
+          targetSubmitted = submitted;
+          if (submitResult == CommandQueue::SubmitResult::Submitted && targetSemaphore != nullptr) {
             *signalSemaphore = gpu()->stealBackendSemaphore(std::move(targetSemaphore));
           }
+        } else if (submitResult == CommandQueue::SubmitResult::Submitted) {
+          pendingFence = std::move(fenceSemaphore);
         }
-        drawingBuffer->deliverFrames(this);
+        drawingBuffer->deliverFrames(this, submitted);
       }
       pendingDrawingBuffers.pop_front();
       if (isLast) {

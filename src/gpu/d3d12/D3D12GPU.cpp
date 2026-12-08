@@ -530,7 +530,12 @@ BackendSemaphore D3D12GPU::stealBackendSemaphore(std::shared_ptr<Semaphore> sema
   if (semaphore == nullptr || semaphore.use_count() > 2) {
     return {};
   }
-  return semaphore->getBackendSemaphore();
+  // The submission keeps the semaphore alive until the GPU executes the signal, which accounts for
+  // the extra reference in the use_count check. Ownership of the fence is transferred to the
+  // caller, so it stays valid until the caller releases it after waiting.
+  auto backendSemaphore = semaphore->getBackendSemaphore();
+  static_cast<D3D12Semaphore*>(semaphore.get())->detachFence();
+  return backendSemaphore;
 }
 
 std::shared_ptr<D3D12Resource> D3D12GPU::addResource(D3D12Resource* resource) {
@@ -748,7 +753,7 @@ void D3D12GPU::reclaimAbandonedSession(D3D12FrameSession session) {
   }
 }
 
-bool D3D12GPU::executeSubmission(SubmitRequest request) {
+bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
   // If the GPU has already reported a fatal error, drop the submission without waiting on the
   // fence — DXGI_ERROR_DEVICE_REMOVED is sticky and the fence will never advance. Local cleanup
   // still runs because session/uploads destructors release their D3D12 references.
@@ -949,7 +954,10 @@ bool D3D12GPU::executeSubmission(SubmitRequest request) {
   inflight.session = std::move(request.session);
   inflight.uploads = std::move(request.uploads);
   inflightSubmissions.push_back(std::move(inflight));
-  return !externalSignalFailed;
+  if (signalFailed != nullptr) {
+    *signalFailed = externalSignalFailed;
+  }
+  return true;
 }
 
 void D3D12GPU::waitAllInflightSubmissions() {

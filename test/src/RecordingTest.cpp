@@ -351,6 +351,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   auto failedCommandBuffer =
       drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), false));
   EXPECT_EQ(failedCommandBuffer, nullptr);
+  drawingBuffer->completeSubmission(false);
   drawingBuffer->reset();
   EXPECT_EQ(readback->status(context), ReadbackStatus::Failed);
   EXPECT_EQ(readback->getGPUBuffer(context), nullptr);
@@ -362,6 +363,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   auto commandBuffer =
       drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
   ASSERT_TRUE(commandBuffer != nullptr);
+  drawingBuffer->completeSubmission(true);
   EXPECT_TRUE(published->getGPUBuffer(context) != nullptr);
   drawingBuffer->reset();
 
@@ -372,9 +374,21 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   commandBuffer =
       drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true, false));
   ASSERT_TRUE(commandBuffer != nullptr);
+  drawingBuffer->completeSubmission(true);
   drawingBuffer->reset();
   EXPECT_EQ(copyFailed->status(context), ReadbackStatus::Failed);
   EXPECT_EQ(copyFailed->getGPUBuffer(context), nullptr);
+
+  auto rejected = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(rejected != nullptr);
+  drawingBuffer = context->drawingManager()->currentBuffer;
+  ASSERT_TRUE(drawingBuffer != nullptr);
+  commandBuffer = drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
+  ASSERT_TRUE(commandBuffer != nullptr);
+  drawingBuffer->completeSubmission(false);
+  drawingBuffer->reset();
+  EXPECT_EQ(rejected->status(context), ReadbackStatus::Failed);
+  EXPECT_EQ(rejected->getGPUBuffer(context), nullptr);
 }
 #endif
 
