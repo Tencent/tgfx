@@ -66,6 +66,14 @@ class VulkanTexture : public Texture, public VulkanResource {
   }
 
   /**
+   * Returns the layout state shared by every texture wrapping the same image. Frame sessions
+   * snapshot it before transitioning the image so an abandoned session can restore it.
+   */
+  std::shared_ptr<VkImageLayout> layoutStatePtr() const {
+    return layoutState;
+  }
+
+  /**
    * Returns the VkDeviceMemory guarded by a Win32 keyed mutex, or VK_NULL_HANDLE if none. Only
    * VulkanHardwareTexture on Windows returns a non-null handle; other textures short-circuit.
    */

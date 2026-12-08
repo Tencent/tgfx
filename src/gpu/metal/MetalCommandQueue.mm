@@ -142,6 +142,11 @@ CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuff
       pendingDrawables.clear();
       return SubmitResult::Failed;
     }
+    // The command buffer itself must wait for any cross-Surface dependency before recording work
+    // that reads the earlier result. Texture uploads may have already consumed the pending wait;
+    // in that case the upload command buffer was committed earlier on this queue and already
+    // orders this submission after the dependency.
+    encodePendingWait(nativeCommandBuffer);
     // Signal the pending semaphore after this command buffer completes
     if (pendingSignalSemaphore != nullptr) {
       auto value = pendingSignalSemaphore->nextSignalValue();

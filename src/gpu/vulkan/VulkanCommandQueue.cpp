@@ -214,6 +214,8 @@ void VulkanCommandQueue::flushUploads(VkCommandBuffer commandBuffer,
 }
 
 void VulkanCommandQueue::cleanupPendingUploads() {
+  // These uploads never reached the GPU, so restore the layout each texture is still in.
+  VulkanGPU::RollbackUploadLayouts(pendingUploads);
   for (auto& upload : pendingUploads) {
     vmaDestroyBuffer(gpu->allocator(), upload.stagingBuffer, upload.stagingAlloc);
   }
@@ -262,9 +264,11 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
 
   if (cmd == VK_NULL_HANDLE) {
     // Encoding failed: drop the acquired frames and rebuild their swapchains. Keep pending uploads
-    // for the next successful submission because texture data is independent of this batch.
+    // and the wait semaphore for the next successful submission, because texture data is
+    // independent of this batch and later commands still depend on the earlier submission.
     gpu->reclaimAbandonedSession(std::move(session));
     pendingUploads = std::move(uploads);
+    pendingWaitSemaphore = std::move(waitSem);
     abandonPresents(presents);
     return SubmitResult::Failed;
   }
@@ -289,6 +293,7 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
            static_cast<int>(result));
       gpu->reclaimAbandonedSession(std::move(session));
       pendingUploads = std::move(uploads);
+      pendingWaitSemaphore = std::move(waitSem);
       abandonPresents(presents);
       return SubmitResult::Failed;
     }
@@ -328,6 +333,7 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
       LOGE("VulkanCommandQueue::submit: failed to allocate present command buffer.");
       gpu->reclaimAbandonedSession(std::move(session));
       pendingUploads = std::move(uploads);
+      pendingWaitSemaphore = std::move(waitSem);
       abandonPresents(presents);
       return SubmitResult::Failed;
     }
@@ -347,7 +353,9 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
   request.uploads = std::move(uploads);
   request.commandBuffers = std::move(cmdBuffers);
   request.signalSemaphore = std::move(signalSem);
-  request.waitSemaphore = std::move(waitSem);
+  // Keep the wait semaphore here as well: a failed submission must wait for the same earlier work
+  // before the next batch, otherwise a later batch may read the unfinished result.
+  request.waitSemaphore = waitSem;
   request.frameTime = _frameTime;
   for (auto& present : presents) {
     request.presents.push_back(VulkanGPU::SubmitRequest::PresentInfo{
@@ -355,8 +363,11 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
         present.presentSemaphore, present.layout, present.outOfDate, present.presents});
   }
 
-  return gpu->executeSubmission(std::move(request)) ? SubmitResult::Submitted
-                                                    : SubmitResult::Failed;
+  if (!gpu->executeSubmission(std::move(request))) {
+    pendingWaitSemaphore = std::move(waitSem);
+    return SubmitResult::Failed;
+  }
+  return SubmitResult::Submitted;
 }
 
 std::shared_ptr<Semaphore> VulkanCommandQueue::insertSemaphore() {

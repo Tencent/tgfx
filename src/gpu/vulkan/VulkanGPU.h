@@ -215,6 +215,12 @@ class VulkanGPU : public GPU {
   void waitAllInflightSubmissions();
   std::chrono::steady_clock::time_point lastFenceSignalTime() const;
   void reclaimAbandonedSession(FrameSession session);
+
+  // Restores the CPU-tracked layout of every upload's texture to the layout the GPU image is
+  // still in. Called before the uploads are destroyed with a batch that never reached the GPU.
+  static void RollbackUploadLayouts(const std::vector<PendingUpload>& uploads);
+  // Restores the layouts captured by a session whose command buffer never executed.
+  static void RestoreSessionLayouts(FrameSession& session);
   VkDescriptorPool acquireDescriptorPool();
   void releaseDescriptorPool(VkDescriptorPool pool);
 

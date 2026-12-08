@@ -316,7 +316,10 @@ CommandQueue::SubmitResult D3D12CommandQueue::submit(std::shared_ptr<CommandBuff
   request.session = std::move(session);
   request.uploads = std::move(pendingUploads);
   request.signalSemaphore = std::move(pendingSignalSemaphore);
-  request.waitSemaphore = std::move(pendingWaitSemaphore);
+  // Keep the wait semaphore here as well: a failed submission must wait for the same earlier work
+  // before the next batch, otherwise a later batch may read the unfinished result.
+  auto waitSemaphore = pendingWaitSemaphore;
+  request.waitSemaphore = waitSemaphore;
   // Capture _frameTime here (CommandQueue base class member). The GPU stamps the inflight
   // submission with this value and later publishes it as _lastFenceSignalTime so the resource
   // cache can decide which scratch resources the GPU is done reading.
@@ -328,6 +331,8 @@ CommandQueue::SubmitResult D3D12CommandQueue::submit(std::shared_ptr<CommandBuff
 
   bool signalFailed = false;
   if (!gpu->executeSubmission(std::move(request), &signalFailed)) {
+    // The batch was never enqueued, so keep the dependency for the next submission.
+    pendingWaitSemaphore = std::move(waitSemaphore);
     return SubmitResult::Failed;
   }
   return signalFailed ? SubmitResult::SubmittedWithoutSignal : SubmitResult::Submitted;

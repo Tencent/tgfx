@@ -653,11 +653,31 @@ void VulkanGPU::recycleFence(VkFence fence) {
 }
 
 void VulkanGPU::reclaimAbandonedSession(FrameSession session) {
+  // The recorded transitions never reached the GPU, so put the CPU-tracked layouts back to the
+  // layout every image still has before any later command buffer is recorded against them.
+  RestoreSessionLayouts(session);
   // Reuse reclaimSubmission with a dummy InflightSubmission (no fence, no uploads).
   // This is the same cleanup path as submit failure and fence-signal reclamation.
   InflightSubmission abandoned = {};
   abandoned.session = std::move(session);
   reclaimSubmission(abandoned);
+}
+
+void VulkanGPU::RestoreSessionLayouts(FrameSession& session) {
+  for (auto& snapshot : session.initialLayouts) {
+    if (snapshot.state != nullptr) {
+      *snapshot.state = snapshot.layout;
+    }
+  }
+}
+
+void VulkanGPU::RollbackUploadLayouts(const std::vector<PendingUpload>& uploads) {
+  // Iterate backwards so the earliest snapshot wins when several uploads target the same image.
+  for (auto upload = uploads.rbegin(); upload != uploads.rend(); ++upload) {
+    if (upload->texture != nullptr) {
+      upload->texture->setCurrentLayout(upload->originalLayout);
+    }
+  }
 }
 
 void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
@@ -760,6 +780,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   // immediately to prevent leaks; all subsequent Vulkan calls would fail anyway.
   if (contextLost) {
     reclaimAbandonedSession(std::move(request.session));
+    RollbackUploadLayouts(request.uploads);
     for (auto& upload : request.uploads) {
       vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
     }
@@ -783,6 +804,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   if (fence == VK_NULL_HANDLE) {
     LOGE("VulkanGPU::executeSubmission: fence allocation failed, reclaiming session.");
     reclaimAbandonedSession(std::move(request.session));
+    RollbackUploadLayouts(request.uploads);
     for (auto& upload : request.uploads) {
       vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
     }
@@ -794,8 +816,9 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   //
   //   (a) Timeline semaphore — cross-Surface synchronization. When multiple Surfaces share a
   //       Context, Surface A's render result may be sampled as a texture by Surface B. The timeline
-  //       semaphore ensures A's submission completes before B's fragment shader reads it.
-  //       Wait stage: FRAGMENT_SHADER (vertex work can proceed in parallel).
+  //       semaphore ensures A's submission completes before B reads it. Wait stage: ALL_COMMANDS,
+  //       because B may also read A's result through transfers (readbacks, texture copies) rather
+  //       than a fragment shader.
   //
   //   (b) Per-frame swapchain semaphores. The first submission using an image waits on its
   //       imageAvailable semaphore; the presenting submission signals its present semaphore.
@@ -818,7 +841,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   // (a) Timeline semaphore wait/signal for cross-Surface dependency.
   if (request.waitSemaphore) {
     waitSemaphores.push_back(request.waitSemaphore->vulkanSemaphore());
-    waitStages.push_back(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     waitValues.push_back(request.waitSemaphore->signalValue());
   }
   if (request.signalSemaphore) {
@@ -902,6 +925,8 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
     InflightSubmission failed = {};
     failed.fence = fence;
     failed.session = std::move(request.session);
+    RestoreSessionLayouts(failed.session);
+    RollbackUploadLayouts(request.uploads);
     failed.uploads = std::move(request.uploads);
     reclaimSubmission(failed);
     abandonPresents(request.presents);

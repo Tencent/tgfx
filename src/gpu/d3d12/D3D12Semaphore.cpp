@@ -40,11 +40,11 @@ std::shared_ptr<D3D12Semaphore> D3D12Semaphore::MakeFrom(D3D12GPU* gpu, ComPtr<I
   if (gpu == nullptr || fence == nullptr) {
     return nullptr;
   }
-  return gpu->makeResource<D3D12Semaphore>(std::move(fence), value);
+  return gpu->makeResource<D3D12Semaphore>(std::move(fence), value, true);
 }
 
-D3D12Semaphore::D3D12Semaphore(ComPtr<ID3D12Fence> fence, uint64_t value)
-    : _fence(std::move(fence)), _value(value) {
+D3D12Semaphore::D3D12Semaphore(ComPtr<ID3D12Fence> fence, uint64_t value, bool adopted)
+    : _fence(std::move(fence)), _value(value), _adopted(adopted) {
 }
 
 BackendSemaphore D3D12Semaphore::getBackendSemaphore() const {

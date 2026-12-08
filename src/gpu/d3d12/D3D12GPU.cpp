@@ -532,9 +532,14 @@ BackendSemaphore D3D12GPU::stealBackendSemaphore(std::shared_ptr<Semaphore> sema
   }
   // The submission keeps the semaphore alive until the GPU executes the signal, which accounts for
   // the extra reference in the use_count check. Ownership of the fence is transferred to the
-  // caller, so it stays valid until the caller releases it after waiting.
+  // caller, so it stays valid until the caller releases it after waiting. Imported semaphores are
+  // not owned by tgfx and cannot be transferred.
+  auto d3d12Semaphore = static_cast<D3D12Semaphore*>(semaphore.get());
+  if (!d3d12Semaphore->isOwned()) {
+    return {};
+  }
   auto backendSemaphore = semaphore->getBackendSemaphore();
-  static_cast<D3D12Semaphore*>(semaphore.get())->detachFence();
+  d3d12Semaphore->detachFence();
   return backendSemaphore;
 }
 
@@ -935,7 +940,13 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
     inflight.uploads = std::move(request.uploads);
     inflightSubmissions.push_back(std::move(inflight));
     waitAllInflightSubmissions();
-    return false;
+    // The command lists already reached the GPU, so the batch counts as submitted even though the
+    // fence that would prove completion could not be armed. Report the missing signal so callers
+    // do not hand out a semaphore the GPU may never reach.
+    if (signalFailed != nullptr) {
+      *signalFailed = true;
+    }
+    return true;
   }
 
   // Bind each mutex to the fence just signalled so reclaimSubmission() can release them and

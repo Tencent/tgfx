@@ -114,6 +114,7 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     attachment.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
 
+    encoder->trackTextureLayout(vulkanTexture);
     vulkanTexture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
 
     colorRefs.push_back(
@@ -149,6 +150,7 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       resolveAttachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
       resolveAttachment.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
 
+      encoder->trackTextureLayout(resolveVulkanTexture);
       resolveVulkanTexture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
 
       resolveRefs.push_back(
@@ -185,6 +187,7 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     depthAttachment.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     depthAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
+    encoder->trackTextureLayout(dsTexture);
     dsTexture->setCurrentLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     depthRef = {static_cast<uint32_t>(attachments.size()),
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
