@@ -887,6 +887,9 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                            const std::vector<Rect>& dirtyRegions) {
   TilePerformanceLog::BeginFrame();
+  // Styles drawn outside a tile draw (a direct render of an earlier frame) must not be charged to
+  // the first tile of this frame.
+  TakeBackgroundStyleDrawStats();
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
@@ -1264,6 +1267,9 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     }
     auto hasContent = drawTileTask(task, snapshots, readTileBackdrop);
     TilePerformanceLog::CountTileBackdrop(readTileBackdrop);
+    // The style draws of this tile, so the log can separate them from the rest of its rasterization.
+    auto styleStats = TakeBackgroundStyleDrawStats();
+    TilePerformanceLog::CountStyleDraw(styleStats.ms, styleStats.count);
     if (task.isBase() && budget.manager != nullptr) {
       baseCosts[task.treeLevel()] = {budget.elapsedMs() - startMs,
                                      static_cast<double>(budget.usedSwitches() - startSwitches)};
@@ -1273,7 +1279,8 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       auto taskMs = budget.elapsedMs() - startMs;
       auto rtSwitches = budget.manager != nullptr ? budget.usedSwitches() - startSwitches : 0;
       TilePerformanceLog::LogTask(task.treeLevel(), rasterScale, tile.tileX, tile.tileY, taskMs,
-                                  rtSwitches, taskCaptureMs, task.isBase(), readTileBackdrop);
+                                  rtSwitches, taskCaptureMs, styleStats.ms, task.isBase(),
+                                  readTileBackdrop);
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);

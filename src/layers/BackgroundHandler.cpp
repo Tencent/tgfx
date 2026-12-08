@@ -18,6 +18,7 @@
 
 #include "BackgroundHandler.h"
 #include <algorithm>
+#include <chrono>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -35,6 +36,21 @@
 namespace tgfx {
 
 namespace {
+
+// Temporary probe counters of the style draws in BackgroundConsumer::drawBackgroundStyle.
+double gStyleDrawMs = 0.0;
+int gStyleDrawCount = 0;
+
+// Adds the lifetime of one style draw to the probe counters, including the early returns.
+struct StyleDrawTimer {
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+
+  ~StyleDrawTimer() {
+    gStyleDrawMs +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    ++gStyleDrawCount;
+  }
+};
 
 // A handler that does nothing for background-sourced styles. Used for intermediate artifacts and
 // 3D / contour paths where background styles must not produce output.
@@ -196,6 +212,15 @@ void CacheStyleOutput(BackgroundSnapshotMap* snapshots, Context* context, Layer*
 }
 
 }  // namespace
+
+BackgroundStyleDrawStats TakeBackgroundStyleDrawStats() {
+  BackgroundStyleDrawStats stats = {};
+  stats.ms = gStyleDrawMs;
+  stats.count = gStyleDrawCount;
+  gStyleDrawMs = 0.0;
+  gStyleDrawCount = 0;
+  return stats;
+}
 
 BackgroundHandler* BackgroundHandler::NoOp() {
   static NoOpImpl instance;
@@ -565,6 +590,7 @@ std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
                                              float alpha, LayerStyle* style,
                                              const LayerStyleSource* source) {
+  StyleDrawTimer timer = {};
   if (source == nullptr || FloatNearlyZero(source->contentScale)) {
     return;
   }

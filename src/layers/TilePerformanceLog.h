@@ -102,6 +102,13 @@ class TilePerformanceLog {
   static void CountTileBackdrop(bool read);
 
   /**
+   * Counts the background-sourced style draws of one tile and the time they took.
+   * @param ms the time spent inside the style draws, in milliseconds.
+   * @param count the number of style draws.
+   */
+  static void CountStyleDraw(double ms, int count);
+
+  /**
    * Appends a [TilePerfTile] line for a tile whose draw is slow enough to matter.
    * @param treeLevel the tree level of the tile, or -1 for a grid tile.
    * @param rasterScale the scale the tile is rasterized with.
@@ -110,11 +117,13 @@ class TilePerformanceLog {
    * @param ms the time the tile took, in milliseconds.
    * @param rtSwitches the render target switches the tile recorded.
    * @param captureMs the part of the time spent capturing backgrounds, in milliseconds.
+   * @param styleMs the part of the time spent drawing background-sourced styles, in milliseconds.
    * @param base true when the tile is a coarsest-level tree tile.
    * @param readTileBackdrop true when the tile read its backdrops from its own pixels.
    */
   static void LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
-                      uint32_t rtSwitches, double captureMs, bool base, bool readTileBackdrop);
+                      uint32_t rtSwitches, double captureMs, double styleMs, bool base,
+                      bool readTileBackdrop);
 
   /**
    * Appends a [TileCapture] line for one background capture call.

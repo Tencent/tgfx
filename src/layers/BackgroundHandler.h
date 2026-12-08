@@ -28,6 +28,22 @@
 
 namespace tgfx {
 
+/**
+ * Temporary probe: the background-sourced style draws that happened since the last call, so tiled
+ * rendering can attribute their cost to the tile being rasterized. A cross-frame style output cache
+ * would replace these draws with one texture blit each, so this is what it could save.
+ */
+struct BackgroundStyleDrawStats {
+  // Time spent inside BackgroundConsumer::drawBackgroundStyle, in milliseconds.
+  double ms = 0.0;
+  int count = 0;
+};
+
+/**
+ * Returns the style draw stats accumulated so far and resets them.
+ */
+BackgroundStyleDrawStats TakeBackgroundStyleDrawStats();
+
 class BackgroundCapturer;
 class BackgroundSource;
 class Canvas;
