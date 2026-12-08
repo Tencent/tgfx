@@ -145,7 +145,7 @@ class D3D12GPU : public GPU {
     D3D12FrameSession session;
     std::vector<PendingUpload> uploads;
     std::shared_ptr<D3D12Semaphore> signalSemaphore;
-    std::shared_ptr<D3D12Semaphore> waitSemaphore;
+    std::vector<std::shared_ptr<D3D12Semaphore>> waitSemaphores;
     // Timestamp captured by D3D12CommandQueue::submit at the moment it hands the request to
     // executeSubmission(). The GPU stamps the matching InflightSubmission with this value and,
     // when the fence later signals, publishes it as _lastFenceSignalTime so the resource cache
@@ -159,7 +159,7 @@ class D3D12GPU : public GPU {
    * session/uploads into the inflight queue. Polls completed submissions before submitting and
    * applies backpressure if more than MAX_FRAMES_IN_FLIGHT submissions are outstanding.
    */
-  bool executeSubmission(SubmitRequest request, bool* signalFailed = nullptr);
+  CommandQueue::SubmitResult executeSubmission(SubmitRequest request);
 
   /**
    * Blocks until every outstanding submission's fence value has signalled, reclaiming each
@@ -178,9 +178,8 @@ class D3D12GPU : public GPU {
   std::chrono::steady_clock::time_point lastFenceSignalTime() const;
 
   /**
-   * Returns true once the GPU has reported a fatal error (e.g. DXGI_ERROR_DEVICE_REMOVED) or a
-   * fence wait has timed out. After the flag is set, every executeSubmission() / wait* call
-   * short-circuits and the device is considered unusable for the remainder of the process.
+   * Returns true once the context can no longer accept submissions. Existing submissions may
+   * still need to be drained if the device itself has not been removed.
    */
   bool isContextLost() const {
     return contextLost;
@@ -414,8 +413,10 @@ class D3D12GPU : public GPU {
     std::vector<PendingUpload> uploads;
   };
 
+  CommandQueue::SubmitResult trackSubmission(SubmitRequest& request, bool externalSignalFailed);
   void reclaimSubmission(InflightSubmission& submission);
   void pollCompletedSubmissions();
+  bool waitForFrameFence(uint64_t fenceValue);
 
   /**
    * Acquires every IDXGIKeyedMutex the session touched. If a mutex is still held by an earlier
@@ -442,11 +443,9 @@ class D3D12GPU : public GPU {
   // erased in reclaimSubmission only when the recorded fence matches the reclaimed submission — a
   // later acquire may have overwritten the entry with a higher fence, which must be preserved.
   std::unordered_map<IDXGIKeyedMutex*, uint64_t> mutexAcquireFenceValues;
-  // Sticky flag set when the device returns DXGI_ERROR_DEVICE_REMOVED or another fatal error.
-  // Once set, executeSubmission and waitAllInflightSubmissions stop blocking on the fence — the
-  // GPU will never signal again, and waiting INFINITE would hang the process. Submissions
-  // continue to clean up their resources locally so destruction terminates promptly.
   bool contextLost = false;
+  // Closing the context does not retire work already accepted by a live device.
+  bool completionSignalMissing = false;
 };
 
 }  // namespace tgfx

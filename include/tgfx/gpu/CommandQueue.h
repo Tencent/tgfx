@@ -49,6 +49,11 @@ class CommandQueue {
      * The command buffer was submitted, but a requested signal could not be encoded.
      */
     SubmittedWithoutSignal,
+    /**
+     * The command buffer was enqueued, but its outputs cannot be delivered because the queue
+     * could not track completion or the device was lost. Do not present or export a signal.
+     */
+    SubmittedWithoutOutputs,
   };
 
   virtual ~CommandQueue() = default;

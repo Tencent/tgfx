@@ -49,9 +49,7 @@ std::shared_ptr<MetalCommandEncoder> MetalCommandEncoder::Make(MetalGPU* gpu) {
     LOGE("MetalCommandEncoder::Make() Failed to create a Metal command buffer.");
     return nullptr;
   }
-  auto encoder = gpu->makeResource<MetalCommandEncoder>(gpu, commandBuffer);
-  queue->encodePendingWait(commandBuffer);
-  return encoder;
+  return gpu->makeResource<MetalCommandEncoder>(gpu, commandBuffer);
 }
 
 MetalCommandEncoder::MetalCommandEncoder(MetalGPU* gpu, id<MTLCommandBuffer> buffer)

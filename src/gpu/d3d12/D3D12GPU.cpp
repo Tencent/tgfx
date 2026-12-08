@@ -414,6 +414,9 @@ std::shared_ptr<RenderPipeline> D3D12GPU::createRenderPipeline(
 }
 
 std::shared_ptr<CommandEncoder> D3D12GPU::createCommandEncoder() {
+  if (contextLost) {
+    return nullptr;
+  }
   processUnreferencedResources();
   return D3D12CommandEncoder::Make(this);
 }
@@ -605,16 +608,6 @@ void D3D12GPU::markContextLost(const char* tag) {
     return;
   }
   contextLost = true;
-  // Once the GPU is gone every fence value associated with previously-committed inflight ring
-  // ranges will stay unsignalled forever, so retire() can never reclaim them and the per-ring
-  // outstandingSlots / outstandingBytes counters would saturate. Reset the bookkeeping in
-  // place — the underlying ID3D12DescriptorHeap / UPLOAD ID3D12Resource stay allocated so any
-  // diagnostics path that keeps the GPU instance around (DRED dump etc.) can still query the
-  // device — just stop the rings from rejecting future allocations forever.
-  _srvRing.resetForContextLost();
-  _rtvRing.resetForContextLost();
-  _dsvRing.resetForContextLost();
-  _uploadHeap.resetForContextLost();
   dumpDeviceRemovedExtendedData(tag);
 }
 
@@ -710,6 +703,10 @@ void D3D12GPU::releaseAll(bool releaseGPU) {
   // path could leave inflight FrameSessions holding command lists / allocators the GPU was
   // still reading, tripping OBJECT_DELETED_WHILE_STILL_IN_USE.
   waitAllInflightSubmissions();
+  if (!inflightSubmissions.empty()) {
+    // DXGI may share the native device with the host. Do not remove it to cancel our queue.
+    LOGE("D3D12GPU::releaseAll: could not confirm completion of all queued work.");
+  }
   samplerCache.clear();
   // Drop cached shader-module shared_ptrs so D3D12Resource cleanup can run. Without this the
   // shaderModuleCache would hold strong refs through the resources-list walk below and prevent
@@ -758,57 +755,36 @@ void D3D12GPU::reclaimAbandonedSession(D3D12FrameSession session) {
   }
 }
 
-bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
+CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
+  using SubmitResult = CommandQueue::SubmitResult;
   // If the GPU has already reported a fatal error, drop the submission without waiting on the
   // fence — DXGI_ERROR_DEVICE_REMOVED is sticky and the fence will never advance. Local cleanup
   // still runs because session/uploads destructors release their D3D12 references.
   if (contextLost) {
     reclaimAbandonedSession(std::move(request.session));
     request.uploads.clear();
-    return false;
+    return SubmitResult::Failed;
   }
   bool externalSignalFailed = false;
 
   // Step 1: Non-blocking reclaim of any submissions whose fence values have already signalled.
   pollCompletedSubmissions();
+  if (contextLost) {
+    reclaimAbandonedSession(std::move(request.session));
+    return SubmitResult::Failed;
+  }
 
   // Step 2: Backpressure — block until the oldest inflight submission completes if we have
   // already filled the in-flight pipeline. A bounded timeout protects against TDR scenarios
   // where the GPU never advances; on timeout we mark the context lost and stop tracking it.
   if (inflightSubmissions.size() >= MAX_FRAMES_IN_FLIGHT) {
-    auto& oldest = inflightSubmissions.front();
-    if (_frameFence->GetCompletedValue() < oldest.fenceValue) {
-      _frameFence->SetEventOnCompletion(oldest.fenceValue, _frameFenceEvent);
-      auto waitResult = WaitForSingleObject(_frameFenceEvent, FENCE_WAIT_TIMEOUT_MS);
-      if (waitResult != WAIT_OBJECT_0) {
-        LOGE(
-            "D3D12GPU::executeSubmission: backpressure wait timed out (target=%llu), "
-            "marking context lost.",
-            static_cast<unsigned long long>(oldest.fenceValue));
-        markContextLost("executeSubmission backpressure timeout");
-        reclaimAbandonedSession(std::move(request.session));
-        request.uploads.clear();
-        while (!inflightSubmissions.empty()) {
-          reclaimSubmission(inflightSubmissions.front());
-          inflightSubmissions.pop_front();
-        }
-        return false;
-      }
+    if (!waitForFrameFence(inflightSubmissions.front().fenceValue)) {
+      markContextLost("executeSubmission backpressure");
     }
     pollCompletedSubmissions();
-    // Re-check device removal after the wait — if the GPU TDR'd while we were blocked, the
-    // event would have been signalled but no work has actually completed. Detect this and exit
-    // the inflight queue cleanup path immediately.
-    if (FAILED(d3d12Device->GetDeviceRemovedReason())) {
-      markContextLost("executeSubmission backpressure post-check");
+    if (contextLost) {
       reclaimAbandonedSession(std::move(request.session));
-      request.uploads.clear();
-      // Drop every still-tracked submission since the GPU will never signal again.
-      while (!inflightSubmissions.empty()) {
-        reclaimSubmission(inflightSubmissions.front());
-        inflightSubmissions.pop_front();
-      }
-      return false;
+      return SubmitResult::Failed;
     }
   }
 
@@ -816,25 +792,7 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
   if (cmdQueue == nullptr) {
     LOGE("D3D12GPU::executeSubmission: command queue is null, abandoning session.");
     reclaimAbandonedSession(std::move(request.session));
-    return false;
-  }
-
-  // Step 3: Optional cross-queue wait. D3D12Semaphore stores its target value as a host-readable
-  // member; the GPU side simply re-uses ID3D12CommandQueue::Wait(). A Wait failure (typically
-  // DXGI_ERROR_DEVICE_REMOVED) means the queue can never resolve the wait, so tear the context
-  // down here rather than issuing subsequent work that will silently be dropped.
-  if (request.waitSemaphore != nullptr) {
-    auto fence = request.waitSemaphore->d3d12Fence();
-    if (fence != nullptr) {
-      auto waitHr = cmdQueue->Wait(fence, request.waitSemaphore->signalValue());
-      if (FAILED(waitHr)) {
-        LOGE("D3D12GPU::executeSubmission: Wait on external semaphore failed (HRESULT=0x%08X).",
-             static_cast<unsigned>(waitHr));
-        markContextLost("executeSubmission Wait");
-        reclaimAbandonedSession(std::move(request.session));
-        return false;
-      }
-    }
+    return SubmitResult::Failed;
   }
 
   // Step 4: Execute auxiliary command lists (e.g. texture upload lists recorded by the queue
@@ -858,9 +816,38 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
   if (!acquireSessionMutexes(request.session)) {
     markContextLost("executeSubmission keyed mutex acquire");
     reclaimAbandonedSession(std::move(request.session));
-    return false;
+    return SubmitResult::Failed;
   }
 
+  for (size_t index = 0; index < request.waitSemaphores.size(); ++index) {
+    const auto& wait = request.waitSemaphores[index];
+    auto fence = wait->d3d12Fence();
+    if (fence == nullptr) {
+      continue;
+    }
+    auto hr = cmdQueue->Wait(fence, wait->signalValue());
+    if (FAILED(hr)) {
+      LOGE("D3D12GPU::executeSubmission: queue wait failed (HRESULT=0x%08X).",
+           static_cast<unsigned>(hr));
+      releasePartiallyAcquiredMutexes(request.session, request.session.keyedMutexes.size());
+      reclaimAbandonedSession(std::move(request.session));
+      if (index > 0) {
+        // Earlier waits are already queued, even though none of the command lists will run.
+        SubmitRequest acceptedWaits = {};
+        acceptedWaits.frameTime = request.frameTime;
+        for (size_t accepted = 0; accepted < index; ++accepted) {
+          acceptedWaits.session.retainedResources.push_back(
+              std::move(request.waitSemaphores[accepted]));
+        }
+        trackSubmission(acceptedWaits, false);
+      }
+      markContextLost("executeSubmission Wait");
+      return SubmitResult::Failed;
+    }
+  }
+  for (auto& wait : request.waitSemaphores) {
+    request.session.retainedResources.push_back(std::move(wait));
+  }
   if (!lists.empty()) {
     cmdQueue->ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
   }
@@ -876,7 +863,9 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
   // that Waits on it. Matches VulkanGPU::submit() which also commits after submit success.
   if (request.signalSemaphore != nullptr) {
     auto fence = request.signalSemaphore->d3d12Fence();
-    if (fence != nullptr) {
+    if (fence == nullptr) {
+      externalSignalFailed = true;
+    } else {
       auto target = request.signalSemaphore->nextSignalValue();
       auto signalHr = cmdQueue->Signal(fence, target);
       if (FAILED(signalHr)) {
@@ -886,7 +875,6 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
         // Signal path which parks the session on the inflight queue.
         LOGE("D3D12GPU::executeSubmission: Signal on external semaphore failed (HRESULT=0x%08X).",
              static_cast<unsigned>(signalHr));
-        markContextLost("executeSubmission signalSemaphore");
         externalSignalFailed = true;
       } else {
         request.signalSemaphore->commitSignalValue();
@@ -897,15 +885,12 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
     // would be released before the GPU is done with it.
     request.session.retainedResources.push_back(std::move(request.signalSemaphore));
   }
-  if (request.waitSemaphore != nullptr) {
-    request.session.retainedResources.push_back(std::move(request.waitSemaphore));
-  }
+  return trackSubmission(request, externalSignalFailed);
+}
 
-  // Step 6: Signal the GPU's internal frame fence so we can later detect completion of this
-  // submission and reclaim its session. If the Signal call itself fails (it can return
-  // DXGI_ERROR_DEVICE_REMOVED if the GPU TDR'd while the previous ExecuteCommandLists was
-  // executing), trip the contextLost flag so subsequent calls don't block on a fence that will
-  // never advance.
+CommandQueue::SubmitResult D3D12GPU::trackSubmission(SubmitRequest& request,
+                                                     bool externalSignalFailed) {
+  using SubmitResult = CommandQueue::SubmitResult;
   ++_lastSignalledFenceValue;
   // Tag every CBV/SRV/UAV descriptor-ring slot allocated during this submission with the
   // about-to-be-signalled fence value. Once that fence value completes, the slots become
@@ -917,40 +902,14 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
   _rtvRing.commit(_lastSignalledFenceValue);
   _dsvRing.commit(_lastSignalledFenceValue);
   _uploadHeap.commit(_lastSignalledFenceValue);
+  auto cmdQueue = commandQueue->d3d12CommandQueue();
   auto signalHr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
-  if (FAILED(signalHr) || FAILED(d3d12Device->GetDeviceRemovedReason())) {
-    LOGE(
-        "D3D12GPU::executeSubmission: Signal failed (HRESULT=0x%08X) or device removed; "
-        "parking session for context-lost drain.",
-        static_cast<unsigned>(signalHr));
-    markContextLost("executeSubmission Signal");
-    // ExecuteCommandLists already handed the command list to the GPU, so park the session on
-    // the inflight queue instead of reclaiming it here. waitAllInflightSubmissions() sees
-    // contextLost and drains everything via the synchronous path without waiting on a fence
-    // that may never advance.
-    for (auto* mutex : request.session.keyedMutexes) {
-      if (mutex != nullptr) {
-        mutexAcquireFenceValues[mutex] = _lastSignalledFenceValue;
-      }
-    }
-    InflightSubmission inflight = {};
-    inflight.fenceValue = _lastSignalledFenceValue;
-    inflight.frameTime = request.frameTime;
-    inflight.session = std::move(request.session);
-    inflight.uploads = std::move(request.uploads);
-    inflightSubmissions.push_back(std::move(inflight));
-    waitAllInflightSubmissions();
-    // The command lists already reached the GPU, so the batch counts as submitted even though the
-    // fence that would prove completion could not be armed. Report the missing signal so callers
-    // do not hand out a semaphore the GPU may never reach.
-    if (signalFailed != nullptr) {
-      *signalFailed = true;
-    }
-    return true;
+  bool canDeliver = SUCCEEDED(signalHr) && SUCCEEDED(d3d12Device->GetDeviceRemovedReason());
+  for (auto* buffer : request.session.readbacks) {
+    buffer->setReadbackFence(canDeliver ? _frameFence.Get() : nullptr, _lastSignalledFenceValue);
   }
 
-  // Bind each mutex to the fence just signalled so reclaimSubmission() can release them and
-  // acquireSessionMutexes() can find the correct predecessor for the next frame.
+  // The command lists may still be running even if the internal fence could not be armed.
   for (auto* mutex : request.session.keyedMutexes) {
     if (mutex != nullptr) {
       mutexAcquireFenceValues[mutex] = _lastSignalledFenceValue;
@@ -965,51 +924,65 @@ bool D3D12GPU::executeSubmission(SubmitRequest request, bool* signalFailed) {
   inflight.session = std::move(request.session);
   inflight.uploads = std::move(request.uploads);
   inflightSubmissions.push_back(std::move(inflight));
-  if (signalFailed != nullptr) {
-    *signalFailed = externalSignalFailed;
+  if (!canDeliver) {
+    LOGE("D3D12GPU::executeSubmission: frame fence failed or device removed (HRESULT=0x%08X).",
+         static_cast<unsigned>(signalHr));
+    completionSignalMissing = FAILED(signalHr);
+    markContextLost("executeSubmission Signal");
+    return SubmitResult::SubmittedWithoutOutputs;
   }
-  return true;
+  return externalSignalFailed ? SubmitResult::SubmittedWithoutSignal : SubmitResult::Submitted;
 }
 
 void D3D12GPU::waitAllInflightSubmissions() {
   if (_frameFence == nullptr) {
     return;
   }
-  if (contextLost || FAILED(d3d12Device->GetDeviceRemovedReason())) {
-    // Device is gone — fence will never advance again. Drop everything synchronously.
-    markContextLost("waitAllInflightSubmissions entry");
-    while (!inflightSubmissions.empty()) {
-      reclaimSubmission(inflightSubmissions.front());
-      inflightSubmissions.pop_front();
-    }
-    processUnreferencedResources();
+  if (FAILED(d3d12Device->GetDeviceRemovedReason())) {
+    pollCompletedSubmissions();
     return;
   }
-  if (!inflightSubmissions.empty()) {
-    auto& last = inflightSubmissions.back();
-    if (_frameFence->GetCompletedValue() < last.fenceValue) {
-      // Use a finite timeout instead of INFINITE so we never hang the application even if some
-      // earlier submission had a corrupted command list that prevents the GPU from advancing.
-      // The bound is well past any sensible draw frame budget (including WARP CI runners); if it
-      // expires we fall through to the device-removal check below.
-      _frameFence->SetEventOnCompletion(last.fenceValue, _frameFenceEvent);
-      auto waitResult = WaitForSingleObject(_frameFenceEvent, FENCE_WAIT_TIMEOUT_MS);
-      if (waitResult != WAIT_OBJECT_0) {
-        LOGE(
-            "D3D12GPU::waitAllInflightSubmissions: fence wait timed out (target=%llu), "
-            "marking context lost.",
-            static_cast<unsigned long long>(last.fenceValue));
-        markContextLost("waitAllInflightSubmissions timeout");
-        while (!inflightSubmissions.empty()) {
-          reclaimSubmission(inflightSubmissions.front());
-          inflightSubmissions.pop_front();
-        }
-        processUnreferencedResources();
-        return;
-      }
+  if (completionSignalMissing) {
+    auto cmdQueue = commandQueue->d3d12CommandQueue();
+    auto hr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+    if (FAILED(hr)) {
+      LOGE(
+          "D3D12GPU::waitAllInflightSubmissions: retrying the frame signal failed "
+          "(HRESULT=0x%08X).",
+          static_cast<unsigned>(hr));
+      pollCompletedSubmissions();
+      return;
     }
+    completionSignalMissing = false;
+  }
+  if (!inflightSubmissions.empty() && !waitForFrameFence(inflightSubmissions.back().fenceValue)) {
+    markContextLost("waitAllInflightSubmissions");
   }
   pollCompletedSubmissions();
+}
+
+bool D3D12GPU::waitForFrameFence(uint64_t fenceValue) {
+  auto completed = _frameFence->GetCompletedValue();
+  if (completed == UINT64_MAX) {
+    return false;
+  }
+  if (completed >= fenceValue) {
+    return true;
+  }
+  auto hr = _frameFence->SetEventOnCompletion(fenceValue, _frameFenceEvent);
+  if (FAILED(hr)) {
+    LOGE("D3D12GPU::waitForFrameFence: SetEventOnCompletion failed (HRESULT=0x%08X).",
+         static_cast<unsigned>(hr));
+    return false;
+  }
+  auto waitResult = WaitForSingleObject(_frameFenceEvent, FENCE_WAIT_TIMEOUT_MS);
+  completed = _frameFence->GetCompletedValue();
+  if (waitResult != WAIT_OBJECT_0 || completed == UINT64_MAX || completed < fenceValue) {
+    LOGE("D3D12GPU::waitForFrameFence: fence did not reach %llu (wait=%lu).",
+         static_cast<unsigned long long>(fenceValue), static_cast<unsigned long>(waitResult));
+    return false;
+  }
+  return true;
 }
 
 void D3D12GPU::pollCompletedSubmissions() {
@@ -1017,6 +990,19 @@ void D3D12GPU::pollCompletedSubmissions() {
     return;
   }
   auto completed = _frameFence->GetCompletedValue();
+  if (completed == UINT64_MAX || FAILED(d3d12Device->GetDeviceRemovedReason())) {
+    markContextLost("pollCompletedSubmissions");
+    for (auto& submission : inflightSubmissions) {
+      reclaimSubmission(submission);
+    }
+    inflightSubmissions.clear();
+    _srvRing.resetForContextLost();
+    _rtvRing.resetForContextLost();
+    _dsvRing.resetForContextLost();
+    _uploadHeap.resetForContextLost();
+    processUnreferencedResources();
+    return;
+  }
   while (!inflightSubmissions.empty() && inflightSubmissions.front().fenceValue <= completed) {
     auto& front = inflightSubmissions.front();
     // Publish the just-completed submission's submit-time stamp so ResourceCache can decide
@@ -1132,6 +1118,10 @@ bool D3D12GPU::acquireSessionMutexes(D3D12FrameSession& session) {
         }
       }
       pollCompletedSubmissions();
+      if (contextLost) {
+        releasePartiallyAcquiredMutexes(session, acquiredCount);
+        return false;
+      }
     }
     // Acquire phase: any remaining wait reflects an external holder.
     auto hr = mutex->AcquireSync(0, KEYED_MUTEX_ACQUIRE_TIMEOUT_MS);

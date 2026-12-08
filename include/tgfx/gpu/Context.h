@@ -161,7 +161,8 @@ class Context {
    * Submits the provided recording object to the GPU for execution. The recording must have been
    * created by this context via a call to Context::flush(). Batches recorded before the target
    * recording are submitted first. Window frames of each batch are presented after its commands.
-   * If the target batch cannot be encoded or submitted, it is discarded without presentation.
+   * A batch is discarded without presentation if it cannot be encoded or enqueued, or the backend
+   * detects that its outputs cannot be delivered.
    *
    * If signalSemaphore is not nullptr, a new semaphore is created and assigned to it only when the
    * target batch was submitted and its signal was successfully encoded; the signal covers the
