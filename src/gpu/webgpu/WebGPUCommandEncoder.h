@@ -35,7 +35,7 @@ class WebGPUCommandEncoder : public CommandEncoder, public WebGPUResource {
   void copyTextureToTexture(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                             std::shared_ptr<Texture> dstTexture, const Point& dstOffset) override;
 
-  void copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
+  bool copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                            std::shared_ptr<GPUBuffer> dstBuffer, size_t dstOffset = 0,
                            size_t dstRowBytes = 0) override;
 

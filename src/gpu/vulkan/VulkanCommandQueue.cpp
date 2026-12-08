@@ -245,7 +245,7 @@ void VulkanCommandQueue::abandonPresents(std::vector<PendingPresent>& presents) 
   presents.clear();
 }
 
-void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+bool VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
   VkCommandBuffer cmd = VK_NULL_HANDLE;
   VkCommandPool renderPool = VK_NULL_HANDLE;
   FrameSession session = {};
@@ -271,7 +271,7 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
     // Encoding failed: drop the acquired frames and rebuild their swapchains.
     abandonSubmit(std::move(session), std::move(uploads));
     abandonPresents(presents);
-    return;
+    return false;
   }
 
   VkCommandBuffer uploadCmd = VK_NULL_HANDLE;
@@ -294,7 +294,7 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
            static_cast<int>(result));
       abandonSubmit(std::move(session), std::move(uploads));
       abandonPresents(presents);
-      return;
+      return false;
     }
   }
 
@@ -332,7 +332,7 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
       LOGE("VulkanCommandQueue::submit: failed to allocate present command buffer.");
       abandonSubmit(std::move(session), std::move(uploads));
       abandonPresents(presents);
-      return;
+      return false;
     }
     VkCommandBufferBeginInfo presentBeginInfo = {};
     presentBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -358,7 +358,7 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
         present.presentSemaphore, present.layout, present.outOfDate, present.presents});
   }
 
-  gpu->executeSubmission(std::move(request));
+  return gpu->executeSubmission(std::move(request));
 }
 
 std::shared_ptr<Semaphore> VulkanCommandQueue::insertSemaphore() {

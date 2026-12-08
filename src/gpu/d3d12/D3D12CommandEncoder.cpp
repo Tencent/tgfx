@@ -156,12 +156,12 @@ void D3D12CommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcTextu
   recordTextureStateChange(d3d12Dst.get(), D3D12_RESOURCE_STATE_COMMON);
 }
 
-void D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
+bool D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
                                               const Rect& srcRect,
                                               std::shared_ptr<GPUBuffer> dstBuffer,
                                               size_t dstOffset, size_t dstRowBytes) {
   if (!srcTexture || !dstBuffer) {
-    return;
+    return false;
   }
   // Only READBACK buffers are valid destinations here: they are created in the D3D12 READBACK
   // heap and start in COPY_DEST, matching the state this function assumes for CopyTextureRegion.
@@ -170,7 +170,7 @@ void D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
   // error and undefined behaviour on real drivers. Mirrors the guard in GLCommandEncoder.
   if (!(dstBuffer->usage() & GPUBufferUsage::READBACK)) {
     LOGE("D3D12CommandEncoder::copyTextureToBuffer: destination buffer must have READBACK usage.");
-    return;
+    return false;
   }
   auto srcX = srcRect.x() < 0 ? 0u : static_cast<uint32_t>(srcRect.x());
   auto srcY = srcRect.y() < 0 ? 0u : static_cast<uint32_t>(srcRect.y());
@@ -185,7 +185,7 @@ void D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
     copyHeight = srcH > srcY ? srcH - srcY : 0;
   }
   if (copyWidth == 0 || copyHeight == 0) {
-    return;
+    return false;
   }
 
   auto d3d12Src = std::static_pointer_cast<D3D12Texture>(srcTexture);
@@ -249,7 +249,7 @@ void D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
       TransitionResourceState(cmd, d3d12Src->d3d12Resource(), D3D12_RESOURCE_STATE_COPY_SOURCE,
                               D3D12_RESOURCE_STATE_COMMON);
       recordTextureStateChange(d3d12Src.get(), D3D12_RESOURCE_STATE_COMMON);
-      return;
+      return false;
     }
     footprintTarget = stagingBuffer.Get();
     footprintOffset = 0;
@@ -298,6 +298,7 @@ void D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
   TransitionResourceState(cmd, d3d12Src->d3d12Resource(), D3D12_RESOURCE_STATE_COPY_SOURCE,
                           D3D12_RESOURCE_STATE_COMMON);
   recordTextureStateChange(d3d12Src.get(), D3D12_RESOURCE_STATE_COMMON);
+  return true;
 }
 
 void D3D12CommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> texture) {

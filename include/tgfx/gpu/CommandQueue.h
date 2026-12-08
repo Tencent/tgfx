@@ -58,9 +58,10 @@ class CommandQueue {
                             size_t rowBytes) = 0;
 
   /**
-   * Schedules the execution of the specified command buffer on the GPU.
+   * Schedules the execution of the specified command buffer on the GPU. Returns true if the
+   * command buffer was accepted for execution, false if it was not submitted.
    */
-  virtual void submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
+  virtual bool submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
 
   /**
    * Inserts a Semaphore into the command queue. This allows other synchronization points to be

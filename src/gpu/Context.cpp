@@ -78,18 +78,12 @@ bool Context::wait(const BackendSemaphore& waitSemaphore) {
   return true;
 }
 
-std::unique_ptr<Recording> Context::flush(BackendSemaphore* signalSemaphore) {
+std::unique_ptr<Recording> Context::flush() {
   ASSERT_OWNER_THREAD;
   _atlasManager->preFlush();
   auto drawingBuffer = _drawingManager->flush();
   if (drawingBuffer == nullptr) {
     return nullptr;
-  }
-  if (signalSemaphore != nullptr) {
-    auto semaphore = gpu()->queue()->insertSemaphore();
-    if (semaphore != nullptr) {
-      *signalSemaphore = gpu()->stealBackendSemaphore(std::move(semaphore));
-    }
   }
   _atlasManager->postFlush();
   _proxyProvider->purgeExpiredProxies();
@@ -120,12 +114,17 @@ std::shared_ptr<DrawingBuffer> Context::getDrawingBuffer(const Recording* record
   return nullptr;
 }
 
-void Context::submit(std::unique_ptr<Recording> recording, bool syncCpu) {
-  submitRecording(recording.get(), syncCpu);
+bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
+                     BackendSemaphore* signalSemaphore) {
+  return submitRecording(recording.get(), syncCpu, signalSemaphore);
 }
 
-bool Context::submitRecording(const Recording* recording, bool syncCpu) {
+bool Context::submitRecording(const Recording* recording, bool syncCpu,
+                              BackendSemaphore* signalSemaphore) {
   ASSERT_OWNER_THREAD;
+  if (signalSemaphore != nullptr) {
+    *signalSemaphore = {};
+  }
   _resourceCache->processUnreferencedResources();
   auto queue = gpu()->queue();
   auto targetBuffer = getDrawingBuffer(recording);
@@ -144,22 +143,34 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu) {
       } else {
         auto commandBuffer = drawingBuffer->encode(std::move(encoder));
         _resourceCache->recordFrameAndPurge();
-        if (commandBuffer != nullptr) {
-          targetSubmitted = isLast;
-          if (!isLast) {
-            // The next batch may sample this batch's render targets. Set up the signal before
-            // submission so it is part of this command buffer.
-            auto semaphore = queue->insertSemaphore();
-            if (semaphore != nullptr) {
-              queue->waitSemaphore(std::move(semaphore));
-            }
+        std::shared_ptr<Semaphore> targetSemaphore = nullptr;
+        if (isLast && commandBuffer != nullptr && signalSemaphore != nullptr) {
+          targetSemaphore = queue->insertSemaphore();
+        }
+        if (!isLast && commandBuffer != nullptr) {
+          // The next batch may sample this batch's render targets. Set up the signal before
+          // submission so it is part of this command buffer.
+          auto semaphore = queue->insertSemaphore();
+          if (semaphore != nullptr) {
+            queue->waitSemaphore(std::move(semaphore));
           }
         }
         // Some backends need the frame usage and null submission to reclaim resources if
         // encoding started but could not finish (for example, Vulkan acquired images).
         drawingBuffer->attachFrameUsages(this);
         drawingBuffer->schedulePresents(this);
-        queue->submit(std::move(commandBuffer));
+        bool accepted = false;
+        if (commandBuffer != nullptr) {
+          accepted = queue->submit(std::move(commandBuffer));
+        } else {
+          queue->submit(nullptr);
+        }
+        if (isLast && accepted) {
+          targetSubmitted = true;
+          if (targetSemaphore != nullptr) {
+            *signalSemaphore = gpu()->stealBackendSemaphore(std::move(targetSemaphore));
+          }
+        }
         drawingBuffer->deliverFrames(this);
       }
       pendingDrawingBuffers.pop_front();
@@ -177,7 +188,7 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu) {
 bool Context::flushAndSubmit(bool syncCpu) {
   ASSERT_OWNER_THREAD;
   auto recording = flush();
-  return (recording != nullptr || syncCpu) && submitRecording(recording.get(), syncCpu);
+  return (recording != nullptr || syncCpu) && submitRecording(recording.get(), syncCpu, nullptr);
 }
 
 size_t Context::memoryUsage() const {

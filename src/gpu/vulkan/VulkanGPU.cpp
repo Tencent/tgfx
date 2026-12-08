@@ -745,7 +745,7 @@ void VulkanGPU::waitAllInflightSubmissions() {
   processUnreferencedResources();
 }
 
-void VulkanGPU::executeSubmission(SubmitRequest request) {
+bool VulkanGPU::executeSubmission(SubmitRequest request) {
   // Early out if a previous fatal error (e.g. DEVICE_LOST) was detected. Reclaim resources
   // immediately to prevent leaks; all subsequent Vulkan calls would fail anyway.
   if (contextLost) {
@@ -754,7 +754,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
       vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
     }
     abandonPresents(request.presents);
-    return;
+    return false;
   }
 
   // Step 1: Non-blocking reclaim of any submissions whose fences have already signaled.
@@ -777,7 +777,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
       vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
     }
     abandonPresents(request.presents);
-    return;
+    return false;
   }
 
   // Step 4: Build VkSubmitInfo. Two independent semaphore mechanisms may be active:
@@ -895,7 +895,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
     failed.uploads = std::move(request.uploads);
     reclaimSubmission(failed);
     abandonPresents(request.presents);
-    return;
+    return false;
   }
 
   // Step 6b: On success — record the submission as in-flight. Resources will be reclaimed
@@ -960,6 +960,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
       }
     }
   }
+  return true;
 }
 
 void VulkanGPU::releaseAll(bool releaseGPU) {

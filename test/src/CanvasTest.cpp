@@ -965,8 +965,10 @@ TGFX_TEST(CanvasTest, FlushSemaphore) {
   auto surface = Surface::Make(context, 128, 128);
   auto canvas = surface->getCanvas();
   canvas->clear(Color::White());
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
   BackendSemaphore backendSemaphore = {};
-  context->flush(&backendSemaphore);
+  EXPECT_TRUE(context->submit(std::move(recording), true, &backendSemaphore));
   EXPECT_TRUE(backendSemaphore.isInitialized());
   auto semaphore = context->gpu()->importBackendSemaphore(backendSemaphore);
   EXPECT_TRUE(semaphore != nullptr);
