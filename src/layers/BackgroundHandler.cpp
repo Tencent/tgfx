@@ -648,7 +648,9 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   bool fromTile = false;
   ++tileBackdropReadProbe.styleDispatches;
   if (tileBackdrop.has_value()) {
-    fromTile = canvas->getSurface() == tileBackdrop->surface &&
+    // A tile that was captured for this frame reads every style from the snapshot: reading its own
+    // pixels on top of the capture would break the batching of the tile's draws once per style.
+    fromTile = !tileBackdrop->snapshotsCover && canvas->getSurface() == tileBackdrop->surface &&
                style->position() == LayerStylePosition::Below &&
                CanReadTileBackdrop(layer, tileBackdrop->globalRect, drawnBackdropBounds);
     // Whatever its source, the style's output ends up in the tile, where later styles sample it,
