@@ -17,6 +17,8 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/ProgramIRValidation.h"
+#include <set>
+#include <string>
 #include "gpu/SLType.h"
 
 namespace tgfx {
@@ -78,6 +80,77 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
   return true;
 }
 
+/// Whether the value reaches, through its expression tree, any value the caller marks as
+/// written. The walk spreads over the operands of every defining expression, so a header built
+/// from several layers of arithmetic still finds the local underneath it.
+bool ReachesWritten(const ProgramIR& program, ValueID value, const std::set<ValueID>& written,
+                    std::set<ValueID>* visited) {
+  if (value == INVALID_VALUE_ID || value >= program.values.size()) {
+    return false;
+  }
+  if (!visited->insert(value).second) {
+    return false;
+  }
+  if (written.count(value) != 0) {
+    return true;
+  }
+  const auto& irValue = program.values[value];
+  if (irValue.definingExpr == INVALID_EXPR_ID || irValue.definingExpr >= program.exprs.size()) {
+    return false;
+  }
+  for (const auto argument : ExprArgs(program.exprs[irValue.definingExpr])) {
+    if (ReachesWritten(program, argument, written, visited)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// The loop headers resolve once, before their loops open (the text route prints the operands
+/// into the for statement's own positions), so no header may reach a value its loop body
+/// writes: a header that read one would run a different number of iterations per backend,
+/// because the driver re-evaluates the printed header every iteration. The program is
+/// rejected here so the backends never get to disagree. A value written before the loop opens
+/// is free to reach the header, and a value the body writes is free inside the body.
+bool ValidateLoopHeaders(const ProgramIR& program, std::string* error) {
+  std::vector<size_t> openLoops = {};
+  for (size_t index = 0; index < program.statements.size(); ++index) {
+    const auto& statement = program.statements[index];
+    if (statement.kind == IRStatementKind::ForLoopBegin) {
+      openLoops.push_back(index);
+      continue;
+    }
+    if (statement.kind != IRStatementKind::ForLoopEnd || openLoops.empty()) {
+      continue;
+    }
+    const auto beginIndex = openLoops.back();
+    openLoops.pop_back();
+    // An inner loop's body lies inside the outer one's span, so its writes count as the outer
+    // body's too: an outer header may not reach what an inner body updates.
+    std::set<ValueID> written = {};
+    for (size_t body = beginIndex + 1; body < index; ++body) {
+      const auto& bodyStatement = program.statements[body];
+      if (bodyStatement.dst.base != INVALID_VALUE_ID) {
+        written.insert(bodyStatement.dst.base);
+      }
+    }
+    const auto& begin = program.statements[beginIndex];
+    const ValueID operands[] = {begin.loopInit, begin.loopBound, begin.loopStep};
+    for (const auto operand : operands) {
+      std::set<ValueID> visited = {};
+      if (!ReachesWritten(program, operand, written, &visited)) {
+        continue;
+      }
+      const auto& value = program.values[operand];
+      *error = "the loop header reads '" +
+               (value.debugName.empty() ? std::to_string(operand) : value.debugName) +
+               "' which the loop body writes, so the backends would run different iterations";
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
@@ -106,7 +179,10 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     *error = "the fragment stage never stores the color output";
     return false;
   }
-  return ValidateInterface(program.interface, error);
+  if (!ValidateInterface(program.interface, error)) {
+    return false;
+  }
+  return ValidateLoopHeaders(program, error);
 }
 
 }  // namespace tgfx

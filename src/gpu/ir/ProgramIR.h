@@ -348,7 +348,10 @@ struct IRStatement {
   ValueID src = INVALID_VALUE_ID;
   /// ForLoopBegin: init, bound (counter <= bound), step, and the counter value the body reads.
   /// The counter is one IR value, so its printed name lives on that value and no statement field
-  /// repeats it.
+  /// repeats it. The three header operands resolve once, before the loop opens — the text route
+  /// prints them into the for statement's own positions — so none of them may reach a value the
+  /// loop body writes: ValidateProgramIR rejects such a program, because the backends would
+  /// otherwise run a different number of iterations.
   ValueID loopInit = INVALID_VALUE_ID;
   ValueID loopBound = INVALID_VALUE_ID;
   ValueID loopStep = INVALID_VALUE_ID;
@@ -419,6 +422,11 @@ struct InterfaceIR {
 
 /// The backend-neutral program representation. Values are SSA, expressions only refer to earlier
 /// values, and statements preserve the FP tree's emission order.
+///
+/// An expression value that two or more statements read is evaluated once, at its first reader:
+/// the text route declares a local there and the SPIR-V route caches the instruction's result id.
+/// A later Assign to a value the expression read does not re-evaluate it, so an emission that
+/// wants a fresh reading builds a new expression instead.
 ///
 /// ProgramIRBuilder is the only producer: the default constructor is private and copying is
 /// deleted, so no caller can assemble a program whose SSA links, interface layout or statement
