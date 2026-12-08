@@ -1357,13 +1357,12 @@ TEST(ProgramIRTest, RejectsALoopHeaderThatReadsABodyWrittenValue) {
   builder.SetStage(ShaderStage::Fragment);
   const auto intZero = builder.CreateIntConstant(0);
   const auto intOne = builder.CreateIntConstant(1);
-  const auto count =
-      builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
+  const auto count = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
   ASSERT_NE(count, INVALID_VALUE_ID);
   const auto bound = builder.CreateBinary(IRBinaryOp::Add, count, intOne);
   ASSERT_NE(bound, INVALID_VALUE_ID);
-  const auto output = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                          "fragmentOutput");
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
   builder.MarkStageRole(output, IRStageRole::FragmentOutput);
   {
     ProgramIRBuilder::ForScope loop(&builder, intZero, bound, intOne, "index");
@@ -1385,21 +1384,18 @@ TEST(ProgramIRTest, AcceptsALoopHeaderThatReadsALocalWrittenBeforeTheLoop) {
   const auto intZero = builder.CreateIntConstant(0);
   const auto intOne = builder.CreateIntConstant(1);
   const auto intThree = builder.CreateIntConstant(3);
-  const auto count =
-      builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
+  const auto count = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
   const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
   ASSERT_NE(count, INVALID_VALUE_ID);
   builder.Assign({count, ""}, intThree);
   const auto bound = builder.CreateBinary(IRBinaryOp::Add, count, intOne);
   ASSERT_NE(bound, INVALID_VALUE_ID);
-  const auto output = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                          "fragmentOutput");
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
   builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  const auto white = builder.CreateConstruct(SLType::Float4,
-                                             {builder.CreateConstant(1.0f),
-                                              builder.CreateConstant(1.0f),
-                                              builder.CreateConstant(1.0f),
-                                              builder.CreateConstant(1.0f)});
+  const auto white = builder.CreateConstruct(
+      SLType::Float4, {builder.CreateConstant(1.0f), builder.CreateConstant(1.0f),
+                       builder.CreateConstant(1.0f), builder.CreateConstant(1.0f)});
   builder.Assign({sum, ""}, white);
   {
     ProgramIRBuilder::ForScope loop(&builder, intZero, bound, intOne, "index");
@@ -1417,13 +1413,12 @@ TEST(ProgramIRTest, RejectsAnOuterLoopHeaderThatReadsAnInnerWrittenValue) {
   builder.SetStage(ShaderStage::Fragment);
   const auto intZero = builder.CreateIntConstant(0);
   const auto intOne = builder.CreateIntConstant(1);
-  const auto count =
-      builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
+  const auto count = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
   ASSERT_NE(count, INVALID_VALUE_ID);
   const auto outerBound = builder.CreateBinary(IRBinaryOp::Add, count, intOne);
   ASSERT_NE(outerBound, INVALID_VALUE_ID);
-  const auto output = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                          "fragmentOutput");
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
   builder.MarkStageRole(output, IRStageRole::FragmentOutput);
   {
     ProgramIRBuilder::ForScope outer(&builder, intZero, outerBound, intOne, "outer");
