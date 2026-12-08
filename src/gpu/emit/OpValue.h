@@ -104,14 +104,23 @@ class Value {
     return id_ != INVALID_VALUE_ID;
   }
 
-  // Wraps an existing IR value; a type mismatch marks the program failed and returns the
-  // invalid handle.
+  // Wraps an existing IR value; a missing or mismatched value marks the program failed and
+  // returns the invalid handle. Each cause names itself: a missing id is the symptom of an
+  // earlier failure, and reporting it as a type mismatch hides the origin.
   static Value Make(ProgramIRBuilder* ir, ValueID id) {
-    if (ir == nullptr || id == INVALID_VALUE_ID || id >= ir->IR().values.size() ||
-        ir->IR().values[id].type != TagTraits<Tag>::kType) {
-      if (ir != nullptr) {
-        ir->MarkFailed("a typed value does not match its tag's SLType");
-      }
+    if (ir == nullptr) {
+      return Value();
+    }
+    if (id == INVALID_VALUE_ID) {
+      ir->MarkFailed("a typed value was created from a missing value");
+      return Value();
+    }
+    if (id >= ir->IR().values.size()) {
+      ir->MarkFailed("a typed value names an id outside the IR value table");
+      return Value();
+    }
+    if (ir->IR().values[id].type != TagTraits<Tag>::kType) {
+      ir->MarkFailed("a typed value does not match its tag's SLType");
       return Value();
     }
     return Value(ir, id);

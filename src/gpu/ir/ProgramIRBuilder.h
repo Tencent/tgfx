@@ -186,7 +186,9 @@ class ProgramIRBuilder {
   /// emission usually reports a symptom of the same cause, and overwriting it loses the origin.
   void MarkFailed(std::string error) {
     if (failure.empty()) {
-      failure = std::move(error);
+      // The processor on top of the stack names the emission the failure came from; a failure
+      // outside every processor scope keeps the bare reason.
+      failure = processorSuffix.empty() ? std::move(error) : processorSuffix + ": " + error;
     }
   }
 

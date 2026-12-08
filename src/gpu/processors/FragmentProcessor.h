@@ -269,8 +269,8 @@ class FragmentProcessor : public Processor {
   /**
    * The typed child emission: the child's processor scope, its coordinate and sampler slice, its
    * input alias and its output local all come from the context, and the returned value is the
-   * child's output. An invalid input handle keeps the parent's own input value, and the contract
-   * check runs when the child scope closes.
+   * child's output. An invalid input handle keeps the parent's own input value; the scope itself
+   * only pushes and pops the child's processor scope.
    */
   Value<Float4> emitChild(size_t childIndex, std::string debugName, ShaderCtx& ctx,
                           Value<Float4> inputColor = {}) const;

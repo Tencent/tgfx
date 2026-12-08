@@ -58,8 +58,8 @@ struct ConstructOperand<Value<Tag>> {
 };
 
 /// One emission's typed surface. A processor that reads its inputs through the accessors below and
-/// writes its outputs through out() / outColor() / outCoverage() names no value id, no type
-/// spelling and no IR enum: every concept of the IR layer stays behind this class.
+/// returns its color from emitCode() names no value id, no type spelling and no IR enum: every
+/// concept of the IR layer stays behind this class.
 ///
 /// The three stage roles share one class because they share every input shape: a fragment processor
 /// reads a coordinate, a geometry processor reads an attribute and an xfer processor reads a
@@ -367,8 +367,8 @@ class ShaderCtx {
   /// processor branches on Float2 versus Float3.
   Value<Float2> coord(size_t index) const;
 
-  /// The same projection as coord(), minted into a named local so a reader that samples through it
-  /// registers a defined value. The two are not interchangeable.
+  /// The same projection as coord(): both return one IR value, so the two names only record which
+  /// shape the caller expects.
   Value<Float2> perspCoord(size_t index) const;
 
   /// The coordinate a texture read samples at: the coordinate a parent supplies in place of this

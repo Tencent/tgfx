@@ -34,7 +34,7 @@ size_t MatrixDimensionOf(SLType type) {
 }
 
 std::string NumberOf(SLType type) {
-  return std::to_string(static_cast<int>(type));
+  return SLTypeName(type);
 }
 
 bool IsSampler(SLType type) {

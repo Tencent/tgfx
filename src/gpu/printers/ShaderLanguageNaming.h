@@ -35,7 +35,7 @@ namespace tgfx {
 inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
   // Rows follow the SLType declaration order and the columns the [GLSL, MSL, WGSL, HLSL] order:
   // a new language appends a column instead of a branch at every call site. The HLSL column
-  // matches the MSL spellings and is filled for the reserved D3D12 route.
+  // matches the MSL spellings and serves the D3D12 route.
   constexpr const char* kTypeSpellings[19][4] = {
       {nullptr, nullptr, nullptr, nullptr},  // Void
       {"float", "float", "f32", "float"},
@@ -215,8 +215,8 @@ inline const std::map<std::string, std::string>& MSLImplCallNames() {
 
 /// The language's spelling of an operator call name. Most symbols keep their GLSL name across
 /// the text languages; only the builtins a language spells differently translate here. The HLSL
-/// entries are reserved for the D3D12 route and no current consumer reaches them. An MSL
-/// function the translator renamed to its Impl form spells that way at the call site.
+/// entries serve the D3D12 route. An MSL function the translator renamed to its Impl form spells
+/// that way at the call site.
 inline const char* CallSymbolName(ShaderLibraryLanguage language, const char* glslSymbol) {
   if (glslSymbol == nullptr) {
     return nullptr;
@@ -253,8 +253,8 @@ inline const char* CallSymbolName(ShaderLibraryLanguage language, const char* gl
 
 /// The call-site arguments one sampler value expands to: GLSL keeps the single combined name
 /// while the languages that address the texture and the sampler state as two separate resources
-/// spell the pair. The MSL and HLSL entries are reserved: the MSL route still expands the
-/// printed text in its printer, and the D3D12 route does not exist yet.
+/// spell the pair. The MSL entry stays unused: the MSL route expands the printed text in its
+/// printer. The HLSL entry serves the D3D12 route.
 inline std::string SamplerCallArguments(ShaderLibraryLanguage language, const std::string& name) {
   switch (language) {
     case ShaderLibraryLanguage::WGSL:

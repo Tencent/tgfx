@@ -205,15 +205,9 @@ Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> stric
 }
 
 Value<Float2> ShaderCtx::coord(size_t index) const {
-  if (ir == nullptr || rawCoords == nullptr || index >= rawCoordCount) {
-    if (ir != nullptr) {
-      ir->ReportMissing("transformed coordinate");
-    }
-    return {};
-  }
-  // One projection implementation for both accessors: a Float2 passes through, a Float3
-  // divides by its w component and remembers the result.
-  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, rawCoords[index]));
+  // Both accessors land on one projection: a Float2 passes through, a Float3 divides by its w
+  // component and remembers the result. The two names only record which shape the caller expects.
+  return perspCoord(index);
 }
 
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {

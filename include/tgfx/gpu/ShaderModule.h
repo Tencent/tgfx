@@ -92,10 +92,10 @@ class ShaderModuleDescriptor {
   std::vector<uint8_t> binaryData;
 
   /**
-   * Uniform-block name to physical binding slot. The GLSL path collects this map automatically by
-   * scanning the source, so callers may leave it empty there. Every other format must fill it in:
-   * the binary artifacts and native text formats carry no parseable GLSL, and pipeline creation
-   * rejects a uniform block that the module cannot resolve by name.
+   * Uniform-block name to physical binding slot. A binary module must fill it in: the artifact
+   * carries no parseable source, and pipeline creation rejects a uniform block that the module
+   * cannot resolve. A GLSL source module may leave it empty — the block is bound by name at link
+   * time.
    * @param key    The uniform block name declared by the shader. The name must match the entry in
    *               RenderPipelineDescriptor::layout.uniformBlocks that feeds this block.
    * @param value  The physical slot the shader binds the block to: the descriptor set/binding for
