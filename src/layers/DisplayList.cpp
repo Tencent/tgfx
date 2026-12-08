@@ -846,6 +846,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   }
   auto phaseStart = std::chrono::steady_clock::now();
   auto tileTasks = invalidateTiles(dirtyRegions, GetViewportRect(surface, _contentOffset));
+  takeDeferredPatches(&tileTasks);
   tileBackdropProbe.invalMs = elapsedMs(phaseStart);
   phaseStart = std::chrono::steady_clock::now();
   std::vector<Rect> skippedRects = {};
@@ -866,7 +867,24 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     forceCaptureZoomScaleInt = _zoomScaleInt;
   }
   const auto tileStart = std::chrono::steady_clock::now();
-  auto dirtyRects = drawTileTasks(tileTasks, surface, zoomScale);
+  // A non-positive budget means no limit, so an overrun keeps the smallest positive one instead.
+  double budgetSeconds = 0.0;
+  if (_tileTimeBudget > 0.0f) {
+    const auto elapsed = std::chrono::duration<double>(tileStart - frameStart).count();
+    budgetSeconds = std::max(static_cast<double>(_tileTimeBudget) - elapsed, 1e-9);
+  }
+  std::vector<bool> drawn = {};
+  auto dirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetSeconds, &drawn);
+  const auto drawnCount = static_cast<size_t>(std::count(drawn.begin(), drawn.end(), true));
+  if (drawnCount < tileTasks.size()) {
+    // The cells the budget left keep showing whatever coarser level is still in the pool.
+    deferTileTasks(tileTasks, drawn);
+    skippedRects.clear();
+    screenTasks = collectDisplayTasks(surface, &skippedRects);
+  }
+  if (drawnCount < tileTasks.size() || !deferredPatches.empty()) {
+    hasZoomBlurTiles = true;
+  }
   tileBackdropProbe.tileMs = elapsedMs(tileStart);
   phaseStart = std::chrono::steady_clock::now();
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
@@ -921,16 +939,17 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
     capturedTasks.push_back(index);
   }
   tileBackdropProbe.preMs +=
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preStart).count();
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preStart)
+          .count();
   std::unique_ptr<BackgroundSnapshotMap> map = nullptr;
   if (!captureRects.empty()) {
     const auto captureStart = std::chrono::steady_clock::now();
     // Every task of this scale draws with the map, so the layer style sources it caches are
     // recorded against all task rects rather than the narrowed capture rects.
     map = captureBackgrounds(surface, captureRects, viewMatrix, taskRects);
-    tileBackdropProbe.captureMs += std::chrono::duration<double, std::milli>(
-                                       std::chrono::steady_clock::now() - captureStart)
-                                       .count();
+    tileBackdropProbe.captureMs +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - captureStart)
+            .count();
     tileBackdropProbe.capturedTasks += capturedTasks.size();
   } else {
     ++tileBackdropProbe.emptyGroups;
@@ -946,36 +965,66 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
 }
 
 std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTasks,
-                                             Surface* surface, float zoomScale) {
+                                             Surface* surface, float zoomScale,
+                                             double budgetSeconds, std::vector<bool>* drawn) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
   std::vector<bool> taskSnapshotCover(tileTasks.size(), false);
-  // One capture transform cannot serve two raster scales, so the tasks are grouped by scale, in the
-  // order their first task appears.
-  std::vector<std::pair<float, std::vector<size_t>>> groups = {};
+  drawn->assign(tileTasks.size(), false);
+  size_t drawnCount = 0;
+  TileBudget budget = {};
+  budget.deadline = std::chrono::steady_clock::now() +
+                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                        std::chrono::duration<double>(budgetSeconds));
+  // A frame with nothing drawn is never cut short, or the same first block would never finish.
+  auto timeExpired = [&]() { return budgetSeconds > 0.0 && drawnCount > 0 && budget.expired(); };
+  // One capture transform cannot serve two raster scales, so a group holds the tasks of one scale.
+  // While a budget is running, the tasks of one 2x2 block of cells form a group of their own, so the
+  // frame can stop between blocks. Without one, every task of a scale shares a capture, which is what
+  // lets the passes of that capture share their style outputs. Groups keep the order in which their
+  // first task appears.
+  const bool splitBlocks = budgetSeconds > 0.0;
+  struct TaskGroup {
+    float rasterScale = 1.0f;
+    int blockX = 0;
+    int blockY = 0;
+    std::vector<size_t> taskIndices = {};
+  };
+  std::vector<TaskGroup> groups = {};
   for (size_t i = 0; i < tileTasks.size(); ++i) {
+    const auto& tiles = tileTasks[i].getTiles();
+    auto blockX = 0;
+    auto blockY = 0;
+    if (splitBlocks && !tiles.empty()) {
+      blockX = FloatFloorToInt(static_cast<float>(tiles.front()->tileX) / 2.0f);
+      blockY = FloatFloorToInt(static_cast<float>(tiles.front()->tileY) / 2.0f);
+    }
     auto rasterScale = tileTasks[i].rasterScale();
     auto found = false;
     for (auto& group : groups) {
-      if (group.first == rasterScale) {
-        group.second.push_back(i);
+      if (group.rasterScale == rasterScale && group.blockX == blockX && group.blockY == blockY) {
+        group.taskIndices.push_back(i);
         found = true;
         break;
       }
     }
     if (!found) {
-      groups.push_back({rasterScale, {i}});
+      groups.push_back({rasterScale, blockX, blockY, {i}});
     }
   }
   for (const auto& group : groups) {
+    if (timeExpired()) {
+      break;
+    }
+    tileBudget = budgetSeconds > 0.0 ? &budget : nullptr;
     std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
     if (hasBackgroundStyle) {
-      snapshots = captureTaskBackgrounds(surface, tileTasks, group.second, group.first,
+      snapshots = captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale,
                                          &taskSnapshotCover);
     }
     tileBackdropProbe.groups++;
-    for (auto taskIndex : group.second) {
+    for (auto taskIndex : group.taskIndices) {
       const auto& task = tileTasks[taskIndex];
       int missingBackdrops = 0;
       auto hasContent =
@@ -1004,9 +1053,103 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       if (dirtyRect.intersect(surfaceRect)) {
         dirtyRects.emplace_back(dirtyRect);
       }
+      (*drawn)[taskIndex] = true;
+      ++drawnCount;
+    }
+    if (budget.borrowedCache) {
+      // Layers of this group drew subtree caches of other sizes, so its tiles show that instead of
+      // what their own scale needs. They are drawn again in a later frame.
+      budget.borrowedCache = false;
+      for (auto taskIndex : group.taskIndices) {
+        const auto& task = tileTasks[taskIndex];
+        for (const auto& tile : task.getTiles()) {
+          deferredPatches.emplace_back(tile, task.rasterScale());
+        }
+      }
     }
   }
+  tileBudget = nullptr;
   return dirtyRects;
+}
+
+void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
+                                 const std::vector<bool>& drawn) {
+  for (size_t i = 0; i < tileTasks.size(); ++i) {
+    if (drawn[i]) {
+      continue;
+    }
+    const auto& task = tileTasks[i];
+    if (!task.coversTiles()) {
+      // A patch keeps its tiles: they already hold content, so the cell shows it until the patch is
+      // drawn.
+      for (const auto& tile : task.getTiles()) {
+        deferredPatches.emplace_back(tile, task.rasterScale());
+      }
+      continue;
+    }
+    // A new tile holds nothing to show yet, so it goes back to the free list and its cell falls
+    // back to whatever coarser level is still cached.
+    for (auto& tile : task.getTiles()) {
+      if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, task.rasterScale()})) {
+        emptyTiles.push_back(std::move(recycled));
+      }
+    }
+  }
+}
+
+void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
+  auto patches = std::move(deferredPatches);
+  deferredPatches.clear();
+  for (auto& patch : patches) {
+    // A tile recycled since then, for a zoom change or an eviction, has no outdated content left.
+    if (tilePool->find({patch.first->tileX, patch.first->tileY, patch.second}) != patch.first) {
+      continue;
+    }
+    tileTasks->emplace_back(patch.first, _tileSize, patch.second);
+    // The task now owns a tile the pool lists, so a full redraw of it replaces the stale content.
+    tileTasks->back().getTiles().front()->rasterized = true;
+  }
+}
+
+std::vector<DrawTask> DisplayList::collectDisplayTasks(const Surface* surface,
+                                                       std::vector<Rect>* skippedRects) {
+  auto renderRect = GetViewportRect(surface, _contentOffset);
+  auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
+  renderRect = GetVisibleContentRect(renderRect, _root->renderBounds, zoomScale);
+  if (renderRect.isEmpty()) {
+    return {};
+  }
+  const auto tileSizeFloat = static_cast<float>(_tileSize);
+  const auto startX = FloatFloorToInt(renderRect.left / tileSizeFloat);
+  const auto startY = FloatFloorToInt(renderRect.top / tileSizeFloat);
+  const auto endX = FloatCeilToInt(renderRect.right / tileSizeFloat);
+  const auto endY = FloatCeilToInt(renderRect.bottom / tileSizeFloat);
+  if (startX >= endX || startY >= endY) {
+    return {};
+  }
+  std::vector<TreeLevelCoverage> coverages = {};
+  if (_tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0) {
+    coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
+                                     _tileSize, treeLevelCount);
+  }
+  std::vector<DrawTask> screenTasks = {};
+  for (auto tileY = startY; tileY < endY; ++tileY) {
+    for (auto tileX = startX; tileX < endX; ++tileX) {
+      TileKey key = {tileX, tileY, zoomScale};
+      auto gridRect = GetClippedGridRect({tileX, tileY}, _tileSize, renderRect);
+      if (auto tile = tilePool->find(key)) {
+        tilePool->touch(key);
+        screenTasks.emplace_back(tile, _tileSize, tile->getTileRect(_tileSize, &renderRect));
+      } else if (blankTiles->contains(key)) {
+        skippedRects->push_back(gridRect);
+      } else if (auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize)) {
+        AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
+      } else {
+        skippedRects->push_back(gridRect);
+      }
+    }
+  }
+  return screenTasks;
 }
 
 void DisplayList::checkTileCount(Surface* renderSurface) {
@@ -1899,6 +2042,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   args.renderRects = &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
+  args.tileBudget = tileBudget;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);
@@ -2242,6 +2386,7 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
+  args.tileBudget = tileBudget;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
   if (bgSource == nullptr) {
