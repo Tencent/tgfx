@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
+#include "gpu/ShaderDump.h"
 #if defined(__ANDROID__)
 #include <dlfcn.h>
 #endif
@@ -445,6 +446,7 @@ std::shared_ptr<Sampler> VulkanGPU::createSampler(const SamplerDescriptor& descr
 
 std::shared_ptr<ShaderModule> VulkanGPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   return VulkanShaderModule::Make(this, descriptor);
 }
 

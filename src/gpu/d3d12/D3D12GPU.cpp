@@ -33,6 +33,7 @@
 #include "D3D12ShaderModule.h"
 #include "D3D12Texture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderDump.h"
 
 namespace tgfx {
 
@@ -365,6 +366,7 @@ uint32_t D3D12GPU::MakeSamplerKey(const SamplerDescriptor& descriptor) {
 
 std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   ShaderCacheKey key = {};
   key.stage = static_cast<uint32_t>(descriptor.stage);
   key.format = static_cast<uint32_t>(descriptor.format);

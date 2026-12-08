@@ -27,6 +27,7 @@
 #include "MetalShaderModule.h"
 #include "MetalTexture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderDump.h"
 
 namespace tgfx {
 
@@ -134,6 +135,7 @@ uint32_t MetalGPU::MakeSamplerKey(const SamplerDescriptor& descriptor) {
 
 std::shared_ptr<ShaderModule> MetalGPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   @autoreleasepool {
     return MetalShaderModule::Make(this, descriptor);
   }

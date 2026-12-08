@@ -146,6 +146,9 @@ class GPU {
    * Vulkan, MSL text or a metallib for Metal, WGSL for WebGPU, and HLSL text or DXBC for D3D12.
    * tgfx does not translate between formats at runtime, so the same source cannot serve two
    * backends. Returns nullptr if the shader module creation fails.
+   *
+   * Every implementation begins with DumpShaderModule(descriptor), so TGFX_DUMP_SHADERS covers the
+   * modules the assembler builds and a user's RuntimeEffect alike on every backend.
    */
   virtual std::shared_ptr<ShaderModule> createShaderModule(
       const ShaderModuleDescriptor& descriptor) = 0;

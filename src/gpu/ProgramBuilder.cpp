@@ -22,7 +22,6 @@
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/ShaderDump.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
@@ -254,8 +253,6 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
       return nullptr;
     }
   }
-  DumpShaderStage(dialect.dumpName, ShaderStage::Vertex, dialect.dumpExtension, texts[0]);
-  DumpShaderStage(dialect.dumpName, ShaderStage::Fragment, dialect.dumpExtension, texts[1]);
   auto modules = makeStageModules(texts[0], texts[1], dialect);
   if (modules.first == nullptr || modules.second == nullptr) {
     return nullptr;

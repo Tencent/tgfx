@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #include <string>
+#include "tgfx/gpu/ShaderModule.h"
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
@@ -34,7 +35,14 @@ const char* ShaderDumpDirectory();
 void DumpShaderStage(const char* backend, ShaderStage stage, const char* extension,
                      const std::string& text);
 
-/// Writes one binary artifact (the linked SPIR-V module) as "<backend>_<index>.<extension>".
-void DumpShaderBinary(const char* backend, const char* extension, const void* data, size_t size);
+/// Writes one binary artifact (a linked SPIR-V module, a metallib or DXBC bytecode) as
+/// "<backend>_<index>_<stage>.<extension>".
+void DumpShaderBinary(const char* backend, ShaderStage stage, const char* extension,
+                      const void* data, size_t size);
+
+/// Writes the descriptor's payload under the backend and extension its format names. Every
+/// backend's createShaderModule calls this first, so the dump covers the modules the assembler
+/// builds and a user's RuntimeEffect alike.
+void DumpShaderModule(const ShaderModuleDescriptor& descriptor);
 
 }  // namespace tgfx

@@ -62,11 +62,54 @@ void DumpShaderStage(const char* backend, ShaderStage stage, const char* extensi
   WriteDumpFile(DumpPath(backend, stageName, extension), text.data(), text.size());
 }
 
-void DumpShaderBinary(const char* backend, const char* extension, const void* data, size_t size) {
+void DumpShaderBinary(const char* backend, ShaderStage stage, const char* extension,
+                      const void* data, size_t size) {
   if (ShaderDumpDirectory() == nullptr || data == nullptr || size == 0) {
     return;
   }
-  WriteDumpFile(DumpPath(backend, "", extension), data, size);
+  const char* stageName = stage == ShaderStage::Fragment ? "frag" : "vert";
+  WriteDumpFile(DumpPath(backend, stageName, extension), data, size);
+}
+
+void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
+  const char* backend = nullptr;
+  const char* extension = nullptr;
+  switch (descriptor.format) {
+    case ShaderCodeFormat::GLSL:
+      backend = "opengl";
+      extension = "glsl";
+      break;
+    case ShaderCodeFormat::SPIRV:
+      backend = "vulkan";
+      extension = "spv";
+      break;
+    case ShaderCodeFormat::MSL:
+      backend = "metal";
+      extension = "metal";
+      break;
+    case ShaderCodeFormat::METALLIB:
+      backend = "metal";
+      extension = "metallib";
+      break;
+    case ShaderCodeFormat::WGSL:
+      backend = "webgpu";
+      extension = "wgsl";
+      break;
+    case ShaderCodeFormat::HLSL:
+      backend = "d3d12";
+      extension = "hlsl";
+      break;
+    case ShaderCodeFormat::DXBC:
+      backend = "d3d12";
+      extension = "dxbc";
+      break;
+  }
+  if (!descriptor.binaryData.empty()) {
+    DumpShaderBinary(backend, descriptor.stage, extension, descriptor.binaryData.data(),
+                     descriptor.binaryData.size());
+    return;
+  }
+  DumpShaderStage(backend, descriptor.stage, extension, descriptor.code);
 }
 
 }  // namespace tgfx
