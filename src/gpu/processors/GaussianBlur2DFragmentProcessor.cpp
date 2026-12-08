@@ -64,8 +64,7 @@ void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   }
   const auto baseCoord = childCoord + p.Origin;
   // sum: the accumulator, a local with Load/Store semantics on both backends.
-  auto sum = ctx.namedLocal<Float4>("blur2DTapSum");
-  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
+  auto sum = ctx.namedLocal<Float4>("blur2DTapSum", ctx.zero());
   const auto intZero = ctx.constant(0);
   const auto intOne = ctx.constant(1);
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
@@ -86,7 +85,7 @@ void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
       const auto stepped = xStep + yStep;
       const auto tapCoord = baseCoord + stepped;
       const auto texel = emitChildAt(0, "blur2DTapChild", ctx, tapCoord);
-      const auto weight = ctx.splat<Float4>(weightX * weightY);
+      const auto weight = weightX * weightY;
       sum.assign(sum.value() + texel * weight);
     }
   }
