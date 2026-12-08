@@ -58,6 +58,9 @@ class ShaderLibraryBundle {
     VersionMismatch,
     Truncated,
     DigestMismatch,
+    /// A SPIR-V module does not start on a four-byte boundary. The Vulkan route reads those bytes
+    /// as uint32_t words in place, so such a bundle cannot be served.
+    BadAlignment,
   };
 
   bool valid() const {

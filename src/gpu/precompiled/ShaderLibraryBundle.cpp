@@ -98,6 +98,9 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
     _status = Status::Missing;
     return;
   }
+  // The SPIR-V section is read as uint32_t words in place. The generated array is declared
+  // alignas(4), so a base that is not word aligned means the generator lost that guarantee.
+  DEBUG_ASSERT(reinterpret_cast<uintptr_t>(data) % sizeof(uint32_t) == 0);
   if (size < SHADER_LIBRARY_BUNDLE_HEADER_SIZE) {
     _status = Status::Truncated;
     return;
@@ -172,6 +175,16 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
       if (!ok || sourceOffset > poolSize || sourceSize > poolSize - sourceOffset) {
         _sections.clear();
         _status = Status::Truncated;
+        return;
+      }
+      if (section.language == ShaderLibraryLanguage::SPIRV &&
+          (static_cast<size_t>(poolOffset) + sourceOffset) % sizeof(uint32_t) != 0) {
+        // The Vulkan route hands these bytes to the linker as uint32_t words without copying them;
+        // a module that does not start on a word boundary is a bundle the writer broke, not
+        // something to copy around.
+        DEBUG_ASSERT(false);
+        _sections.clear();
+        _status = Status::BadAlignment;
         return;
       }
       const char* name = FindString(data, poolOffset, poolSize, nameOffset, &ok);
@@ -261,6 +274,9 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
         break;
       case ShaderLibraryBundle::Status::DigestMismatch:
         reason = "does not match its own content digest, so it is stale or was edited by hand";
+        break;
+      case ShaderLibraryBundle::Status::BadAlignment:
+        reason = "carries a SPIR-V module that does not start on a word boundary";
         break;
       default:
         break;

@@ -31,12 +31,11 @@
 namespace tgfx {
 namespace {
 
-/// The linkable operator modules, decoded once per process into aligned word storage. The bundle
-/// packs the modules into one byte pool with no alignment promise, and the SPIR-V linker reads
-/// them as uint32_t words, so borrowing the pool directly is not well defined. Copying once keeps
-/// every program build on the same immutable words instead of moving the library per draw.
+/// The linkable operator modules, read in place from the bundle. The writer keeps every module on a
+/// four-byte boundary and the embedded array is declared alignas(4), so the bytes already are the
+/// uint32_t words the SPIR-V linker reads. Borrowing them keeps one copy of the SPIR-V section in
+/// the image instead of a second one on the heap for the process lifetime.
 struct OperatorModuleStore {
-  std::vector<std::vector<uint32_t>> words = {};
   OperatorBundle bundle = OperatorBundle({});
   /// The operators the manifest declares but the bundle carries no module for: the ones the offline
   /// build cannot export (an array parameter, an OpenGL-only sampler). Lowering a call to one of
@@ -60,13 +59,13 @@ const OperatorModuleStore& OperatorModules() {
         result.missing.push_back(desc->debugName);
         continue;
       }
-      std::vector<uint32_t> words(module.size / sizeof(uint32_t));
-      std::memcpy(words.data(), module.data, module.size);
-      result.words.push_back(std::move(words));
+      // The loader already refused a bundle whose modules are not word aligned, and the embedded
+      // array is alignas(4), so the module is read in place as the linker's word form.
+      DEBUG_ASSERT(reinterpret_cast<uintptr_t>(module.data) % sizeof(uint32_t) == 0);
       OperatorArtifact artifact = {};
       artifact.id = desc->id;
-      artifact.spirv = result.words.back().data();
-      artifact.spirvCount = result.words.back().size();
+      artifact.spirv = reinterpret_cast<const uint32_t*>(module.data);
+      artifact.spirvCount = module.size / sizeof(uint32_t);
       artifacts.push_back(std::move(artifact));
     }
     result.bundle = OperatorBundle(std::move(artifacts));
