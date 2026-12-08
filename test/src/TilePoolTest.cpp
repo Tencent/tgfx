@@ -1463,40 +1463,4 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomInLeavesDroppedBaseCellsToTheBudget) {
   EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_RED);
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, PinnedLevelsSurviveEviction) {
-  TilePool pool = {};
-  auto pinnedScale = GetTileRasterScale(7);
-  auto finerScale = GetTileRasterScale(5);
-  pool.insert(Key(0, pinnedScale), std::make_shared<Tile>());
-  pool.insert(Key(1, pinnedScale), std::make_shared<Tile>());
-  pool.insert(Key(0, finerScale), std::make_shared<Tile>());
-  pool.setPinnedMinLevel(7);
-  // Everything below the pinned level can go, the pinned tiles stay.
-  EXPECT_EQ(pool.evict(pool.size(), finerScale).size(), 1u);
-  EXPECT_EQ(CountTilesAtScale(&pool, pinnedScale), 2u);
-  pool.setPinnedMinLevel(1000);
-  EXPECT_EQ(pool.evict(pool.size(), finerScale).size(), 2u);
-  EXPECT_EQ(pool.size(), 0u);
-}
-
-TGFX_TEST_PRIVATE(TilePoolTest, DeepZoomReachesTheCoarsestLevels) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto surface = Surface::Make(context, 512, 512);
-  ASSERT_NE(surface, nullptr);
-  auto displayList = std::make_unique<DisplayList>();
-  displayList->setRenderMode(RenderMode::Tiled);
-  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
-  displayList->root()->addChild(MakeSolid(32768, 32768, Color::Red()));
-  // At 2% the window is level 5 to 8, which is two levels coarser than the fallback cap used to
-  // allow: those levels exist so a deep zoom-out keeps something to show.
-  displayList->setZoomScale(0.02f);
-  displayList->render(surface.get());
-  displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(7)}), nullptr));
-  EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_RED);
-}
-
 }  // namespace tgfx

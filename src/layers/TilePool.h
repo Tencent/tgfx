@@ -184,15 +184,6 @@ class TilePool {
   std::vector<std::shared_ptr<Tile>> evict(size_t count, float currentScale);
 
   /**
-   * Sets the coarsest tree level whose tiles eviction never removes; a level above the coarsest pins
-   * nothing. The three coarsest levels cost a page-sized rasterization each, so keeping them means a
-   * deep zoom-out finds them already drawn instead of paying for them again.
-   */
-  void setPinnedMinLevel(int level) {
-    pinnedMinLevel = level;
-  }
-
-  /**
    * Removes every tile and returns them.
    */
   std::vector<std::shared_ptr<Tile>> clear();
@@ -216,8 +207,6 @@ class TilePool {
 
   std::unordered_map<TileKey, Entry, TileKeyHash> entries = {};
   std::list<TileKey> lru = {};
-  // Tree levels at or above this one never leave the pool through eviction.
-  int pinnedMinLevel = std::numeric_limits<int>::max();
 
   void evictFromTail(size_t count, float currentScale, bool staleOnly,
                      std::vector<std::shared_ptr<Tile>>* tiles);

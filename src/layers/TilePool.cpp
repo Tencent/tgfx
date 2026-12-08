@@ -132,10 +132,6 @@ void TilePool::evictFromTail(size_t count, float currentScale, bool staleOnly,
     if (staleOnly && !IsStaleScale(iterator->rasterScale, currentScale)) {
       continue;
     }
-    int level = 0;
-    if (IsTileLevelScale(iterator->rasterScale, &level) && level >= pinnedMinLevel) {
-      continue;
-    }
     auto result = entries.find(*iterator);
     DEBUG_ASSERT(result != entries.end());
     if (result->second.tile.use_count() > 1) {

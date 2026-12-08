@@ -1338,9 +1338,6 @@ void DisplayList::checkTileCount(Surface* renderSurface) {
         width, height, total, gridDemand, treeLevelCount);
   }
   blankTiles->setMaxCount(BLANK_MARKS_PER_TILE * total);
-  // The three coarsest levels the window can reach each hold a page-sized rasterization, so they are
-  // pinned: a deep zoom-out then finds them instead of paying for them again on the way back.
-  tilePool->setPinnedMinLevel(maxTreeLevel() - 2);
 }
 
 std::vector<DrawTask> DisplayList::invalidateTiles(const std::vector<Rect>& dirtyRegions,

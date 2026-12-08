@@ -412,10 +412,9 @@ class DisplayList {
   int _maxTilesRefinedPerFrame = 5;
   float _tileBudgetTimeMs = 5.0f;
   int _tileBudgetRTSwitches = 250;
-  // Caps the coarsest fallback at level 8 (raster scale 1/256). The three coarsest levels stay in
-  // the pool once rasterized (TilePool::setPinnedMinLevel), so the page-sized work a very coarse
-  // level costs is paid once instead of on every zoom-out.
-  float _minFallbackScale = 0.00390625f;
+  // Caps the coarsest fallback at level 6 (raster scale 1/64). At the 3.125% minimum zoom this
+  // allows L+1, at 5.2% it allows L+2, and L+3 is never used below 12.5%.
+  float _minFallbackScale = 0.015625f;
   // Frames in a row that had optional tiles other than base tiles but drew none of them.
   int budgetStarveFrames = 0;
   // Last measured cost of a base tile by tree level: milliseconds and render target switches.
