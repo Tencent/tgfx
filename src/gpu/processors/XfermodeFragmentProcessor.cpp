@@ -92,8 +92,8 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromTwoProcessors
     return XpBlend##name##Op::Emit(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
 Value<Float4> EmitBlend(const ShaderCtx& ctx, BlendMode blendMode, Value<Float4> src,
                         Value<Float4> dst) {
-  const auto srcAlpha = src.aaaa();
-  const auto dstAlpha = dst.aaaa();
+  const auto srcAlpha = src.a();
+  const auto dstAlpha = dst.a();
   const auto dstSrcAlpha = dst * srcAlpha;
   const auto srcDstAlpha = src * dstAlpha;
   switch (blendMode) {
