@@ -54,6 +54,10 @@ static constexpr double BUDGET_MS_PER_FOOTPRINT = 0.3;
 static constexpr double BUDGET_RT_PER_FOOTPRINT = 14.0;
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
+// A stand-in more than this many times coarser than the screen reads as a colour blob next to the
+// sharp content around it, which looks worse than the background it replaces. The retained window's
+// own coarsest level is eight times coarser, so this stays close to the blur a fallback normally has.
+static constexpr float MAX_RESIDENT_OVERSAMPLE = 16.0f;
 
 static int ResidentLevel(const Rect& area, int tileSize);
 
@@ -475,6 +479,13 @@ static TreeLevelCoverage* FindAnyCoverage(std::vector<TreeLevelCoverage>* covera
   return coverage;
 }
 
+// Returns true when the resident level is too coarse for the zoom to show it, so neither the display
+// nor the rasterization should use it at this scale.
+static bool ResidentTooCoarse(int residentLevel, float zoomScale) {
+  return residentLevel >= 0 &&
+         zoomScale * MAX_RESIDENT_OVERSAMPLE < GetTileRasterScale(residentLevel);
+}
+
 // Looks up the resident level when the retained window does not reach it. A zoom-in leaves it out:
 // the levels the viewport just left are the sharper ones, and a blurry stand-in must not delay them.
 static std::vector<TreeLevelCoverage> CollectResidentCoverage(
@@ -482,6 +493,9 @@ static std::vector<TreeLevelCoverage> CollectResidentCoverage(
     float zoomScale, const Rect& renderRect, int tileSize, bool zoomingIn) {
   std::vector<TreeLevelCoverage> coverages = {};
   if (residentLevel < 0 || zoomingIn) {
+    return coverages;
+  }
+  if (ResidentTooCoarse(residentLevel, zoomScale)) {
     return coverages;
   }
   auto baseLevel = GetTileLevel(zoomScale);
@@ -1741,7 +1755,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         // that hold the whole page, so it is rasterized whatever the budget: one such frame ends the
         // background for every later zoom-out. A zoom-in keeps the sharper retained level instead.
         auto residentFilled = false;
-        if (!zoomingIn && residentLevel >= 0) {
+        if (!zoomingIn && residentLevel >= 0 && !ResidentTooCoarse(residentLevel, zoomScale)) {
           auto resident = BuildLevelCoverage(tilePool.get(), blankTiles.get(), residentLevel,
                                              zoomScale, renderRect, _tileSize);
           auto residentCells = CollectMissingTreeTiles(resident, uncoveredRects, _tileSize);
