@@ -1331,12 +1331,11 @@ TEST(ProgramIRTest, DescribesEverySLType) {
     EXPECT_EQ(&SLTypeInfoOf(info.type), &info);
     EXPECT_EQ(SLTypeComponentCount(info.type), info.components);
   }
-  // A body spells every numeric type except half; the shells spell every type but void.
+  // A body spells every numeric type, half included, once the precision prefix carries the
+  // narrowing on GLSL; the shells spell every type but void.
   for (const auto& info : kSLTypeInfos) {
     const bool numeric = info.family != TypeFamily::None;
-    const bool half = info.type == SLType::Half || info.type == SLType::Half2 ||
-                      info.type == SLType::Half3 || info.type == SLType::Half4;
-    EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric && !half)
+    EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric)
         << static_cast<int>(info.type);
     EXPECT_EQ(ShellTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr,
               info.type != SLType::Void)
@@ -1352,6 +1351,25 @@ TEST(ProgramIRTest, SwizzlesAHalfValueToItsFloatVector) {
   const auto selected = builder.CreateSwizzle(halfValue, "xy");
   ASSERT_NE(selected, INVALID_VALUE_ID);
   EXPECT_EQ(builder.IR().values[selected].type, SLType::Float2);
+}
+
+TEST(ProgramIRTest, DeclaresAHalfLocalTheBodyCanSpell) {
+  ProgramIRBuilder builder = {};
+  const auto half =
+      builder.CreateValue(SLType::Half2, Precision::High, IRValueKind::Local, "halfLocal");
+  ASSERT_NE(half, INVALID_VALUE_ID);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto pair = builder.CreateConstruct(SLType::Half2, {zero, zero});
+  ASSERT_NE(pair, INVALID_VALUE_ID);
+  builder.Assign({half}, pair);
+  ASSERT_FALSE(builder.Failed());
+
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  // GLSL has no half type, so the local keeps its declaration under the precision prefix; the
+  // other languages spell the half type directly. The one-scalar constructor prints in its splat
+  // form, the shape the type rules admit.
+  EXPECT_NE(body.find("highp vec2 halfLocal = vec2(0.0);\n"), std::string::npos) << body;
 }
 
 TEST(ProgramIRTest, RejectsAStageSwitchInsideALoop) {

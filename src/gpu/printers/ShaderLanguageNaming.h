@@ -29,9 +29,9 @@
 
 namespace tgfx {
 
-/// The language's spelling of a value type. Null for the types a body cannot declare (samplers,
-/// half precision, void): the statement printer treats those as "this program is not printable
-/// here" and the stage shells spell them through their own tables.
+/// The language's spelling of a value type. Null for the types a body cannot declare (samplers and
+/// void): the statement printer treats those as "this program is not printable here" and the stage
+/// shells spell them through their own tables.
 inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
   // Rows follow the SLType declaration order and the columns the [GLSL, MSL, WGSL, HLSL] order:
   // a new language appends a column instead of a branch at every call site. The HLSL column
@@ -45,10 +45,13 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
       {"mat2", "float2x2", "mat2x2<f32>", "float2x2"},
       {"mat3", "float3x3", "mat3x3<f32>", "float3x3"},
       {"mat4", "float4x4", "mat4x4<f32>", "float4x4"},
-      {nullptr, nullptr, nullptr, nullptr},  // Half: the shells declare it, a body does not
-      {nullptr, nullptr, nullptr, nullptr},  // Half2
-      {nullptr, nullptr, nullptr, nullptr},  // Half3
-      {nullptr, nullptr, nullptr, nullptr},  // Half4
+      // A half value is a real local: it selects into the float vector of its width, so a body
+      // declares it like any other. GLSL has no half type, so the declaration's precision prefix
+      // carries the narrowing there while MSL and HLSL spell it directly.
+      {"float", "half", "f32", "half"},  // Half
+      {"vec2", "half2", "vec2<f32>", "half2"},
+      {"vec3", "half3", "vec3<f32>", "half3"},
+      {"vec4", "half4", "vec4<f32>", "half4"},
       {"int", "int", "i32", "int"},
       {"ivec2", "int2", "vec2<i32>", "int2"},
       {"ivec3", "int3", "vec3<i32>", "int3"},
@@ -102,8 +105,8 @@ inline const char* ValueBuiltinName(ShaderLibraryLanguage language, IRBuiltin bu
 }
 
 /// The language's spelling of a type a stage shell declares. The arithmetic types come from the
-/// table above; the rows below cover half precision and the sampler textures, which only a shell
-/// declares (a body cannot declare them, so ValueTypeName reports null for them).
+/// table above; the rows below cover half precision and the sampler textures. A sampler is
+/// shell-only, but a half value is not, so both tables spell it.
 inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
   constexpr const char* kShellSpellings[7][4] = {
       {"float", "half", "f32", "half"},
