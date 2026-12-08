@@ -588,8 +588,10 @@ void ShaderCtx::ChildScope::VerifyChildDefined() const {
                                      ? program.values[ValueAccess::Id(output_)].debugName
                                      : std::string();
   const std::string childName = childProcessor_ != nullptr ? childProcessor_->name() : "?";
-  LOGE("IRContract: child %zu '%s' never defines its output '%s' (id=%u)", childIndex_,
-       childName.c_str(), outputName.c_str(), ValueAccess::Id(output_));
+  // A child that returns without defining its output printed a body that reads a value nothing
+  // writes, so the program fails instead of drawing that body.
+  child_.fail("child " + std::to_string(childIndex_) + " '" + childName +
+              "' never defines its output '" + outputName + "'");
 }
 
 size_t ShaderCtx::markStatements() const {
@@ -600,12 +602,25 @@ bool ShaderCtx::isDefinedSince(size_t mark, ValueID value) const {
   if (ir == nullptr || value == INVALID_VALUE_ID) {
     return false;
   }
-  const auto& ir = this->ir->IR();
-  for (size_t index = mark; index < ir.statements.size(); ++index) {
-    const auto& statement = ir.statements[index];
-    if ((statement.kind == IRStatementKind::Assign ||
-         statement.kind == IRStatementKind::StoreOutput) &&
-        statement.dst.base == value) {
+  const auto& program = ir->IR();
+  // Only a write outside every loop defines the value: a store inside a loop that runs zero times
+  // leaves its reader holding a value nothing wrote.
+  int depth = 0;
+  for (size_t index = mark; index < program.statements.size(); ++index) {
+    const auto& statement = program.statements[index];
+    if (statement.kind == IRStatementKind::ForLoopEnd) {
+      --depth;
+      continue;
+    }
+    if (statement.kind == IRStatementKind::ForLoopBegin) {
+      ++depth;
+      continue;
+    }
+    if (depth != 0 || statement.dst.base != value) {
+      continue;
+    }
+    if (statement.kind == IRStatementKind::Assign ||
+        statement.kind == IRStatementKind::StoreOutput) {
       return true;
     }
   }
