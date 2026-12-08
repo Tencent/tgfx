@@ -45,6 +45,8 @@ struct TilePerfFrameInfo {
   int surfaceWidth = 0;
   int surfaceHeight = 0;
   int tileSize = 0;
+  // The level of the resident tiles, or -1 when there are none.
+  int residentLevel = -1;
   double captureMs = 0.0;
   double tilesMs = 0.0;
 };

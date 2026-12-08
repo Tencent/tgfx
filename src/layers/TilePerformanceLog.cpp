@@ -218,15 +218,15 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   const auto tasks = frame.required + frame.gridPicked + frame.basePicked + frame.treePicked;
   LOGI(
       "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
-      "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
+      "rt=%u/%d starve=%d res=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
       "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
       static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
       info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
-      info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
-      frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
-      frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs);
+      info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames,
+      info.residentLevel, tasks, frame.required, frame.reqBase, frame.reqGrid, frame.reqTree,
+      frame.gridDrawn, frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn,
+      frame.treePicked, frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs);
   frame.active = false;
 }
 

@@ -1025,6 +1025,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     info.surfaceWidth = surface->width();
     info.surfaceHeight = surface->height();
     info.tileSize = _tileSize;
+    info.residentLevel = residentLevel;
     info.captureMs = captureMs;
     info.tilesMs = tilesMs;
     TilePerformanceLog::EndFrame(info);
@@ -1719,8 +1720,24 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
       // keeps the background under the ones it skips.
       if (!uncoveredRects.empty()) {
+        // The resident level is the last content those cells can show, and it is a handful of tiles
+        // that hold the whole page, so it is rasterized whatever the budget: one such frame ends the
+        // background for every later zoom-out. A zoom-in keeps the sharper retained level instead.
+        auto residentFilled = false;
+        if (!zoomingIn && residentLevel >= 0) {
+          auto resident = BuildLevelCoverage(tilePool.get(), blankTiles.get(), residentLevel,
+                                             zoomScale, renderRect, _tileSize);
+          auto residentCells = CollectMissingTreeTiles(resident, uncoveredRects, _tileSize);
+          if (!residentCells.empty()) {
+            rasterizeTreeTiles(surface, residentCells, &resident, tileTasks, false, true);
+            // The frame shows what it just built: the coverage collected before it was missing.
+            residentCoverages.push_back(std::move(resident));
+            residentFilled = true;
+          }
+        }
         auto& coarsest = coverages.back();
-        auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
+        auto cells = residentFilled ? std::vector<std::pair<int, int>>()
+                                    : CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
         // On a zoom-in the coarsest level is the only content those cells can show this frame, so it
         // is drawn regardless of the budget, the way Figma's mandatory first pass always draws its
         // coarsest fallback. A cell the last frame dropped is left to the budget again: it showed
