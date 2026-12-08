@@ -24,7 +24,6 @@
 #include <string>
 #include <string_view>
 #include "GeneratedOps.gen.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/Blur1DFragmentProcessor.h"
 #include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/TextureEffect.h"
@@ -89,9 +88,9 @@ static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
 Value<Float1> EmitKernelWeight(const ShaderCtx& ctx,
                                const std::array<Value<Float4>, TapKernelSlotCount>& slots,
                                Value<Float1> offset) {
-  return KernelWeightOp::Emit(
-      ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5], slots[6], slots[7], slots[8],
-      slots[9], slots[10], slots[11], slots[12], slots[13], slots[14], slots[15], slots[16], offset);
+  return KernelWeightOp::Emit(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
+                              slots[6], slots[7], slots[8], slots[9], slots[10], slots[11],
+                              slots[12], slots[13], slots[14], slots[15], slots[16], offset);
 }
 }  // namespace
 

@@ -103,10 +103,10 @@ TEST(ProgramIRTest, ReadsALocalAtThePointTheReadWasWritten) {
   ASSERT_EQ(statements.size(), 4u);
   EXPECT_EQ(statements[0].src, ValueAccess::Id(white));
   EXPECT_EQ(statements[1].dst.base, ValueAccess::Id(before));
-  EXPECT_EQ(statements[1].src, ValueAccess::Id(slot.value()));
+  EXPECT_EQ(statements[1].src, ValueAccess::Id(slot.handle()));
   EXPECT_EQ(statements[2].src, ValueAccess::Id(gray));
   EXPECT_EQ(statements[3].dst.base, ValueAccess::Id(after));
-  EXPECT_EQ(statements[3].src, ValueAccess::Id(slot.value()));
+  EXPECT_EQ(statements[3].src, ValueAccess::Id(slot.handle()));
 }
 
 TEST(ProgramIRTest, KeepsFloatConstantsAsBits) {

@@ -21,7 +21,6 @@
 #include <cstdio>
 #include "GeneratedOps.gen.h"
 #include "core/utils/MathExtra.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

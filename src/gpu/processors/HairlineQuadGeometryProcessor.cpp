@@ -19,8 +19,6 @@
 #include "HairlineQuadGeometryProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {

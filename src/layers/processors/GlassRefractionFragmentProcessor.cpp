@@ -19,7 +19,6 @@
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
 #include <cmath>
 #include "GeneratedOps.gen.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 #include "gpu/resources/TextureView.h"
 #include "layers/processors/GlassShapeGeometryFragmentProcessor.h"

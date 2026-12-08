@@ -18,7 +18,6 @@
 
 #include "gpu/processors/ConstColorProcessor.h"
 #include "GeneratedOps.gen.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

@@ -19,7 +19,6 @@
 #include "layers/processors/GlassShapeGeometryFragmentProcessor.h"
 #include <cmath>
 #include "GeneratedOps.gen.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {

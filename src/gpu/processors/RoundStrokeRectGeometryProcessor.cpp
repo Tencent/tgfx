@@ -19,8 +19,6 @@
 #include "RoundStrokeRectGeometryProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

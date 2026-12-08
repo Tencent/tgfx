@@ -20,7 +20,6 @@
 #include "GeneratedOps.gen.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/ConicGradientLayout.h"
 #include "gpu/processors/DiamondGradientLayout.h"
 #include "gpu/processors/DualIntervalGradientColorizer.h"

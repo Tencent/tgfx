@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 #include "ColorSpaceXformHelper.h"
 #include <array>
-#include "gpu/emit/ProgramIREmit.h"
 namespace tgfx {
 
 void ColorSpaceXformHelper::emitCode(const ColorSpaceXformSteps* colorSpaceXform,

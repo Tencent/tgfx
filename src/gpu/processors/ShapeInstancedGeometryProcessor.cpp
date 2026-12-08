@@ -17,8 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ShapeInstancedGeometryProcessor.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

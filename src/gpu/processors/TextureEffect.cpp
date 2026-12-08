@@ -25,7 +25,6 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ShaderBuilder.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {

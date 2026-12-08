@@ -18,7 +18,6 @@
 
 #include "AlphaThresholdFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

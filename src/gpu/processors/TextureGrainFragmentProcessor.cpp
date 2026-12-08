@@ -19,7 +19,6 @@
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/emit/OpValue.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

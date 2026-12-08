@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPrinter.h"
-#include "gpu/ShaderCaps.h"
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
@@ -108,9 +108,8 @@ std::string ArrayTypeName(SLType type, uint32_t count) {
 
 void AppendLocalDeclaration(std::string* out, const char* indent, const char* name, SLType type,
                             Precision precision, const char* initializer) {
-  StageText::AppendParts(
-      out, {indent, ValuePrecisionPrefix(kLanguage, precision), ShellTypeName(kLanguage, type),
-            " ", name});
+  StageText::AppendParts(out, {indent, ValuePrecisionPrefix(kLanguage, precision),
+                               ShellTypeName(kLanguage, type), " ", name});
   if (initializer == nullptr) {
     return;
   }
@@ -123,7 +122,6 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.language = kLanguage;
   dialect.format = ShaderCodeFormat::GLSL;
   dialect.attributeBinding = AttributeBinding::ByName;
-  dialect.fragmentOnlyLibrary = true;
   dialect.dumpName = "opengl";
   dialect.dumpExtension = "glsl";
   dialect.indent = "  ";
@@ -170,8 +168,8 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   std::string uniforms = {};
   StageText::AppendUniformBlock(&uniforms, dialect, blockName, -1, declarations.uniforms);
   for (const auto& sampler : declarations.samplers) {
-    AppendGlobal(&uniforms, dialect, sampler.name, sampler.type,
-                 ShaderVar::TypeModifier::Uniform, inputs.stage);
+    AppendGlobal(&uniforms, dialect, sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform,
+                 inputs.stage);
   }
   std::string inputText = {};
   std::string outputText = {};
@@ -186,10 +184,10 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   // A varying is an output of the vertex stage and an input of the fragment stage.
   std::string& varyingText = isVertex ? outputText : inputText;
   for (const auto& varying : declarations.varyings) {
-    AppendGlobal(&varyingText, dialect, varying.name, varying.type,
-                 varying.flat ? ShaderVar::TypeModifier::FlatVarying
-                              : ShaderVar::TypeModifier::Varying,
-                 inputs.stage);
+    AppendGlobal(
+        &varyingText, dialect, varying.name, varying.type,
+        varying.flat ? ShaderVar::TypeModifier::FlatVarying : ShaderVar::TypeModifier::Varying,
+        inputs.stage);
   }
 
   std::string out = {};

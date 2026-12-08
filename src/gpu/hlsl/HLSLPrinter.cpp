@@ -54,8 +54,8 @@ std::string PackOffset(const UniformIR& uniform) {
 }
 
 void AppendUniformBlockOpen(std::string* out, const char* blockName, int slot) {
-  StageText::AppendParts(out, {"cbuffer ", blockName, " : register(b", std::to_string(slot),
-                               ") {\n"});
+  StageText::AppendParts(out,
+                         {"cbuffer ", blockName, " : register(b", std::to_string(slot), ") {\n"});
 }
 
 void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
@@ -99,7 +99,6 @@ TextDialect MakeDialect() {
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;
   dialect.attributeBinding = AttributeBinding::ByLocation;
-  dialect.fragmentOnlyLibrary = true;
   dialect.dumpName = "d3d12";
   dialect.dumpExtension = "hlsl";
   dialect.indent = "    ";
@@ -164,9 +163,9 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   StageText::AppendUniformBlock(&out, dialect, blockName, blockRegister, uniforms);
   for (const auto& sampler : samplers) {
     const auto slot = std::to_string(sampler.binding);
-    StageText::AppendParts(&out, {"Texture2D<float4> ", sampler.name, " : register(t", slot,
-                                  ");\nSamplerState ", sampler.name, "_sampler : register(s",
-                                  slot, ");\n"});
+    StageText::AppendParts(
+        &out, {"Texture2D<float4> ", sampler.name, " : register(t", slot, ");\nSamplerState ",
+               sampler.name, "_sampler : register(s", slot, ");\n"});
   }
   if (!samplers.empty()) {
     out.append("\n");
@@ -177,9 +176,8 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
       for (const auto& attribute : declarations.attributes) {
         // The input layout numbers the slots by the attribute's shader location, which is the
         // dense per-vertex-then-per-instance order the pipeline descriptor carries.
-        StageText::AppendParts(&out, {dialect.indent, TypeName(attribute.type), " ",
-                                      attribute.name, " : TEXCOORD",
-                                      std::to_string(attribute.location), ";\n"});
+        StageText::AppendParts(&out, {dialect.indent, TypeName(attribute.type), " ", attribute.name,
+                                      " : TEXCOORD", std::to_string(attribute.location), ";\n"});
       }
       out.append("};\n\n");
     }

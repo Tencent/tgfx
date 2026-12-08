@@ -19,7 +19,6 @@
 #include "gpu/processors/LumaFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "core/utils/ColorSpaceHelper.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

@@ -22,7 +22,6 @@
 #include "ProgramInfo.h"
 #include "ShaderBuilder.h"
 #include "UniformData.h"
-#include "VaryingHandler.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
@@ -87,10 +86,6 @@ class ProgramBuilder {
   }
   Swizzle samplerSwizzle(SamplerHandle handle) const {
     return samplerSwizzles[handle.toIndex()];
-  }
-
-  VaryingHandler* varyingHandler() {
-    return &_varyingHandler;
   }
 
   ShaderBuilder* vertexShaderBuilder() {
@@ -173,7 +168,6 @@ class ProgramBuilder {
   std::shared_ptr<Program> finalizeVulkanIR();
 
   BackendProgramConfig backendConfig = {};
-  VaryingHandler _varyingHandler;
   ShaderBuilder _vertexBuilder;
   FragmentShaderBuilder _fragBuilder;
 

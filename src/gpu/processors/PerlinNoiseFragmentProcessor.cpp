@@ -21,7 +21,6 @@
 #include <cstring>
 #include "GeneratedOps.gen.h"
 #include "core/shaders/PerlinNoiseShader.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
@@ -113,9 +112,9 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
 
 Value<Float4> PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  return PerlinNoiseKernelOp::Emit(ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot),
-                                    ctx.coord(0), p.baseFrequency, p.stitchData, numOctaves,
-                                    static_cast<int>(noiseType), stitchTiles);
+  return PerlinNoiseKernelOp::Emit(
+      ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot), ctx.coord(0),
+      p.baseFrequency, p.stitchData, numOctaves, static_cast<int>(noiseType), stitchTiles);
 }
 
 void PerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

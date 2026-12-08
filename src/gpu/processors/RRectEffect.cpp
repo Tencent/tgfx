@@ -19,7 +19,6 @@
 #include "RRectEffect.h"
 #include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

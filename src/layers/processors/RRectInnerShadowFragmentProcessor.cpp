@@ -20,7 +20,6 @@
 #include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 #include "layers/processors/ShapeBlurFunctions.h"
 

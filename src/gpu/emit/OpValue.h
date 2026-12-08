@@ -557,8 +557,9 @@ class Local {
   }
 
   /// The slot handle itself. It names storage, not a reading: passing it where a value is expected
-  /// makes the consumer read the slot when it runs, so prefer read().
-  Value<Tag> value() const {
+  /// makes the consumer read the slot when it runs, so prefer read(). The two callers that need the
+  /// storage identity are the ones that alias a child's input and the ones that write it.
+  Value<Tag> handle() const {
     return value_;
   }
 

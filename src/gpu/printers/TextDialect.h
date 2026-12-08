@@ -63,6 +63,14 @@ namespace tgfx {
 /// dense location/semantic convention).
 enum class AttributeBinding { ByName, ByLocation };
 
+/// How the operator library reaches the two shells.
+enum class LibraryPlacement : uint8_t {
+  /// Each stage's shell carries the operators that stage calls.
+  PerStage,
+  /// One library text reaches both shells, because the target language compiles a single module.
+  Shared,
+};
+
 /// Everything one text language needs apart from the shared structure: the module facts, the stage
 /// targets and the spelling hooks. A new text backend adds one instance and never a branch.
 struct TextDialect {
@@ -73,9 +81,15 @@ struct TextDialect {
   /// leaves that stage's slot unreported.
   int uniformSlots[2] = {-1, -1};
   AttributeBinding attributeBinding = AttributeBinding::ByName;
-  /// Whether the operator library belongs to the fragment stage alone. GLSL, MSL and HLSL place it
-  /// before the fragment entry point; WGSL embeds one text in both stage shells.
-  bool fragmentOnlyLibrary = true;
+  /// Where the operator library lands. GLSL, MSL and HLSL build one library per stage; WGSL
+  /// compiles a single module and embeds the same text in both shells.
+  LibraryPlacement libraryPlacement = LibraryPlacement::PerStage;
+  /// Whether the language needs a fixed prelude ahead of the operators, independent of where the
+  /// operators land.
+  bool needsSupportPrelude = false;
+  /// Whether the language's texture reader handles 2D samplers only. A dialect with this set
+  /// rejects an external or rectangle read rather than sampling it as a 2D texture.
+  bool texture2DOnly = false;
   /// The file prefix and extension of a dump: "<dumpName>_<index>_<stage>.<dumpExtension>".
   const char* dumpName = "";
   const char* dumpExtension = "";
@@ -123,8 +137,8 @@ struct TextDialect {
   /// empty string, and the caller appends the expression) or in the initializer itself (the
   /// zeroed local of a shell); with nullptr the declaration has none. The caller appends ";\n".
   void (*appendLocalDeclaration)(std::string* out, const char* indent, const char* name,
-                                 SLType type, Precision precision, const char* initializer) =
-      nullptr;
+                                 SLType type, Precision precision,
+                                 const char* initializer) = nullptr;
 };
 
 /// What a stage shell receives: the stage, the interface it declares, the texts it embeds and the
@@ -132,8 +146,8 @@ struct TextDialect {
 struct StageShellInputs {
   ShaderStage stage = ShaderStage::Vertex;
   const InterfaceIR* interface = nullptr;
-  /// The operator library text. A dialect with fragmentOnlyLibrary hands it to the fragment shell
-  /// alone; WGSL hands it to both.
+  /// The operator library text. A PerStage dialect hands it to the fragment shell alone; a Shared
+  /// dialect hands it to both.
   std::string_view functions;
   /// The statements the body printer produced for this stage, without the closing brace.
   std::string_view body;

@@ -19,7 +19,6 @@
 #include "ColorSpaceXFormEffect.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/ColorSpaceXformHelper.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 
@@ -65,21 +64,14 @@ Value<Float4> ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
   // The IR form of the same call: the disabled stages pass the identity value the text route
   // spells as a literal, and the flags mask keeps the function from reading them.
   const auto color = InputColor(ctx);
-  const auto srcTF0 = helper.applySrcTF() ? helper.srcTFUniform0()
-                                          : ctx.zero();
-  const auto srcTF1 = helper.applySrcTF() ? helper.srcTFUniform1()
-                                          : ctx.zero();
-  const auto srcOOTF = helper.applySrcOOTF() ? helper.srcOOTFUniform()
-                                             : ctx.zero();
-  const auto gamutXform = helper.applyGamutXform()
-                              ? helper.gamutXformUniform()
-                              : ctx.identityMatrix();
-  const auto dstOOTF = helper.applyDstOOTF() ? helper.dstOOTFUniform()
-                                             : ctx.zero();
-  const auto dstTF0 = helper.applyDstTF() ? helper.dstTFUniform0()
-                                          : ctx.zero();
-  const auto dstTF1 = helper.applyDstTF() ? helper.dstTFUniform1()
-                                          : ctx.zero();
+  const auto srcTF0 = helper.applySrcTF() ? helper.srcTFUniform0() : ctx.zero();
+  const auto srcTF1 = helper.applySrcTF() ? helper.srcTFUniform1() : ctx.zero();
+  const auto srcOOTF = helper.applySrcOOTF() ? helper.srcOOTFUniform() : ctx.zero();
+  const auto gamutXform =
+      helper.applyGamutXform() ? helper.gamutXformUniform() : ctx.identityMatrix();
+  const auto dstOOTF = helper.applyDstOOTF() ? helper.dstOOTFUniform() : ctx.zero();
+  const auto dstTF0 = helper.applyDstTF() ? helper.dstTFUniform0() : ctx.zero();
+  const auto dstTF1 = helper.applyDstTF() ? helper.dstTFUniform1() : ctx.zero();
   const auto result = ColorSpaceXformOp::Emit(ctx, color, static_cast<int>(flags), srcTF0, srcTF1,
                                               static_cast<int>(srcTFType), srcOOTF, gamutXform,
                                               dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType));

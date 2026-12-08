@@ -20,7 +20,6 @@
 #include <algorithm>
 #include "GeneratedOps.gen.h"
 #include "gpu/UniformData.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/TextureEffect.h"
 

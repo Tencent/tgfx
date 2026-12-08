@@ -48,13 +48,16 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
                                 std::string* vertexBody, std::string* fragmentBody,
                                 std::string* functions, std::string* vertexFunctions) {
   builder->finalizeShaders();
-  std::set<std::string> emitted = {};
+  // Each shell owns its own de-duplication: the same helper may be needed by both stages, and its
+  // text has to appear in both modules.
+  std::set<std::string> emittedFunctions = {};
+  std::set<std::string> emittedVertexFunctions = {};
   std::set<const char*> notedOperators = {};
   std::vector<std::string> operatorNotes = {};
-  const bool embedsLibrary = !dialect.fragmentOnlyLibrary;
-  if (embedsLibrary) {
-    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__", &emitted,
-                                                   functions)) {
+  const bool sharesLibrary = dialect.libraryPlacement == LibraryPlacement::Shared;
+  if (dialect.needsSupportPrelude) {
+    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__",
+                                                   &emittedFunctions, functions)) {
       LOGE("ProgramAssembler: the WGSL section carries no support prelude");
       return false;
     }
@@ -64,10 +67,10 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     bool vertexStage = false;
     const auto* sample = ExprData<SampleData>(expr);
     if (sample != nullptr) {
-      if (embedsLibrary) {
-        // The WGSL section carries one reader for 2D textures only. An external or rect sampler
-        // has no WGSL spelling in this backend, and reading it as a 2D texture would silently
-        // sample the wrong data, so the program fails instead of drawing with wrong pixels.
+      if (dialect.texture2DOnly) {
+        // The section carries one reader for 2D textures only. An external or rect sampler has no
+        // spelling in this backend, and reading it as a 2D texture would silently sample the wrong
+        // data, so the program fails instead of drawing with wrong pixels.
         const auto samplerType = sample->samplerType;
         if (samplerType == SLType::TextureExternalSampler ||
             samplerType == SLType::Texture2DRectSampler) {
@@ -110,16 +113,18 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     // The body comes from the section of the target language: a Metal or Direct3D shader must
     // never carry the GLSL text the bundle also stores.
     std::string functionText = {};
-    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, symbol, &emitted,
+    std::string* target = sharesLibrary || !vertexStage ? functions : vertexFunctions;
+    std::set<std::string>* emitted =
+        sharesLibrary || !vertexStage ? &emittedFunctions : &emittedVertexFunctions;
+    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, symbol, emitted,
                                                    &functionText)) {
       LOGE("ProgramAssembler: the %u section is missing '%s'",
            static_cast<unsigned>(dialect.language), symbol);
       return false;
     }
     if (!functionText.empty()) {
-      // One embedded library goes to both shells; otherwise the vertex stage's operators travel
-      // to the vertex shell alone and everything else to the fragment shell.
-      std::string* target = embedsLibrary || !vertexStage ? functions : vertexFunctions;
+      // A shared library goes to both shells; otherwise the vertex stage's operators travel to the
+      // vertex shell alone and everything else to the fragment shell.
       if (!target->empty()) {
         target->append("\n");
       }

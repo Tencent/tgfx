@@ -19,7 +19,6 @@
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/TiledTextureEffect.h"
 

@@ -70,7 +70,9 @@ TextDialect MakeDialect() {
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;
   dialect.attributeBinding = AttributeBinding::ByLocation;
-  dialect.fragmentOnlyLibrary = false;
+  dialect.libraryPlacement = LibraryPlacement::Shared;
+  dialect.needsSupportPrelude = true;
+  dialect.texture2DOnly = true;
   dialect.dumpName = "webgpu";
   dialect.dumpExtension = "wgsl";
   dialect.indent = "  ";
@@ -92,8 +94,8 @@ TextDialect MakeDialect() {
 
 // Appends one varying member of a stage input or output struct.
 void AppendVaryingMember(std::string* out, const TextDialect& dialect, const VaryingIR& varying) {
-  StageText::AppendParts(
-      out, {dialect.indent, "@location(", std::to_string(varying.location), ") "});
+  StageText::AppendParts(out,
+                         {dialect.indent, "@location(", std::to_string(varying.location), ") "});
   if (varying.flat) {
     out->append("@interpolate(flat) ");
   }
@@ -104,12 +106,12 @@ void AppendVaryingMember(std::string* out, const TextDialect& dialect, const Var
 void AppendSamplers(std::string* out, const std::vector<SamplerIR>& samplers) {
   const auto group = std::to_string(TEXTURE_DESCRIPTOR_SET);
   for (const auto& sampler : samplers) {
-    StageText::AppendParts(out, {"@group(", group, ") @binding(",
-                                 std::to_string(sampler.binding * 2), ") var ", sampler.name,
-                                 ": texture_2d<f32>;\n"});
-    StageText::AppendParts(out, {"@group(", group, ") @binding(",
-                                 std::to_string(sampler.binding * 2 + 1), ") var ", sampler.name,
-                                 "_Sampler: sampler;\n"});
+    StageText::AppendParts(
+        out, {"@group(", group, ") @binding(", std::to_string(sampler.binding * 2), ") var ",
+              sampler.name, ": texture_2d<f32>;\n"});
+    StageText::AppendParts(
+        out, {"@group(", group, ") @binding(", std::to_string(sampler.binding * 2 + 1), ") var ",
+              sampler.name, "_Sampler: sampler;\n"});
   }
   if (!samplers.empty()) {
     out->append("\n");
@@ -144,9 +146,9 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     if (!declarations.attributes.empty()) {
       out.append("struct VertexIn {\n");
       for (const auto& attribute : declarations.attributes) {
-        StageText::AppendParts(&out, {dialect.indent, "@location(",
-                                      std::to_string(attribute.location), ") ", attribute.name,
-                                      ": ", TypeName(attribute.type), ",\n"});
+        StageText::AppendParts(
+            &out, {dialect.indent, "@location(", std::to_string(attribute.location), ") ",
+                   attribute.name, ": ", TypeName(attribute.type), ",\n"});
       }
       out.append("};\n\n");
     }

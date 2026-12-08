@@ -33,7 +33,6 @@ class ProgramBuilder;
 class ShaderVar;
 class UniformData;
 class Varying;
-class VaryingHandler;
 
 class GeometryProcessor : public Processor {
  public:

@@ -61,8 +61,8 @@ class ProcessorGuard {
 
 ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo,
                                const BackendProgramConfig& config)
-    : context(context), programInfo(programInfo), backendConfig(config), _varyingHandler(this),
-      _vertexBuilder(this), _fragBuilder(this) {
+    : context(context), programInfo(programInfo), backendConfig(config), _vertexBuilder(this),
+      _fragBuilder(this) {
 }
 
 const ProgramBuilder::BackendProgramConfig& ProgramBuilder::ConfigFor(Backend backend) {
@@ -226,7 +226,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     inputs.readsDestinationColor = index != 0 && readsDestinationColor;
     // One embedded library goes to both shells; otherwise the vertex shell carries the
     // vertex-stage operators alone, since the fragment ones may read fragment-only builtins.
-    if (!dialect.fragmentOnlyLibrary) {
+    if (dialect.libraryPlacement == LibraryPlacement::Shared) {
       inputs.functions = functions;
     } else if (index == 0) {
       inputs.functions = vertexFunctions;

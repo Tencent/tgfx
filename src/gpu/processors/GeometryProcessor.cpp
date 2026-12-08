@@ -18,8 +18,6 @@
 
 #include "GeometryProcessor.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/CoordinateBinder.h"
 
 namespace tgfx {

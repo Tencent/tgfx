@@ -19,8 +19,6 @@
 #include "StencilCoverStencilPassGeometryProcessor.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/emit/ProgramIREmit.h"
 
 namespace tgfx {
 

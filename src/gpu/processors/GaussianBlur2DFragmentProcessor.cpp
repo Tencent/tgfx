@@ -24,7 +24,6 @@
 #include <string_view>
 #include "GeneratedOps.gen.h"
 #include "gpu/UniformData.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/GaussianBlur1DFragmentProcessor.h"
 

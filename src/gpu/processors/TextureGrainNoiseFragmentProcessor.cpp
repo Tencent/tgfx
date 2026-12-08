@@ -19,7 +19,6 @@
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "core/utils/TextureGrainNoise.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/resources/Resource.h"
 
 namespace tgfx {

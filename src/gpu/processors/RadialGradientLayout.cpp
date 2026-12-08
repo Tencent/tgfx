@@ -18,7 +18,6 @@
 
 #include "RadialGradientLayout.h"
 #include "GeneratedOps.gen.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {

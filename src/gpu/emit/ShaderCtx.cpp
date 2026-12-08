@@ -17,17 +17,80 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/emit/ShaderCtx.h"
+#include "GeneratedOps.gen.h"
 #include "core/utils/Log.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
+
+namespace {
+
+/// A vec4 with the scalar in every component.
+ValueID Splat4(ProgramIRBuilder* ir, ValueID scalar) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  return ir->CreateConstruct(SLType::Float4, {scalar, scalar, scalar, scalar});
+}
+
+/// The x and y of the fragment's framebuffer coordinate.
+ValueID FragCoordXY(ProgramIRBuilder* ir) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  return ir->CreateSwizzle(ir->CreateBuiltin(IRBuiltin::FragCoord), "xy");
+}
+
+/// The 2D coordinate at one coord transform: a Float3 (perspective) varying divides xy/zz, a
+/// Float2 varying passes through.
+ValueID ProjectCoord2D(ProgramIRBuilder* ir, const CoordValue& coord) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  const auto id = coord.value();
+  if (id == INVALID_VALUE_ID) {
+    return INVALID_VALUE_ID;
+  }
+  if (coord.coordType != SLType::Float3) {
+    return id;
+  }
+  const auto xy = ir->CreateSwizzle(id, "xy");
+  const auto zz = ir->CreateSwizzle(id, "zz");
+  return ir->CreateBinary(IRBinaryOp::Div, xy, zz);
+}
+
+/// The vec4 every component of which is the float constant.
+ValueID ConstantVec4(ProgramIRBuilder* ir, float value) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  return Splat4(ir, ir->CreateConstant(value));
+}
+
+/// The zero vec4 an absent optional operator argument takes.
+ValueID ZeroColorIR(ProgramIRBuilder* ir) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  return ConstantVec4(ir, 0.0f);
+}
+
+/// The identity mat3 an absent gamut transform takes.
+ValueID IdentityMatrixIR(ProgramIRBuilder* ir) {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  const auto zero = ir->CreateConstant(0.0f);
+  const auto one = ir->CreateConstant(1.0f);
+  return ir->CreateConstruct(SLType::Float3x3, {one, zero, zero, zero, one, zero, zero, zero, one});
+}
+
+}  // namespace
 
 std::string ShaderCtx::MangleName(const std::string& name) const {
   if (programBuilder == nullptr) {
@@ -518,7 +581,7 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
     inputName += programBuilder->getProgramInfo()->getMangledSuffix(child);
     auto childInput = childCtx.namedLocal<Float4>(inputName);
     childInput.assign(inputColor);
-    childCtx.rawInput = ValueAccess::Id(childInput.value());
+    childCtx.rawInput = ValueAccess::Id(childInput.handle());
   }
   childCtx.rawCoordinateOverride =
       coordinateOverride.valid() ? ValueAccess::Id(coordinateOverride) : INVALID_VALUE_ID;

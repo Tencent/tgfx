@@ -20,8 +20,6 @@
 #include "GeneratedOps.gen.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/emit/ProgramIREmit.h"
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
