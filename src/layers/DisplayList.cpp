@@ -1667,14 +1667,16 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   auto* capture = crossPassCache != nullptr
                       ? crossPassCache->captureForScale(viewMatrix.getMaxScale())
                       : nullptr;
-  auto* snapshots = capture != nullptr ? capture->snapshots.get() : nullptr;
+  BackgroundSnapshotMap* snapshots = nullptr;
+  if (capture != nullptr) {
+    snapshots = capture->snapshots.get();
+    args.fragmentSequences = &capture->fragmentSequences;
+  }
   // A cache can exist for another raster scale while this scale has no capture. Treat that case as
   // a surface path with no snapshots so styles are skipped rather than synthesized.
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
   args.backgroundHandler = snapshots ? &consumer : BackgroundHandler::NoOp();
-  args.fragmentSequences = capture != nullptr ? &capture->fragmentSequences : nullptr;
-  args.canStoreFragmentSequence = false;
   // The clear and the background color above must not count as content.
   auto drawingManager = context->drawingManager();
   auto drawMark = drawingManager->drawMark();
@@ -1986,7 +1988,6 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
   args.fragmentSequences = &capture.fragmentSequences;
-  args.canStoreFragmentSequence = true;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
   if (bgSource == nullptr) {

@@ -71,7 +71,6 @@ static bool NeedsContourSource(uint32_t sourceFlags) {
 // the capture unit that produced the render-local fragment cache.
 static void DetachFragmentSequenceCache(DrawArgs* args) {
   args->fragmentSequences = nullptr;
-  args->canStoreFragmentSequence = false;
 }
 
 static bool IsInvertedMaskType(LayerMaskType type) {
@@ -958,7 +957,6 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
   // same path; the per-fragment 3D compositor consumes the captured snapshots.
   CrossPassCache crossPassCache = {};
   CrossPassCache::ScaleCapture* capturePtr = nullptr;
-  BackgroundSnapshotMap* snapshotsPtr = nullptr;
   bool needBackground = canInvert && hasBackgroundStyle(alpha);
   if (needBackground && context != nullptr) {
     auto rectForDraw = maxBackgroundOutset > 0.0f ? clippedBounds : bounds;
@@ -982,13 +980,11 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
       Layer* captureRoot = _root ? _root : this;
       Rect captureRect = _root ? renderRect : clippedBounds;
       auto snapshotMap = std::make_unique<BackgroundSnapshotMap>();
-      snapshotsPtr = snapshotMap.get();
       CrossPassCache::ScaleCapture capture = {};
       auto captureScale = backgroundMatrix.getMaxScale();
       capture.rasterScale = captureScale;
       // Only this capture may build the fragment sequence shared with the consume pass.
       args.fragmentSequences = &capture.fragmentSequences;
-      args.canStoreFragmentSequence = true;
       BackgroundCapturer::Run(captureRoot, args, std::move(bgSource), snapshotMap.get(),
                               {captureRect}, {captureRect}, alpha);
       capture.snapshots = std::move(snapshotMap);
@@ -1003,12 +999,11 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
   // skip (same as contour / 3D subtrees). A null snapshot map signals the picture-canvas path,
   // which makes the consumer synthesize backdrops on the fly via PictureRecorder.
   AutoCanvasRestore autoRestore(canvas);
-  BackgroundConsumer consumer(snapshotsPtr, false);
+  BackgroundConsumer consumer(capturePtr != nullptr ? capturePtr->snapshots.get() : nullptr, false);
   BackgroundHandler* handler =
       needBackground ? static_cast<BackgroundHandler*>(&consumer) : BackgroundHandler::NoOp();
   DrawArgs drawArgs = args;
   drawArgs.fragmentSequences = capturePtr != nullptr ? &capturePtr->fragmentSequences : nullptr;
-  drawArgs.canStoreFragmentSequence = false;
   drawArgs.backgroundHandler = handler;
   // Check if the current layer needs to start a 3D context. Since Layer::draw is called directly
   // without going through a parent layer's drawChildren, 3D context handling must be done here.
@@ -1856,7 +1851,9 @@ void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const 
   if (args.fragmentSequences != nullptr) {
     sequence = args.fragmentSequences->find(this);
   }
-  const bool wantsSequence = args.canStoreFragmentSequence && sequence == nullptr;
+  const bool canStore =
+      args.backgroundHandler != nullptr && args.backgroundHandler->asCapturer() != nullptr;
+  const bool wantsSequence = canStore && args.fragmentSequences != nullptr && sequence == nullptr;
   const auto newContext = Create3DContext(args, canvas, bounds, wantsSequence);
   if (newContext == nullptr) {
     return;
@@ -1864,7 +1861,7 @@ void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const 
 
   newContext->addLayer(this, matrix3D, alpha, drawFunc);
   auto builtSequence = newContext->finishAndDrawTo(args, canvas, sequence);
-  if (args.fragmentSequences != nullptr && builtSequence.has_value()) {
+  if (builtSequence.has_value()) {
     args.fragmentSequences->store(this, std::move(*builtSequence));
   }
 }

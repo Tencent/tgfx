@@ -69,8 +69,11 @@ class DrawPolygon3D {
     return _points;
   }
 
-  const Rect& bounds() const {
-    return _bounds;
+  /**
+   * Returns the axis-aligned bounds of points() in 3D compositor space.
+   */
+  const Rect& screenBounds() const {
+    return _screenBounds;
   }
 
   bool isSplit() const {
@@ -109,13 +112,13 @@ class DrawPolygon3D {
                 int depth, int sequenceIndex);
 
   void constructNormal();
-  void updateBounds();
+  void updateScreenBounds();
 
   std::vector<Vec3> _points = {};
   Vec3 _normal = {0.0f, 0.0f, 1.0f};
   int _depth = 0;
   int _sequenceIndex = 0;
-  Rect _bounds = {};
+  Rect _screenBounds = {};
   bool _isSplit = false;
   Layer* _layer = nullptr;
   Rect _localBounds = {};

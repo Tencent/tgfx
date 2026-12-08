@@ -127,6 +127,10 @@ std::optional<FragmentSequence> Render3DContext::finishAndDrawTo(const DrawArgs&
   // samples.
   const Rect compositorViewport = Rect::MakeWH(static_cast<float>(_compositor->width()),
                                                static_cast<float>(_compositor->height()));
+  const bool usingSequence = sequence != nullptr;
+  const float sequenceRatio = usingSequence ? _contentScale / sequence->baseScale : 1.0f;
+  const Point sequenceOrigin =
+      usingSequence ? Point::Make(_renderRect.left, _renderRect.top) : Point{};
   struct PassNodeState {
     const PendingNode* pendingNode = nullptr;
     Matrix3D localToCompositor = {};
@@ -151,7 +155,7 @@ std::optional<FragmentSequence> Render3DContext::finishAndDrawTo(const DrawArgs&
       passNode.rasterInfo = info;
       passNode.hasRasterInfo = true;
     }
-    if (sequence == nullptr) {
+    if (!usingSequence) {
       // Only a capture pass may publish this viewport-clipped sequence for later reuse. Without
       // that permission it stays local to this pass, so a tile never turns its clipped tree into
       // shared state after culling skipped the subtree during capture.
@@ -162,7 +166,6 @@ std::optional<FragmentSequence> Render3DContext::finishAndDrawTo(const DrawArgs&
   }
 
   const std::vector<const DrawPolygon3D*>* preparedFragments = nullptr;
-  const bool usingSequence = sequence != nullptr;
   std::optional<FragmentSequence> builtSequence = std::nullopt;
   if (!usingSequence) {
     preparedFragments = &_compositor->prepareTraversal();
@@ -248,12 +251,10 @@ std::optional<FragmentSequence> Render3DContext::finishAndDrawTo(const DrawArgs&
     float compositeAlpha = groupOpacity ? pendingNode.alpha : 1.0f;
     auto worldIt = layerLocalToWorld.find(layer);
     Matrix localToWorld = worldIt != layerLocalToWorld.end() ? worldIt->second : Matrix::I();
-    Rect fragmentBounds = fragment->bounds();
+    Rect fragmentBounds = fragment->screenBounds();
     if (usingSequence) {
-      auto ratio = _contentScale / sequence->baseScale;
-      auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
-      fragmentBounds =
-          TransformFragmentBounds(fragmentBounds, ratio, sequence->baseOrigin, renderOrigin);
+      fragmentBounds = TransformFragmentBounds(fragmentBounds, sequenceRatio, sequence->baseOrigin,
+                                               sequenceOrigin);
     }
     if (!fragmentBounds.intersect(compositorViewport)) {
       // This target cannot display the fragment, so it records no raster or snapshot. The stable
@@ -263,10 +264,8 @@ std::optional<FragmentSequence> Render3DContext::finishAndDrawTo(const DrawArgs&
     std::vector<Vec3> transformedPoints = {};
     const std::vector<Vec3>* points = &fragment->points();
     if (usingSequence && fragment->isSplit()) {
-      auto ratio = _contentScale / sequence->baseScale;
-      auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
       transformedPoints =
-          TransformFragmentPoints(fragment, ratio, sequence->baseOrigin, renderOrigin);
+          TransformFragmentPoints(fragment, sequenceRatio, sequence->baseOrigin, sequenceOrigin);
       points = &transformedPoints;
     }
     const RasterInfo& info = passNode.rasterInfo;
