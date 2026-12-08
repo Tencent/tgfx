@@ -156,14 +156,25 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
   onSetData(vertexUniformData, fragmentUniformData);
 }
 
-Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugName,
-                                          ShaderCtx& ctx, Value<Float4> inputColor) const {
+Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugName, ShaderCtx& ctx,
+                                           Value<Float4> inputColor) const {
   return emitChildAt(childIndex, std::move(debugName), ctx, {}, inputColor);
 }
 
+Value<Float4> FragmentProcessor::emitChild(size_t childIndex, ShaderCtx& ctx,
+                                           Value<Float4> inputColor) const {
+  return emitChildAt(childIndex, "child", ctx, {}, inputColor);
+}
+
+Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, ShaderCtx& ctx,
+                                             Value<Float2> coordinate,
+                                             Value<Float4> inputColor) const {
+  return emitChildAt(childIndex, "child", ctx, coordinate, inputColor);
+}
+
 Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
-                                            ShaderCtx& ctx, Value<Float2> coordinate,
-                                            Value<Float4> inputColor) const {
+                                             ShaderCtx& ctx, Value<Float2> coordinate,
+                                             Value<Float4> inputColor) const {
   if (!ctx.hasBuilder() || !ctx.hasProgram()) {
     return Value<Float4>();
   }

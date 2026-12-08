@@ -352,11 +352,9 @@ bool ProgramBuilder::hasUniformBlock(ShaderStage stage) const {
 }
 
 bool ProgramBuilder::emitAndInstallProcessors() {
-  std::string inputColor;
-  std::string inputCoverage;
-  emitAndInstallGeoProc(&inputColor, &inputCoverage);
-  emitAndInstallFragProcessors(&inputColor, &inputCoverage);
-  emitAndInstallXferProc(inputColor, inputCoverage);
+  emitAndInstallGeoProc();
+  emitAndInstallFragProcessors();
+  emitAndInstallXferProc();
 
   if (programIR.Failed()) {
     LOGE("ProgramBuilder: %s", programIR.Failure().c_str());
@@ -371,15 +369,17 @@ bool ProgramBuilder::emitAndInstallProcessors() {
   return checkSamplerCounts();
 }
 
-void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string* outputCoverage) {
+void ProgramBuilder::emitAndInstallGeoProc() {
   // We don't want the RTAdjustName to be mangled, so it registers before the processor guard (the
   // suffix comes from the current processor, which is empty here).
   programIRBuilder().AddOpUniform(RTAdjustName, SLType::Float4, ShaderStage::Vertex);
   auto geometryProcessor = programInfo->getGeometryProcessor();
   // Set the current processor so that all variable names will be mangled correctly.
   ProcessorGuard processorGuard(this, geometryProcessor);
-  nameExpression(outputColor, "outputColor");
-  nameExpression(outputCoverage, "outputCoverage");
+  std::string outputColor;
+  std::string outputCoverage;
+  nameExpression(&outputColor, "outputColor");
+  nameExpression(&outputCoverage, "outputCoverage");
 
   for (const auto& attribute : geometryProcessor->vertexAttributes()) {
     programIRBuilder().AddAttribute(
@@ -396,10 +396,11 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   // instead of minting the same names again, and the chain link reads them back by id.
   {
     programIRBuilder().SetStage(ShaderStage::Fragment);
-    args.ctx.rawColorOutput = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
-                                                             IRValueKind::Local, *outputColor);
+    args.ctx.rawColorOutput =
+        programIRBuilder().CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
+                                        outputColor);
     args.ctx.rawCoverageOutput = programIRBuilder().CreateValue(
-        SLType::Float4, Precision::High, IRValueKind::Local, *outputCoverage);
+        SLType::Float4, Precision::High, IRValueKind::Local, outputCoverage);
     args.ctx.ir = &programIRBuilder();
     args.ctx.programBuilder = this;
     args.ctx.rawCoordSink = &transformedCoordVars;
@@ -421,36 +422,34 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   subsetValue = args.ctx.rawPublishedSubset;
 }
 
-void ProgramBuilder::emitAndInstallFragProcessors(std::string* color, std::string* coverage) {
+void ProgramBuilder::emitAndInstallFragProcessors() {
   size_t transformedCoordVarsIdx = 0;
-  std::string** inOut = &color;
-  // The id travels beside the text name: each link reads the previous link's output value.
+  // Each link reads the previous link's output value; the printed name never leaves its own
+  // emission.
   ValueID colorInput = geoColorValue;
   ValueID coverageInput = geoCoverageValue;
   ValueID* inOutValue = &colorInput;
   for (size_t i = 0; i < programInfo->numFragmentProcessors(); ++i) {
     if (i == programInfo->numColorFragmentProcessors()) {
-      inOut = &coverage;
       inOutValue = &coverageInput;
     }
     const auto fp = programInfo->getFragmentProcessor(i);
-    auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, **inOut, *inOutValue,
-                                         i >= programInfo->numColorFragmentProcessors());
+    const auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, *inOutValue,
+                                               i >= programInfo->numColorFragmentProcessors());
     FragmentProcessor::Iter iter(fp);
     while (const FragmentProcessor* tempFP = iter.next()) {
       transformedCoordVarsIdx += tempFP->numCoordTransforms();
     }
-    **inOut = output.first;
-    *inOutValue = output.second;
+    *inOutValue = output;
     // The id protocol: record the tail of each chain leg for the xfer to read. The coverage leg
     // only exists when the chain extends past the color processors; without one the xfer reads
     // the literal constant.
     if (i + 1 == programInfo->numColorFragmentProcessors()) {
-      colorChainValue = output.second;
+      colorChainValue = output;
     }
     if (i + 1 == programInfo->numFragmentProcessors() &&
         programInfo->numFragmentProcessors() > programInfo->numColorFragmentProcessors()) {
-      coverageChainValue = output.second;
+      coverageChainValue = output;
     }
   }
 }
@@ -463,9 +462,9 @@ static const T* GetPointer(const std::vector<T>& vector, size_t atIndex) {
   return &vector[atIndex];
 }
 
-std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
-    const FragmentProcessor* processor, size_t transformedCoordVarsIdx, const std::string& input,
-    ValueID inputValue, bool isCoverage) {
+ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processor,
+                                               size_t transformedCoordVarsIdx, ValueID inputValue,
+                                               bool isCoverage) {
   ProcessorGuard processorGuard(this, processor);
   std::string output;
   nameExpression(&output, "output");
@@ -484,9 +483,6 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   FragmentProcessor::TransformedCoordVars coords(
       processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
   FragmentProcessor::TextureSamplers textureSamplers(processor, GetPointer(texSamplers, 0));
-  // The caller passes the previous link's value, so the chain needs no name lookup: a
-  // same-named twin can never be picked up instead.
-  (void)input;
   if (inputValue == INVALID_VALUE_ID) {
     // A chain head with no geometry value still needs a color: the text route used white.
     const auto one = programIR.CreateConstant(1.0f);
@@ -517,11 +513,10 @@ std::pair<std::string, ValueID> ProgramBuilder::emitAndInstallFragProc(
   if (!ctx.isDefinedSince(mark, outputValue)) {
     programIR.MarkFailed("the processor '" + processor->name() + "' never defines its output");
   }
-  return {output, outputValue};
+  return outputValue;
 }
 
-void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
-                                            const std::string& coverageIn) {
+void ProgramBuilder::emitAndInstallXferProc() {
   auto xferProcessor = programInfo->getXferProcessor();
   ProcessorGuard processorGuard(this, xferProcessor);
 
@@ -530,10 +525,6 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
     dstTextureSamplerHandle = emitSampler(dstTextureView->getTexture(), "DstTextureSampler");
   }
 
-  // The chain head names no input; the processors read the value ids, and the white constant the
-  // emit path builds stands in for the literal the text route spelled.
-  const std::string inputColor = colorIn;
-  const std::string inputCoverage = coverageIn;
   // The id protocol: the chain tails come from the registry, not from a name search. A chain
   // that never emitted (a GP-only program) reads the literal constants, matching the text
   // route's defaults.

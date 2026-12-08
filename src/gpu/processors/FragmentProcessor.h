@@ -274,12 +274,23 @@ class FragmentProcessor : public Processor {
                           Value<Float4> inputColor = {}) const;
 
   /**
+   * The same emission under a generated name, for a caller that names no debug handle of its own.
+   */
+  Value<Float4> emitChild(size_t childIndex, ShaderCtx& ctx, Value<Float4> inputColor = {}) const;
+
+  /**
    * The typed child emission at a coordinate the parent supplies: the coordinate replaces the
    * child's own first transformed coordinate, which is how a parent evaluates one child once per
    * loop iteration. An invalid input handle keeps the parent's own input value.
    */
   Value<Float4> emitChildAt(size_t childIndex, std::string debugName, ShaderCtx& ctx,
                             Value<Float2> coordinate, Value<Float4> inputColor = {}) const;
+
+  /**
+   * The same emission under a generated name, for a caller that names no debug handle of its own.
+   */
+  Value<Float4> emitChildAt(size_t childIndex, ShaderCtx& ctx, Value<Float2> coordinate = {},
+                            Value<Float4> inputColor = {}) const;
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};

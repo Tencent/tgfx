@@ -147,9 +147,6 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
       return Fail(error, "operand 1 of a min or max is " + NumberOf(right) + ", expected " +
                              NumberOf(left));
     }
-    if (SLTypeComponentCount(left) < 2) {
-      return Fail(error, "a min or max takes two float vectors");
-    }
     *result = left;
     return true;
   }

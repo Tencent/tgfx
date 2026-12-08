@@ -40,23 +40,6 @@ inline ValueID Splat4(ProgramIRBuilder* ir, ValueID scalar) {
   return ir->CreateConstruct(SLType::Float4, {scalar, scalar, scalar, scalar});
 }
 
-/// The sum of two values of one type family.
-inline ValueID Add(ProgramIRBuilder* ir, ValueID left, ValueID right) {
-  if (ir == nullptr) {
-    return INVALID_VALUE_ID;
-  }
-  return ir->CreateBinary(IRBinaryOp::Add, left, right);
-}
-
-/// The product of two values. A vector times a scalar keeps its operand order: the text backends
-/// spell it `*` and SPIR-V selects OpVectorTimesScalar, so neither side is splatted.
-inline ValueID Mul(ProgramIRBuilder* ir, ValueID left, ValueID right) {
-  if (ir == nullptr) {
-    return INVALID_VALUE_ID;
-  }
-  return ir->CreateBinary(IRBinaryOp::Mul, left, right);
-}
-
 /// The x and y of the fragment's framebuffer coordinate.
 inline ValueID FragCoordXY(ProgramIRBuilder* ir) {
   if (ir == nullptr) {
@@ -90,14 +73,6 @@ inline ValueID ConstantVec4(ProgramIRBuilder* ir, float value) {
     return INVALID_VALUE_ID;
   }
   return Splat4(ir, ir->CreateConstant(value));
-}
-
-/// The x and y of the fragment's framebuffer coordinate, as a typed handle.
-inline Value<Float2> FragCoord2D(ProgramIRBuilder* ir) {
-  if (ir == nullptr) {
-    return Value<Float2>();
-  }
-  return Value<Float2>::Make(ir, FragCoordXY(ir));
 }
 
 /// The zero vec4 an absent optional operator argument takes.

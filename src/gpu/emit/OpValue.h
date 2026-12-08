@@ -303,9 +303,13 @@ struct BinaryTag<Int1, Int1> {
 };
 
 /// The result tag of a min or max. The type rules take two operands of one type and never widen a
-/// scalar, and they reject a scalar or a matrix outright, so only the pairs below are legal.
+/// scalar, and they reject a matrix outright, so only the pairs below are legal.
 template <typename A, typename B>
 struct MinMaxTag;
+template <>
+struct MinMaxTag<Float1, Float1> {
+  using Type = Float1;
+};
 template <>
 struct MinMaxTag<Float2, Float2> {
   using Type = Float2;

@@ -190,16 +190,14 @@ class ProgramBuilder {
    */
   void nameExpression(std::string* output, const std::string& baseName);
 
-  void emitAndInstallGeoProc(std::string* outputColor, std::string* outputCoverage);
+  void emitAndInstallGeoProc();
 
-  void emitAndInstallFragProcessors(std::string* color, std::string* coverage);
+  void emitAndInstallFragProcessors();
 
-  std::pair<std::string, ValueID> emitAndInstallFragProc(const FragmentProcessor* processor,
-                                                         size_t transformedCoordVarsIdx,
-                                                         const std::string& input,
-                                                         ValueID inputValue, bool isCoverage);
+  ValueID emitAndInstallFragProc(const FragmentProcessor* processor, size_t transformedCoordVarsIdx,
+                                 ValueID inputValue, bool isCoverage);
 
-  void emitAndInstallXferProc(const std::string& colorIn, const std::string& coverageIn);
+  void emitAndInstallXferProc();
 
   SamplerHandle emitSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
@@ -222,6 +220,7 @@ class ProgramBuilder {
   friend class FragmentShaderBuilder;
   friend class ProgramAssembler;
   friend class ShaderBuilder;
+  friend class ShaderCtx;
   friend class ProcessorGuard;
 };
 }  // namespace tgfx

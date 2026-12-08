@@ -511,7 +511,7 @@ ShaderCtx::ProcessorScope ShaderCtx::processorScope(const FragmentProcessor* chi
   if (child == nullptr || programBuilder == nullptr) {
     return ProcessorScope(nullptr);
   }
-  programBuilder->fragmentShaderBuilder()->onBeforeChildProcEmitCode(child);
+  programBuilder->enterProcessorScope(child);
   return ProcessorScope(programBuilder);
 }
 
@@ -521,12 +521,13 @@ ShaderCtx::ProcessorScope::ProcessorScope(ProgramBuilder* programBuilder)
 
 ShaderCtx::ProcessorScope::~ProcessorScope() {
   if (programBuilder_ != nullptr) {
-    programBuilder_->fragmentShaderBuilder()->onAfterChildProcEmitCode();
+    programBuilder_->leaveProcessorScope();
   }
 }
 
 ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size_t childIndex,
-                                            const std::string& outputColor, Value<Float4> inputColor,
+                                            const std::string& outputColor,
+                                            Value<Float4> inputColor,
                                             Value<Float2> coordinateOverride) const {
   const auto mark = markStatements();
   ShaderCtx childCtx = *this;
@@ -535,7 +536,7 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
   }
   // The scope has to be entered before anything the child registers: the mangler and the uniform
   // owner both read the processor on top of the stack.
-  programBuilder->fragmentShaderBuilder()->onBeforeChildProcEmitCode(child);
+  programBuilder->enterProcessorScope(child);
   const auto* programInfo = programBuilder->getProgramInfo();
 
   childCtx.rawCoords = ChildCoords(childIndex, &childCtx.rawCoordCount);
@@ -571,7 +572,7 @@ ShaderCtx::ChildScope::ChildScope(ShaderCtx child, Value<Float4> output,
 
 ShaderCtx::ChildScope::~ChildScope() {
   if (childProcessor_ != nullptr && child_.programBuilder != nullptr) {
-    child_.programBuilder->fragmentShaderBuilder()->onAfterChildProcEmitCode();
+    child_.programBuilder->leaveProcessorScope();
   }
   VerifyChildDefined();
 }

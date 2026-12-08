@@ -41,12 +41,4 @@ void FragmentShaderBuilder::declareCustomOutputColor() {
   outputs.emplace_back(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, typeModifier);
 }
 
-void FragmentShaderBuilder::onBeforeChildProcEmitCode(const FragmentProcessor* child) const {
-  programBuilder->enterProcessorScope(child);
-}
-
-void FragmentShaderBuilder::onAfterChildProcEmitCode() const {
-  programBuilder->leaveProcessorScope();
-}
-
 }  // namespace tgfx

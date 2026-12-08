@@ -1433,4 +1433,27 @@ TEST(ProgramIRTest, RejectsAnOuterLoopHeaderThatReadsAnInnerWrittenValue) {
   EXPECT_NE(error.find("the loop body writes"), std::string::npos) << error;
 }
 
+TEST(ProgramIRTest, PrintsAScalarMinAndMax) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto left = builder.CreateConstant(0.25f);
+  const auto right = builder.CreateConstant(0.75f);
+  const auto smaller = builder.CreateBinary(IRBinaryOp::Min, left, right);
+  const auto larger = builder.CreateBinary(IRBinaryOp::Max, left, right);
+  ASSERT_NE(smaller, INVALID_VALUE_ID);
+  ASSERT_NE(larger, INVALID_VALUE_ID);
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {smaller, larger, one, one}));
+
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  EXPECT_NE(body.find("min(0.25, 0.75)"), std::string::npos);
+  EXPECT_NE(body.find("max(0.25, 0.75)"), std::string::npos);
+}
+
 }  // namespace tgfx

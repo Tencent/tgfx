@@ -37,10 +37,6 @@ class FragmentShaderBuilder : public ShaderBuilder {
     addFeature(PrivateFeature::FramebufferFetch, extensionName);
   }
 
-  void onBeforeChildProcEmitCode(const FragmentProcessor* child) const;
-
-  void onAfterChildProcEmitCode() const;
-
   void declareCustomOutputColor();
 
   /// The name the fragment stage declares its color output under.
