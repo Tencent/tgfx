@@ -419,6 +419,10 @@ class DisplayList {
   int budgetStarveFrames = 0;
   // Last measured cost of a base tile by tree level: milliseconds and render target switches.
   std::unordered_map<int, std::pair<double, double>> baseCosts = {};
+  // The coarsest level cells whose base tile the last frame dropped, so they showed the background.
+  // A zoom-in leaves them to the budget again instead of forcing a coarse redraw for nothing.
+  std::vector<std::pair<int, int>> droppedBaseCells = {};
+  int droppedBaseLevel = -1;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;

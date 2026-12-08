@@ -1449,4 +1449,41 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomInDrawsItsFallbackWithATinyBudget) {
   EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_RED);
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, ZoomInLeavesDroppedBaseCellsToTheBudget) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(0.7f);
+  displayList->render(surface.get());
+
+  // The zoom-out exposes cells no level covers, and a budget this small cannot afford the coarsest
+  // level, so they stay on the background.
+  displayList->setTileBudget(0.0001f, 0);
+  displayList->setZoomScale(0.45f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(4)}), nullptr));
+
+  // The zoom-in stays inside the same tree level, and those cells were already on the background, so
+  // they are not forced back: only a cell the pool covered can pop when it waits one more frame.
+  displayList->setZoomScale(0.46f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(4)}), nullptr));
+
+  // Once the budget covers the level, the cells are filled in.
+  displayList->setTileBudget(1000.0f, 0);
+  displayList->setZoomScale(0.47f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_RED);
+}
+
 }  // namespace tgfx

@@ -1004,6 +1004,18 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   } else {
     dirtyRects = drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale, budget, &droppedTasks);
   }
+  // Keep the cells whose base tile was dropped: they show the background from now on, so the next
+  // zoom-in must not force them back at the price of a coarse redraw.
+  droppedBaseCells.clear();
+  droppedBaseLevel = -1;
+  for (auto& task : droppedTasks) {
+    if (!task.isBase()) {
+      continue;
+    }
+    droppedBaseLevel = task.treeLevel();
+    auto& tile = *task.getTiles().front();
+    droppedBaseCells.emplace_back(tile.tileX, tile.tileY);
+  }
   if (!droppedTasks.empty()) {
     // The screen tasks may show the slots of the dropped tiles, so the viewport is assembled again
     // from the tiles left in the pool. The cells nothing covers show the background until the next
@@ -1599,7 +1611,9 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
         // On a zoom-in the coarsest level is the only content those cells can show this frame, so it
         // is drawn regardless of the budget, the way Figma's mandatory first pass always draws its
-        // coarsest fallback.
+        // coarsest fallback. A cell the last frame dropped is left to the budget again: it showed
+        // the background then, so waiting one more frame pops nothing, while forcing it back can
+        // cost a whole frame of coarse rasterization.
         if (_tileUpdateMode == TileUpdateMode::Fast && !zoomingIn) {
           if (cells.size() > static_cast<size_t>(refineBudget)) {
             cells.resize(static_cast<size_t>(refineBudget));
@@ -1607,7 +1621,20 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           refineBudget -=
               static_cast<int>(rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true));
         } else {
-          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true, zoomingIn);
+          std::vector<std::pair<int, int>> forcedCells = {};
+          std::vector<std::pair<int, int>> budgetCells = {};
+          const auto remembers = coarsest.level == droppedBaseLevel;
+          for (auto& cell : cells) {
+            auto dropped = remembers && std::find(droppedBaseCells.begin(), droppedBaseCells.end(),
+                                                  cell) != droppedBaseCells.end();
+            if (zoomingIn && !dropped) {
+              forcedCells.push_back(cell);
+            } else {
+              budgetCells.push_back(cell);
+            }
+          }
+          rasterizeTreeTiles(surface, budgetCells, &coarsest, tileTasks, true);
+          rasterizeTreeTiles(surface, forcedCells, &coarsest, tileTasks, true, true);
         }
       }
       // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels
