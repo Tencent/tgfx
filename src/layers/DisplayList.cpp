@@ -823,13 +823,14 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     LOGI(
         "[TILE-BD] gap=%.3f total=%.3f inval=%.3f screen=%.3f tiles=%.3f blit=%.3f "
         "tasks=%zu groups=%zu capturedTasks=%zu emptyGroups=%zu pre=%.3f cap=%.3f missing=%zu "
-        "force=%zu deferred=%zu borrowed=%zu copy=%d",
+        "force=%zu deferred=%zu borrowed=%zu copy=%d reads=%zu styles=%zu",
         gapMs, totalMs, tileBackdropProbe.invalMs, tileBackdropProbe.screenMs,
         tileBackdropProbe.tileMs, tileBackdropProbe.blitMs, tileBackdropProbe.tasks,
         tileBackdropProbe.groups, tileBackdropProbe.capturedTasks, tileBackdropProbe.emptyGroups,
         tileBackdropProbe.preMs, tileBackdropProbe.captureMs, tileBackdropProbe.missing,
         tileBackdropProbe.forceCaptured, tileBackdropProbe.deferred, tileBackdropProbe.borrowed,
-        _readTileBackdrop ? 1 : 0);
+        _readTileBackdrop ? 1 : 0, tileBackdropReadProbe.tileReads,
+        tileBackdropReadProbe.styleDispatches);
   };
   static thread_local double lastFrameEndMs = 0.0;
   const auto gapMs =
@@ -838,6 +839,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                 lastFrameEndMs
           : 0.0;
   tileBackdropProbe = {};
+  tileBackdropReadProbe = {};
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
