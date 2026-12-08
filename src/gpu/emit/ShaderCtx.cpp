@@ -327,10 +327,10 @@ Value<Float4> ShaderCtx::destinationColor() const {
   if (ir == nullptr) {
     return {};
   }
-  // The framebuffer fetch binds this local in the shell, so the emission mints it and marks the
-  // role: a caller that reads it twice must land on the one value the shell binds.
-  const auto id = ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                  CUSTOM_COLOR_OUTPUT_NAME);
+  // The framebuffer fetch binds this local in the shell, so the emission interns it by name and
+  // marks the role: a caller that reads it twice lands on the one value the shell binds.
+  const auto id = ir->InternValue(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, Precision::High,
+                                  IRValueKind::Local);
   if (id == INVALID_VALUE_ID) {
     return {};
   }
@@ -380,9 +380,10 @@ void ShaderCtx::position(Value<Float4> clipSpace) const {
   }
   // The clip-space position is a stage target, so the body never declares it: a language that keeps
   // it in its own stage output writes there, and GLSL prints this name. The spelling is the stage's,
-  // not a key anything resolves by.
+  // not a key anything resolves by. Interning keeps a second call on the one target instead of
+  // silently overwriting the first.
   const auto value =
-      ir->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
+      ir->InternValue("gl_Position", SLType::Float4, Precision::High, IRValueKind::Local);
   if (value == INVALID_VALUE_ID) {
     return;
   }

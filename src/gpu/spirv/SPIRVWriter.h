@@ -87,6 +87,8 @@ enum : uint16_t {
   kOpSelect = 169,
   kOpIEqual = 170,
   kOpINotEqual = 171,
+  kOpSGreaterThan = 173,
+  kOpSLessThan = 177,
   kOpSLessThanEqual = 179,
   kOpFOrdLessThan = 184,
   kOpFUnordLessThan = 185,

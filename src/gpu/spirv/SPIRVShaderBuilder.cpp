@@ -1080,6 +1080,27 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(SLType resultType, IRBinaryOp compa
   return id;
 }
 
+uint32_t SPIRVShaderBuilder::EmitIntMinMax(IRBinaryOp comparisonOp, uint32_t left, uint32_t right,
+                                           std::string* error) {
+  const auto type = TypeId(SLType::Int, error);
+  if (type == 0) {
+    return 0;
+  }
+  const auto conditionType = BoolTypeId(error);
+  if (conditionType == 0) {
+    return 0;
+  }
+  // The same operand order as the float path and GLSL's min/max: the comparison reads (right, left)
+  // so min(a, b) yields b when b < a and a otherwise.
+  writer.Sink(&writer.func);
+  const auto comparison = writer.NewId();
+  writer.Inst(comparisonOp == IRBinaryOp::Min ? spirv::kOpSLessThan : spirv::kOpSGreaterThan,
+              {conditionType, comparison, right, left});
+  const auto id = writer.NewId();
+  writer.Inst(spirv::kOpSelect, {type, id, comparison, right, left});
+  return id;
+}
+
 // One overload per payload type: a new payload type without an overload fails the compile here.
 struct SPIRVPayloadEmitter {
   SPIRVShaderBuilder* self = nullptr;
@@ -1338,11 +1359,18 @@ struct SPIRVPayloadEmitter {
     const auto leftType = program.values[data.args[0]].type;
     const auto rightType = program.values[data.args[1]].type;
     if (data.op == IRBinaryOp::Min || data.op == IRBinaryOp::Max) {
-      if (!IsFloatVector(leftType) || leftType != rightType || leftType != expr.type) {
-        Fail(error, "a float min or max needs two operands of the same float type");
+      if (leftType != rightType || leftType != expr.type) {
+        Fail(error, "a min or max needs two operands of the same type");
         return 0;
       }
-      return self->EmitFloatMinMax(expr.type, data.op, left, right, error);
+      if (IsFloatVector(leftType)) {
+        return self->EmitFloatMinMax(expr.type, data.op, left, right, error);
+      }
+      if (leftType == SLType::Int) {
+        return self->EmitIntMinMax(data.op, left, right, error);
+      }
+      Fail(error, "a min or max needs two operands of the same float or int type");
+      return 0;
     }
     uint32_t vectorOperand = left;
     uint32_t scalarOperand = right;

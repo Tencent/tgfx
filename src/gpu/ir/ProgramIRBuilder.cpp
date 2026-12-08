@@ -84,6 +84,11 @@ ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueK
     MarkFailed("the IR value table is full");
     return INVALID_VALUE_ID;
   }
+  // An expression carries a name for the dump only: it expands in place, nothing resolves it by
+  // name, and the body planner names its locals independently of it. A storage-backed value's name
+  // is the key InternValue and FindValue resolve by, and two of them sharing a name is a legal
+  // local declaration the body planner renames apart.
+  const bool namedStorage = !debugName.empty() && kind != IRValueKind::Expr;
   IRValue value = {};
   value.id = static_cast<ValueID>(ir.values.size());
   value.type = type;
@@ -94,7 +99,7 @@ ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueK
   value.scope = CurrentScope();
   const auto id = value.id;
   ir.values.push_back(std::move(value));
-  if (!debugName.empty()) {
+  if (namedStorage) {
     valuesByName.emplace(debugName, id);
   }
   return id;
@@ -590,6 +595,18 @@ void ProgramIRBuilder::MarkStageRole(ValueID value, IRStageRole role) {
   if (value == INVALID_VALUE_ID || value >= ir.values.size()) {
     MarkFailed("a stage role was marked on an invalid value");
     return;
+  }
+  // A stage owns one value per role. Two values carrying one role would both print to the same
+  // stage target and the second store would silently overwrite the first, so the duplicate is
+  // refused where the role is assigned rather than where the writes later collide.
+  if (role != IRStageRole::None) {
+    const auto stage = ir.values[value].stage;
+    for (const auto& existing : ir.values) {
+      if (existing.id != value && existing.stage == stage && existing.role == role) {
+        MarkFailed("the stage already has a value with this role");
+        return;
+      }
+    }
   }
   ir.values[value].role = role;
 }

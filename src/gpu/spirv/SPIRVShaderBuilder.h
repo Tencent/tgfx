@@ -131,6 +131,9 @@ class SPIRVShaderBuilder {
   /// direction: Min selects the smaller side, Max the larger.
   uint32_t EmitFloatMinMax(SLType resultType, IRBinaryOp comparison, uint32_t left, uint32_t right,
                            std::string* error);
+  /// The integer form. SPIR-V has no core opcode for it (SMin/SMax live in GLSL.std.450), so it
+  /// takes the same compare plus OpSelect shape as the float path.
+  uint32_t EmitIntMinMax(IRBinaryOp comparison, uint32_t left, uint32_t right, std::string* error);
   /// Replicates a scalar into every component of a float vector: SPIR-V arithmetic requires both
   /// operands to be the result type, so a vector-scalar expression needs the scalar widened first.
   uint32_t SplatScalar(uint32_t scalar, SLType type, std::string* error);
