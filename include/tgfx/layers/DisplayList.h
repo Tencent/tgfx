@@ -434,7 +434,9 @@ class DisplayList {
   float _tileBudgetTimeMs = 5.0f;
   int _tileBudgetRTSwitches = 250;
   // Caps the coarsest fallback at level 6 (raster scale 1/64). At the 3.125% minimum zoom this
-  // allows L+1, at 5.2% it allows L+2, and L+3 is never used below 12.5%.
+  // allows L+1, at 5.2% it allows L+2, and L+3 is never used below 12.5%. A resident tile area can
+  // ask for a coarser level than this, because that level is the last content a zoomed-out viewport
+  // has to show.
   float _minFallbackScale = 0.015625f;
   // Frames in a row that had optional tiles other than base tiles but drew none of them.
   int budgetStarveFrames = 0;
