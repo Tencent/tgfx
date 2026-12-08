@@ -85,21 +85,17 @@ static Vec3 TransformFragmentPoint(const Vec3& point, float ratio, const Point& 
               ratio * (point.y + baseOrigin.y) - renderOrigin.y, point.z);
 }
 
-static Rect PolygonScreenBounds(const DrawPolygon3D* polygon, float ratio, const Point& baseOrigin,
-                                const Point& renderOrigin) {
-  const auto& points = polygon->points();
+static Rect PolygonScreenBounds(const std::vector<Vec3>& points) {
   DEBUG_ASSERT(!points.empty());
-  auto first = TransformFragmentPoint(points.front(), ratio, baseOrigin, renderOrigin);
-  auto left = first.x;
-  auto top = first.y;
+  auto left = points.front().x;
+  auto top = points.front().y;
   auto right = left;
   auto bottom = top;
   for (const auto& point : points) {
-    auto transformed = TransformFragmentPoint(point, ratio, baseOrigin, renderOrigin);
-    left = std::min(left, transformed.x);
-    top = std::min(top, transformed.y);
-    right = std::max(right, transformed.x);
-    bottom = std::max(bottom, transformed.y);
+    left = std::min(left, point.x);
+    top = std::min(top, point.y);
+    right = std::max(right, point.x);
+    bottom = std::max(bottom, point.y);
   }
   return Rect::MakeLTRB(left, top, right, bottom);
 }
@@ -178,8 +174,9 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
       passNode.hasRasterInfo = true;
     }
     if (sequence == nullptr) {
-      // The sequence is built from this pass's visible footprint. A later pass may reuse it only
-      // when that pass's visible footprint is contained by this build footprint.
+      // Only a capture pass may publish this viewport-clipped sequence for later reuse. Without
+      // that permission it stays local to this pass, so a tile never turns its clipped tree into
+      // shared state after culling skipped the subtree during capture.
       auto geometryBounds =
           passNode.hasRasterInfo ? passNode.rasterInfo.visibleLocal : node.localBounds;
       _compositor->addPolygon(node.layer, geometryBounds, localToCompositor, node.depth);
@@ -190,15 +187,17 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
   const bool usingSequence = sequence != nullptr;
   if (!usingSequence) {
     preparedFragments = &_compositor->prepareTraversal();
-    FragmentSequence builtSequence = {};
-    builtSequence.baseScale = _contentScale;
-    builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
-    builtSequence.fragments.reserve(preparedFragments->size());
-    for (const auto* fragment : *preparedFragments) {
-      DEBUG_ASSERT(fragment != nullptr);
-      builtSequence.fragments.push_back(*fragment);
+    if (args.canStoreFragmentSequence) {
+      FragmentSequence builtSequence = {};
+      builtSequence.baseScale = _contentScale;
+      builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
+      builtSequence.fragments.reserve(preparedFragments->size());
+      for (const auto* fragment : *preparedFragments) {
+        DEBUG_ASSERT(fragment != nullptr);
+        builtSequence.fragments.push_back(*fragment);
+      }
+      setBuiltSequence(std::move(builtSequence));
     }
-    setBuiltSequence(std::move(builtSequence));
   }
 
   // BackgroundBlur dispatches inside the subtree see two layers of backdrop: outer-canvas content
@@ -276,9 +275,9 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
     if (usingSequence) {
       auto ratio = _contentScale / sequence->baseScale;
       auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
-      fragmentBounds = PolygonScreenBounds(fragment, ratio, sequence->baseOrigin, renderOrigin);
       transformedPoints =
           TransformFragmentPoints(fragment, ratio, sequence->baseOrigin, renderOrigin);
+      fragmentBounds = PolygonScreenBounds(transformedPoints);
       points = &transformedPoints;
     } else {
       fragmentBounds = PolygonScreenBounds(fragment);

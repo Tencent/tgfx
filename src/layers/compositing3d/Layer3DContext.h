@@ -91,8 +91,8 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
    * Each node is rasterized by invoking Layer::drawLayer (or Layer::drawContour for opaque mode)
    * with args.render3DContext pointing at this context, so drawChildren can detect the 3D
    * raster context and avoid double-drawing descendants that are themselves registered nodes.
-   * @param sequence An optional sequence from an earlier pass in this render. If null, the context
-   * builds a sequence and exposes it through takeBuiltSequence().
+   * @param sequence An optional sequence from the capture pass. If null and the current DrawArgs
+   * permits storing, the context builds a sequence and exposes it through takeBuiltSequence().
    */
   virtual void finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
                                const FragmentSequence* sequence) = 0;
@@ -123,7 +123,6 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
   float _contentScale = 1.0f;
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
   LayerDrawFunc _drawFunc = nullptr;
-  Layer* _rootLayer = nullptr;
   std::optional<FragmentSequence> _builtSequence = std::nullopt;
 
  private:

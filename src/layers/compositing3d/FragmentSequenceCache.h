@@ -36,8 +36,9 @@ struct FragmentSequence {
 };
 
 /**
- * Owns the 3D fragment sequences built during one render. Its lifetime is the render entry that
- * created it (DisplayList::render or Layer::draw). The cache is intentionally render-local.
+ * Owns the 3D fragment sequences built by one raster-scale capture. Its lifetime is the render
+ * entry that created it (DisplayList::render or Layer::draw), and the cache is intentionally
+ * render-local.
  */
 class FragmentSequenceCache {
  public:

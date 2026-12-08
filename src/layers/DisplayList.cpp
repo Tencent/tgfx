@@ -1655,7 +1655,6 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   args.renderRects = &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
-  args.crossPassCache = crossPassCache;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);
@@ -1665,14 +1664,17 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   // SrcOver compositing of the shared style output matches the style's own Src draw only over
   // an opaque backdrop, and caching only pays off when the frame renders through multiple
   // passes, so sharing is gated on both.
-  auto* snapshots = crossPassCache != nullptr
-                        ? crossPassCache->snapshotsForScale(viewMatrix.getMaxScale())
-                        : nullptr;
+  auto* capture = crossPassCache != nullptr
+                      ? crossPassCache->captureForScale(viewMatrix.getMaxScale())
+                      : nullptr;
+  auto* snapshots = capture != nullptr ? capture->snapshots.get() : nullptr;
   // A cache can exist for another raster scale while this scale has no capture. Treat that case as
   // a surface path with no snapshots so styles are skipped rather than synthesized.
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
   args.backgroundHandler = snapshots ? &consumer : BackgroundHandler::NoOp();
+  args.fragmentSequences = capture != nullptr ? &capture->fragmentSequences : nullptr;
+  args.canStoreFragmentSequence = false;
   // The clear and the background color above must not count as content.
   auto drawingManager = context->drawingManager();
   auto drawMark = drawingManager->drawMark();
@@ -1978,10 +1980,13 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   for (auto& rect : worldRects) {
     rect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
   }
+  CrossPassCache::ScaleCapture capture = {};
+  capture.rasterScale = viewMatrix.getMaxScale();
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
-  args.crossPassCache = cache;
+  args.fragmentSequences = &capture.fragmentSequences;
+  args.canStoreFragmentSequence = true;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
   if (bgSource == nullptr) {
@@ -2022,7 +2027,8 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   }
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           worldRects, 1.0f);
-  cache->appendCapture(viewMatrix.getMaxScale(), std::move(snapshotMap));
+  capture.snapshots = std::move(snapshotMap);
+  cache->appendCapture(std::move(capture));
   return true;
 }
 

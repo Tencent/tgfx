@@ -81,7 +81,7 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix
 DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, std::vector<Vec3> points,
                              const Vec3& normal, int depth, int sequenceIndex)
     : _points(std::move(points)), _normal(normal), _depth(depth), _sequenceIndex(sequenceIndex),
-      _isSplit(true), _layer(layer), _localBounds(localBounds) {
+      _layer(layer), _localBounds(localBounds) {
 }
 
 // Computes the normal by averaging cross products of opposite vertex pairs from the first vertex.

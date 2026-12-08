@@ -3637,10 +3637,11 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
     auto tiledCache =
         tiled.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, tiled.getViewMatrix());
     ASSERT_NE(tiledCache, nullptr);
-    EXPECT_EQ(tiledCache->fragmentSequences.storeCount(), 1u);
+    ASSERT_EQ(tiledCache->captures.size(), 1u);
+    EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
     tiled.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), tiled.getViewMatrix(), true,
                         tiledCache.get());
-    EXPECT_EQ(tiledCache->fragmentSequences.storeCount(), 1u);
+    EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
     EXPECT_GT(tiled.totalTileCount, 1);
 
     DisplayList direct;
@@ -3649,10 +3650,11 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
     auto directCache =
         direct.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, direct.getViewMatrix());
     ASSERT_NE(directCache, nullptr);
-    EXPECT_EQ(directCache->fragmentSequences.storeCount(), 1u);
+    ASSERT_EQ(directCache->captures.size(), 1u);
+    EXPECT_EQ(directCache->captures.front().fragmentSequences.storeCount(), 1u);
     direct.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), direct.getViewMatrix(), true,
                          directCache.get());
-    EXPECT_EQ(directCache->fragmentSequences.storeCount(), 1u);
+    EXPECT_EQ(directCache->captures.front().fragmentSequences.storeCount(), 1u);
   });
 }
 
@@ -3680,8 +3682,65 @@ TGFX_TEST(BackgroundBlurTest, CrossPassCacheScaleLookup) {
   auto snapshots = std::make_unique<BackgroundSnapshotMap>();
   auto* snapshotsPtr = snapshots.get();
   cache.appendCapture(1.0f, std::move(snapshots));
+  auto snapshots2 = std::make_unique<BackgroundSnapshotMap>();
+  auto* snapshotsPtr2 = snapshots2.get();
+  cache.appendCapture(2.0f, std::move(snapshots2));
   EXPECT_EQ(cache.snapshotsForScale(1.0f), snapshotsPtr);
-  EXPECT_EQ(cache.snapshotsForScale(2.0f), nullptr);
+  EXPECT_EQ(cache.snapshotsForScale(2.0f), snapshotsPtr2);
+  EXPECT_EQ(cache.snapshotsForScale(3.0f), nullptr);
+  auto* firstCapture = cache.captureForScale(1.0f);
+  auto* secondCapture = cache.captureForScale(2.0f);
+  ASSERT_NE(firstCapture, nullptr);
+  ASSERT_NE(secondCapture, nullptr);
+  EXPECT_NE(&firstCapture->fragmentSequences, &secondCapture->fragmentSequences);
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequencesBelongToTheirCaptureScale) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    list.render(surface.get());
+    auto cache = std::make_unique<CrossPassCache>();
+    auto captureRect = Rect::MakeWH(800, 500);
+    ASSERT_TRUE(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.0f),
+                                            cache.get()));
+    ASSERT_TRUE(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.25f),
+                                            cache.get()));
+    ASSERT_EQ(cache->captures.size(), 2u);
+    EXPECT_EQ(cache->captures[0].fragmentSequences.storeCount(), 1u);
+    EXPECT_EQ(cache->captures[1].fragmentSequences.storeCount(), 1u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, ConsumeDoesNotStoreFragmentSequence) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    auto scene = ConfigureFragmentSequenceScene(&list, RenderMode::Direct);
+    ASSERT_NE(scene.panel, nullptr);
+    list.render(surface.get());
+    scene.panel->setLayerStyles({});
+
+    CrossPassCache cache;
+    cache.appendCapture(1.0f, std::make_unique<BackgroundSnapshotMap>());
+    auto* capture = cache.captureForScale(1.0f);
+    ASSERT_NE(capture, nullptr);
+    ASSERT_EQ(capture->fragmentSequences.storeCount(), 0u);
+    list.drawRootLayer(surface.get(), Rect::MakeWH(200, 500), Matrix::I(), true, &cache);
+    list.drawRootLayer(surface.get(), Rect::MakeXYWH(200, 0, 200, 500), Matrix::I(), true, &cache);
+    EXPECT_EQ(capture->fragmentSequences.storeCount(), 0u);
+  });
 }
 
 TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
@@ -3758,38 +3817,30 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
 
     DisplayList referenceList;
     auto referenceScene = ConfigureFragmentSequenceScene(&referenceList, RenderMode::Direct);
+    auto drawRect = Rect::MakeXYWH(50, 30, 650, 420);
+    auto drawView = Matrix::MakeScale(1.5f);
+    drawView.postTranslate(-10.0f, 20.0f);
     referenceList.render(referenceSurface.get());
-    auto referenceRect = Rect::MakeWH(800, 500);
-    auto referenceView = Matrix::MakeScale(1.5f);
-    referenceView.postTranslate(30.0f, -20.0f);
-    auto capture =
-        referenceList.captureBackgrounds(referenceSurface.get(), {referenceRect}, referenceView);
-    ASSERT_NE(capture, nullptr);
-    auto* snapshots = capture->captures.front().snapshots.get();
-    ASSERT_NE(snapshots, nullptr);
-    EXPECT_EQ(capture->fragmentSequences.storeCount(), 1u);
-    referenceList.drawRootLayer(referenceSurface.get(), referenceRect, referenceView, true,
-                                nullptr);
-
     ASSERT_NE(referenceScene.panel, nullptr);
     referenceScene.panel->setLayerStyles({});
     referenceList.render(referenceSurface.get());
-    referenceList.drawRootLayer(referenceSurface.get(), referenceRect, referenceView, true,
-                                nullptr);
+    referenceList.drawRootLayer(referenceSurface.get(), drawRect, drawView, true, nullptr);
 
     DisplayList cachedList;
     auto cachedScene = ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
     ASSERT_NE(cachedScene.panel, nullptr);
-    cachedScene.panel->setLayerStyles({});
+    auto captureRect = Rect::MakeWH(800, 500);
+    auto captureView = Matrix::MakeScale(1.5f);
+    captureView.postTranslate(30.0f, -20.0f);
     cachedList.render(cachedSurface.get());
-
-    CrossPassCache cache;
-    auto cachedRect = Rect::MakeWH(800, 500);
-    cachedList.drawRootLayer(cachedSurface.get(), cachedRect, Matrix::MakeScale(1.0f), true,
-                             &cache);
-    EXPECT_EQ(cache.fragmentSequences.storeCount(), 1u);
-    cachedList.drawRootLayer(cachedSurface.get(), cachedRect, referenceView, true, &cache);
-    EXPECT_EQ(cache.fragmentSequences.storeCount(), 1u);
+    auto cache = cachedList.captureBackgrounds(cachedSurface.get(), {captureRect}, captureView);
+    ASSERT_NE(cache, nullptr);
+    auto* scaleCapture = cache->captureForScale(captureView.getMaxScale());
+    ASSERT_NE(scaleCapture, nullptr);
+    EXPECT_EQ(scaleCapture->fragmentSequences.storeCount(), 1u);
+    cachedScene.panel->setLayerStyles({});
+    cachedList.drawRootLayer(cachedSurface.get(), drawRect, drawView, true, cache.get());
+    EXPECT_EQ(scaleCapture->fragmentSequences.storeCount(), 1u);
 
     auto rebuilt = ReadSurfacePixels(referenceSurface.get());
     auto cached = ReadSurfacePixels(cachedSurface.get());

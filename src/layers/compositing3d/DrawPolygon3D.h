@@ -22,7 +22,6 @@
 #include <vector>
 #include "gpu/Quad.h"
 #include "tgfx/core/Matrix3D.h"
-#include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
 
 namespace tgfx {
@@ -39,7 +38,7 @@ class DrawPolygon3D {
  public:
   /**
    * Constructs a polygon from a layer's local bounds and a 3D transformation matrix.
-   * The transform is applied immediately to convert vertices to screen space.
+   * The transform is applied immediately to convert vertices to compositor space.
    * @param layer The source layer; rasterized lazily during compositing.
    * @param localBounds Layer-local bounds used for the polygon corners and AA edges.
    * @param matrix The 3D transformation applied to the local-space corners.
@@ -68,10 +67,6 @@ class DrawPolygon3D {
 
   const std::vector<Vec3>& points() const {
     return _points;
-  }
-
-  bool isSplit() const {
-    return _isSplit;
   }
 
   Layer* layer() const {
@@ -111,8 +106,6 @@ class DrawPolygon3D {
   Vec3 _normal = {0.0f, 0.0f, 1.0f};
   int _depth = 0;
   int _sequenceIndex = 0;
-  // Whether this polygon was split from another polygon.
-  bool _isSplit = false;
   Layer* _layer = nullptr;
   Rect _localBounds = {};
 };

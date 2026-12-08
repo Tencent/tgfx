@@ -27,30 +27,52 @@
 namespace tgfx {
 
 /**
- * Holds state shared by the capture and consume passes of one render. Snapshots are stored per
- * raster scale; fragment sequences are shared across all scales.
+ * Holds state shared by the capture and consume passes of one render. Snapshots and 3D fragment
+ * sequences belong to the same raster-scale capture, so a consume pass cannot borrow a sequence
+ * clipped by a different scale group. A subtree omitted from capture stores no sequence.
  */
 struct CrossPassCache {
   struct ScaleCapture {
     float rasterScale = 0.0f;
     std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
+    FragmentSequenceCache fragmentSequences = {};
   };
 
   std::vector<ScaleCapture> captures = {};
-  FragmentSequenceCache fragmentSequences = {};
 
-  // Returns nullptr when this scale was skipped even if another capture exists.
-  BackgroundSnapshotMap* snapshotsForScale(float rasterScale) const {
+  const ScaleCapture* captureForScale(float rasterScale) const {
     for (const auto& capture : captures) {
       if (capture.rasterScale == rasterScale) {
-        return capture.snapshots.get();
+        return &capture;
       }
     }
     return nullptr;
   }
 
+  ScaleCapture* captureForScale(float rasterScale) {
+    for (auto& capture : captures) {
+      if (capture.rasterScale == rasterScale) {
+        return &capture;
+      }
+    }
+    return nullptr;
+  }
+
+  // Returns nullptr when this scale was skipped even if another capture exists.
+  BackgroundSnapshotMap* snapshotsForScale(float rasterScale) const {
+    const auto* capture = captureForScale(rasterScale);
+    return capture != nullptr ? capture->snapshots.get() : nullptr;
+  }
+
+  void appendCapture(ScaleCapture capture) {
+    captures.push_back(std::move(capture));
+  }
+
   void appendCapture(float rasterScale, std::unique_ptr<BackgroundSnapshotMap> snapshots) {
-    captures.push_back({rasterScale, std::move(snapshots)});
+    ScaleCapture capture = {};
+    capture.rasterScale = rasterScale;
+    capture.snapshots = std::move(snapshots);
+    appendCapture(std::move(capture));
   }
 };
 

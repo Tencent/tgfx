@@ -26,7 +26,7 @@
 
 namespace tgfx {
 class BackgroundHandler;
-struct CrossPassCache;
+class FragmentSequenceCache;
 class OpaqueContext;
 
 /**
@@ -81,8 +81,12 @@ class DrawArgs {
   // path used outside 3D.
   uint32_t backgroundFragmentIndex = 0;
 
-  // Cache shared by the capture and consume passes of one render. Null when the render has no
-  // background capture, in which case a 3D subtree rebuilds its fragment sequence on every pass.
-  CrossPassCache* crossPassCache = nullptr;
+  // Fragment sequence cache for the active raster-scale capture. Null when the current pass has no
+  // capture that can provide a sequence, in which case each 3D subtree rebuilds locally.
+  FragmentSequenceCache* fragmentSequences = nullptr;
+
+  // Only a capture pass may seed the sequence cache. Consume passes must not turn a tile-local
+  // sequence into shared state when capture culling skipped the subtree.
+  bool canStoreFragmentSequence = false;
 };
 }  // namespace tgfx

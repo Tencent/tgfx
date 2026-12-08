@@ -47,7 +47,6 @@ void Layer3DContext::addLayer(Layer* layer, const Matrix3D& transform, float alp
                               LayerDrawFunc drawFunc) {
   DEBUG_ASSERT(_drawFunc == nullptr || _drawFunc == drawFunc);
   _drawFunc = drawFunc;
-  _rootLayer = layer;
   collectNodes(layer, transform, alpha, /*depth=*/0);
 }
 
