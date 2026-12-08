@@ -1159,11 +1159,11 @@ Rect Layer::getScaledContentBounds(float scale) {
   auto contentSize = onGetFilterContentSize();
   if (!contentSize) {
     auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
-    contentSize = Size::Make(layerBounds.width(), layerBounds.height());
+    layerBounds.scale(scale, scale);
+    return layerBounds;
   }
-  // Procedural filters anchor to the logical content size, not to how the current input image was
-  // clipped or tiled. applyFilters() translates this rectangle after a preceding filter shifts the
-  // image, which is the only origin change that must affect the anchor.
+  // Explicit filter content sizes define the anchor independently of rendered content bounds.
+  // Renderers translate the zero-origin rectangle into the actual input image coordinate system.
   return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
 }
 
@@ -1506,6 +1506,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   if (!_filters.empty()) {
     Point filterOffset = {};
     auto contentBounds = getScaledContentBounds(contentScale);
+    contentBounds.offset(-offset.x, -offset.y);
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
     offset += filterOffset;
   }

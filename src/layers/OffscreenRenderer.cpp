@@ -44,6 +44,11 @@ void SeedBackdrop(Canvas* canvas, const std::shared_ptr<Image>& backdrop, const 
   canvas->restore();
 }
 
+Point GetScaledImageOrigin(const Matrix& imageMatrix, float imageScale) {
+  auto origin = imageMatrix.mapXY(0.0f, 0.0f);
+  return Point::Make(origin.x * imageScale, origin.y * imageScale);
+}
+
 }  // namespace
 
 OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& args,
@@ -64,8 +69,8 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
   auto imageClip = density.mapRect(*inputBounds);
   imageClip.roundOut();
 
-  // Compute the scaled logical content size used by geometry-anchored filters. Input clipping does
-  // not move this anchor.
+  // Compute the scaled logical content size used by geometry-anchored filters. Its origin is mapped
+  // to the actual input image origin after rendering so clipping and tiling cannot reset the phase.
   auto contentBounds = layer->getScaledContentBounds(density.getMaxScale());
 
   OffscreenResult result;
@@ -89,6 +94,8 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
   if (result.image == nullptr || !hasFilter) {
     return result;
   }
+  auto imageOrigin = GetScaledImageOrigin(result.imageMatrix, density.getMaxScale());
+  contentBounds.offset(-imageOrigin.x, -imageOrigin.y);
   Point filterOffset = {};
   result.image = layer->applyFilters(std::move(result.image), density.getMaxScale(), contentBounds,
                                      &filterOffset);

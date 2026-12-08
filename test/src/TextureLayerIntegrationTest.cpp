@@ -41,6 +41,7 @@
 #include "tgfx/layers/VectorLayer.h"
 #include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/filters/DropShadowFilter.h"
+#include "tgfx/layers/filters/NoiseFilter.h"
 #include "tgfx/layers/filters/TextureFilter.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/GlassStyle.h"
@@ -198,6 +199,21 @@ bool HasRenderedContent(const RenderedScene& scene) {
   return differingPixels > 16;
 }
 
+bool HasVisiblePixels(const RenderedScene& scene) {
+  if (scene.width <= 0 || scene.height <= 0 ||
+      scene.pixels.size() !=
+          static_cast<size_t>(scene.width) * static_cast<size_t>(scene.height) * 4) {
+    return false;
+  }
+  for (size_t offset = 0; offset < scene.pixels.size(); offset += 4) {
+    if (scene.pixels[offset] != 255 || scene.pixels[offset + 1] != 255 ||
+        scene.pixels[offset + 2] != 255) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::shared_ptr<Image> MakeSplitImage(int size) {
   auto info = ImageInfo::Make(size, size, ColorType::RGBA_8888, AlphaType::Premultiplied);
   std::vector<uint8_t> pixels(static_cast<size_t>(size) * static_cast<size_t>(size) * 4);
@@ -214,6 +230,28 @@ std::shared_ptr<Image> MakeSplitImage(int size) {
       for (size_t channel = 0; channel < 4; ++channel) {
         pixels[offset + channel] = color[channel];
       }
+    }
+  }
+  auto data = Data::MakeWithCopy(pixels.data(), pixels.size());
+  return Image::MakeFrom(info, std::move(data));
+}
+
+std::shared_ptr<Image> MakeTilePhasePatternImage(int width, int height) {
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      auto checker = ((x / 17) + (y / 13)) & 1;
+      auto stripe = static_cast<uint8_t>((x * 7 + y * 11) & 255);
+      auto wave = static_cast<uint8_t>(
+          127.5f + 127.5f * std::sin(static_cast<float>(x) * 0.071f +
+                                     static_cast<float>(y) * 0.053f));
+      auto offset =
+          (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4;
+      pixels[offset] = checker ? stripe : wave;
+      pixels[offset + 1] = checker ? wave : stripe;
+      pixels[offset + 2] = static_cast<uint8_t>((x * 3 + y * 5) & 255);
+      pixels[offset + 3] = 255;
     }
   }
   auto data = Data::MakeWithCopy(pixels.data(), pixels.size());
@@ -279,6 +317,53 @@ RenderedScene ReadScene(const std::shared_ptr<Surface>& surface) {
     result.pixels.assign(result.pixels.size(), 0);
   }
   return result;
+}
+
+std::shared_ptr<Layer> MakeTilePhaseTextureLayer(bool filtered, bool preserveInputAlpha) {
+  auto layer = ImageLayer::Make();
+  layer->setImage(MakeTilePhasePatternImage(900, 760));
+  if (filtered) {
+    layer->setFilters(
+        {TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, preserveInputAlpha)});
+  }
+  return layer;
+}
+
+std::shared_ptr<Layer> MakeTilePhaseNoiseLayer(bool filtered) {
+  auto layer = SolidLayer::Make();
+  layer->setWidth(900.0f);
+  layer->setHeight(760.0f);
+  layer->setColor(Color::FromRGBA(60, 120, 200));
+  if (filtered) {
+    layer->setFilters({NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 0, 0, 255),
+                                             42.0f)});
+  }
+  return layer;
+}
+
+RenderedScene RenderTilePhaseScene(Context* context, const LayerFactory& makeLayer,
+                                   RenderMode mode) {
+  auto surface = Surface::Make(context, 512, 512);
+  if (surface == nullptr) {
+    return {};
+  }
+  DisplayList displayList;
+  displayList.setBackgroundColor(Color::White());
+  displayList.setRenderMode(mode);
+  if (mode == RenderMode::Tiled) {
+    displayList.setTileSize(128);
+    displayList.setTileUpdateMode(TileUpdateMode::Immediate);
+  }
+  displayList.root()->addChild(makeLayer());
+  if (mode == RenderMode::Tiled) {
+    displayList.render(surface.get());
+    displayList.setContentOffset(-128.0f, -128.0f);
+    displayList.render(surface.get(), false);
+  } else {
+    displayList.setContentOffset(-128.0f, -128.0f);
+    displayList.render(surface.get());
+  }
+  return ReadScene(surface);
 }
 
 RenderedScene RenderLayerScene(Context* context, const LayerFactory& makeLayer,
@@ -954,6 +1039,40 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureAcrossZoomAndPartialRefresh) 
     EXPECT_LE(CompareScenes(direct, tiled).mean, 0.3);
     EXPECT_LE(CompareScenes(refreshedDirect, refreshedTiled).mean, 0.3);
   }
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto verify = [&](const char* name, const LayerFactory& filteredFactory,
+                    const LayerFactory& unfilteredFactory) {
+    SCOPED_TRACE(name);
+    auto direct = RenderTilePhaseScene(context, filteredFactory, RenderMode::Direct);
+    auto tiled = RenderTilePhaseScene(context, filteredFactory, RenderMode::Tiled);
+    auto unfiltered = RenderTilePhaseScene(context, unfilteredFactory, RenderMode::Direct);
+    ASSERT_TRUE(HasRenderedContent(direct));
+    ASSERT_TRUE(HasRenderedContent(tiled));
+    ASSERT_TRUE(HasVisiblePixels(unfiltered));
+    EXPECT_GT(CompareScenes(direct, unfiltered).mean, 0.005);
+    auto difference = CompareScenes(direct, tiled);
+    EXPECT_LE(difference.mean, 0.01);
+    EXPECT_LE(difference.max, 2);
+  };
+
+  verify(
+      "texture clip off",
+      [] { return MakeTilePhaseTextureLayer(true, false); },
+      [] { return MakeTilePhaseTextureLayer(false, false); });
+  verify(
+      "texture clip on",
+      [] { return MakeTilePhaseTextureLayer(true, true); },
+      [] { return MakeTilePhaseTextureLayer(false, true); });
+  verify(
+      "noise",
+      [] { return MakeTilePhaseNoiseLayer(true); },
+      [] { return MakeTilePhaseNoiseLayer(false); });
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {

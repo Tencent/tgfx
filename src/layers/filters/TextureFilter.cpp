@@ -110,7 +110,7 @@ std::shared_ptr<Image> TextureFilter::onFilterImage(std::shared_ptr<Image> input
   if (input == nullptr || !std::isfinite(scale) || scale <= 0.0f) {
     return input;
   }
-  // Texture and Noise use the same logical content center, independent of input-image clipping.
+  // Texture and Noise share the logical content anchor mapped into the current input image.
   auto center = Point::Make(contentBounds.centerX() / scale, contentBounds.centerY() / scale);
   auto params =
       MakeTextureGrainParams(_sizeX, _sizeY, _radius, center, _seed, scale, _preserveInputAlpha);
