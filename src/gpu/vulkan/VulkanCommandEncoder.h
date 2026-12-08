@@ -109,6 +109,10 @@ class VulkanCommandEncoder : public CommandEncoder, public VulkanResource {
     session.retainedResources.push_back(std::move(texture));
   }
 
+  // Records the texture's layout before this session transitions it, so that abandoning the
+  // session can restore the layout the image is still in.
+  void trackTextureLayout(std::shared_ptr<VulkanTexture> texture);
+
   friend class VulkanGPU;
   friend class VulkanRenderPass;
 };

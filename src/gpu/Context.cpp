@@ -143,6 +143,9 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
       auto encoder = drawingBuffer->prepareEncoding();
       if (encoder == nullptr) {
         LOGE("Context::submit() Failed to create a command encoder; dropping the drawing batch.");
+        // Frames acquired for this batch were never submitted, so their proxies must release
+        // them (for example a Metal drawable or an acquired Vulkan swapchain image).
+        drawingBuffer->deliverFrames(this, false);
         drawingBuffer->reset();
         _resourceCache->purgeAsNeeded();
       } else {
