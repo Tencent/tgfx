@@ -135,7 +135,7 @@ class RenderTargetProxy {
   virtual void onPresentFrame(Context* context);
 
   /**
-   * Reclaims this frame without presenting it because the batch was not submitted.
+   * Reclaims this frame without presenting it when the batch's outputs cannot be delivered.
    */
   virtual void onDiscardFrame(Context*) {
   }

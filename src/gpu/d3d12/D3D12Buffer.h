@@ -51,7 +51,11 @@ class D3D12Buffer : public GPUBuffer, public D3D12Resource {
   D3D12Buffer(size_t size, uint32_t usage, ComPtr<ID3D12Resource> resource);
   ~D3D12Buffer() override = default;
 
+  void setReadbackFence(ID3D12Fence* fence, uint64_t value);
+
   ComPtr<ID3D12Resource> resource = nullptr;
+  ComPtr<ID3D12Fence> readbackFence;
+  uint64_t readbackValue = 0;
   void* mappedPointer = nullptr;
 
   friend class D3D12GPU;

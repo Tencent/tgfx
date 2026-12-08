@@ -421,7 +421,7 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, EncoderAndSemaphoreFlushUploads) {
   ASSERT_EQ(queue->uploadSubmissions.size(), 1u);
   EXPECT_EQ(queue->uploadSubmissions.front().bytes, 4u);
   queue->writeTexture(texture, Rect::MakeWH(1, 1), pixel.data(), 4);
-  EXPECT_TRUE(queue->pendingWaitSemaphore == nullptr);
+  EXPECT_TRUE(queue->pendingWaitSemaphores.empty());
   auto signalSemaphore = queue->insertSemaphore();
   ASSERT_TRUE(signalSemaphore != nullptr);
   EXPECT_TRUE(queue->pendingUploadCommandBuffer == nil);
@@ -455,6 +455,40 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, EncoderAndSemaphoreFlushUploads) {
   EXPECT_GT(signalEvent.signaledValue, 0u);
   EXPECT_EQ(signalEvent.signaledValue, observedSignal->signalValue());
   EXPECT_TRUE(BufferPixelMatches(buffer, pixel));
+}
+
+TGFX_TEST_PRIVATE(MetalTextureUploadTest, LateSemaphoreWaitPrecedesRecordedCommands) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  queue->waitUntilCompleted();
+
+  MetalCommandQueue dependencyQueue(gpu);
+  TextureUploadGate gate(&dependencyQueue);
+  ASSERT_TRUE(gate.isValid());
+  auto waitSemaphore = MetalSemaphore::MakeFrom(gpu, gate.metalEvent(), 1);
+  ASSERT_TRUE(waitSemaphore != nullptr);
+  auto marker = [gpu->device() newSharedEvent];
+  ASSERT_TRUE(marker != nil);
+  auto buffer = [queue->metalCommandQueue() commandBuffer];
+  if (buffer == nil) {
+    [marker release];
+    FAIL() << "Could not create a Metal command buffer";
+  }
+  [buffer encodeSignalEvent:marker value:1];
+  queue->waitSemaphore(waitSemaphore);
+  EXPECT_EQ(queue->submit(std::make_shared<MetalCommandBuffer>(buffer)),
+            CommandQueue::SubmitResult::Submitted);
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  EXPECT_TRUE(gate.isClosed());
+  EXPECT_EQ(marker.signaledValue, 0u);
+  gate.release();
+  queue->waitUntilCompleted();
+  EXPECT_EQ(marker.signaledValue, 1u);
+  [marker release];
 }
 
 TGFX_TEST_PRIVATE(MetalTextureUploadTest, UploadRetainsNativeResources) {
@@ -708,7 +742,7 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, RecordingsPreserveUploadOrder) {
   ASSERT_TRUE(gate.isValid());
   context->submit(std::move(secondRecording));
   EXPECT_TRUE(gate.isClosed());
-  EXPECT_TRUE(queue->pendingWaitSemaphore == nullptr);
+  EXPECT_TRUE(queue->pendingWaitSemaphores.empty());
   EXPECT_TRUE(queue->pendingSignalSemaphore == nullptr);
   ASSERT_EQ(queue->uploadSubmissions.size(), 2u);
   gate.release();

@@ -170,17 +170,18 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
         } else {
           queue->submit(nullptr);
         }
-        bool submitted = submitResult != CommandQueue::SubmitResult::Failed;
-        drawingBuffer->completeSubmission(submitted);
+        bool canDeliver = submitResult == CommandQueue::SubmitResult::Submitted ||
+                          submitResult == CommandQueue::SubmitResult::SubmittedWithoutSignal;
+        drawingBuffer->completeSubmission(canDeliver);
         if (isLast) {
-          targetSubmitted = submitted;
+          targetSubmitted = submitResult != CommandQueue::SubmitResult::Failed;
           if (submitResult == CommandQueue::SubmitResult::Submitted && targetSemaphore != nullptr) {
             *signalSemaphore = gpu()->stealBackendSemaphore(std::move(targetSemaphore));
           }
         } else if (submitResult == CommandQueue::SubmitResult::Submitted) {
           pendingFence = std::move(fenceSemaphore);
         }
-        drawingBuffer->deliverFrames(this, submitted);
+        drawingBuffer->deliverFrames(this, canDeliver);
       }
       pendingDrawingBuffers.pop_front();
       if (isLast) {

@@ -298,6 +298,9 @@ bool D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
   TransitionResourceState(cmd, d3d12Src->d3d12Resource(), D3D12_RESOURCE_STATE_COPY_SOURCE,
                           D3D12_RESOURCE_STATE_COMMON);
   recordTextureStateChange(d3d12Src.get(), D3D12_RESOURCE_STATE_COMMON);
+  if (d3d12Dst->usage() & GPUBufferUsage::READBACK) {
+    session.readbacks.push_back(d3d12Dst.get());
+  }
   return true;
 }
 

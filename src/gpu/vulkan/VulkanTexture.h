@@ -66,10 +66,9 @@ class VulkanTexture : public Texture, public VulkanResource {
   }
 
   /**
-   * Returns the layout state shared by every texture wrapping the same image. Frame sessions
-   * snapshot it before transitioning the image so an abandoned session can restore it.
+   * Returns the submitted layout state. Swapchain images share it with their transient wrappers.
    */
-  std::shared_ptr<VkImageLayout> layoutStatePtr() const {
+  const std::shared_ptr<VkImageLayout>& layoutStatePtr() const {
     return layoutState;
   }
 

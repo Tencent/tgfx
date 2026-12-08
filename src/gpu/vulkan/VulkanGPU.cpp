@@ -461,6 +461,10 @@ std::shared_ptr<RenderPipeline> VulkanGPU::createRenderPipeline(
 }
 
 std::shared_ptr<CommandEncoder> VulkanGPU::createCommandEncoder() {
+  reclaimRetiredSwapchains();
+  if (contextLost) {
+    return nullptr;
+  }
   processUnreferencedResources();
   return VulkanCommandEncoder::Make(this);
 }
@@ -624,10 +628,16 @@ std::chrono::steady_clock::time_point VulkanGPU::lastFenceSignalTime() const {
 }
 
 VkFence VulkanGPU::acquireFence() {
+  std::lock_guard<std::mutex> lock(fencePoolMutex);
   if (!fencePool.empty()) {
     auto fence = fencePool.back();
     fencePool.pop_back();
-    vkResetFences(vulkanDevice, 1, &fence);
+    auto result = vkResetFences(vulkanDevice, 1, &fence);
+    if (result != VK_SUCCESS) {
+      LOGE("VulkanGPU::acquireFence: vkResetFences failed: %s", VkResultToString(result));
+      vkDestroyFence(vulkanDevice, fence, nullptr);
+      return VK_NULL_HANDLE;
+    }
     return fence;
   }
   VkFenceCreateInfo fenceInfo = {};
@@ -645,49 +655,65 @@ void VulkanGPU::recycleFence(VkFence fence) {
   if (fence == VK_NULL_HANDLE) {
     return;
   }
-  if (fencePool.size() >= MAX_FRAMES_IN_FLIGHT + 1) {
+  std::lock_guard<std::mutex> lock(fencePoolMutex);
+  if (fencePool.size() >= 2 * (MAX_FRAMES_IN_FLIGHT + 1)) {
     vkDestroyFence(vulkanDevice, fence, nullptr);
     return;
   }
   fencePool.push_back(fence);
 }
 
+VulkanAcquireSync VulkanGPU::makeAcquireSync() {
+  VulkanAcquireSync acquire;
+  acquire.fence = acquireFence();
+  if (acquire.fence == VK_NULL_HANDLE) {
+    return {};
+  }
+  VkSemaphoreCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+  auto result = vkCreateSemaphore(vulkanDevice, &info, nullptr, &acquire.semaphore);
+  if (result != VK_SUCCESS) {
+    LOGE("VulkanGPU::makeAcquireSync: vkCreateSemaphore failed: %s", VkResultToString(result));
+    recycleFence(acquire.fence);
+    return {};
+  }
+  return acquire;
+}
+
+void VulkanGPU::releaseAcquireSync(VulkanAcquireSync acquire, bool acquired) {
+  if (acquired) {
+    // WSI acquisition is not a queue operation. Its fence is ordered after its semaphore signal.
+    auto result = vkWaitForFences(vulkanDevice, 1, &acquire.fence, VK_TRUE, UINT64_MAX);
+    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+      LOGE("VulkanGPU::releaseAcquireSync: vkWaitForFences failed: %s", VkResultToString(result));
+      std::lock_guard<std::mutex> lock(acquireMutex);
+      deferredAcquisitions.push_back(acquire);
+      return;
+    }
+  }
+  vkDestroySemaphore(vulkanDevice, acquire.semaphore, nullptr);
+  recycleFence(acquire.fence);
+}
+
 void VulkanGPU::reclaimAbandonedSession(FrameSession session) {
-  // The recorded transitions never reached the GPU, so put the CPU-tracked layouts back to the
-  // layout every image still has before any later command buffer is recorded against them.
-  RestoreSessionLayouts(session);
-  // Reuse reclaimSubmission with a dummy InflightSubmission (no fence, no uploads).
-  // This is the same cleanup path as submit failure and fence-signal reclamation.
   InflightSubmission abandoned = {};
   abandoned.session = std::move(session);
   reclaimSubmission(abandoned);
 }
 
-void VulkanGPU::RestoreSessionLayouts(FrameSession& session) {
-  for (auto& snapshot : session.initialLayouts) {
-    if (snapshot.state != nullptr) {
-      *snapshot.state = snapshot.layout;
-    }
-  }
-}
-
-void VulkanGPU::RollbackUploadLayouts(const std::vector<PendingUpload>& uploads) {
-  // Iterate backwards so the earliest snapshot wins when several uploads target the same image.
-  for (auto upload = uploads.rbegin(); upload != uploads.rend(); ++upload) {
-    if (upload->texture != nullptr) {
-      upload->texture->setCurrentLayout(upload->originalLayout);
-    }
-  }
-}
-
 void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
   auto& s = submission.session;
-  // Staging buffers and one-shot acquire semaphores are destroyed only after this render fence.
   for (auto& upload : submission.uploads) {
     vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
   }
-  for (auto semaphore : submission.ownedSemaphores) {
-    vkDestroySemaphore(vulkanDevice, semaphore, nullptr);
+  for (auto acquire : submission.acquisitions) {
+    auto status = vkGetFenceStatus(vulkanDevice, acquire.fence);
+    if (status == VK_SUCCESS || status == VK_ERROR_DEVICE_LOST) {
+      releaseAcquireSync(acquire, false);
+    } else {
+      std::lock_guard<std::mutex> lock(acquireMutex);
+      deferredAcquisitions.push_back(acquire);
+    }
   }
   // Command pool destruction implicitly frees all command buffers allocated from it.
   if (s.commandPool != VK_NULL_HANDLE) {
@@ -712,21 +738,34 @@ void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
 }
 
 void VulkanGPU::abandonPresents(std::vector<SubmitRequest::PresentInfo>& presents) {
-  if (!presents.empty()) {
-    vkDeviceWaitIdle(vulkanDevice);
-  }
   for (auto& present : presents) {
-    if (present.imageAvailable != VK_NULL_HANDLE) {
-      vkDestroySemaphore(vulkanDevice, present.imageAvailable, nullptr);
-      present.imageAvailable = VK_NULL_HANDLE;
+    if (present.acquire.semaphore != VK_NULL_HANDLE) {
+      releaseAcquireSync(present.acquire, true);
     }
     if (present.outOfDate != nullptr) {
       *present.outOfDate = true;
     }
   }
+  presents.clear();
+}
+
+bool VulkanGPU::reclaimDeferredAcquisitions(bool wait) {
+  std::lock_guard<std::mutex> lock(acquireMutex);
+  for (auto it = deferredAcquisitions.begin(); it != deferredAcquisitions.end();) {
+    auto result = wait ? vkWaitForFences(vulkanDevice, 1, &it->fence, VK_TRUE, UINT64_MAX)
+                       : vkGetFenceStatus(vulkanDevice, it->fence);
+    if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST) {
+      releaseAcquireSync(*it, false);
+      it = deferredAcquisitions.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return deferredAcquisitions.empty();
 }
 
 void VulkanGPU::pollCompletedSubmissions() {
+  reclaimDeferredAcquisitions(false);
   while (!inflightSubmissions.empty()) {
     auto& oldest = inflightSubmissions.front();
     auto status = vkGetFenceStatus(vulkanDevice, oldest.fence);
@@ -741,50 +780,103 @@ void VulkanGPU::pollCompletedSubmissions() {
       // Fence not yet signaled — stop polling; remaining submissions are still in flight.
       break;
     }
-    // VK_ERROR_DEVICE_LOST or other fatal error: the fence will never signal. Force-reclaim all
-    // remaining inflight submissions to avoid resource leaks and prevent infinite blocking in
-    // waitAllInflightSubmissions(). After this, lockContext() will return nullptr (contextLost).
-    LOGE(
-        "VulkanGPU::pollCompletedSubmissions: vkGetFenceStatus returned %d, reclaiming all "
-        "inflight submissions.",
-        static_cast<int>(status));
-    while (!inflightSubmissions.empty()) {
-      reclaimSubmission(inflightSubmissions.front());
-      inflightSubmissions.pop_front();
+    LOGE("VulkanGPU::pollCompletedSubmissions: vkGetFenceStatus failed: %s",
+         VkResultToString(status));
+    if (status == VK_ERROR_DEVICE_LOST) {
+      contextLost = true;
+      while (!inflightSubmissions.empty()) {
+        reclaimSubmission(inflightSubmissions.front());
+        inflightSubmissions.pop_front();
+      }
     }
-    contextLost = true;
     break;
   }
   processUnreferencedResources();
 }
 
 void VulkanGPU::waitAllInflightSubmissions() {
-  for (auto& submission : inflightSubmissions) {
+  while (!inflightSubmissions.empty()) {
+    auto& submission = inflightSubmissions.front();
     auto result = vkWaitForFences(vulkanDevice, 1, &submission.fence, VK_TRUE, UINT64_MAX);
-    if (result != VK_SUCCESS) {
-      // VK_ERROR_DEVICE_LOST or timeout: fence will never signal. Log and force-reclaim.
-      LOGE("VulkanGPU::waitAllInflightSubmissions: vkWaitForFences returned %d, force-reclaiming.",
-           static_cast<int>(result));
+    if (result == VK_SUCCESS) {
+      auto ticks = submission.frameTime.time_since_epoch().count();
+      _lastFenceSignalTime.store(ticks, std::memory_order_release);
+    } else {
+      LOGE("VulkanGPU::waitAllInflightSubmissions: vkWaitForFences failed: %s",
+           VkResultToString(result));
+      if (result != VK_ERROR_DEVICE_LOST) {
+        break;
+      }
       contextLost = true;
     }
-    auto ticks = submission.frameTime.time_since_epoch().count();
-    _lastFenceSignalTime.store(ticks, std::memory_order_release);
     reclaimSubmission(submission);
+    inflightSubmissions.pop_front();
   }
-  inflightSubmissions.clear();
+  reclaimDeferredAcquisitions(true);
   processUnreferencedResources();
 }
 
-bool VulkanGPU::executeSubmission(SubmitRequest request) {
-  // Early out if a previous fatal error (e.g. DEVICE_LOST) was detected. Reclaim resources
-  // immediately to prevent leaks; all subsequent Vulkan calls would fail anyway.
-  if (contextLost) {
-    reclaimAbandonedSession(std::move(request.session));
-    RollbackUploadLayouts(request.uploads);
-    for (auto& upload : request.uploads) {
-      vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
+void VulkanGPU::deferSwapchainRelease(
+    VkSwapchainKHR swapchain, VkSurfaceKHR surface,
+    std::vector<std::shared_ptr<VulkanSwapchainImageState>> images) {
+  std::lock_guard<std::mutex> lock(retiredSwapchainMutex);
+  retiredSwapchains.push_back({swapchain, surface, std::move(images)});
+}
+
+bool VulkanGPU::reclaimRetiredSwapchains() {
+  std::vector<RetiredSwapchain> retired;
+  {
+    std::lock_guard<std::mutex> lock(retiredSwapchainMutex);
+    retired.swap(retiredSwapchains);
+  }
+  if (retired.empty()) {
+    return true;
+  }
+  if (!drainForSwapchainChange()) {
+    std::lock_guard<std::mutex> lock(retiredSwapchainMutex);
+    for (auto& swapchain : retired) {
+      retiredSwapchains.push_back(std::move(swapchain));
     }
-    abandonPresents(request.presents);
+    return false;
+  }
+  for (auto& swapchain : retired) {
+    for (auto& image : swapchain.images) {
+      vkDestroySemaphore(vulkanDevice, image->presentSemaphore, nullptr);
+      image->presentSemaphore = VK_NULL_HANDLE;
+    }
+    if (swapchain.swapchain != VK_NULL_HANDLE) {
+      vkDestroySwapchainKHR(vulkanDevice, swapchain.swapchain, nullptr);
+    }
+    vkDestroySurfaceKHR(vulkanInstance, swapchain.surface, nullptr);
+  }
+  return true;
+}
+
+bool VulkanGPU::drainForSwapchainChange() {
+  auto result = vkDeviceWaitIdle(vulkanDevice);
+  if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+    LOGE("VulkanGPU::drainForSwapchainChange: vkDeviceWaitIdle failed: %s",
+         VkResultToString(result));
+    return false;
+  }
+  if (result == VK_ERROR_DEVICE_LOST) {
+    contextLost = true;
+  }
+  while (!inflightSubmissions.empty()) {
+    auto& submission = inflightSubmissions.front();
+    if (result == VK_SUCCESS) {
+      _lastFenceSignalTime.store(submission.frameTime.time_since_epoch().count(),
+                                 std::memory_order_release);
+    }
+    reclaimSubmission(submission);
+    inflightSubmissions.pop_front();
+  }
+  processUnreferencedResources();
+  return reclaimDeferredAcquisitions(true);
+}
+
+bool VulkanGPU::executeSubmission(SubmitRequest& request) {
+  if (contextLost) {
     return false;
   }
 
@@ -795,20 +887,27 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   // submission completes. This bounds memory usage when CPU outpaces GPU.
   if (inflightSubmissions.size() >= MAX_FRAMES_IN_FLIGHT) {
     auto& oldest = inflightSubmissions.front();
-    vkWaitForFences(vulkanDevice, 1, &oldest.fence, VK_TRUE, UINT64_MAX);
-    pollCompletedSubmissions();
+    auto result = vkWaitForFences(vulkanDevice, 1, &oldest.fence, VK_TRUE, UINT64_MAX);
+    if (result != VK_SUCCESS) {
+      LOGE("VulkanGPU::executeSubmission: waiting for the oldest submission failed: %s",
+           VkResultToString(result));
+      if (result == VK_ERROR_DEVICE_LOST) {
+        contextLost = true;
+      }
+      return false;
+    }
+    auto ticks = oldest.frameTime.time_since_epoch().count();
+    _lastFenceSignalTime.store(ticks, std::memory_order_release);
+    reclaimSubmission(oldest);
+    inflightSubmissions.pop_front();
   }
 
-  // Step 3: Acquire a fence for this submission.
+  if (contextLost) {
+    return false;
+  }
+
   VkFence fence = acquireFence();
   if (fence == VK_NULL_HANDLE) {
-    LOGE("VulkanGPU::executeSubmission: fence allocation failed, reclaiming session.");
-    reclaimAbandonedSession(std::move(request.session));
-    RollbackUploadLayouts(request.uploads);
-    for (auto& upload : request.uploads) {
-      vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
-    }
-    abandonPresents(request.presents);
     return false;
   }
 
@@ -825,24 +924,25 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   //
   VulkanSubmissionPlan presentationPlan;
   for (auto& present : request.presents) {
-    presentationPlan.add(present.imageAvailable != VK_NULL_HANDLE, present.presents);
+    presentationPlan.add(present.acquire.semaphore != VK_NULL_HANDLE, present.presents);
   }
   std::vector<VkSemaphore> waitSemaphores;
   std::vector<VkPipelineStageFlags> waitStages;
   std::vector<uint64_t> waitValues;
   std::vector<VkSemaphore> signalSemaphores;
   std::vector<uint64_t> signalValues;
-  waitSemaphores.reserve(presentationPlan.acquireWaitCount + 1);
-  waitStages.reserve(presentationPlan.acquireWaitCount + 1);
-  waitValues.reserve(presentationPlan.acquireWaitCount + 1);
+  auto waitCount = presentationPlan.acquireWaitCount + request.waitSemaphores.size();
+  waitSemaphores.reserve(waitCount);
+  waitStages.reserve(waitCount);
+  waitValues.reserve(waitCount);
   signalSemaphores.reserve(presentationPlan.signalCount + 1);
   signalValues.reserve(presentationPlan.signalCount + 1);
 
   // (a) Timeline semaphore wait/signal for cross-Surface dependency.
-  if (request.waitSemaphore) {
-    waitSemaphores.push_back(request.waitSemaphore->vulkanSemaphore());
+  for (const auto& wait : request.waitSemaphores) {
+    waitSemaphores.push_back(wait->vulkanSemaphore());
     waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-    waitValues.push_back(request.waitSemaphore->signalValue());
+    waitValues.push_back(wait->signalValue());
   }
   if (request.signalSemaphore) {
     signalSemaphores.push_back(request.signalSemaphore->vulkanSemaphore());
@@ -851,9 +951,9 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
 
   // (b) Acquire waits and present semaphore signals.
   for (auto& present : request.presents) {
-    if (present.imageAvailable != VK_NULL_HANDLE) {
+    if (present.acquire.semaphore != VK_NULL_HANDLE) {
       // Transfers (readbacks, snapshot copies) touch the image too, so wait before any stage.
-      waitSemaphores.push_back(present.imageAvailable);
+      waitSemaphores.push_back(present.acquire.semaphore);
       waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
       waitValues.push_back(0);
     }
@@ -879,7 +979,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
 
   VkTimelineSemaphoreSubmitInfo timelineInfo = {};
   timelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-  if (request.waitSemaphore || request.signalSemaphore) {
+  if (!request.waitSemaphores.empty() || request.signalSemaphore) {
     timelineInfo.waitSemaphoreValueCount = static_cast<uint32_t>(waitValues.size());
     timelineInfo.pWaitSemaphoreValues = waitValues.data();
     timelineInfo.signalSemaphoreValueCount = static_cast<uint32_t>(signalValues.size());
@@ -915,25 +1015,26 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   // Step 5: Submit to the GPU queue.
   auto submitResult = vkQueueSubmit(vulkanQueue, 1, &submitInfo, fence);
 
-  // Step 6a: On failure — fence was never signaled, so immediately reclaim all resources
-  // through the same path as normal completion to avoid leaks.
   if (submitResult != VK_SUCCESS) {
     LOGE("VulkanGPU::submit: vkQueueSubmit failed (result=%d).", static_cast<int>(submitResult));
     if (submitResult == VK_ERROR_DEVICE_LOST) {
       contextLost = true;
+      vkDestroyFence(vulkanDevice, fence, nullptr);
+    } else {
+      recycleFence(fence);
     }
-    InflightSubmission failed = {};
-    failed.fence = fence;
-    failed.session = std::move(request.session);
-    RestoreSessionLayouts(failed.session);
-    RollbackUploadLayouts(request.uploads);
-    failed.uploads = std::move(request.uploads);
-    reclaimSubmission(failed);
-    abandonPresents(request.presents);
     return false;
   }
 
-  // Step 6b: On success — record the submission as in-flight. Resources will be reclaimed
+  for (auto& upload : request.uploads) {
+    upload.texture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
+  }
+  for (const auto& layout : request.session.imageLayouts) {
+    *layout.state = layout.finalLayout;
+  }
+  request.session.imageLayouts.clear();
+
+  // On success, record the submission as in-flight. Resources will be reclaimed
   // when pollCompletedSubmissions() or waitAllInflightSubmissions() observes the fence signal.
   InflightSubmission submission = {};
   submission.fence = fence;
@@ -941,8 +1042,8 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
   submission.session = std::move(request.session);
   submission.uploads = std::move(request.uploads);
   // Retain semaphores in the submission so they outlive GPU execution.
-  if (request.waitSemaphore) {
-    submission.session.retainedResources.push_back(std::move(request.waitSemaphore));
+  for (auto& wait : request.waitSemaphores) {
+    submission.session.retainedResources.push_back(std::move(wait));
   }
   if (request.signalSemaphore) {
     // Advance the timeline value only after a successful submit. If submit had failed, the value
@@ -951,9 +1052,9 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
     submission.session.retainedResources.push_back(std::move(request.signalSemaphore));
   }
   for (auto& present : request.presents) {
-    if (present.imageAvailable != VK_NULL_HANDLE) {
-      submission.ownedSemaphores.push_back(present.imageAvailable);
-      present.imageAvailable = VK_NULL_HANDLE;
+    if (present.acquire.semaphore != VK_NULL_HANDLE) {
+      submission.acquisitions.push_back(present.acquire);
+      present.acquire = {};
     }
     if (present.presents) {
       *present.layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -983,14 +1084,16 @@ bool VulkanGPU::executeSubmission(SubmitRequest request) {
     presentInfo.pWaitSemaphores = presentSemaphores.data();
     presentInfo.pResults = presentResults.data();
     auto batchResult = vkQueuePresentKHR(vulkanQueue, &presentInfo);
-    size_t automaticIndex = 0;
+    if (batchResult == VK_ERROR_DEVICE_LOST) {
+      contextLost = true;
+    }
+    size_t presentIndex = 0;
     for (auto& present : request.presents) {
       if (!present.presents) {
         continue;
       }
-      auto result = presentResults[automaticIndex++];
-      if (batchResult == VK_ERROR_OUT_OF_DATE_KHR || batchResult == VK_SUBOPTIMAL_KHR ||
-          result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+      auto result = presentResults[presentIndex++];
+      if (batchResult != VK_SUCCESS || result != VK_SUCCESS) {
         *present.outOfDate = true;
       }
     }
@@ -1009,6 +1112,14 @@ void VulkanGPU::releaseAll(bool releaseGPU) {
 
   // 2. Destroy the command queue (cleans up any pending uploads that were never submitted).
   commandQueue.reset();
+  auto swapchainsReclaimed = reclaimRetiredSwapchains();
+  auto acquisitionsReclaimed = reclaimDeferredAcquisitions(true);
+  if (!inflightSubmissions.empty() && vulkanDevice != VK_NULL_HANDLE) {
+    drainForSwapchainChange();
+  }
+  if (!swapchainsReclaimed || !acquisitionsReclaimed || !inflightSubmissions.empty()) {
+    LOGE("VulkanGPU::releaseAll: could not confirm completion of all device operations.");
+  }
 
   // 3. Destroy fence pool. Fences are no longer needed after all submissions are reclaimed.
   for (auto fence : fencePool) {
