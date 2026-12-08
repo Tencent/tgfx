@@ -28,7 +28,7 @@ namespace {
 // the expression, so printing that statement's source is what checks the argument spelling.
 bool AppendAnchoredExpression(const ProgramIRBuilder& builder, ValueID anchored, std::string* out,
                               std::string* error) {
-  for (const auto& statement : builder.IR().statements) {
+  for (const auto& statement : builder.IR().fragmentStatements) {
     if (statement.kind == IRStatementKind::Assign && statement.dst.base == anchored) {
       return ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{},
                                  ShaderLibraryLanguage::GLSL, statement.src, out, error);

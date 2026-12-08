@@ -115,15 +115,8 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   }
   const auto& program = programIRBuilder().IR();
 
-  size_t vertexCount = 0;
-  size_t fragmentCount = 0;
-  for (const auto& statement : program.statements) {
-    if (statement.stage == ShaderStage::Vertex) {
-      ++vertexCount;
-    } else {
-      ++fragmentCount;
-    }
-  }
+  const auto vertexCount = program.vertexStatements.size();
+  const auto fragmentCount = program.fragmentStatements.size();
   if (vertexCount == 0 || fragmentCount == 0) {
     LOGE("VulkanProgram: the IR is empty (%zu vertex statements, %zu fragment statements)",
          vertexCount, fragmentCount);

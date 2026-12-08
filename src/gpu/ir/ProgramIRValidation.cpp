@@ -144,10 +144,11 @@ bool ReachesWritten(const ProgramIR& program, ValueID value, const std::set<Valu
 /// because the driver re-evaluates the printed header every iteration. The program is
 /// rejected here so the backends never get to disagree. A value written before the loop opens
 /// is free to reach the header, and a value the body writes is free inside the body.
-bool ValidateLoopHeaders(const ProgramIR& program, std::string* error) {
+bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStatement>& statements,
+                              std::string* error) {
   std::vector<size_t> openLoops = {};
-  for (size_t index = 0; index < program.statements.size(); ++index) {
-    const auto& statement = program.statements[index];
+  for (size_t index = 0; index < statements.size(); ++index) {
+    const auto& statement = statements[index];
     if (statement.kind == IRStatementKind::ForLoopBegin) {
       openLoops.push_back(index);
       continue;
@@ -161,12 +162,12 @@ bool ValidateLoopHeaders(const ProgramIR& program, std::string* error) {
     // body's too: an outer header may not reach what an inner body updates.
     std::set<ValueID> written = {};
     for (size_t body = beginIndex + 1; body < index; ++body) {
-      const auto& bodyStatement = program.statements[body];
+      const auto& bodyStatement = statements[body];
       if (bodyStatement.dst.base != INVALID_VALUE_ID) {
         written.insert(bodyStatement.dst.base);
       }
     }
-    const auto& begin = program.statements[beginIndex];
+    const auto& begin = statements[beginIndex];
     const ValueID operands[] = {begin.loopInit, begin.loopBound, begin.loopStep};
     for (const auto operand : operands) {
       std::set<ValueID> visited = {};
@@ -183,6 +184,12 @@ bool ValidateLoopHeaders(const ProgramIR& program, std::string* error) {
   return true;
 }
 
+/// Both stage lists are validated: each carries its own balanced pair of loop markers.
+bool ValidateLoopHeaders(const ProgramIR& program, std::string* error) {
+  return ValidateStageLoopHeaders(program, program.vertexStatements, error) &&
+         ValidateStageLoopHeaders(program, program.fragmentStatements, error);
+}
+
 }  // namespace
 
 bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
@@ -195,12 +202,9 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   // whole can answer this, so it lives here rather than in the builder. The vertex position keeps
   // its per-backend check: a fragment-only test program has no reason to carry one.
   bool writesColor = false;
-  bool hasFragmentStatement = false;
-  for (const auto& statement : program.statements) {
-    if (statement.stage != ShaderStage::Fragment) {
-      continue;
-    }
-    hasFragmentStatement = true;
+  const auto& fragmentStatements = program.fragmentStatements;
+  const bool hasFragmentStatement = !fragmentStatements.empty();
+  for (const auto& statement : fragmentStatements) {
     if (statement.kind == IRStatementKind::StoreOutput &&
         statement.dst.base < program.values.size() &&
         program.values[statement.dst.base].role == IRStageRole::FragmentOutput) {

@@ -62,7 +62,7 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   ASSERT_EQ(builder.IR().values.size(), 6u);
   ASSERT_EQ(builder.IR().exprs.size(), 4u);
   // The call is anchored: one statement reads the call into a local, and the output stores it.
-  ASSERT_EQ(builder.IR().statements.size(), 2u);
+  ASSERT_EQ(builder.IR().fragmentStatements.size(), 2u);
   const auto& call = builder.IR().exprs.back();
   EXPECT_TRUE(std::holds_alternative<CallData>(call.data));
   ASSERT_NE(ExprData<CallData>(call), nullptr);
@@ -71,10 +71,10 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   EXPECT_EQ(callArgs.size(), 4u);
   EXPECT_EQ(std::vector<ValueID>(callArgs.begin(), callArgs.end()),
             (std::vector<ValueID>{input, kr, kg, kb}));
-  EXPECT_EQ(builder.IR().statements[0].kind, IRStatementKind::Assign);
-  EXPECT_EQ(builder.IR().statements[0].dst.base, result);
-  EXPECT_EQ(builder.IR().statements[1].kind, IRStatementKind::StoreOutput);
-  EXPECT_EQ(builder.IR().statements[1].src, result);
+  EXPECT_EQ(builder.IR().fragmentStatements[0].kind, IRStatementKind::Assign);
+  EXPECT_EQ(builder.IR().fragmentStatements[0].dst.base, result);
+  EXPECT_EQ(builder.IR().fragmentStatements[1].kind, IRStatementKind::StoreOutput);
+  EXPECT_EQ(builder.IR().fragmentStatements[1].src, result);
 }
 
 TEST(ProgramIRTest, ReadsALocalAtThePointTheReadWasWritten) {
@@ -99,7 +99,7 @@ TEST(ProgramIRTest, ReadsALocalAtThePointTheReadWasWritten) {
   ASSERT_TRUE(after.valid());
 
   EXPECT_NE(ValueAccess::Id(before), ValueAccess::Id(after));
-  const auto& statements = builder.IR().statements;
+  const auto& statements = builder.IR().fragmentStatements;
   ASSERT_EQ(statements.size(), 4u);
   EXPECT_EQ(statements[0].src, ValueAccess::Id(white));
   EXPECT_EQ(statements[1].dst.base, ValueAccess::Id(before));
@@ -140,10 +140,10 @@ TEST(ProgramIRTest, RecordsFieldAssignment) {
 
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  ASSERT_EQ(builder.IR().statements.size(), 3u);
-  EXPECT_EQ(builder.IR().statements[1].dst.base, yuv);
-  EXPECT_EQ(builder.IR().statements[1].dst.swizzle.count, 1u);
-  EXPECT_EQ(builder.IR().statements[1].dst.swizzle.components[0], 0u);
+  ASSERT_EQ(builder.IR().fragmentStatements.size(), 3u);
+  EXPECT_EQ(builder.IR().fragmentStatements[1].dst.base, yuv);
+  EXPECT_EQ(builder.IR().fragmentStatements[1].dst.swizzle.count, 1u);
+  EXPECT_EQ(builder.IR().fragmentStatements[1].dst.swizzle.components[0], 0u);
 }
 
 TEST(ProgramIRTest, InternsInterfaceResources) {
@@ -255,7 +255,7 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   // Every creator anchored its result: the coordinate call, the sample and the blend each add a
   // statement that reads the expression into a local.
-  ASSERT_EQ(builder.IR().statements.size(), 4u);
+  ASSERT_EQ(builder.IR().fragmentStatements.size(), 4u);
   EXPECT_TRUE(std::holds_alternative<CallData>(builder.IR().exprs.back().data));
   EXPECT_EQ(ExprData<CallData>(builder.IR().exprs.back())->op, OperatorID::MulAlpha);
   bool foundCoord = false;
@@ -827,12 +827,12 @@ TEST(ProgramIRTest, RejectsALoopBodyValueUsedAfterTheLoop) {
     tap = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
   }
   const auto one = builder.CreateConstant(1.0f);
-  const auto statementsBefore = builder.IR().statements.size();
+  const auto statementsBefore = builder.IR().fragmentStatements.size();
   builder.Assign({tap}, one);
 
   EXPECT_TRUE(builder.Failed());
   EXPECT_NE(builder.Failure().find("outside the loop that owns it"), std::string::npos);
-  EXPECT_EQ(builder.IR().statements.size(), statementsBefore);
+  EXPECT_EQ(builder.IR().fragmentStatements.size(), statementsBefore);
 }
 
 TEST(ProgramIRTest, AcceptsTheOuterCounterInANestedLoop) {
@@ -888,7 +888,7 @@ TEST(ProgramIRTest, RejectsANonIntegerLoopBound) {
 
   EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
   EXPECT_NE(builder.Failure().find("integer bound"), std::string::npos);
-  EXPECT_TRUE(builder.IR().statements.empty());
+  EXPECT_TRUE(builder.IR().fragmentStatements.empty());
 }
 
 TEST(ProgramIRTest, PrintsTheCounterNameTheLoopOwns) {
@@ -917,15 +917,15 @@ TEST(ProgramIRTest, DerivesTheStoreKindFromTheRole) {
   const auto local =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
   builder.StoreOutput(local, color);
-  ASSERT_EQ(builder.IR().statements.size(), 1u);
-  EXPECT_EQ(builder.IR().statements[0].kind, IRStatementKind::Assign);
+  ASSERT_EQ(builder.IR().fragmentStatements.size(), 1u);
+  EXPECT_EQ(builder.IR().fragmentStatements[0].kind, IRStatementKind::Assign);
 
   const auto output =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
   builder.MarkStageRole(output, IRStageRole::FragmentOutput);
   builder.StoreOutput(output, color);
-  ASSERT_EQ(builder.IR().statements.size(), 2u);
-  EXPECT_EQ(builder.IR().statements[1].kind, IRStatementKind::StoreOutput);
+  ASSERT_EQ(builder.IR().fragmentStatements.size(), 2u);
+  EXPECT_EQ(builder.IR().fragmentStatements[1].kind, IRStatementKind::StoreOutput);
 }
 
 TEST(ProgramIRTest, RejectsAFragmentProgramWithoutAColorOutput) {
@@ -1306,10 +1306,10 @@ TEST(ProgramIRTest, StopsWritingAfterAFailure) {
   ASSERT_TRUE(builder.Failed());
 
   const auto valueCount = builder.IR().values.size();
-  const auto statementCount = builder.IR().statements.size();
+  const auto statementCount = builder.IR().fragmentStatements.size();
   EXPECT_EQ(builder.CreateConstant(2.0f), INVALID_VALUE_ID);
   EXPECT_EQ(builder.IR().values.size(), valueCount);
-  EXPECT_EQ(builder.IR().statements.size(), statementCount);
+  EXPECT_EQ(builder.IR().fragmentStatements.size(), statementCount);
 }
 
 TEST(ProgramIRTest, DescribesEverySLType) {
@@ -1342,7 +1342,9 @@ TEST(ProgramIRTest, SwizzlesAHalfValueToItsFloatVector) {
   EXPECT_EQ(builder.IR().values[selected].type, SLType::Float2);
 }
 
-TEST(ProgramIRTest, ForLoopEndTakesTheStageOfItsBegin) {
+TEST(ProgramIRTest, RejectsAStageSwitchInsideALoop) {
+  // A loop lives in one stage's list, so a switch inside its body would leave the begin and the end
+  // in different lists. The builder refuses the switch instead of policing the pairing later.
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto start = builder.CreateIntConstant(0);
@@ -1352,12 +1354,13 @@ TEST(ProgramIRTest, ForLoopEndTakesTheStageOfItsBegin) {
     ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     builder.SetStage(ShaderStage::Fragment);
+    EXPECT_TRUE(builder.Failed());
   }
-
-  const auto& statements = builder.IR().statements;
-  ASSERT_FALSE(statements.empty());
-  EXPECT_EQ(statements.back().kind, IRStatementKind::ForLoopEnd);
-  EXPECT_EQ(statements.back().stage, ShaderStage::Vertex);
+  EXPECT_NE(builder.Failure().find("cannot change inside a for loop"), std::string::npos);
+  // The loop opened in the vertex list and the refused switch left it there.
+  ASSERT_EQ(builder.IR().vertexStatements.size(), 1u);
+  EXPECT_EQ(builder.IR().vertexStatements[0].kind, IRStatementKind::ForLoopBegin);
+  EXPECT_TRUE(builder.IR().fragmentStatements.empty());
 }
 
 TEST(ProgramIRTest, RejectsAVaryingStoreFromTheFragmentStage) {

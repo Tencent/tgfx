@@ -43,7 +43,7 @@ void ProgramIRBuilder::ReportMissing(const char* what) {
 }
 
 uint32_t ProgramIRBuilder::CurrentScope() const {
-  return openLoops.empty() ? NO_SCOPE : openLoops.back();
+  return openLoops.empty() ? NO_SCOPE : openLoops.back().index;
 }
 
 bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
@@ -65,8 +65,8 @@ bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
   if (HasNoStorage(value) || value.scope == NO_SCOPE) {
     return true;
   }
-  for (const auto open : openLoops) {
-    if (open == value.scope) {
+  for (const auto& open : openLoops) {
+    if (open.index == value.scope) {
       return true;
     }
   }
@@ -571,6 +571,15 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
 }
 
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
+  // A loop belongs to one stage's list, so a switch inside a loop body would leave the begin and
+  // the end in different lists. Refusing it here keeps every loop paired at all times.
+  if (!openLoops.empty()) {
+    MarkFailed("the stage cannot change inside a for loop");
+    return;
+  }
+  if (Failed()) {
+    return;
+  }
   currentStage = stage;
 }
 
@@ -600,7 +609,8 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
-  if (!CanAppend(ir.statements.size())) {
+  auto& statements = ir.StatementsOf(currentStage);
+  if (!CanAppend(statements.size())) {
     MarkFailed("the IR statement table is full");
     return INVALID_VALUE_ID;
   }
@@ -610,18 +620,18 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
   statement.loopBound = bound;
   statement.loopStep = step;
   statement.stage = currentStage;
-  const auto beginIndex = static_cast<uint32_t>(ir.statements.size());
-  ir.statements.push_back(std::move(statement));
-  openLoops.push_back(beginIndex);
+  const auto beginIndex = static_cast<uint32_t>(statements.size());
+  statements.push_back(std::move(statement));
+  openLoops.push_back({currentStage, beginIndex});
   // The counter is created inside its own loop, so the body reads it by id and a reference from
   // outside the loop cannot name it at all.
   const auto counter = CreateValue(SLType::Int, Precision::High, IRValueKind::Local, counterName);
   if (counter == INVALID_VALUE_ID) {
     openLoops.pop_back();
-    ir.statements.pop_back();
+    statements.pop_back();
     return INVALID_VALUE_ID;
   }
-  ir.statements[beginIndex].loopCounter = counter;
+  statements[beginIndex].loopCounter = counter;
   return counter;
 }
 
@@ -645,18 +655,17 @@ void ProgramIRBuilder::EndForLoop() {
     MarkFailed("a for loop end has no matching begin");
     return;
   }
-  if (!CanAppend(ir.statements.size())) {
+  const auto loopStage = openLoops.back().stage;
+  auto& statements = ir.StatementsOf(loopStage);
+  if (!CanAppend(statements.size())) {
     MarkFailed("the IR statement table is full");
     return;
   }
-  // The end belongs to the stage of its own begin, which is the only stage that may have emitted
-  // the body, rather than to whatever stage the caller stands in now.
-  const auto loopStage = ir.statements[openLoops.back()].stage;
   openLoops.pop_back();
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopEnd;
   statement.stage = loopStage;
-  ir.statements.push_back(std::move(statement));
+  statements.push_back(std::move(statement));
 }
 
 ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
@@ -697,7 +706,7 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
   statement.dst = std::move(dst);
   statement.src = src;
   statement.stage = currentStage;
-  ir.statements.push_back(std::move(statement));
+  ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
 void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
@@ -745,7 +754,7 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   statement.dst.base = dst;
   statement.src = src;
   statement.stage = currentStage;
-  ir.statements.push_back(std::move(statement));
+  ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
 void ProgramIRBuilder::CreateDiscard(ValueID condition) {
@@ -768,7 +777,7 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
   statement.kind = IRStatementKind::Discard;
   statement.src = condition;
   statement.stage = currentStage;
-  ir.statements.push_back(std::move(statement));
+  ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
 void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
@@ -798,7 +807,7 @@ void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
   statement.dst = std::move(dst);
   statement.src = src;
   statement.stage = currentStage;
-  ir.statements.push_back(std::move(statement));
+  ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
 }  // namespace tgfx

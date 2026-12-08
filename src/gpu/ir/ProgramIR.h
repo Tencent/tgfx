@@ -411,7 +411,19 @@ struct ProgramIR {
   /// The operand slices of the variadic expressions (Construct, Call), appended once as the
   /// expressions are built; the fixed-arity kinds keep their operands inline instead.
   std::vector<ValueID> operandPool = {};
-  std::vector<IRStatement> statements = {};
+  /// The two stage bodies, one list each. A statement's stage is the list it lives in, so no
+  /// consumer filters by a field and no begin/end pair can straddle the two lists.
+  std::vector<IRStatement> vertexStatements = {};
+  std::vector<IRStatement> fragmentStatements = {};
+
+  /// The list the stage appends to. The builder is the only caller.
+  std::vector<IRStatement>& StatementsOf(ShaderStage stage) {
+    return stage == ShaderStage::Vertex ? vertexStatements : fragmentStatements;
+  }
+
+  const std::vector<IRStatement>& StatementsOf(ShaderStage stage) const {
+    return stage == ShaderStage::Vertex ? vertexStatements : fragmentStatements;
+  }
 
  private:
   friend class ProgramIRBuilder;
@@ -519,10 +531,7 @@ uint32_t FloatBits(float value);
 
 /// Whether the vertex statements store the clip-space position.
 inline bool WritesVertexPosition(const ProgramIR& program) {
-  for (const auto& statement : program.statements) {
-    if (statement.stage != ShaderStage::Vertex) {
-      continue;
-    }
+  for (const auto& statement : program.vertexStatements) {
     if (statement.kind == IRStatementKind::StoreOutput &&
         statement.dst.base < program.values.size() &&
         program.values[statement.dst.base].role == IRStageRole::VertexPosition) {
@@ -542,7 +551,7 @@ inline bool ReadsDestinationColor(const ProgramIR& program) {
       }
     }
   }
-  for (const auto& statement : program.statements) {
+  for (const auto& statement : program.fragmentStatements) {
     if (statement.src < program.values.size() &&
         program.values[statement.src].role == IRStageRole::DestinationColor) {
       return true;

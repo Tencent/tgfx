@@ -249,8 +249,9 @@ void AppendExprs(std::string* out, const ProgramIR& program) {
   }
 }
 
-void AppendStatements(std::string* out, const std::vector<IRStatement>& statements) {
-  *out += "statements\n";
+void AppendStatements(std::string* out, const std::vector<IRStatement>& statements,
+                      const char* label) {
+  *out += std::string("statements (") + label + ")\n";
   for (size_t index = 0; index < statements.size(); ++index) {
     const auto& statement = statements[index];
     *out += "  s" + std::to_string(index) + " " + StageName(statement.stage) + " " +
@@ -298,7 +299,8 @@ std::string DumpProgramIR(const ProgramIR& program) {
   AppendInterface(&out, program.interface);
   AppendValues(&out, program.values);
   AppendExprs(&out, program);
-  AppendStatements(&out, program.statements);
+  AppendStatements(&out, program.vertexStatements, "vertex");
+  AppendStatements(&out, program.fragmentStatements, "fragment");
   return out;
 }
 

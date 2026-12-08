@@ -42,9 +42,6 @@ bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statem
     return false;
   }
   for (const auto& statement : statements) {
-    if (statement.stage != stage) {
-      continue;
-    }
     switch (statement.kind) {
       case IRStatementKind::Assign:
         if (!builder->Assign(program, statement.dst, statement.src, error)) {
@@ -96,9 +93,9 @@ bool SPIRVProgramBuilder::Build(const ProgramIR& vertexProgram, const ProgramIR&
   modules->vertex.clear();
   modules->fragment.clear();
   modules->layout = {};
-  if (!BuildStage(vertexProgram, vertexProgram.statements, ShaderStage::Vertex, &modules->vertex,
-                  error, operatorBundle) ||
-      !BuildStage(fragmentProgram, fragmentProgram.statements, ShaderStage::Fragment,
+  if (!BuildStage(vertexProgram, vertexProgram.vertexStatements, ShaderStage::Vertex,
+                  &modules->vertex, error, operatorBundle) ||
+      !BuildStage(fragmentProgram, fragmentProgram.fragmentStatements, ShaderStage::Fragment,
                   &modules->fragment, error, operatorBundle)) {
     return false;
   }
@@ -121,10 +118,10 @@ bool SPIRVProgramBuilder::Build(const ProgramIR& program, SPIRVProgramModules* m
   modules->vertex.clear();
   modules->fragment.clear();
   modules->layout = {};
-  if (!BuildStage(program, program.statements, ShaderStage::Vertex, &modules->vertex, error,
+  if (!BuildStage(program, program.vertexStatements, ShaderStage::Vertex, &modules->vertex, error,
                   operatorBundle) ||
-      !BuildStage(program, program.statements, ShaderStage::Fragment, &modules->fragment, error,
-                  operatorBundle) ||
+      !BuildStage(program, program.fragmentStatements, ShaderStage::Fragment, &modules->fragment,
+                  error, operatorBundle) ||
       !modules->layout.Build(program.interface, error)) {
     return false;
   }

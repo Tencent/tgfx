@@ -234,8 +234,13 @@ class ProgramIRBuilder {
   ShaderStage currentStage = ShaderStage::Fragment;
   std::string outputSwizzle = {};
   std::unordered_map<std::string, ValueID> valuesByName = {};
-  /// The index of every open ForLoopBegin statement, innermost last.
-  std::vector<uint32_t> openLoops = {};
+  /// One open for loop, innermost last: the stage it was opened in and the begin statement's index
+  /// in that stage's list. A loop never spans the two lists, so both facts travel together.
+  struct OpenLoop {
+    ShaderStage stage = ShaderStage::Vertex;
+    uint32_t index = 0;
+  };
+  std::vector<OpenLoop> openLoops = {};
   uint32_t processorOwner = NO_UNIFORM_OWNER;
   std::string processorSuffix = {};
   uint32_t nextAttributeLocation = 0;

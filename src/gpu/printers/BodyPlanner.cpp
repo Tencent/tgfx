@@ -142,11 +142,13 @@ StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program) {
       }
     }
   }
-  for (const auto& statement : program.statements) {
-    for (const auto source :
-         {statement.src, statement.loopInit, statement.loopBound, statement.loopStep}) {
-      if (IsExpression(program, source)) {
-        ++uses[source];
+  for (const auto& statements : {&program.vertexStatements, &program.fragmentStatements}) {
+    for (const auto& statement : *statements) {
+      for (const auto source :
+           {statement.src, statement.loopInit, statement.loopBound, statement.loopStep}) {
+        if (IsExpression(program, source)) {
+          ++uses[source];
+        }
       }
     }
   }
@@ -163,18 +165,16 @@ StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program) {
 
 std::vector<BodyItem> BodyPlanner::Plan(const ProgramIR& program, const TextDialect& dialect,
                                         const StagedExprs& staged, ShaderStage stage) {
+  const auto& statements = program.StatementsOf(stage);
   std::vector<BodyItem> items = {};
-  items.reserve(program.statements.size());
+  items.reserve(statements.size());
   std::vector<uint32_t> visitStamps(program.values.size(), 0);
   std::vector<uint8_t> declared(program.values.size(), 0);
   // One list of declared values per open loop; the first entry is the function body.
   std::vector<std::vector<ValueID>> blocks(1);
   std::vector<ValueID> order = {};
   uint32_t stamp = 0;
-  for (const auto& statement : program.statements) {
-    if (statement.stage != stage) {
-      continue;
-    }
+  for (const auto& statement : statements) {
     if (statement.kind == IRStatementKind::ForLoopEnd) {
       items.push_back({BodyItemKind::LoopEnd, INVALID_VALUE_ID, statement});
       // The loop block is closed: what it declared is not visible to what follows.

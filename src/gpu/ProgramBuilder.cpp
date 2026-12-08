@@ -167,8 +167,8 @@ bool ProgramBuilder::checkVaryingWriters() const {
   const auto& program = programIRBuilder().IR();
   std::set<ValueID> writtenVaryings = {};
   std::set<ValueID> readValues = {};
-  for (const auto& statement : program.statements) {
-    if (statement.stage == ShaderStage::Vertex && statement.kind == IRStatementKind::StoreVarying) {
+  for (const auto& statement : program.vertexStatements) {
+    if (statement.kind == IRStatementKind::StoreVarying) {
       writtenVaryings.insert(statement.dst.base);
     }
     if (statement.src < program.values.size()) {
