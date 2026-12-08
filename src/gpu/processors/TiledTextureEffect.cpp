@@ -439,8 +439,7 @@ bool TiledTextureEffect::describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler
   if (textureView == nullptr || isStrict() || isAlphaOnly() || hasPerspective()) {
     return false;
   }
-  const auto samplerVar = ctx.programBuilder->samplerVariable(sampler);
-  if (samplerVar.type() != SLType::Texture2DSampler) {
+  if (!ctx.is2DSampler(sampler)) {
     return false;
   }
   Sampling sampling(textureView, samplerState, subset);

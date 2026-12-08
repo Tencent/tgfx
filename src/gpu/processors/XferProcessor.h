@@ -20,15 +20,12 @@
 
 #include <memory>
 #include "XferFacts.h"
-#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/UniformData.h"
 #include "gpu/emit/ShaderCtx.h"
-#include "gpu/ir/ProgramIR.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
 
 namespace tgfx {
-class ProgramIRBuilder;
 
 class XferProcessor : public Processor {
  public:

@@ -20,13 +20,11 @@
 
 #include <functional>
 #include "gpu/CoordTransform.h"
-#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/CoordValue.h"
-#include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/TextureView.h"

@@ -20,6 +20,7 @@
 #include "ProgramBuilder.h"
 #include "SLType.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderCaps.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {

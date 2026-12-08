@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -34,7 +35,9 @@ namespace tgfx {
 
 class FragmentProcessor;
 class GeometryProcessor;
+class Processor;
 class ProgramBuilder;
+class Texture;
 
 class Varying;
 class XferProcessor;
@@ -219,6 +222,23 @@ class ShaderCtx {
   bool hasBuilder() const {
     return ir != nullptr;
   }
+
+  /// Whether the emitter that mangles names and owns the samplers is present.
+  bool hasProgram() const {
+    return programBuilder != nullptr;
+  }
+
+  /// The suffix the program appends to a processor's names, so two processors cannot declare one
+  /// interface name. An emission without a program takes no suffix.
+  std::string mangledSuffix(const Processor* processor) const;
+
+  /// Whether the program registered this sampler as a 2D texture reader. A caller that can only
+  /// describe a 2D read refuses the others instead of spelling their type.
+  bool is2DSampler(SamplerHandle handle) const;
+
+  /// Registers a texture as one of this stage's samplers and returns its handle. A processor that
+  /// samples a texture of its own asks here instead of reaching for the emitter.
+  SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name) const;
 
   // ── Operator calls ────────────────────────────────────────────────────────────────────────
   /// Records one operator call. The generated glue for every operator routes through here, so a

@@ -489,6 +489,28 @@ Value<Float3x3> ShaderCtx::identityMatrix() const {
   return Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
 }
 
+std::string ShaderCtx::mangledSuffix(const Processor* processor) const {
+  if (programBuilder == nullptr || processor == nullptr) {
+    return {};
+  }
+  return programBuilder->getProgramInfo()->getMangledSuffix(processor);
+}
+
+bool ShaderCtx::is2DSampler(SamplerHandle handle) const {
+  if (programBuilder == nullptr) {
+    return false;
+  }
+  return programBuilder->samplerVariable(handle).type() == SLType::Texture2DSampler;
+}
+
+SamplerHandle ShaderCtx::makeSampler(std::shared_ptr<Texture> texture,
+                                     const std::string& name) const {
+  if (programBuilder == nullptr) {
+    return {};
+  }
+  return programBuilder->makeSampler(std::move(texture), name);
+}
+
 ShaderCtx::ProcessorScope ShaderCtx::processorScope(const FragmentProcessor* child) const {
   if (child == nullptr || programBuilder == nullptr) {
     return ProcessorScope(nullptr);

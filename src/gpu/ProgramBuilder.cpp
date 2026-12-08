@@ -21,6 +21,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRDump.h"

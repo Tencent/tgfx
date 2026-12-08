@@ -164,7 +164,7 @@ Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugN
 Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
                                             ShaderCtx& ctx, Value<Float2> coordinate,
                                             Value<Float4> inputColor) const {
-  if (!ctx.hasBuilder() || ctx.programBuilder == nullptr) {
+  if (!ctx.hasBuilder() || !ctx.hasProgram()) {
     return Value<Float4>();
   }
   const auto* child = childProcessor(childIndex);
@@ -172,7 +172,7 @@ Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debu
     ctx.fail("child processor");
     return Value<Float4>();
   }
-  debugName.append(ctx.programBuilder->getProgramInfo()->getMangledSuffix(this));
+  debugName.append(ctx.mangledSuffix(this));
   auto scope = ctx.enterChild(child, childIndex, debugName, inputColor, coordinate);
   child->emitCode(scope.ctx());
   return scope.output();
