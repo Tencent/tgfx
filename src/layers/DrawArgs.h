@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <vector>
 #include "layers/compositing3d/Layer3DContext.h"
@@ -28,6 +29,20 @@ namespace tgfx {
 class BackgroundHandler;
 class FragmentSequenceCache;
 class OpaqueContext;
+
+/**
+ * The time budget shared by the tiles rasterized in one frame of tiled rendering.
+ */
+struct TileBudget {
+  std::chrono::steady_clock::time_point deadline = {};
+  // Set once a layer drew a subtree cache of another size because the deadline had passed, which
+  // leaves the tile to be rasterized again.
+  bool borrowedCache = false;
+
+  bool expired() const {
+    return std::chrono::steady_clock::now() >= deadline;
+  }
+};
 
 /**
  * DrawArgs represents the arguments passed to the draw method of a Layer.
@@ -75,14 +90,9 @@ class DrawArgs {
   // layer style source, 3D entry). nullptr falls back to NoOp in DispatchOrSkip.
   BackgroundHandler* backgroundHandler = nullptr;
 
-  // Set while rasterizing one BSP fragment of a 3D subtree. When a render-level sequence cache is
-  // present, its fragment index stays stable across passes, so a tile can skip fragments outside
-  // its viewport without shifting another fragment's snapshot. Zero means the normal dispatch-order
-  // path used outside 3D.
-  uint32_t backgroundFragmentIndex = 0;
-
-  // Fragment sequence cache for the active raster-scale capture. Null when the current pass takes
-  // no part in fragment reuse, in which case each 3D subtree rebuilds locally.
-  FragmentSequenceCache* fragmentSequences = nullptr;
+  // The time budget of the tiles being rasterized. Once it has expired, a layer without a subtree
+  // cache of the size it needs draws one of another size instead of building it. nullptr means no
+  // budget.
+  TileBudget* tileBudget = nullptr;
 };
 }  // namespace tgfx

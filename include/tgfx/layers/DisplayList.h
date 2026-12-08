@@ -30,6 +30,7 @@ class TilePool;
 class BlankTileSet;
 class DrawTask;
 struct BackgroundSnapshotMap;
+struct TileBudget;
 struct TreeLevelCoverage;
 
 /**
@@ -300,6 +301,25 @@ class DisplayList {
   }
 
   /**
+   * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
+   * Zero means no limit. The default value is 0.
+   */
+  float tileTimeBudget() const {
+    return _tileTimeBudget;
+  }
+
+  /**
+   * Sets the time budget for rasterizing tiles in one frame of tiled rendering. Once it expires, the
+   * frame stops after the block of tiles it is drawing, leaves the rest to a later frame, and keeps
+   * showing the coarser levels already cached. Inside a tile, a subtree cache that would have to be
+   * rebuilt is replaced by the cached size nearest to it, which leaves that tile to be rasterized
+   * again later. A zero budget disables both behaviors.
+   */
+  void setTileTimeBudget(float seconds) {
+    _tileTimeBudget = seconds > 0.0f ? seconds : 0.0f;
+  }
+
+  /**
    * Returns the background color of the display list. The background is an infinite rectangle that
    * covers the entire display area and is drawn using the SrcOver blend mode during rendering.
    * It is only drawn in the DisplayList::render() path, not when calling Layer::draw() directly.
@@ -373,6 +393,7 @@ class DisplayList {
   int _maxTileCount = 0;
   TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
   int _maxTilesRefinedPerFrame = 5;
+  float _tileTimeBudget = 0.0f;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;
@@ -388,6 +409,11 @@ class DisplayList {
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
+  // Patches the time budget left from an earlier frame, as the tile to draw again and the raster
+  // scale it was drawn at.
+  std::vector<std::pair<std::shared_ptr<Tile>, float>> deferredPatches = {};
+  // The budget of the tiles being rasterized this frame; null when the frame draws none.
+  mutable TileBudget* tileBudget = nullptr;
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
   // Tiles whose background styles could not read their backdrop from the tile although the pre-pass
   // predicted they could, keyed by raster scale and cell. They are captured again on the next frame.
@@ -448,7 +474,26 @@ class DisplayList {
       std::vector<bool>* taskSnapshotCover) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks, Surface* surface,
-                                  float zoomScale);
+                                  float zoomScale, double budgetSeconds, std::vector<bool>* drawn);
+
+  /**
+   * Leaves the tasks the budget did not reach to a later frame: a patch is kept in deferredPatches,
+   * and a task filling new tiles gives them back to the pool so a later frame draws the cells again.
+   */
+  void deferTileTasks(const std::vector<DrawTask>& tileTasks, const std::vector<bool>& drawn);
+
+  /**
+   * Appends the patches deferred earlier to tileTasks, dropping the ones whose tiles the pool no
+   * longer holds.
+   */
+  void takeDeferredPatches(std::vector<DrawTask>* tileTasks);
+
+  /**
+   * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
+   * or the finest coarser level still cached. Used after the budget deferred part of the frame.
+   */
+  std::vector<DrawTask> collectDisplayTasks(const Surface* surface,
+                                            std::vector<Rect>* skippedRects);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
