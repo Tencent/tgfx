@@ -980,16 +980,19 @@ endif ()
       target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TINT=1)
   endif ()
 
-  set(TGFX_SHADER_BUNDLE_DIR "${CMAKE_BINARY_DIR}/generated/shaders")
+  # CMAKE_CFG_INTDIR is "$(Configuration)" for multi-config generators and "." otherwise, so two
+  # configurations never rewrite the same bundle while the single-config path stays unchanged.
+  set(TGFX_SHADER_BUNDLE_DIR "${CMAKE_BINARY_DIR}/generated/shaders/${CMAKE_CFG_INTDIR}")
   file(MAKE_DIRECTORY ${TGFX_SHADER_BUNDLE_DIR})
   # The in-tree tests compile the archive's own headers (OperatorManifest.h includes the generated
   # id header), so they need the directory even though the library keeps it private.
   list(APPEND TGFX_INCLUDES ${TGFX_SHADER_BUNDLE_DIR})
+  # The tool scans the whole directory, so the dependency list must cover every file in it, not a
+  # list of extensions: a new kind of source file would otherwise change the bundle's inputs
+  # without triggering a rebuild.
   file(GLOB_RECURSE TGFX_SHADER_SOURCES CONFIGURE_DEPENDS
-          src/gpu/shaders/glsl/*.frag
-          src/gpu/shaders/glsl/*.vert
-          src/gpu/shaders/glsl/*.inc
-          src/gpu/shaders/glsl/*.glsl)
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/*")
+  list(FILTER TGFX_SHADER_SOURCES EXCLUDE REGEX "/$")
   # The binding and naming constants ride in a regular header outside the shader directory: the
   # templates get their binding values injected from it, so a change must trigger a rebuild like
   # a shader-source change. The declaration headers need no glob: they are compiled into the
@@ -1017,14 +1020,17 @@ endif ()
                   BINARY_DIR "${TGFX_HOST_TOOL_DIR}"
                   CMAKE_GENERATOR "${TGFX_HOST_GENERATOR}"
                   CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
+                          -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+                          -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
                           -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
                   BUILD_COMMAND ${CMAKE_COMMAND} --build "${TGFX_HOST_TOOL_DIR}"
                           --target shader_build_tool --config Release
                   INSTALL_COMMAND ""
+                  # The sub-build is the only thing that notices a tool-source change: ExternalProject
+                  # tracks no source files, so without this a stale tool would keep serving the old
+                  # bundle until the stamp was deleted by hand. It costs one no-op sub-build per run.
                   BUILD_ALWAYS ON
-                  BUILD_BYPRODUCTS "${TGFX_SHADER_TOOL_COMMAND}"
-                  USES_TERMINAL_CONFIGURE ON
-                  USES_TERMINAL_BUILD ON)
+                  BUILD_BYPRODUCTS "${TGFX_SHADER_TOOL_COMMAND}")
           set(TGFX_SHADER_TOOL_DEPENDS tgfx_host_shader_tool "${TGFX_SHADER_TOOL_COMMAND}")
       else ()
           set(TGFX_SHADER_TOOL_COMMAND shader_build_tool)
@@ -1039,12 +1045,18 @@ endif ()
   # links. Packaging may keep only the sections its platform needs; every stage the runtime
   # builds is assembled from this file.
   set(TGFX_SHADER_LIBRARY_BUNDLE "${TGFX_SHADER_BUNDLE_DIR}/shader_library.bundle")
+  set(TGFX_SHADER_BUNDLE_OUTPUTS
+          ${TGFX_SHADER_LIBRARY_BUNDLE}
+          ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
+          ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
+          ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp
+          ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
   add_custom_command(
-          OUTPUT ${TGFX_SHADER_LIBRARY_BUNDLE}
-                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
-                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
-                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp
-                 ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h
+          OUTPUT ${TGFX_SHADER_BUNDLE_OUTPUTS}
+          # Drop the previous outputs before regenerating: a tool that fails halfway would otherwise
+          # leave files newer than their inputs, and every later build would skip the step and keep
+          # serving the partial result.
+          COMMAND ${CMAKE_COMMAND} -E remove -f ${TGFX_SHADER_BUNDLE_OUTPUTS}
           COMMAND ${TGFX_SHADER_TOOL_COMMAND}
                   --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}
@@ -1072,6 +1084,16 @@ endif ()
           COMMENT "Embedding the shader library bundle")
   target_sources(tgfx PRIVATE ${TGFX_SHADER_LIBRARY_DATA})
   set_source_files_properties(${TGFX_SHADER_LIBRARY_DATA} PROPERTIES GENERATED TRUE)
+  # A documented escape hatch for a bundle that looks stale: drop every generated artifact and
+  # rebuild the rule from scratch. A normal build never needs it — the dependency list above covers
+  # the tool, the shader sources and the conversion script.
+  add_custom_target(shader_library_bundle_force
+          COMMAND ${CMAKE_COMMAND} -E remove -f ${TGFX_SHADER_BUNDLE_OUTPUTS}
+                  ${TGFX_SHADER_LIBRARY_DATA}
+          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
+                  --target shader_library_bundle
+          COMMENT "Regenerating the shader library bundle from scratch"
+          VERBATIM)
 
   # The typed operator glue the migrated processors call (Emit / upload). Generated beside the
   # bundle by the same tool run; the include path above already covers the bundle directory.
