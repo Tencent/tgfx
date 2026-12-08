@@ -45,8 +45,6 @@ struct TilePerfFrameInfo {
   int surfaceWidth = 0;
   int surfaceHeight = 0;
   int tileSize = 0;
-  // The level of the resident tiles, or -1 when there are none.
-  int residentLevel = -1;
   double captureMs = 0.0;
   double tilesMs = 0.0;
 };
@@ -145,15 +143,6 @@ class TilePerformanceLog {
    */
   static void LogBackdrop(float rasterScale, int tiles, int needed, int readable, int outside,
                           int overlap, int offscreen, const char* reason);
-
-  /**
-   * Appends a [TileResident] line when the resident tile area changes. Not tied to a frame, because
-   * the caller may set the area between frames.
-   * @param width the width of the area, in content units.
-   * @param height the height of the area, in content units.
-   * @param level the level the area is kept at, or -1 when there are no resident tiles.
-   */
-  static void LogResidentArea(float width, float height, int level);
 
   /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no

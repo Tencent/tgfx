@@ -256,27 +256,6 @@ class DisplayList {
   void setMaxTileCount(int count);
 
   /**
-   * Returns the area the resident tiles cover, or an empty rect when there are none.
-   */
-  Rect residentTileArea() const {
-    return _residentTileArea;
-  }
-
-  /**
-   * Sets the area covered by resident tiles: the coarsest rendering of that area is kept in the
-   * pool for as long as the area is covered, so zooming out shows it instead of the background and
-   * zooming back in finds it already rasterized. Call it with the page's bounds when the visible
-   * page changes, and with an empty rect to release the resident tiles.
-   *
-   * The area is rasterized at the level where it fits in at most four tiles, so a page larger than
-   * that at the coarsest fallback level is still covered, at the price of a blurrier image. The
-   * tiles are kept outside the tile budget: pressing down the eviction order, they only leave the
-   * pool when a dirty region touches them or the area changes.
-   * @param area the area to keep resident, in content coordinates, or an empty rect to release it.
-   */
-  void setResidentTileArea(const Rect& area);
-
-  /**
    * Returns the current tile update mode. This setting only applies in tiled rendering mode and
    * controls how missing tiles are produced when the zoomScale changes. The default is
    * TileUpdateMode::Immediate.
@@ -433,11 +412,10 @@ class DisplayList {
   int _maxTilesRefinedPerFrame = 5;
   float _tileBudgetTimeMs = 5.0f;
   int _tileBudgetRTSwitches = 250;
-  // Caps the coarsest fallback at level 6 (raster scale 1/64). At the 3.125% minimum zoom this
-  // allows L+1, at 5.2% it allows L+2, and L+3 is never used below 12.5%. A resident tile area can
-  // ask for a coarser level than this, because that level is the last content a zoomed-out viewport
-  // has to show.
-  float _minFallbackScale = 0.015625f;
+  // Caps the coarsest fallback at level 8 (raster scale 1/256). The three coarsest levels stay in
+  // the pool once rasterized (TilePool::setPinnedMinLevel), so the page-sized work a very coarse
+  // level costs is paid once instead of on every zoom-out.
+  float _minFallbackScale = 0.00390625f;
   // Frames in a row that had optional tiles other than base tiles but drew none of them.
   int budgetStarveFrames = 0;
   // Last measured cost of a base tile by tree level: milliseconds and render target switches.
@@ -457,10 +435,6 @@ class DisplayList {
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
   int treeLevelCount = 0;
-  // The area whose coarsest rendering stays in the pool, and the level it is rasterized at, or -1
-  // when there is none.
-  Rect _residentTileArea = {};
-  int residentLevel = -1;
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
@@ -564,12 +538,6 @@ class DisplayList {
                                   float scale, TileBackdropOffscreen offscreen,
                                   std::vector<Rect>* drawnBounds,
                                   TileBackdropVerdict* verdict) const;
-
-  /**
-   * Removes every resident tile from the pool, so the area is rasterized again when it is next
-   * reached.
-   */
-  void releaseResidentTiles();
 
   /**
    * Reports, per raster scale, how many of the tiles the capture pass serves draw a background

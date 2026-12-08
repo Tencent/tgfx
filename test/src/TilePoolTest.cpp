@@ -1463,24 +1463,23 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomInLeavesDroppedBaseCellsToTheBudget) {
   EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_RED);
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, ResidentScaleSurvivesEviction) {
+TGFX_TEST_PRIVATE(TilePoolTest, PinnedLevelsSurviveEviction) {
   TilePool pool = {};
-  auto residentScale = GetTileRasterScale(7);
-  auto otherScale = GetTileRasterScale(2);
-  pool.insert(Key(0, residentScale), std::make_shared<Tile>());
-  pool.insert(Key(1, residentScale), std::make_shared<Tile>());
-  pool.insert(Key(0, otherScale), std::make_shared<Tile>());
-  pool.setResidentScale(residentScale);
-  // Everything else can go, but the resident level stays even though it is the oldest entry.
-  EXPECT_EQ(pool.evict(pool.size(), otherScale).size(), 1u);
-  EXPECT_EQ(CountTilesAtScale(&pool, residentScale), 2u);
-  // Releasing the resident scale lets it go as well.
-  pool.setResidentScale(0.0f);
-  EXPECT_EQ(pool.evict(pool.size(), otherScale).size(), 2u);
+  auto pinnedScale = GetTileRasterScale(7);
+  auto finerScale = GetTileRasterScale(5);
+  pool.insert(Key(0, pinnedScale), std::make_shared<Tile>());
+  pool.insert(Key(1, pinnedScale), std::make_shared<Tile>());
+  pool.insert(Key(0, finerScale), std::make_shared<Tile>());
+  pool.setPinnedMinLevel(7);
+  // Everything below the pinned level can go, the pinned tiles stay.
+  EXPECT_EQ(pool.evict(pool.size(), finerScale).size(), 1u);
+  EXPECT_EQ(CountTilesAtScale(&pool, pinnedScale), 2u);
+  pool.setPinnedMinLevel(1000);
+  EXPECT_EQ(pool.evict(pool.size(), finerScale).size(), 2u);
   EXPECT_EQ(pool.size(), 0u);
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, ResidentTileAreaKeepsTheCoarsestLevel) {
+TGFX_TEST_PRIVATE(TilePoolTest, DeepZoomReachesTheCoarsestLevels) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1489,55 +1488,15 @@ TGFX_TEST_PRIVATE(TilePoolTest, ResidentTileAreaKeepsTheCoarsestLevel) {
   auto displayList = std::make_unique<DisplayList>();
   displayList->setRenderMode(RenderMode::Tiled);
   displayList->setTileUpdateMode(TileUpdateMode::Smooth);
-  const auto pageSize = 32768;
-  displayList->root()->addChild(MakeSolid(pageSize, pageSize, Color::Red()));
-  displayList->setResidentTileArea(Rect::MakeWH(pageSize, pageSize));
-  // Four tiles hold the page at level 7, which is coarser than the fallback window's own cap, so
-  // the resident area is what lets the window reach it.
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->residentLevel, 7);
-                      EXPECT_EQ(displayList->maxTreeLevel(), 7));
-
-  displayList->setZoomScale(1.0f);
-  displayList->render(surface.get());
-  // Zooming out leaves every cell uncovered, so the coarsest level of the window is drawn on the
-  // spot: one tile holds the whole page at level 7.
+  displayList->root()->addChild(MakeSolid(32768, 32768, Color::Red()));
+  // At 2% the window is level 5 to 8, which is two levels coarser than the fallback cap used to
+  // allow: those levels exist so a deep zoom-out keeps something to show.
   displayList->setZoomScale(0.02f);
   displayList->render(surface.get());
+  displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      EXPECT_EQ(CountTilesAtScale(pool, GetTileRasterScale(7)), 1u));
-
-  // A page change releases them: they are the rasterization of an area nothing shows any more.
-  displayList->setResidentTileArea(Rect::MakeEmpty());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(CountTilesAtScale(pool, GetTileRasterScale(7)), 0u));
+                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(7)}), nullptr));
   EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_RED);
-}
-
-TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionPatchesResidentTiles) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto surface = Surface::Make(context, 512, 512);
-  ASSERT_NE(surface, nullptr);
-  auto displayList = std::make_unique<DisplayList>();
-  displayList->setRenderMode(RenderMode::Tiled);
-  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
-  const auto pageSize = 32768;
-  displayList->root()->addChild(MakeSolid(pageSize, pageSize, Color::Red()));
-  displayList->setResidentTileArea(Rect::MakeWH(pageSize, pageSize));
-  displayList->setZoomScale(1.0f);
-  displayList->render(surface.get());
-  displayList->setZoomScale(0.02f);
-  displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      EXPECT_EQ(CountTilesAtScale(pool, GetTileRasterScale(7)), 1u));
-
-  // The edit only covers a small part of the resident tile, so that part is patched: the tile stays
-  // available for every later zoom-out instead of being rasterized again.
-  auto blue = MakeSolid(20, 20, Color::Blue());
-  blue->setMatrix(Matrix::MakeTrans(10, 10));
-  displayList->root()->addChild(blue);
-  displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(CountTilesAtScale(pool, GetTileRasterScale(7)), 1u));
 }
 
 }  // namespace tgfx
