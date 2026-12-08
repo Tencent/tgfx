@@ -56,7 +56,8 @@ void ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
   // premultiply and the input modulation all live in the shared function the call below records.
   // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
   // values, not lazily-evaluated branches) — the colorizer's own subset clamp keeps the read in
-  // bounds. The WebGPU uniform-control-flow form is a phase-4 concern.
+  // bounds. The text route evaluated it inside the in-range branch on every backend except a
+  // platform that requires uniform control flow; restoring either form is a separate concern.
   const auto tValue = emitChild(gradLayoutIndex, "_child1", ctx, Value<Float4>());
   const auto colorizedValue = emitChild(colorizerIndex, "_child0", ctx, tValue);
   // The bounds come from this processor's own uniforms: the operator's declared pair would be a
