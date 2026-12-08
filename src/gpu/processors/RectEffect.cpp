@@ -63,7 +63,7 @@ PlacementPtr<RectEffect> RectEffect::Make(BlockAllocator* allocator, const Rect&
 }
 
 void RectEffect::emitCode(ShaderCtx& ctx) const {
-  auto p = FParameters::declare(ctx.ir);
+  auto p = FParameters::declare(ctx);
   ctx.out(RectCoverageOp::Emit(ctx, ctx.input(), ctx.fragCoord(), p.rect, p.antiAlias,
                                p.deviceToLocal));
 }

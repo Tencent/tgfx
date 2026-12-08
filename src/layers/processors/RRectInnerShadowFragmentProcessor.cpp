@@ -59,11 +59,10 @@ PlacementPtr<FragmentProcessor> RRectInnerShadowFragmentProcessor::Make(
 }
 
 void RRectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto* ir = ctx.ir;
   const bool highQuadrature = quadratureCount >= 8;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
   const auto& maskHalf = p.MaskHalfOverSigma;
   const auto& maskCorner = p.MaskCornerOverSigma;
   const auto& shadowHalf = p.ShadowHalfSize;

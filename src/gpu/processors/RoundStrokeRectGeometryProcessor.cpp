@@ -68,7 +68,7 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
                          ? ctx.varying<Float2>("EllipseRadii", ShaderVar(inEllipseRadii))
                          : Value<Float2>();
   auto offsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
-  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();

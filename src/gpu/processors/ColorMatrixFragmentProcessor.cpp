@@ -50,7 +50,7 @@ PlacementPtr<ColorMatrixFragmentProcessor> ColorMatrixFragmentProcessor::Make(
 }
 
 void ColorMatrixFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto p = FParameters::declare(ctx.ir);
+  auto p = FParameters::declare(ctx);
   ctx.out(ColorMatrixOp::Emit(ctx, ctx.input(), p.matrix, p.vector));
 }
 

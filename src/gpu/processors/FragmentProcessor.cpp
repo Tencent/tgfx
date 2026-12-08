@@ -164,7 +164,7 @@ Value<Float4> FragmentProcessor::emitChild(size_t childIndex, std::string debugN
 Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
                                             ShaderCtx& ctx, Value<Float2> coordinate,
                                             Value<Float4> inputColor) const {
-  if (ctx.ir == nullptr || ctx.programBuilder == nullptr) {
+  if (!ctx.hasBuilder() || ctx.programBuilder == nullptr) {
     return Value<Float4>();
   }
   const auto* child = childProcessor(childIndex);

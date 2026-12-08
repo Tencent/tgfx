@@ -100,7 +100,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
 
 void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position) const {
   auto& ctx = args.ctx;
-  if (ctx.ir == nullptr) {
+  if (!ctx.hasBuilder()) {
     return;
   }
   // A position attribute may carry a coverage channel, and the viewport mapping reads its xy.

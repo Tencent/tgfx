@@ -56,10 +56,9 @@ PlacementPtr<FragmentProcessor> RRectBlurFragmentProcessor::Make(BlockAllocator*
 }
 
 void RRectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto* ir = ctx.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
   const auto& halfSize = p.HalfSizeOverSigma;
   const auto& corner = p.CornerOverSigma;
   const auto& color = p.Color;

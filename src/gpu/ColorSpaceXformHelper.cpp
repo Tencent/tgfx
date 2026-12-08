@@ -21,12 +21,12 @@
 namespace tgfx {
 
 void ColorSpaceXformHelper::emitCode(const ColorSpaceXformSteps* colorSpaceXform,
-                                     ProgramIRBuilder* ir) {
+                                     const ShaderCtx& ctx) {
   if (colorSpaceXform) {
     flags = colorSpaceXform->flags;
     if (this->applySrcTF()) {
       const auto params =
-          ir != nullptr ? FSrcTFParameters::declare(ir) : FSrcTFParameters::Handles{};
+          ctx.hasBuilder() ? FSrcTFParameters::declare(ctx) : FSrcTFParameters::Handles{};
       srcTFVar0 = params.SrcTF0;
       srcTFVar1 = params.SrcTF1;
       _srcTFType =
@@ -34,18 +34,18 @@ void ColorSpaceXformHelper::emitCode(const ColorSpaceXformSteps* colorSpaceXform
               &colorSpaceXform->srcTransferFunction));
     }
     if (this->applySrcOOTF()) {
-      srcOOTFVar = ir != nullptr ? FSrcOOTFParameters::declare(ir).SrcOOTF : Value<Float4>();
+      srcOOTFVar = ctx.hasBuilder() ? FSrcOOTFParameters::declare(ctx).SrcOOTF : Value<Float4>();
     }
     if (this->applyGamutXform()) {
       gamutXformVar =
-          ir != nullptr ? FGamutXformParameters::declare(ir).ColorXform : Value<Float3x3>();
+          ctx.hasBuilder() ? FGamutXformParameters::declare(ctx).ColorXform : Value<Float3x3>();
     }
     if (this->applyDstOOTF()) {
-      dstOOTFVar = ir != nullptr ? FDstOOTFParameters::declare(ir).DstOOTF : Value<Float4>();
+      dstOOTFVar = ctx.hasBuilder() ? FDstOOTFParameters::declare(ctx).DstOOTF : Value<Float4>();
     }
     if (this->applyDstTF()) {
       const auto params =
-          ir != nullptr ? FDstTFParameters::declare(ir) : FDstTFParameters::Handles{};
+          ctx.hasBuilder() ? FDstTFParameters::declare(ctx) : FDstTFParameters::Handles{};
       dstTFVar0 = params.DstTF0;
       dstTFVar1 = params.DstTF1;
       _dstTFType =

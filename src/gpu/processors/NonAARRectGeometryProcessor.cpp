@@ -56,7 +56,7 @@ PlacementPtr<NonAARRectGeometryProcessor> NonAARRectGeometryProcessor::Make(
 void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
 
-  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
   auto localCoord = ctx.varying<Float2>("localCoord", ShaderVar(inLocalCoord));
   auto radii = ctx.varying<Float2>("radii", ShaderVar(inRadii));

@@ -24,26 +24,10 @@
 #include <string>
 #include "gpu/UniformData.h"
 #include "gpu/emit/OpValue.h"
-#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/emit/ShaderCtx.h"
 #include "tgfx/core/Matrix.h"
 
 namespace tgfx {
-
-/// Declares a uniform of the fragment stage under the current processor's name suffix.
-inline ValueID FragmentUniform(ProgramIRBuilder* ir, const std::string& name, SLType type,
-                               uint32_t count = 1) {
-  return ir->AddOpUniform(name, type, ShaderStage::Fragment, count);
-}
-
-/// Declares a fragment uniform of the tag's type and returns it typed. The declaration and
-/// the operator call share one spelling of the type.
-///
-/// These live here rather than beside the operator templates: a processor header that spells its
-/// uniform table would otherwise pull the whole generated operator table through those templates.
-template <typename Tag>
-inline Value<Tag> FragmentUniform(ProgramIRBuilder* ir, const std::string& name) {
-  return Value<Tag>::Make(ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
-}
 
 /**
  * The plain C++ value one uniform carries, derived from the tag the DSL already uses. The tag is
@@ -184,23 +168,17 @@ struct UniformField<Int1> {
       TGFX_UNIFORM_NAME(pair) = {};
 
 #define TGFX_UNIFORM_DECLARE(pair) TGFX_UNIFORM_PICK_FIELD(TGFX_UNIFORM_DECLARE_, pair)
-#define TGFX_UNIFORM_DECLARE_2(pair)                                                 \
-  handles.TGFX_UNIFORM_NAME(pair) = ::tgfx::FragmentUniform<TGFX_UNIFORM_TAG(pair)>( \
-      ir, TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
+#define TGFX_UNIFORM_DECLARE_2(pair)                                          \
+  handles.TGFX_UNIFORM_NAME(pair) =                                           \
+      ctx.fragmentUniform<TGFX_UNIFORM_TAG(pair)>(                            \
+          TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
 // An array uniform is declared once and read one element at a time with a compile-time index: the
 // operators take a scalar per parameter, and a dynamic index into a std140 block array is what the
 // backends miscompile. Each handle is therefore an Index() of the declared array.
-#define TGFX_UNIFORM_DECLARE_3(pair)                                                            \
-  {                                                                                             \
-    const auto array_ =                                                                         \
-        ::tgfx::FragmentUniform(ir, TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)),            \
-                                ::tgfx::TagTraits<TGFX_UNIFORM_TAG(pair)>::kType,               \
-                                static_cast<uint32_t>(TGFX_UNIFORM_COUNT(pair)));               \
-    for (size_t index_ = 0; index_ < static_cast<size_t>(TGFX_UNIFORM_COUNT(pair)); ++index_) { \
-      handles.TGFX_UNIFORM_NAME(pair)[index_] = ::tgfx::Value<TGFX_UNIFORM_TAG(pair)>::Make(    \
-          ir, ir->Index(array_, ir->CreateIntConstant(static_cast<int32_t>(index_))));          \
-    }                                                                                           \
-  }
+#define TGFX_UNIFORM_DECLARE_3(pair)                                          \
+  handles.TGFX_UNIFORM_NAME(pair) =                                           \
+      ctx.fragmentUniformArray<TGFX_UNIFORM_TAG(pair), TGFX_UNIFORM_COUNT(pair)>( \
+          TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
 
 #define TGFX_UNIFORM_UPLOAD(pair) \
   data->setData(TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)), TGFX_UNIFORM_NAME(pair));
@@ -211,27 +189,26 @@ struct UniformField<Int1> {
  * its colour in the fragment block -- so it declares one table per stage and uploads each into the
  * matching UniformData.
  */
-#define TGFX_VERTEX_UNIFORM_STRUCT(StructName, ...)             \
-  struct StructName {                                           \
-    struct Handles {                                            \
-      TGFX_UNIFORM_EACH(TGFX_UNIFORM_HANDLE_FIELD, __VA_ARGS__) \
-    };                                                          \
-    TGFX_UNIFORM_EACH(TGFX_UNIFORM_DATA_FIELD, __VA_ARGS__)     \
-    static Handles declare(::tgfx::ProgramIRBuilder* ir) {      \
-      Handles handles = {};                                     \
-      TGFX_UNIFORM_EACH(TGFX_VERTEX_DECLARE, __VA_ARGS__)       \
-      return handles;                                           \
-    }                                                           \
-    void upload(::tgfx::UniformData* data) const {              \
-      TGFX_UNIFORM_EACH(TGFX_UNIFORM_UPLOAD, __VA_ARGS__)       \
-    }                                                           \
+#define TGFX_VERTEX_UNIFORM_STRUCT(StructName, ...)                \
+  struct StructName {                                              \
+    struct Handles {                                               \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_HANDLE_FIELD, __VA_ARGS__)    \
+    };                                                             \
+    TGFX_UNIFORM_EACH(TGFX_UNIFORM_DATA_FIELD, __VA_ARGS__)        \
+    static Handles declare(const ::tgfx::ShaderCtx& ctx) {         \
+      Handles handles = {};                                        \
+      TGFX_UNIFORM_EACH(TGFX_VERTEX_DECLARE, __VA_ARGS__)          \
+      return handles;                                              \
+    }                                                              \
+    void upload(::tgfx::UniformData* data) const {                 \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_UPLOAD, __VA_ARGS__)          \
+    }                                                              \
   };
 
-#define TGFX_VERTEX_DECLARE(pair)                                                \
-  handles.TGFX_UNIFORM_NAME(pair) = ::tgfx::Value<TGFX_UNIFORM_TAG(pair)>::Make( \
-      ir, ir->AddOpUniform(TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)),      \
-                           ::tgfx::TagTraits<TGFX_UNIFORM_TAG(pair)>::kType,     \
-                           ::tgfx::ShaderStage::Vertex));
+#define TGFX_VERTEX_DECLARE(pair)                                    \
+  handles.TGFX_UNIFORM_NAME(pair) =                                  \
+      ctx.vertexUniform<TGFX_UNIFORM_TAG(pair)>(                     \
+          TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
 
 /**
  * Declares a processor's uniform table. Every element is (tag, field name) for one uniform or
@@ -256,7 +233,7 @@ struct UniformField<Int1> {
     };                                                                           \
     TGFX_UNIFORM_EACH(TGFX_UNIFORM_DATA_FIELD, __VA_ARGS__)                      \
     /* Registers every field as a fragment uniform, in element order. */         \
-    static Handles declare(::tgfx::ProgramIRBuilder* ir) {                       \
+    static Handles declare(const ::tgfx::ShaderCtx& ctx) {                       \
       Handles handles = {};                                                      \
       TGFX_UNIFORM_EACH(TGFX_UNIFORM_DECLARE, __VA_ARGS__)                       \
       return handles;                                                            \

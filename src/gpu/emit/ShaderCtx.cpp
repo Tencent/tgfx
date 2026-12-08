@@ -482,6 +482,13 @@ Value<Float4> ShaderCtx::applySamplerSwizzle(SamplerHandle handle, Value<Float4>
   return Value<Float4>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(value), swizzle.c_str()));
 }
 
+Value<Float3x3> ShaderCtx::identityMatrix() const {
+  if (ir == nullptr) {
+    return {};
+  }
+  return Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
+}
+
 ShaderCtx::ProcessorScope ShaderCtx::processorScope(const FragmentProcessor* child) const {
   if (child == nullptr || programBuilder == nullptr) {
     return ProcessorScope(nullptr);

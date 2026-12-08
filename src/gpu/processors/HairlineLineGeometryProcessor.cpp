@@ -52,8 +52,8 @@ PlacementPtr<HairlineLineGeometryProcessor> HairlineLineGeometryProcessor::Make(
 void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
 
-  auto vertexParams = FVertexParameters::declare(ctx.ir);
-  auto fragmentParams = FFragmentParameters::declare(ctx.ir);
+  auto vertexParams = FVertexParameters::declare(ctx);
+  auto fragmentParams = FFragmentParameters::declare(ctx);
   auto edge = ctx.varying<Float1>("EdgeDistance", ShaderVar(edgeDistance));
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));

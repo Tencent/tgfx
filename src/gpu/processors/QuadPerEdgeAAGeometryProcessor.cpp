@@ -73,7 +73,7 @@ void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
   const auto coverage = aa == AAType::Coverage
                             ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
                             : Value<Float1>();
-  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
   emitPositionIR(args, ShaderVar(position));
   ctx.toFragment();

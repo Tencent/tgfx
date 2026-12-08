@@ -29,7 +29,7 @@ PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::M
 
 void SingleIntervalGradientColorizer::emitCode(ShaderCtx& ctx) const {
   const auto t = ctx.input().x();
-  auto p = FParameters::declare(ctx.ir);
+  auto p = FParameters::declare(ctx);
   ctx.out(SingleGradientColorOp::Emit(ctx, t, p.start, p.end));
 }
 

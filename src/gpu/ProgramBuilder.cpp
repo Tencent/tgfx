@@ -546,15 +546,16 @@ void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
   const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
                                                           IRValueKind::Local, "fragmentOutput");
   programIRBuilder().MarkStageRole(outputValue, IRStageRole::FragmentOutput);
-  XferProcessor::EmitArgs args(fragmentShaderBuilder(), this,
-                               fragmentShaderBuilder()->colorOutputName(), dstTextureSamplerHandle,
-                               &programIRBuilder(), inputColorValue, inputCoverageValue,
-                               outputValue);
-  DEBUG_ASSERT(args.irBuilder != nullptr);
-  args.samplerValues = samplerValues;
-  args.ctx.rawSamplerValues = &args.samplerValues;
-  args.ctx.destinationSampler = dstTextureSamplerHandle;
-  xferProcessor->emitCode(args);
+  ShaderCtx ctx = {};
+  ctx.ir = &programIRBuilder();
+  ctx.programBuilder = this;
+  ctx.rawInput = inputColorValue;
+  ctx.rawInputCoverage = inputCoverageValue;
+  ctx.rawOutput = outputValue;
+  ctx.rawSamplerValues = &samplerValues;
+  ctx.destinationSampler = dstTextureSamplerHandle;
+  DEBUG_ASSERT(ctx.ir != nullptr);
+  xferProcessor->emitCode(ctx);
   bool hasOutput = false;
   const auto& ir = programIRBuilder().IR();
   for (const auto& statement : ir.statements) {

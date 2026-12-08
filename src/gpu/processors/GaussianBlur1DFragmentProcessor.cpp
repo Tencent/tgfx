@@ -107,19 +107,19 @@ Value<Float4> emitWeightedTapLoop(ShaderCtx& ctx, Value<Float2> baseCoord, Value
                                   const TapChildEvaluator& childEvaluator) {
   static_assert(SlotCount == TapKernelSlotCount,
                 "the blur tap loop passes one kernel slot per tgfxKernelWeight parameter");
-  if (ctx.ir == nullptr) {
+  if (!ctx.hasBuilder()) {
     return {};
   }
   // sum: the accumulator (a local, Load/Store semantics on both backends).
-  auto sum = Local<Float4>(ctx.ir, "blurTapSum");
-  sum.assign(Splat<Float4>(ctx.ir, Float(ctx.ir, 0.0f)));
+  auto sum = ctx.namedLocal<Float4>("blurTapSum");
+  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
   // i runs from -radius to +radius; the counter is int.
-  const auto intZero = Int(ctx.ir, 0);
-  const auto intOne = Int(ctx.ir, 1);
+  const auto intZero = ctx.constant(0);
+  const auto intOne = ctx.constant(1);
   const auto initValue = intZero - radiusValue;
-  ForRange tapLoop(ctx.ir, initValue, radiusValue, intOne, "blurTapIndex");
+  auto tapLoop = ctx.forRange(initValue, radiusValue, intOne, "blurTapIndex");
   // tapCoord = baseCoord + tapStep * float(i) — updated inside the loop body each iteration.
-  const auto indexFloat = ToFloat(ctx.ir, tapLoop.counter());
+  const auto indexFloat = ctx.toFloat(tapLoop.counter());
   const auto scaled = tapStep * indexFloat;
   const auto tapCoordValue = baseCoord + scaled;
   // The child evaluates once, at the tap coordinate.
@@ -131,7 +131,7 @@ Value<Float4> emitWeightedTapLoop(ShaderCtx& ctx, Value<Float2> baseCoord, Value
       kernelSlots[5], kernelSlots[6], kernelSlots[7], kernelSlots[8], kernelSlots[9],
       kernelSlots[10], kernelSlots[11], kernelSlots[12], kernelSlots[13], kernelSlots[14],
       kernelSlots[15], kernelSlots[16], indexFloat);
-  const auto weight4 = Splat<Float4>(ctx.ir, weight);
+  const auto weight4 = ctx.splat<Float4>(weight);
   const auto weighted = childValue * weight4;
   sum.assign(sum.value() + weighted);
   return sum.value();
@@ -166,7 +166,6 @@ PlacementPtr<FragmentProcessor> GaussianBlur1DFragmentProcessor::Make(
 }
 
 void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto* ir = ctx.ir;
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The slots
@@ -175,7 +174,7 @@ void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // block array and silently reads zeros, so the index must never be the loop counter. The array
   // uniform itself is fine -- tgfxKernelWeight takes one vec4 per parameter, which is why the
   // elements are read here rather than passing the array to the operator.
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
 
   // The tap loop: a runtime loop over one child evaluation per tap, the same shape the text route
   // always had. The child fires once inside the loop body; its coordinate resolves through the

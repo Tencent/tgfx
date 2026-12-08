@@ -409,13 +409,13 @@ TiledTextureEffect::UniformIds TiledTextureEffect::initUniform(ShaderCtx& ctx,
   const auto flags = uniformFlags(sampling, textureView, useClamp);
   UniformIds ids = {};
   if (flags.subset) {
-    ids.subset = FSubsetParameters::declare(ctx.ir).Subset;
+    ids.subset = FSubsetParameters::declare(ctx).Subset;
   }
   if (flags.clamp) {
-    ids.clamp = FClampParameters::declare(ctx.ir).Clamp;
+    ids.clamp = FClampParameters::declare(ctx).Clamp;
   }
   if (flags.dimension) {
-    ids.dimensions = FDimensionParameters::declare(ctx.ir).Dimension;
+    ids.dimensions = FDimensionParameters::declare(ctx).Dimension;
   }
   return ids;
 }
@@ -585,7 +585,6 @@ void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
         sampling.shaderModeX == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
     const bool borderNearestY =
         sampling.shaderModeY == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
-    auto ir = ctx.ir;
     const auto subset = ids.subset.valid() ? ids.subset : ctx.zero();
     const auto clamp = ids.clamp.valid() ? ids.clamp : ctx.zero();
     const bool hasDimensions = ids.dimensions.valid();
@@ -662,7 +661,7 @@ void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       const auto errX = axisX.x() - clampedXValue;
       const auto errY = axisY.x() - clampedYValue;
       if (repeatX || repeatY) {
-        const auto zero = Float(ir, 0.0f);
+        const auto zero = ctx.constant(0.0f);
         const auto repeatCoordX =
             repeatX
                 ? TiledRepeatCoordOp::Emit(ctx, errX, Component(clamp, "x"), Component(clamp, "z"))

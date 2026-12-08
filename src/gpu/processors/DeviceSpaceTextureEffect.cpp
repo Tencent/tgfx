@@ -51,7 +51,7 @@ PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
 }
 
 void DeviceSpaceTextureEffect::emitCode(ShaderCtx& ctx) const {
-  auto params = FParameters::declare(ctx.ir);
+  auto params = FParameters::declare(ctx);
   const auto sampler = ctx.samplerHandle(0);
   const auto deviceCoord = DeviceCoordOp::Emit(ctx, params.DeviceCoordMatrix, ctx.fragCoord());
   const auto read = ctx.read(sampler, deviceCoord);

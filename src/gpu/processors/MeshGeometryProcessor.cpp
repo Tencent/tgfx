@@ -65,7 +65,7 @@ PlacementPtr<MeshGeometryProcessor> MeshGeometryProcessor::Make(BlockAllocator* 
 void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
 
-  auto vertexParams = FVertexParameters::declare(ctx.ir);
+  auto vertexParams = FVertexParameters::declare(ctx);
   emitTransforms(args, hasTexCoords ? ctx.coordAttribute(ShaderVar(texCoord))
                                     : ctx.coordAttribute(ShaderVar(position)));
   // The texture coordinate varying feeds the chain downstream; this stage only stores it.
@@ -73,7 +73,7 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
     ctx.varying<Float2>("TexCoord", ShaderVar(this->texCoord));
   }
   const auto color = hasColors ? ctx.varying<Float4>(COLOR, ShaderVar(this->color))
-                               : FFragmentParameters::declare(ctx.ir).Color;
+                               : FFragmentParameters::declare(ctx).Color;
   const auto coverage =
       hasCoverage ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage)) : Value<Float1>();
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));

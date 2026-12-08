@@ -50,8 +50,8 @@ PlacementPtr<DefaultGeometryProcessor> DefaultGeometryProcessor::Make(BlockAlloc
 void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
 
-  auto vertexParams = FVertexParameters::declare(ctx.ir);
-  auto fragmentParams = FFragmentParameters::declare(ctx.ir);
+  auto vertexParams = FVertexParameters::declare(ctx);
+  auto fragmentParams = FFragmentParameters::declare(ctx);
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));

@@ -47,7 +47,7 @@ void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
   // The Loop-Blinn test and the placeholder colour output are documented on the base class; this
   // body only emits the transform, the RTAdjust mapping and the KLM varying store.
-  auto p = FVertexParameters::declare(ctx.ir);
+  auto p = FVertexParameters::declare(ctx);
   // The view-matrix transform, the RTAdjust mapping and the KLM varying store are the vertex
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
   ctx.transformedPosition(p.Matrix, ctx.coordAttribute(ShaderVar(position)));

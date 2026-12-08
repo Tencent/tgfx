@@ -238,7 +238,7 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
   }
   auto subset = Value<Float4>();
   if (needSubset()) {
-    subset = FSubsetParameters::declare(ctx.ir).Subset;
+    subset = FSubsetParameters::declare(ctx).Subset;
   }
   const auto strictSubset =
       SrcRectConstraint::Strict == constraint ? ctx.strictSubset() : Value<Float4>();
@@ -260,7 +260,7 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
   // The alpha plane lives in the same texture, so the read carries the same channel selection the
   // color read does.
   const auto alphaSample =
-      ctx.read(textureSampler, finalCoord + FAlphaStartParameters::declare(ctx.ir).AlphaStart);
+      ctx.read(textureSampler, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart);
   // The combine lives in one call: both reads clamp into range, and the color premultiplies by
   // the alpha plane's red channel.
   auto output = RGBAAACombineOp::Emit(ctx, readValue, alphaSample);
@@ -283,7 +283,7 @@ void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   }
   auto subset = Value<Float4>();
   if (needSubset()) {
-    subset = FSubsetParameters::declare(ctx.ir).Subset;
+    subset = FSubsetParameters::declare(ctx).Subset;
   }
   const auto strictSubset =
       SrcRectConstraint::Strict == constraint ? ctx.strictSubset() : Value<Float4>();
@@ -300,12 +300,12 @@ void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
     reader.Record(1, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "ra", "yz");
   }
-  const auto matrix = FYUVConversionParameters::declare(ctx.ir).Mat3ColorConversion;
+  const auto matrix = FYUVConversionParameters::declare(ctx).Mat3ColorConversion;
   if (alphaStart == Point::Zero()) {
     EmitYUVToRGB(ctx, yuvBase.value(), yuvAlpha.value(), matrix, yuvTexture, false);
     return;
   }
-  reader.RecordAlpha(0, finalCoord + FAlphaStartParameters::declare(ctx.ir).AlphaStart, yuvAlpha);
+  reader.RecordAlpha(0, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart, yuvAlpha);
   EmitYUVToRGB(ctx, yuvBase.value(), yuvAlpha.value(), matrix, yuvTexture, true);
 }
 

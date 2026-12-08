@@ -61,7 +61,7 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   auto edgeDist = ctx.varying<Float2>("EdgeDist", ShaderVar(inEdgeDist));
   auto strokeWidth =
       stroke ? ctx.varying<Float2>("StrokeWidth", ShaderVar(inStrokeWidth)) : Value<Float2>();
-  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));

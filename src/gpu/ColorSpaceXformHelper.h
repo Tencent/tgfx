@@ -35,7 +35,7 @@ class ColorSpaceXformHelper {
  public:
   ColorSpaceXformHelper() = default;
 
-  void emitCode(const ColorSpaceXformSteps* colorSpaceXform, ProgramIRBuilder* ir);
+  void emitCode(const ColorSpaceXformSteps* colorSpaceXform, const ShaderCtx& ctx);
 
   void setData(UniformData* uniformData, const ColorSpaceXformSteps* colorSpaceXform);
 

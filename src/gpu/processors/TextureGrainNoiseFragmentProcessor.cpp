@@ -84,8 +84,7 @@ PlacementPtr<TextureGrainNoiseFragmentProcessor> TextureGrainNoiseFragmentProces
 }
 
 void TextureGrainNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto* ir = ctx.ir;
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
 
   // The three noise operators read the gradient table, so the sampler travels through their
   // parameters rather than living in the emitted function bodies.

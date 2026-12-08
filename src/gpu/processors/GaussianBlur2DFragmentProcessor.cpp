@@ -62,22 +62,22 @@ Value<Float4> emitWeightedTapLoop2D(ShaderCtx& ctx, Value<Int1> radiusX, Value<I
                                     const std::array<Value<Float4>, 2>& kernelX,
                                     const std::array<Value<Float4>, 2>& kernelY,
                                     const TapChildEvaluator& childEvaluator) {
-  if (ctx.ir == nullptr) {
+  if (!ctx.hasBuilder()) {
     return {};
   }
-  auto sum = Local<Float4>(ctx.ir, "blur2DTapSum");
-  sum.assign(Splat<Float4>(ctx.ir, Float(ctx.ir, 0.0f)));
-  const auto intZero = Int(ctx.ir, 0);
-  const auto intOne = Int(ctx.ir, 1);
+  auto sum = ctx.namedLocal<Float4>("blur2DTapSum");
+  sum.assign(ctx.splat<Float4>(ctx.constant(0.0f)));
+  const auto intZero = ctx.constant(0);
+  const auto intOne = ctx.constant(1);
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
   const auto initY = intZero - radiusY;
-  ForRange yLoop(ctx.ir, initY, radiusY, intOne, "blur2DY");
-  const auto yFloat = ToFloat(ctx.ir, yLoop.counter());
+  auto yLoop = ctx.forRange(initY, radiusY, intOne, "blur2DY");
+  const auto yFloat = ctx.toFloat(yLoop.counter());
   const auto weightY = KernelWeight2Op::Emit(ctx, kernelY[0], kernelY[1], yFloat);
   const auto initX = intZero - radiusX;
-  ForRange xLoop(ctx.ir, initX, radiusX, intOne, "blur2DX");
-  const auto xFloat = ToFloat(ctx.ir, xLoop.counter());
+  auto xLoop = ctx.forRange(initX, radiusX, intOne, "blur2DX");
+  const auto xFloat = ctx.toFloat(xLoop.counter());
   const auto weightX = KernelWeight2Op::Emit(ctx, kernelX[0], kernelX[1], xFloat);
   // tapCoord = origin + stepX * float(x) + stepY * float(y) — updated each iteration.
   const auto xStep = stepX * xFloat;
@@ -86,7 +86,7 @@ Value<Float4> emitWeightedTapLoop2D(ShaderCtx& ctx, Value<Int1> radiusX, Value<I
   const auto tapCoordValue = origin + stepped;
   const auto childValue = childEvaluator.Emit(tapCoordValue);
   const auto weight = weightX * weightY;
-  const auto weight4 = Splat<Float4>(ctx.ir, weight);
+  const auto weight4 = ctx.splat<Float4>(weight);
   const auto weighted = childValue * weight4;
   sum.assign(sum.value() + weighted);
   return sum.value();
@@ -107,10 +107,9 @@ PlacementPtr<FragmentProcessor> GaussianBlur2DFragmentProcessor::Make(
 }
 
 void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto* ir = ctx.ir;
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; the
   // table registers them in the block order the hand-written registration used.
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
 
   // The IR route: two nested runtime loops over one child emission, the same shape the text
   // loops had (the child fires once; the loops update its tap coordinate at runtime). The

@@ -41,21 +41,20 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
   // draw op, and write the brush colour as the fragment output. Upstream FPs in the chain run
   // before this processor and composite against outputColor via the standard ProgramBuilder
   // wiring — when there are no FPs, the brush colour is the final colour.
-  auto vertexParams = FVertexParameters::declare(ctx.ir);
+  auto vertexParams = FVertexParameters::declare(ctx);
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
 
   // Brush colour uniform — matches DefaultGeometryProcessor. Without this uniform the
   // cover pass would emit a hard-coded colour (white) and silently ignore the brush.
-  auto fragmentParams = FFragmentParameters::declare(ctx.ir);
+  auto fragmentParams = FFragmentParameters::declare(ctx);
 
   // The IR route: the transformed position, the constant coverage and the brush colour as SSA
   // values, so the SPIR-V path serves this geometry without the text emission.
   {
 
-    auto ir = ctx.ir;
     ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
-    const auto one = Float(ir, 1.0f);
+    const auto one = ctx.constant(1.0f);
     args.ctx.toFragment();
     args.ctx.out(fragmentParams.Color);
     args.ctx.outCoverage(one);

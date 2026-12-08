@@ -58,8 +58,7 @@ PlacementPtr<TextureGrainFragmentProcessor> TextureGrainFragmentProcessor::Make(
 }
 
 void TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto* ir = ctx.ir;
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
 
   // Every child reads solid white rather than the parent's input: the paint's modulation belongs to
   // this processor's own output, so a child that multiplied by it would square the alpha.

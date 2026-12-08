@@ -160,9 +160,7 @@ PlacementPtr<PorterDuffXferProcessor> PorterDuffXferProcessor::Make(BlockAllocat
   return allocator->make<PorterDuffXferProcessor>(blend, std::move(dstTextureInfo));
 }
 
-void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
-  auto& ctx = args.ctx;
-  auto* ir = ctx.ir;
+void PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   // The IR route carries the whole blend: the named chain values, the coefficient-mode primary
   // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
   // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
@@ -174,13 +172,13 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
   ctx.discard(cov);
   Value<Float4> dst = {};
   if (ctx.hasDestination()) {
-    const auto upperLeft = FragmentUniform<Float2>(ir, DST_TEXTURE_UPPER_LEFT);
-    const auto coordScale = FragmentUniform<Float2>(ir, DST_TEXTURE_COORD_SCALE);
+    const auto upperLeft = ctx.fragmentUniform<Float2>(DST_TEXTURE_UPPER_LEFT);
+    const auto coordScale = ctx.fragmentUniform<Float2>(DST_TEXTURE_COORD_SCALE);
     const auto dstCoord = (ctx.fragCoord() - upperLeft) * coordScale;
     // The read lands in a named local: every blend form reads the destination more than once,
     // and the text route's single _dstColor sample is what the printed body must reproduce.
     const auto swizzled = ctx.readDestination(dstCoord);
-    const Local<Float4> dstRead(ir, "dstRead", swizzled);
+    const auto dstRead = ctx.namedLocal<Float4>("dstRead", swizzled);
     dst = dstRead.value();
   } else if (ctx.supportsFramebufferFetch()) {
     dst = ctx.destinationColor();
@@ -195,7 +193,7 @@ void PorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
   BlendFormula formula = {};
   Value<Float4> blended = {};
   if (BlendModeAsCoeff(blendMode, true, &formula)) {
-    const auto oneVec = Value<Float4>::Make(ir, ConstantVec4(ir, 1.0f));
+    const auto oneVec = ctx.one();
     const auto zeroVec = ctx.zero();
     const auto primary = BlendOutput(formula.primaryOutputType(), src, cov, oneVec, zeroVec);
     // The dual-source coefficient modes read a second stage output; the blend formula names its

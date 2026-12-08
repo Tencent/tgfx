@@ -76,10 +76,9 @@ void GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The IR route is the only route: the displacement math, the source reads, the edge light and
   // the final assembly live in the shared function, and the compile-time shape/effect flags ride
   // the call as int constants.
-  auto* ir = ctx.ir;
   const auto sampler = ctx.sampler<Texture2D>(0);
   const auto texCoord = ctx.perspCoord(0);
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
   const auto& opticsP0 = p.GlassOpticsP0;
   const auto& opticsP1 = p.GlassOpticsP1;
   const auto& offsets = p.GlassOpticsP2;

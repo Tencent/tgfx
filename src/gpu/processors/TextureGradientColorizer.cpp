@@ -31,7 +31,7 @@ PlacementPtr<TextureGradientColorizer> TextureGradientColorizer::Make(
 void TextureGradientColorizer::emitCode(ShaderCtx& ctx) const {
   // The IR route: the ramp coordinate from the input's x, a fixed half, one texture read.
   const auto t = ctx.input().x();
-  const auto half = Float(ctx.ir, 0.5f);
+  const auto half = ctx.constant(0.5f);
   const auto coord = ctx.construct<Float2>(t, half);
   ctx.out(ctx.read(ctx.samplerHandle(0), coord));
 }

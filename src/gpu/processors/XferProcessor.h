@@ -32,49 +32,14 @@ class ProgramIRBuilder;
 
 class XferProcessor : public Processor {
  public:
-  /// One xfer processor's emission. The context carries every fact the body reads; the raw fields
-  /// stay for the emitter that wires the child emission and are invisible to a processor body.
-  struct EmitArgs {
-    EmitArgs(FragmentShaderBuilder* fragBuilder, ProgramBuilder* programBuilder,
-             std::string outputColor, const SamplerHandle dstTextureSamplerHandle,
-             ProgramIRBuilder* irBuilder = nullptr, ValueID inputColorValue = INVALID_VALUE_ID,
-             ValueID inputCoverageValue = INVALID_VALUE_ID, ValueID outputValue = INVALID_VALUE_ID)
-        : fragBuilder(fragBuilder), programBuilder(programBuilder),
-          outputColor(std::move(outputColor)), dstTextureSamplerHandle(dstTextureSamplerHandle),
-          irBuilder(irBuilder), inputColorValue(inputColorValue),
-          inputCoverageValue(inputCoverageValue), outputValue(outputValue) {
-      ctx.ir = irBuilder;
-      ctx.programBuilder = programBuilder;
-      ctx.rawInput = inputColorValue;
-      ctx.rawInputCoverage = inputCoverageValue;
-      ctx.rawOutput = outputValue;
-      ctx.rawSamplerValues = &samplerValues;
-    }
-
-    /// The one emission surface every processor kind shares.
-    ShaderCtx ctx = {};
-
-    /// The sampler table the program builder fills in after the args exist, so the context sees it.
-    std::vector<ValueID> samplerValues = {};
-
-   private:
-    friend class ProgramBuilder;
-
-    FragmentShaderBuilder* fragBuilder;
-    ProgramBuilder* programBuilder;
-    const std::string outputColor;
-    const SamplerHandle dstTextureSamplerHandle;
-    ProgramIRBuilder* irBuilder = nullptr;
-    ValueID inputColorValue = INVALID_VALUE_ID;
-    ValueID inputCoverageValue = INVALID_VALUE_ID;
-    ValueID outputValue = INVALID_VALUE_ID;
-  };
-
   virtual const TextureView* dstTextureView() const {
     return nullptr;
   }
 
-  virtual void emitCode(const EmitArgs& args) const = 0;
+  /// The one emission surface every processor kind shares: the builder, the source color and
+  /// coverage, the destination copy and the samplers all travel through it, so an xfer body reads
+  /// and writes values without naming an id.
+  virtual void emitCode(const ShaderCtx& ctx) const = 0;
 
   virtual void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const = 0;
 

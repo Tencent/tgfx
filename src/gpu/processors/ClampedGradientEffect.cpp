@@ -49,7 +49,7 @@ PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
 }
 
 void ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
-  auto p = FParameters::declare(ctx.ir);
+  auto p = FParameters::declare(ctx);
   const auto& leftBorder = p.leftBorderColor;
   const auto& rightBorder = p.rightBorderColor;
   // Both children emit once (their declarations and IR blocks); the boundary selection, the

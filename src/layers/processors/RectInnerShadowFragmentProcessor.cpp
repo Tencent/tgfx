@@ -47,10 +47,9 @@ PlacementPtr<FragmentProcessor> RectInnerShadowFragmentProcessor::Make(
 }
 
 void RectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto* ir = ctx.ir;
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
-  auto p = FParameters::declare(ir);
+  auto p = FParameters::declare(ctx);
   const auto& maskHalf = p.MaskHalfOverSigma;
   const auto& shadowHalf = p.ShadowHalfSize;
   const auto& color = p.Color;

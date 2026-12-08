@@ -79,7 +79,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     return;
   }
   // The kernel reads the radius and the step.
-  auto p = FParameters::declare(ctx.ir);
+  auto p = FParameters::declare(ctx);
   const auto radiusValue = p.Radius;
   const auto stepValue = p.Step;
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);

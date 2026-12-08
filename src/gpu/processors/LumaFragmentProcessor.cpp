@@ -62,7 +62,7 @@ PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
 }
 
 void LumaFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  auto p = FParameters::declare(ctx.ir);
+  auto p = FParameters::declare(ctx);
   ctx.out(LumaOp::Emit(ctx, ctx.input(), p.kr, p.kg, p.kb));
 }
 

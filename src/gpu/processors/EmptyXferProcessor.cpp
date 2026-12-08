@@ -30,10 +30,10 @@ const EmptyXferProcessor* EmptyXferProcessor::GetInstance() {
   return &xferProcessor;
 }
 
-void EmptyXferProcessor::emitCode(const EmitArgs& args) const {
+void EmptyXferProcessor::emitCode(const ShaderCtx& ctx) const {
   // A draw with no color or coverage processor leaves the corresponding input unset; the text
   // route treats that as white, so the context names the same constant.
-  args.ctx.out(args.ctx.inputColorOrWhite() * args.ctx.inputCoverageOrWhite());
+  ctx.out(ctx.inputColorOrWhite() * ctx.inputCoverageOrWhite());
 }
 
 }  // namespace tgfx

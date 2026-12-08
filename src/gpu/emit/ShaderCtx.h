@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -65,11 +66,6 @@ class ShaderCtx {
  public:
   ShaderCtx() = default;
 
-  /// The builder every accessor creates its nodes through. The generated operator glue takes it as
-  /// its first argument, so a processor still names it in that one position until the glue moves
-  /// behind this class too.
-  ProgramIRBuilder* ir = nullptr;
-
   /// The emitter's name mangler: it appends the current processor's suffix so two processors cannot
   /// declare one interface name. The context holds the driver instead of reaching for it through an
   /// emission argument, so a processor declares a varying without knowing which driver mangles it.
@@ -89,6 +85,13 @@ class ShaderCtx {
   template <typename Tag>
   Local<Tag> namedLocal(const std::string& name) const {
     return Local<Tag>(ir, name.c_str());
+  }
+
+  /// The same named local, carrying its initial value: a read that several blend forms share is
+  /// declared and filled in one step.
+  template <typename Tag>
+  Local<Tag> namedLocal(const std::string& name, const Value<Tag>& initial) const {
+    return Local<Tag>(ir, name.c_str(), initial);
   }
 
   /// A varying of the tag's type both stages read and write, with the attribute it carries stored
@@ -183,6 +186,40 @@ class ShaderCtx {
                             ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Vertex));
   }
 
+  /// A fragment-stage uniform of the tag's type this processor declares under its own context.
+  template <typename Tag>
+  Value<Tag> fragmentUniform(const std::string& name) const {
+    if (ir == nullptr) {
+      return {};
+    }
+    return Value<Tag>::Make(
+        ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
+  }
+
+  /// A fragment-stage array uniform of the tag's type, one handle per element at a compile-time
+  /// index: the operators take a scalar per parameter, and a dynamic index into a std140 block
+  /// array is what the backends miscompile.
+  template <typename Tag, size_t N>
+  std::array<Value<Tag>, N> fragmentUniformArray(const std::string& name) const {
+    std::array<Value<Tag>, N> handles = {};
+    if (ir == nullptr) {
+      return handles;
+    }
+    const auto array = ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment,
+                                        static_cast<uint32_t>(N));
+    for (size_t index = 0; index < N; ++index) {
+      handles[index] = Value<Tag>::Make(
+          ir, ir->Index(array, ir->CreateIntConstant(static_cast<int32_t>(index))));
+    }
+    return handles;
+  }
+
+  /// Whether this context has a builder to create nodes through. A processor that opens a loop or
+  /// declares a local asks here instead of testing the builder itself.
+  bool hasBuilder() const {
+    return ir != nullptr;
+  }
+
   // ── Operator calls ────────────────────────────────────────────────────────────────────────
   /// Records one operator call. The generated glue for every operator routes through here, so a
   /// processor names an operator and never the builder or a value id.
@@ -272,6 +309,21 @@ class ShaderCtx {
   /// A processor that samples one texture at several coordinates names the handle once. The reader
   /// follows the sampler's registered type, so one call serves every texture format.
   Value<Float4> read(SamplerHandle handle, Value<Float2> coord) const;
+
+  /// A runtime for loop whose counter is a typed int value: the body is emitted once between the
+  /// constructor and the destructor, and the shader runs it once per iteration.
+  ForRange forRange(Value<Int1> init, Value<Int1> bound, Value<Int1> step,
+                    const char* counterName) const {
+    return ForRange(ir, init, bound, step, counterName);
+  }
+
+  /// The float value an int value converts to.
+  Value<Float1> toFloat(Value<Int1> value) const {
+    return ToFloat(ir, value);
+  }
+
+  /// The identity mat3 an absent gamut transform takes.
+  Value<Float3x3> identityMatrix() const;
 
   /// The value a sampler handle resolves to, for a read that composes its own channel selection.
   Value<Texture2D> samplerOf(SamplerHandle handle) const;
@@ -489,6 +541,10 @@ class ShaderCtx {
   friend class GeometryProcessor;
   friend class XferProcessor;
   friend class ProgramBuilder;
+
+  /// The builder every accessor creates its nodes through. It is private because a processor reads
+  /// a coordinate, not a builder: every node a body needs comes from an accessor above.
+  ProgramIRBuilder* ir = nullptr;
 
   /// The name the emitter declares an interface value under. A driver that mangles names wins; a
   /// context built without one takes the name as written.

@@ -59,7 +59,7 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
 
   // The two matrices register here in the declaration order the hand-written registration used.
-  auto p = FVertexParameters::declare(ctx.ir);
+  auto p = FVertexParameters::declare(ctx);
 
   // UV transforms use the unshifted local coords: the mask texture and shader patterns are
   // local-space, only the device position takes the offset. The transform walk reads the value

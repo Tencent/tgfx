@@ -44,7 +44,7 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
 
 void ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
   ColorSpaceXformHelper helper{};
-  helper.emitCode(colorSpaceXformSteps.get(), ctx.ir);
+  helper.emitCode(colorSpaceXformSteps.get(), ctx);
   if (helper.isNoop()) {
     ctx.out(ctx.inputOrWhite());
     return;
@@ -67,20 +67,20 @@ void ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
   // spells as a literal, and the flags mask keeps the function from reading them.
   const auto color = InputColor(ctx);
   const auto srcTF0 = helper.applySrcTF() ? helper.srcTFUniform0()
-                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+                                          : ctx.zero();
   const auto srcTF1 = helper.applySrcTF() ? helper.srcTFUniform1()
-                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+                                          : ctx.zero();
   const auto srcOOTF = helper.applySrcOOTF() ? helper.srcOOTFUniform()
-                                             : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+                                             : ctx.zero();
   const auto gamutXform = helper.applyGamutXform()
                               ? helper.gamutXformUniform()
-                              : Value<Float3x3>::Make(ctx.ir, IdentityMatrixIR(ctx.ir));
+                              : ctx.identityMatrix();
   const auto dstOOTF = helper.applyDstOOTF() ? helper.dstOOTFUniform()
-                                             : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+                                             : ctx.zero();
   const auto dstTF0 = helper.applyDstTF() ? helper.dstTFUniform0()
-                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+                                          : ctx.zero();
   const auto dstTF1 = helper.applyDstTF() ? helper.dstTFUniform1()
-                                          : Value<Float4>::Make(ctx.ir, ZeroColorIR(ctx.ir));
+                                          : ctx.zero();
   const auto result = ColorSpaceXformOp::Emit(ctx, color, static_cast<int>(flags), srcTF0, srcTF1,
                                               static_cast<int>(srcTFType), srcOOTF, gamutXform,
                                               dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType));

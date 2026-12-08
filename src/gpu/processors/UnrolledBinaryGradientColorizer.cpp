@@ -105,7 +105,7 @@ void UnrolledBinaryGradientColorizer::emitCode(ShaderCtx& ctx) const {
   // the upload leaves in it is exactly what the old "declare only up to the count, substitute zero
   // at the call" pair produced. Each parameter still reads its own element with a compile-time
   // constant, because a dynamic index into a std140 block array is what SwiftShader miscompiles.
-  auto p = FParameters::declare(ctx.ir);
+  auto p = FParameters::declare(ctx);
   ctx.out(UnrolledBinaryGradientOp::Emit(
       ctx, ctx.input(), intervalCount, p.scaleSlots[0], p.scaleSlots[1], p.scaleSlots[2],
       p.scaleSlots[3], p.scaleSlots[4], p.scaleSlots[5], p.scaleSlots[6], p.scaleSlots[7],

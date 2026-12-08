@@ -61,13 +61,13 @@ PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
 void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   auto& ctx = args.ctx;
 
-  auto vertexParams = FVertexParameters::declare(ctx.ir);
+  auto vertexParams = FVertexParameters::declare(ctx);
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
   // The coverage varying feeds the chain downstream; this stage only stores it.
   if (aa == AAType::Coverage) {
     ctx.varying<Float1>("Coverage", ShaderVar(this->coverage));
   }
-  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
   auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);

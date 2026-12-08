@@ -54,7 +54,7 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
 
   auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
   auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", ShaderVar(inEllipseRadii));
-  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx.ir).Color
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));

@@ -48,7 +48,7 @@ class PorterDuffXferProcessor : public XferProcessor {
   DstTextureInfo dstTextureInfo = {};
 
  public:
-  void emitCode(const EmitArgs& args) const override;
+  void emitCode(const ShaderCtx& ctx) const override;
 
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
