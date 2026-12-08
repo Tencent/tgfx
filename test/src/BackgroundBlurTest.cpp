@@ -3888,7 +3888,9 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     auto rebuilt = ReadSurfacePixels(referenceSurface.get());
     auto cached = ReadSurfacePixels(cachedSurface.get());
     EXPECT_GT(CountPixelsDifferentFrom(rebuilt, 0), 1000u);
-    EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 2), 100u);
+    // SwiftShader rounds transformed AA edges by up to four levels. Keep the count limit so a
+    // systematic content shift still fails.
+    EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 4), 100u);
   });
 }
 
