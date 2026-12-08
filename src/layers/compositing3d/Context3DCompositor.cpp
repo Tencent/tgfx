@@ -145,7 +145,11 @@ void Context3DCompositor::drawPolygon(const DrawPolygon3D* polygon, const std::v
   if (image == nullptr) {
     return;
   }
-  drawQuads(polygon, matrix, rasterBounds, alpha, image, polygon->toQuads(points, matrix));
+  if (!polygon->isSplit()) {
+    drawQuads(polygon, matrix, rasterBounds, alpha, image, {});
+  } else {
+    drawQuads(polygon, matrix, rasterBounds, alpha, image, polygon->toQuads(points, matrix));
+  }
 }
 
 namespace {

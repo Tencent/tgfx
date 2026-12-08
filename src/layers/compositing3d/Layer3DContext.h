@@ -56,11 +56,14 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
    * @param renderRect The destination rectangle in the target canvas's coordinate space.
    * @param contentScale The scale factor applied to recorded content.
    * @param colorSpace The color space used for intermediate images.
+   * @param wantsSequence Whether the context should return the fragment traversal it builds when
+   * no external sequence is available. Only the capture pass sets this.
    */
   static std::shared_ptr<Layer3DContext> Make(bool opaqueMode, Context* context,
                                               const Rect& renderRect, float contentScale,
                                               std::shared_ptr<ColorSpace> colorSpace,
-                                              const std::vector<Rect>* styleSourceRects = nullptr);
+                                              const std::vector<Rect>* styleSourceRects,
+                                              bool wantsSequence);
 
   Layer3DContext(const Rect& renderRect, float contentScale,
                  std::shared_ptr<ColorSpace> colorSpace);
@@ -91,25 +94,13 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
    * Each node is rasterized by invoking Layer::drawLayer (or Layer::drawContour for opaque mode)
    * with args.render3DContext pointing at this context, so drawChildren can detect the 3D
    * raster context and avoid double-drawing descendants that are themselves registered nodes.
-   * @param sequence An optional sequence from the capture pass. If null and the current DrawArgs
-   * permits storing, the context builds a sequence and exposes it through takeBuiltSequence().
+   * @param sequence An optional sequence from the capture pass. If null and the context was
+   * created with wantsSequence, the returned value carries the sequence built by this pass.
    */
-  virtual void finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
-                               const FragmentSequence* sequence) = 0;
-
-  /**
-   * Moves the sequence built by finishAndDrawTo() to the caller. Returns nullopt when the context
-   * reused an external sequence or does not build one.
-   */
-  std::optional<FragmentSequence> takeBuiltSequence() {
-    return std::move(_builtSequence);
-  }
+  virtual std::optional<FragmentSequence> finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
+                                                          const FragmentSequence* sequence) = 0;
 
  protected:
-  void setBuiltSequence(FragmentSequence sequence) {
-    _builtSequence.emplace(std::move(sequence));
-  }
-
   // Emits one descriptor per layer that should participate in 3D compositing. Subclasses push
   // it onto their own _pendingNodes container.
   virtual void emitNode(Layer* layer, const Rect& localBounds, const Matrix3D& transform,
@@ -123,7 +114,6 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
   float _contentScale = 1.0f;
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
   LayerDrawFunc _drawFunc = nullptr;
-  std::optional<FragmentSequence> _builtSequence = std::nullopt;
 
  private:
   void collectNodes(Layer* layer, const Matrix3D& transform, float alpha, int depth);

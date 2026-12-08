@@ -3623,7 +3623,7 @@ static SplitFragmentBlurScene ConfigureFragmentSequenceScene(DisplayList* list, 
   return scene;
 }
 
-TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceStoresOncePerCapture) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
     auto context = scope.getContext();
@@ -3658,6 +3658,43 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceBuildsOncePerRender) {
   });
 }
 
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceIsUsedByConsumePass) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto captureSurface = Surface::Make(context, 800, 500);
+    auto referenceSurface = Surface::Make(context, 800, 500);
+    auto poisonedSurface = Surface::Make(context, 800, 500);
+    ASSERT_NE(captureSurface, nullptr);
+    ASSERT_NE(referenceSurface, nullptr);
+    ASSERT_NE(poisonedSurface, nullptr);
+
+    DisplayList list;
+    auto scene = ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    ASSERT_NE(scene.stage, nullptr);
+    list.render(captureSurface.get());
+    auto drawRect = Rect::MakeWH(800, 500);
+    auto viewMatrix = list.getViewMatrix();
+    auto cache = list.captureBackgrounds(captureSurface.get(), {drawRect}, viewMatrix);
+    ASSERT_NE(cache, nullptr);
+    ASSERT_EQ(cache->captures.size(), 1u);
+    auto* scaleCapture = cache->captureForScale(viewMatrix.getMaxScale());
+    ASSERT_NE(scaleCapture, nullptr);
+    auto* sequence =
+        const_cast<FragmentSequence*>(scaleCapture->fragmentSequences.find(scene.stage.get()));
+    ASSERT_NE(sequence, nullptr);
+
+    list.drawRootLayer(referenceSurface.get(), drawRect, viewMatrix, true, cache.get());
+    sequence->baseOrigin.x += 1000.0f;
+    list.drawRootLayer(poisonedSurface.get(), drawRect, viewMatrix, true, cache.get());
+
+    auto reference = ReadSurfacePixels(referenceSurface.get());
+    auto poisoned = ReadSurfacePixels(poisonedSurface.get());
+    EXPECT_GT(CountDifferentPixelsBeyond(reference, poisoned, 2), 1000u);
+  });
+}
+
 TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceSkipsWithoutCapture) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
@@ -3679,19 +3716,22 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceSkipsWithoutCapture) {
 
 TGFX_TEST(BackgroundBlurTest, CrossPassCacheScaleLookup) {
   CrossPassCache cache;
-  auto snapshots = std::make_unique<BackgroundSnapshotMap>();
-  auto* snapshotsPtr = snapshots.get();
-  cache.appendCapture(1.0f, std::move(snapshots));
-  auto snapshots2 = std::make_unique<BackgroundSnapshotMap>();
-  auto* snapshotsPtr2 = snapshots2.get();
-  cache.appendCapture(2.0f, std::move(snapshots2));
-  EXPECT_EQ(cache.snapshotsForScale(1.0f), snapshotsPtr);
-  EXPECT_EQ(cache.snapshotsForScale(2.0f), snapshotsPtr2);
-  EXPECT_EQ(cache.snapshotsForScale(3.0f), nullptr);
+  CrossPassCache::ScaleCapture first = {};
+  first.rasterScale = 1.0f;
+  first.snapshots = std::make_unique<BackgroundSnapshotMap>();
+  auto* snapshotsPtr = first.snapshots.get();
+  cache.appendCapture(std::move(first));
+  CrossPassCache::ScaleCapture second = {};
+  second.rasterScale = 2.0f;
+  second.snapshots = std::make_unique<BackgroundSnapshotMap>();
+  auto* snapshotsPtr2 = second.snapshots.get();
+  cache.appendCapture(std::move(second));
   auto* firstCapture = cache.captureForScale(1.0f);
   auto* secondCapture = cache.captureForScale(2.0f);
   ASSERT_NE(firstCapture, nullptr);
   ASSERT_NE(secondCapture, nullptr);
+  EXPECT_EQ(firstCapture->snapshots.get(), snapshotsPtr);
+  EXPECT_EQ(secondCapture->snapshots.get(), snapshotsPtr2);
   EXPECT_NE(&firstCapture->fragmentSequences, &secondCapture->fragmentSequences);
 }
 
@@ -3733,7 +3773,10 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, ConsumeDoesNotStoreFragmentSequence) {
     scene.panel->setLayerStyles({});
 
     CrossPassCache cache;
-    cache.appendCapture(1.0f, std::make_unique<BackgroundSnapshotMap>());
+    CrossPassCache::ScaleCapture scaleCapture = {};
+    scaleCapture.rasterScale = 1.0f;
+    scaleCapture.snapshots = std::make_unique<BackgroundSnapshotMap>();
+    cache.appendCapture(std::move(scaleCapture));
     auto* capture = cache.captureForScale(1.0f);
     ASSERT_NE(capture, nullptr);
     ASSERT_EQ(capture->fragmentSequences.storeCount(), 0u);
@@ -3887,6 +3930,30 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, LayerDrawUsesPassAlphaFor3DSubtree) {
     EXPECT_NEAR(center.green, 0.0f, 2.0f / 255.0f);
     EXPECT_NEAR(center.blue, 0.0f, 2.0f / 255.0f);
   });
+}
+
+TGFX_TEST(BackgroundBlurTest, LayerDrawUsesSplitFragmentCapture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto referenceSurface = Surface::Make(context, 800, 500);
+  auto drawSurface = Surface::Make(context, 800, 500);
+  ASSERT_NE(referenceSurface, nullptr);
+  ASSERT_NE(drawSurface, nullptr);
+
+  DisplayList referenceList;
+  auto scene = MakeSplitFragmentBlurScene(&referenceList);
+  ASSERT_NE(scene.stage, nullptr);
+  referenceList.setRenderMode(RenderMode::Direct);
+  referenceList.render(referenceSurface.get());
+
+  drawSurface->getCanvas()->clear();
+  scene.stage->draw(drawSurface->getCanvas());
+
+  auto reference = ReadSurfacePixels(referenceSurface.get());
+  auto drawn = ReadSurfacePixels(drawSurface.get());
+  EXPECT_GT(CountPixelsDifferentFrom(reference, 0), 1000u);
+  EXPECT_LT(CountDifferentPixelsBeyond(reference, drawn, 2), 100u);
 }
 
 }  // namespace tgfx

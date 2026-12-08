@@ -63,41 +63,18 @@ class Compositor3DBackgroundSource : public BackgroundSource {
   Context3DCompositor* _compositor = nullptr;
 };
 
-static Rect PolygonScreenBounds(const DrawPolygon3D* polygon) {
-  const auto& points = polygon->points();
-  DEBUG_ASSERT(!points.empty());
-  auto left = points.front().x;
-  auto top = points.front().y;
-  auto right = left;
-  auto bottom = top;
-  for (const auto& point : points) {
-    left = std::min(left, point.x);
-    top = std::min(top, point.y);
-    right = std::max(right, point.x);
-    bottom = std::max(bottom, point.y);
-  }
-  return Rect::MakeLTRB(left, top, right, bottom);
-}
-
 static Vec3 TransformFragmentPoint(const Vec3& point, float ratio, const Point& baseOrigin,
                                    const Point& renderOrigin) {
   return Vec3(ratio * (point.x + baseOrigin.x) - renderOrigin.x,
               ratio * (point.y + baseOrigin.y) - renderOrigin.y, point.z);
 }
 
-static Rect PolygonScreenBounds(const std::vector<Vec3>& points) {
-  DEBUG_ASSERT(!points.empty());
-  auto left = points.front().x;
-  auto top = points.front().y;
-  auto right = left;
-  auto bottom = top;
-  for (const auto& point : points) {
-    left = std::min(left, point.x);
-    top = std::min(top, point.y);
-    right = std::max(right, point.x);
-    bottom = std::max(bottom, point.y);
-  }
-  return Rect::MakeLTRB(left, top, right, bottom);
+static Rect TransformFragmentBounds(const Rect& bounds, float ratio, const Point& baseOrigin,
+                                    const Point& renderOrigin) {
+  return Rect::MakeLTRB(ratio * (bounds.left + baseOrigin.x) - renderOrigin.x,
+                        ratio * (bounds.top + baseOrigin.y) - renderOrigin.y,
+                        ratio * (bounds.right + baseOrigin.x) - renderOrigin.x,
+                        ratio * (bounds.bottom + baseOrigin.y) - renderOrigin.y);
 }
 
 static std::vector<Vec3> TransformFragmentPoints(const DrawPolygon3D* polygon, float ratio,
@@ -117,9 +94,10 @@ static std::vector<Vec3> TransformFragmentPoints(const DrawPolygon3D* polygon, f
 Render3DContext::Render3DContext(std::shared_ptr<Context3DCompositor> compositor,
                                  const Rect& renderRect, float contentScale,
                                  std::shared_ptr<ColorSpace> colorSpace,
-                                 const std::vector<Rect>* styleSourceRects)
+                                 const std::vector<Rect>* styleSourceRects, bool wantsSequence)
     : Layer3DContext(renderRect, contentScale, std::move(colorSpace)),
-      _compositor(std::move(compositor)), _styleSourceRects(styleSourceRects) {
+      _compositor(std::move(compositor)), _styleSourceRects(styleSourceRects),
+      _wantsSequence(wantsSequence) {
 }
 
 void Render3DContext::emitNode(Layer* layer, const Rect& localBounds, const Matrix3D& transform,
@@ -130,17 +108,17 @@ void Render3DContext::emitNode(Layer* layer, const Rect& localBounds, const Matr
   node.localBounds = localBounds;
   node.depth = depth;
   node.alpha = alpha;
-  node.antialiasing = layer->allowsEdgeAntialiasing();
   node.hasBackgroundStyle = hasBackgroundStyle;
   _pendingNodes.push_back(node);
   _subtreeNeedsBackdrop = _subtreeNeedsBackdrop || hasBackgroundStyle;
 }
 
-void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
-                                      const FragmentSequence* sequence) {
+std::optional<FragmentSequence> Render3DContext::finishAndDrawTo(const DrawArgs& args,
+                                                                 Canvas* canvas,
+                                                                 const FragmentSequence* sequence) {
   DEBUG_ASSERT(!FloatNearlyZero(_contentScale));
   if (_pendingNodes.empty() || args.context == nullptr) {
-    return;
+    return std::nullopt;
   }
 
   // Rasters are sized to the compositor viewport (not the full localBounds), keeping texture
@@ -185,18 +163,19 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
 
   const std::vector<const DrawPolygon3D*>* preparedFragments = nullptr;
   const bool usingSequence = sequence != nullptr;
+  std::optional<FragmentSequence> builtSequence = std::nullopt;
   if (!usingSequence) {
     preparedFragments = &_compositor->prepareTraversal();
-    if (args.canStoreFragmentSequence) {
-      FragmentSequence builtSequence = {};
-      builtSequence.baseScale = _contentScale;
-      builtSequence.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
-      builtSequence.fragments.reserve(preparedFragments->size());
+    if (_wantsSequence) {
+      FragmentSequence sequenceToStore = {};
+      sequenceToStore.baseScale = _contentScale;
+      sequenceToStore.baseOrigin = Point::Make(_renderRect.left, _renderRect.top);
+      sequenceToStore.fragments.reserve(preparedFragments->size());
       for (const auto* fragment : *preparedFragments) {
         DEBUG_ASSERT(fragment != nullptr);
-        builtSequence.fragments.push_back(*fragment);
+        sequenceToStore.fragments.push_back(*fragment);
       }
-      setBuiltSequence(std::move(builtSequence));
+      builtSequence.emplace(std::move(sequenceToStore));
     }
   }
 
@@ -269,23 +248,26 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
     float compositeAlpha = groupOpacity ? pendingNode.alpha : 1.0f;
     auto worldIt = layerLocalToWorld.find(layer);
     Matrix localToWorld = worldIt != layerLocalToWorld.end() ? worldIt->second : Matrix::I();
-    std::vector<Vec3> transformedPoints = {};
-    const std::vector<Vec3>* points = &fragment->points();
-    Rect fragmentBounds = {};
+    Rect fragmentBounds = fragment->bounds();
     if (usingSequence) {
       auto ratio = _contentScale / sequence->baseScale;
       auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
-      transformedPoints =
-          TransformFragmentPoints(fragment, ratio, sequence->baseOrigin, renderOrigin);
-      fragmentBounds = PolygonScreenBounds(transformedPoints);
-      points = &transformedPoints;
-    } else {
-      fragmentBounds = PolygonScreenBounds(fragment);
+      fragmentBounds =
+          TransformFragmentBounds(fragmentBounds, ratio, sequence->baseOrigin, renderOrigin);
     }
     if (!fragmentBounds.intersect(compositorViewport)) {
       // This target cannot display the fragment, so it records no raster or snapshot. The stable
       // fragment index keeps the snapshots of all other fragments aligned.
       continue;
+    }
+    std::vector<Vec3> transformedPoints = {};
+    const std::vector<Vec3>* points = &fragment->points();
+    if (usingSequence && fragment->isSplit()) {
+      auto ratio = _contentScale / sequence->baseScale;
+      auto renderOrigin = Point::Make(_renderRect.left, _renderRect.top);
+      transformedPoints =
+          TransformFragmentPoints(fragment, ratio, sequence->baseOrigin, renderOrigin);
+      points = &transformedPoints;
     }
     const RasterInfo& info = passNode.rasterInfo;
     leafArgs.backgroundFragmentIndex = static_cast<uint32_t>(fragmentIndex + 1);
@@ -313,7 +295,7 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
 
   auto contextImage = _compositor->flushToImage();
   if (contextImage == nullptr) {
-    return;
+    return std::nullopt;
   }
 
   AutoCanvasRestore autoRestore(canvas);
@@ -321,6 +303,7 @@ void Render3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
   imageMatrix.preTranslate(_renderRect.left, _renderRect.top);
   canvas->concat(imageMatrix);
   canvas->drawImage(contextImage);
+  return builtSequence;
 }
 
 std::shared_ptr<Image> Render3DContext::rasterLayer(

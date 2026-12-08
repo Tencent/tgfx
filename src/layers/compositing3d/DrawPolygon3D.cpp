@@ -75,13 +75,33 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix
     _points.push_back(matrix.mapPoint(corner));
   }
 
+  updateBounds();
   constructNormal();
 }
 
 DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, std::vector<Vec3> points,
                              const Vec3& normal, int depth, int sequenceIndex)
     : _points(std::move(points)), _normal(normal), _depth(depth), _sequenceIndex(sequenceIndex),
-      _layer(layer), _localBounds(localBounds) {
+      _isSplit(true), _layer(layer), _localBounds(localBounds) {
+  updateBounds();
+}
+
+void DrawPolygon3D::updateBounds() {
+  if (_points.empty()) {
+    _bounds.setEmpty();
+    return;
+  }
+  auto left = _points.front().x;
+  auto top = _points.front().y;
+  auto right = left;
+  auto bottom = top;
+  for (const auto& point : _points) {
+    left = std::min(left, point.x);
+    top = std::min(top, point.y);
+    right = std::max(right, point.x);
+    bottom = std::max(bottom, point.y);
+  }
+  _bounds = Rect::MakeLTRB(left, top, right, bottom);
 }
 
 // Computes the normal by averaging cross products of opposite vertex pairs from the first vertex.

@@ -40,15 +40,6 @@ struct CrossPassCache {
 
   std::vector<ScaleCapture> captures = {};
 
-  const ScaleCapture* captureForScale(float rasterScale) const {
-    for (const auto& capture : captures) {
-      if (capture.rasterScale == rasterScale) {
-        return &capture;
-      }
-    }
-    return nullptr;
-  }
-
   ScaleCapture* captureForScale(float rasterScale) {
     for (auto& capture : captures) {
       if (capture.rasterScale == rasterScale) {
@@ -58,21 +49,8 @@ struct CrossPassCache {
     return nullptr;
   }
 
-  // Returns nullptr when this scale was skipped even if another capture exists.
-  BackgroundSnapshotMap* snapshotsForScale(float rasterScale) const {
-    const auto* capture = captureForScale(rasterScale);
-    return capture != nullptr ? capture->snapshots.get() : nullptr;
-  }
-
   void appendCapture(ScaleCapture capture) {
     captures.push_back(std::move(capture));
-  }
-
-  void appendCapture(float rasterScale, std::unique_ptr<BackgroundSnapshotMap> snapshots) {
-    ScaleCapture capture = {};
-    capture.rasterScale = rasterScale;
-    capture.snapshots = std::move(snapshots);
-    appendCapture(std::move(capture));
   }
 };
 

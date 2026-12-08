@@ -69,6 +69,14 @@ class DrawPolygon3D {
     return _points;
   }
 
+  const Rect& bounds() const {
+    return _bounds;
+  }
+
+  bool isSplit() const {
+    return _isSplit;
+  }
+
   Layer* layer() const {
     return _layer;
   }
@@ -101,11 +109,14 @@ class DrawPolygon3D {
                 int depth, int sequenceIndex);
 
   void constructNormal();
+  void updateBounds();
 
   std::vector<Vec3> _points = {};
   Vec3 _normal = {0.0f, 0.0f, 1.0f};
   int _depth = 0;
   int _sequenceIndex = 0;
+  Rect _bounds = {};
+  bool _isSplit = false;
   Layer* _layer = nullptr;
   Rect _localBounds = {};
 };

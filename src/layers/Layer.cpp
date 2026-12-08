@@ -67,6 +67,13 @@ static bool NeedsContourSource(uint32_t sourceFlags) {
   return HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour);
 }
 
+// Intermediate recordings change their clip, density, or coordinate scope. They do not belong to
+// the capture unit that produced the render-local fragment cache.
+static void DetachFragmentSequenceCache(DrawArgs* args) {
+  args->fragmentSequences = nullptr;
+  args->canStoreFragmentSequence = false;
+}
+
 static bool IsInvertedMaskType(LayerMaskType type) {
   // An inverted mask covers the complement of its layer, so the mask layer's bounds are not a
   // finite visible-region clip.
@@ -188,9 +195,11 @@ static int GetMipmapCacheLongEdge(int maxSize, float contentScale, const Rect& l
 /**
  * Creates a 3D rendering context for compositing layers with 3D transformations.
  * @param bounds The bounding rectangle of the 3D context in DisplayList coordinates.
+ * @param wantsSequence Whether the context should return the fragment traversal it builds when no
+ * external sequence is available. Only the capture pass sets this.
  */
 static std::shared_ptr<Layer3DContext> Create3DContext(const DrawArgs& args, Canvas* canvas,
-                                                       const Rect& bounds) {
+                                                       const Rect& bounds, bool wantsSequence) {
   if (args.context == nullptr) {
     DEBUG_ASSERT(false);
     return nullptr;
@@ -220,7 +229,8 @@ static std::shared_ptr<Layer3DContext> Create3DContext(const DrawArgs& args, Can
   bool opaqueMode = args.opaqueContext != nullptr;
   return Layer3DContext::Make(
       opaqueMode, args.context, validRenderRect, contentScale, args.dstColorSpace,
-      args.backgroundHandler != nullptr ? args.backgroundHandler->styleSourceRects() : nullptr);
+      args.backgroundHandler != nullptr ? args.backgroundHandler->styleSourceRects() : nullptr,
+      wantsSequence);
 }
 
 bool Layer::DefaultAllowsEdgeAntialiasing() {
@@ -1238,6 +1248,7 @@ bool Layer::prepareMask(const DrawArgs& args, Canvas* canvas,
   // detach the mask draw from that context.
   DrawArgs maskArgs = args;
   maskArgs.render3DContext = nullptr;
+  DetachFragmentSequenceCache(&maskArgs);
   auto maskData = getMaskData(maskArgs, contentScale, clipBounds);
   if (maskData.maskFilter == nullptr) {
     if (maskData.clipPath.isEmpty() && !maskData.clipPath.isInverseFillType()) {
@@ -1257,6 +1268,7 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
   // Note: Does not use layerClipBounds here. Using clipBounds may cause PathOp errors when
   // extracting maskPath from the picture, resulting in incorrect clip regions.
   DrawArgs maskArgs = args;
+  DetachFragmentSequenceCache(&maskArgs);
   maskArgs.excludeEffects |= isContourMode;
   maskArgs.backgroundHandler = BackgroundHandler::NoOp();
   // The render bounds below the mask follow the mask's own place in the tree, not how it is drawn
@@ -1357,6 +1369,7 @@ std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArg
   auto* contourCanvas = opaqueContext.beginRecording();
   contourCanvas->scale(contentScale, contentScale);
   auto contourArgs = args;
+  DetachFragmentSequenceCache(&contourArgs);
   contourArgs.opaqueContext = &opaqueContext;
   // Contour recording is an intermediate artifact — skip background capture / consume.
   contourArgs.backgroundHandler = BackgroundHandler::NoOp();
@@ -1489,6 +1502,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   }
 
   auto drawArgs = args;
+  DetachFragmentSequenceCache(&drawArgs);
   drawArgs.renderFlags |= RenderFlags::DisableCache;
   // The cache is reused across frames, so it records the whole subtree.
   drawArgs.renderRects = nullptr;
@@ -1707,6 +1721,7 @@ bool Layer::drawContourInternal(const DrawArgs& args, Canvas* canvas, bool conte
     // detach the mask draw from that context.
     DrawArgs maskArgs = args;
     maskArgs.render3DContext = nullptr;
+    DetachFragmentSequenceCache(&maskArgs);
     auto maskData = getMaskData(maskArgs, contentScale, clipBounds);
     if (maskData.maskFilter == nullptr) {
       if (maskData.clipPath.isEmpty() && !maskData.clipPath.isInverseFillType()) {
@@ -1837,22 +1852,20 @@ void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const 
   // independent from the outer one — it builds and composites on its own surface.
 
   const auto bounds = getBoundsInternal(matrix3D, false);
-  const auto newContext = Create3DContext(args, canvas, bounds);
+  const FragmentSequence* sequence = nullptr;
+  if (args.fragmentSequences != nullptr) {
+    sequence = args.fragmentSequences->find(this);
+  }
+  const bool wantsSequence = args.canStoreFragmentSequence && sequence == nullptr;
+  const auto newContext = Create3DContext(args, canvas, bounds, wantsSequence);
   if (newContext == nullptr) {
     return;
   }
 
   newContext->addLayer(this, matrix3D, alpha, drawFunc);
-  const FragmentSequence* sequence = nullptr;
-  if (args.fragmentSequences != nullptr) {
-    sequence = args.fragmentSequences->find(this);
-  }
-  newContext->finishAndDrawTo(args, canvas, sequence);
-  if (args.fragmentSequences != nullptr && args.canStoreFragmentSequence && sequence == nullptr) {
-    auto builtSequence = newContext->takeBuiltSequence();
-    if (builtSequence.has_value()) {
-      args.fragmentSequences->store(this, std::move(*builtSequence));
-    }
+  auto builtSequence = newContext->finishAndDrawTo(args, canvas, sequence);
+  if (args.fragmentSequences != nullptr && builtSequence.has_value()) {
+    args.fragmentSequences->store(this, std::move(*builtSequence));
   }
 }
 
@@ -1943,6 +1956,7 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   const bool layerUsesGeometry = bucketNeedsGeometry[0] || bucketNeedsGeometry[1];
 
   DrawArgs drawArgs = args;
+  DetachFragmentSequenceCache(&drawArgs);
   drawArgs.render3DContext = nullptr;
   // The cached sources are reused outside the rects that limit the capture's own draw calls, so a
   // capture pass records them against the whole area it captured. Read that range from the pass
@@ -2107,6 +2121,7 @@ std::shared_ptr<Image> Layer::synthesizeBackgroundImage(const DrawArgs& args, fl
   // also short-circuits Below style dispatch for backdrop styles encountered along the way, which
   // matches the semantics of drawing pure backdrop content.
   DrawArgs subArgs = args;
+  DetachFragmentSequenceCache(&subArgs);
   subArgs.backgroundHandler = BackgroundHandler::NoOp();
   subArgs.excludeEffects = false;
 
