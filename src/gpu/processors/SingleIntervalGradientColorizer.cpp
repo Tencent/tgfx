@@ -27,10 +27,10 @@ PlacementPtr<SingleIntervalGradientColorizer> SingleIntervalGradientColorizer::M
   return allocator->make<SingleIntervalGradientColorizer>(start, end);
 }
 
-void SingleIntervalGradientColorizer::emitCode(ShaderCtx& ctx) const {
+Value<Float4> SingleIntervalGradientColorizer::emitCode(ShaderCtx& ctx) const {
   const auto t = ctx.input().x();
   auto p = FParameters::declare(ctx);
-  ctx.out(SingleGradientColorOp::Emit(ctx, t, p.start, p.end));
+  return SingleGradientColorOp::Emit(ctx, t, p.start, p.end);
 }
 
 void SingleIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,

@@ -40,7 +40,7 @@ PlacementPtr<FragmentProcessor> RectBlurFragmentProcessor::Make(BlockAllocator* 
   return allocator->make<RectBlurFragmentProcessor>(halfSizeOverSigma, color, coordMatrix);
 }
 
-void RectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> RectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   auto p = FParameters::declare(ctx);
@@ -52,7 +52,7 @@ void RectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // into visible bands on an 8-bit target.
 
   const auto coverage = ShapeBlurRectCoverageOp::Emit(ctx, ctx.perspCoord(0), halfSize);
-  ctx.out(color * coverage * ctx.inputOrWhite().a());
+  return color * coverage * ctx.inputOrWhite().a();
 }
 
 void RectBlurFragmentProcessor::onSetData(UniformData*, UniformData* fragmentUniformData) const {

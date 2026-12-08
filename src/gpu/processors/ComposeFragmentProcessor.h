@@ -48,6 +48,6 @@ class ComposeFragmentProcessor : public FragmentProcessor {
   explicit ComposeFragmentProcessor(std::vector<PlacementPtr<FragmentProcessor>> processors);
 
  public:
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

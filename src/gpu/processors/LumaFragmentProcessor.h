@@ -25,7 +25,7 @@ class LumaFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
   static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator,
                                               std::shared_ptr<ColorSpace> colorSpace = nullptr);
 

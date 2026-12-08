@@ -72,7 +72,7 @@ PlacementPtr<GlassRefractionFragmentProcessor> GlassRefractionFragmentProcessor:
                                                            params, coordMatrix);
 }
 
-void GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The IR route is the only route: the displacement math, the source reads, the edge light and
   // the final assembly live in the shared function, and the compile-time shape/effect flags ride
   // the call as int constants.
@@ -87,10 +87,10 @@ void GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto zero = ctx.constant(0.0f);
   const auto geometryInput = ctx.construct<Float4>(glassUV, zero, zero);
   const auto geometry = emitChild(geometryIndex, "glassGeometry", ctx, geometryInput);
-  ctx.out(GlassRefractionOp::Emit(ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
-                                  mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,
-                                  params.dispersion >= 0.01f ? 1 : 0,
-                                  params.lightIntensity > 0.0f ? 1 : 0));
+  return GlassRefractionOp::Emit(ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
+                                 mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,
+                                 params.dispersion >= 0.01f ? 1 : 0,
+                                 params.lightIntensity > 0.0f ? 1 : 0);
 }
 
 void GlassRefractionFragmentProcessor::onSetData(UniformData*,

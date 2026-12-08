@@ -42,12 +42,11 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
   return allocator->make<ColorSpaceXformEffect>(std::move(colorXform));
 }
 
-void ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
+Value<Float4> ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
   ColorSpaceXformHelper helper{};
   helper.emitCode(colorSpaceXformSteps.get(), ctx);
   if (helper.isNoop()) {
-    ctx.out(ctx.inputOrWhite());
-    return;
+    return ctx.inputOrWhite();
   }
   uint32_t flags = helper.flagsMask();
   int srcTFType = TFTypeToIndex(helper.srcTFType());
@@ -86,9 +85,9 @@ void ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
                                               dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType));
   if (!result.valid()) {
     ctx.fail("the color-space transform could not be recorded");
-    return;
+    return Value<Float4>();
   }
-  ctx.out(result);
+  return result;
 }
 
 void ColorSpaceXformEffect::onSetData(UniformData* /*vertexUniformData*/,

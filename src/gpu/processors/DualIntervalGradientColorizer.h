@@ -27,7 +27,7 @@ class DualIntervalGradientColorizer : public FragmentProcessor {
  public:
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
   static PlacementPtr<DualIntervalGradientColorizer> Make(BlockAllocator* allocator, Color c0,
                                                           Color c1, Color c2, Color c3,
                                                           float threshold);

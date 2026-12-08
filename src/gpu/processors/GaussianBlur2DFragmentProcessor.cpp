@@ -51,7 +51,7 @@ PlacementPtr<FragmentProcessor> GaussianBlur2DFragmentProcessor::Make(
                                                           origin);
 }
 
-void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The kernel slots, radii, steps and origin are this processor's own per-draw constants; the
   // table registers them in the block order the hand-written registration used.
   auto p = FParameters::declare(ctx);
@@ -60,7 +60,8 @@ void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // alone is a constant, so a loop based on it would sample one texel everywhere.
   const auto childCoord = ctx.childCoord(0, 0);
   if (!childCoord.valid()) {
-    return;
+    ctx.fail("the two dimensional blur cannot express this child");
+    return Value<Float4>();
   }
   const auto baseCoord = childCoord + p.Origin;
   // sum: the accumulator, a local with Load/Store semantics on both backends.
@@ -89,7 +90,7 @@ void GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
       sum.assign(sum.read() + texel * weight);
     }
   }
-  ctx.out(sum.read());
+  return sum.read();
 }
 
 void GaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

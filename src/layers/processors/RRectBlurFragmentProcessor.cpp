@@ -55,7 +55,7 @@ PlacementPtr<FragmentProcessor> RRectBlurFragmentProcessor::Make(BlockAllocator*
                                                      GetRRectBlurQuadratureCount(cornerOverSigma));
 }
 
-void RRectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> RRectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   auto p = FParameters::declare(ctx);
@@ -72,7 +72,7 @@ void RRectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto coverage = highQuadrature
                             ? ShapeBlurRRectCoverageHighOp::Emit(ctx, coord, halfSize, corner)
                             : ShapeBlurRRectCoverageLowOp::Emit(ctx, coord, halfSize, corner);
-  ctx.out(color * coverage * ctx.inputOrWhite().a());
+  return color * coverage * ctx.inputOrWhite().a();
 }
 
 void RRectBlurFragmentProcessor::onSetData(UniformData*, UniformData* fragmentUniformData) const {

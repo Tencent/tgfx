@@ -111,11 +111,11 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
       std::move(noiseView), uvMatrix);
 }
 
-void PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  ctx.out(PerlinNoiseKernelOp::Emit(ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot),
+  return PerlinNoiseKernelOp::Emit(ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot),
                                     ctx.coord(0), p.baseFrequency, p.stitchData, numOctaves,
-                                    static_cast<int>(noiseType), stitchTiles));
+                                    static_cast<int>(noiseType), stitchTiles);
 }
 
 void PerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

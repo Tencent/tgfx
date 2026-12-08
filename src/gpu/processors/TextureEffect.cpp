@@ -180,8 +180,9 @@ struct YUVPlaneReader {
 
 /// The YUV conversion tail: the operator call, the input modulation and the output store. The text
 /// expression the old route printed here was never read, so only the IR remains.
-void EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha, Value<Float3x3> matrix,
-                  const YUVTextureView* yuvTexture, bool hasAlpha) {
+Value<Float4> EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha,
+                           Value<Float3x3> matrix, const YUVTextureView* yuvTexture,
+                           bool hasAlpha) {
   const int limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0;
   const auto alphaValue = hasAlpha ? yuvAlpha : ctx.constant(1.0f);
   auto output = YUVToRGBOp::Emit(ctx, yuv, matrix, limitedRange, hasAlpha ? 1 : 0, alphaValue);
@@ -189,7 +190,7 @@ void EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha, Val
   if (ctx.hasInput()) {
     output = MulAlphaOp::Emit(ctx, output, ctx.input());
   }
-  ctx.out(output);
+  return output;
 }
 
 }  // namespace
@@ -207,21 +208,19 @@ PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* alloca
                                         alphaStart, matrix, args.sampleArea);
 }
 
-void TextureEffect::emitCode(ShaderCtx& ctx) const {
+Value<Float4> TextureEffect::emitCode(ShaderCtx& ctx) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // emit a transparent color as the output color.
-    ctx.out(ctx.zero());
-    return;
+    return ctx.zero();
   }
   if (textureView->isYUV()) {
-    emitYUVTextureCode(ctx);
-  } else {
-    emitDefaultTextureCode(ctx);
+    return emitYUVTextureCode(ctx);
   }
+  return emitDefaultTextureCode(ctx);
 }
 
-void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
+Value<Float4> TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
   const auto textureSampler = ctx.samplerHandle(0);
   if (!textureSampler.isValid()) {
     // The sampler the processor declares was not registered by the install walk: the tree and
@@ -229,7 +228,7 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
     // instead of dereferencing a missing sampler handle.
     LOGE("TextureEffect: no sampler registered for %s (view=%p); the draw renders transparent",
          name().c_str(), static_cast<const void*>(getTextureView()));
-    return;
+    return ctx.zero();
   }
   const auto texCoord = ctx.textureCoord(0);
   auto subset = Value<Float4>();
@@ -256,10 +255,10 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
     // texture scales the input by the texel's own alpha instead.
     color = !alphaPlane && textureProxy->isAlphaOnly() ? color.a() * input : color * input.a();
   }
-  ctx.out(color);
+  return color;
 }
 
-void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
+Value<Float4> TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   auto yuvTexture = getYUVTexture();
   // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
   const auto texCoord = ctx.textureCoord(0);
@@ -286,11 +285,10 @@ void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   if (alphaStart == Point::Zero()) {
     // No alpha plane was written, so nothing reads that local: reading an unwritten slot here
     // would print a load of an uninitialized value.
-    EmitYUVToRGB(ctx, yuvBase.read(), Value<Float1>(), matrix, yuvTexture, false);
-    return;
+    return EmitYUVToRGB(ctx, yuvBase.read(), Value<Float1>(), matrix, yuvTexture, false);
   }
   reader.RecordAlpha(0, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart, yuvAlpha);
-  EmitYUVToRGB(ctx, yuvBase.read(), yuvAlpha.read(), matrix, yuvTexture, true);
+  return EmitYUVToRGB(ctx, yuvBase.read(), yuvAlpha.read(), matrix, yuvTexture, true);
 }
 
 void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,

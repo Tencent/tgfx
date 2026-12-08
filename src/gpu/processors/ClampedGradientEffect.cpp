@@ -48,7 +48,7 @@ PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
                                                 leftBorderColor, rightBorderColor);
 }
 
-void ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
+Value<Float4> ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
   const auto& leftBorder = p.leftBorderColor;
   const auto& rightBorder = p.rightBorderColor;
@@ -62,8 +62,7 @@ void ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
   const auto colorizedValue = emitChild(colorizerIndex, "_child0", ctx, tValue);
   // The bounds come from this processor's own uniforms: the operator's declared pair would be a
   // second set nothing uploads, and the call would read zeros.
-  ctx.out(
-      ClampedGradientOp::Emit(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder));
+  return ClampedGradientOp::Emit(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder);
 }
 
 void ClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,

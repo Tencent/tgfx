@@ -46,7 +46,7 @@ PlacementPtr<FragmentProcessor> RectInnerShadowFragmentProcessor::Make(
                                                            shadowCoordMatrix, maskCoordMatrix);
 }
 
-void RectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> RectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The effect's own per-draw constants register here, in the block order the hand-written
   // registration used.
   auto p = FParameters::declare(ctx);
@@ -66,7 +66,7 @@ void RectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // Both coverage terms stay scalars: the blurred coverage inverted, times the shape mask.
   const auto inverted = ctx.constant(1.0f) - blur;
   const auto coverage = inverted * mask;
-  ctx.out(color * coverage * ctx.inputOrWhite().a());
+  return color * coverage * ctx.inputOrWhite().a();
 }
 
 void RectInnerShadowFragmentProcessor::onSetData(UniformData*,

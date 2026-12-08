@@ -39,6 +39,6 @@ class LinearGradientLayout : public FragmentProcessor {
   CoordTransform coordTransform;
 
  public:
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

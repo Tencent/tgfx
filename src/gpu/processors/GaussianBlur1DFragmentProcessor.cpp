@@ -122,7 +122,7 @@ PlacementPtr<FragmentProcessor> GaussianBlur1DFragmentProcessor::Make(
                                                           stepLength, maxSigma);
 }
 
-void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
   // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The slots
@@ -141,7 +141,7 @@ void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto baseCoord = ctx.childCoord(0, 0);
   if (!baseCoord.valid()) {
     ctx.fail("the gaussian blur loop cannot express this child");
-    return;
+    return Value<Float4>();
   }
   // sum: the accumulator, a local with Load/Store semantics on both backends.
   auto sum = ctx.namedLocal<Float4>("blurTapSum", ctx.zero());
@@ -158,7 +158,7 @@ void GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     const auto weight = EmitKernelWeight(ctx, p.kernelSlot, offset);
     sum.assign(sum.read() + texel * weight);
   }
-  ctx.out(sum.read());
+  return sum.read();
 }
 
 void GaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

@@ -31,7 +31,7 @@ PlacementPtr<ConstColorProcessor> ConstColorProcessor::Make(BlockAllocator* allo
   return allocator->make<ConstColorProcessor>(color, mode);
 }
 
-void ConstColorProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> ConstColorProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
   // The xfer's input is the stage's geometry color, which a draw that never set one leaves
   // invalid; the chain head is white. The mode is a build-time constant, so the shader carries
@@ -39,14 +39,11 @@ void ConstColorProcessor::emitCode(ShaderCtx& ctx) const {
   const auto input = ctx.inputOrWhite();
   switch (inputMode) {
     case InputMode::Ignore:
-      ctx.out(p.constColor);
-      return;
+      return p.constColor;
     case InputMode::ModulateRGBA:
-      ctx.out(p.constColor * input);
-      return;
+      return p.constColor * input;
     case InputMode::ModulateA:
-      ctx.out(p.constColor * input.a());
-      return;
+      return p.constColor * input.a();
   }
 }
 

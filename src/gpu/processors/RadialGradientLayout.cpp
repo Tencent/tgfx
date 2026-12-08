@@ -28,13 +28,13 @@ PlacementPtr<RadialGradientLayout> RadialGradientLayout::Make(BlockAllocator* al
   return allocator->make<RadialGradientLayout>(matrix);
 }
 
-void RadialGradientLayout::emitCode(ShaderCtx& ctx) const {
+Value<Float4> RadialGradientLayout::emitCode(ShaderCtx& ctx) const {
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
   const auto t = RadialGradientOp::Emit(ctx, ctx.perspCoord(0));
   const auto one = ctx.constant(1.0f);
   const auto zero = ctx.constant(0.0f);
-  ctx.out(ctx.construct<Float4>(t, one, zero, zero));
+  return ctx.construct<Float4>(t, one, zero, zero);
 }
 
 }  // namespace tgfx

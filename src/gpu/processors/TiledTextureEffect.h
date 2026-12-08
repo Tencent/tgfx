@@ -114,7 +114,7 @@ class TiledTextureEffect : public FragmentProcessor {
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
 
  public:
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 
   bool describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
                          TiledReadDescription* description) const override;

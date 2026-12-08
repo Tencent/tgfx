@@ -466,8 +466,6 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
                                                size_t transformedCoordVarsIdx, ValueID inputValue,
                                                bool isCoverage) {
   ProcessorGuard processorGuard(this, processor);
-  std::string output;
-  nameExpression(&output, "output");
 
   std::vector<SamplerHandle> texSamplers;
   FragmentProcessor::Iter fpIter(processor);
@@ -483,19 +481,10 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   FragmentProcessor::TransformedCoordVars coords(
       processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
   FragmentProcessor::TextureSamplers textureSamplers(processor, GetPointer(texSamplers, 0));
-  if (inputValue == INVALID_VALUE_ID) {
-    // A chain head with no geometry value still needs a color: the text route used white.
-    const auto one = programIR.CreateConstant(1.0f);
-    inputValue = programIR.CreateConstruct(SLType::Float4, {one, one, one, one});
-  }
-  const auto outputValue =
-      programIR.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, output);
   ShaderCtx ctx = {};
   ctx.ir = &programIR;
   ctx.programBuilder = this;
   ctx.rawInput = inputValue;
-  ctx.rawOutput = outputValue;
-  ctx.rawOutputName = output;
   ctx.rawSubset = subsetValue;
   ctx.rawIsCoverage = isCoverage;
   ctx.rawOwner = processor;
@@ -505,15 +494,12 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   ctx.rawSamplerCount = textureSamplers.count();
   ctx.rawSamplerValues = &samplerValues;
 
-  const auto mark = ctx.markStatements();
-  processor->emitCode(ctx);
-  // The chain reads this output as the next link's input: a processor that returns without
-  // defining it would leave that read pointing at a value nothing writes, and no later stage can
-  // tell that apart from an intended no-op.
-  if (!ctx.isDefinedSince(mark, outputValue)) {
-    programIR.MarkFailed("the processor '" + processor->name() + "' never defines its output");
+  const auto output = processor->emitCode(ctx);
+  if (!output.valid()) {
+    programIR.MarkFailed("the processor '" + processor->name() + "' produced no color");
+    return INVALID_VALUE_ID;
   }
-  return outputValue;
+  return ValueAccess::Id(output);
 }
 
 void ProgramBuilder::emitAndInstallXferProc() {

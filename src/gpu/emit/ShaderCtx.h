@@ -518,15 +518,13 @@ class ShaderCtx {
   // ── Child emission ─────────────────────────────────────────────────────────────────────────
   /// One child emission's scope. Entering it pushes the child's processor scope so the names and
   /// the uniform owners the child registers carry the child's suffix, slices the coordinates and
-  /// the samplers down to the child's own, mints the child's input alias and output local, and
-  /// records the statement mark. Leaving it pops the scope and checks the IR contract: a child that
-  /// returns an output must define it, or the printed body references a value nothing writes.
+  /// the samplers down to the child's own, and aliases the input the parent hands over. Leaving it
+  /// pops the scope. The child returns its own color; the scope never owns the result.
   class ChildScope;
 
-  /// Enters one child emission: the caller emits through the returned scope's context and reads its
-  /// output, and the scope checks the contract when it goes out of scope.
-  ChildScope enterChild(const FragmentProcessor* child, size_t childIndex,
-                        const std::string& outputColor, Value<Float4> inputColor,
+  /// Enters one child emission. The child computes its color through emitCode() and the caller uses
+  /// that value directly; the scope only owns the processor scope and the resource slice.
+  ChildScope enterChild(const FragmentProcessor* child, size_t childIndex, Value<Float4> inputColor,
                         Value<Float2> coordinateOverride) const;
 
   /// A scope that only pushes a child's processor scope, for a call that registers names and
@@ -573,13 +571,6 @@ class ShaderCtx {
   /// One sample node with the channel selection a format needs applied over it. An identity swizzle
   /// adds no node, so a format that needs no selection reads unchanged.
   Value<Float4> ReadSample(ValueID sampler, Value<Float2> coord, const Swizzle& swizzle) const;
-
-  /// Records the statement count a child emission starts from, so a later check only reads the
-  /// statements that child appended.
-  size_t markStatements() const;
-
-  /// Whether any statement from the mark onward writes the value.
-  bool isDefinedSince(size_t mark, ValueID value) const;
 
   /// A child's own coordinate slice, or null when the child or the index is out of range.
   const CoordValue* ChildCoords(size_t childIndex, size_t* count) const;
@@ -629,24 +620,12 @@ class ShaderCtx::ChildScope {
     return child_;
   }
 
-  /// The child's output value.
-  Value<Float4> output() const {
-    return output_;
-  }
-
  private:
   friend class ShaderCtx;
-  ChildScope(ShaderCtx child, Value<Float4> output, const FragmentProcessor* childProcessor,
-             size_t childIndex, size_t mark);
-
-  /// Reports the contract breach when the child appended no statement that writes its output.
-  void VerifyChildDefined() const;
+  ChildScope(ShaderCtx child, const FragmentProcessor* childProcessor);
 
   ShaderCtx child_ = {};
-  Value<Float4> output_ = {};
   const FragmentProcessor* childProcessor_ = nullptr;
-  size_t childIndex_ = 0;
-  size_t mark_ = 0;
 };
 
 }  // namespace tgfx

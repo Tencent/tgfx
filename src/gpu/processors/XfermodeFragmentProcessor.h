@@ -66,6 +66,6 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
   BlendMode mode;
 
  public:
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

@@ -64,11 +64,11 @@ GlassUDFTentBlurFragmentProcessor::GlassUDFTentBlurFragmentProcessor(
   }
 }
 
-void GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto* child = childProcessor(0);
   if (child == nullptr || child->numChildProcessors() != 0) {
     ctx.fail("the UDF tent blur child input is not a single vec2 texture read");
-    return;
+    return Value<Float4>();
   }
   const auto sampler = ctx.childSamplerHandle(0, 0);
   const auto texCoord = ctx.childCoord(0, 0);
@@ -76,7 +76,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // texture read the kernel takes.
   if (!sampler.isValid() || ctx.childSamplerHandle(0, 1).isValid() || !texCoord.valid()) {
     ctx.fail("the UDF tent blur child input is not a single vec2 texture read");
-    return;
+    return Value<Float4>();
   }
   // The kernel reads the radius and the step.
   auto p = FParameters::declare(ctx);
@@ -100,7 +100,7 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   if (!plainRead && !tiledRead) {
     LOGE("GlassUDF: the tent blur source has a sampling the kernel cannot read per tap");
     ctx.fail("the UDF tent blur source sampling is not a plain or tiled read");
-    return;
+    return Value<Float4>();
   }
   const auto one = ctx.constant(1.0f);
   const auto one2 = ctx.splat<Float2>(one);
@@ -122,9 +122,9 @@ void GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
       borderPass);
   if (!result.valid()) {
     ctx.fail("the UDF tent blur call could not be recorded");
-    return;
+    return Value<Float4>();
   }
-  ctx.out(result);
+  return result;
 }
 
 void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

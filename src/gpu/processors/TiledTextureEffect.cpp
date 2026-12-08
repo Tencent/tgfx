@@ -543,13 +543,12 @@ void TiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   }
 }
 
-void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
+Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
     // The view is not ready: the read contributes nothing, but the stage still owes its output a
     // value, or the next link reads a local no statement writes.
-    ctx.out(ctx.zero());
-    return;
+    return ctx.zero();
   }
   const auto texCoord = ctx.textureCoord(0);
   Sampling sampling(textureView, samplerState, subset);
@@ -712,8 +711,9 @@ void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
     const auto result = textureProxy->isAlphaOnly()
                             ? AlphaModulateOp::Emit(ctx, textureValue, input)
                             : MulAlphaOp::Emit(ctx, textureValue, input);
-    ctx.out(ctx.isCoverage() ? result.aaaa() : result);
+    return ctx.isCoverage() ? result.aaaa() : result;
   }
+  return ctx.zero();
 }
 
 }  // namespace tgfx

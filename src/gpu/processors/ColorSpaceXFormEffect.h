@@ -44,7 +44,7 @@ class ColorSpaceXformEffect : public FragmentProcessor {
   }
 
 
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 
   void onSetData(UniformData*, UniformData*) const override;
 

@@ -244,10 +244,12 @@ class FragmentProcessor : public Processor {
   };
 
   /**
-   * Called when the program stage should insert its code into the shaders. The code in each shader
-   * will be in its own block ({}) and so locally scoped names will not collide across stages.
+   * Computes this processor's result. The returned value is the processor's output, which the
+   * chain hands to the next link; an invalid value means the emission failed and the reason is
+   * already recorded on the builder. The inputs stay on the context: it already carries the
+   * chain's color, the coordinate and the coverage flag, so a second parameter would repeat them.
    */
-  virtual void emitCode(ShaderCtx& ctx) const = 0;
+  virtual Value<Float4> emitCode(ShaderCtx& ctx) const = 0;
 
   /**
    * Registers and describes this processor's read when the whole read is a shader-tiled texture

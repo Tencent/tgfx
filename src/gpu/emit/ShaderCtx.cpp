@@ -526,106 +526,46 @@ ShaderCtx::ProcessorScope::~ProcessorScope() {
 }
 
 ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size_t childIndex,
-                                            const std::string& outputColor,
                                             Value<Float4> inputColor,
                                             Value<Float2> coordinateOverride) const {
-  const auto mark = markStatements();
   ShaderCtx childCtx = *this;
   if (child == nullptr || programBuilder == nullptr || ir == nullptr) {
-    return ChildScope(childCtx, {}, nullptr, childIndex, mark);
+    return ChildScope(childCtx, nullptr);
   }
   // The scope has to be entered before anything the child registers: the mangler and the uniform
   // owner both read the processor on top of the stack.
   programBuilder->enterProcessorScope(child);
-  const auto* programInfo = programBuilder->getProgramInfo();
 
   childCtx.rawCoords = ChildCoords(childIndex, &childCtx.rawCoordCount);
   childCtx.rawSamplers = ChildSamplers(childIndex, &childCtx.rawSamplerCount);
   childCtx.rawOwner = child;
+  // The child computes its own color; it never inherits a parent output slot.
+  childCtx.rawOutput = INVALID_VALUE_ID;
+  childCtx.rawOutputName.clear();
 
   // A non-default input becomes a local minted inside the child's scope, so its mangled name is
   // unique to the child. The local must carry the parent-side value: without the assignment the IR
   // printer sees an unresolved name.
   if (inputColor.valid()) {
     std::string inputName = "_childInput";
-    inputName += programInfo->getMangledSuffix(child);
+    inputName += programBuilder->getProgramInfo()->getMangledSuffix(child);
     auto childInput = childCtx.namedLocal<Float4>(inputName);
     childInput.assign(inputColor);
     childCtx.rawInput = ValueAccess::Id(childInput.value());
   }
-  // The interned lookup dedupes by name: when the parent already registered this name (the chain's
-  // output value), the child's store lands on that exact value instead of minting a same-named twin
-  // the registry never sees.
-  childCtx.rawOutput = ValueAccess::Id(childCtx.namedLocal<Float4>(outputColor).value());
-  childCtx.rawOutputName = outputColor;
   childCtx.rawCoordinateOverride =
       coordinateOverride.valid() ? ValueAccess::Id(coordinateOverride) : INVALID_VALUE_ID;
-  return ChildScope(childCtx, Value<Float4>::Make(ir, childCtx.rawOutput), child, childIndex, mark);
+  return ChildScope(childCtx, child);
 }
 
-ShaderCtx::ChildScope::ChildScope(ShaderCtx child, Value<Float4> output,
-                                  const FragmentProcessor* childProcessor, size_t childIndex,
-                                  size_t mark)
-    : child_(std::move(child)), output_(output), childProcessor_(childProcessor),
-      childIndex_(childIndex), mark_(mark) {
+ShaderCtx::ChildScope::ChildScope(ShaderCtx child, const FragmentProcessor* childProcessor)
+    : child_(std::move(child)), childProcessor_(childProcessor) {
 }
 
 ShaderCtx::ChildScope::~ChildScope() {
   if (childProcessor_ != nullptr && child_.programBuilder != nullptr) {
     child_.programBuilder->leaveProcessorScope();
   }
-  VerifyChildDefined();
-}
-
-void ShaderCtx::ChildScope::VerifyChildDefined() const {
-  if (!output_.valid() || child_.ir == nullptr) {
-    return;
-  }
-  if (child_.isDefinedSince(mark_, ValueAccess::Id(output_))) {
-    return;
-  }
-  const auto& program = child_.ir->IR();
-  const std::string outputName = ValueAccess::Id(output_) < program.values.size()
-                                     ? program.values[ValueAccess::Id(output_)].debugName
-                                     : std::string();
-  const std::string childName = childProcessor_ != nullptr ? childProcessor_->name() : "?";
-  // A child that returns without defining its output printed a body that reads a value nothing
-  // writes, so the program fails instead of drawing that body.
-  child_.fail("child " + std::to_string(childIndex_) + " '" + childName +
-              "' never defines its output '" + outputName + "'");
-}
-
-size_t ShaderCtx::markStatements() const {
-  return ir != nullptr ? ir->IR().statements.size() : 0;
-}
-
-bool ShaderCtx::isDefinedSince(size_t mark, ValueID value) const {
-  if (ir == nullptr || value == INVALID_VALUE_ID) {
-    return false;
-  }
-  const auto& program = ir->IR();
-  // Only a write outside every loop defines the value: a store inside a loop that runs zero times
-  // leaves its reader holding a value nothing wrote.
-  int depth = 0;
-  for (size_t index = mark; index < program.statements.size(); ++index) {
-    const auto& statement = program.statements[index];
-    if (statement.kind == IRStatementKind::ForLoopEnd) {
-      --depth;
-      continue;
-    }
-    if (statement.kind == IRStatementKind::ForLoopBegin) {
-      ++depth;
-      continue;
-    }
-    if (depth != 0 || statement.dst.base != value) {
-      continue;
-    }
-    if (statement.kind == IRStatementKind::Assign ||
-        statement.kind == IRStatementKind::StoreOutput) {
-      return true;
-    }
-  }
-  return false;
 }
 
 bool ShaderCtx::failed() const {

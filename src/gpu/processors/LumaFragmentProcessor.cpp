@@ -61,9 +61,9 @@ PlacementPtr<FragmentProcessor> LumaFragmentProcessor::Make(
   return allocator->make<LumaFragmentProcessor>(std::move(colorSpace));
 }
 
-void LumaFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> LumaFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  ctx.out(LumaOp::Emit(ctx, ctx.input(), p.kr, p.kg, p.kb));
+  return LumaOp::Emit(ctx, ctx.input(), p.kr, p.kg, p.kb);
 }
 
 void LumaFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

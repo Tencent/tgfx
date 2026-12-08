@@ -46,7 +46,7 @@ class AlphaThresholdFragmentProcessor : public FragmentProcessor {
   float threshold = 0.0f;
 
  public:
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 

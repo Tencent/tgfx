@@ -172,7 +172,7 @@ Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, ShaderCtx& ctx,
   return emitChildAt(childIndex, "child", ctx, coordinate, inputColor);
 }
 
-Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debugName,
+Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string /*debugName*/,
                                              ShaderCtx& ctx, Value<Float2> coordinate,
                                              Value<Float4> inputColor) const {
   if (!ctx.hasBuilder() || !ctx.hasProgram()) {
@@ -189,10 +189,8 @@ Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, std::string debu
     ctx.fail("child processor");
     return Value<Float4>();
   }
-  debugName.append(ctx.mangledSuffix(this));
-  auto scope = ctx.enterChild(child, childIndex, debugName, inputColor, coordinate);
-  child->emitCode(scope.ctx());
-  return scope.output();
+  auto scope = ctx.enterChild(child, childIndex, inputColor, coordinate);
+  return child->emitCode(scope.ctx());
 }
 
 }  // namespace tgfx

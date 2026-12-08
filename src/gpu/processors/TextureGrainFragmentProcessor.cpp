@@ -57,7 +57,7 @@ PlacementPtr<TextureGrainFragmentProcessor> TextureGrainFragmentProcessor::Make(
       std::move(source), std::move(originalSource), std::move(noise), params, sourceAlphaOnly);
 }
 
-void TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+Value<Float4> TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
 
   // Every child reads solid white rather than the parent's input: the paint's modulation belongs to
@@ -78,8 +78,7 @@ void TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto input = ctx.inputOrWhite();
   if (!params.preserveInputAlpha) {
     const auto displaced = emitChildAt(0, "textureGrainDisplaced", ctx, displacedCoord, white);
-    ctx.out(sourceAlphaOnly ? displaced.a() * input : displaced * input.a());
-    return;
+    return sourceAlphaOnly ? displaced.a() * input : displaced * input.a();
   }
 
   // The original and displaced samples use separate child instances because emitting one child
@@ -93,7 +92,7 @@ void TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto mixed = displaced * originalAlpha + original * (ctx.constant(1.0f) - displaced.a());
   const auto clippedRgb = Min(mixed.rgb(), ctx.splat<Float3>(originalAlpha));
   const auto clipped = ctx.construct<Float4>(clippedRgb, originalAlpha);
-  ctx.out(sourceAlphaOnly ? originalAlpha * input : clipped * input.a());
+  return sourceAlphaOnly ? originalAlpha * input : clipped * input.a();
 }
 
 void TextureGrainFragmentProcessor::onSetData(UniformData*,

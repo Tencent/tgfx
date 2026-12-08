@@ -45,7 +45,7 @@ struct GlassRefractionParams {
 class GlassRefractionFragmentProcessor : public FragmentProcessor {
  public:
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(ShaderCtx& ctx) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
   friend class BlockAllocator;
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<GlassRefractionFragmentProcessor> Make(
