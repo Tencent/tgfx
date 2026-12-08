@@ -78,7 +78,7 @@ void TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto input = ctx.inputOrWhite();
   if (!params.preserveInputAlpha) {
     const auto displaced = emitChildAt(0, "textureGrainDisplaced", ctx, displacedCoord, white);
-    ctx.out(sourceAlphaOnly ? displaced.aaaa() * input : displaced * input.aaaa());
+    ctx.out(sourceAlphaOnly ? displaced.a() * input : displaced * input.a());
     return;
   }
 
@@ -88,14 +88,12 @@ void TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto displaced = emitChildAt(1, "textureGrainDisplaced", ctx, displacedCoord, white);
   // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
   // fragments instead of returning from main with an undefined fragment output.
-  const auto originalAlpha = original.aaaa();
-  const auto displacedAlpha = displaced.aaaa();
-  const auto mixed = displaced * originalAlpha + original * (ctx.one() - displacedAlpha);
-  const auto clippedAlpha = originalAlpha.x();
-  const auto clippedRgb = Min(mixed.xyz(), ctx.splat<Float3>(clippedAlpha));
-  ctx.out(sourceAlphaOnly ? originalAlpha * input
-                          : ctx.construct<Float4>(clippedRgb.x(), clippedRgb.y(), clippedRgb.z(), clippedAlpha) *
-                                input.aaaa());
+  const auto originalAlpha = original.a();
+  // The original alpha caps the mixed rgb, so the premultiplied result cannot exceed it.
+  const auto mixed = displaced * originalAlpha + original * (ctx.constant(1.0f) - displaced.a());
+  const auto clippedRgb = Min(mixed.rgb(), ctx.splat<Float3>(originalAlpha));
+  const auto clipped = ctx.construct<Float4>(clippedRgb, originalAlpha);
+  ctx.out(sourceAlphaOnly ? originalAlpha * input : clipped * input.a());
 }
 
 void TextureGrainFragmentProcessor::onSetData(UniformData*,
