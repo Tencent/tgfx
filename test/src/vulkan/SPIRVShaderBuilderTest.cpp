@@ -729,4 +729,25 @@ TEST(SPIRVShaderBuilderTest, VulkanDrawsGeneratedTriangle) {
 }
 #endif
 
+// GLSL's vec4(x) fills every component with x. SPIR-V's OpCompositeConstruct takes one operand per
+// component, so a single operand has to be repeated or the module is invalid.
+TEST(SPIRVShaderBuilderTest, BroadcastsASingleScalarInAConstruct) {
+  ProgramIRBuilder program = {};
+  const auto one = program.CreateConstant(1.0f);
+  const auto splat = program.CreateConstruct(SLType::Float4, {one});
+  ASSERT_NE(splat, INVALID_VALUE_ID);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  uint32_t valueId = 0;
+  ASSERT_TRUE(builder.EmitValue(program.IR(), splat, &valueId, &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  std::vector<uint32_t> operands = {};
+  ASSERT_TRUE(FindInstructionOperands(words, spirv::kOpCompositeConstruct, &operands));
+  EXPECT_EQ(operands.size(), 4u);
+}
+
 }  // namespace tgfx

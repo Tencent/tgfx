@@ -16,10 +16,14 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <cstdint>
+#include <cstring>
 #include <set>
 #include <string>
+#include <vector>
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -67,5 +71,109 @@ TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {
   EXPECT_FALSE(ShaderLibraryBundle::Get().appendFunction(
       ShaderLibraryLanguage::GLSL, "thisFunctionDoesNotExist", &emitted, &text));
 }
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+// The loader's failure branches are only reachable through the private constructor. The test build
+// enables -fno-access-control (non-MSVC), so the cases below construct bundles directly; MSVC
+// builds without the flag skip this block, as the other private-access tests do.
+
+namespace {
+
+void PutU32(std::vector<uint32_t>* words, size_t byteOffset, uint32_t value) {
+  std::memcpy(reinterpret_cast<uint8_t*>(words->data()) + byteOffset, &value, sizeof(value));
+}
+
+// Builds a bundle the loader accepts, so each case can break exactly one property. The pool holds
+// "fn\0" (the name), "\0" (no requires) and the source bytes; the digest covers the whole range
+// with its own field left out, the same rule the loader applies.
+std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t sourceOffset,
+                                 uint32_t sourceSize = 4,
+                                 const char* magic = SHADER_LIBRARY_BUNDLE_MAGIC,
+                                 uint32_t version = SHADER_LIBRARY_BUNDLE_VERSION) {
+  constexpr uint32_t kPoolOffset = SHADER_LIBRARY_BUNDLE_HEADER_SIZE +
+                                   SHADER_LIBRARY_BUNDLE_SECTION_SIZE +
+                                   SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
+  constexpr uint32_t kPoolSize = 8;
+  constexpr size_t kTotalBytes = kPoolOffset + kPoolSize;
+  std::vector<uint32_t> words(kTotalBytes / sizeof(uint32_t), 0);
+  auto* bytes = reinterpret_cast<uint8_t*>(words.data());
+  std::memcpy(bytes, magic, 8);
+  PutU32(&words, 8, version);
+  PutU32(&words, 12, SHADER_LIBRARY_BUNDLE_HEADER_SIZE);
+  PutU32(&words, 16, 1);
+  PutU32(&words, 20, ShaderLibraryLanguageMask(language));
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 0, static_cast<uint32_t>(language));
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 4, 1);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 8,
+         SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 12, kPoolOffset);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 16, kPoolSize);
+  std::memcpy(bytes + kPoolOffset, "fn", 2);
+  PutU32(&words, kPoolOffset + 4, 0x07230203u);
+  constexpr uint32_t kEntryOffset =
+      SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
+  PutU32(&words, kEntryOffset + 0, 0);
+  PutU32(&words, kEntryOffset + 4, sourceOffset);
+  PutU32(&words, kEntryOffset + 8, sourceSize);
+  PutU32(&words, kEntryOffset + 12, 3);
+  uint64_t digest = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS;
+  const size_t digestEnd = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET + SHADER_LIBRARY_BUNDLE_DIGEST_SIZE;
+  for (size_t index = 0; index < kTotalBytes; ++index) {
+    if (index >= SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET && index < digestEnd) {
+      continue;
+    }
+    digest ^= static_cast<uint64_t>(bytes[index]);
+    digest *= SHADER_LIBRARY_BUNDLE_DIGEST_PRIME;
+  }
+  std::memcpy(bytes + SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET, &digest, 8);
+  return words;
+}
+
+ShaderLibraryBundle MakeFromWords(const std::vector<uint32_t>& words) {
+  return ShaderLibraryBundle(reinterpret_cast<const uint8_t*>(words.data()),
+                             words.size() * sizeof(uint32_t));
+}
+
+}  // namespace
+
+TEST(ShaderLibraryBundleTest, RejectsABadMagic) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, "NOTTGFXS");
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::BadMagic);
+  EXPECT_FALSE(bundle.valid());
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAVersionThisBuildCannotRead) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, SHADER_LIBRARY_BUNDLE_MAGIC, 1);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::VersionMismatch);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsATruncatedHeader) {
+  const std::vector<uint32_t> words((SHADER_LIBRARY_BUNDLE_HEADER_SIZE / sizeof(uint32_t)) - 1, 0);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::Truncated);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAnEditedDigest) {
+  auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4);
+  // Flip one pool byte: the structure still parses, so only the digest can object.
+  auto* bytes = reinterpret_cast<uint8_t*>(words.data());
+  bytes[words.size() * sizeof(uint32_t) - 1] ^= 0xFFu;
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::DigestMismatch);
+}
+
+#if !DEBUG
+TEST(ShaderLibraryBundleTest, RejectsAMisalignedSpirvModule) {
+  // Offset 5 puts the module one byte off a word boundary. Debug builds assert instead, so this
+  // case only runs in a release configuration.
+  const auto words = MakeBundle(ShaderLibraryLanguage::SPIRV, 5, 1);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::BadAlignment);
+}
+#endif
+
+#endif  // TGFX_TEST_ACCESS_PRIVATE
 
 }  // namespace tgfx

@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
@@ -1586,6 +1587,30 @@ TEST(ProgramIRTest, PrintsAScalarMinAndMax) {
   ASSERT_FALSE(body.empty());
   EXPECT_NE(body.find("min(0.25, 0.75)"), std::string::npos);
   EXPECT_NE(body.find("max(0.25, 0.75)"), std::string::npos);
+}
+
+// A shell binds one value per stage role, so the destination color and the clip-space position are
+// interned by name: a second read must land on the value the shell already declared instead of
+// adding a second local that the body planner would have to rename.
+TEST(ProgramIRTest, InternsTheDestinationColorNameInsteadOfAddingASecondValue) {
+  ProgramIRBuilder builder = {};
+  const auto first = builder.InternValue(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, Precision::High,
+                                         IRValueKind::Local);
+  const auto second = builder.InternValue(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, Precision::High,
+                                          IRValueKind::Local);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  EXPECT_EQ(first, second);
+  EXPECT_EQ(builder.IR().values.size(), 1u);
+  EXPECT_FALSE(builder.Failed());
+}
+
+TEST(ProgramIRTest, RejectsInterningOneNameWithAnotherType) {
+  ProgramIRBuilder builder = {};
+  const auto first =
+      builder.InternValue("coordinate", SLType::Float2, Precision::High, IRValueKind::Local);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  builder.InternValue("coordinate", SLType::Float3, Precision::High, IRValueKind::Local);
+  EXPECT_TRUE(builder.Failed());
 }
 
 }  // namespace tgfx
