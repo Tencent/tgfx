@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <shaderc/shaderc.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 #include "D3D12Buffer.h"
 #include "D3D12CommandEncoder.h"
@@ -41,6 +42,11 @@ namespace tgfx {
 // Sized generously so slow CI runners running the WARP software rasterizer can still finish a
 // heavy render frame before the wait aborts, while still guarding against a genuine device hang.
 static constexpr DWORD FENCE_WAIT_TIMEOUT_MS = 60000;
+
+// Give a finishing frame a short chance to drain without delaying destruction behind an
+// external fence. Pending work then stays alive independently of the Context.
+static constexpr DWORD SHUTDOWN_WAIT_TIMEOUT_MS = 100;
+static constexpr DWORD RETIREMENT_POLL_INTERVAL_MS = 250;
 
 // AcquireSync timeout. Self-contention is resolved via fence wait in acquireSessionMutexes, so
 // this only bounds external producers. 5s tolerates legitimate GPU-composition jitter while still
@@ -192,15 +198,107 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3D12GPU::allocatePermanentSamplerSlot(const D3D12_S
   return gpuHandle;
 }
 
-D3D12GPU::~D3D12GPU() {
-  // releaseAll() is normally driven by D3D12Device::~D3D12Device, but Make() can return nullptr
-  // from a half-constructed instance (any init step below the ctor's early-return points may
-  // fail) and the resulting unique_ptr destruction never routes through D3D12Device. Do a
-  // best-effort teardown here so a failed Make() still leaves this instance in a clean state
-  // instead of leaking cached shader modules / root signatures / the return queue.
-  if (returnQueue != nullptr) {
-    releaseAll(true);
+static HMODULE RetainRetirementModule() {
+  static const wchar_t ModuleAnchor = 0;
+  HMODULE module = nullptr;
+  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, &ModuleAnchor, &module);
+  return module;
+}
+
+static void ScheduleRetirement(PTP_TIMER timer) {
+  LARGE_INTEGER delay = {};
+  delay.QuadPart = -10000LL * RETIREMENT_POLL_INTERVAL_MS;
+  FILETIME dueTime = {delay.LowPart, static_cast<DWORD>(delay.HighPart)};
+  SetThreadpoolTimer(timer, &dueTime, 0, 0);
+}
+
+void D3D12GPU::Retire(std::unique_ptr<D3D12GPU> gpu) {
+  if (gpu == nullptr) {
+    return;
   }
+  gpu->retiring = true;
+  if (gpu->inflightSubmissions.empty()) {
+    return;
+  }
+  gpu->pollCompletedSubmissions();
+  if (gpu->inflightSubmissions.empty()) {
+    return;
+  }
+  if (SUCCEEDED(gpu->retryCompletionSignal()) &&
+      SUCCEEDED(gpu->_frameFence->SetEventOnCompletion(gpu->inflightSubmissions.back().fenceValue,
+                                                       gpu->_frameFenceEvent))) {
+    WaitForSingleObject(gpu->_frameFenceEvent, SHUTDOWN_WAIT_TIMEOUT_MS);
+  }
+  gpu->pollCompletedSubmissions();
+  if (gpu->inflightSubmissions.empty()) {
+    return;
+  }
+
+  gpu->retirementWarningTime = GetTickCount64() + FENCE_WAIT_TIMEOUT_MS;
+  // Keep the module loaded from the first scheduled callback until the last one returns.
+  if (auto module = RetainRetirementModule()) {
+    if (auto timer = CreateThreadpoolTimer(CompleteRetirement, gpu.get(), nullptr)) {
+      auto* pendingGPU = gpu.release();
+      pendingGPU->retirementModule.store(module, std::memory_order_release);
+      ScheduleRetirement(timer);
+      return;
+    }
+    FreeLibrary(module);
+  }
+  LOGE("D3D12GPU::Retire: could not schedule retirement; waiting on the calling thread.");
+}
+
+void CALLBACK D3D12GPU::CompleteRetirement(PTP_CALLBACK_INSTANCE callback, void* data,
+                                           PTP_TIMER timer) {
+  auto* gpu = static_cast<D3D12GPU*>(data);
+  auto module = gpu->retirementModule.exchange(nullptr, std::memory_order_acquire);
+  DEBUG_ASSERT(module != nullptr);
+  if (!gpu->pollRetirement()) {
+    // Publish the GPU state and a new module reference before handing off to the next callback.
+    if (auto nextModule = RetainRetirementModule()) {
+      gpu->retirementModule.store(nextModule, std::memory_order_release);
+      FreeLibraryWhenCallbackReturns(callback, module);
+      ScheduleRetirement(timer);
+      return;
+    }
+    LOGE("D3D12GPU::Retire: could not reschedule retirement; waiting in the callback.");
+  }
+  // The one-shot timer is not rearmed on this path. Earlier callbacks no longer access the GPU.
+  SetThreadpoolTimer(timer, nullptr, 0, 0);
+  CloseThreadpoolTimer(timer);
+  CallbackMayRunLong(callback);
+  delete gpu;
+  FreeLibraryWhenCallbackReturns(callback, module);
+}
+
+bool D3D12GPU::pollRetirement() {
+  pollCompletedSubmissions();
+  if (inflightSubmissions.empty()) {
+    return true;
+  }
+  auto hr = retryCompletionSignal();
+  auto now = GetTickCount64();
+  if (retirementWarningTime != 0 && now >= retirementWarningTime) {
+    if (FAILED(hr)) {
+      LOGE("D3D12GPU::Retire: frame signal retry failed (HRESULT=0x%08X); retaining resources.",
+           static_cast<unsigned>(hr));
+      retirementWarningTime = now + FENCE_WAIT_TIMEOUT_MS;
+    } else {
+      LOGE("D3D12GPU::Retire: queue is still busy; retaining its resources.");
+      retirementWarningTime = 0;
+    }
+  }
+  return false;
+}
+
+void D3D12GPU::waitForRetirement() {
+  while (!inflightSubmissions.empty() && !pollRetirement()) {
+    Sleep(RETIREMENT_POLL_INTERVAL_MS);
+  }
+}
+
+D3D12GPU::~D3D12GPU() {
+  releaseAll();
   if (_frameFenceEvent != nullptr) {
     CloseHandle(_frameFenceEvent);
     _frameFenceEvent = nullptr;
@@ -546,18 +644,27 @@ BackendSemaphore D3D12GPU::stealBackendSemaphore(std::shared_ptr<Semaphore> sema
   return backendSemaphore;
 }
 
+void D3D12GPU::ResourceDeleter::operator()(D3D12Resource* resource) const {
+  if (auto returnQueue = queue.lock()) {
+    returnQueue->enqueue(resource);
+  } else {
+    delete resource;
+  }
+}
+
 std::shared_ptr<D3D12Resource> D3D12GPU::addResource(D3D12Resource* resource) {
   DEBUG_ASSERT(resource != nullptr);
-  resources.push_back(resource);
-  resource->cachedPosition = --resources.end();
-  return std::static_pointer_cast<D3D12Resource>(returnQueue->makeShared(resource));
+  // A queued encoder can hold other resources. Weak deleters let the queue destroy that encoder
+  // even if its resources have not yet been returned.
+  return std::shared_ptr<D3D12Resource>(resource, ResourceDeleter{returnQueue});
 }
 
 void D3D12GPU::processUnreferencedResources() {
   DEBUG_ASSERT(returnQueue != nullptr);
   while (auto resource = static_cast<D3D12Resource*>(returnQueue->dequeue())) {
-    resources.erase(resource->cachedPosition);
-    resource->onRelease(this);
+    if (!retiring) {
+      resource->onRelease(this);
+    }
     delete resource;
   }
 }
@@ -694,60 +801,22 @@ void D3D12GPU::dumpDeviceRemovedExtendedData(const char* tag) {
   }
 }
 
-void D3D12GPU::releaseAll(bool releaseGPU) {
-  // Shutdown ordering must wait for all GPU work to complete before destroying anything that
-  // the GPU may still be reading. waitAllInflightSubmissions() also handles the device-removed
-  // case internally (it short-circuits to a synchronous reclaim instead of waiting on a fence
-  // that will never advance), so it is safe to call regardless of the releaseGPU flag and
-  // mirrors what VulkanGPU::releaseAll does. The earlier "releaseGPU == false skips the wait"
-  // path could leave inflight FrameSessions holding command lists / allocators the GPU was
-  // still reading, tripping OBJECT_DELETED_WHILE_STILL_IN_USE.
-  waitAllInflightSubmissions();
-  if (!inflightSubmissions.empty()) {
-    // DXGI may share the native device with the host. Do not remove it to cancel our queue.
-    LOGE("D3D12GPU::releaseAll: could not confirm completion of all queued work.");
-  }
+void D3D12GPU::releaseAll() {
+  waitForRetirement();
+  commandQueue.reset();
   samplerCache.clear();
-  // Drop cached shader-module shared_ptrs so D3D12Resource cleanup can run. Without this the
-  // shaderModuleCache would hold strong refs through the resources-list walk below and prevent
-  // the modules from ever being released.
   shaderModuleCache.clear();
   rootSignatureCache.clear();
-  // Drop pooled command allocator/list pairs. Done after wait so the GPU is no longer using
-  // them; doing it before would still be safe (ComPtrs hold the only references) but ordering
-  // matches the rest of the shutdown path.
   _commandListPool.clear();
-  // Drop the UPLOAD ring's underlying resource similarly. Inflight allocations have either been
-  // drained by the wait above or are tracked against fences that will never advance, in which
-  // case dropping the resource is the only safe action.
   _uploadHeap.clear();
-  // Drop the cached mipmap generator's root signature + PSO before tearing the device down.
-  // Resources retained by inflight submissions have already been released above.
   _mipmapGenerator = nullptr;
-  if (releaseGPU) {
-    for (auto& resource : resources) {
-      resource->onRelease(this);
-    }
-  }
-  resources.clear();
-  returnQueue = nullptr;
+  processUnreferencedResources();
+  returnQueue.reset();
 }
 
-void D3D12GPU::reclaimAbandonedSession(D3D12FrameSession session) {
-  // Letting the local go out of scope releases the command list and allocator via ComPtr, and
-  // drops every shared_ptr in retainedResources. RTV / DSV descriptor slots used by this
-  // session live in D3D12GPU::_rtvRing / _dsvRing and will be reclaimed by their fence-based
-  // retire path; nothing is held here for them.
-  // Resources whose refcount reaches zero enter the ReturnQueue and will be destroyed by the
-  // next processUnreferencedResources() call.
-  //
-  // The work that *does* need active rollback here is CPU-side D3D12 resource state tracking.
-  // Render-pass / copy / generate-mipmaps codepaths bumped D3D12Texture::_currentState while
-  // recording transition commands. If those commands never make it to the GPU (this abandon
-  // path), the GPU is still in the original state. Walking session.initialTextureStates and
-  // restoring the snapshotted state keeps CPU and GPU views aligned so the next encoder does
-  // not emit a barrier whose StateBefore disagrees with reality (which the D3D12 debug layer
-  // flags as "Before state mismatch").
+void D3D12GPU::ReclaimAbandonedSession(D3D12FrameSession session) {
+  // Roll back CPU-side state changes so future barriers agree with what actually ran on the GPU.
+  // The session still owns each texture while its original state is restored.
   for (auto& [texture, originalState] : session.initialTextureStates) {
     if (texture != nullptr) {
       texture->setCurrentState(originalState);
@@ -757,11 +826,9 @@ void D3D12GPU::reclaimAbandonedSession(D3D12FrameSession session) {
 
 CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
   using SubmitResult = CommandQueue::SubmitResult;
-  // If the GPU has already reported a fatal error, drop the submission without waiting on the
-  // fence — DXGI_ERROR_DEVICE_REMOVED is sticky and the fence will never advance. Local cleanup
-  // still runs because session/uploads destructors release their D3D12 references.
+  // Stop accepting new work on context loss without abandoning previously queued work.
   if (contextLost) {
-    reclaimAbandonedSession(std::move(request.session));
+    ReclaimAbandonedSession(std::move(request.session));
     request.uploads.clear();
     return SubmitResult::Failed;
   }
@@ -770,20 +837,18 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
   // Step 1: Non-blocking reclaim of any submissions whose fence values have already signalled.
   pollCompletedSubmissions();
   if (contextLost) {
-    reclaimAbandonedSession(std::move(request.session));
+    ReclaimAbandonedSession(std::move(request.session));
     return SubmitResult::Failed;
   }
 
-  // Step 2: Backpressure — block until the oldest inflight submission completes if we have
-  // already filled the in-flight pipeline. A bounded timeout protects against TDR scenarios
-  // where the GPU never advances; on timeout we mark the context lost and stop tracking it.
+  // Stop submitting if the queue does not make progress, but keep tracking the work it accepted.
   if (inflightSubmissions.size() >= MAX_FRAMES_IN_FLIGHT) {
     if (!waitForFrameFence(inflightSubmissions.front().fenceValue)) {
       markContextLost("executeSubmission backpressure");
     }
     pollCompletedSubmissions();
     if (contextLost) {
-      reclaimAbandonedSession(std::move(request.session));
+      ReclaimAbandonedSession(std::move(request.session));
       return SubmitResult::Failed;
     }
   }
@@ -791,7 +856,7 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
   auto cmdQueue = commandQueue->d3d12CommandQueue();
   if (cmdQueue == nullptr) {
     LOGE("D3D12GPU::executeSubmission: command queue is null, abandoning session.");
-    reclaimAbandonedSession(std::move(request.session));
+    ReclaimAbandonedSession(std::move(request.session));
     return SubmitResult::Failed;
   }
 
@@ -815,7 +880,7 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
   // signalled, so reclaimSubmission() can release them once the GPU is done.
   if (!acquireSessionMutexes(request.session)) {
     markContextLost("executeSubmission keyed mutex acquire");
-    reclaimAbandonedSession(std::move(request.session));
+    ReclaimAbandonedSession(std::move(request.session));
     return SubmitResult::Failed;
   }
 
@@ -830,7 +895,7 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
       LOGE("D3D12GPU::executeSubmission: queue wait failed (HRESULT=0x%08X).",
            static_cast<unsigned>(hr));
       releasePartiallyAcquiredMutexes(request.session, request.session.keyedMutexes.size());
-      reclaimAbandonedSession(std::move(request.session));
+      ReclaimAbandonedSession(std::move(request.session));
       if (index > 0) {
         // Earlier waits are already queued, even though none of the command lists will run.
         SubmitRequest acceptedWaits = {};
@@ -942,23 +1007,25 @@ void D3D12GPU::waitAllInflightSubmissions() {
     pollCompletedSubmissions();
     return;
   }
-  if (completionSignalMissing) {
-    auto cmdQueue = commandQueue->d3d12CommandQueue();
-    auto hr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
-    if (FAILED(hr)) {
-      LOGE(
-          "D3D12GPU::waitAllInflightSubmissions: retrying the frame signal failed "
-          "(HRESULT=0x%08X).",
-          static_cast<unsigned>(hr));
-      pollCompletedSubmissions();
-      return;
-    }
-    completionSignalMissing = false;
-  }
-  if (!inflightSubmissions.empty() && !waitForFrameFence(inflightSubmissions.back().fenceValue)) {
+  auto hr = retryCompletionSignal();
+  if (FAILED(hr)) {
+    LOGE("D3D12GPU::waitAllInflightSubmissions: frame signal retry failed (HRESULT=0x%08X).",
+         static_cast<unsigned>(hr));
+  } else if (!inflightSubmissions.empty() &&
+             !waitForFrameFence(inflightSubmissions.back().fenceValue)) {
     markContextLost("waitAllInflightSubmissions");
   }
   pollCompletedSubmissions();
+}
+
+HRESULT D3D12GPU::retryCompletionSignal() {
+  if (!completionSignalMissing) {
+    return S_OK;
+  }
+  auto cmdQueue = commandQueue->d3d12CommandQueue();
+  auto hr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+  completionSignalMissing = FAILED(hr);
+  return hr;
 }
 
 bool D3D12GPU::waitForFrameFence(uint64_t fenceValue) {
