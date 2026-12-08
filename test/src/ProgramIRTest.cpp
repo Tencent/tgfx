@@ -997,6 +997,18 @@ TEST(ProgramIRTest, RejectsAnAttributeRedeclaredWithAnotherType) {
   EXPECT_EQ(builder.Interface().attributes.size(), 1u);
 }
 
+TEST(ProgramIRTest, ReusesOneSlotForASamplerDeclaredTwice) {
+  // One name is one sampler: the interface declares it once, so the binding the shader declares and
+  // the binding the draw writes cannot drift apart on a repeat registration.
+  ProgramIRBuilder builder = {};
+  const auto first = builder.AddSampler({"tex", SLType::Texture2DSampler, 0});
+  const auto second = builder.AddSampler({"tex", SLType::Texture2DSampler, 0});
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  EXPECT_EQ(first, second);
+  ASSERT_EQ(builder.IR().interface.samplers.size(), 1u);
+  EXPECT_EQ(builder.IR().interface.samplers[0].binding, 0u);
+}
+
 TEST(ProgramIRTest, RejectsASamplerRedeclaredWithAnotherType) {
   ProgramIRBuilder builder = {};
   const auto first = builder.AddSampler({"tex", SLType::Texture2DSampler, 0});

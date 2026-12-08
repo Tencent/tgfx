@@ -29,6 +29,17 @@
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
+
+/// One logical texture resource: the name, the type and the read swizzle the shader declares, and
+/// the IR value it resolves to. The slot index is the handle's value, so a processor's slice is a
+/// contiguous run of the builder's slot vector.
+struct SamplerSlot {
+  std::string name = {};
+  UniformFormat format = UniformFormat::Texture2DSampler;
+  ValueID value = INVALID_VALUE_ID;
+  Swizzle swizzle = {};
+};
+
 class ProgramBuilder {
  private:
   /// One backend's row in the program-build table: the bundle section its shaders come from, how
@@ -74,17 +85,29 @@ class ProgramBuilder {
   /// processors that add a sampler directly end up here.
   ValueID registerSampler(const std::string& name, SLType type);
 
-  /// Declares one sampler and registers its IR value; the handle indexes the sampler list and
-  /// swizzle and id vectors.
+  /// Declares one sampler and registers its IR value. A second registration under the same name
+  /// reuses the existing slot: the shader declares one sampler, the draw binds one texture and the
+  /// tree counts one sample point for it.
   SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name);
+
+  /// The slot one processor owns, in declaration order. The fragment walk fills it as the sampler
+  /// registers, so a child slice is a pointer into the handle vector instead of a subtree walk.
+  struct SamplerSpan {
+    size_t begin = 0;
+    size_t count = 0;
+  };
+
+  /// The handles one processor owns, or null when it declared none. A child asks here instead of
+  /// accumulating its siblings' counts.
+  const SamplerHandle* samplerSlice(const Processor* processor, size_t* count) const;
 
   /// The sampler's variable, IR value and read swizzle, by handle.
   ShaderVar samplerVariable(SamplerHandle handle) const;
   ValueID samplerValue(SamplerHandle handle) const {
-    return samplerValues[handle.toIndex()];
+    return samplerSlots[handle.toIndex()].value;
   }
   Swizzle samplerSwizzle(SamplerHandle handle) const {
-    return samplerSwizzles[handle.toIndex()];
+    return samplerSlots[handle.toIndex()].swizzle;
   }
 
   /// The GLSL-only facts one stage's shell prints. Only the GLSL route reads them; the other
@@ -96,7 +119,6 @@ class ProgramBuilder {
  protected:
   Context* context = nullptr;
   const ProgramInfo* programInfo = nullptr;
-  int numFragmentSamplers = 0;
 
   ProgramBuilder(Context* context, const ProgramInfo* programInfo,
                  const BackendProgramConfig& config);
@@ -171,9 +193,12 @@ class ProgramBuilder {
   std::vector<CoordValue> transformedCoordVars = {};
   ValueID subsetValue = INVALID_VALUE_ID;
   ProgramIRBuilder programIR = {};
-  std::vector<Uniform> samplerList = {};
-  std::vector<Swizzle> samplerSwizzles = {};
-  std::vector<ValueID> samplerValues = {};
+  /// One record per logical sampler, indexed by the handle's value.
+  std::vector<SamplerSlot> samplerSlots = {};
+  /// The same slots as handles, so a processor's slice is a contiguous run of this vector.
+  std::vector<SamplerHandle> samplerHandles = {};
+  /// The run each fragment processor owns, filled as it registers its samplers.
+  std::unordered_map<const Processor*, SamplerSpan> samplerSpans = {};
 
   /**
    * Generates a possibly mangled name for a stage variable and writes it to the fragment shader.
@@ -188,8 +213,6 @@ class ProgramBuilder {
                                  ValueID inputValue, bool isCoverage);
 
   void emitAndInstallXferProc();
-
-  SamplerHandle emitSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
   std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
                                                 const TextDialect& dialect) const;

@@ -121,11 +121,22 @@ std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
 }
 
 bool ProgramBuilder::checkSamplerCounts() const {
+  // The three counts must agree for every backend: what the interface declares, what the builder
+  // registered and what the draw will bind. A repeat registration that produced two slots for one
+  // declaration would bind a texture to a binding the shader never declares. That is a bug in the
+  // build, not a device limit, so it is checked before the ceiling.
+  const auto declared = programIR.IR().interface.samplers.size();
+  const auto bound = programInfo->samplerCount();
+  if (declared != samplerSlots.size() || declared != bound) {
+    LOGE("Program sampler counts disagree: %zu declared, %zu registered, %zu bound.", declared,
+         samplerSlots.size(), bound);
+    return false;
+  }
   if (!backendConfig.checksSamplerCount) {
     return true;
   }
   auto shaderCaps = context->shaderCaps();
-  if (numFragmentSamplers > shaderCaps->maxFragmentSamplers) {
+  if (samplerSlots.size() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
     LOGE("Program would use too many fragment samplers.");
     return false;
   }
@@ -392,7 +403,6 @@ void ProgramBuilder::emitAndInstallGeoProc() {
     args.ctx.rawCoordSink = &transformedCoordVars;
     // A geometry processor may sample: makeSampler registers into these tables, and the context
     // reads the value the handle resolves to.
-    args.ctx.rawSamplerValues = &samplerValues;
   }
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.
@@ -453,20 +463,21 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
                                                bool isCoverage) {
   ProcessorGuard processorGuard(this, processor);
 
-  std::vector<SamplerHandle> texSamplers;
   FragmentProcessor::Iter fpIter(processor);
   int samplerIndex = 0;
   while (const auto subFP = fpIter.next()) {
+    const auto spanBegin = samplerHandles.size();
     for (size_t i = 0; i < subFP->numTextureSamplers(); ++i) {
       std::string name = "TextureSampler_";
       name += std::to_string(samplerIndex++);
-      auto texture = subFP->textureAt(i);
-      texSamplers.emplace_back(emitSampler(texture, name));
+      makeSampler(subFP->textureAt(i), name);
     }
+    samplerSpans[subFP] = {spanBegin, samplerHandles.size() - spanBegin};
   }
   FragmentProcessor::TransformedCoordVars coords(
       processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
-  FragmentProcessor::TextureSamplers textureSamplers(processor, GetPointer(texSamplers, 0));
+  size_t samplerCount = 0;
+  const auto* samplerData = samplerSlice(processor, &samplerCount);
   ShaderCtx ctx = {};
   ctx.ir = &programIR;
   ctx.programBuilder = this;
@@ -476,9 +487,8 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   ctx.rawOwner = processor;
   ctx.rawCoords = coords.data();
   ctx.rawCoordCount = coords.count();
-  ctx.rawSamplers = textureSamplers.data();
-  ctx.rawSamplerCount = textureSamplers.count();
-  ctx.rawSamplerValues = &samplerValues;
+  ctx.rawSamplers = samplerData;
+  ctx.rawSamplerCount = samplerCount;
 
   const auto output = processor->emitCode(ctx);
   if (!output.valid()) {
@@ -494,7 +504,7 @@ void ProgramBuilder::emitAndInstallXferProc() {
 
   SamplerHandle dstTextureSamplerHandle;
   if (auto dstTextureView = xferProcessor->dstTextureView()) {
-    dstTextureSamplerHandle = emitSampler(dstTextureView->getTexture(), "DstTextureSampler");
+    dstTextureSamplerHandle = makeSampler(dstTextureView->getTexture(), "DstTextureSampler");
   }
 
   // The id protocol: the chain tails come from the registry, not from a name search. A chain
@@ -519,7 +529,6 @@ void ProgramBuilder::emitAndInstallXferProc() {
   ctx.programBuilder = this;
   ctx.rawInput = inputColorValue;
   ctx.rawInputCoverage = inputCoverageValue;
-  ctx.rawSamplerValues = &samplerValues;
   ctx.destinationSampler = dstTextureSamplerHandle;
   DEBUG_ASSERT(ctx.ir != nullptr);
   const auto output = xferProcessor->emitCode(ctx);
@@ -554,27 +563,39 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
       break;
   }
   const auto samplerName = nameVariable(name);
-  samplerList.emplace_back(samplerName, format);
-  const auto index = samplerList.size() - 1;
-  // Registered here rather than at the emit path: some processors add a sampler directly, and the
-  // interface must carry every sampler the shader uses. The value is kept beside the handle so the
-  // emit path never has to register it twice.
-  if (samplerValues.size() <= index) {
-    samplerValues.resize(index + 1, INVALID_VALUE_ID);
+  // One slot per name: a repeat registration reuses it, so the declared samplers, the bound
+  // textures and the tree's sample points keep the same count. Registered here rather than at the
+  // emit path, because some processors add a sampler directly and the interface must carry every
+  // sampler the shader uses.
+  for (size_t index = 0; index < samplerSlots.size(); ++index) {
+    if (samplerSlots[index].name == samplerName) {
+      return SamplerHandle(index);
+    }
   }
-  samplerValues[index] = registerSampler(samplerName, SLTypeOf(format));
-  samplerSwizzles.push_back(Swizzle::ForRead(texture->format()));
+  const auto index = samplerSlots.size();
+  SamplerSlot slot = {};
+  slot.name = samplerName;
+  slot.format = format;
+  slot.value = registerSampler(samplerName, SLTypeOf(format));
+  slot.swizzle = Swizzle::ForRead(texture->format());
+  samplerSlots.push_back(std::move(slot));
+  samplerHandles.emplace_back(index);
   return SamplerHandle(index);
 }
 
 ShaderVar ProgramBuilder::samplerVariable(SamplerHandle handle) const {
-  return ShaderVar(samplerList[handle.toIndex()]);
+  const auto& slot = samplerSlots[handle.toIndex()];
+  return ShaderVar(Uniform(slot.name, slot.format));
 }
 
-SamplerHandle ProgramBuilder::emitSampler(std::shared_ptr<Texture> texture,
-                                          const std::string& name) {
-  ++numFragmentSamplers;
-  return makeSampler(texture, name);
+const SamplerHandle* ProgramBuilder::samplerSlice(const Processor* processor, size_t* count) const {
+  *count = 0;
+  const auto iter = samplerSpans.find(processor);
+  if (iter == samplerSpans.end()) {
+    return nullptr;
+  }
+  *count = iter->second.count;
+  return samplerHandles.data() + iter->second.begin;
 }
 
 void ProgramBuilder::enterProcessorScope(const Processor* processor) {

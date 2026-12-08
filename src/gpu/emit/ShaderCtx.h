@@ -309,14 +309,20 @@ class ShaderCtx {
                       TagTraits<Tag>::kType == SLType::Texture2DRectSampler ||
                       TagTraits<Tag>::kType == SLType::TextureExternalSampler,
                   "a sampler handle carries one of the three texture reader types");
-    if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount ||
-        rawSamplerValues == nullptr || rawSamplers[index].toIndex() >= rawSamplerValues->size()) {
+    if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount) {
       if (ir != nullptr) {
         ir->ReportMissing("sampler value");
       }
       return {};
     }
-    return Value<Tag>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
+    const auto id = samplerValueOf(rawSamplers[index]);
+    if (id == INVALID_VALUE_ID) {
+      if (ir != nullptr) {
+        ir->ReportMissing("sampler value");
+      }
+      return {};
+    }
+    return Value<Tag>::Make(ir, id);
   }
 
   /// One texture read at the coordinate through a sampler handle the stage declared, with the
@@ -352,10 +358,13 @@ class ShaderCtx {
   /// the invalid handle.
   SamplerHandle samplerHandle(size_t index) const;
 
+  /// The IR value a sampler handle resolves to, or invalid when the builder carries none. The
+  /// definition lives in the .cpp because the builder's own type is only complete there.
+  ValueID samplerValueOf(SamplerHandle handle) const;
+
   /// Whether the stage registered a value for this sampler handle, whatever its reader type.
   bool hasSampler(SamplerHandle handle) const {
-    return rawSamplerValues != nullptr && handle.toIndex() < rawSamplerValues->size() &&
-           (*rawSamplerValues)[handle.toIndex()] != INVALID_VALUE_ID;
+    return samplerValueOf(handle) != INVALID_VALUE_ID;
   }
 
   /// The subset clamps that precede a texture read: the strict constraint first, then the draw
@@ -586,7 +595,6 @@ class ShaderCtx {
   /// and a subset, never the value ids these carry.
   std::vector<CoordValue>* rawCoordSink = nullptr;
   ValueID rawPublishedSubset = INVALID_VALUE_ID;
-  const std::vector<ValueID>* rawSamplerValues = nullptr;
   SamplerHandle destinationSampler = {};
 };
 

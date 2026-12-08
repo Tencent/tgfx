@@ -117,11 +117,10 @@ Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
 }
 
 ShaderCtx::SamplerKind ShaderCtx::samplerKind(SamplerHandle handle) const {
-  if (ir == nullptr || rawSamplerValues == nullptr ||
-      handle.toIndex() >= rawSamplerValues->size()) {
+  if (ir == nullptr || programBuilder == nullptr) {
     return SamplerKind::Texture2D;
   }
-  const auto id = (*rawSamplerValues)[handle.toIndex()];
+  const auto id = programBuilder->samplerValue(handle);
   if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
     return SamplerKind::Texture2D;
   }
@@ -152,14 +151,13 @@ Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord,
 }
 
 Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
-  if (ir == nullptr || rawSamplerValues == nullptr ||
-      handle.toIndex() >= rawSamplerValues->size()) {
+  if (ir == nullptr || programBuilder == nullptr) {
     if (ir != nullptr) {
       ir->ReportMissing("sampler value");
     }
     return {};
   }
-  const auto id = (*rawSamplerValues)[handle.toIndex()];
+  const auto id = programBuilder->samplerValue(handle);
   if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
     ir->ReportMissing("sampler value");
     return {};
@@ -174,14 +172,13 @@ Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
 }
 
 Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord) const {
-  if (ir == nullptr || rawSamplerValues == nullptr ||
-      handle.toIndex() >= rawSamplerValues->size()) {
+  if (ir == nullptr || programBuilder == nullptr) {
     if (ir != nullptr) {
       ir->ReportMissing("sampler value");
     }
     return {};
   }
-  const auto id = (*rawSamplerValues)[handle.toIndex()];
+  const auto id = programBuilder->samplerValue(handle);
   if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
     ir->ReportMissing("sampler value");
     return {};
@@ -191,6 +188,10 @@ Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord) const
   const auto swizzle =
       programBuilder != nullptr ? programBuilder->samplerSwizzle(handle) : Swizzle::RGBA();
   return ReadSample(id, coord, swizzle);
+}
+
+ValueID ShaderCtx::samplerValueOf(SamplerHandle handle) const {
+  return programBuilder != nullptr ? programBuilder->samplerValue(handle) : INVALID_VALUE_ID;
 }
 
 Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> strictSubset,
@@ -434,14 +435,13 @@ const CoordValue* ShaderCtx::ChildCoords(size_t childIndex, size_t* count) const
 
 const SamplerHandle* ShaderCtx::ChildSamplers(size_t childIndex, size_t* count) const {
   *count = 0;
-  if (rawOwner == nullptr || rawSamplers == nullptr ||
+  if (programBuilder == nullptr || rawOwner == nullptr ||
       childIndex >= rawOwner->numChildProcessors()) {
     return nullptr;
   }
-  FragmentProcessor::TextureSamplers samplers(rawOwner, rawSamplers);
-  const auto childSamplers = samplers.childInputs(childIndex);
-  *count = childSamplers.count();
-  return childSamplers.data();
+  // The run was recorded when the child registered its samplers, so the lookup is a map access
+  // instead of a subtree walk that has to agree with the registration order.
+  return programBuilder->samplerSlice(rawOwner->childProcessor(childIndex), count);
 }
 
 Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const {

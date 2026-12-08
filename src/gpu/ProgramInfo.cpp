@@ -200,9 +200,9 @@ bool ProgramInfo::validateUniformUpload(Program* program) const {
   writeUniformData(vertexUniformData, fragmentUniformData);
   const bool failed = (vertexUniformData != nullptr && vertexUniformData->hasUploadError()) ||
                       (fragmentUniformData != nullptr && fragmentUniformData->hasUploadError());
-  const bool unwritten = (vertexUniformData != nullptr && vertexUniformData->hasUnwrittenMembers()) ||
-                         (fragmentUniformData != nullptr &&
-                          fragmentUniformData->hasUnwrittenMembers());
+  const bool unwritten =
+      (vertexUniformData != nullptr && vertexUniformData->hasUnwrittenMembers()) ||
+      (fragmentUniformData != nullptr && fragmentUniformData->hasUnwrittenMembers());
   if (failed || unwritten) {
     logUniformUploadFailure(program, vertexUniformData, fragmentUniformData);
   }
@@ -279,6 +279,21 @@ void ProgramInfo::logUniformUploadFailure(Program* program, const UniformData* v
   (void)vertexUniformData;
   (void)fragmentUniformData;
 #endif
+}
+
+size_t ProgramInfo::samplerCount() const {
+  size_t count = geometryProcessor != nullptr ? geometryProcessor->numTextureSamplers() : 0;
+  for (const auto& fragmentProcessor : fragmentProcessors) {
+    FragmentProcessor::Iter iter(fragmentProcessor);
+    while (const FragmentProcessor* fp = iter.next()) {
+      count += fp->numTextureSamplers();
+    }
+  }
+  const auto xfer = getXferProcessor();
+  if (xfer != nullptr && xfer->dstTextureView() != nullptr) {
+    ++count;
+  }
+  return count;
 }
 
 std::vector<SamplerInfo> ProgramInfo::getSamplers() const {

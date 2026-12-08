@@ -185,6 +185,11 @@ class ProgramInfo {
 
   std::string getMangledSuffix(const Processor* processor) const;
 
+  /// The number of texture resources the draw binds: the geometry processor's, then the fragment
+  /// tree's in pre-order, then the destination copy. The builder's slot count must equal it, and a
+  /// disagreement means a repeat registration produced a slot the shader never declares.
+  size_t samplerCount() const;
+
   /** Formats a program key as the hex string the diagnostic records carry. */
   static std::string FormatDiagnosticKey(const BytesKey& key);
 
