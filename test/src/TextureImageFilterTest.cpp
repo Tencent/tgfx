@@ -858,6 +858,7 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
+  // Keep the lazy source above the GPU limit while the final 0.25x draw still fits.
   auto maxTextureSize = context->gpu()->limits()->maxTextureDimension2D;
   auto sourceWidth = maxTextureSize + 4096;
   constexpr int sourceHeight = 64;

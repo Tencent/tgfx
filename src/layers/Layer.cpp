@@ -1506,6 +1506,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   if (!_filters.empty()) {
     Point filterOffset = {};
     auto contentBounds = getScaledContentBounds(contentScale);
+    // The cached picture can trim an empty origin; align the anchor with its actual raster origin.
     contentBounds.offset(-offset.x, -offset.y);
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
     offset += filterOffset;

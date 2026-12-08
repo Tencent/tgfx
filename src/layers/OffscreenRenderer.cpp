@@ -45,6 +45,7 @@ void SeedBackdrop(Canvas* canvas, const std::shared_ptr<Image>& backdrop, const 
 }
 
 Point GetScaledImageOrigin(const Matrix& imageMatrix, float imageScale) {
+  // imageMatrix maps image pixels to layer-local coordinates; return the origin in density pixels.
   auto origin = imageMatrix.mapXY(0.0f, 0.0f);
   return Point::Make(origin.x * imageScale, origin.y * imageScale);
 }

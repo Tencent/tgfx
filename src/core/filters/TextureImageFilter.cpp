@@ -57,13 +57,14 @@ bool HasRepresentableGrainCoordinates(const TextureGrainParams& params, const Re
 
 std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Image>& source,
                                                       const FPArgs& args, const Rect& crop) {
+  // Rasterize at the final draw density so scaled-down content does not allocate a source-sized
+  // intermediate image.
   auto textureScale =
       std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
   textureScale = std::min(textureScale, 1.0f);
   auto textureWidth = std::max(1, static_cast<int>(std::lround(crop.width() * textureScale)));
   auto textureHeight = std::max(1, static_cast<int>(std::lround(crop.height() * textureScale)));
-  // The crop is rasterized at the same density as the final draw. Nearest sampling then copies
-  // exact target texels without applying a second resampling step.
+  // Nearest sampling copies the target texels without applying a second resampling step.
   auto copySampling = SamplingOptions(FilterMode::Nearest, MipmapMode::None);
   auto renderTarget =
       RenderTargetProxy::Make(args.context, textureWidth, textureHeight, source->isAlphaOnly(), 1,
@@ -199,6 +200,8 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto grainParams = params;
   SamplingArgs samplingArgs(TileMode::Decal, TileMode::Decal, sampling, constraint);
   auto sourceArgs = args;
+  // Clip-enabled output needs independent original and displaced samples. Materializing one crop
+  // gives both samples the same source edges and limits source work to one pass.
   auto materializeSource = params.preserveInputAlpha;
   if (!materializeSource) {
     // Lazy images only rasterize args.drawRect. Request the full reverse-expanded source crop so
@@ -222,6 +225,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
         return nullptr;
       }
     }
+    // TiledTextureEffect coordinates are proxy texels, so fold the crop raster scale into the UV.
     auto cropMatrix =
         Matrix::MakeScale(static_cast<float>(croppedSourceProxy->width()) / crop.width(),
                           static_cast<float>(croppedSourceProxy->height()) / crop.height());

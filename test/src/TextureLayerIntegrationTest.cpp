@@ -1122,6 +1122,8 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
+  // The full-viewport background can satisfy content checks by itself. The control and
+  // background-only scenes verify that both the foreground and filter contribution are present.
   auto verify = [&](const char* name, const LayerFactory& layerFactory,
                     const LayerFactory& controlFactory,
                     const LayerFactory& backgroundFactory = {}) {
