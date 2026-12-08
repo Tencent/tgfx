@@ -361,10 +361,6 @@ struct TreeLevelCoverage {
   }
 
   bool isCovered(int tileX, int tileY) const {
-    if (countX <= 0 || countY <= 0 || tileX < startX || tileX >= startX + countX ||
-        tileY < startY || tileY >= startY + countY) {
-      return false;
-    }
     auto index = indexOf(tileX, tileY);
     return tiles[index] != nullptr || blanks[index];
   }
@@ -455,68 +451,6 @@ static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* cov
     }
   }
   return nullptr;
-}
-
-// Looks up the cached tiles of every level beyond the retained window inside the viewport. A cell
-// uses one only while no retained level covers it: the frame shows the coarse tile until the exact
-// tile exists, and the hit is touched so the pool does not recycle its slot before it is drawn.
-static std::vector<TreeLevelCoverage> CollectCachedCoarseCoverages(TilePool* tilePool,
-                                                                   const BlankTileSet* blankTiles,
-                                                                   float zoomScale,
-                                                                   const Rect& renderRect,
-                                                                   int tileSize, int firstLevel) {
-  std::vector<TreeLevelCoverage> coverages = {};
-  // This pass only reads the list, so no hit is touched before it ends.
-  int lastLevel = firstLevel - 1;
-  for (const auto& key : tilePool->keys()) {
-    int level = 0;
-    if (IsTileLevelScale(key.rasterScale, &level) && level >= firstLevel && level > lastLevel) {
-      lastLevel = level;
-    }
-  }
-  for (int level = firstLevel; level <= lastLevel; ++level) {
-    TreeLevelCoverage coverage = {};
-    coverage.level = level;
-    coverage.rasterScale = GetTileRasterScale(level);
-    coverage.zoomToRaster = coverage.rasterScale / zoomScale;
-    auto range = GetTileRange(coverage.toRaster(renderRect), tileSize);
-    coverage.startX = range.startX;
-    coverage.startY = range.startY;
-    coverage.countX = range.countX;
-    coverage.countY = range.countY;
-    coverage.tiles.resize(static_cast<size_t>(coverage.countX * coverage.countY));
-    coverage.blanks.resize(coverage.tiles.size(), false);
-    bool found = false;
-    for (auto tileY = coverage.startY; tileY < coverage.startY + coverage.countY; ++tileY) {
-      for (auto tileX = coverage.startX; tileX < coverage.startX + coverage.countX; ++tileX) {
-        TileKey key = {tileX, tileY, coverage.rasterScale};
-        auto tile = tilePool->find(key);
-        if (tile != nullptr) {
-          tilePool->touch(key);
-          coverage.tileAt(tileX, tileY) = std::move(tile);
-          found = true;
-        } else if (blankTiles->contains(key)) {
-          coverage.blanks[coverage.indexOf(tileX, tileY)] = true;
-          found = true;
-        }
-      }
-    }
-    // A level with nothing cached inside the viewport cannot serve any cell, so it is left out.
-    if (found) {
-      coverages.push_back(std::move(coverage));
-    }
-  }
-  return coverages;
-}
-
-static TreeLevelCoverage* FindBestCoverage(std::vector<TreeLevelCoverage>* coverages,
-                                           std::vector<TreeLevelCoverage>* coarseCoverages,
-                                           const Rect& zoomRect, int tileSize) {
-  auto* coverage = FindFinestCoverage(coverages, zoomRect, tileSize);
-  if (coverage == nullptr) {
-    coverage = FindFinestCoverage(coarseCoverages, zoomRect, tileSize);
-  }
-  return coverage;
 }
 
 // Returns the tiles of a level that are neither cached nor blank under any of the given zoomed
@@ -1528,14 +1462,9 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   // the recently touched ones, which is what keeps the viewport safe without per-role quotas. A new
   // allocation must not be added above this point.
   std::vector<TreeLevelCoverage> coverages = {};
-  std::vector<TreeLevelCoverage> coarseCoverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, treeLevelCount, maxTreeLevel());
-    const auto baseLevel = GetTileLevel(zoomScale);
-    coarseCoverages =
-        CollectCachedCoarseCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
-                                     _tileSize, baseLevel + MAX_TREE_LEVEL_COUNT);
   }
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
@@ -1596,7 +1525,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        if (FindBestCoverage(&coverages, &coarseCoverages, gridRect, _tileSize) == nullptr) {
+        if (FindFinestCoverage(&coverages, gridRect, _tileSize) == nullptr) {
           uncoveredRects.push_back(gridRect);
         }
       }
@@ -1644,8 +1573,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         std::unordered_set<int64_t> requested = {};
         for (auto& grid : fallbackGrids) {
           auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-          // Only the retained levels can be refined, so the coarser cached levels are ignored here:
-          // refining needs the index of the next level in this vector.
           auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
           if (coverage == nullptr || coverage == &coverages.front()) {
             continue;
@@ -1681,7 +1608,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // complete level is displayed, and cells nothing covers fall back to the background.
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        auto coverage = FindBestCoverage(&coverages, &coarseCoverages, gridRect, _tileSize);
+        auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
@@ -1758,7 +1685,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       }
       for (auto i = freeTiles.size(); i < dirtyGrids.size(); ++i) {
         auto gridRect = GetClippedGridRect(dirtyGrids[i], _tileSize, renderRect);
-        auto coverage = FindBestCoverage(&coverages, &coarseCoverages, gridRect, _tileSize);
+        auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
@@ -1823,14 +1750,9 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
   const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0 &&
                            GetTileLevel(zoomScale) <= maxTreeLevel();
   std::vector<TreeLevelCoverage> coverages = {};
-  std::vector<TreeLevelCoverage> coarseCoverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, treeLevelCount, maxTreeLevel());
-    const auto baseLevel = GetTileLevel(zoomScale);
-    coarseCoverages =
-        CollectCachedCoarseCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
-                                     _tileSize, baseLevel + MAX_TREE_LEVEL_COUNT);
   }
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
@@ -1842,7 +1764,7 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
       } else if (blankTiles->contains(key)) {
         skippedRects->push_back(gridRect);
       } else if (useFallback) {
-        auto coverage = FindBestCoverage(&coverages, &coarseCoverages, gridRect, _tileSize);
+        auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
