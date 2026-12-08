@@ -49,7 +49,8 @@ PlacementPtr<EllipseGeometryProcessor> EllipseGeometryProcessor::Make(
   return allocator->make<EllipseGeometryProcessor>(width, height, stroke, commonColor);
 }
 
-void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
@@ -60,8 +61,11 @@ void EllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
-  ctx.out(color);
-  ctx.outCoverage(EllipseCoverageOp::Emit(ctx, ellipseOffsets, ellipseRadii, stroke ? 1 : 0));
+  result.color = color;
+  result.coverage = args.ctx.splatCoverage(
+      EllipseCoverageOp::Emit(ctx, ellipseOffsets, ellipseRadii, stroke ? 1 : 0));
+
+  return result;
 }
 
 void EllipseGeometryProcessor::setData(UniformData* vertexUniformData,

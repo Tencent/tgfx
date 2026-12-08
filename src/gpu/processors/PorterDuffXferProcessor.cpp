@@ -159,7 +159,7 @@ PlacementPtr<PorterDuffXferProcessor> PorterDuffXferProcessor::Make(BlockAllocat
   return allocator->make<PorterDuffXferProcessor>(blend, std::move(dstTextureInfo));
 }
 
-void PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
+Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   // The IR route carries the whole blend: the named chain values, the coefficient-mode primary
   // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
   // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
@@ -203,7 +203,7 @@ void PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
     const auto dstWithCoeff = ApplyBlendFactor(terms, dst, formula.dstFactor());
     if (!srcWithCoeff.valid() || !dstWithCoeff.valid()) {
       ctx.fail("blend coefficient value");
-      return;
+      return Value<Float4>();
     }
     blended = ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
   } else {
@@ -241,7 +241,7 @@ void PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   }
   if (!blended.valid()) {
     ctx.fail("the porter-duff blend mode has no XpBlend operator");
-    return;
+    return Value<Float4>();
   }
   auto result = blended;
   if (!BlendModeAsCoeff(blendMode, true)) {
@@ -251,7 +251,7 @@ void PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
     const auto uncovered = oneMinusCoverage * dst;
     result = covered + uncovered;
   }
-  ctx.out(result);
+  return result;
 }
 
 void PorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,

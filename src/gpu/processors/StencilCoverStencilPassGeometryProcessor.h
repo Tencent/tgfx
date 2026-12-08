@@ -62,7 +62,7 @@ class StencilCoverStencilPassGeometryProcessor : public GeometryProcessor {
   Matrix viewMatrix = {};
 
  public:
-  void emitCode(EmitArgs& args) const override;
+  Result emitCode(EmitArgs&) const override;
 
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
                FPCoordTransformIter* transformIter) const override;

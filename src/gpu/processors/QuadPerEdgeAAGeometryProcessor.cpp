@@ -66,7 +66,8 @@ PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Mak
                                                          hasSubset);
 }
 
-void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(uvCoord.empty() ? position : uvCoord)));
@@ -77,8 +78,10 @@ void QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
                                              : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
   emitPositionIR(args, ShaderVar(position));
   ctx.toFragment();
-  ctx.outCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
-  ctx.out(color);
+  result.coverage = args.ctx.splatCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
+  result.color = color;
+
+  return result;
 }
 
 void QuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
@@ -127,8 +130,8 @@ void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
     const auto rightBottom =
         TransformSubsetCorner(args.ctx, subsetValue.zw(), matrix, hasPerspective);
     const auto corners = args.ctx.construct<Float4>(leftTop, rightBottom);
-    const auto normalized =
-        args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
+    const auto normalized = args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()),
+                                                       Max(corners.xy(), corners.zw()));
     const auto varying = args.ctx.varying<Float4>("vTexSubset", true);
     args.ctx.storeVarying(varying, normalized);
     args.ctx.publishStrictSubset(varying);

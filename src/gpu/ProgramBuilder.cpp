@@ -376,10 +376,6 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   auto geometryProcessor = programInfo->getGeometryProcessor();
   // Set the current processor so that all variable names will be mangled correctly.
   ProcessorGuard processorGuard(this, geometryProcessor);
-  std::string outputColor;
-  std::string outputCoverage;
-  nameExpression(&outputColor, "outputColor");
-  nameExpression(&outputCoverage, "outputCoverage");
 
   for (const auto& attribute : geometryProcessor->vertexAttributes()) {
     programIRBuilder().AddAttribute(
@@ -392,15 +388,8 @@ void ProgramBuilder::emitAndInstallGeoProc() {
         {ShaderVar(attribute).name(), ShaderVar(attribute).type(), Precision::High, 0});
   }
   GeometryProcessor::EmitArgs args(programInfo);
-  // The fragment outputs exist before the geometry emits: the emission stores into these values
-  // instead of minting the same names again, and the chain link reads them back by id.
   {
     programIRBuilder().SetStage(ShaderStage::Fragment);
-    args.ctx.rawColorOutput =
-        programIRBuilder().CreateValue(SLType::Float4, Precision::High, IRValueKind::Local,
-                                        outputColor);
-    args.ctx.rawCoverageOutput = programIRBuilder().CreateValue(
-        SLType::Float4, Precision::High, IRValueKind::Local, outputCoverage);
     args.ctx.ir = &programIRBuilder();
     args.ctx.programBuilder = this;
     args.ctx.rawCoordSink = &transformedCoordVars;
@@ -412,13 +401,13 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   // the first use instead of silently skipping the emission the way the retired guards did.
   DEBUG_ASSERT(args.ctx.ir != nullptr);
   programIRBuilder().SetStage(ShaderStage::Vertex);
-  geometryProcessor->emitCode(args);
+  const auto result = geometryProcessor->emitCode(args);
   programIRBuilder().SetStage(ShaderStage::Fragment);
   programIRBuilder().SetOutputSwizzle(programInfo->getOutputSwizzle().c_str());
-  // The id protocol: the geometry's emission reported the values it stored through the context, so
-  // the chain link reads them back without searching values by name.
-  geoColorValue = args.ctx.rawColorOutput;
-  geoCoverageValue = args.ctx.rawCoverageOutput;
+  // The geometry returns the fragment chain's starting values; an absent one keeps the default the
+  // chain link applies when no processor produced it.
+  geoColorValue = result.color.valid() ? ValueAccess::Id(result.color) : INVALID_VALUE_ID;
+  geoCoverageValue = result.coverage.valid() ? ValueAccess::Id(result.coverage) : INVALID_VALUE_ID;
   subsetValue = args.ctx.rawPublishedSubset;
 }
 
@@ -528,41 +517,26 @@ void ProgramBuilder::emitAndInstallXferProc() {
   const auto inputCoverageValue =
       chainValue(coverageChainValue,
                  geoCoverageValue != INVALID_VALUE_ID ? geoCoverageValue : INVALID_VALUE_ID);
-  const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
-                                                          IRValueKind::Local, "fragmentOutput");
-  programIRBuilder().MarkStageRole(outputValue, IRStageRole::FragmentOutput);
   ShaderCtx ctx = {};
   ctx.ir = &programIRBuilder();
   ctx.programBuilder = this;
   ctx.rawInput = inputColorValue;
   ctx.rawInputCoverage = inputCoverageValue;
-  ctx.rawOutput = outputValue;
   ctx.rawSamplerValues = &samplerValues;
   ctx.destinationSampler = dstTextureSamplerHandle;
   DEBUG_ASSERT(ctx.ir != nullptr);
-  xferProcessor->emitCode(ctx);
-  bool hasOutput = false;
-  const auto& ir = programIRBuilder().IR();
-  for (const auto& statement : ir.statements) {
-    if (statement.kind != IRStatementKind::StoreOutput ||
-        statement.stage != ShaderStage::Fragment || statement.dst.base >= ir.values.size()) {
-      continue;
-    }
-    if (ir.values[statement.dst.base].role == IRStageRole::FragmentOutput) {
-      hasOutput = true;
-      break;
-    }
+  const auto output = xferProcessor->emitCode(ctx);
+  if (!output.valid()) {
+    programIRBuilder().MarkFailed("the xfer processor '" + xferProcessor->name() +
+                                  "' produced no color");
+    return;
   }
-  if (!hasOutput) {
-    // The chain value the caller already resolved; nothing is re-found by name.
-    const auto source = inputColorValue;
-    if (source != INVALID_VALUE_ID) {
-      const auto output = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
-                                                         IRValueKind::Local, "fragmentOutput");
-      programIRBuilder().MarkStageRole(output, IRStageRole::FragmentOutput);
-      programIRBuilder().StoreOutput(output, source);
-    }
-  }
+  // The orchestrator owns the one store into the fragment output: the output swizzle applies
+  // exactly once, and a missing xfer result is a failure instead of a silent pass-through.
+  const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
+                                                          IRValueKind::Local, "fragmentOutput");
+  programIRBuilder().MarkStageRole(outputValue, IRStageRole::FragmentOutput);
+  programIRBuilder().StoreOutput(outputValue, ValueAccess::Id(output));
 }
 
 SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,

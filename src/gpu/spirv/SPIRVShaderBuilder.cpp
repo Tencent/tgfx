@@ -1373,9 +1373,52 @@ struct SPIRVPayloadEmitter {
       opcode = spirv::kOpVectorTimesScalar;
       vectorOperand = right;
       scalarOperand = left;
-    } else if (leftType == SLType::Float3x3 && rightType == SLType::Float3 &&
-               data.op == IRBinaryOp::Mul) {
+    } else if (MatrixDimension(leftType) != 0 && MatrixDimension(rightType) != 0) {
+      // Two matrices of one dimension: a sum, a difference or a product. SPIR-V gives the product
+      // its own opcode; the sum and the difference reuse the float ones, which accept matrix
+      // operands. A matrix division has no opcode at all.
+      if (leftType != rightType) {
+        Fail(error, "the binary operands have incompatible matrix types");
+        return 0;
+      }
+      switch (data.op) {
+        case IRBinaryOp::Add:
+          opcode = spirv::kOpFAdd;
+          break;
+        case IRBinaryOp::Sub:
+          opcode = spirv::kOpFSub;
+          break;
+        case IRBinaryOp::Mul:
+          opcode = spirv::kOpMatrixTimesMatrix;
+          break;
+        default:
+          Fail(error, "a matrix division is not supported");
+          return 0;
+      }
+    } else if (MatrixDimension(leftType) != 0 && data.op == IRBinaryOp::Mul &&
+               rightType == SLType::Float) {
+      opcode = spirv::kOpMatrixTimesScalar;
+    } else if (MatrixDimension(leftType) != 0 && IsFloatVectorType(rightType)) {
+      // mat * vec: the vector's width has to be the matrix's dimension.
+      if (data.op != IRBinaryOp::Mul) {
+        Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
+        return 0;
+      }
+      if (MatrixDimension(leftType) != SLTypeComponentCount(rightType)) {
+        Fail(error, "a matrix times a vector needs matching dimensions");
+        return 0;
+      }
       opcode = spirv::kOpMatrixTimesVector;
+    } else if (IsFloatVectorType(leftType) && MatrixDimension(rightType) != 0) {
+      if (data.op != IRBinaryOp::Mul) {
+        Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
+        return 0;
+      }
+      if (SLTypeComponentCount(leftType) != MatrixDimension(rightType)) {
+        Fail(error, "a vector times a matrix needs matching dimensions");
+        return 0;
+      }
+      opcode = spirv::kOpVectorTimesMatrix;
     } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
       if (leftType != rightType) {
         if (expr.type == leftType && rightType == SLType::Float) {

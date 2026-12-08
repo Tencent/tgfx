@@ -34,7 +34,8 @@ PlacementPtr<StencilCoverCoverPassGeometryProcessor> StencilCoverCoverPassGeomet
   return allocator->make<StencilCoverCoverPassGeometryProcessor>(color, viewMatrix);
 }
 
-void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
   // Cover pass: forward the device-bounds quad position through the view matrix, emit the uv
   // coordinates for any upstream FP (shader / colour filter / mask filter) supplied by the
@@ -53,8 +54,10 @@ void StencilCoverCoverPassGeometryProcessor::emitCode(EmitArgs& args) const {
   // values, so the SPIR-V path serves this geometry without the text emission.
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
   ctx.toFragment();
-  ctx.out(fragmentParams.Color);
-  ctx.outCoverage(ctx.constant(1.0f));
+  result.color = fragmentParams.Color;
+  result.coverage = args.ctx.splatCoverage(ctx.constant(1.0f));
+
+  return result;
 }
 
 void StencilCoverCoverPassGeometryProcessor::setData(UniformData* vertexUniformData,

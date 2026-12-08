@@ -53,7 +53,8 @@ PlacementPtr<NonAARRectGeometryProcessor> NonAARRectGeometryProcessor::Make(
   return allocator->make<NonAARRectGeometryProcessor>(width, height, stroke, commonColor);
 }
 
-void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
@@ -67,11 +68,13 @@ void NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
   emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
-  ctx.out(color);
+  result.color = color;
   // The stroked width always rides a varying; a fill passes the zero width the operator reads.
   const auto width = stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f));
-  ctx.outCoverage(
+  result.coverage = args.ctx.splatCoverage(
       NonAARRectCoverageOp::Emit(ctx, localCoord, bounds, radii, width, stroke ? 1 : 0));
+
+  return result;
 }
 
 void NonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,

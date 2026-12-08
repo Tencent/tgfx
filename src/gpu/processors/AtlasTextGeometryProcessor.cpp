@@ -58,7 +58,8 @@ PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
                                                      sampling);
 }
 
-void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   auto vertexParams = FVertexParameters::declare(ctx);
@@ -80,13 +81,15 @@ void AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
   ctx.storeVarying(textureCoords, atlasCoord);
   emitPositionIR(args, ShaderVar(position));
   ctx.toFragment();
-  ctx.out(color);
+  result.color = color;
   // The atlas is a mask, so the read carries its sampler's own channel swizzle.
   const auto textTexel = ctx.sample(samplerHandle, textureCoords);
-  ctx.outCoverage4(TextCoverageFromAlphaOp::Emit(ctx, textTexel));
+  result.coverage = TextCoverageFromAlphaOp::Emit(ctx, textTexel);
   if (!textureView->isAlphaOnly()) {
-    ctx.out(TextColorUnpremulOp::Emit(ctx, textTexel));
+    result.color = TextColorUnpremulOp::Emit(ctx, textTexel);
   }
+
+  return result;
 }
 
 void AtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,

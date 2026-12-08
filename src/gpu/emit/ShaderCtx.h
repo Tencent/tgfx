@@ -483,20 +483,9 @@ class ShaderCtx {
   }
 
   // ── Outputs ────────────────────────────────────────────────────────────────────────────────
-  /// Writes the stage's color output the fragment and xfer stages share.
-  void out(Value<Float4> color) const;
-
-  /// The name this emission's output local is declared under. A node that records a debug name
-  /// beside its value asks here instead of spelling the stage's output name again.
-  const std::string& outputName() const {
-    return rawOutputName;
-  }
-
-  /// Writes the coverage output, splatted to vec4.
-  void outCoverage(Value<Float1> coverage) const;
-
-  /// Writes the coverage output a vec4 source already fills.
-  void outCoverage4(Value<Float4> coverage) const;
+  /// The coverage output's vec4 form: the scalar fills every channel. A geometry processor returns
+  /// it through its Result instead of storing it, so no stage owns a hidden output slot.
+  Value<Float4> splatCoverage(Value<Float1> coverage) const;
 
   /// Writes the clip-space position the vertex stage stores.
   void position(Value<Float4> clipSpace) const;
@@ -582,10 +571,6 @@ class ShaderCtx {
   /// a value id: the stage's argument struct fills them in place and no processor writes them.
   ValueID rawInput = INVALID_VALUE_ID;
   ValueID rawInputCoverage = INVALID_VALUE_ID;
-  ValueID rawOutput = INVALID_VALUE_ID;
-  std::string rawOutputName = {};
-  ValueID rawColorOutput = INVALID_VALUE_ID;
-  ValueID rawCoverageOutput = INVALID_VALUE_ID;
   ValueID rawSubset = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
   bool rawIsCoverage = false;

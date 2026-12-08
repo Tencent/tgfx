@@ -57,7 +57,8 @@ PlacementPtr<RoundStrokeRectGeometryProcessor> RoundStrokeRectGeometryProcessor:
   return allocator->make<RoundStrokeRectGeometryProcessor>(aaType, commonColor, uvMatrix);
 }
 
-void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(inUVCoord.empty() ? inPosition : inUVCoord)));
@@ -72,13 +73,15 @@ void RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& args) const {
                                              : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
-  ctx.out(color);
+  result.color = color;
   // The fill path passes the zero radii and the full coverage the operator reads.
   const auto coverageRadii =
       aaType == AAType::Coverage ? radii : ctx.splat<Float2>(ctx.constant(0.0f));
   const auto coverageValue = aaType == AAType::Coverage ? coverage : ctx.constant(1.0f);
-  ctx.outCoverage(RoundStrokeRectCoverageOp::Emit(ctx, offsets, coverageRadii, coverageValue,
-                                                  aaType == AAType::Coverage ? 1 : 0));
+  result.coverage = args.ctx.splatCoverage(RoundStrokeRectCoverageOp::Emit(
+      ctx, offsets, coverageRadii, coverageValue, aaType == AAType::Coverage ? 1 : 0));
+
+  return result;
 }
 
 void RoundStrokeRectGeometryProcessor::setData(UniformData* vertexUniformData,

@@ -62,7 +62,15 @@ class GeometryProcessor : public Processor {
     FragmentProcessor::CoordTransformIter coordTransforms;
   };
 
-  virtual void emitCode(EmitArgs&) const = 0;
+  /// What a geometry processor hands the fragment stage: the color and the coverage the chain
+  /// starts from. An empty value means the stage produced none, and the orchestrator applies the
+  /// same defaults the text route used.
+  struct Result {
+    Value<Float4> color = {};
+    Value<Float4> coverage = {};
+  };
+
+  virtual Result emitCode(EmitArgs&) const = 0;
 
   virtual void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
                        FPCoordTransformIter* coordTransformIter) const = 0;

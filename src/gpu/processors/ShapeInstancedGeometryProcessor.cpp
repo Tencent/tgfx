@@ -55,7 +55,8 @@ PlacementPtr<ShapeInstancedGeometryProcessor> ShapeInstancedGeometryProcessor::M
                                                           stateMatrix);
 }
 
-void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   // The two matrices register here in the declaration order the hand-written registration used.
@@ -65,8 +66,9 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
   // local-space, only the device position takes the offset. The transform walk reads the value
   // handed to it, so the local is declared here and passed rather than interned under a name.
   auto local = ctx.local<Float2>();
-  local.assign(
-      (p.UVMatrix * ctx.construct<Float3>(ctx.coordAttribute(ShaderVar(position)), ctx.constant(1.0f))).xy());
+  local.assign((p.UVMatrix *
+                ctx.construct<Float3>(ctx.coordAttribute(ShaderVar(position)), ctx.constant(1.0f)))
+                   .xy());
   emitTransforms(args, local.read());
 
   const auto coverage = aa == AAType::Coverage
@@ -79,12 +81,14 @@ void ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {
                           ctx.coordAttribute(ShaderVar(offset)));
   ctx.toFragment();
   if (hasColors) {
-    ctx.out(color);
+    result.color = color;
   } else {
     const auto one = ctx.constant(1.0f);
-    ctx.out(ctx.construct<Float4>(one, one, one, one));
+    result.color = ctx.construct<Float4>(one, one, one, one);
   }
-  ctx.outCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
+  result.coverage = args.ctx.splatCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
+
+  return result;
 }
 
 void ShapeInstancedGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,

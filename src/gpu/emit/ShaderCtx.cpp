@@ -318,41 +318,11 @@ Value<Int1> ShaderCtx::constant(int32_t value) const {
   return Int(ir, value);
 }
 
-void ShaderCtx::out(Value<Float4> color) const {
-  if (ir == nullptr) {
-    return;
+Value<Float4> ShaderCtx::splatCoverage(Value<Float1> coverage) const {
+  if (ir == nullptr || !coverage.valid()) {
+    return Value<Float4>();
   }
-  // A fragment or xfer stage names its one output; a geometry stage writes its color output, which
-  // the program builder minted before the emission ran.
-  const auto target = rawOutput != INVALID_VALUE_ID ? rawOutput : rawColorOutput;
-  if (target == INVALID_VALUE_ID) {
-    ir->ReportMissing("output value");
-    return;
-  }
-  ir->StoreOutput(target, color);
-}
-
-void ShaderCtx::outCoverage(Value<Float1> coverage) const {
-  if (ir == nullptr) {
-    return;
-  }
-  if (rawCoverageOutput == INVALID_VALUE_ID) {
-    ir->ReportMissing("coverage output value");
-    return;
-  }
-  ir->StoreOutput(rawCoverageOutput,
-                  Value<Float4>::Make(ir, Splat4(ir, ValueAccess::Id(coverage))));
-}
-
-void ShaderCtx::outCoverage4(Value<Float4> coverage) const {
-  if (ir == nullptr) {
-    return;
-  }
-  if (rawCoverageOutput == INVALID_VALUE_ID) {
-    ir->ReportMissing("coverage output value");
-    return;
-  }
-  ir->StoreOutput(rawCoverageOutput, coverage);
+  return Value<Float4>::Make(ir, Splat4(ir, ValueAccess::Id(coverage)));
 }
 
 void ShaderCtx::position(Value<Float4> clipSpace) const {
@@ -539,9 +509,6 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
   childCtx.rawCoords = ChildCoords(childIndex, &childCtx.rawCoordCount);
   childCtx.rawSamplers = ChildSamplers(childIndex, &childCtx.rawSamplerCount);
   childCtx.rawOwner = child;
-  // The child computes its own color; it never inherits a parent output slot.
-  childCtx.rawOutput = INVALID_VALUE_ID;
-  childCtx.rawOutputName.clear();
 
   // A non-default input becomes a local minted inside the child's scope, so its mangled name is
   // unique to the child. The local must carry the parent-side value: without the assignment the IR

@@ -302,6 +302,40 @@ struct BinaryTag<Int1, Int1> {
   using Type = Int1;
 };
 
+/// The result tag of a sum or a difference. Both sides must carry one shape: GLSL has no scalar
+/// form for either, and the IR type rules reject a mixed pair. The table is the diagonal alone, so
+/// a mixed pair fails to compile instead of failing when the IR is built.
+template <typename A, typename B>
+struct AddSubTag;
+template <>
+struct AddSubTag<Float1, Float1> {
+  using Type = Float1;
+};
+template <>
+struct AddSubTag<Float2, Float2> {
+  using Type = Float2;
+};
+template <>
+struct AddSubTag<Float3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct AddSubTag<Float4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct AddSubTag<Float3x3, Float3x3> {
+  using Type = Float3x3;
+};
+template <>
+struct AddSubTag<Float4x4, Float4x4> {
+  using Type = Float4x4;
+};
+template <>
+struct AddSubTag<Int1, Int1> {
+  using Type = Int1;
+};
+
 /// The result tag of a min or max. The type rules take two operands of one type and never widen a
 /// scalar, and they reject a matrix outright, so only the pairs below are legal.
 template <typename A, typename B>
@@ -346,20 +380,22 @@ struct MinMaxTag<Int1, Int1> {
     return Value<Result>();                                                         \
   }
 
-#define TGFX_VALUE_BINARY_OP(symbol, irOp)                                                      \
+#define TGFX_VALUE_BINARY_OP(symbol, irOp, TagTable)                                            \
   template <typename A, typename B>                                                             \
-  inline Value<typename BinaryTag<A, B>::Type> operator symbol(const Value<A>& left,            \
-                                                               const Value<B>& right) {         \
-    using Result = typename BinaryTag<A, B>::Type;                                              \
+  inline Value<typename TagTable<A, B>::Type> operator symbol(const Value<A>& left,             \
+                                                              const Value<B>& right) {          \
+    using Result = typename TagTable<A, B>::Type;                                               \
     TGFX_VALUE_OPERANDS(left, right, Result)                                                    \
     return Value<Result>::Make(                                                                 \
         ir, ir->CreateBinary(IRBinaryOp::irOp, ValueAccess::Id(left), ValueAccess::Id(right))); \
   }
 
-TGFX_VALUE_BINARY_OP(+, Add)
-TGFX_VALUE_BINARY_OP(-, Sub)
-TGFX_VALUE_BINARY_OP(*, Mul)
-TGFX_VALUE_BINARY_OP(/, Div)
+// A sum or a difference keeps both sides in one shape; a product or a quotient may widen a scalar
+// to the other side, so the two pairs own separate tables.
+TGFX_VALUE_BINARY_OP(+, Add, AddSubTag)
+TGFX_VALUE_BINARY_OP(-, Sub, AddSubTag)
+TGFX_VALUE_BINARY_OP(*, Mul, BinaryTag)
+TGFX_VALUE_BINARY_OP(/, Div, BinaryTag)
 
 #undef TGFX_VALUE_BINARY_OP
 

@@ -62,7 +62,8 @@ PlacementPtr<MeshGeometryProcessor> MeshGeometryProcessor::Make(BlockAllocator* 
                                                 viewMatrix);
 }
 
-void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result MeshGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   auto vertexParams = FVertexParameters::declare(ctx);
@@ -80,8 +81,10 @@ void MeshGeometryProcessor::emitCode(EmitArgs& args) const {
       hasCoverage ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage)) : Value<Float1>();
   ctx.transformedPosition(vertexParams.Matrix, positionCoord);
   ctx.toFragment();
-  ctx.out(color);
-  ctx.outCoverage(hasCoverage ? coverage : ctx.constant(1.0f));
+  result.color = color;
+  result.coverage = args.ctx.splatCoverage(hasCoverage ? coverage : ctx.constant(1.0f));
+
+  return result;
 }
 
 void MeshGeometryProcessor::setData(UniformData* vertexUniformData,

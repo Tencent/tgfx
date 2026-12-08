@@ -43,7 +43,8 @@ StencilCoverStencilPassGeometryProcessor::Make(BlockAllocator* allocator,
   return allocator->make<StencilCoverStencilPassGeometryProcessor>(viewMatrix);
 }
 
-void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
   // The Loop-Blinn test and the placeholder colour output are documented on the base class; this
   // body only emits the transform, the RTAdjust mapping and the KLM varying store.
@@ -52,6 +53,8 @@ void StencilCoverStencilPassGeometryProcessor::emitCode(EmitArgs& args) const {
   // stage's only statements; the cover pass re-shades whatever the stencil keeps.
   ctx.transformedPosition(p.Matrix, ctx.coordAttribute(ShaderVar(position)));
   ctx.varying<Float3>("KLM", ShaderVar(klm));
+
+  return result;
 }
 
 void StencilCoverStencilPassGeometryProcessor::setData(UniformData* vertexUniformData, UniformData*,

@@ -53,7 +53,8 @@ PlacementPtr<ComplexEllipseGeometryProcessor> ComplexEllipseGeometryProcessor::M
   return allocator->make<ComplexEllipseGeometryProcessor>(width, height, stroke, commonColor);
 }
 
-void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
@@ -67,12 +68,14 @@ void ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
   emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
-  ctx.out(color);
+  result.color = color;
   // The stroked width always rides a varying; a fill passes the zero the operator needs, created
   // in the fragment stage the coverage call reads it from.
-  ctx.outCoverage(ComplexEllipseCoverageOp::Emit(
+  result.coverage = args.ctx.splatCoverage(ComplexEllipseCoverageOp::Emit(
       ctx, ellipseOffsets, ellipseRadii, edgeDist,
       stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f)), stroke ? 1 : 0));
+
+  return result;
 }
 
 void ComplexEllipseGeometryProcessor::setData(UniformData* vertexUniformData,

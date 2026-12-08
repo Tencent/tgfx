@@ -49,7 +49,8 @@ PlacementPtr<HairlineLineGeometryProcessor> HairlineLineGeometryProcessor::Make(
                                                         aaType);
 }
 
-void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   auto vertexParams = FVertexParameters::declare(ctx);
@@ -58,9 +59,11 @@ void HairlineLineGeometryProcessor::emitCode(EmitArgs& args) const {
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
   ctx.toFragment();
-  ctx.out(fragmentParams.Color);
-  ctx.outCoverage(HairlineLineCoverageOp::Emit(ctx, edge, fragmentParams.coverageScale,
-                                               aaType == AAType::Coverage ? 1 : 0));
+  result.color = fragmentParams.Color;
+  result.coverage = args.ctx.splatCoverage(HairlineLineCoverageOp::Emit(
+      ctx, edge, fragmentParams.coverageScale, aaType == AAType::Coverage ? 1 : 0));
+
+  return result;
 }
 
 void HairlineLineGeometryProcessor::setData(UniformData* vertexUniformData,

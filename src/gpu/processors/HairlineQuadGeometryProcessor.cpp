@@ -48,7 +48,8 @@ PlacementPtr<HairlineQuadGeometryProcessor> HairlineQuadGeometryProcessor::Make(
                                                         aaType);
 }
 
-void HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   auto vertexParams = FVertexParameters::declare(ctx);
@@ -57,9 +58,11 @@ void HairlineQuadGeometryProcessor::emitCode(EmitArgs& args) const {
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
   ctx.toFragment();
-  ctx.out(fragmentParams.Color);
-  ctx.outCoverage(HairlineQuadCoverageOp::Emit(ctx, edge, fragmentParams.coverageScale,
-                                               aaType == AAType::Coverage ? 1 : 0));
+  result.color = fragmentParams.Color;
+  result.coverage = args.ctx.splatCoverage(HairlineQuadCoverageOp::Emit(
+      ctx, edge, fragmentParams.coverageScale, aaType == AAType::Coverage ? 1 : 0));
+
+  return result;
 }
 
 void HairlineQuadGeometryProcessor::setData(UniformData* vertexUniformData,

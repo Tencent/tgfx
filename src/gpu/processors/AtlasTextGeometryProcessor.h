@@ -65,7 +65,7 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
   SamplerState samplerState = {};
 
  public:
-  void emitCode(EmitArgs&) const override;
+  Result emitCode(EmitArgs&) const override;
 
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
                FPCoordTransformIter* coordTransformIter) const override;

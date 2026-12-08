@@ -33,10 +33,10 @@ class XferProcessor : public Processor {
     return nullptr;
   }
 
-  /// The one emission surface every processor kind shares: the builder, the source color and
-  /// coverage, the destination copy and the samplers all travel through it, so an xfer body reads
-  /// and writes values without naming an id.
-  virtual void emitCode(const ShaderCtx& ctx) const = 0;
+  /// Computes the final color. The builder, the source color and coverage, the destination copy and
+  /// the samplers all travel through the context, so an xfer body names no id; the returned value
+  /// is what the program stores into its fragment output.
+  virtual Value<Float4> emitCode(const ShaderCtx& ctx) const = 0;
 
   virtual void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const = 0;
 

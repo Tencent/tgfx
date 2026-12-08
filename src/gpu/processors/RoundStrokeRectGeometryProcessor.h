@@ -58,7 +58,7 @@ class RoundStrokeRectGeometryProcessor : public GeometryProcessor {
   std::optional<Matrix> uvMatrix = std::nullopt;
 
  public:
-  void emitCode(EmitArgs&) const override;
+  Result emitCode(EmitArgs&) const override;
 
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
                FPCoordTransformIter* coordTransformIter) const override;

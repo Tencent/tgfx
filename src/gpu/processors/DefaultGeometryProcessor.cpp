@@ -47,7 +47,8 @@ PlacementPtr<DefaultGeometryProcessor> DefaultGeometryProcessor::Make(BlockAlloc
   return allocator->make<DefaultGeometryProcessor>(color, width, height, aa, viewMatrix, uvMatrix);
 }
 
-void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
+GeometryProcessor::Result DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
   auto vertexParams = FVertexParameters::declare(ctx);
@@ -61,8 +62,10 @@ void DefaultGeometryProcessor::emitCode(EmitArgs& args) const {
                             ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
                             : Value<Float1>();
   ctx.toFragment();
-  ctx.outCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
-  ctx.out(fragmentParams.Color);
+  result.coverage = args.ctx.splatCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
+  result.color = fragmentParams.Color;
+
+  return result;
 }
 
 void DefaultGeometryProcessor::setData(UniformData* vertexUniformData,

@@ -47,7 +47,7 @@ class HairlineQuadGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
-  void emitCode(EmitArgs& args) const override;
+  Result emitCode(EmitArgs&) const override;
   friend class BlockAllocator;
 
   HairlineQuadGeometryProcessor(const PMColor& color, const Matrix& viewMatrix,
