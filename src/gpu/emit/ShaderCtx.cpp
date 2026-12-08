@@ -70,10 +70,6 @@ Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
   return Value<Float2>::Make(ir, ir->CreateSwizzle(value, "xy"));
 }
 
-Value<Float4> ShaderCtx::read(Value<Texture2D> sampler, Value<Float2> coord) const {
-  return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
-}
-
 ShaderCtx::SamplerKind ShaderCtx::samplerKind(SamplerHandle handle) const {
   if (ir == nullptr || rawSamplerValues == nullptr ||
       handle.toIndex() >= rawSamplerValues->size()) {
@@ -131,15 +127,7 @@ Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
   return Value<Texture2D>::Make(ir, id);
 }
 
-Value<Float4> ShaderCtx::read(Value<Texture2DRect> sampler, Value<Float2> coord) const {
-  return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
-}
-
-Value<Float4> ShaderCtx::read(Value<TextureExternal> sampler, Value<Float2> coord) const {
-  return ReadSample(ValueAccess::Id(sampler), coord, Swizzle::RGBA());
-}
-
-Value<Float4> ShaderCtx::read(SamplerHandle handle, Value<Float2> coord) const {
+Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord) const {
   if (ir == nullptr || rawSamplerValues == nullptr ||
       handle.toIndex() >= rawSamplerValues->size()) {
     if (ir != nullptr) {
@@ -187,6 +175,14 @@ Value<Float2> ShaderCtx::perspCoord(size_t index) const {
     return {};
   }
   return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, rawCoords[index]));
+}
+
+Value<Float2> ShaderCtx::textureCoord(size_t index) const {
+  // The projection is minted first either way, so a read that a parent overrides still records the
+  // same statements it did when the two steps were spelled out at the call site.
+  const auto projected = perspCoord(index);
+  const auto overrideCoord = coordOverride();
+  return overrideCoord.valid() ? overrideCoord : projected;
 }
 
 Value<Float2> ShaderCtx::coordOverride() const {
@@ -260,14 +256,14 @@ void ShaderCtx::discard(Value<Float4> coverage) const {
   ir->CreateDiscard(ValueAccess::Id(coverage));
 }
 
-Value<Float4> ShaderCtx::readDestination(Value<Float2> coord) const {
+Value<Float4> ShaderCtx::sampleDestination(Value<Float2> coord) const {
   if (ir == nullptr || !destinationSampler.isValid()) {
     if (ir != nullptr) {
       ir->ReportMissing("destination sampler");
     }
     return {};
   }
-  return read(destinationSampler, coord);
+  return sample(destinationSampler, coord);
 }
 
 bool ShaderCtx::supportsFramebufferFetch() const {

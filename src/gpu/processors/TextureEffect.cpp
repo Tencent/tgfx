@@ -163,18 +163,18 @@ struct YUVPlaneReader {
   /// channel selection, and the selected channel lands in the destination's field.
   void Record(size_t samplerIndex, Value<Float2> coordinate, Local<Float3>& base,
               const char* swizzle, const char* field) const {
-    const auto sample = ctx->read(ctx->samplerHandle(samplerIndex), coordinate);
+    const auto texel = ctx->sample(ctx->samplerHandle(samplerIndex), coordinate);
     // The plane layouts name their channels at the call site, so the selection is a runtime
     // spelling: a two-letter one carries two channels into adjacent fields.
     if (swizzle[1] == '\0') {
-      base.assignComponent(field, ctx->select<Float1>(sample, swizzle));
+      base.assignComponent(field, ctx->select<Float1>(texel, swizzle));
     } else {
-      base.assignComponent(field, ctx->select<Float2>(sample, swizzle));
+      base.assignComponent(field, ctx->select<Float2>(texel, swizzle));
     }
   }
 
   void RecordAlpha(size_t samplerIndex, Value<Float2> coordinate, Local<Float1>& base) const {
-    base.assign(ctx->read(ctx->samplerHandle(samplerIndex), coordinate).x());
+    base.assign(ctx->sample(ctx->samplerHandle(samplerIndex), coordinate).x());
   }
 };
 
@@ -231,11 +231,7 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
          name().c_str(), static_cast<const void*>(getTextureView()));
     return;
   }
-  auto texCoord = ctx.perspCoord(0);
-  const auto overrideCoord = ctx.coordOverride();
-  if (overrideCoord.valid()) {
-    texCoord = overrideCoord;
-  }
+  const auto texCoord = ctx.textureCoord(0);
   auto subset = Value<Float4>();
   if (needSubset()) {
     subset = FSubsetParameters::declare(ctx).Subset;
@@ -245,7 +241,7 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
   // The clamps are composed before the read, strict first and then the draw subset, the order the
   // text route applied them. The sample itself only ever sees the final coordinate.
   const auto finalCoord = ctx.clampToSubsets(texCoord, strictSubset, subset);
-  const auto readValue = ctx.read(textureSampler, finalCoord);
+  const auto readValue = ctx.sample(textureSampler, finalCoord);
   if (alphaStart == Point::Zero()) {
     // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
     // IR must record the same call or the printed body skips the modulation entirely.
@@ -260,7 +256,7 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
   // The alpha plane lives in the same texture, so the read carries the same channel selection the
   // color read does.
   const auto alphaSample =
-      ctx.read(textureSampler, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart);
+      ctx.sample(textureSampler, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart);
   // The combine lives in one call: both reads clamp into range, and the color premultiplies by
   // the alpha plane's red channel.
   auto output = RGBAAACombineOp::Emit(ctx, readValue, alphaSample);
@@ -275,12 +271,8 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
 
 void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   auto yuvTexture = getYUVTexture();
-  auto texCoord = ctx.perspCoord(0);
   // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
-  const auto overrideCoord = ctx.coordOverride();
-  if (overrideCoord.valid()) {
-    texCoord = overrideCoord;
-  }
+  const auto texCoord = ctx.textureCoord(0);
   auto subset = Value<Float4>();
   if (needSubset()) {
     subset = FSubsetParameters::declare(ctx).Subset;

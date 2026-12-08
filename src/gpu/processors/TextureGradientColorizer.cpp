@@ -33,7 +33,7 @@ void TextureGradientColorizer::emitCode(ShaderCtx& ctx) const {
   const auto t = ctx.input().x();
   const auto half = ctx.constant(0.5f);
   const auto coord = ctx.construct<Float2>(t, half);
-  ctx.out(ctx.read(ctx.samplerHandle(0), coord));
+  ctx.out(ctx.sample(ctx.samplerHandle(0), coord));
 }
 
 }  // namespace tgfx

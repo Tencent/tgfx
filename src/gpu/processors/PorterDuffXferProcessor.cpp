@@ -177,7 +177,7 @@ void PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
     const auto dstCoord = (ctx.fragCoord() - upperLeft) * coordScale;
     // The read lands in a named local: every blend form reads the destination more than once,
     // and the text route's single _dstColor sample is what the printed body must reproduce.
-    const auto swizzled = ctx.readDestination(dstCoord);
+    const auto swizzled = ctx.sampleDestination(dstCoord);
     const auto dstRead = ctx.namedLocal<Float4>("dstRead", swizzled);
     dst = dstRead.value();
   } else if (ctx.supportsFramebufferFetch()) {

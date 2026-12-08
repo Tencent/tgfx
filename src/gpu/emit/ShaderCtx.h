@@ -320,15 +320,11 @@ class ShaderCtx {
     return Value<Tag>::Make(ir, (*rawSamplerValues)[rawSamplers[index].toIndex()]);
   }
 
-  /// One texture read at the coordinate, with the sampler's channel selection applied.
-  Value<Float4> read(Value<Texture2D> sampler, Value<Float2> coord) const;
-  Value<Float4> read(Value<Texture2DRect> sampler, Value<Float2> coord) const;
-  Value<Float4> read(Value<TextureExternal> sampler, Value<Float2> coord) const;
-
-  /// The same read through a sampler handle the stage declared, with its channel selection applied.
-  /// A processor that samples one texture at several coordinates names the handle once. The reader
-  /// follows the sampler's registered type, so one call serves every texture format.
-  Value<Float4> read(SamplerHandle handle, Value<Float2> coord) const;
+  /// One texture read at the coordinate through a sampler handle the stage declared, with the
+  /// sampler's channel selection applied. A processor that samples one texture at several
+  /// coordinates names the handle once. The reader follows the sampler's registered type, so one
+  /// call serves every texture format.
+  Value<Float4> sample(SamplerHandle handle, Value<Float2> coord) const;
 
   /// A runtime for loop whose counter is a typed int value: the body is emitted once between the
   /// constructor and the destructor, and the shader runs it once per iteration.
@@ -375,6 +371,11 @@ class ShaderCtx {
   /// The same projection as coord(), minted into a named local so a reader that samples through it
   /// registers a defined value. The two are not interchangeable.
   Value<Float2> perspCoord(size_t index) const;
+
+  /// The coordinate a texture read samples at: the coordinate a parent supplies in place of this
+  /// processor's own first transformed coordinate when it has one, and the projected coordinate
+  /// otherwise. The projection is minted first either way, as perspCoord() does.
+  Value<Float2> textureCoord(size_t index) const;
 
   /// One of a child's own transformed coordinates, as a float2 value. A coordinate of another type
   /// reports through the builder and yields the invalid handle: a parent that needs the raw vec2
@@ -436,7 +437,7 @@ class ShaderCtx {
   }
 
   /// One read of the destination copy at the coordinate, with the copy's channel selection applied.
-  Value<Float4> readDestination(Value<Float2> coord) const;
+  Value<Float4> sampleDestination(Value<Float2> coord) const;
 
   /// Whether the backend fetches the framebuffer color in the fragment shader, the path an advanced
   /// blend takes instead of sampling a destination copy.

@@ -343,7 +343,7 @@ Value<Float2> ScaledByDimensions(Value<Float2> coord, Value<Float2> dimensions,
 // One tap of the tiled read. It goes through the IR sample node, which picks the 2D, rectangle or
 // external reader from the sampler value's own type: no other tiled step names a sampler type.
 Value<Float4> TiledTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2> coord) {
-  return ctx.read(sampler, coord);
+  return ctx.sample(sampler, coord);
 }
 }  // namespace
 
@@ -551,18 +551,14 @@ void TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
     ctx.out(ctx.zero());
     return;
   }
-  auto texCoord = ctx.perspCoord(0);
-  const auto overrideCoord = ctx.coordOverride();
-  if (overrideCoord.valid()) {
-    texCoord = overrideCoord;
-  }
+  const auto texCoord = ctx.textureCoord(0);
   Sampling sampling(textureView, samplerState, subset);
   const auto sampler = ctx.samplerHandle(0);
   Value<Float4> textureValue = {};
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
     if (ctx.hasSampler(sampler)) {
-      textureValue = ctx.read(sampler, texCoord);
+      textureValue = ctx.sample(sampler, texCoord);
     }
   } else {
     bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
