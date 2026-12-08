@@ -44,6 +44,14 @@ struct LayerStyleSource;
  *   - NoOp: skips Background-sourced styles (intermediate artifacts, 3D subtrees).
  * The active handler lives on DrawArgs::backgroundHandler.
  */
+// Counters for the tile backdrop probe: how many style dispatches happened in the consume pass and
+// how many of them read their backdrop from the tile.
+struct TileBackdropReadProbe {
+  size_t styleDispatches = 0;
+  size_t tileReads = 0;
+};
+extern thread_local TileBackdropReadProbe tileBackdropReadProbe;
+
 class BackgroundHandler {
  public:
   virtual ~BackgroundHandler() = default;

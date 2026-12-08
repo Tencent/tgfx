@@ -35,6 +35,8 @@
 
 namespace tgfx {
 
+thread_local TileBackdropReadProbe tileBackdropReadProbe = {};
+
 namespace {
 
 // A handler that does nothing for background-sourced styles. Used for intermediate artifacts and
@@ -645,6 +647,7 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   // Reading the tile is preferred: when it is allowed, the tile holds exactly what a capture would
   // have recorded, and a snapshot for this layer may cover only the tiles that needed one.
   bool fromTile = false;
+  ++tileBackdropReadProbe.styleDispatches;
   if (tileBackdrop.has_value()) {
     fromTile = canvas->getSurface() == tileBackdrop->surface &&
                style->position() == LayerStylePosition::Below &&
@@ -657,6 +660,9 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     if (fromTile) {
       bgImage = makeTileBackdrop(args, canvas, contentBounds, source->contentScale, &bgOffset);
       fromTile = bgImage != nullptr;
+      if (fromTile) {
+        ++tileBackdropReadProbe.tileReads;
+      }
     }
   }
   BackgroundSnapshotKey key{layer, style};
