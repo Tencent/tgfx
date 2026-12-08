@@ -233,10 +233,10 @@ BackendSemaphore MetalGPU::stealBackendSemaphore(std::shared_ptr<Semaphore> sema
   if (semaphore == nullptr || semaphore.use_count() > 2) {
     return {};
   }
-  // For Metal, we don't clear the _event because the command queue's pendingSignalSemaphore
-  // still needs to signal it during submit. The use_count threshold is 2 instead of 1 to account
-  // for the additional reference held by pendingSignalSemaphore. The event will remain valid until
-  // the semaphore is destroyed.
+  // For Metal, we don't clear the _event because the completion handler installed by the command
+  // queue keeps the semaphore alive until the GPU executes the signal. The use_count threshold is
+  // 2 instead of 1 to account for that additional reference. The event remains valid until the
+  // semaphore is destroyed.
   return semaphore->getBackendSemaphore();
 }
 

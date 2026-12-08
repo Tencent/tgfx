@@ -267,14 +267,14 @@ void D3D12CommandQueue::flushUploads(ID3D12GraphicsCommandList* commandList,
   // GPU execution.
 }
 
-void D3D12CommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+bool D3D12CommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
   if (!commandBuffer) {
-    return;
+    return false;
   }
   auto d3d12Cmd = std::static_pointer_cast<D3D12CommandBuffer>(commandBuffer);
   auto session = std::move(d3d12Cmd->frameSession());
   if (session.commandList == nullptr) {
-    return;
+    return false;
   }
 
   // If pixel uploads were recorded since the last submit, splice them onto the front of the
@@ -324,7 +324,7 @@ void D3D12CommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
   pendingSignalSemaphore = nullptr;
   pendingWaitSemaphore = nullptr;
 
-  gpu->executeSubmission(std::move(request));
+  return gpu->executeSubmission(std::move(request));
 }
 
 std::shared_ptr<Semaphore> D3D12CommandQueue::insertSemaphore() {

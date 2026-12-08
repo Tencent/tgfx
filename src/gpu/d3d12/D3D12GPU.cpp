@@ -748,15 +748,16 @@ void D3D12GPU::reclaimAbandonedSession(D3D12FrameSession session) {
   }
 }
 
-void D3D12GPU::executeSubmission(SubmitRequest request) {
+bool D3D12GPU::executeSubmission(SubmitRequest request) {
   // If the GPU has already reported a fatal error, drop the submission without waiting on the
   // fence — DXGI_ERROR_DEVICE_REMOVED is sticky and the fence will never advance. Local cleanup
   // still runs because session/uploads destructors release their D3D12 references.
   if (contextLost) {
     reclaimAbandonedSession(std::move(request.session));
     request.uploads.clear();
-    return;
+    return false;
   }
+  bool externalSignalFailed = false;
 
   // Step 1: Non-blocking reclaim of any submissions whose fence values have already signalled.
   pollCompletedSubmissions();
@@ -781,7 +782,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
           reclaimSubmission(inflightSubmissions.front());
           inflightSubmissions.pop_front();
         }
-        return;
+        return false;
       }
     }
     pollCompletedSubmissions();
@@ -797,7 +798,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
         reclaimSubmission(inflightSubmissions.front());
         inflightSubmissions.pop_front();
       }
-      return;
+      return false;
     }
   }
 
@@ -805,7 +806,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
   if (cmdQueue == nullptr) {
     LOGE("D3D12GPU::executeSubmission: command queue is null, abandoning session.");
     reclaimAbandonedSession(std::move(request.session));
-    return;
+    return false;
   }
 
   // Step 3: Optional cross-queue wait. D3D12Semaphore stores its target value as a host-readable
@@ -821,7 +822,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
              static_cast<unsigned>(waitHr));
         markContextLost("executeSubmission Wait");
         reclaimAbandonedSession(std::move(request.session));
-        return;
+        return false;
       }
     }
   }
@@ -847,7 +848,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
   if (!acquireSessionMutexes(request.session)) {
     markContextLost("executeSubmission keyed mutex acquire");
     reclaimAbandonedSession(std::move(request.session));
-    return;
+    return false;
   }
 
   if (!lists.empty()) {
@@ -876,6 +877,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
         LOGE("D3D12GPU::executeSubmission: Signal on external semaphore failed (HRESULT=0x%08X).",
              static_cast<unsigned>(signalHr));
         markContextLost("executeSubmission signalSemaphore");
+        externalSignalFailed = true;
       } else {
         request.signalSemaphore->commitSignalValue();
       }
@@ -928,7 +930,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
     inflight.uploads = std::move(request.uploads);
     inflightSubmissions.push_back(std::move(inflight));
     waitAllInflightSubmissions();
-    return;
+    return false;
   }
 
   // Bind each mutex to the fence just signalled so reclaimSubmission() can release them and
@@ -947,6 +949,7 @@ void D3D12GPU::executeSubmission(SubmitRequest request) {
   inflight.session = std::move(request.session);
   inflight.uploads = std::move(request.uploads);
   inflightSubmissions.push_back(std::move(inflight));
+  return !externalSignalFailed;
 }
 
 void D3D12GPU::waitAllInflightSubmissions() {
