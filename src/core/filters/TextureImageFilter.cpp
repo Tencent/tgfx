@@ -190,6 +190,22 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
 
   auto grainParams = params;
   SamplingArgs samplingArgs(TileMode::Decal, TileMode::Decal, sampling, constraint);
+  auto sourceArgs = args;
+  auto materializeSource = params.preserveInputAlpha;
+  if (!materializeSource) {
+    // Lazy images only rasterize args.drawRect. Request the full reverse-expanded source crop so
+    // displaced samples remain available across clipping and tile boundaries.
+    if (uvMatrix != nullptr) {
+      Matrix inverseUVMatrix = Matrix::I();
+      if (uvMatrix->invert(&inverseUVMatrix)) {
+        sourceArgs.drawRect = inverseUVMatrix.mapRect(crop);
+      } else {
+        materializeSource = true;
+      }
+    } else {
+      sourceArgs.drawRect = crop;
+    }
+  }
   std::shared_ptr<TextureProxy> croppedSourceProxy = nullptr;
   auto makeCroppedSourceFragment = [&]() -> PlacementPtr<FragmentProcessor> {
     if (croppedSourceProxy == nullptr) {
@@ -206,7 +222,10 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
                                     samplingArgs, &cropMatrix);
   };
   auto makeSourceFragment = [&]() -> PlacementPtr<FragmentProcessor> {
-    auto sourceFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+    if (materializeSource) {
+      return makeCroppedSourceFragment();
+    }
+    auto sourceFragment = FragmentProcessor::Make(source, sourceArgs, samplingArgs, uvMatrix);
     if (sourceFragment == nullptr) {
       return nullptr;
     }
