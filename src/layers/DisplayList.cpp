@@ -938,9 +938,14 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
     if (!collectMissingBackdrops(task, &missingRects)) {
       continue;
     }
-    // A tile that needs a capture gets the whole tile captured, so every style in it reads the
-    // snapshot and none pays for a tile read on top of the capture.
-    auto captureRect = task.tileRect();
+    // One rect per task: capture culls layers per rect, so a rect per style would multiply the
+    // cost of walking the tree by the number of styles.
+    auto missingUnion = Rect::MakeEmpty();
+    for (const auto& rect : missingRects) {
+      missingUnion.join(rect);
+    }
+    auto captureRect = viewMatrix.mapRect(missingUnion);
+    captureRect.roundOut();
     captureRects.push_back(captureRect);
     capturedTasks.push_back(index);
   }
