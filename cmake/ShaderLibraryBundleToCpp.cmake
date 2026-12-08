@@ -16,28 +16,22 @@ file(SIZE "${INPUT_FILE}" BYTE_COUNT)
 # and the generated source must be identical wherever it is produced.
 get_filename_component(INPUT_NAME "${INPUT_FILE}" NAME)
 
-set(ARRAY_CONTENT "")
+# The hex read yields the whole file as one lowercase hex string; one replacement pass turns every
+# byte into a 0x.. literal. A per-byte interpreter loop would visit each byte through the CMake
+# language and is quadratic on the immutable string, which is minutes of configure time for a
+# bundle of a few hundred kilobytes.
 file(READ "${INPUT_FILE}" BINARY_DATA HEX)
-string(LENGTH "${BINARY_DATA}" HEX_LENGTH)
-math(EXPR LAST_INDEX "${HEX_LENGTH} - 1")
-set(LINE "")
-set(COL 0)
-foreach(INDEX RANGE 0 ${LAST_INDEX} 2)
-    string(SUBSTRING "${BINARY_DATA}" ${INDEX} 2 BYTE)
-    if(COL GREATER 0)
-        string(APPEND LINE ",")
-    endif()
-    string(APPEND LINE "0x${BYTE}")
-    math(EXPR COL "${COL} + 1")
-    if(COL EQUAL 16)
-        string(APPEND ARRAY_CONTENT "\n  ${LINE},")
-        set(LINE "")
-        set(COL 0)
-    endif()
+string(REGEX REPLACE "([0-9a-fA-F][0-9a-fA-F])" "0x\\1," HEX_BYTES "${BINARY_DATA}")
+# The CMake regex flavor has no counted repetition, so a sixteen-byte line spells the byte pattern
+# out sixteen times inside one capture group and a single pass breaks the array into lines.
+set(BYTE_PATTERN "0x[0-9a-fA-F][0-9a-fA-F],")
+set(LINE_PATTERN "")
+foreach(_BYTE_INDEX RANGE 1 16)
+    string(APPEND LINE_PATTERN "${BYTE_PATTERN}")
 endforeach()
-if(COL GREATER 0)
-    string(APPEND ARRAY_CONTENT "\n  ${LINE}")
-endif()
+string(REGEX REPLACE "(${LINE_PATTERN})" "\\1\n  " ARRAY_CONTENT "${HEX_BYTES}")
+string(STRIP "${ARRAY_CONTENT}" ARRAY_CONTENT)
+string(REGEX REPLACE ",$" "" ARRAY_CONTENT "${ARRAY_CONTENT}")
 
 file(WRITE "${OUTPUT_FILE}"
 "///////////////////////////////////////////////////////////////////////////////////////////////

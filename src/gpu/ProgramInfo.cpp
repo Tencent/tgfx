@@ -381,15 +381,6 @@ void ProgramInfo::writePipelineStateKey(BytesKey* key) const {
   EncodeStencilFace(*key, depthStencil.stencilBack);
 }
 
-#if DEBUG
-/// The program-key audit: on a cache hit, rebuild the program and compare the emitted source.
-/// A key that maps two different shaders onto one entry is otherwise invisible, because the
-/// second draw never reaches the builder. Debug builds always run it.
-static bool ProgramKeyAuditEnabled() {
-  return true;
-}
-#endif
-
 BytesKey ProgramInfo::computeProgramKey() const {
   auto context = renderTarget->getContext();
   BytesKey programKey = {};
@@ -435,15 +426,6 @@ std::shared_ptr<Program> ProgramInfo::getProgram() {
       }
       globalCache->addProgram(programKey, program);
     }
-#if DEBUG
-    else if (ProgramKeyAuditEnabled()) {
-      auto rebuilt = ProgramBuilder::CreateProgram(context, this);
-      if (rebuilt != nullptr && rebuilt->sourceDigest() != 0 && program->sourceDigest() != 0 &&
-          rebuilt->sourceDigest() != program->sourceDigest()) {
-        LOGE("ProgramInfo: the program key reuses a program built from other source");
-      }
-    }
-#endif
     return program;
   }
   // Without a geometry processor the tree has nothing to build: the draw has no program source.

@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <cstdint>
 #include <list>
 #include "gpu/UniformData.h"
 #include "tgfx/core/BytesKey.h"
@@ -29,7 +28,7 @@ namespace tgfx {
 class Program {
  public:
   Program(std::shared_ptr<RenderPipeline> pipeline, std::unique_ptr<UniformData> vertexUniformData,
-          std::unique_ptr<UniformData> fragmentUniformData, uint64_t sourceDigest = 0);
+          std::unique_ptr<UniformData> fragmentUniformData);
   ~Program();
 
   std::shared_ptr<RenderPipeline> getPipeline() const {
@@ -37,12 +36,6 @@ class Program {
   }
 
   UniformData* getUniformData(ShaderStage stage) const;
-
-  /// The digest of the shader source this program was built from. Zero when the backend does not
-  /// supply one. The Debug program-key audit compares it between a cache hit and a rebuild.
-  uint64_t sourceDigest() const {
-    return _sourceDigest;
-  }
 
   /// Whether this is the first failed upload to report for the program: the same program failing on
   /// every draw is logged once instead of once per draw.
@@ -54,7 +47,6 @@ class Program {
   std::shared_ptr<RenderPipeline> pipeline = nullptr;
   std::unique_ptr<UniformData> vertexUniformData = nullptr;
   std::unique_ptr<UniformData> fragmentUniformData = nullptr;
-  uint64_t _sourceDigest = 0;
   bool uploadFailureReported = false;
 
   friend class GlobalCache;

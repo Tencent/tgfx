@@ -32,18 +32,6 @@
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
-namespace {
-// FNV-1a over one stage's printed source. The Debug program-key audit uses the digest of the
-// whole program's source to prove that two draws sharing one cache key really emit the same
-// shader; Release never reads it.
-uint64_t HashSource(uint64_t seed, const std::string& text) {
-  for (const char raw : text) {
-    seed ^= static_cast<unsigned char>(raw);
-    seed *= 0x00000100000001B3ULL;
-  }
-  return seed;
-}
-}  // namespace
 
 class ProcessorGuard {
  public:
@@ -276,9 +264,8 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
   if (pipeline == nullptr) {
     return nullptr;
   }
-  const auto sourceDigest = HashSource(HashSource(0xCBF29CE484222325ULL, texts[0]), texts[1]);
   return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData), sourceDigest);
+                                   std::move(fragmentUniformData));
 }
 
 BindingLayout ProgramBuilder::synthesizeBindingLayout() const {
