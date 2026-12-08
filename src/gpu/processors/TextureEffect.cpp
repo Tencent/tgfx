@@ -241,32 +241,22 @@ void TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
   // The clamps are composed before the read, strict first and then the draw subset, the order the
   // text route applied them. The sample itself only ever sees the final coordinate.
   const auto finalCoord = ctx.clampToSubsets(texCoord, strictSubset, subset);
-  const auto readValue = ctx.sample(textureSampler, finalCoord);
-  if (alphaStart == Point::Zero()) {
-    // The text route's epilogue modulates the read through tgfxMulAlpha/tgfxAlphaModulate; the
-    // IR must record the same call or the printed body skips the modulation entirely.
-    auto result = readValue;
-    if (ctx.hasInput()) {
-      result = textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ctx, readValue, ctx.input())
-                                           : MulAlphaOp::Emit(ctx, readValue, ctx.input());
-    }
-    ctx.out(result);
-    return;
+
+  const bool alphaPlane = alphaStart != Point::Zero();
+  auto color = ctx.sample(textureSampler, finalCoord);
+  if (alphaPlane) {
+    // The alpha plane lives in the same texture, so its read carries the same channel selection;
+    // the combine premultiplies the color by the plane's red channel.
+    const auto alphaCoord = finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart;
+    color = RGBAAACombineOp::Emit(ctx, color, ctx.sample(textureSampler, alphaCoord));
   }
-  // The alpha plane lives in the same texture, so the read carries the same channel selection the
-  // color read does.
-  const auto alphaSample =
-      ctx.sample(textureSampler, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart);
-  // The combine lives in one call: both reads clamp into range, and the color premultiplies by
-  // the alpha plane's red channel.
-  auto output = RGBAAACombineOp::Emit(ctx, readValue, alphaSample);
-  // The paint's input modulation applies once, after the alpha plane has premultiplied the color.
-  // Only the store: assigning the result back into 'color' first would make the stored expression
-  // read the already-premultiplied rgb and multiply by the alpha plane twice.
   if (ctx.hasInput()) {
-    output = MulAlphaOp::Emit(ctx, output, ctx.input());
+    const auto input = ctx.input();
+    // An alpha-plane read always scales by the input alpha; a plain read of an alpha-only
+    // texture scales the input by the texel's own alpha instead.
+    color = !alphaPlane && textureProxy->isAlphaOnly() ? color.a() * input : color * input.a();
   }
-  ctx.out(output);
+  ctx.out(color);
 }
 
 void TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
