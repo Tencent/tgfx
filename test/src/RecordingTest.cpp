@@ -26,6 +26,10 @@
 #include <emscripten.h>
 #endif
 #include "gpu/DrawingManager.h"
+#ifdef TGFX_D3D12_TEST_HOOKS
+#include "gpu/d3d12/D3D12GPU.h"
+#include "tgfx/gpu/d3d12/D3D12Device.h"
+#endif
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Paint.h"
@@ -247,6 +251,10 @@ TGFX_TEST(RecordingTest, CompletionReportsBackendGuarantee) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
+  auto backend = context->backend();
+  if (backend == Backend::Vulkan && !context->gpu()->features()->semaphore) {
+    GTEST_SKIP() << "Vulkan timeline semaphores not available";
+  }
   auto surface = Surface::Make(context, 16, 16);
   ASSERT_TRUE(surface != nullptr);
   surface->getCanvas()->clear(Color::Red());
@@ -257,7 +265,6 @@ TGFX_TEST(RecordingTest, CompletionReportsBackendGuarantee) {
   ASSERT_TRUE(context->submit(
       std::move(recording), false, nullptr,
       std::bind(&RecordingCompletionWaiter::operator(), waiter, std::placeholders::_1)));
-  auto backend = context->backend();
   if (backend == Backend::OpenGL) {
     EXPECT_EQ(waiter->count(), 0);
     context->gpu()->queue()->waitUntilCompleted();
@@ -271,6 +278,51 @@ TGFX_TEST(RecordingTest, CompletionReportsBackendGuarantee) {
   EXPECT_EQ(result.status, expected);
   EXPECT_TRUE(result.errorMessage.empty());
 }
+
+#ifdef TGFX_D3D12_TEST_HOOKS
+TGFX_TEST(RecordingTest, D3D12CompletionReportsFrameSignalFailure) {
+  auto device = D3D12Device::MakeWarp();
+  if (device == nullptr) {
+    GTEST_SKIP() << "D3D12 WARP not available";
+  }
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  struct UnlockContext {
+    void operator()(Device* device) const {
+      device->unlock();
+    }
+  };
+  std::unique_ptr<Device, UnlockContext> lockedDevice(device.get());
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+
+  auto waiter = std::make_shared<RecordingCompletionWaiter>();
+  auto fence = gpu->frameFence();
+  BackendSemaphore signal = {};
+  gpu->failNextFrameFenceSignalForTesting();
+  EXPECT_TRUE(context->submit(
+      std::move(recording), false, &signal,
+      std::bind(&RecordingCompletionWaiter::operator(), waiter, std::placeholders::_1)));
+  auto targetValue = gpu->lastSignalledFenceValue();
+  EXPECT_FALSE(signal.isInitialized());
+  EXPECT_TRUE(gpu->isContextLost());
+  EXPECT_TRUE(SUCCEEDED(gpu->device()->GetDeviceRemovedReason()));
+  EXPECT_LT(fence->GetCompletedValue(), targetValue);
+  EXPECT_TRUE(waiter->wait(std::chrono::seconds(2)));
+  EXPECT_EQ(waiter->count(), 1);
+  EXPECT_EQ(waiter->outcome().status, RecordingCompletionStatus::Error);
+  EXPECT_FALSE(waiter->outcome().errorMessage.empty());
+
+  gpu->queue()->waitUntilCompleted();
+  EXPECT_TRUE(SUCCEEDED(gpu->device()->GetDeviceRemovedReason()));
+  EXPECT_GE(fence->GetCompletedValue(), targetValue);
+  EXPECT_EQ(waiter->count(), 1);
+}
+#endif
 
 TGFX_TEST(RecordingTest, FlushAndSubmitWithSync) {
   ContextScope scope;
