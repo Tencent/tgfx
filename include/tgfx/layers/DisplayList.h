@@ -556,10 +556,19 @@ class DisplayList {
                                  std::vector<ScaleCapture>* scaleCaptures,
                                  bool skipOptional = false) const;
 
-  std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
+  std::vector<Rect> drawTileTasks(std::vector<DrawTask>& tileTasks,
                                   const std::vector<ScaleCapture>& scaleCaptures, Surface* surface,
                                   float zoomScale, const TileBudgetClock& budget,
                                   std::vector<DrawTask>* droppedTasks);
+
+  /**
+   * Draws the forced coarsest fallback batch into one continuous surface and copies its tiles into
+   * their atlas slots, so layers spanning several tiles are drawn once. Returns the number of tiles
+   * that no longer need a draw of their own.
+   */
+  size_t drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surface* renderSurface,
+                               const std::vector<ScaleCapture>& scaleCaptures,
+                               bool* drewContent) const;
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;

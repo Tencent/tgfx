@@ -179,6 +179,19 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
+void TilePerformanceLog::LogLevelBatch(int level, int cells, int surfaceWidth, int surfaceHeight,
+                                       double ms) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI("[TileLevelBatch] f=%llu lvl=%d cells=%d surf=%dx%d ms=%.2f",
+       static_cast<unsigned long long>(frame.index), level, cells, surfaceWidth, surfaceHeight, ms);
+}
+
 void TilePerformanceLog::LogLevelSurface(int level, int cells, int surfaceWidth, int surfaceHeight,
                                          float fill, int needed, int readable, int outside,
                                          int overlap, const char* reason, int planReadable) {

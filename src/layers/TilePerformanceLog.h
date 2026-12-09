@@ -120,6 +120,17 @@ class TilePerformanceLog {
                       uint64_t draws, int atlasIndex);
 
   /**
+   * Appends a [TileLevelBatch] line when a frame draws its coarsest fallback batch into one
+   * continuous surface.
+   * @param level the tree level of the batch.
+   * @param cells the number of tiles it covered.
+   * @param surfaceWidth the width of the surface it drew into, in pixels.
+   * @param surfaceHeight the height of the surface it drew into, in pixels.
+   * @param ms the time the draw and the split took, in milliseconds.
+   */
+  static void LogLevelBatch(int level, int cells, int surfaceWidth, int surfaceHeight, double ms);
+
+  /**
    * Appends a [TileLevelSurface] line for the coarsest fallback batch of a frame, describing the
    * continuous surface that would replace drawing its tiles one by one.
    * @param level the tree level of the batch.

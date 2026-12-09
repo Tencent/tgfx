@@ -59,6 +59,12 @@ static constexpr size_t MAX_CULL_RECTS = 32;
 // altogether. Measured: ignoring them made no tile readable, because the tiles a mask rejects fail
 // on the sampling area instead, so 0 stays.
 static constexpr int TILE_BACKDROP_MASK_MODE = 0;
+// Draws the coarsest fallback batch of a frame into one continuous surface and splits it into the
+// tiles afterwards, so a style whose sampling crosses tiles reads that surface instead of forcing a
+// whole-tree capture, and a layer spanning several tiles is drawn once instead of once per tile.
+static constexpr bool TILE_LEVEL_SURFACE_ENABLED = true;
+// The largest continuous surface the batch may allocate, in pixels.
+static constexpr double TILE_LEVEL_SURFACE_MAX_AREA = 4.0 * 1024.0 * 1024.0;
 
 static bool captureCullingEnabledForTests = true;
 
@@ -161,6 +167,17 @@ class DrawTask {
   }
 
   /**
+   * Returns true when the continuous level surface already put this task's pixels in its tile.
+   */
+  bool levelBlitted() const {
+    return _levelBlitted;
+  }
+
+  void setLevelBlitted(bool blitted) {
+    _levelBlitted = blitted;
+  }
+
+  /**
    * Returns true if the task rasterizes the coarsest tree level for cells nothing else covers. It
    * is drawn only when its estimated cost fits the frame budget, and never forced.
    */
@@ -193,6 +210,7 @@ class DrawTask {
   bool _coversTiles = false;
   float _rasterScale = 0.0f;
   bool _optional = false;
+  bool _levelBlitted = false;
   bool _base = false;
   int _treeLevel = -1;
 
@@ -1148,7 +1166,94 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
   }
 }
 
-std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTasks,
+size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surface* renderSurface,
+                                          const std::vector<ScaleCapture>& scaleCaptures,
+                                          bool* drewContent) const {
+  if (!TILE_LEVEL_SURFACE_ENABLED || renderSurface == nullptr) {
+    return 0;
+  }
+  // Only the forced coarsest fallback batch is drawn this way: it is the one that rasterizes a
+  // page-sized region in one frame, and every tile of it is required anyway.
+  int level = -1;
+  float rasterScale = 0.0f;
+  Rect unionRect = Rect::MakeEmpty();
+  for (const auto& task : tileTasks) {
+    if (!task.isBase() || task.optional() || task.treeLevel() < 0 ||
+        FloatNearlyZero(task.rasterScale())) {
+      continue;
+    }
+    if (level >= 0 && (task.treeLevel() != level || task.rasterScale() != rasterScale)) {
+      continue;
+    }
+    level = task.treeLevel();
+    rasterScale = task.rasterScale();
+    unionRect.join(task.tileRect());
+  }
+  if (level < 0 || unionRect.isEmpty()) {
+    return 0;
+  }
+  if (static_cast<double>(unionRect.width()) * unionRect.height() > TILE_LEVEL_SURFACE_MAX_AREA) {
+    return 0;
+  }
+  auto context = renderSurface->getContext();
+  if (context == nullptr) {
+    return 0;
+  }
+  const auto batchStart = std::chrono::steady_clock::now();
+  auto levelSurface =
+      Surface::Make(context, FloatCeilToInt(unionRect.width()), FloatCeilToInt(unionRect.height()),
+                    ColorType::RGBA_8888, 1, false, 0, renderSurface->colorSpace());
+  if (levelSurface == nullptr) {
+    return 0;
+  }
+  auto viewMatrix = Matrix::MakeScale(rasterScale);
+  viewMatrix.postTranslate(-unionRect.left, -unionRect.top);
+  auto snapshots = FindScaleSnapshots(scaleCaptures, rasterScale);
+  auto surfaceRect = Rect::MakeWH(unionRect.width(), unionRect.height());
+  auto hasContent =
+      drawRootLayer(levelSurface.get(), surfaceRect, viewMatrix, true, snapshots, false);
+  if (drewContent != nullptr) {
+    *drewContent = hasContent;
+  }
+  auto image = levelSurface->makeImageSnapshot();
+  if (image == nullptr) {
+    return 0;
+  }
+  Paint paint = {};
+  paint.setAntiAlias(false);
+  paint.setBlendMode(BlendMode::Src);
+  static SamplingOptions nearest(FilterMode::Nearest, MipmapMode::None);
+  size_t blitted = 0;
+  for (auto& task : tileTasks) {
+    if (!task.isBase() || task.optional() || task.treeLevel() != level ||
+        task.rasterScale() != rasterScale) {
+      continue;
+    }
+    auto sourceRect = task.tileRect();
+    sourceRect.offset(-unionRect.left, -unionRect.top);
+    auto dstSurface = surfaceCaches[task.sourceIndex()].get();
+    if (dstSurface == nullptr) {
+      continue;
+    }
+    auto* canvas = dstSurface->getCanvas();
+    AutoCanvasRestore restore(canvas);
+    canvas->resetMatrix();
+    canvas->drawImageRect(image, sourceRect, task.sourceRect(), nearest, &paint);
+    task.setLevelBlitted(true);
+    blitted++;
+  }
+  if (TilePerformanceLog::Enabled() && blitted > 0) {
+    const auto batchMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - batchStart)
+            .count();
+    TilePerformanceLog::LogLevelBatch(level, static_cast<int>(blitted),
+                                      FloatCeilToInt(unionRect.width()),
+                                      FloatCeilToInt(unionRect.height()), batchMs);
+  }
+  return blitted;
+}
+
+std::vector<Rect> DisplayList::drawTileTasks(std::vector<DrawTask>& tileTasks,
                                              const std::vector<ScaleCapture>& scaleCaptures,
                                              Surface* surface, float zoomScale,
                                              const TileBudgetClock& budget,
@@ -1171,6 +1276,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
   const bool starving = budgetStarveFrames >= BUDGET_STARVE_FRAMES;
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
   const auto logEnabled = TilePerformanceLog::Enabled();
+  bool levelBatchContent = false;
+  if (TILE_LEVEL_SURFACE_ENABLED) {
+    drawLevelSurfaceBatch(tileTasks, surface, scaleCaptures, &levelBatchContent);
+  }
   int otherPicked = 0;
   int otherDrawn = 0;
   int gridDrawn = 0;
@@ -1257,7 +1366,12 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     BackgroundSnapshotMap* snapshots = nullptr;
     double taskCaptureMs = 0.0;
     bool readTileBackdrop = false;
-    if (task.optional() && budget.enabled) {
+    bool hasContent = false;
+    uint64_t drawMark = 0;
+    if (task.levelBlitted()) {
+      // The continuous surface already put this tile's pixels in its atlas slot.
+      hasContent = levelBatchContent;
+    } else if (task.optional() && budget.enabled) {
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
         // A tile that holds every backdrop its styles sample needs no capture at all; the consumer
         // copies those pixels out of the tile while it draws.
@@ -1287,10 +1401,11 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     } else {
       snapshots = FindScaleSnapshots(scaleCaptures, rasterScale);
     }
-    const auto drawMark =
-        logEnabled && budget.manager != nullptr ? budget.manager->drawMark() : uint64_t{0};
-    auto hasContent = drawTileTask(task, snapshots, readTileBackdrop);
-    TilePerformanceLog::CountTileBackdrop(readTileBackdrop);
+    if (!task.levelBlitted()) {
+      drawMark = logEnabled && budget.manager != nullptr ? budget.manager->drawMark() : uint64_t{0};
+      hasContent = drawTileTask(task, snapshots, readTileBackdrop);
+      TilePerformanceLog::CountTileBackdrop(readTileBackdrop);
+    }
     if (task.isBase() && budget.manager != nullptr) {
       baseCosts[task.treeLevel()] = {budget.elapsedMs() - startMs,
                                      static_cast<double>(budget.usedSwitches() - startSwitches)};
