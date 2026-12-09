@@ -82,18 +82,6 @@ std::string ShaderCtx::MangleName(const std::string& name) const {
   return programBuilder->nameVariable(name);
 }
 
-std::string ShaderCtx::declaredName(const std::string& name) const {
-  return MangleName(name);
-}
-
-Value<Float2> ShaderCtx::affineVarying(const std::string& name) const {
-  return varying<Float2>(name);
-}
-
-Value<Float3> ShaderCtx::perspVarying(const std::string& name) const {
-  return varying<Float3>(name);
-}
-
 Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
   if (ir == nullptr) {
     return {};
@@ -204,12 +192,6 @@ Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> stric
                            ValueAccess::Id(drawSubset)));
 }
 
-Value<Float2> ShaderCtx::coord(size_t index) const {
-  // Both accessors land on one projection: a Float2 passes through, a Float3 divides by its w
-  // component and remembers the result. The two names only record which shape the caller expects.
-  return perspCoord(index);
-}
-
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
   if (ir == nullptr || rawCoords == nullptr || index >= rawCoordCount) {
     if (ir != nullptr) {
@@ -262,13 +244,6 @@ Value<Float4> ShaderCtx::inputOrWhite() const {
     return Value<Float4>::Make(ir, rawInput);
   }
   return one();
-}
-
-Value<Float4> ShaderCtx::inputColorOrWhite() const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return rawInput != INVALID_VALUE_ID ? Value<Float4>::Make(ir, rawInput) : one();
 }
 
 Value<Float4> ShaderCtx::inputCoverageOrWhite() const {

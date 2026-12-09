@@ -34,8 +34,8 @@
 
 namespace tgfx {
 /**
-* PipelineColorAttachment specifies the color format and blending settings for an individual color
-* attachment within a rendering pipeline.
+ * PipelineColorAttachment specifies the color format and blending settings for an individual color
+ * attachment within a rendering pipeline.
  */
 class PipelineColorAttachment {
  public:

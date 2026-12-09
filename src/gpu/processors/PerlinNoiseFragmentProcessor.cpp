@@ -113,7 +113,7 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
 Value<Float4> PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
   return PerlinNoiseKernelOp::Emit(
-      ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot), ctx.coord(0),
+      ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot), ctx.perspCoord(0),
       p.baseFrequency, p.stitchData, numOctaves, static_cast<int>(noiseType), stitchTiles);
 }
 

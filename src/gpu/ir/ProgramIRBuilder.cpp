@@ -628,7 +628,6 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
   statement.loopInit = init;
   statement.loopBound = bound;
   statement.loopStep = step;
-  statement.stage = currentStage;
   const auto beginIndex = static_cast<uint32_t>(statements.size());
   statements.push_back(std::move(statement));
   openLoops.push_back({currentStage, beginIndex});
@@ -673,7 +672,6 @@ void ProgramIRBuilder::EndForLoop() {
   openLoops.pop_back();
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopEnd;
-  statement.stage = loopStage;
   statements.push_back(std::move(statement));
 }
 
@@ -721,7 +719,6 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
   statement.kind = IRStatementKind::Assign;
   statement.dst = std::move(dst);
   statement.src = src;
-  statement.stage = currentStage;
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
@@ -774,7 +771,6 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
   statement.kind = isStageOutput ? IRStatementKind::StoreOutput : IRStatementKind::Assign;
   statement.dst.base = dst;
   statement.src = src;
-  statement.stage = currentStage;
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
@@ -797,7 +793,6 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
   IRStatement statement = {};
   statement.kind = IRStatementKind::Discard;
   statement.src = condition;
-  statement.stage = currentStage;
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
@@ -827,7 +822,6 @@ void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
   statement.kind = IRStatementKind::StoreVarying;
   statement.dst = std::move(dst);
   statement.src = src;
-  statement.stage = currentStage;
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 

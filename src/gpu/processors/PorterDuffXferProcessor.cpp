@@ -163,7 +163,7 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   // output transform, the destination read (a FragCoord-offset sample of the dst copy), the
   // mode's XpBlend operator, and — for the non-coefficient modes — the coverage mix against the
   // destination.
-  const auto src = ctx.inputColorOrWhite();
+  const auto src = ctx.inputOrWhite();
   const auto cov = ctx.inputCoverage();
   // The zero-coverage early-out: the discard tests the coverage chain, never the color chain, so a
   // premultiplied transparent source still blends against the destination.

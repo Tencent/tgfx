@@ -20,12 +20,44 @@
 
 #include <optional>
 #include "gpu/SamplerState.h"
-#include "gpu/TiledTextureSampling.h"
 #include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
+#include "tgfx/core/Matrix.h"
+#include "tgfx/core/Point.h"
+#include "tgfx/core/Rect.h"
+#include "tgfx/gpu/ImageOrigin.h"
 
 namespace tgfx {
+
+enum class TiledTextureShaderMode {
+  None,
+  Clamp,
+  RepeatNearestNone,
+  RepeatLinearNone,
+  RepeatLinearMipmap,
+  RepeatNearestMipmap,
+  MirrorRepeat,
+  ClampToBorderNearest,
+  ClampToBorderLinear,
+};
+
+/** Immutable result of resolving a tiled texture's backend-dependent sampling state. */
+struct TiledTextureSampling {
+  SamplerState hardwareSampler = {};
+  TiledTextureShaderMode shaderModeX = TiledTextureShaderMode::None;
+  TiledTextureShaderMode shaderModeY = TiledTextureShaderMode::None;
+  Rect shaderSubset = {};
+  Rect shaderClamp = {};
+  Point shaderDimensions = {};
+  bool usesShaderDimensions = false;
+  bool strict = false;
+  Matrix coordMatrix = {};
+  bool hasPerspective = false;
+  bool alphaOnly = false;
+  ImageOrigin textureOrigin = ImageOrigin::TopLeft;
+};
+
 class TiledTextureEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;

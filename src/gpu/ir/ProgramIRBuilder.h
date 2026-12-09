@@ -45,10 +45,6 @@ class ProgramIRBuilder {
 
   /// The counters for the temporary names the emitters mint (texture reads, clamped coordinates).
   /// The IR owns the name space, so they live here instead of on a text builder.
-  uint32_t NextReadIndex() {
-    return nextReadIndex++;
-  }
-
   uint32_t NextCoordIndex() {
     return nextCoordIndex++;
   }
@@ -246,7 +242,6 @@ class ProgramIRBuilder {
   uint32_t nextSamplerBinding = 0;
   uint32_t vertexUniformCursor = 0;
   uint32_t fragmentUniformCursor = 0;
-  uint32_t nextReadIndex = 0;
   uint32_t nextCoordIndex = 0;
 };
 

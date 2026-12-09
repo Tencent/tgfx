@@ -99,11 +99,11 @@ class ShaderModuleDescriptor {
    * carries no parseable source, and pipeline creation rejects a uniform block that the module
    * cannot resolve. A GLSL source module may leave it empty — the block is bound by name at link
    * time.
-   * @param key    The uniform block name declared by the shader. The name must match the entry in
-   *               RenderPipelineDescriptor::layout.uniformBlocks that feeds this block.
-   * @param value  The physical slot the shader binds the block to: the descriptor set/binding for
-   *               SPIRV, the `[[buffer(N)]]` index for MSL/METALLIB, the `@binding(N)` index for
-   *               WGSL, or the `b{N}` register for HLSL/DXBC.
+   * The key is the uniform block name declared by the shader and must match the entry in
+   * RenderPipelineDescriptor::layout.uniformBlocks that feeds this block. The value is the
+   * physical slot the shader binds the block to: the descriptor set/binding for SPIRV, the
+   * `[[buffer(N)]]` index for MSL/METALLIB, the `@binding(N)` index for WGSL, or the `b{N}`
+   * register for HLSL/DXBC.
    */
   std::map<std::string, unsigned> uniformSlots;
 
@@ -128,7 +128,7 @@ class ShaderModuleDescriptor {
 };
 
 /**
- * ShaderModule is an internal object that serves as a container for shader code，allowing it to
+ * ShaderModule is an internal object that serves as a container for shader code, allowing it to
  * be submitted to the GPU for execution within a pipeline.
  */
 class ShaderModule {

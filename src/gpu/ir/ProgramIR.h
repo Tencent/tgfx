@@ -313,9 +313,6 @@ enum class IRStatementKind : uint8_t {
 
 struct IRStatement {
   IRStatementKind kind = IRStatementKind::Assign;
-  /// The stage whose emitter created the statement; the two stage bodies interleave in one list
-  /// so the printers and validators walk a single sequence.
-  ShaderStage stage = ShaderStage::Fragment;
   LValue dst = {};
   ValueID src = INVALID_VALUE_ID;
   /// ForLoopBegin: init, bound (counter <= bound), step, and the counter value the body reads.

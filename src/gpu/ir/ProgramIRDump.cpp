@@ -250,11 +250,11 @@ void AppendExprs(std::string* out, const ProgramIR& program) {
 }
 
 void AppendStatements(std::string* out, const std::vector<IRStatement>& statements,
-                      const char* label) {
-  *out += std::string("statements (") + label + ")\n";
+                      ShaderStage stage) {
+  *out += std::string("statements (") + StageName(stage) + ")\n";
   for (size_t index = 0; index < statements.size(); ++index) {
     const auto& statement = statements[index];
-    *out += "  s" + std::to_string(index) + " " + StageName(statement.stage) + " " +
+    *out += "  s" + std::to_string(index) + " " + StageName(stage) + " " +
             StatementKindName(statement.kind);
     switch (statement.kind) {
       case IRStatementKind::Assign:
@@ -284,8 +284,8 @@ std::string DumpProgramIR(const ProgramIR& program) {
   AppendInterface(&out, program.interface);
   AppendValues(&out, program.values);
   AppendExprs(&out, program);
-  AppendStatements(&out, program.vertexStatements, "vertex");
-  AppendStatements(&out, program.fragmentStatements, "fragment");
+  AppendStatements(&out, program.vertexStatements, ShaderStage::Vertex);
+  AppendStatements(&out, program.fragmentStatements, ShaderStage::Fragment);
   return out;
 }
 

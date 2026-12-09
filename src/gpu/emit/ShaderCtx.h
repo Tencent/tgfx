@@ -126,11 +126,6 @@ class ShaderCtx {
         ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::kType, Precision::High, 0, isFlat}));
   }
 
-  /// The coordinate varying a coord transform publishes: a perspective transform carries a Float3
-  /// and an affine one a Float2, so the caller states the fact and never the type.
-  Value<Float2> affineVarying(const std::string& name) const;
-  Value<Float3> perspVarying(const std::string& name) const;
-
   /// Stores a source into the varying the caller declared. The tag constrains both ends, so a
   /// source of another width fails the compile instead of storing a value the varying cannot carry.
   template <typename Tag>
@@ -246,10 +241,6 @@ class ShaderCtx {
     return ir != nullptr ? ir->CreateIntConstant(value) : INVALID_VALUE_ID;
   }
 
-  /// The name an interface value is declared under, after the emitter's mangler. A caller that
-  /// records a declaration beside its value asks here instead of spelling the base name twice.
-  std::string declaredName(const std::string& name) const;
-
   // ── Reads ─────────────────────────────────────────────────────────────────────────────────
   /// The attribute a geometry processor declared, at its declared width. A width the declaration
   /// does not carry fails the emission instead of narrowing silently, so a caller cannot read
@@ -361,10 +352,6 @@ class ShaderCtx {
 
   /// The 2D coordinate at one coord transform: a perspective varying divides xy/zz here, so no
   /// processor branches on Float2 versus Float3.
-  Value<Float2> coord(size_t index) const;
-
-  /// The same projection as coord(): both return one IR value, so the two names only record which
-  /// shape the caller expects.
   Value<Float2> perspCoord(size_t index) const;
 
   /// The coordinate a texture read samples at: the coordinate a parent supplies in place of this
@@ -410,9 +397,8 @@ class ShaderCtx {
   /// The input color, or the constant vec4(1) when this processor starts a chain.
   Value<Float4> inputOrWhite() const;
 
-  /// The source color and coverage an xfer stage blends, each the constant vec4(1) when the draw
-  /// carries no processor for it.
-  Value<Float4> inputColorOrWhite() const;
+  /// The source coverage an xfer stage blends, the constant vec4(1) when the draw carries no
+  /// processor for it.
   Value<Float4> inputCoverageOrWhite() const;
 
   /// The fragment's framebuffer coordinate, xy.
