@@ -102,12 +102,20 @@ class ProgramBuilder {
   /// accumulating its siblings' counts.
   const SamplerHandle* samplerSlice(const Processor* processor, size_t* count) const;
 
-  /// The sampler's variable, IR value and read swizzle, by handle.
+  /// The sampler's variable, IR value and read swizzle, by handle. An invalid handle answers with
+  /// an empty result: a handle minted for a zero-length span would otherwise index the slot table
+  /// with SIZE_MAX, since the default handle carries that value.
   ShaderVar samplerVariable(SamplerHandle handle) const;
   ValueID samplerValue(SamplerHandle handle) const {
+    if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
+      return INVALID_VALUE_ID;
+    }
     return samplerSlots[handle.toIndex()].value;
   }
   Swizzle samplerSwizzle(SamplerHandle handle) const {
+    if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
+      return {};
+    }
     return samplerSlots[handle.toIndex()].swizzle;
   }
 

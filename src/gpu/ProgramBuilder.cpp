@@ -604,6 +604,10 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   // sampler the shader uses.
   for (size_t index = 0; index < samplerSlots.size(); ++index) {
     if (samplerSlots[index].name == samplerName) {
+      // The name already has a slot, but this registration still records a handle: a processor
+      // that appears twice in the tree keeps a non-zero span, so its slice stays in range instead
+      // of collapsing to a zero-length span that resolves to an invalid handle.
+      samplerHandles.emplace_back(index);
       return SamplerHandle(index);
     }
   }
@@ -619,6 +623,9 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
 }
 
 ShaderVar ProgramBuilder::samplerVariable(SamplerHandle handle) const {
+  if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
+    return {};
+  }
   const auto& slot = samplerSlots[handle.toIndex()];
   return ShaderVar(Uniform(slot.name, slot.format));
 }
