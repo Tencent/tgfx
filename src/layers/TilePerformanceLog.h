@@ -133,6 +133,7 @@ class TilePerformanceLog {
    * raster scale that the frame still sends through the capture pass.
    * @param rasterScale the scale the tiles are rasterized with.
    * @param tiles the number of tiles the capture pass serves at this scale.
+   * @param optional the number of them that the budget could have dropped.
    * @param needed the number of them that draw a background style at all.
    * @param readable the number of those that could read every backdrop from the tile.
    * @param outside the number of them whose style samples content outside the tile.
@@ -141,8 +142,8 @@ class TilePerformanceLog {
    * another style position.
    * @param reason the offscreen condition that rejected the most of them.
    */
-  static void LogBackdrop(float rasterScale, int tiles, int needed, int readable, int outside,
-                          int overlap, int offscreen, const char* reason);
+  static void LogBackdrop(float rasterScale, int tiles, int optional, int needed, int readable,
+                          int outside, int overlap, int offscreen, const char* reason);
 
   /**
    * Appends a [TileBackdropBlend] line the first time a frame rejects the tile path because a

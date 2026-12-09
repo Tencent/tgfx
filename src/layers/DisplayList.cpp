@@ -995,6 +995,8 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
   struct ScaleDemand {
     float rasterScale = 0.0f;
     int tiles = 0;
+    // How many of those tiles are optional, i.e. the ones the budget could have dropped.
+    int optional = 0;
     int needed = 0;
     int readable = 0;
     int outside = 0;
@@ -1007,12 +1009,14 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
   };
   std::vector<ScaleDemand> demands = {};
   for (auto& task : tileTasks) {
-    // The tiles that already read their backdrop from the tile are not in question here.
-    if (task.optional() && budgetEnabled) {
-      continue;
-    }
     auto rasterScale = task.rasterScale();
     if (FloatNearlyZero(rasterScale)) {
+      continue;
+    }
+    // Only the tiles the capture pass serves are in question: one that reads its backdrop from
+    // itself does not capture, so it has nothing to explain here.
+    auto verdict = tileBackdropVerdict(task);
+    if (task.optional() && budgetEnabled && (!verdict.needed || verdict.readable())) {
       continue;
     }
     ScaleDemand* demand = nullptr;
@@ -1027,9 +1031,11 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
       demand = &demands.back();
     }
     ++demand->tiles;
+    if (task.optional()) {
+      ++demand->optional;
+    }
     // A tile that draws no background style needs neither a capture nor a tile backdrop, so only
     // the ones that draw a style move the counters.
-    auto verdict = tileBackdropVerdict(task);
     if (!verdict.needed) {
       continue;
     }
@@ -1055,8 +1061,8 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
       "none",          "perspective", "threeD", "blendMode", "blendSubtree",
       "noPassThrough", "groupAlpha",  "filter", "mask",      "position"};
   for (auto& demand : demands) {
-    TilePerformanceLog::LogBackdrop(demand.rasterScale, demand.tiles, demand.needed,
-                                    demand.readable, demand.outside, demand.overlap,
+    TilePerformanceLog::LogBackdrop(demand.rasterScale, demand.tiles, demand.optional,
+                                    demand.needed, demand.readable, demand.outside, demand.overlap,
                                     demand.offscreen, ReasonNames[static_cast<int>(demand.reason)]);
   }
 }
