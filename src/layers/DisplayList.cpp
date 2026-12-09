@@ -1728,6 +1728,12 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       auto drawRect = tileRect;
       if (drawRect.intersect(dirtyRect)) {
         DrawTask task(tile, _tileSize, key.rasterScale, drawRect);
+        // A repair at a fallback level is a tree task like any other, so the level comes from its
+        // scale. The zoom scale is never a level here: the loop above skips it.
+        int treeLevel = 0;
+        if (IsTileLevelScale(key.rasterScale, &treeLevel)) {
+          task.setTreeLevel(treeLevel);
+        }
         tileTasks->push_back(std::move(task));
       }
     }
