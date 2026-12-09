@@ -62,7 +62,7 @@ static constexpr int TILE_BACKDROP_MASK_MODE = 0;
 // Draws the coarsest fallback batch of a frame into one continuous surface and splits it into the
 // tiles afterwards, so a style whose sampling crosses tiles reads that surface instead of forcing a
 // whole-tree capture, and a layer spanning several tiles is drawn once instead of once per tile.
-static constexpr bool TILE_LEVEL_SURFACE_ENABLED = true;
+static constexpr bool TILE_LEVEL_SURFACE_ENABLED = false;
 // The largest continuous surface the batch may allocate, in pixels.
 static constexpr double TILE_LEVEL_SURFACE_MAX_AREA = 4.0 * 1024.0 * 1024.0;
 // Lets the batch take its backdrops from the continuous surface instead of the capture pass. A
