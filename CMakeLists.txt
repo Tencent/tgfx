@@ -23,6 +23,8 @@ option(TGFX_BUILD_PDF "Enable building the PDF module" OFF)
 option(TGFX_BUILD_LAYERS "Enable building the layers module" OFF)
 option(TGFX_BUILD_HELLO2D "Enable building the tgfx-hello2d library for testing" OFF)
 option(TGFX_SHADER_DUMP "Build the shader dump hooks that TGFX_DUMP_SHADERS turns on" ON)
+option(TGFX_OFFLINE
+       "Skip the configure-time shaderc dependency sync -- an offline build runs the sync itself first" OFF)
 option(TGFX_USE_OPENGL "Use OpenGL as the GPU backend" ON)
 option(TGFX_USE_METAL "Use Metal as the GPU backend on Apple platforms" OFF)
 option(TGFX_USE_D3D12 "Use D3D12 as the GPU backend on Windows" OFF)
@@ -492,7 +494,8 @@ endif ()
 # Auto-sync shaderc sub-dependencies (glslang, SPIRV-Tools, etc.) if any backend needs shaderc.
 # This runs at configure time; for offline builds, run manually before cmake:
 #   python third_party/shaderc/utils/git-sync-deps
-if (NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/shaderc/third_party/glslang)
+if (NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/shaderc/third_party/glslang AND
+        NOT TGFX_OFFLINE)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if (Python3_FOUND)
         message(STATUS "Syncing shaderc sub-dependencies...")

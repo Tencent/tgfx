@@ -121,7 +121,11 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   LibrarySection spirv = {};
   spirv.language = ShaderLibraryLanguage::SPIRV;
   if (withSpirv) {
-    if (!AppendSpirvSection(shaderDir, *signatures, &spirv, error)) {
+    if (compiler == nullptr) {
+      *error = "SPIR-V section: the build requested it without a stage compiler";
+      return false;
+    }
+    if (!AppendSpirvSection(shaderDir, compiler, *signatures, &spirv, error)) {
       return false;
     }
   }

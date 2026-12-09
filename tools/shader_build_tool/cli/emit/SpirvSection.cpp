@@ -44,7 +44,7 @@ std::string ReadExpandedOperatorSource(const std::string& shaderDir, const std::
 
 }  // namespace
 
-bool AppendSpirvSection(const std::string& shaderDir,
+bool AppendSpirvSection(const std::string& shaderDir, StageCompiler* compiler,
                         const std::vector<OperatorSignature>& signatures, LibrarySection* section,
                         std::string* error) {
   for (const auto& signature : signatures) {
@@ -102,7 +102,7 @@ bool AppendSpirvSection(const std::string& shaderDir,
     const auto wrapper = BuildOperatorWrapperSource(signature.functionName.c_str(), returnType,
                                                     params, includeSources);
     std::string compileError = {};
-    const auto words = CompileSPIRVLibraryModule(wrapper, signature.functionName.c_str(),
+    const auto words = CompileSPIRVLibraryModule(compiler, wrapper, signature.functionName.c_str(),
                                                  signature.functionName.c_str(), &compileError);
     if (words.empty()) {
       *error = "SPIR-V section: '" + signature.functionName + "' did not compile: " + compileError;

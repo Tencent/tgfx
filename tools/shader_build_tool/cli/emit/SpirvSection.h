@@ -25,11 +25,13 @@
 
 namespace tgfx {
 
+class StageCompiler;
+
 /// Appends one linkable SPIR-V module per operator: the payload the Vulkan stitching route links
 /// against the main it prints from the IR. Operators the route cannot call (builtin wrappers with
 /// no module source, array-parameter forms) are skipped; a signature that cannot be represented
 /// fails the build instead of silently shrinking the runtime's operator set.
-bool AppendSpirvSection(const std::string& shaderDir,
+bool AppendSpirvSection(const std::string& shaderDir, StageCompiler* compiler,
                         const std::vector<OperatorSignature>& signatures, LibrarySection* section,
                         std::string* error);
 

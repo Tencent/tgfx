@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
   const bool withSpirv = HasLanguage(languages, "spirv");
   tgfx::StageCompiler stageCompiler;
   if (!tgfx::WriteShaderLibraryBundle(options.shaderDir, options.libraryBundlePath,
-                                      (withMSL || withWgsl || withHlsl) ? &stageCompiler : nullptr,
+                                      (withMSL || withWgsl || withHlsl || withSpirv) ? &stageCompiler : nullptr,
                                       withMSL, withWgsl, withHlsl, withSpirv, &bundleError)) {
     std::cerr << "ERROR: " << bundleError << "\n";
     return 1;

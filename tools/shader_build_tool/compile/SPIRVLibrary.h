@@ -26,6 +26,8 @@
 
 namespace tgfx {
 
+class StageCompiler;
+
 /// One operator parameter as the wrapper builder spells it.
 struct OperatorModuleParam {
   SLType type = SLType::Void;
@@ -65,13 +67,16 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
 /**
  * Builds one operator's linkable SPIR-V library module: compiles the wrapper (a fragment whose
  * dummy entry calls the operator, forcing its emission) and patches the result for linking.
+ * @param compiler      The stage compiler every other module goes through, so the wrapper
+ *                      result shares the run's cache.
  * @param wrapperSource  The wrapper's GLSL text, includes already expanded.
  * @param functionName   The operator's GLSL function name; the export carries this string.
  * @param shaderName     The shader name the compile diagnostics report.
  * @param error          Receives the compile or patch failure.
  * @return               The linkable module, or empty on failure.
  */
-std::vector<uint32_t> CompileSPIRVLibraryModule(const std::string& wrapperSource,
+std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
+                                                const std::string& wrapperSource,
                                                 const char* functionName, const char* shaderName,
                                                 std::string* error);
 
@@ -81,7 +86,7 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(const std::string& wrapperSource
  * between the GLSL source and the table fails the build instead of the runtime link.
  */
 std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t>& words,
-                                                     const char* functionName, std::string* error);
+                                                      const char* functionName, std::string* error);
 
 /// The compact ABI spelling of one declared parameter; Unknown when it has none.
 OperatorABIType AbiOf(const OperatorModuleParam& param);

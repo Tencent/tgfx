@@ -413,16 +413,22 @@ std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, bool
 
 }  // namespace
 
-std::vector<uint32_t> CompileSPIRVLibraryModule(const std::string& wrapperSource,
+std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
+                                                const std::string& wrapperSource,
                                                 const char* functionName, const char* shaderName,
                                                 std::string* error) {
-  if (error == nullptr) {
+  if (error == nullptr || compiler == nullptr) {
     return {};
   }
-  const auto compiled = CompileGLSL(wrapperSource, ShaderStageType::Fragment, shaderName, 0, error);
-  if (compiled.empty()) {
+  // The wrapper compiles through the stage compiler's single entry like every other module, so
+  // the compile is cached with the rest of the run.
+  const auto& stage =
+      compiler->compileSpirv(wrapperSource, ShaderStageType::Fragment, shaderName, 0);
+  if (!stage.success) {
+    *error = stage.error;
     return {};
   }
+  const auto& compiled = stage.spirv;
   // The wrapper declares a dummy sampler only when an operator parameter takes one. The source is
   // the tool's own text, so its names are the reliable signal of what the module should carry.
   const bool expectsDummy = wrapperSource.find(DUMMY_LEAF_SAMPLER_NAME) != std::string::npos ||
