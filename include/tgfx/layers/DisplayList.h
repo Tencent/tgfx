@@ -591,9 +591,14 @@ class DisplayList {
 
   void resetCaches();
 
+  /**
+   * Draws the layer tree into surface. `cullRects` narrows what the tree draws to those rects in
+   * layer space, when one rect cannot describe the area the caller needs.
+   */
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
                      bool autoClear, BackgroundSnapshotMap* snapshots,
-                     bool readTileBackdrop = false) const;
+                     bool readTileBackdrop = false,
+                     const std::vector<Rect>* cullRects = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 

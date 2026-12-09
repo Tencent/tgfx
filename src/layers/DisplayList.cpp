@@ -1291,10 +1291,31 @@ size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surf
       break;
     }
   }
+  // Clip to the cells themselves and cull against their rects: the union of scattered cells can be
+  // much larger than what they cover, and drawing the gaps costs as much as drawing the cells.
+  std::vector<Rect> cellRects = {};
+  Path cellClip = {};
+  for (const auto& task : tileTasks) {
+    if (!task.isBase() || task.optional() || task.treeLevel() != level ||
+        task.rasterScale() != rasterScale) {
+      continue;
+    }
+    auto cell = task.tileRect();
+    cellRects.push_back(Rect::MakeXYWH(cell.left / rasterScale, cell.top / rasterScale,
+                                       cell.width() / rasterScale, cell.height() / rasterScale));
+    auto surfaceCell = cell;
+    surfaceCell.offset(-unionRect.left, -unionRect.top);
+    cellClip.addRect(surfaceCell);
+  }
+  auto* levelCanvas = levelSurface->getCanvas();
+  levelCanvas->clear();
+  if (!cellRects.empty()) {
+    levelCanvas->clipPath(cellClip, false);
+  }
   auto snapshots = readBackdrop ? nullptr : FindScaleSnapshots(scaleCaptures, rasterScale);
   auto surfaceRect = Rect::MakeWH(unionRect.width(), unionRect.height());
-  auto hasContent =
-      drawRootLayer(levelSurface.get(), surfaceRect, viewMatrix, true, snapshots, readBackdrop);
+  auto hasContent = drawRootLayer(levelSurface.get(), surfaceRect, viewMatrix, true, snapshots,
+                                  readBackdrop, &cellRects);
   if (drewContent != nullptr) {
     *drewContent = hasContent;
   }
@@ -2542,7 +2563,7 @@ void DisplayList::resetCaches() {
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
                                 bool autoClear, BackgroundSnapshotMap* snapshots,
-                                bool readTileBackdrop) const {
+                                bool readTileBackdrop, const std::vector<Rect>* cullRects) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -2563,7 +2584,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   auto renderRect = inverse.mapRect(drawRect);
   renderRect.roundOut();
   std::vector<Rect> renderRectsVec = {renderRect};
-  args.renderRects = &renderRectsVec;
+  args.renderRects = cullRects != nullptr ? cullRects : &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
