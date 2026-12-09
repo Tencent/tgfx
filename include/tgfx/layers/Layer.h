@@ -749,7 +749,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   std::shared_ptr<BackgroundSource> createBackgroundSource(
       Context* context, const Rect& drawRect, const Matrix& viewMatrix, bool fullLayer = false,
-      std::shared_ptr<ColorSpace> colorSpace = nullptr, float contentOutset = -1.0f) const;
+      std::shared_ptr<ColorSpace> colorSpace = nullptr) const;
 
   bool shouldPassThroughBackground(BlendMode blendMode) const;
 
@@ -817,10 +817,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
   // max>0 doubles as a presence flag for background styles; min is used to decide bg surface
   // down-sampling when the outset exceeds the single-pass blur budget.
   float maxBackgroundOutset = 0.f;
-  // The outset this layer's own background styles need, without what its descendants add. A
-  // capture only has to cover the styles it actually draws, so it can use this instead of the
-  // subtree-wide maxBackgroundOutset.
-  float ownBackgroundOutset = 0.f;
   float minBackgroundOutset = std::numeric_limits<float>::max();
 
   friend class RootLayer;
