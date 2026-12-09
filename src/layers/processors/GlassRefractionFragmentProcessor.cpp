@@ -85,7 +85,7 @@ Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto glassUV = texCoord * offsets.xy() + mapping.xy();
   const auto zero = ctx.constant(0.0f);
   const auto geometryInput = ctx.construct<Float4>(glassUV, zero, zero);
-  const auto geometry = emitChild(geometryIndex, "glassGeometry", ctx, geometryInput);
+  const auto geometry = emitChild(geometryIndex, ctx, geometryInput);
   return GlassRefractionOp::Emit(ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
                                  mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,
                                  params.dispersion >= 0.01f ? 1 : 0,

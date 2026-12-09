@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
   tgfx::StageCompiler stageCompiler;
   if (!tgfx::WriteShaderLibraryBundle(options.shaderDir, options.libraryBundlePath,
                                       (withMSL || withWgsl || withHlsl) ? &stageCompiler : nullptr,
-                                      withWgsl, withHlsl, withSpirv, &bundleError)) {
+                                      withMSL, withWgsl, withHlsl, withSpirv, &bundleError)) {
     std::cerr << "ERROR: " << bundleError << "\n";
     return 1;
   }

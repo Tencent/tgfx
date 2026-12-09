@@ -85,8 +85,8 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(
-      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
+                                       false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
@@ -118,8 +118,8 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(
-      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
+                                       false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
@@ -141,8 +141,8 @@ TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(
-      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
+                                       false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
@@ -184,11 +184,11 @@ TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
   std::string error;
   const std::string firstPath = scratch.dir() + "/first.bundle";
   const std::string secondPath = scratch.dir() + "/second.bundle";
-  ASSERT_TRUE(
-      WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler, false, false, true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler, true, false, false,
+                                       true, &error))
       << error;
-  ASSERT_TRUE(
-      WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler, false, false, true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler, true, false, false,
+                                       true, &error))
       << error;
   const auto first = ReadBundle(firstPath);
   const auto second = ReadBundle(secondPath);
@@ -217,8 +217,8 @@ TEST(ShaderLibraryMslTest, PadsEveryPoolOntoAWordBoundary) {
   StageCompiler compiler;
   std::string error;
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
-  ASSERT_TRUE(
-      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
+                                       true, &error))
       << error;
   const auto data = ReadBundle(bundlePath);
   ASSERT_FALSE(data.empty());

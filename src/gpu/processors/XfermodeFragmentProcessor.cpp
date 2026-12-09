@@ -144,15 +144,15 @@ Value<Float4> XfermodeFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The opaque input the children read: vec4(input.rgb, 1.0).
   const auto opaque = OpaqueInput(ctx, input);
   if (child == XfermodeFragmentProcessor::Child::TwoChild) {
-    const auto src = emitChild(0, "xfer_src", ctx, opaque);
-    const auto dst = emitChild(1, "xfer_dst", ctx, opaque);
+    const auto src = emitChild(0, ctx, opaque);
+    const auto dst = emitChild(1, ctx, opaque);
     const auto blended = EmitBlend(ctx, mode, src, dst);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
     return MulAlphaOp::Emit(ctx, blended, input);
   }
   // The single-child form hands the child the opaque input too: the child's own epilogue
   // modulates through that input's alpha.
-  const auto childValue = emitChild(0, "child", ctx, opaque);
+  const auto childValue = emitChild(0, ctx, opaque);
   // The single-child form blends the child against the input; which side is src depends on the
   // child kind (the text route's argument order).
   const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input : childValue;

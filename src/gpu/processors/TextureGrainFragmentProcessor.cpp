@@ -65,7 +65,7 @@ Value<Float4> TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
 
   DEBUG_ASSERT(numChildProcessors() == (params.preserveInputAlpha ? 3 : 2));
   auto noiseIndex = numChildProcessors() - 1;
-  const auto noiseColor = emitChild(noiseIndex, "textureGrainNoise", ctx, white);
+  const auto noiseColor = emitChild(noiseIndex, ctx, white);
 
   // The noise's own red and green channels scale the radius into a per-axis offset, and the child's
   // coordinate moves by the sum of the two scaled axes. The child keeps its own transform, so the
@@ -76,14 +76,14 @@ Value<Float4> TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
 
   const auto input = ctx.inputOrWhite();
   if (!params.preserveInputAlpha) {
-    const auto displaced = emitChildAt(0, "textureGrainDisplaced", ctx, displacedCoord, white);
+    const auto displaced = emitChildAt(0, ctx, displacedCoord, white);
     return sourceAlphaOnly ? displaced.a() * input : displaced * input.a();
   }
 
   // The original and displaced samples use separate child instances because emitting one child
   // twice would re-declare its uniforms under the same mangled names.
-  const auto original = emitChild(0, "textureGrainOriginal", ctx, white);
-  const auto displaced = emitChildAt(1, "textureGrainDisplaced", ctx, displacedCoord, white);
+  const auto original = emitChild(0, ctx, white);
+  const auto displaced = emitChildAt(1, ctx, displacedCoord, white);
   // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
   // fragments instead of returning from main with an undefined fragment output.
   const auto originalAlpha = original.a();

@@ -30,10 +30,8 @@ class RadialGradientLayout : public FragmentProcessor {
     return "RadialGradientLayout";
   }
 
-  // Public so the typed dispatch (IsProcessor<T>) works outside the class, matching Conic.
-  DEFINE_PROCESSOR_CLASS_ID
-
  protected:
+  DEFINE_PROCESSOR_CLASS_ID
   explicit RadialGradientLayout(Matrix matrix);
 
   CoordTransform coordTransform;

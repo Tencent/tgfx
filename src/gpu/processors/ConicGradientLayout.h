@@ -25,7 +25,6 @@ namespace tgfx {
 class ConicGradientLayout : public FragmentProcessor {
  public:
   friend class BlockAllocator;
-  DEFINE_PROCESSOR_CLASS_ID
   Value<Float4> emitCode(ShaderCtx& ctx) const override;
 
   static PlacementPtr<ConicGradientLayout> Make(BlockAllocator* allocator, Matrix matrix,
@@ -44,6 +43,7 @@ class ConicGradientLayout : public FragmentProcessor {
   }
 
  protected:
+  DEFINE_PROCESSOR_CLASS_ID
   ConicGradientLayout(Matrix matrix, float bias, float scale);
 
   CoordTransform coordTransform;

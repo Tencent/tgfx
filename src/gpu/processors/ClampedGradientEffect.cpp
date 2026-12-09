@@ -57,8 +57,8 @@ Value<Float4> ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
   // values, not lazily-evaluated branches) — the colorizer's own subset clamp keeps the read in
   // bounds. The text route evaluated it inside the in-range branch on every backend except a
   // platform that requires uniform control flow; restoring either form is a separate concern.
-  const auto tValue = emitChild(gradLayoutIndex, "_child1", ctx, Value<Float4>());
-  const auto colorizedValue = emitChild(colorizerIndex, "_child0", ctx, tValue);
+  const auto tValue = emitChild(gradLayoutIndex, ctx, Value<Float4>());
+  const auto colorizedValue = emitChild(colorizerIndex, ctx, tValue);
   // The bounds come from this processor's own uniforms: the operator's declared pair would be a
   // second set nothing uploads, and the call would read zeros.
   return ClampedGradientOp::Emit(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder);

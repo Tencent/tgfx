@@ -84,7 +84,7 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
       const auto yStep = p.StepY * yFloat;
       const auto stepped = xStep + yStep;
       const auto tapCoord = baseCoord + stepped;
-      const auto texel = emitChildAt(0, "blur2DTapChild", ctx, tapCoord);
+      const auto texel = emitChildAt(0, ctx, tapCoord);
       const auto weight = weightX * weightY;
       sum.assign(sum.read() + texel * weight);
     }

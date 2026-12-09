@@ -33,8 +33,9 @@
 
 namespace tgfx {
 
-bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withWgsl,
-                          bool withHlsl, bool withSpirv, std::vector<LibrarySection>* sections,
+bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withMSL,
+                          bool withWgsl, bool withHlsl, bool withSpirv,
+                          std::vector<LibrarySection>* sections,
                           std::vector<OperatorSignature>* signatures, std::string* error) {
   std::vector<CatalogEntry> entries = {};
   if (!CollectCatalogEntries(shaderDir, &entries, error)) {
@@ -61,7 +62,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
 
   LibrarySection msl = {};
   msl.language = ShaderLibraryLanguage::MSL;
-  if (compiler != nullptr) {
+  if (withMSL) {
     std::map<std::string, std::string> mslByName = {};
     std::set<std::string> mslSkipped = {};
     std::string support = {};
@@ -154,7 +155,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   }
 
   sections->push_back(std::move(glsl));
-  if (compiler != nullptr) {
+  if (withMSL) {
     sections->push_back(std::move(msl));
   }
   if (withWgsl) {

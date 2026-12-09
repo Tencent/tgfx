@@ -71,13 +71,13 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options);
 /**
  * Scans <shader-dir>/fn for annotated functions (`//@function name [opPrefix]`), builds the call
  * graph from the function bodies (duplicate names, dangling requirements, cycles) and writes the
- * single shader library bundle. The GLSL section is always written; a non-null compiler additionally
- * translates every function to MSL and appends the MSL section, so a Metal build assembles its
- * shaders from the same per-function pieces. withSpirv appends the SPIR-V section: one linkable
+ * single shader library bundle. The GLSL section is always written; withMSL translates every
+ * function to MSL and appends the MSL section, so a Metal build assembles its shaders from the
+ * same per-function pieces. withSpirv appends the SPIR-V section: one linkable
  * module per operator, the payload the Vulkan stitching route links against its printed main.
  */
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withWgsl, bool withHlsl, bool withSpirv,
-                              std::string* error);
+                              StageCompiler* compiler, bool withMSL, bool withWgsl, bool withHlsl,
+                              bool withSpirv, std::string* error);
 
 }  // namespace tgfx
