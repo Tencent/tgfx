@@ -2030,7 +2030,7 @@ DisplayList::TileBackdropVerdict DisplayList::tileBackdropVerdict(const DrawTask
   globalRect.roundOut();
   std::vector<Rect> drawnBounds = {};
   collectTileBackdropVerdict(_root.get(), globalRect, 1.0f, rasterScale,
-                             TileBackdropOffscreen::None, &drawnBounds, &verdict);
+                             TileBackdropOffscreen::None, 0, &drawnBounds, &verdict);
   return verdict;
 }
 
@@ -2045,7 +2045,7 @@ bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
 // it read something other than the tile.
 void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRect,
                                              float parentAlpha, float scale,
-                                             TileBackdropOffscreen offscreen,
+                                             TileBackdropOffscreen offscreen, int depth,
                                              std::vector<Rect>* drawnBounds,
                                              TileBackdropVerdict* verdict) const {
   if (verdict->outside || verdict->overlap || verdict->offscreen != TileBackdropOffscreen::None) {
@@ -2071,8 +2071,16 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
       offscreen = TileBackdropOffscreen::ThreeD;
     } else if (blendMode != BlendMode::SrcOver) {
       offscreen = TileBackdropOffscreen::BlendMode;
-    } else if (layer->bitFields.hasBlendMode) {
+    } else if (layer->bitFields.hasBlendMode && !layer->shouldPassThroughBackground(blendMode)) {
+      // A blend-mode subtree stays on the tile when its layers pass the background through, so only
+      // the ones that cannot put their children on the tile make the styles below read offscreen.
       offscreen = TileBackdropOffscreen::BlendSubtree;
+      if (TilePerformanceLog::Enabled()) {
+        TilePerformanceLog::LogBackdropBlendSubtree(
+            layer->name().c_str(), depth, static_cast<int>(blendMode),
+            layer->bitFields.passThroughBackground, false, layer->renderBounds.width(),
+            layer->renderBounds.height());
+      }
     } else if (!layer->bitFields.passThroughBackground) {
       offscreen = TileBackdropOffscreen::NoPassThrough;
     } else if (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) {
@@ -2110,8 +2118,8 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
     drawnBounds->push_back(layer->renderBounds);
   }
   for (const auto& child : layer->_children) {
-    collectTileBackdropVerdict(child.get(), globalRect, alpha, layerScale, offscreen, drawnBounds,
-                               verdict);
+    collectTileBackdropVerdict(child.get(), globalRect, alpha, layerScale, offscreen, depth + 1,
+                               drawnBounds, verdict);
     if (verdict->outside || verdict->overlap || verdict->offscreen != TileBackdropOffscreen::None) {
       return;
     }

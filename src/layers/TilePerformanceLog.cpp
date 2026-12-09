@@ -29,6 +29,9 @@ using LogClock = std::chrono::steady_clock;
 constexpr double SLOW_TASK_MS = 2.0;
 
 struct FrameCounters {
+  // Set once the [TileBackdropBlend] line of this frame is printed, so a document-wide flag does
+  // not spam a line per tile.
+  bool loggedBlendSubtree = false;
   bool active = false;
   uint64_t index = 0;
   LogClock::time_point start = {};
@@ -200,6 +203,25 @@ void TilePerformanceLog::LogBackdrop(float rasterScale, int tiles, int needed, i
       "miss=outside:%d,overlap:%d,offscreen:%d reason=%s",
       static_cast<unsigned long long>(frame.index), static_cast<double>(rasterScale), tiles, needed,
       readable, outside, overlap, offscreen, reason);
+}
+
+void TilePerformanceLog::LogBackdropBlendSubtree(const char* name, int depth, int blendMode,
+                                                 bool passThroughBackground, bool canPassThrough,
+                                                 float width, float height) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active || frame.loggedBlendSubtree) {
+    return;
+  }
+  frame.loggedBlendSubtree = true;
+  LOGI(
+      "[TileBackdropBlend] f=%llu name=%s depth=%d blend=%d passThrough=%d canPass=%d "
+      "size=%.0fx%.0f",
+      static_cast<unsigned long long>(frame.index), name == nullptr ? "" : name, depth, blendMode,
+      passThroughBackground ? 1 : 0, canPassThrough ? 1 : 0, static_cast<double>(width),
+      static_cast<double>(height));
 }
 
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {

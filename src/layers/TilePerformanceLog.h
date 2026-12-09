@@ -28,7 +28,7 @@ namespace tgfx {
  * caller can copy out of the console and process afterwards. Set it back to false once the
  * performance experiment ends.
  */
-static constexpr bool TILE_PERF_LOG_ENABLED = false;
+static constexpr bool TILE_PERF_LOG_ENABLED = true;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
@@ -143,6 +143,21 @@ class TilePerformanceLog {
    */
   static void LogBackdrop(float rasterScale, int tiles, int needed, int readable, int outside,
                           int overlap, int offscreen, const char* reason);
+
+  /**
+   * Appends a [TileBackdropBlend] line the first time a frame rejects the tile path because a
+   * subtree holds a blend mode, so the reason can be checked against the layer that set it.
+   * @param name the layer's name.
+   * @param depth its distance from the root, 0 being the root.
+   * @param blendMode its blend mode.
+   * @param passThroughBackground its passThroughBackground flag.
+   * @param canPassThrough whether it can pass its background through to its children.
+   * @param width the width of its render bounds, in global coordinates.
+   * @param height the height of its render bounds, in global coordinates.
+   */
+  static void LogBackdropBlendSubtree(const char* name, int depth, int blendMode,
+                                      bool passThroughBackground, bool canPassThrough, float width,
+                                      float height);
 
   /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
