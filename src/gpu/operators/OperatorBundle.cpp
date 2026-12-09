@@ -23,6 +23,7 @@ namespace tgfx {
 
 namespace {
 
+#ifdef DEBUG
 bool ArtifactsAreSorted(const std::vector<OperatorArtifact>& artifacts) {
   for (size_t index = 1; index < artifacts.size(); ++index) {
     if (static_cast<uint32_t>(artifacts[index].id) <=
@@ -32,6 +33,7 @@ bool ArtifactsAreSorted(const std::vector<OperatorArtifact>& artifacts) {
   }
   return true;
 }
+#endif
 
 }  // namespace
 

@@ -24,6 +24,7 @@ namespace tgfx {
 
 namespace {
 
+#ifdef DEBUG
 // The tool builds the id enum and the table from one sorted name list, so entry i carries id i.
 // FindOperator indexes the generated table directly on that invariant. The check runs on the first
 // lookup, not during static initialization: the table lives in another translation unit, so a
@@ -36,12 +37,15 @@ bool TableIsDense() {
   }
   return true;
 }
+#endif
 
 }  // namespace
 
 const OperatorDesc* FindOperator(OperatorID id) {
+#ifdef DEBUG
   static const bool tableIsDense = TableIsDense();
   DEBUG_ASSERT(tableIsDense);
+#endif
   const auto index = static_cast<uint32_t>(id);
   return index < kGeneratedOperatorDescCount ? &kGeneratedOperatorDescs[index] : nullptr;
 }
