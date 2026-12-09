@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/gpu/Context.h"
+#include <utility>
 #include "core/AtlasManager.h"
 #include "core/AtlasStrikeCache.h"
 #include "core/utils/BlockAllocator.h"
@@ -119,14 +120,23 @@ bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
   return submitRecording(recording.get(), syncCpu, signalSemaphore);
 }
 
+bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
+                     BackendSemaphore* signalSemaphore, RecordingCompletion completion) {
+  return submitRecording(recording.get(), syncCpu, signalSemaphore, std::move(completion));
+}
+
 bool Context::submitRecording(const Recording* recording, bool syncCpu,
-                              BackendSemaphore* signalSemaphore) {
+                              BackendSemaphore* signalSemaphore, RecordingCompletion completion) {
   ASSERT_OWNER_THREAD;
   if (signalSemaphore != nullptr) {
     *signalSemaphore = {};
   }
-  _resourceCache->processUnreferencedResources();
   auto queue = gpu()->queue();
+  if (completion && !queue->supportsRecordingCompletion()) {
+    LOGE("Context::submit() Recording completion is not supported by this GPU backend.");
+    return false;
+  }
+  _resourceCache->processUnreferencedResources();
   auto targetBuffer = getDrawingBuffer(recording);
   bool targetSubmitted = false;
   std::shared_ptr<Semaphore> pendingFence = nullptr;
@@ -166,7 +176,12 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
         drawingBuffer->schedulePresents(this);
         CommandQueue::SubmitResult submitResult = CommandQueue::SubmitResult::Failed;
         if (commandBuffer != nullptr) {
-          submitResult = queue->submit(std::move(commandBuffer));
+          if (isLast && completion) {
+            submitResult =
+                queue->submitWithCompletion(std::move(commandBuffer), std::move(completion));
+          } else {
+            submitResult = queue->submit(std::move(commandBuffer));
+          }
         } else {
           queue->submit(nullptr);
         }

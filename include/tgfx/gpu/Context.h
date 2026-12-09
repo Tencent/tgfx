@@ -178,6 +178,31 @@ class Context {
               BackendSemaphore* signalSemaphore = nullptr);
 
   /**
+   * Submits a Recording with an optional notification of its GPU execution result. A nonempty
+   * completion callback is currently supported only on Metal. Other backends reject the call with
+   * false and no callback, clear the semaphore output, and leave pending batches unsubmitted. An
+   * empty callback behaves the same as the overload without a callback.
+   *
+   * A nonempty callback is invoked exactly once if the target command buffer is submitted, even
+   * if GPU execution fails. It reports only the target command buffer, not earlier batches. If the
+   * target is not submitted, the call returns false and the callback is not invoked.
+   *
+   * The callback runs on a Metal completion thread and may run before submit() returns. Do not
+   * read the semaphore output from the callback before submit() returns. Do not access this
+   * Context, lock or destroy its Device, or wait for GPU work on the same queue in the callback.
+   * Dispatch work that needs the Context to the thread that locks it. The callback does not
+   * change semaphore ownership, and the semaphore may not be signaled if execution fails.
+   *
+   * @param recording The target recording, which also submits earlier pending batches in order.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
+   * @param signalSemaphore Optional output for a semaphore signaled after the target batch.
+   * @param completion Optional callback for the target command buffer's terminal execution result.
+   * @return True if the target batch was submitted, not whether execution succeeded.
+   */
+  bool submit(std::unique_ptr<Recording> recording, bool syncCpu, BackendSemaphore* signalSemaphore,
+              RecordingCompletion completion);
+
+  /**
    * Flushes pending drawing operations and submits the resulting batch to the GPU. Returns false
    * if there are no pending operations or the resulting batch could not be encoded or submitted.
    * @param syncCpu Whether to wait for submitted work to complete before returning.
@@ -212,7 +237,8 @@ class Context {
 
  private:
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
-  bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore);
+  bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore,
+                       RecordingCompletion completion = {});
 
   Device* _device = nullptr;
   GPU* _gpu = nullptr;

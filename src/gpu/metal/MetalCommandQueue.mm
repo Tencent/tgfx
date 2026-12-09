@@ -124,7 +124,31 @@ void MetalCommandQueue::discardSubmission() {
   pendingDrawables.clear();
 }
 
+static RecordingCompletionResult GetRecordingCompletionResult(id<MTLCommandBuffer> commands) {
+  RecordingCompletionResult result = {};
+  auto status = commands.status;
+  if (status == MTLCommandBufferStatusCompleted) {
+    result.status = RecordingCompletionStatus::Completed;
+    return result;
+  }
+  DEBUG_ASSERT(status == MTLCommandBufferStatusError);
+  auto error = commands.error;
+  if (auto domain = error.domain.UTF8String) {
+    result.errorDomain = domain;
+  }
+  result.errorCode = error.code;
+  if (auto description = error.localizedDescription.UTF8String) {
+    result.errorMessage = description;
+  }
+  return result;
+}
+
 CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult MetalCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
   if (!commandBuffer) {
     discardSubmission();
     return SubmitResult::Failed;
@@ -160,6 +184,13 @@ CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuff
     [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
       _completedFrameTime.store(frameTicks, std::memory_order_release);
     }];
+    if (completion) {
+      [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completedCommands) {
+        @autoreleasepool {
+          completion(GetRecordingCompletionResult(completedCommands));
+        }
+      }];
+    }
 
     [nativeCommandBuffer commit];
 
