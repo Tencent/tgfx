@@ -179,6 +179,23 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
+void TilePerformanceLog::LogCaptureSlow(float rasterScale, double totalMs, double walkMs,
+                                        double sourceMs, double runMs, int surfaceWidth,
+                                        int surfaceHeight, float surfaceScale) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI(
+      "[TileCaptureSlow] f=%llu scale=%.4f total=%.2f walk=%.2f src=%.2f run=%.2f "
+      "surface=%dx%d density=%.3f",
+      static_cast<unsigned long long>(frame.index), static_cast<double>(rasterScale), totalMs,
+      walkMs, sourceMs, runMs, surfaceWidth, surfaceHeight, static_cast<double>(surfaceScale));
+}
+
 void TilePerformanceLog::LogSlowLayer(const char* name, double ms, bool capture, float width,
                                       float height) {
   if (!TILE_PERF_LOG_ENABLED) {

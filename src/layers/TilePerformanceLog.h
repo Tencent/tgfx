@@ -120,6 +120,21 @@ class TilePerformanceLog {
                       uint64_t draws, int atlasIndex);
 
   /**
+   * Appends a [TileCaptureSlow] line for a capture that took long enough to matter, broken down by
+   * phase, so the reason a capture stalls can be read straight from the log.
+   * @param rasterScale the scale the capture renders at.
+   * @param totalMs the time the whole capture took, in milliseconds.
+   * @param walkMs the part spent walking the tree for the styles it serves.
+   * @param sourceMs the part spent creating the background surface.
+   * @param runMs the part spent replaying the layer tree into it.
+   * @param surfaceWidth the width of the background surface, in pixels.
+   * @param surfaceHeight the height of the background surface, in pixels.
+   * @param surfaceScale the density the background surface renders at.
+   */
+  static void LogCaptureSlow(float rasterScale, double totalMs, double walkMs, double sourceMs,
+                             double runMs, int surfaceWidth, int surfaceHeight, float surfaceScale);
+
+  /**
    * Appends a [TileSlowLayer] line for a layer whose draw took long enough to matter, so a slow
    * capture can be traced to the layer it spent its time in.
    * @param name the layer's name.

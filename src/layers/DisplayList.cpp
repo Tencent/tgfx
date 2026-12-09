@@ -2603,6 +2603,10 @@ bool DisplayList::HasVisibleBackgroundStyle(const Layer* layer, const Rect& unio
   return false;
 }
 
+static double ToCaptureMilliseconds(std::chrono::steady_clock::duration span) {
+  return std::chrono::duration<double, std::milli>(span).count();
+}
+
 std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
     Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
   DEBUG_ASSERT(surface != nullptr);
@@ -2648,9 +2652,12 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   for (const auto& rect : worldRects) {
     unionRect.join(rect);
   }
+  const auto captureStart = std::chrono::steady_clock::now();
+  const auto walkStart = captureStart;
   if (!HasVisibleBackgroundStyle(_root.get(), unionRect, worldRects, deviceScale)) {
     return nullptr;
   }
+  const auto walkEnd = std::chrono::steady_clock::now();
   // Expand by the max blur outset so layers whose bounds sit just outside the dirty rects but
   // still contribute pixels to the blur sampling region are not culled by the capture pass.
   for (auto& rect : worldRects) {
@@ -2664,6 +2671,11 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   if (bgSource == nullptr) {
     return nullptr;
   }
+  const auto sourceEnd = std::chrono::steady_clock::now();
+  auto bgSurface = bgSource->getCanvas()->getSurface();
+  const auto bgWidth = bgSurface != nullptr ? bgSurface->width() : 0;
+  const auto bgHeight = bgSurface != nullptr ? bgSurface->height() : 0;
+  const auto bgDensity = bgSource->surfaceScale();
   // The layers to draw can be narrowed to the area the background styles sample, while the surface
   // still covers every render rect: keeping the captured area unchanged keeps the multi-pass
   // structure (and the style output sharing that depends on it) intact.
@@ -2699,6 +2711,16 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   }
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           worldRects, 1.0f);
+  if (TilePerformanceLog::Enabled()) {
+    const auto now = std::chrono::steady_clock::now();
+    const auto totalMs = ToCaptureMilliseconds(now - captureStart);
+    if (totalMs > 30.0) {
+      TilePerformanceLog::LogCaptureSlow(
+          deviceScale, totalMs, ToCaptureMilliseconds(walkEnd - walkStart),
+          ToCaptureMilliseconds(sourceEnd - walkEnd), ToCaptureMilliseconds(now - sourceEnd),
+          bgWidth, bgHeight, bgDensity);
+    }
+  }
   return snapshotMap;
 }
 
