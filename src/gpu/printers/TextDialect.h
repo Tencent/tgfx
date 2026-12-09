@@ -113,6 +113,9 @@ struct TextDialect {
   const char* loopCounterPrefix = "int ";
   /// Whether the loop increment is spelled after the counter (i++) rather than before (++i).
   bool postfixIncrement = false;
+  /// Whether the language has the ++ operator at all. WGSL removed increment and decrement, so
+  /// its loop update falls back to the compound assignment every language here accepts.
+  bool incrementShorthand = true;
 
   // ---- shell spelling
   /// Whether GLSL block members and globals carry a precision qualifier (the device's caps).

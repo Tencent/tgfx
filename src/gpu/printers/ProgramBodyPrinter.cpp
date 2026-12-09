@@ -261,7 +261,9 @@ class StageBodyWriter {
     out->append("; ");
     // A step of one keeps the shorthand; any other step has to be spelled out or the loop would
     // silently run one iteration per increment.
-    if (step != "1") {
+    // The compound assignment is valid everywhere; the shorthand is valid only where the
+    // language kept the ++ operator.
+    if (step != "1" || !dialect.incrementShorthand) {
       out->append(counter);
       out->append(" += ");
       out->append(step);

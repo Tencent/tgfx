@@ -79,7 +79,9 @@ TextDialect MakeDialect() {
   dialect.flipPositionY = true;
   dialect.discardStatement = "discard;";
   dialect.loopCounterPrefix = "var ";
-  dialect.postfixIncrement = true;
+  // WGSL removed the increment and decrement operators, so the loop update must spell the
+  // compound assignment instead of i++.
+  dialect.incrementShorthand = false;
   dialect.localKeyword = "let ";
   dialect.typedLocals = false;
   dialect.vertexUniformSource = "vb.";
