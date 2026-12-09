@@ -22,7 +22,19 @@ option(TGFX_BUILD_SVG "Enable building the SVG module" OFF)
 option(TGFX_BUILD_PDF "Enable building the PDF module" OFF)
 option(TGFX_BUILD_LAYERS "Enable building the layers module" OFF)
 option(TGFX_BUILD_HELLO2D "Enable building the tgfx-hello2d library for testing" OFF)
-option(TGFX_SHADER_DUMP "Build the shader dump hooks that TGFX_DUMP_SHADERS turns on" ON)
+if (NOT DEFINED TGFX_SHADER_DUMP)
+    # The dump hooks ship in a debug build, where a developer switches them on with an environment
+    # variable; any other build leaves them out, so nothing in the binary can write shader files.
+    # An explicit -DTGFX_SHADER_DUMP=... always wins.
+    if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(_TGFX_SHADER_DUMP_DEFAULT ON)
+    else ()
+        set(_TGFX_SHADER_DUMP_DEFAULT OFF)
+    endif ()
+endif ()
+option(TGFX_SHADER_DUMP
+       "Build the shader dump hooks that TGFX_DUMP_SHADERS / TGFX_DUMP_IR_DIR turn on"
+       ${_TGFX_SHADER_DUMP_DEFAULT})
 option(TGFX_OFFLINE
        "Skip the configure-time shaderc dependency sync -- an offline build runs the sync itself first" OFF)
 option(TGFX_USE_OPENGL "Use OpenGL as the GPU backend" ON)
@@ -821,7 +833,8 @@ endif ()
 
 add_library(tgfx STATIC ${TGFX_FILES})
 if (TGFX_SHADER_DUMP)
-    target_compile_definitions(tgfx PRIVATE TGFX_SHADER_DUMP=1)
+    # PUBLIC so a test that includes the header compiles against the same switch the library did.
+    target_compile_definitions(tgfx PUBLIC TGFX_SHADER_DUMP=1)
 endif ()
 add_dependencies(tgfx tgfx-vendor)
 target_compile_definitions(tgfx PRIVATE ${TGFX_DEFINES})

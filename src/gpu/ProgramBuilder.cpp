@@ -22,6 +22,7 @@
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
@@ -55,6 +56,44 @@ ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo,
       facts.precisionQualifier = "precision mediump float;";
     }
   }
+  buildDumpIdentity();
+}
+
+namespace {
+
+constexpr size_t MAX_IDENTITY_PROCESSORS = 32;
+
+void AppendFragmentNames(const FragmentProcessor* processor, std::vector<std::string>* names) {
+  if (processor == nullptr || names->size() >= MAX_IDENTITY_PROCESSORS) {
+    return;
+  }
+  names->push_back(processor->name());
+  for (size_t index = 0; index < processor->numChildProcessors(); ++index) {
+    AppendFragmentNames(processor->childProcessor(index), names);
+  }
+}
+
+}  // namespace
+
+void ProgramBuilder::buildDumpIdentity() {
+  if (ShaderDump::ShaderDirectory() == nullptr && ShaderDump::IRDirectory() == nullptr) {
+    return;
+  }
+  auto identity = std::make_shared<DumpIdentity>();
+  identity->programKey = programInfo->diagnosticProgramKey();
+  identity->dumpIndex = ShaderDump::NextProgramIndex();
+  const auto* geometry = programInfo->getGeometryProcessor();
+  if (geometry != nullptr) {
+    identity->processors.push_back(geometry->name());
+  }
+  for (size_t index = 0; index < programInfo->numFragmentProcessors(); ++index) {
+    AppendFragmentNames(programInfo->getFragmentProcessor(index), &identity->processors);
+  }
+  const auto* xfer = programInfo->getXferProcessor();
+  if (xfer != nullptr) {
+    identity->processors.push_back(xfer->name());
+  }
+  dumpIdentity = std::move(identity);
 }
 
 const ProgramBuilder::BackendProgramConfig* ProgramBuilder::ConfigFor(Backend backend) {
@@ -148,6 +187,7 @@ std::shared_ptr<ShaderModule> ProgramBuilder::makeStageModule(ShaderStage stage,
   descriptor.code = text;
   descriptor.stage = stage;
   descriptor.format = dialect.format;
+  descriptor.dumpIdentity = dumpIdentity;
   const int slot = dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1];
   if (slot >= 0 && hasUniformBlock(stage)) {
     descriptor.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
@@ -360,7 +400,9 @@ bool ProgramBuilder::emitAndInstallProcessors() {
     LOGE("ProgramBuilder: %s", validationError.c_str());
     return false;
   }
-  DumpProgramIRToDirectory(programIR.IR());
+  if (dumpIdentity != nullptr) {
+    ShaderDump::DumpIR(*dumpIdentity, DumpProgramIR(programIR.IR()));
+  }
   return checkSamplerCounts();
 }
 

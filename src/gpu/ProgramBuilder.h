@@ -120,9 +120,14 @@ class ProgramBuilder {
  protected:
   Context* context = nullptr;
   const ProgramInfo* programInfo = nullptr;
+  std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
 
   ProgramBuilder(Context* context, const ProgramInfo* programInfo,
                  const BackendProgramConfig& config);
+
+  /// Fills the dump identity when a dump directory is named, and does nothing otherwise: the key
+  /// formatting and the processor walk exist for the dump alone.
+  void buildDumpIdentity();
 
   ProgramIRBuilder& programIRBuilder() {
     return programIR;

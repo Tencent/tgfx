@@ -350,6 +350,10 @@ PipelineColorAttachment ProgramInfo::getPipelineColorAttachment() const {
   return colorAttachment;
 }
 
+std::string ProgramInfo::diagnosticProgramKey() const {
+  return FormatDiagnosticKey(computeProgramKey());
+}
+
 std::string ProgramInfo::FormatDiagnosticKey(const BytesKey& key) {
   std::stringstream stream;
   stream << key.size() << ":" << std::hex << std::setfill('0');

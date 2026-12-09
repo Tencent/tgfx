@@ -20,11 +20,14 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
+
+struct DumpIdentity;
 
 /**
  * Describes the payload carried by a ShaderModuleDescriptor. Each value names what the payload
@@ -114,6 +117,14 @@ class ShaderModuleDescriptor {
    * it for stage-scoped validation and diagnostics.
    */
   ShaderStage stage = ShaderStage::Vertex;
+
+  /**
+   * The program this module belongs to, for the shader dump's file name and header. Null for a
+   * module no program owns (a user's RuntimeEffect), which the dump then names after its own
+   * payload. The dump is off unless TGFX_DUMP_SHADERS names a directory, so a build that dumps
+   * nothing never fills this in.
+   */
+  std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
 };
 
 /**

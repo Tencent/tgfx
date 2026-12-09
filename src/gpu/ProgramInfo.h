@@ -193,6 +193,9 @@ class ProgramInfo {
   /** Formats a program key as the hex string the diagnostic records carry. */
   static std::string FormatDiagnosticKey(const BytesKey& key);
 
+  /// This draw's program key in the same diagnostic form, for a dump or a log line.
+  std::string diagnosticProgramKey() const;
+
   /**
    * Returns the GPU backend used by this program's render target.
    */

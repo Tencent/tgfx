@@ -277,21 +277,6 @@ void AppendStatements(std::string* out, const std::vector<IRStatement>& statemen
   }
 }
 
-// The same FNV-1a 64 the bundle digest uses, so the dump and the bundle agree on one hash.
-uint64_t HashText(const std::string& text) {
-  uint64_t hash = 0xcbf29ce484222325ull;
-  for (const char character : text) {
-    hash ^= static_cast<uint8_t>(character);
-    hash *= 0x100000001b3ull;
-  }
-  return hash;
-}
-
-const char* ReadDumpDirectory() {
-  const char* value = std::getenv("TGFX_DUMP_IR_DIR");
-  return value != nullptr && value[0] != '\0' ? value : nullptr;
-}
-
 }  // namespace
 
 std::string DumpProgramIR(const ProgramIR& program) {
@@ -302,30 +287,6 @@ std::string DumpProgramIR(const ProgramIR& program) {
   AppendStatements(&out, program.vertexStatements, "vertex");
   AppendStatements(&out, program.fragmentStatements, "fragment");
   return out;
-}
-
-const char* ProgramIRDumpDirectory() {
-  static const char* directory = ReadDumpDirectory();
-  return directory;
-}
-
-void DumpProgramIRToDirectory(const ProgramIR& program) {
-  const char* directory = ProgramIRDumpDirectory();
-  if (directory == nullptr) {
-    return;
-  }
-  const std::string text = DumpProgramIR(program);
-  char name[32] = {};
-  std::snprintf(name, sizeof(name), "%016llx.txt", static_cast<unsigned long long>(HashText(text)));
-  std::error_code error = {};
-  std::filesystem::create_directories(directory, error);
-  const auto path = std::filesystem::path(directory) / name;
-  std::ofstream file(path, std::ios::binary);
-  if (!file.is_open()) {
-    LOGE("ProgramIRDump: cannot write %s", path.c_str());
-    return;
-  }
-  file << text;
 }
 
 }  // namespace tgfx

@@ -42,6 +42,29 @@ std::string DescribeOperatorLine(const OperatorDesc* desc) {
 
 }  // namespace
 
+std::string CollectOperatorNotes(const ProgramIR& ir) {
+  // The set is keyed by the symbol's text, never by the pointer: two spellings of one name may
+  // sit at different addresses, and a pointer-keyed set would note the operator twice.
+  std::set<std::string_view> noted = {};
+  std::string notes = {};
+  for (const auto& expr : ir.exprs) {
+    const auto* call = ExprData<CallData>(expr);
+    if (call == nullptr) {
+      continue;
+    }
+    const auto* desc = FindOperator(call->op);
+    if (desc == nullptr || desc->glslSymbol == nullptr || desc->includes.empty()) {
+      continue;
+    }
+    if (noted.insert(desc->glslSymbol).second) {
+      notes += "// op ";
+      notes += DescribeOperatorLine(desc);
+      notes += "\n";
+    }
+  }
+  return notes;
+}
+
 ProgramAssembler::ProgramAssembler(ProgramBuilder* builder) : builder(builder) {
 }
 
@@ -53,10 +76,6 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   // text has to appear in both modules.
   std::set<std::string> emittedFunctions = {};
   std::set<std::string> emittedVertexFunctions = {};
-  // The set is keyed by the symbol's text, never by the pointer: two spellings of one name may
-  // sit at different addresses, and a pointer-keyed set would note the operator twice.
-  std::set<std::string_view> notedOperators = {};
-  std::vector<std::string> operatorNotes = {};
   const bool sharesLibrary = dialect.libraryPlacement == LibraryPlacement::Shared;
   if (dialect.needsSupportPrelude) {
     if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__",
@@ -106,9 +125,6 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
       }
       symbol = desc->glslSymbol;
       vertexStage = desc->vertexStage;
-      if (notedOperators.insert(symbol).second) {
-        operatorNotes.push_back(DescribeOperatorLine(desc));
-      }
     }
     if (symbol == nullptr) {
       continue;
@@ -138,16 +154,9 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     LOGE("ProgramAssembler: the stage bodies cannot be printed from the IR");
     return false;
   }
-  if (!operatorNotes.empty()) {
-    // The notes lead the fragment body: each line names one operator's source .inc and the
-    // uniforms its upload feeds, so a dumped shader points at the file to read without the
-    // manifest at hand.
-    std::string notes = {};
-    for (const auto& note : operatorNotes) {
-      notes += "// op ";
-      notes += note;
-      notes += "\n";
-    }
+  // The notes lead the fragment body, so a dumped shader names the operators it links.
+  const std::string notes = CollectOperatorNotes(ir);
+  if (!notes.empty()) {
     *fragmentBody = notes + *fragmentBody;
   }
   return true;

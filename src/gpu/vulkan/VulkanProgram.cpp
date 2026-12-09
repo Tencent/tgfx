@@ -19,6 +19,7 @@
 #include <cstring>
 #include "core/utils/Log.h"
 #include "gpu/Program.h"
+#include "gpu/ProgramAssembler.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/glsl/GLSLPrinter.h"
@@ -102,14 +103,24 @@ std::vector<uint8_t> ToBytes(const std::vector<uint32_t>& words) {
 
 std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   // The printed bodies only exist for the dump, so the printer calls stay behind the switch.
-  if (ShaderDumpDirectory() != nullptr) {
+  if (ShaderDump::ShaderDirectory() != nullptr) {
     std::string vertexBody = {};
     std::string fragmentBody = {};
     if (ProgramBodyPrinter::Print(programIRBuilder().IR(),
                                   GLSLPrinter::Dialect(*context->shaderCaps()), &vertexBody,
                                   &fragmentBody)) {
-      DumpShaderStage("vulkan", ShaderStage::Vertex, "glsl", vertexBody);
-      DumpShaderStage("vulkan", ShaderStage::Fragment, "glsl", fragmentBody);
+      // The notes lead the fragment body here too: the Vulkan dump names the operators it links,
+      // exactly as the text route's dump does.
+      const auto notes = CollectOperatorNotes(programIRBuilder().IR());
+      if (!notes.empty()) {
+        fragmentBody = notes + fragmentBody;
+      }
+      static const DumpIdentity kNoIdentity = {};
+      const DumpIdentity& identity = dumpIdentity != nullptr ? *dumpIdentity : kNoIdentity;
+      ShaderDump::DumpShader(identity, "vulkan", ShaderStage::Vertex, "glsl", vertexBody.data(),
+                             vertexBody.size(), true);
+      ShaderDump::DumpShader(identity, "vulkan", ShaderStage::Fragment, "glsl", fragmentBody.data(),
+                             fragmentBody.size(), true);
     }
   }
   const auto& program = programIRBuilder().IR();
@@ -133,10 +144,12 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   vertexDesc.format = ShaderCodeFormat::SPIRV;
   vertexDesc.stage = ShaderStage::Vertex;
   vertexDesc.binaryData = ToBytes(modules.vertex);
+  vertexDesc.dumpIdentity = dumpIdentity;
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
   fragmentDesc.stage = ShaderStage::Fragment;
   fragmentDesc.binaryData = ToBytes(modules.fragment);
+  fragmentDesc.dumpIdentity = dumpIdentity;
   for (const auto& binding : modules.layout.bindings()) {
     if (binding.type != SLType::Void) {
       continue;

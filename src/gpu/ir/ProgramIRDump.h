@@ -28,14 +28,4 @@ namespace tgfx {
 /// that must not change the node sequence can diff it. The text is a diagnostic, never an input.
 std::string DumpProgramIR(const ProgramIR& program);
 
-/// Returns the dump directory named by TGFX_DUMP_IR_DIR, or null when the IR dump is off (the
-/// default). The environment is read once so the enabled state stays stable per process.
-const char* ProgramIRDumpDirectory();
-
-/// Writes the program into the dump directory under a name derived from the text's own hash, so
-/// two runs that build the same programs leave the same file set and `diff -r` compares them
-/// directly. Does nothing when the dump is off; a write failure logs and continues, because
-/// diagnostics must never fail the render.
-void DumpProgramIRToDirectory(const ProgramIR& program);
-
 }  // namespace tgfx

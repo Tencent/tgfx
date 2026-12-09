@@ -30,6 +30,13 @@ class ProgramBuilder;
  * stage bodies. The dialect decides which stage embeds the library and how the bodies read; the
  * backend owns only the stage shells and the module/pipeline creation.
  */
+/**
+ * The operator notes a dumped shader leads with: one "// op <name> -> <symbol> (<.inc>)" line per
+ * linked operator the program calls, so a dumped shader points at the file to read without the
+ * manifest at hand. Empty when the program links no operator.
+ */
+std::string CollectOperatorNotes(const ProgramIR& ir);
+
 class ProgramAssembler {
  public:
   explicit ProgramAssembler(ProgramBuilder* builder);

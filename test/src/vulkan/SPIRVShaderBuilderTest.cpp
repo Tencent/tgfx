@@ -46,6 +46,9 @@ void WriteIfRequested(const std::vector<uint32_t>& words) {
   std::ofstream out(path, std::ios::binary);
   out.write(reinterpret_cast<const char*>(words.data()),
             static_cast<std::streamsize>(words.size() * sizeof(uint32_t)));
+  if (!out.good()) {
+    ADD_FAILURE() << "TGFX_SPIRV_OUT names " << path << ", which could not be written";
+  }
 }
 
 // Counts the OpDecorate instructions that carry the given decoration.
