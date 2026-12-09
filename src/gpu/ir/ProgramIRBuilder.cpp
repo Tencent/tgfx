@@ -603,6 +603,39 @@ void ProgramIRBuilder::MarkStageRole(ValueID value, IRStageRole role) {
   ir.values[value].role = role;
 }
 
+bool ProgramIRBuilder::CheckLoopStep(ValueID step, std::string* error) const {
+  const auto& value = ir.values[step];
+  if (value.type != SLType::Int || value.definingExpr == INVALID_EXPR_ID) {
+    *error = "a loop step must be an int constant so termination can be proven";
+    return false;
+  }
+  const auto* constant = std::get_if<IntConstantData>(&ir.exprs[value.definingExpr].data);
+  if (constant == nullptr) {
+    *error = "a loop step must be an int constant so termination can be proven";
+    return false;
+  }
+  // Zero never advances and a negative step only decreases the counter under a <= test, so both
+  // run forever once the body is entered and IR has no break to leave early.
+  if (constant->bits == 0 || (constant->bits & 0x80000000u) != 0) {
+    *error = "a loop step must be a positive int constant";
+    return false;
+  }
+  return true;
+}
+
+bool ProgramIRBuilder::WritesLoopCounter(ValueID value) const {
+  if (value == INVALID_VALUE_ID) {
+    return false;
+  }
+  for (const auto& open : openLoops) {
+    const auto& statements = ir.StatementsOf(open.stage);
+    if (open.index < statements.size() && statements[open.index].loopCounter == value) {
+      return true;
+    }
+  }
+  return false;
+}
+
 ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step,
                                        const std::string& counterName) {
   if (Failed()) {
@@ -616,6 +649,11 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
   if (!TypeCheckLoopHeader(ir.values[init].type, ir.values[bound].type, ir.values[step].type,
                            &error)) {
     MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  std::string stepError = {};
+  if (!CheckLoopStep(step, &stepError)) {
+    MarkFailed(std::move(stepError));
     return INVALID_VALUE_ID;
   }
   auto& statements = ir.StatementsOf(currentStage);
@@ -710,6 +748,12 @@ void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
     MarkFailed("an assignment targets a value that is not a local");
     return;
   }
+  // The counter is the loop's own state: a body store to it changes the iteration count or never
+  // terminates, and no backend prints a phi for it.
+  if (WritesLoopCounter(dst.base)) {
+    MarkFailed("an assignment writes a loop counter");
+    return;
+  }
   std::string error = {};
   if (!TypeCheckAssign(ir.values[dst.base].type, dst.swizzle, ir.values[src].type, &error)) {
     MarkFailed(std::move(error));
@@ -755,6 +799,18 @@ void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
     // stage does not own, and the plain assign below would let it through.
     MarkFailed("the fetched destination color is read only");
     return;
+  }
+  if (role != IRStageRole::FragmentOutput && role != IRStageRole::VertexPosition) {
+    // A value without a stage-output role has no framebuffer target, so the write is an ordinary
+    // local store and passes the same checks Assign enforces instead of bypassing them.
+    if (ir.values[dst].kind != IRValueKind::Local) {
+      MarkFailed("an output store without a stage role targets a value that is not a local");
+      return;
+    }
+    if (WritesLoopCounter(dst)) {
+      MarkFailed("an output store writes a loop counter");
+      return;
+    }
   }
   // The role decides where the write lands. A value without a stage-output role has no
   // framebuffer target, so the write is an ordinary local store; treating it as an output is

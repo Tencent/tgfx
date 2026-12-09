@@ -219,6 +219,13 @@ class ProgramIRBuilder {
   /// carries no storage or the loop that owns it is still open.
   bool CheckVisible(ValueID id, const char* what);
 
+  /// A loop step must be a positive int constant: the header test is the loop's only exit, so a
+  /// zero or negative step would never terminate and a uniform step cannot be proven at all.
+  bool CheckLoopStep(ValueID step, std::string* error) const;
+
+  /// Whether the value is the counter of any loop that is still open in this stage.
+  bool WritesLoopCounter(ValueID value) const;
+
   uint32_t CurrentScope() const;
 
   UniformBlockIR& EnsureUniformBlock(ShaderStage stage, uint32_t binding);

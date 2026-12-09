@@ -162,6 +162,7 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
     }
     const auto beginIndex = openLoops.back();
     openLoops.pop_back();
+    const auto& begin = statements[beginIndex];
     // An inner loop's body lies inside the outer one's span, so its writes count as the outer
     // body's too: an outer header may not reach what an inner body updates.
     std::set<ValueID> written = {};
@@ -170,8 +171,13 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
       if (bodyStatement.dst.base != INVALID_VALUE_ID) {
         written.insert(bodyStatement.dst.base);
       }
+      // The counter is the loop's own state. The builder refuses a body store to it, so this is
+      // the safety net for an emitter that reaches the printer without the builder.
+      if (begin.loopCounter != INVALID_VALUE_ID && bodyStatement.dst.base == begin.loopCounter) {
+        *error = "the loop body writes its own counter";
+        return false;
+      }
     }
-    const auto& begin = statements[beginIndex];
     const ValueID operands[] = {begin.loopInit, begin.loopBound, begin.loopStep};
     for (const auto operand : operands) {
       std::set<ValueID> visited = {};

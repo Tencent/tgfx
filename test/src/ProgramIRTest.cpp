@@ -1613,4 +1613,50 @@ TEST(ProgramIRTest, RejectsInterningOneNameWithAnotherType) {
   EXPECT_TRUE(builder.Failed());
 }
 
+// The counter is the loop's own state: a body store to it would change the iteration count, and no
+// backend prints a phi for it, so the builder refuses the store instead of emitting a shader that
+// runs a different number of iterations per driver.
+TEST(ProgramIRTest, RejectsABodyStoreToTheLoopCounter) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto intZero = builder.CreateIntConstant(0);
+  const auto intOne = builder.CreateIntConstant(1);
+  const auto bound = builder.CreateIntConstant(2);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, intZero, bound, intOne, "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.Assign({loop.counter()}, intOne);
+  }
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("loop counter"), std::string::npos) << builder.Failure();
+}
+
+// The header test is the only exit, so a step that never advances the counter never terminates.
+TEST(ProgramIRTest, RejectsAZeroLoopStep) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(2);
+  const auto step = builder.CreateIntConstant(0);
+  ProgramIRBuilder::ForScope loop(&builder, zero, bound, step, "index");
+
+  EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("positive int constant"), std::string::npos)
+      << builder.Failure();
+  EXPECT_TRUE(builder.IR().fragmentStatements.empty());
+}
+
+// A step that comes from a uniform cannot be proven to terminate, so it is refused as well.
+TEST(ProgramIRTest, RejectsANonConstantLoopStep) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(2);
+  const auto step = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "stride");
+  ASSERT_NE(step, INVALID_VALUE_ID);
+  ProgramIRBuilder::ForScope loop(&builder, zero, bound, step, "index");
+
+  EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("int constant"), std::string::npos) << builder.Failure();
+  EXPECT_TRUE(builder.IR().fragmentStatements.empty());
+}
+
 }  // namespace tgfx
