@@ -31,6 +31,7 @@ constexpr int TextureGrainOctaveCount = 3;
 constexpr float TextureGrainPersistence = 0.5f;
 constexpr float TextureGrainOctaveScale = 2.0f;
 constexpr float TextureGrainDisplacementScale = 2.5f;
+constexpr float TextureGrainSamplingPadding = 3.0f;
 
 constexpr float TextureGrainWeightSum() {
   float sum = 0.0f;

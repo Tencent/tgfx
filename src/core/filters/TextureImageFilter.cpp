@@ -35,7 +35,6 @@ namespace {
 
 constexpr float QuantizedGradientMagnitudeBound = 1.008f;
 constexpr float FractionDiagonalMagnitudeBound = 1.41421356f;
-constexpr float TextureGrainSamplingPadding = 3.0f;
 static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
                   TextureGrainWeightSum() <
               TextureGrainDisplacementScale);
@@ -63,10 +62,16 @@ std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Imag
   auto textureScale =
       std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
   textureScale = std::min(textureScale, 1.0f);
-  auto textureWidth = std::max(1, static_cast<int>(std::lround(crop.width() * textureScale)));
-  auto textureHeight = std::max(1, static_cast<int>(std::lround(crop.height() * textureScale)));
+  auto scaledBounds = crop;
+  scaledBounds.scale(textureScale, textureScale);
+  scaledBounds.roundOut();
+  auto textureWidth = std::max(1, static_cast<int>(scaledBounds.width()));
+  auto textureHeight = std::max(1, static_cast<int>(scaledBounds.height()));
+  auto textureScaleX = static_cast<float>(textureWidth) / crop.width();
+  auto textureScaleY = static_cast<float>(textureHeight) / crop.height();
+  auto actualTextureScale = std::max(textureScaleX, textureScaleY);
   // Preserve exact texels at 1:1; use linear filtering when this pass also downsamples the source.
-  auto copyFilterMode = textureScale == 1.0f ? FilterMode::Nearest : FilterMode::Linear;
+  auto copyFilterMode = actualTextureScale == 1.0f ? FilterMode::Nearest : FilterMode::Linear;
   auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
   auto renderTarget =
       RenderTargetProxy::Make(args.context, textureWidth, textureHeight, source->isAlphaOnly(), 1,
@@ -75,10 +80,10 @@ std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Imag
     return nullptr;
   }
   FPArgs sourceArgs(args.context, args.renderFlags,
-                    Rect::MakeWH(renderTarget->width(), renderTarget->height()), textureScale);
-  auto sourceMatrix = Matrix::MakeScale(crop.width() / static_cast<float>(renderTarget->width()),
-                                        crop.height() / static_cast<float>(renderTarget->height()));
-  sourceMatrix.postTranslate(crop.left, crop.top);
+                    Rect::MakeWH(renderTarget->width(), renderTarget->height()),
+                    actualTextureScale);
+  Matrix sourceMatrix = Matrix::MakeTrans(crop.left, crop.top);
+  sourceMatrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
   // The copy target covers exactly this crop. Clamp supports YUV texture views, while the Decal
   // specialization cannot sample buffers exposed as separate Y/U/V textures.
   auto sourceFP = FragmentProcessor::Make(source, sourceArgs, TileMode::Clamp, TileMode::Clamp,
@@ -235,7 +240,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       cropMatrix.preConcat(*uvMatrix);
     }
     return TiledTextureEffect::Make(args.context->drawingAllocator(), croppedSourceProxy,
-                                    samplingArgs, &cropMatrix);
+                                    samplingArgs, &cropMatrix, source->isAlphaOnly());
   };
   auto makeSourceFragment = [&]() -> PlacementPtr<FragmentProcessor> {
     if (materializeSource) {
@@ -252,14 +257,14 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     // this processor has one coordinate basis for the displaced sample.
     return makeCroppedSourceFragment();
   };
-  auto sourceFragment = makeSourceFragment();
-  if (sourceFragment == nullptr) {
+  auto displacedSourceFragment = makeSourceFragment();
+  if (displacedSourceFragment == nullptr) {
     return nullptr;
   }
-  PlacementPtr<FragmentProcessor> originalSourceFragment = nullptr;
+  PlacementPtr<FragmentProcessor> unshiftedSourceFragment = nullptr;
   if (params.preserveInputAlpha) {
-    originalSourceFragment = makeSourceFragment();
-    if (originalSourceFragment == nullptr) {
+    unshiftedSourceFragment = makeSourceFragment();
+    if (unshiftedSourceFragment == nullptr) {
       return nullptr;
     }
   }
@@ -272,8 +277,8 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     return nullptr;
   }
   return TextureGrainFragmentProcessor::Make(
-      args.context->drawingAllocator(), std::move(sourceFragment),
-      std::move(originalSourceFragment), std::move(noiseFragment), grainParams,
+      args.context->drawingAllocator(), std::move(displacedSourceFragment),
+      std::move(unshiftedSourceFragment), std::move(noiseFragment), grainParams,
       source->isAlphaOnly());
 }
 

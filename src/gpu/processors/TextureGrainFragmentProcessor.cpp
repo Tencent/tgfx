@@ -21,12 +21,13 @@
 namespace tgfx {
 
 TextureGrainFragmentProcessor::TextureGrainFragmentProcessor(
-    PlacementPtr<FragmentProcessor> source, PlacementPtr<FragmentProcessor> originalSource,
-    PlacementPtr<FragmentProcessor> noise, const TextureGrainParams& params, bool sourceAlphaOnly)
+    PlacementPtr<FragmentProcessor> displacedSource,
+    PlacementPtr<FragmentProcessor> unshiftedSource, PlacementPtr<FragmentProcessor> noise,
+    const TextureGrainParams& params, bool sourceAlphaOnly)
     : FragmentProcessor(ClassID()), params(params), sourceAlphaOnly(sourceAlphaOnly) {
-  registerChildProcessor(std::move(source));
-  if (originalSource != nullptr) {
-    registerChildProcessor(std::move(originalSource));
+  registerChildProcessor(std::move(displacedSource));
+  if (unshiftedSource != nullptr) {
+    registerChildProcessor(std::move(unshiftedSource));
   }
   registerChildProcessor(std::move(noise));
 }

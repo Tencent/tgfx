@@ -24,6 +24,7 @@
 
 namespace tgfx {
 class Image;
+class Layer;
 
 /**
  * LayerFilter is the abstract base class for filters applied to a layer's rendered image, such as
@@ -60,6 +61,14 @@ class LayerFilter : public LayerProperty {
                             MapDirection direction = MapDirection::Forward);
 
  protected:
+  /**
+   * Returns the input bounds required to evaluate this filter.
+   * @param inputIsRasterized True when the input comes from a preceding filter or another
+   * rasterized source and may need additional sampling coverage.
+   */
+  virtual Rect onFilterInputBounds(const Rect& outputBounds, float contentScale,
+                                   bool inputIsRasterized);
+
   enum class Type {
     LayerFilter,
     BlendFilter,
@@ -95,5 +104,6 @@ class LayerFilter : public LayerProperty {
   virtual void onInvalidateFilter();
 
   friend class Types;
+  friend class Layer;
 };
 }  // namespace tgfx

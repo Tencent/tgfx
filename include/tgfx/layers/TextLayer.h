@@ -139,8 +139,6 @@ class TextLayer : public Layer {
 
   void onUpdateContent(LayerRecorder* recorder) override;
 
-  std::optional<Size> onGetFilterContentSize() const override;
-
  private:
   std::string _text;
   Color _textColor = {};

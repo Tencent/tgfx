@@ -66,6 +66,10 @@ class CountingImage : public Image {
     return count;
   }
 
+  float lastDrawScale() const {
+    return _lastDrawScale;
+  }
+
   int width() const override {
     return source->width();
   }
@@ -95,6 +99,7 @@ class CountingImage : public Image {
                                                       const SamplingArgs& samplingArgs,
                                                       const Matrix* uvMatrix) const override {
     count++;
+    _lastDrawScale = args.drawScale;
     return FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
   }
 
@@ -108,6 +113,7 @@ class CountingImage : public Image {
 
   std::shared_ptr<Image> source = nullptr;
   mutable int count = 0;
+  mutable float _lastDrawScale = 1.0f;
 };
 
 uint64_t StableHash(const std::vector<uint8_t>& bytes) {
@@ -953,6 +959,43 @@ TGFX_TEST(TextureImageFilterTest, ScaledDrawUsesUnscaledSourceCrop) {
   EXPECT_LE(metrics.meanDifference, 0.1);
   EXPECT_LE(metrics.fractionOverFour, 0.001);
   EXPECT_LE(metrics.maxDifference, 4);
+}
+
+TGFX_TEST(TextureImageFilterTest, ScaledCropUsesRoundedDrawScale) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  constexpr int sourceWidth = 320;
+  constexpr int sourceHeight = 240;
+  constexpr float drawScale = 0.37f;
+  auto source = CountingImage::Make(MakeImage(MakeOpaqueMotif()));
+  ASSERT_TRUE(source != nullptr);
+
+  auto params = MakeTextureGrainParams(
+      18.0f, 18.0f, 0.001f, Point::Make(sourceWidth * 0.5f, sourceHeight * 0.5f), 3491, 1.0f, true);
+  auto filter = std::make_shared<TextureImageFilter>(params);
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_TRUE(filtered != nullptr);
+  EXPECT_EQ(offset, Point::Zero());
+
+  auto outputWidth =
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceWidth) * drawScale)));
+  auto outputHeight =
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceHeight) * drawScale)));
+  auto surface = Surface::Make(context, outputWidth, outputHeight);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->scale(drawScale, drawScale);
+  canvas->drawImage(filtered);
+  context->flush();
+
+  auto expectedScale =
+      std::max(std::ceil(static_cast<float>(sourceWidth) * drawScale) / sourceWidth,
+               std::ceil(static_cast<float>(sourceHeight) * drawScale) / sourceHeight);
+  EXPECT_GT(source->asFragmentProcessorCount(), 0);
+  EXPECT_FLOAT_EQ(source->lastDrawScale(), expectedScale);
 }
 
 TGFX_TEST(TextureImageFilterTest, MaxParametersComplexImageClipPair) {

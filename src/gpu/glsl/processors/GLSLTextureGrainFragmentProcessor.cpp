@@ -22,22 +22,24 @@
 namespace tgfx {
 
 PlacementPtr<TextureGrainFragmentProcessor> TextureGrainFragmentProcessor::Make(
-    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
-    PlacementPtr<FragmentProcessor> originalSource, PlacementPtr<FragmentProcessor> noise,
+    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> displacedSource,
+    PlacementPtr<FragmentProcessor> unshiftedSource, PlacementPtr<FragmentProcessor> noise,
     const TextureGrainParams& params, bool sourceAlphaOnly) {
-  if (allocator == nullptr || source == nullptr || noise == nullptr ||
-      params.preserveInputAlpha != (originalSource != nullptr)) {
+  if (allocator == nullptr || displacedSource == nullptr || noise == nullptr ||
+      params.preserveInputAlpha != (unshiftedSource != nullptr)) {
     return nullptr;
   }
   return allocator->make<GLSLTextureGrainFragmentProcessor>(
-      std::move(source), std::move(originalSource), std::move(noise), params, sourceAlphaOnly);
+      std::move(displacedSource), std::move(unshiftedSource), std::move(noise), params,
+      sourceAlphaOnly);
 }
 
 GLSLTextureGrainFragmentProcessor::GLSLTextureGrainFragmentProcessor(
-    PlacementPtr<FragmentProcessor> source, PlacementPtr<FragmentProcessor> originalSource,
-    PlacementPtr<FragmentProcessor> noise, const TextureGrainParams& params, bool sourceAlphaOnly)
-    : TextureGrainFragmentProcessor(std::move(source), std::move(originalSource), std::move(noise),
-                                    params, sourceAlphaOnly) {
+    PlacementPtr<FragmentProcessor> displacedSource,
+    PlacementPtr<FragmentProcessor> unshiftedSource, PlacementPtr<FragmentProcessor> noise,
+    const TextureGrainParams& params, bool sourceAlphaOnly)
+    : TextureGrainFragmentProcessor(std::move(displacedSource), std::move(unshiftedSource),
+                                    std::move(noise), params, sourceAlphaOnly) {
 }
 
 void GLSLTextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
@@ -63,9 +65,9 @@ void GLSLTextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
     return "(" + std::string(coord) + " + textureGrainChildOffset)";
   };
 
+  std::string displacedColor = "textureGrainDisplaced";
+  emitChild(0, &displacedColor, args, offsetCoord);
   if (!params.preserveInputAlpha) {
-    std::string displacedColor = "textureGrainDisplaced";
-    emitChild(0, &displacedColor, args, offsetCoord);
     if (sourceAlphaOnly) {
       fragBuilder->codeAppendf("%s = %s.a * %s;", args.outputColor.c_str(), displacedColor.c_str(),
                                args.inputColor.c_str());
@@ -78,16 +80,14 @@ void GLSLTextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
 
   // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
   // fragments instead of returning from main with an undefined fragment output.
-  // The original and displaced samples use separate child instances because emitting one child
+  // The displaced and unshifted samples use separate child instances because emitting one child
   // twice would re-declare its uniforms under the same mangled names.
-  std::string originalColor = "textureGrainOriginal";
-  emitChild(0, &originalColor, args);
-  std::string displacedColor = "textureGrainDisplaced";
-  emitChild(1, &displacedColor, args, offsetCoord);
+  std::string unshiftedColor = "textureGrainUnshifted";
+  emitChild(1, &unshiftedColor, args);
   fragBuilder->codeAppendf("vec4 textureGrainClipped = %s * %s.a + %s * (1.0 - %s.a);",
-                           displacedColor.c_str(), originalColor.c_str(), originalColor.c_str(),
+                           displacedColor.c_str(), unshiftedColor.c_str(), unshiftedColor.c_str(),
                            displacedColor.c_str());
-  fragBuilder->codeAppendf("textureGrainClipped.a = %s.a;", originalColor.c_str());
+  fragBuilder->codeAppendf("textureGrainClipped.a = %s.a;", unshiftedColor.c_str());
   fragBuilder->codeAppend(
       "textureGrainClipped.rgb = "
       "min(textureGrainClipped.rgb, vec3(textureGrainClipped.a));");
@@ -105,9 +105,13 @@ void GLSLTextureGrainFragmentProcessor::onSetData(UniformData*,
   auto radiusSource = params.radius * params.pixelsPerLocalUnit;
   fragmentUniformData->setData("TextureGrainRadius", radiusSource);
 
-  auto sourceProcessor = childProcessor(0);
-  DEBUG_ASSERT(sourceProcessor->numCoordTransforms() == 1);
-  auto matrix = sourceProcessor->coordTransform(0)->getTotalMatrix();
+  auto displacedProcessor = childProcessor(0);
+  DEBUG_ASSERT(displacedProcessor->numCoordTransforms() == 1);
+  auto matrix = displacedProcessor->coordTransform(0)->getTotalMatrix();
+  if (params.preserveInputAlpha) {
+    DEBUG_ASSERT(childProcessor(1)->numCoordTransforms() == 1);
+    DEBUG_ASSERT(childProcessor(1)->coordTransform(0)->getTotalMatrix() == matrix);
+  }
   Point points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
   matrix.mapPoints(points, 3);
   float offsetX[2] = {points[1].x - points[0].x, points[1].y - points[0].y};

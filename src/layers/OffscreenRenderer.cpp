@@ -70,8 +70,8 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
   auto imageClip = density.mapRect(*inputBounds);
   imageClip.roundOut();
 
-  // Compute the scaled logical content size used by geometry-anchored filters. Its origin is mapped
-  // to the actual input image origin after rendering so clipping and tiling cannot reset the phase.
+  // Compute the scaled content bounds used by geometry-anchored filters. The renderer maps them into
+  // the actual input image coordinate system so clipping and tiling cannot reset the phase.
   auto contentBounds = layer->getScaledContentBounds(density.getMaxScale());
 
   OffscreenResult result;

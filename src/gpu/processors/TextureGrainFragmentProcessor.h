@@ -26,8 +26,8 @@ namespace tgfx {
 class TextureGrainFragmentProcessor : public FragmentProcessor {
  public:
   static PlacementPtr<TextureGrainFragmentProcessor> Make(
-      BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
-      PlacementPtr<FragmentProcessor> originalSource, PlacementPtr<FragmentProcessor> noise,
+      BlockAllocator* allocator, PlacementPtr<FragmentProcessor> displacedSource,
+      PlacementPtr<FragmentProcessor> unshiftedSource, PlacementPtr<FragmentProcessor> noise,
       const TextureGrainParams& params, bool sourceAlphaOnly);
 
   std::string name() const override {
@@ -39,8 +39,8 @@ class TextureGrainFragmentProcessor : public FragmentProcessor {
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
-  TextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
-                                PlacementPtr<FragmentProcessor> originalSource,
+  TextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> displacedSource,
+                                PlacementPtr<FragmentProcessor> unshiftedSource,
                                 PlacementPtr<FragmentProcessor> noise,
                                 const TextureGrainParams& params, bool sourceAlphaOnly);
 

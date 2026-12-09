@@ -47,7 +47,6 @@
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/GlassStyle.h"
 #include "tgfx/layers/vectors/FillStyle.h"
-#include "tgfx/layers/vectors/Rectangle.h"
 #include "tgfx/layers/vectors/SolidColor.h"
 #include "utils/Baseline.h"
 #include "utils/TestUtils.h"
@@ -72,37 +71,6 @@ struct DiffMetrics {
   double mean = 0.0;
   int max = 0;
   double fractionOverFour = 0.0;
-};
-
-class FilterContentVectorLayer : public VectorLayer {
- public:
-  static std::shared_ptr<FilterContentVectorLayer> Make() {
-    return std::shared_ptr<FilterContentVectorLayer>(new FilterContentVectorLayer());
-  }
-
-  std::optional<Size> filterContentSize() const {
-    return _filterContentSize;
-  }
-
-  void setFilterContentSize(const std::optional<Size>& value) {
-    if (value && (!std::isfinite(value->width) || !std::isfinite(value->height) ||
-                  value->width <= 0.0f || value->height <= 0.0f)) {
-      return;
-    }
-    if (_filterContentSize == value) {
-      return;
-    }
-    _filterContentSize = value;
-    invalidateContent();
-  }
-
- protected:
-  std::optional<Size> onGetFilterContentSize() const override {
-    return _filterContentSize;
-  }
-
- private:
-  std::optional<Size> _filterContentSize = std::nullopt;
 };
 
 DiffMetrics CompareScenes(const RenderedScene& first, const RenderedScene& second) {
@@ -662,135 +630,6 @@ TGFX_TEST(TextureLayerIntegrationTest, PublicFilterContract) {
   EXPECT_TRUE(TextureFilter::Make(10.0f, std::numeric_limits<float>::infinity(), 4.0f) == nullptr);
   EXPECT_TRUE(TextureFilter::Make(10.0f, 10.0f, std::numeric_limits<float>::quiet_NaN()) ==
               nullptr);
-}
-
-TGFX_TEST(TextureLayerIntegrationTest, FilterContentSizeDrivesSampling) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  constexpr float ContentWidth = 90.0f;
-  constexpr float ContentHeight = 70.0f;
-  const auto makeLayer = [&](const std::optional<Size>& filterContentSize) {
-    auto layer = FilterContentVectorLayer::Make();
-    auto rectangle = Rectangle::Make();
-    rectangle->setSize({ContentWidth, ContentHeight});
-    layer->setContents(
-        {rectangle, FillStyle::Make(SolidColor::Make(Color::FromRGBA(40, 120, 210)))});
-    layer->setMatrix(Matrix::MakeTrans(80.0f, 60.0f));
-    layer->setFilterContentSize(filterContentSize);
-    layer->setFilters({TextureFilter::Make(16.0f, 12.0f, 8.0f, 3491, false)});
-    return layer;
-  };
-  const auto render = [&](RenderMode mode, const std::optional<Size>& filterContentSize) {
-    auto surface = Surface::Make(context, 320, 240);
-    if (surface == nullptr) {
-      return RenderedScene{};
-    }
-    DisplayList displayList;
-    displayList.setRenderMode(mode);
-    displayList.setBackgroundColor(Color::White());
-    if (mode == RenderMode::Tiled) {
-      displayList.setTileSize(128);
-    }
-    auto layer = makeLayer(filterContentSize);
-    displayList.root()->addChild(layer);
-    displayList.render(surface.get());
-    return ReadScene(surface);
-  };
-
-  // The same rendered content produces identical sampling without an explicit filter content size.
-  // The explicit-size renders therefore exercise the producer contract rather than incidental
-  // fixture variation.
-  auto compactSize = Size::Make(120.0f, 80.0f);
-  auto wideSize = Size::Make(240.0f, 80.0f);
-  for (const auto mode : {RenderMode::Direct, RenderMode::Partial, RenderMode::Tiled}) {
-    SCOPED_TRACE(static_cast<int>(mode));
-    auto unanchored = render(mode, std::nullopt);
-    auto repeated = render(mode, std::nullopt);
-    ASSERT_TRUE(HasRenderedContent(unanchored));
-    EXPECT_EQ(CompareScenes(unanchored, repeated).max, 0);
-
-    auto compact = render(mode, compactSize);
-    auto wide = render(mode, wideSize);
-    ASSERT_TRUE(HasRenderedContent(compact));
-    ASSERT_TRUE(HasRenderedContent(wide));
-    EXPECT_GT(CompareScenes(compact, wide).mean, 0.001);
-
-    auto invalid = render(mode, Size::Make(0.0f, 20.0f));
-    EXPECT_EQ(CompareScenes(unanchored, invalid).max, 0);
-    auto cleared = render(mode, std::nullopt);
-    EXPECT_EQ(CompareScenes(unanchored, cleared).max, 0);
-  }
-
-  auto contractLayer = makeLayer(compactSize);
-  contractLayer->setFilterContentSize(Size::Make(0.0f, 20.0f));
-  ASSERT_TRUE(contractLayer->filterContentSize().has_value());
-  EXPECT_EQ(*contractLayer->filterContentSize(), compactSize);
-  contractLayer->setFilterContentSize(std::nullopt);
-  EXPECT_FALSE(contractLayer->filterContentSize().has_value());
-
-  auto cachedLayer = makeLayer(compactSize);
-  auto surface = Surface::Make(context, 320, 240);
-  ASSERT_TRUE(surface != nullptr);
-  DisplayList displayList;
-  displayList.setBackgroundColor(Color::White());
-  displayList.setSubtreeCacheMaxSize(1024);
-  displayList.root()->addChild(cachedLayer);
-  displayList.render(surface.get());
-  // A second unchanged frame establishes the cache that the size mutation must invalidate.
-  displayList.render(surface.get());
-  auto cachedCompact = ReadScene(surface);
-  ASSERT_TRUE(HasRenderedContent(cachedCompact));
-  cachedLayer->setFilterContentSize(wideSize);
-  displayList.render(surface.get());
-  auto cachedWide = ReadScene(surface);
-  auto freshWide = render(RenderMode::Direct, wideSize);
-  ASSERT_TRUE(HasRenderedContent(cachedWide));
-  ASSERT_TRUE(HasRenderedContent(freshWide));
-  EXPECT_GT(CompareScenes(cachedCompact, cachedWide).mean, 0.001);
-  EXPECT_EQ(CompareScenes(cachedWide, freshWide).max, 0);
-}
-
-TGFX_TEST(TextureLayerIntegrationTest, TextLayerLayoutSizeDrivesSampling) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  auto typeface = MakeTypeface("resources/font/NotoSansSC-Regular.otf");
-  ASSERT_NE(typeface, nullptr);
-  auto font = Font(typeface, 52.0f);
-
-  auto render = [&](float width, Rect* glyphBounds) {
-    auto surface = Surface::Make(context, 520, 520);
-    if (surface == nullptr) {
-      return RenderedScene{};
-    }
-    auto layer = TextLayer::Make();
-    layer->setText("Texture");
-    layer->setTextColor(Color::FromRGBA(40, 120, 210));
-    layer->setFont(font);
-    layer->setWidth(width);
-    layer->setHeight(80.0f);
-    layer->setTextAlign(TextAlign::Start);
-    layer->setMatrix(Matrix::MakeTrans(40.0f, 120.0f));
-    *glyphBounds = layer->getBounds();
-    layer->setFilters({TextureFilter::Make(16.0f, 12.0f, 8.0f, 3491, false)});
-
-    DisplayList displayList;
-    displayList.setBackgroundColor(Color::White());
-    displayList.root()->addChild(layer);
-    displayList.render(surface.get());
-    return ReadScene(surface);
-  };
-
-  Rect compactBounds = {};
-  Rect wideBounds = {};
-  auto compact = render(200.0f, &compactBounds);
-  auto wide = render(400.0f, &wideBounds);
-  ASSERT_TRUE(HasRenderedContent(compact));
-  ASSERT_TRUE(HasRenderedContent(wide));
-  EXPECT_EQ(compactBounds, wideBounds);
-  EXPECT_GT(CompareScenes(compact, wide).max, 4);
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, LayerTypeCompatibility) {

@@ -76,7 +76,6 @@ static bool IsInvertedMaskType(LayerMaskType type) {
 // The minimum size (longest edge) for subtree cache. This prevents creating excessively small
 // mipmap levels that would be inefficient to cache.
 static constexpr int SUBTREE_CACHE_MIN_SIZE = 32;
-static constexpr float TextureFilterSourcePadding = 3.0f;
 static std::atomic_bool AllowsEdgeAntialiasing = true;
 static std::atomic_bool AllowsGroupOpacity = false;
 
@@ -1052,10 +1051,6 @@ std::optional<StyledShape> Layer::onGetContentShape() {
   return std::nullopt;
 }
 
-std::optional<Size> Layer::onGetFilterContentSize() const {
-  return std::nullopt;
-}
-
 void Layer::onAttachToRoot(RootLayer* rootLayer) {
   _root = rootLayer;
   for (auto& child : _children) {
@@ -1157,31 +1152,17 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 }
 
 Rect Layer::getScaledContentBounds(float scale) {
-  auto contentSize = onGetFilterContentSize();
-  if (!contentSize) {
-    auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
-    layerBounds.scale(scale, scale);
-    return layerBounds;
-  }
-  // Explicit filter content sizes define the anchor independently of rendered content bounds.
-  // Renderers translate the zero-origin rectangle into the actual input image coordinate system.
-  return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
+  auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
+  layerBounds.scale(scale, scale);
+  return layerBounds;
 }
 
 Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
   auto bounds = srcRect;
-  auto hasBackgroundSource = hasOwnBackgroundStyle(1.0f);
   for (size_t index = _filters.size(); index > 0; --index) {
     const auto& filter = _filters[index - 1];
     DEBUG_ASSERT(filter != nullptr);
-    bounds = filter->filterBounds(bounds, contentScale, MapDirection::Reverse);
-    // The texture filter reserves three texels for interpolation of a raster input. Its source may
-    // itself be another filtered image or a background-sourced style, so reserve the same guard
-    // again for that source preparation pass.
-    if (Types::Get(filter.get()) == Types::LayerFilterType::TextureFilter &&
-        (index > 1 || hasBackgroundSource)) {
-      bounds.outset(TextureFilterSourcePadding, TextureFilterSourcePadding);
-    }
+    bounds = filter->onFilterInputBounds(bounds, contentScale, index > 1);
   }
   return bounds;
 }
