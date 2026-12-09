@@ -920,6 +920,7 @@ namespace tgfx {
 #define GL_TIMEOUT_IGNORED 0xFFFFFFFFFFFFFFFFull
 #define GL_ALREADY_SIGNALED 0x911A
 #define GL_CONDITION_SATISFIED 0x911C
+#define GL_WAIT_FAILED 0x911D
 
 #endif
 }  // namespace tgfx

@@ -179,19 +179,24 @@ class Context {
 
   /**
    * Submits a Recording with an optional notification of its GPU execution result. A nonempty
-   * completion callback is currently supported only on Metal. Other backends reject the call with
-   * false and no callback, clear the semaphore output, and leave pending batches unsubmitted. An
-   * empty callback behaves the same as the overload without a callback.
+   * callback is supported by all current backends. A backend that cannot report the result
+   * rejects the call with false, clears the semaphore output, and leaves pending batches
+   * unsubmitted. An empty callback behaves the same as the overload without a callback.
    *
    * A nonempty callback is invoked exactly once if the target command buffer is submitted, even
    * if GPU execution fails. It reports only the target command buffer, not earlier batches. If the
    * target is not submitted, the call returns false and the callback is not invoked.
    *
-   * The callback runs on a Metal completion thread and may run before submit() returns. Do not
-   * read the semaphore output from the callback before submit() returns. Do not access this
+   * Metal and WebGPU deliver the callback from a backend completion thread, which may run before
+   * submit() returns. Vulkan and D3D12 deliver it from a queue-owned completion thread. OpenGL and
+   * WebGL can only observe completion on the thread that owns the context, so the callback runs
+   * there during a later submit() or waitUntilCompleted(); it is not instantaneous.
+   *
+   * Do not read the semaphore output from the callback before submit() returns. Do not access this
    * Context, lock or destroy its Device, or wait for GPU work on the same queue in the callback.
    * Dispatch work that needs the Context to the thread that locks it. The callback does not
-   * change semaphore ownership, and the semaphore may not be signaled if execution fails.
+   * change semaphore ownership, and the semaphore may not be signaled if execution fails. A
+   * callback still pending when the Device is destroyed may be dropped.
    *
    * @param recording The target recording, which also submits earlier pending batches in order.
    * @param syncCpu Whether to wait for submitted work to complete before returning.
