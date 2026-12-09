@@ -54,6 +54,10 @@ static constexpr double BUDGET_MS_PER_FOOTPRINT = 0.3;
 static constexpr double BUDGET_RT_PER_FOOTPRINT = 14.0;
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
+// TEMP: how a masked layer is judged for the tile backdrop. 0 keeps every mask unreadable (the
+// original rule), 1 treats a contour mask as a plain clip it is drawn with, 2 ignores masks
+// altogether: the performance upper bound, which reads a backdrop the mask may have altered.
+static constexpr int TILE_BACKDROP_MASK_MODE = 2;
 
 static bool captureCullingEnabledForTests = true;
 
@@ -2094,7 +2098,19 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
     } else if (!layer->_filters.empty()) {
       offscreen = TileBackdropOffscreen::Filter;
     } else if (layer->hasValidMask()) {
-      offscreen = TileBackdropOffscreen::Mask;
+      auto maskType = static_cast<LayerMaskType>(layer->bitFields.maskType);
+      auto maskedReadable =
+          TILE_BACKDROP_MASK_MODE >= 2 ||
+          (TILE_BACKDROP_MASK_MODE == 1 &&
+           (maskType == LayerMaskType::Contour || maskType == LayerMaskType::ContourInverted));
+      if (TilePerformanceLog::Enabled()) {
+        TilePerformanceLog::LogBackdropMask(layer->name().c_str(), static_cast<int>(maskType),
+                                            maskedReadable, layer->renderBounds.width(),
+                                            layer->renderBounds.height());
+      }
+      if (!maskedReadable) {
+        offscreen = TileBackdropOffscreen::Mask;
+      }
     }
   }
   for (const auto& style : layer->_layerStyles) {

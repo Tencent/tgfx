@@ -161,6 +161,18 @@ class TilePerformanceLog {
                                       float height);
 
   /**
+   * Appends a [TileBackdropMask] line the first time a frame meets a masked layer, so the mask types
+   * a document uses can be checked against the rule that decides whether the tile path may read.
+   * @param name the masked layer's name.
+   * @param maskType its LayerMaskType value: 0 alpha, 1 contour, 2 luminance, 3-5 the inverted ones.
+   * @param readable whether the tile path is allowed to read through this mask.
+   * @param width the width of its render bounds, in global coordinates.
+   * @param height the height of its render bounds, in global coordinates.
+   */
+  static void LogBackdropMask(const char* name, int maskType, bool readable, float width,
+                              float height);
+
+  /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
    * frame is active.
    * @param info the environment of the frame.
