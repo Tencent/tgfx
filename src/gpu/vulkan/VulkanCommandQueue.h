@@ -84,7 +84,7 @@ class VulkanCommandQueue : public CommandQueue {
 
  private:
   bool supportsRecordingCompletion() const override {
-    return true;
+    return waitForTimelineSemaphores != nullptr;
   }
 
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
@@ -113,6 +113,7 @@ class VulkanCommandQueue : public CommandQueue {
 
   // Waits on a dedicated timeline semaphore signalled by the target submission. The semaphore is
   // CPU-waitable, so delivery does not depend on the context thread polling.
+  PFN_vkWaitSemaphoresKHR waitForTimelineSemaphores = nullptr;
   CompletionWatcher completionWatcher;
 };
 

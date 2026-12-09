@@ -334,6 +334,15 @@ CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
   if (!completion || result == SubmitResult::Failed) {
     return result;
   }
+  if (result == SubmitResult::SubmittedWithoutOutputs) {
+    // A failed frame Signal can leave the fence value unreachable on a live device. Fence retries
+    // are for retiring resources, not for publishing this recording's outputs.
+    RecordingCompletionResult error = {};
+    error.errorDomain = "D3D12";
+    error.errorMessage = "D3D12 submission outputs are unavailable.";
+    completion(std::move(error));
+    return result;
+  }
   auto fence = gpu->frameFence();
   auto device = gpu->device();
   auto value = gpu->lastSignalledFenceValue();

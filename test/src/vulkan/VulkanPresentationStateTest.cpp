@@ -17,12 +17,16 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <utility>
 #include "gpu/vulkan/VulkanCommandQueue.h"
 #include "gpu/vulkan/VulkanGPU.h"
 #include "gpu/vulkan/VulkanPresentationState.h"
 #include "gpu/vulkan/VulkanSemaphore.h"
 #include "gpu/vulkan/VulkanTexture.h"
+#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Surface.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -251,5 +255,90 @@ TGFX_TEST(VulkanPresentationStateTest, DiscardedAcquireWaitsForFence) {
   EXPECT_TRUE(AcquireFenceWasWaited);
   EXPECT_TRUE(*outOfDate);
 }
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+namespace {
+struct CountVulkanRecordingResults {
+  void operator()(RecordingCompletionResult) const {
+    ++*calls;
+  }
+
+  std::shared_ptr<std::atomic<int>> calls;
+};
+}  // namespace
+
+static VKAPI_ATTR VkResult VKAPI_CALL RejectCompletionSemaphore(VkDevice,
+                                                                const VkSemaphoreCreateInfo*,
+                                                                const VkAllocationCallbacks*,
+                                                                VkSemaphore*) {
+  return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+TGFX_TEST(VulkanPresentationStateTest, CompletionSemaphoreFailureDiscardsSubmission) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = static_cast<VulkanCommandQueue*>(gpu->queue());
+  if (!queue->supportsRecordingCompletion()) {
+    GTEST_SKIP() << "Timeline semaphore waits not available";
+  }
+  queue->waitUntilCompleted();
+  auto texture = gpu->createTexture(
+      {16, 16, PixelFormat::RGBA_8888, false, 1, TextureUsage::RENDER_ATTACHMENT});
+  ASSERT_NE(texture, nullptr);
+  auto commands = RecordClear(gpu, texture);
+  ASSERT_NE(commands, nullptr);
+  auto signal = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  ASSERT_NE(signal, nullptr);
+  auto outOfDate = std::make_shared<bool>(false);
+  queue->scheduleAcquireWait({}, outOfDate);
+
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  auto createSemaphore = vkCreateSemaphore;
+  vkCreateSemaphore = RejectCompletionSemaphore;
+  auto result =
+      queue->submitWithCompletion(std::move(commands), CountVulkanRecordingResults{calls});
+  vkCreateSemaphore = createSemaphore;
+  EXPECT_EQ(result, CommandQueue::SubmitResult::Failed);
+  EXPECT_TRUE(*outOfDate);
+  EXPECT_TRUE(queue->pendingPresents.empty());
+  EXPECT_EQ(queue->pendingSignalSemaphore, nullptr);
+  EXPECT_EQ(calls->load(), 0);
+
+  auto next = RecordClear(gpu, texture);
+  ASSERT_NE(next, nullptr);
+  EXPECT_EQ(queue->submit(std::move(next)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  EXPECT_EQ(signal->signalValue(), 0u);
+  EXPECT_EQ(calls->load(), 0);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, MissingTimelineWaitRejectsBeforeSubmittingEarlierBatches) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto queue = static_cast<VulkanCommandQueue*>(context->gpu()->queue());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto earlier = context->flush();
+  ASSERT_NE(earlier, nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto target = context->flush();
+  ASSERT_NE(target, nullptr);
+
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  BackendSemaphore signal = {};
+  auto wait = std::exchange(queue->waitForTimelineSemaphores, nullptr);
+  auto submitted =
+      context->submit(std::move(target), false, &signal, CountVulkanRecordingResults{calls});
+  queue->waitForTimelineSemaphores = wait;
+  EXPECT_FALSE(submitted);
+  EXPECT_FALSE(signal.isInitialized());
+  EXPECT_TRUE(context->submit(std::move(earlier), true));
+  EXPECT_EQ(calls->load(), 0);
+}
+#endif
 
 }  // namespace tgfx
