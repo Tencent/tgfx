@@ -63,6 +63,8 @@ struct TileBackdropRejectInfo {
   int depth = 0;
   /** The layer that created the offscreen, empty when the rejection involves no offscreen. */
   const char* ownerName = "";
+  /** How many layers on the path paint through an offscreen, so a nested one shows more than 1. */
+  int chain = 0;
   /** Whether the rejected layer is the one that created the offscreen. */
   bool onOwner = false;
   /** Whether that owner has a descendant background style, so its capture reads the offscreen. */

@@ -238,11 +238,12 @@ void TilePerformanceLog::LogBackdropReject(const Layer* layer, const TileBackdro
   }
   frame.loggedRejectLayer = layer;
   LOGI(
-      "[TileBackdropReject] f=%llu reason=%s layer=%s depth=%d owner=%s onOwner=%d "
+      "[TileBackdropReject] f=%llu reason=%s layer=%s depth=%d owner=%s onOwner=%d chain=%d "
       "needsSurface=%d stype=%d type=%d size=%.0fx%.0f",
       static_cast<unsigned long long>(frame.index), info.reason, info.layerName, info.depth,
-      info.ownerName, info.onOwner ? 1 : 0, info.ownerNeedsSurface ? 1 : 0, info.styleType,
-      info.maskType, static_cast<double>(info.width), static_cast<double>(info.height));
+      info.ownerName, info.onOwner ? 1 : 0, info.chain, info.ownerNeedsSurface ? 1 : 0,
+      info.styleType, info.maskType, static_cast<double>(info.width),
+      static_cast<double>(info.height));
 }
 
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {

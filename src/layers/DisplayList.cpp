@@ -2041,7 +2041,7 @@ DisplayList::TileBackdropVerdict DisplayList::tileBackdropVerdict(const DrawTask
   globalRect.roundOut();
   std::vector<Rect> drawnBounds = {};
   collectTileBackdropVerdict(_root.get(), globalRect, 1.0f, rasterScale,
-                             TileBackdropOffscreen::None, nullptr, 0, &drawnBounds, &verdict);
+                             TileBackdropOffscreen::None, nullptr, 0, 0, &drawnBounds, &verdict);
   return verdict;
 }
 
@@ -2057,7 +2057,8 @@ bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
 void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRect,
                                              float parentAlpha, float scale,
                                              TileBackdropOffscreen offscreen, Layer* offscreenOwner,
-                                             int depth, std::vector<Rect>* drawnBounds,
+                                             int offscreenChain, int depth,
+                                             std::vector<Rect>* drawnBounds,
                                              TileBackdropVerdict* verdict) const {
   if (verdict->outside || verdict->overlap || verdict->offscreen != TileBackdropOffscreen::None) {
     return;
@@ -2075,41 +2076,46 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
       isRoot ? scale : scale * layer->getMatrixWithScrollRect().asMatrix().getMaxScale();
   const auto blendMode =
       isRoot ? BlendMode::SrcOver : static_cast<BlendMode>(layer->bitFields.blendMode);
-  if (offscreen == TileBackdropOffscreen::None) {
-    if (!isRoot && !layer->bitFields.matrix3DIsAffine) {
-      offscreen = TileBackdropOffscreen::Perspective;
-    } else if (layer->canPreserve3D()) {
-      offscreen = TileBackdropOffscreen::ThreeD;
-    } else if (blendMode != BlendMode::SrcOver) {
-      offscreen = TileBackdropOffscreen::BlendMode;
-    } else if (layer->bitFields.hasBlendMode && !layer->shouldPassThroughBackground(blendMode)) {
-      // A blend-mode subtree stays on the tile when its layers pass the background through, so only
-      // the ones that cannot put their children on the tile make the styles below read offscreen.
-      offscreen = TileBackdropOffscreen::BlendSubtree;
-      if (TilePerformanceLog::Enabled()) {
-        TilePerformanceLog::LogBackdropBlendSubtree(
-            layer->name().c_str(), depth, static_cast<int>(blendMode),
-            layer->bitFields.passThroughBackground, false, layer->renderBounds.width(),
-            layer->renderBounds.height());
-      }
-    } else if (!layer->bitFields.passThroughBackground) {
-      offscreen = TileBackdropOffscreen::NoPassThrough;
-    } else if (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) {
-      offscreen = TileBackdropOffscreen::GroupOpacity;
-    } else if (!layer->_filters.empty()) {
-      offscreen = TileBackdropOffscreen::Filter;
-    } else if (layer->hasValidMask()) {
-      auto maskType = static_cast<LayerMaskType>(layer->bitFields.maskType);
-      auto maskedReadable =
-          TILE_BACKDROP_MASK_MODE >= 2 ||
-          (TILE_BACKDROP_MASK_MODE == 1 &&
-           (maskType == LayerMaskType::Contour || maskType == LayerMaskType::ContourInverted));
-      if (!maskedReadable) {
-        offscreen = TileBackdropOffscreen::Mask;
-      }
+  // Every layer that paints through an offscreen is counted, but only the first one on the path
+  // changes what the styles below can read: a nested offscreen hides the pixels its parent already
+  // drew just as much as the parent hides the tile's.
+  TileBackdropOffscreen ownOffscreen = TileBackdropOffscreen::None;
+  if (!isRoot && !layer->bitFields.matrix3DIsAffine) {
+    ownOffscreen = TileBackdropOffscreen::Perspective;
+  } else if (layer->canPreserve3D()) {
+    ownOffscreen = TileBackdropOffscreen::ThreeD;
+  } else if (blendMode != BlendMode::SrcOver) {
+    ownOffscreen = TileBackdropOffscreen::BlendMode;
+  } else if (layer->bitFields.hasBlendMode && !layer->shouldPassThroughBackground(blendMode)) {
+    // A blend-mode subtree stays on the tile when its layers pass the background through, so only
+    // the ones that cannot put their children on the tile make the styles below read offscreen.
+    ownOffscreen = TileBackdropOffscreen::BlendSubtree;
+    if (TilePerformanceLog::Enabled() && offscreen == TileBackdropOffscreen::None) {
+      TilePerformanceLog::LogBackdropBlendSubtree(
+          layer->name().c_str(), depth, static_cast<int>(blendMode),
+          layer->bitFields.passThroughBackground, false, layer->renderBounds.width(),
+          layer->renderBounds.height());
     }
-    // The first offscreen on this path owns every style drawn through it.
-    if (offscreen != TileBackdropOffscreen::None) {
+  } else if (!layer->bitFields.passThroughBackground) {
+    ownOffscreen = TileBackdropOffscreen::NoPassThrough;
+  } else if (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) {
+    ownOffscreen = TileBackdropOffscreen::GroupOpacity;
+  } else if (!layer->_filters.empty()) {
+    ownOffscreen = TileBackdropOffscreen::Filter;
+  } else if (layer->hasValidMask()) {
+    auto maskType = static_cast<LayerMaskType>(layer->bitFields.maskType);
+    auto maskedReadable =
+        TILE_BACKDROP_MASK_MODE >= 2 ||
+        (TILE_BACKDROP_MASK_MODE == 1 &&
+         (maskType == LayerMaskType::Contour || maskType == LayerMaskType::ContourInverted));
+    if (!maskedReadable) {
+      ownOffscreen = TileBackdropOffscreen::Mask;
+    }
+  }
+  if (ownOffscreen != TileBackdropOffscreen::None) {
+    ++offscreenChain;
+    if (offscreen == TileBackdropOffscreen::None) {
+      offscreen = ownOffscreen;
       offscreenOwner = layer;
     }
   }
@@ -2121,12 +2127,12 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
     verdict->needed = true;
     if (offscreen != TileBackdropOffscreen::None) {
       verdict->offscreen = offscreen;
-      logTileBackdropReject(layer, offscreenOwner, offscreen, style.get(), depth);
+      logTileBackdropReject(layer, offscreenOwner, offscreenChain, offscreen, style.get(), depth);
       return;
     }
     if (style->position() != LayerStylePosition::Below) {
       verdict->offscreen = TileBackdropOffscreen::Position;
-      logTileBackdropReject(layer, nullptr, TileBackdropOffscreen::Position, style.get(), depth);
+      logTileBackdropReject(layer, nullptr, 0, TileBackdropOffscreen::Position, style.get(), depth);
       return;
     }
     float overshoot = 0.0f;
@@ -2145,7 +2151,7 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
   }
   for (const auto& child : layer->_children) {
     collectTileBackdropVerdict(child.get(), globalRect, alpha, layerScale, offscreen,
-                               offscreenOwner, depth + 1, drawnBounds, verdict);
+                               offscreenOwner, offscreenChain, depth + 1, drawnBounds, verdict);
     if (verdict->outside || verdict->overlap || verdict->offscreen != TileBackdropOffscreen::None) {
       return;
     }
@@ -2160,7 +2166,7 @@ const char* DisplayList::TileBackdropReasonName(TileBackdropOffscreen reason) {
   return ReasonNames[static_cast<int>(reason)];
 }
 
-void DisplayList::logTileBackdropReject(Layer* layer, Layer* offscreenOwner,
+void DisplayList::logTileBackdropReject(Layer* layer, Layer* offscreenOwner, int offscreenChain,
                                         TileBackdropOffscreen reason, const LayerStyle* style,
                                         int depth) const {
   if (!TilePerformanceLog::Enabled()) {
@@ -2171,6 +2177,7 @@ void DisplayList::logTileBackdropReject(Layer* layer, Layer* offscreenOwner,
   info.layerName = layer->name().c_str();
   info.depth = depth;
   info.ownerName = offscreenOwner != nullptr ? offscreenOwner->name().c_str() : "";
+  info.chain = offscreenChain;
   info.onOwner = offscreenOwner == layer;
   info.ownerNeedsSurface =
       offscreenOwner != nullptr && offscreenOwner->hasDescendantBackgroundStyle(1.0f);
