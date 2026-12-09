@@ -19,11 +19,11 @@
 #pragma once
 
 #include <deque>
-#include "gpu/opengl/GLUtil.h"
 #include "tgfx/gpu/CommandQueue.h"
 
 namespace tgfx {
 class GLGPU;
+class GLSemaphore;
 
 class GLCommandQueue : public CommandQueue {
  public:
@@ -47,19 +47,14 @@ class GLCommandQueue : public CommandQueue {
   void waitUntilCompleted() override;
 
  private:
-  bool supportsRecordingCompletion() const override {
-    return true;
-  }
-
+  bool supportsRecordingCompletion() const override;
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
                                     RecordingCompletion completion) override;
-
-  // OpenGL can only observe fence completion on the thread that owns the context, so callbacks are
-  // delivered there during a later submit() or waitUntilCompleted().
+  std::shared_ptr<GLSemaphore> makeFence();
   void pollCompletions();
 
   struct PendingCompletion {
-    void* sync = nullptr;
+    std::shared_ptr<GLSemaphore> fence = nullptr;
     RecordingCompletion completion = {};
   };
 
