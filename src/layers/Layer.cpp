@@ -19,7 +19,6 @@
 #include "tgfx/layers/Layer.h"
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <string>
 #include <unordered_map>
@@ -46,7 +45,6 @@
 #include "layers/RegionTransformer.h"
 #include "layers/RootLayer.h"
 #include "layers/SubtreeCache.h"
-#include "layers/TilePerformanceLog.h"
 #include "layers/contents/LayerContent.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -1195,24 +1193,12 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
                      (alpha < 1.0f && bitFields.allowsGroupOpacity) ||
                      (!_filters.empty() && !args.excludeEffects) || needsMaskFilter;
   }
-  const auto probeStart = std::chrono::steady_clock::now();
   if (needsOffscreen) {
     // Content and children are rendered together in an offscreen buffer.
     drawOffscreen(args, canvas, alpha, blendMode, maskFilter);
   } else {
     // Content and children are rendered independently.
     drawDirectly(args, canvas, alpha);
-  }
-  if (TilePerformanceLog::Enabled()) {
-    const auto layerMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probeStart)
-            .count();
-    if (layerMs >= 2.0) {
-      auto* capturer =
-          args.backgroundHandler != nullptr ? args.backgroundHandler->asCapturer() : nullptr;
-      TilePerformanceLog::LogSlowLayer(name().c_str(), layerMs, capturer != nullptr,
-                                       renderBounds.width(), renderBounds.height());
-    }
   }
   return true;
 }
@@ -1624,7 +1610,6 @@ std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipB
 }
 
 void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
-  const auto sourceStart = std::chrono::steady_clock::now();
   // Capture and consume passes share the same per-layer LayerStyleSource via the active handler,
   // so the content, contour and geometry intermediate renders happen once per snapshot map
   // instead of once per pass.
@@ -1643,21 +1628,7 @@ void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
       sourcePtr = ownedSource.get();
     }
   }
-  const auto contentStart = std::chrono::steady_clock::now();
   drawContents(args, canvas, alpha, sourcePtr);
-  if (TilePerformanceLog::Enabled()) {
-    const auto now = std::chrono::steady_clock::now();
-    const auto totalMs = std::chrono::duration<double, std::milli>(now - sourceStart).count();
-    if (totalMs >= 2.0) {
-      auto* capturer =
-          args.backgroundHandler != nullptr ? args.backgroundHandler->asCapturer() : nullptr;
-      TilePerformanceLog::LogSlowLayerSplit(
-          name().c_str(),
-          std::chrono::duration<double, std::milli>(contentStart - sourceStart).count(),
-          std::chrono::duration<double, std::milli>(now - contentStart).count(),
-          capturer != nullptr);
-    }
-  }
 }
 
 void Layer::drawContents(const DrawArgs& args, Canvas* canvas, float alpha,
@@ -1956,19 +1927,9 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
   // way: making getGeometrySource() depend on the bucket would silently change both.
-  const auto sourceStart = std::chrono::steady_clock::now();
-  const bool sourceInCapture =
-      args.backgroundHandler != nullptr && args.backgroundHandler->asCapturer() != nullptr;
-  double geometryMs = 0.0;
-  double contourMs = 0.0;
-  double contentMs = 0.0;
   std::shared_ptr<GeometryInputSource> geometrySource = nullptr;
   if (layerUsesGeometry) {
-    const auto geometryStart = std::chrono::steady_clock::now();
     geometrySource = getGeometrySource(drawArgs, contentScale);
-    geometryMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - geometryStart)
-            .count();
   }
 
   for (int i = 0; i < 2; i++) {
@@ -1981,11 +1942,7 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
     bool allContourMatch = false;
     if (needContour[i]) {
-      const auto contourStart = std::chrono::steady_clock::now();
       auto contourSource = getContentContourSource(drawArgs, contentScale, &allContourMatch);
-      contourMs +=
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - contourStart)
-              .count();
       if (contourSource == nullptr) {
         bucketUsable = false;
       } else {
@@ -1998,7 +1955,6 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     }
 
     if (needContent[i] && bucketUsable) {
-      const auto contentStart = std::chrono::steady_clock::now();
       OpaqueContext opaqueContext;
       auto* contourCanvas = opaqueContext.beginRecording();
       contourCanvas->scale(contentScale, contentScale);
@@ -2009,9 +1965,6 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       } else {
         group->content = StyleInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
       }
-      contentMs +=
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - contentStart)
-              .count();
     }
 
     if (bucketNeedsGeometry[i]) {
@@ -2046,15 +1999,6 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     source->groups[i] = std::move(group);
   }
 
-  if (TilePerformanceLog::Enabled()) {
-    const auto totalMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sourceStart)
-            .count();
-    if (totalMs >= 5.0) {
-      TilePerformanceLog::LogStyleSource(name().c_str(), static_cast<int>(_children.size()),
-                                         geometryMs, contourMs, contentMs, sourceInCapture);
-    }
-  }
   if (source->groups[0] == nullptr && source->groups[1] == nullptr) {
     // Nothing usable was recorded in any bucket: keep the previous fail-closed result so a style
     // whose input is entirely absent draws nothing.

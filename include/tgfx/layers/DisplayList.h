@@ -535,11 +535,6 @@ class DisplayList {
 
   TileBackdropVerdict tileBackdropVerdict(const DrawTask& task) const;
 
-  /**
-   * Returns the name of an offscreen condition, in the order the enum declares it.
-   */
-  static const char* TileBackdropReasonName(TileBackdropOffscreen reason);
-
   void collectTileBackdropVerdict(Layer* layer, const Rect& globalRect, float parentAlpha,
                                   float scale, TileBackdropOffscreen offscreen, int depth,
                                   std::vector<Rect>* drawnBounds,
@@ -556,39 +551,10 @@ class DisplayList {
                                  std::vector<ScaleCapture>* scaleCaptures,
                                  bool skipOptional = false) const;
 
-  std::vector<Rect> drawTileTasks(std::vector<DrawTask>& tileTasks,
+  std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
                                   const std::vector<ScaleCapture>& scaleCaptures, Surface* surface,
                                   float zoomScale, const TileBudgetClock& budget,
                                   std::vector<DrawTask>* droppedTasks);
-
-  /**
-   * Returns true when the continuous level surface alone serves every backdrop of the batch: the
-   * styles fit inside it and none draws through a filter or 3D offscreen.
-   */
-  static bool LevelSurfaceServesBatch(const TileBackdropVerdict& verdict);
-
-  /**
-   * Picks the tree level whose required tiles this frame draws in one continuous surface, the one
-   * with the most tiles, and returns its raster scale and union. Returns false when there is none
-   * or its union is too large.
-   */
-  bool selectLevelBatch(const std::vector<DrawTask>& tileTasks, int* level, float* rasterScale,
-                        Rect* unionRect) const;
-
-  /**
-   * Marks the forced coarsest fallback batch so the capture pass skips it and the continuous
-   * surface supplies its backdrops. Does nothing when that surface cannot serve the batch.
-   */
-  void prepareLevelSurfaceBatch(std::vector<DrawTask>& tileTasks) const;
-
-  /**
-   * Draws the forced coarsest fallback batch into one continuous surface and copies its tiles into
-   * their atlas slots, so layers spanning several tiles are drawn once. Returns the number of tiles
-   * that no longer need a draw of their own. `batchMs` receives the time the batch took.
-   */
-  size_t drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surface* renderSurface,
-                               const std::vector<ScaleCapture>& scaleCaptures, bool* drewContent,
-                               double* batchMs) const;
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
@@ -599,14 +565,9 @@ class DisplayList {
 
   void resetCaches();
 
-  /**
-   * Draws the layer tree into surface. `cullRects` narrows what the tree draws to those rects in
-   * layer space, when one rect cannot describe the area the caller needs.
-   */
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
                      bool autoClear, BackgroundSnapshotMap* snapshots,
-                     bool readTileBackdrop = false,
-                     const std::vector<Rect>* cullRects = nullptr) const;
+                     bool readTileBackdrop = false) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 

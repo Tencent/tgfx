@@ -49,10 +49,6 @@ struct FrameCounters {
   int treeDrawn = 0;
   int dropped = 0;
   int readTiles = 0;
-  double tileCaptureMs = 0.0;
-  double worstTileMs = 0.0;
-  int levelBatchTiles = 0;
-  double levelBatchMs = 0.0;
 };
 
 FrameCounters& CurrentFrame() {
@@ -68,14 +64,6 @@ std::atomic<uint64_t>& FrameCounter() {
 
 bool TilePerformanceLog::Enabled() {
   return TILE_PERF_LOG_ENABLED;
-}
-
-void TilePerformanceLog::LogConfig(bool levelSurface, bool readBackdrop, double maxArea) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  LOGI("[TilePerfConfig] levelSurface=%d readBackdrop=%d maxArea=%.0f log=%d", levelSurface ? 1 : 0,
-       readBackdrop ? 1 : 0, maxArea, TILE_PERF_LOG_ENABLED ? 1 : 0);
 }
 
 void TilePerformanceLog::BeginFrame() {
@@ -161,40 +149,6 @@ void TilePerformanceLog::CountOptional(bool grid, bool base, bool drawn) {
   }
 }
 
-void TilePerformanceLog::CountTileCaptureMs(double ms) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  frame.tileCaptureMs += ms;
-}
-
-void TilePerformanceLog::CountWorstTile(double ms) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  frame.worstTileMs = std::max(frame.worstTileMs, ms);
-}
-
-void TilePerformanceLog::CountLevelBatch(int tiles, double ms) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  frame.levelBatchTiles += tiles;
-  frame.levelBatchMs += ms;
-}
-
 void TilePerformanceLog::CountTileBackdrop(bool read) {
   if (!TILE_PERF_LOG_ENABLED || !read) {
     return;
@@ -223,95 +177,6 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       static_cast<unsigned long long>(frame.index), treeLevel, static_cast<double>(rasterScale),
       tileX, tileY, ms, rtSwitches, static_cast<unsigned long long>(draws), atlasIndex, captureMs,
       base ? 1 : 0, readTileBackdrop ? 1 : 0);
-}
-
-void TilePerformanceLog::LogStyleSource(const char* name, int children, double geometryMs,
-                                        double contourMs, double contentMs, bool capture) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  LOGI("[TileStyleSource] f=%llu cap=%d name=%s children=%d geo=%.2f contour=%.2f content=%.2f",
-       static_cast<unsigned long long>(frame.index), capture ? 1 : 0, name == nullptr ? "" : name,
-       children, geometryMs, contourMs, contentMs);
-}
-
-void TilePerformanceLog::LogLevelBatch(int level, int cells, int surfaceWidth, int surfaceHeight,
-                                       double ms) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  LOGI("[TileLevelBatch] f=%llu lvl=%d cells=%d surf=%dx%d ms=%.2f",
-       static_cast<unsigned long long>(frame.index), level, cells, surfaceWidth, surfaceHeight, ms);
-}
-
-void TilePerformanceLog::LogLevelSurface(int level, int cells, int surfaceWidth, int surfaceHeight,
-                                         float fill, int needed, int readable, int outside,
-                                         int overlap, const char* reason, int planReadable) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  LOGI(
-      "[TileLevelSurface] f=%llu lvl=%d cells=%d surf=%dx%d fill=%.0f%% needed=%d readable=%d "
-      "outside=%d overlap=%d reason=%s plan=%d",
-      static_cast<unsigned long long>(frame.index), level, cells, surfaceWidth, surfaceHeight,
-      static_cast<double>(fill), needed, readable, outside, overlap, reason, planReadable);
-}
-
-void TilePerformanceLog::LogSlowLayerSplit(const char* name, double sourceMs, double contentMs,
-                                           bool capture) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  LOGI("[TileLayerSplit] f=%llu cap=%d name=%s src=%.2f content=%.2f",
-       static_cast<unsigned long long>(frame.index), capture ? 1 : 0, name == nullptr ? "" : name,
-       sourceMs, contentMs);
-}
-
-void TilePerformanceLog::LogCaptureSlow(float rasterScale, double totalMs, double walkMs,
-                                        double sourceMs, double runMs, int surfaceWidth,
-                                        int surfaceHeight, float surfaceScale) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  LOGI(
-      "[TileCaptureSlow] f=%llu scale=%.4f total=%.2f walk=%.2f src=%.2f run=%.2f "
-      "surface=%dx%d density=%.3f",
-      static_cast<unsigned long long>(frame.index), static_cast<double>(rasterScale), totalMs,
-      walkMs, sourceMs, runMs, surfaceWidth, surfaceHeight, static_cast<double>(surfaceScale));
-}
-
-void TilePerformanceLog::LogSlowLayer(const char* name, double ms, bool capture, float width,
-                                      float height) {
-  if (!TILE_PERF_LOG_ENABLED) {
-    return;
-  }
-  auto& frame = CurrentFrame();
-  if (!frame.active) {
-    return;
-  }
-  LOGI("[TileSlowLayer] f=%llu cap=%d name=%s size=%.0fx%.0f ms=%.2f",
-       static_cast<unsigned long long>(frame.index), capture ? 1 : 0, name == nullptr ? "" : name,
-       static_cast<double>(width), static_cast<double>(height), ms);
 }
 
 void TilePerformanceLog::LogAtlas(int index, int width, int height, int tiles) {
@@ -409,16 +274,14 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   LOGI(
       "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
       "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
-      "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f "
-      "| capt=%.2f batch=%d/%.2f worst=%.2f",
+      "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
       static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
       info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
       info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
       frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
       frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs, frame.tileCaptureMs,
-      frame.levelBatchTiles, frame.levelBatchMs, frame.worstTileMs);
+      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs);
   frame.active = false;
 }
 

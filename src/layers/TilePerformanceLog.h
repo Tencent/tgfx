@@ -28,7 +28,7 @@ namespace tgfx {
  * caller can copy out of the console and process afterwards. Set it back to false once the
  * performance experiment ends.
  */
-static constexpr bool TILE_PERF_LOG_ENABLED = true;
+static constexpr bool TILE_PERF_LOG_ENABLED = false;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
@@ -47,12 +47,6 @@ struct TilePerfFrameInfo {
   int tileSize = 0;
   double captureMs = 0.0;
   double tilesMs = 0.0;
-  // The part of tilesMs spent capturing single tiles, and the slowest tile of the frame.
-  double tileCaptureMs = 0.0;
-  double worstTileMs = 0.0;
-  // The continuous level batch of the frame: how many tiles it covered and what it cost.
-  int levelBatchTiles = 0;
-  double levelBatchMs = 0.0;
 };
 
 /**
@@ -66,15 +60,6 @@ class TilePerformanceLog {
    * Returns true when the log is enabled.
    */
   static bool Enabled();
-
-  /**
-   * Appends a [TilePerfConfig] line once per process, so every recording states which experiment
-   * switches it ran with.
-   * @param levelSurface whether the continuous level surface path is enabled.
-   * @param readBackdrop whether its batch skips the capture pass.
-   * @param maxArea the largest continuous surface it may allocate, in pixels.
-   */
-  static void LogConfig(bool levelSurface, bool readBackdrop, double maxArea);
 
   /**
    * Starts the counters of a tiled frame. Does nothing while the log is disabled.
@@ -111,23 +96,6 @@ class TilePerformanceLog {
   static void CountOptional(bool grid, bool base, bool drawn);
 
   /**
-   * Counts the capture a single tile did for itself, in milliseconds.
-   */
-  static void CountTileCaptureMs(double ms);
-
-  /**
-   * Counts the slowest tile of the frame.
-   */
-  static void CountWorstTile(double ms);
-
-  /**
-   * Counts the continuous level batch of the frame.
-   * @param tiles the number of tiles it covered.
-   * @param ms the time its draw and split took, in milliseconds.
-   */
-  static void CountLevelBatch(int tiles, double ms);
-
-  /**
    * Counts a tile that read its backdrop from its own pixels instead of a capture.
    * @param read true when the tile used its own pixels.
    */
@@ -150,86 +118,6 @@ class TilePerformanceLog {
   static void LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
                       uint32_t rtSwitches, double captureMs, bool base, bool readTileBackdrop,
                       uint64_t draws, int atlasIndex);
-
-  /**
-   * Appends a [TileStyleSource] line for a layer whose style sources took long enough to matter,
-   * split by the recording it spent its time in.
-   * @param name the layer's name.
-   * @param children the number of children it recorded.
-   * @param geometryMs the part spent recording its geometry.
-   * @param contourMs the part spent recording its content contour.
-   * @param contentMs the part spent recording its content.
-   * @param capture whether this ran in the background capture pass.
-   */
-  static void LogStyleSource(const char* name, int children, double geometryMs, double contourMs,
-                             double contentMs, bool capture);
-
-  /**
-   * Appends a [TileLevelBatch] line when a frame draws its coarsest fallback batch into one
-   * continuous surface.
-   * @param level the tree level of the batch.
-   * @param cells the number of tiles it covered.
-   * @param surfaceWidth the width of the surface it drew into, in pixels.
-   * @param surfaceHeight the height of the surface it drew into, in pixels.
-   * @param ms the time the draw and the split took, in milliseconds.
-   */
-  static void LogLevelBatch(int level, int cells, int surfaceWidth, int surfaceHeight, double ms);
-
-  /**
-   * Appends a [TileLevelSurface] line for the coarsest fallback batch of a frame, describing the
-   * continuous surface that would replace drawing its tiles one by one.
-   * @param level the tree level of the batch.
-   * @param cells the number of tiles the batch rasterizes.
-   * @param surfaceWidth the width the continuous surface would need, in pixels.
-   * @param surfaceHeight the height the continuous surface would need, in pixels.
-   * @param fill the percentage of that surface the tiles actually cover.
-   * @param needed whether the batch draws a background style at all.
-   * @param readable whether every one of them could read the continuous surface.
-   * @param outside whether one of them samples past it.
-   * @param overlap whether one of them samples an earlier style's output.
-   * @param reason the offscreen condition that rejected the batch, or "none".
-   * @param planReadable whether the continuous surface alone would serve the batch: every style
-   * fits inside it and none draws through a layer-filter or 3D offscreen.
-   */
-  static void LogLevelSurface(int level, int cells, int surfaceWidth, int surfaceHeight, float fill,
-                              int needed, int readable, int outside, int overlap,
-                              const char* reason, int planReadable);
-
-  /**
-   * Appends a [TileLayerSplit] line for a layer whose direct draw took long enough to matter,
-   * splitting the time into building its style sources and drawing its content.
-   * @param name the layer's name.
-   * @param sourceMs the part spent building and caching the layer style sources.
-   * @param contentMs the part spent drawing the content and its styles.
-   * @param capture true when the draw ran in the background capture pass.
-   */
-  static void LogSlowLayerSplit(const char* name, double sourceMs, double contentMs, bool capture);
-
-  /**
-   * Appends a [TileCaptureSlow] line for a capture that took long enough to matter, broken down by
-   * phase, so the reason a capture stalls can be read straight from the log.
-   * @param rasterScale the scale the capture renders at.
-   * @param totalMs the time the whole capture took, in milliseconds.
-   * @param walkMs the part spent walking the tree for the styles it serves.
-   * @param sourceMs the part spent creating the background surface.
-   * @param runMs the part spent replaying the layer tree into it.
-   * @param surfaceWidth the width of the background surface, in pixels.
-   * @param surfaceHeight the height of the background surface, in pixels.
-   * @param surfaceScale the density the background surface renders at.
-   */
-  static void LogCaptureSlow(float rasterScale, double totalMs, double walkMs, double sourceMs,
-                             double runMs, int surfaceWidth, int surfaceHeight, float surfaceScale);
-
-  /**
-   * Appends a [TileSlowLayer] line for a layer whose draw took long enough to matter, so a slow
-   * capture can be traced to the layer it spent its time in.
-   * @param name the layer's name.
-   * @param ms the time the layer's draw took, in milliseconds.
-   * @param capture true when the draw ran in the background capture pass.
-   * @param width the width of its render bounds, in global coordinates.
-   * @param height the height of its render bounds, in global coordinates.
-   */
-  static void LogSlowLayer(const char* name, double ms, bool capture, float width, float height);
 
   /**
    * Appends a [TileAtlas] line whenever the tiled renderer allocates a new tile atlas surface, so a
