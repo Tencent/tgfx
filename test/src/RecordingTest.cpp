@@ -16,6 +16,8 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <atomic>
+#include <memory>
 #include "gpu/DrawingManager.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "tgfx/core/Canvas.h"
@@ -34,6 +36,14 @@
 
 namespace tgfx {
 namespace {
+struct CountRecordingCompletions {
+  void operator()(RecordingCompletionResult) const {
+    ++*count;
+  }
+
+  std::shared_ptr<std::atomic<int>> count;
+};
+
 class RecordingWindow final : public Window {
  public:
   RecordingWindow(std::shared_ptr<Device> device, bool* destroyed, int* presentCount,
@@ -163,6 +173,46 @@ TGFX_TEST(RecordingTest, EmptyFlush) {
 
   auto recording = context->flush();
   ASSERT_TRUE(recording == nullptr);
+}
+
+TGFX_TEST(RecordingTest, CompletionDoesNotRunForEmptyRecording) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto recording = context->flush();
+  ASSERT_TRUE(recording == nullptr);
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  RecordingCompletion completion = CountRecordingCompletions{calls};
+  BackendSemaphore signal = {};
+  EXPECT_FALSE(context->submit(std::move(recording), false, &signal, completion));
+  EXPECT_FALSE(signal.isInitialized());
+  EXPECT_EQ(calls->load(), 0);
+}
+
+TGFX_TEST(RecordingTest, CompletionRejectsUnsupportedBackend) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  if (context->backend() == Backend::Metal) {
+    GTEST_SKIP() << "This test requires a backend without Recording completion support";
+  }
+
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto earlier = context->flush();
+  ASSERT_TRUE(earlier != nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto target = context->flush();
+  ASSERT_TRUE(target != nullptr);
+
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  RecordingCompletion completion = CountRecordingCompletions{calls};
+  BackendSemaphore signal = {};
+  EXPECT_FALSE(context->submit(std::move(target), false, &signal, completion));
+  EXPECT_FALSE(signal.isInitialized());
+  EXPECT_TRUE(context->submit(std::move(earlier), true, nullptr, {}));
+  EXPECT_EQ(calls->load(), 0);
 }
 
 TGFX_TEST(RecordingTest, FlushAndSubmitWithSync) {

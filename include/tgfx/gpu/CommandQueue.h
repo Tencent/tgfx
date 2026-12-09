@@ -23,6 +23,7 @@
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
+#include "tgfx/gpu/Recording.h"
 #include "tgfx/gpu/Semaphore.h"
 #include "tgfx/gpu/Texture.h"
 
@@ -120,6 +121,14 @@ class CommandQueue {
   std::chrono::steady_clock::time_point _frameTime = {};
 
  private:
+  virtual bool supportsRecordingCompletion() const {
+    return false;
+  }
+
+  virtual SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer>, RecordingCompletion) {
+    return SubmitResult::Failed;
+  }
+
   friend class Context;
   friend class GlobalCache;
   friend class GPU;

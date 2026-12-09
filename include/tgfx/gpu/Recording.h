@@ -19,12 +19,44 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace tgfx {
 
 class Window;
+
+/**
+ * Terminal GPU execution status of a submitted Recording.
+ */
+enum class RecordingCompletionStatus {
+  /** The target command buffer executed successfully. */
+  Completed,
+  /** The target command buffer failed during GPU execution. */
+  Error,
+};
+
+/**
+ * Execution result of the target Recording, with a copy of the native diagnostics when available.
+ */
+struct RecordingCompletionResult {
+  /** The terminal execution status. */
+  RecordingCompletionStatus status = RecordingCompletionStatus::Error;
+  /** The native error domain, or an empty string if unavailable. */
+  std::string errorDomain;
+  /** The native error code, or zero if unavailable. */
+  int64_t errorCode = 0;
+  /** A human-readable native error description, or an empty string if unavailable. */
+  std::string errorMessage;
+};
+
+/**
+ * Receives the execution result of one submitted Recording. See Context::submit() for threading
+ * and lifetime requirements.
+ */
+using RecordingCompletion = std::function<void(RecordingCompletionResult)>;
 
 /**
  * Recording represents a snapshot of rendering commands that have been flushed from a Context but
