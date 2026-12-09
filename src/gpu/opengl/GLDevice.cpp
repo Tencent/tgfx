@@ -79,6 +79,11 @@ void GLDevice::releaseAll() {
     return;
   }
   auto releaseGPU = onLockContext();
+  if (releaseGPU) {
+    // A loss reported while the context was idle is cleaned up here: the lock is held and the GL
+    // context is current, which is what releasing the cached GPU objects requires.
+    flushLostCleanupLocked();
+  }
   static_cast<GLGPU*>(_gpu)->releaseAll(releaseGPU);
   if (releaseGPU) {
     onUnlockContext();

@@ -105,6 +105,17 @@ void Device::markContextLost() {
   if (_contextLost.exchange(true)) {
     return;
   }
+  // The context and its caches are touched only under locker: markContextLost() can run on any
+  // thread (a lost context marks every registered device), while the render thread reads the same
+  // caches once it owns the context. The cleanup is therefore deferred to the next point that
+  // already holds the lock, so no thread clears a cache another one is using.
+  _lostCleanupPending.store(true, std::memory_order_release);
+}
+
+void Device::flushLostCleanupLocked() {
+  if (!_lostCleanupPending.exchange(false, std::memory_order_acq_rel)) {
+    return;
+  }
   if (context != nullptr) {
     context->onDeviceLost();
   }
@@ -129,6 +140,10 @@ Context* Device::lockContext() {
 }
 
 void Device::unlock() {
+  // The frame's last quiescent point: the lock is held, this thread still owns the context and the
+  // backend context is still current, so a loss reported mid-frame drops its GPU objects here
+  // instead of racing the next frame or releasing them without a current context.
+  flushLostCleanupLocked();
   if (contextLocked) {
     SINGLE_OWNER_RELEASE(*context->singleOwner);
     contextLocked = false;

@@ -67,6 +67,12 @@ class Device {
    * GPU reset). Once set to true, lockContext() will always return nullptr.
    */
   std::atomic<bool> _contextLost{false};
+  /**
+   * A one-way flag indicating a device-lost cleanup is still pending: markContextLost() may run on
+   * any thread, so the cleanup itself runs at the next point that already holds the device lock
+   * (lockContext() or unlock()).
+   */
+  std::atomic<bool> _lostCleanupPending{false};
 
   explicit Device(std::unique_ptr<GPU> gpu);
   virtual bool onLockContext();
@@ -78,6 +84,13 @@ class Device {
    * lockContext() always returns nullptr.
    */
   void markContextLost();
+
+  /**
+   * Runs the pending device-lost cleanup. The caller must hold locker and must have the backend
+   * context current: the caches it drops own GPU objects, and releasing them without a current
+   * context would leak them on the backends that require one.
+   */
+  void flushLostCleanupLocked();
 
   /**
    * Registers the given device under the specified native key. If a live device has already been

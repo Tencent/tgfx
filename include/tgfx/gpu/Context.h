@@ -203,9 +203,9 @@ class Context {
 
  private:
   /**
-   * Drops the caches that hold objects the lost GPU device produced. Device::markContextLost()
-   * calls this once per loss: a cached program owns a native pipeline the lost device will never
-   * execute again.
+   * Drops the caches that hold objects the lost GPU device produced: the cached programs and their
+   * pipelines, the resource cache and the pending drawing buffers. Device::markContextLost() runs
+   * this once per loss, at the next point that holds the device lock.
    */
   void onDeviceLost();
 
