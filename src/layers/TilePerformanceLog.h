@@ -28,7 +28,7 @@ namespace tgfx {
  * caller can copy out of the console and process afterwards. Set it back to false once the
  * performance experiment ends.
  */
-static constexpr bool TILE_PERF_LOG_ENABLED = true;
+static constexpr bool TILE_PERF_LOG_ENABLED = false;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
