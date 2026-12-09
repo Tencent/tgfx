@@ -459,8 +459,7 @@ void ProgramBuilder::emitAndInstallFragProcessors() {
       inOutValue = &coverageInput;
     }
     const auto fp = programInfo->getFragmentProcessor(i);
-    const auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, *inOutValue,
-                                               i >= programInfo->numColorFragmentProcessors());
+    const auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, *inOutValue);
     FragmentProcessor::Iter iter(fp);
     while (const FragmentProcessor* tempFP = iter.next()) {
       transformedCoordVarsIdx += tempFP->numCoordTransforms();
@@ -474,7 +473,15 @@ void ProgramBuilder::emitAndInstallFragProcessors() {
     }
     if (i + 1 == programInfo->numFragmentProcessors() &&
         programInfo->numFragmentProcessors() > programInfo->numColorFragmentProcessors()) {
-      coverageChainValue = output;
+      // The xfer reads the coverage leg as a scalar broadcast. The projection is applied once at
+      // the leg's tail so every processor family hands the same shape to the blend: a plain
+      // TextureEffect is a TiledTextureEffect under clamp/clamp, and only the tail's shape reaches
+      // the xfer.
+      auto tail = output;
+      if (tail != INVALID_VALUE_ID && !programIRBuilder().Failed()) {
+        tail = programIRBuilder().CreateSwizzle(tail, "aaaa");
+      }
+      coverageChainValue = tail;
     }
   }
 }
@@ -488,8 +495,7 @@ static const T* GetPointer(const std::vector<T>& vector, size_t atIndex) {
 }
 
 ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processor,
-                                               size_t transformedCoordVarsIdx, ValueID inputValue,
-                                               bool isCoverage) {
+                                               size_t transformedCoordVarsIdx, ValueID inputValue) {
   ProcessorGuard processorGuard(this, processor);
 
   FragmentProcessor::Iter fpIter(processor);
@@ -510,7 +516,6 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   ctx.programBuilder = this;
   ctx.rawInput = inputValue;
   ctx.rawSubset = subsetValue;
-  ctx.rawIsCoverage = isCoverage;
   ctx.rawOwner = processor;
   ctx.rawCoords = coords.data();
   ctx.rawCoordCount = coords.count();

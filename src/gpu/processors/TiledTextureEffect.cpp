@@ -712,7 +712,7 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
     const auto result = textureProxy->isAlphaOnly()
                             ? AlphaModulateOp::Emit(ctx, textureValue, input)
                             : MulAlphaOp::Emit(ctx, textureValue, input);
-    return ctx.isCoverage() ? result.aaaa() : result;
+    return result;
   }
   return ctx.zero();
 }

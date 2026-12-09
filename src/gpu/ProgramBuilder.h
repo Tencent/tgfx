@@ -226,7 +226,7 @@ class ProgramBuilder {
   void emitAndInstallFragProcessors();
 
   ValueID emitAndInstallFragProc(const FragmentProcessor* processor, size_t transformedCoordVarsIdx,
-                                 ValueID inputValue, bool isCoverage);
+                                 ValueID inputValue);
 
   void emitAndInstallXferProc();
 

@@ -386,11 +386,6 @@ class ShaderCtx {
     return rawInput != INVALID_VALUE_ID;
   }
 
-  /// Whether this processor sits on the coverage leg of a chain.
-  bool isCoverage() const {
-    return rawIsCoverage;
-  }
-
   /// The input color. A missing value reports through the builder and yields the invalid handle.
   Value<Float4> input() const;
 
@@ -556,7 +551,6 @@ class ShaderCtx {
   ValueID rawInputCoverage = INVALID_VALUE_ID;
   ValueID rawSubset = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
-  bool rawIsCoverage = false;
   /// The processor whose coordinates and samplers the reads resolve against. A child slice is
   /// found by walking this processor's subtree, so the owner travels with the arrays. The
   /// samplers live in the program builder's vector, which a processor can grow mid-emission by
