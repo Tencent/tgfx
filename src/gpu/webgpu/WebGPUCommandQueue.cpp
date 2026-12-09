@@ -32,6 +32,24 @@ WebGPUCommandQueue::WebGPUCommandQueue(WebGPUGPU* gpu) : _gpu(gpu) {
 
 CommandQueue::SubmitResult WebGPUCommandQueue::submit(
     std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+static void OnSubmittedWorkDone(WGPUQueueWorkDoneStatus status, void* userdata) {
+  auto completion = static_cast<RecordingCompletion*>(userdata);
+  RecordingCompletionResult result = {};
+  if (status == WGPUQueueWorkDoneStatus_Success) {
+    result.status = RecordingCompletionStatus::Completed;
+  } else {
+    result.status = RecordingCompletionStatus::Error;
+    result.errorMessage = "WebGPU submission failed.";
+  }
+  (*completion)(std::move(result));
+  delete completion;
+}
+
+CommandQueue::SubmitResult WebGPUCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
   if (!commandBuffer) {
     return SubmitResult::Failed;
   }
@@ -41,6 +59,10 @@ CommandQueue::SubmitResult WebGPUCommandQueue::submit(
     return SubmitResult::Failed;
   }
   wgpuQueueSubmit(queue, 1, &cmdBuffer);
+  if (completion) {
+    auto callback = new RecordingCompletion(std::move(completion));
+    wgpuQueueOnSubmittedWorkDone(queue, OnSubmittedWorkDone, callback);
+  }
   _gpu->processUnreferencedResources();
   return SubmitResult::Submitted;
 }

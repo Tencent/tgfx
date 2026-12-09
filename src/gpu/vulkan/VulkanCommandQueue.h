@@ -22,6 +22,7 @@
 #include <unordered_set>
 #include <vector>
 #include "VulkanPresentationState.h"
+#include "gpu/CompletionWatcher.h"
 #include "gpu/vulkan/VulkanGPU.h"
 #include "tgfx/gpu/CommandQueue.h"
 
@@ -82,6 +83,13 @@ class VulkanCommandQueue : public CommandQueue {
                        std::shared_ptr<bool> outOfDate);
 
  private:
+  bool supportsRecordingCompletion() const override {
+    return true;
+  }
+
+  SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                    RecordingCompletion completion) override;
+
   VkCommandBuffer beginCommands(VkCommandPool pool);
   VkCommandBuffer recordUploads(VkCommandPool pool);
   void flushUploads(VkCommandBuffer commandBuffer);
@@ -102,6 +110,10 @@ class VulkanCommandQueue : public CommandQueue {
 
   // Produced by scheduleAcquireWait() and schedulePresent(), consumed by submit().
   std::vector<VulkanGPU::SubmitRequest::PresentInfo> pendingPresents;
+
+  // Waits on a dedicated timeline semaphore signalled by the target submission. The semaphore is
+  // CPU-waitable, so delivery does not depend on the context thread polling.
+  CompletionWatcher completionWatcher;
 };
 
 }  // namespace tgfx

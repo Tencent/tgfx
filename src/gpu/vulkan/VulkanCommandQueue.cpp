@@ -32,6 +32,7 @@ VulkanCommandQueue::VulkanCommandQueue(VulkanGPU* gpu) : gpu(gpu) {
 }
 
 VulkanCommandQueue::~VulkanCommandQueue() {
+  completionWatcher.stopAndJoin();
   cleanupPendingUploads();
   gpu->abandonPresents(pendingPresents);
 }
@@ -235,8 +236,21 @@ CommandQueue::SubmitResult VulkanCommandQueue::discardSubmission(FrameSession se
 
 CommandQueue::SubmitResult VulkanCommandQueue::submit(
     std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
   if (commandBuffer == nullptr) {
     return discardSubmission({});
+  }
+  std::shared_ptr<VulkanSemaphore> completionSemaphore = nullptr;
+  if (completion) {
+    completionSemaphore = VulkanSemaphore::Make(gpu);
+    if (completionSemaphore == nullptr) {
+      LOGE("VulkanCommandQueue::submitWithCompletion: failed to create a completion semaphore.");
+      return SubmitResult::Failed;
+    }
   }
   auto vulkanCommandBuffer = std::static_pointer_cast<VulkanCommandBuffer>(commandBuffer);
   VulkanGPU::SubmitRequest request = {};
@@ -300,9 +314,55 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
     request.commandBuffers.push_back(presentCmd);
   }
 
+  auto semaphore = completionSemaphore;
   request.signalSemaphore = std::move(pendingSignalSemaphore);
+  request.completionSemaphore = std::move(completionSemaphore);
   request.presents.swap(pendingPresents);
-  return submitRequest(std::move(request));
+  auto result = submitRequest(std::move(request));
+  if (!completion) {
+    return result;
+  }
+  if (result == SubmitResult::SubmittedWithoutOutputs) {
+    RecordingCompletionResult error = {};
+    error.status = RecordingCompletionStatus::Error;
+    error.errorMessage = "Vulkan submission outputs are unavailable.";
+    completion(std::move(error));
+    return result;
+  }
+  if (result != SubmitResult::Submitted || semaphore == nullptr) {
+    return result;
+  }
+  auto value = semaphore->signalValue();
+  auto native = semaphore->vulkanSemaphore();
+  auto* watcher = &completionWatcher;
+  auto* gpuPtr = gpu;
+  completionWatcher.enqueue(
+      [gpuPtr, watcher, semaphore, native, value](RecordingCompletionResult& completionResult) {
+        (void)semaphore;
+        VkSemaphoreWaitInfo waitInfo = {};
+        waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        waitInfo.semaphoreCount = 1;
+        waitInfo.pSemaphores = &native;
+        waitInfo.pValues = &value;
+        while (!watcher->isStopping()) {
+          auto status = vkWaitSemaphores(gpuPtr->device(), &waitInfo, 100000000);
+          if (status == VK_SUCCESS) {
+            completionResult.status = RecordingCompletionStatus::Completed;
+            return true;
+          }
+          if (status == VK_TIMEOUT) {
+            continue;
+          }
+          completionResult.status = RecordingCompletionStatus::Error;
+          completionResult.errorMessage = status == VK_ERROR_DEVICE_LOST
+                                              ? "Vulkan device lost."
+                                              : "Vulkan completion wait failed.";
+          return true;
+        }
+        return false;
+      },
+      std::move(completion));
+  return result;
 }
 
 CommandQueue::SubmitResult VulkanCommandQueue::submitRequest(VulkanGPU::SubmitRequest request) {

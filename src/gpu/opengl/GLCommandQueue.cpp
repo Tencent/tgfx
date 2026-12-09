@@ -74,6 +74,7 @@ void GLCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Rect& 
 }
 
 CommandQueue::SubmitResult GLCommandQueue::submit(std::shared_ptr<CommandBuffer>) {
+  pollCompletions();
   gpu->processUnreferencedResources();
   auto gl = gpu->functions();
   gl->flush();
@@ -118,6 +119,62 @@ void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
 void GLCommandQueue::waitUntilCompleted() {
   auto gl = gpu->functions();
   gl->finish();
+  pollCompletions();
+}
+
+CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
+  auto result = submit(std::move(commandBuffer));
+  if (result == SubmitResult::Failed || !completion) {
+    return result;
+  }
+  auto gl = gpu->functions();
+  auto sync = gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (sync == nullptr) {
+    RecordingCompletionResult error = {};
+    error.status = RecordingCompletionStatus::Error;
+    error.errorMessage = "Failed to create an OpenGL completion fence.";
+    completion(std::move(error));
+    return result;
+  }
+  pendingCompletions.push_back({sync, std::move(completion)});
+  // Make the fence itself part of the flushed command stream.
+  gl->flush();
+  pollCompletions();
+  return result;
+}
+
+void GLCommandQueue::pollCompletions() {
+  if (pendingCompletions.empty()) {
+    return;
+  }
+  auto gl = gpu->functions();
+  while (!pendingCompletions.empty()) {
+    auto& pending = pendingCompletions.front();
+#if defined(__EMSCRIPTEN__)
+    auto status = gl->clientWaitSync(pending.sync, 0, 0, 0);
+#else
+    auto status = gl->clientWaitSync(pending.sync, 0, 0);
+#endif
+    if (status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED &&
+        status != GL_WAIT_FAILED) {
+      break;
+    }
+    gl->deleteSync(pending.sync);
+    auto completion = std::move(pending.completion);
+    pendingCompletions.pop_front();
+    if (!completion) {
+      continue;
+    }
+    RecordingCompletionResult result = {};
+    if (status == GL_WAIT_FAILED) {
+      result.status = RecordingCompletionStatus::Error;
+      result.errorMessage = "OpenGL fence wait failed.";
+    } else {
+      result.status = RecordingCompletionStatus::Completed;
+    }
+    completion(std::move(result));
+  }
 }
 
 }  // namespace tgfx
