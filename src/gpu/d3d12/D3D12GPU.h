@@ -63,6 +63,14 @@ class D3D12GPU : public GPU {
     return d3d12Device.Get();
   }
 
+  ComPtr<ID3D12Fence> frameFence() const {
+    return _frameFence;
+  }
+
+  uint64_t lastSignalledFenceValue() const {
+    return _lastSignalledFenceValue;
+  }
+
   const GPUInfo* info() const override {
     return &_info;
   }

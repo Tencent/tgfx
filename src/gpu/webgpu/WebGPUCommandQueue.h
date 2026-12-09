@@ -56,6 +56,13 @@ class WebGPUCommandQueue : public CommandQueue {
   void waitUntilCompleted() override;
 
  private:
+  bool supportsRecordingCompletion() const override {
+    return true;
+  }
+
+  SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                    RecordingCompletion completion) override;
+
   WebGPUGPU* _gpu = nullptr;
   WGPUQueue queue = nullptr;
 };

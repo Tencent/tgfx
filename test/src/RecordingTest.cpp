@@ -17,7 +17,13 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
+#include <emscripten.h>
+#endif
 #include "gpu/DrawingManager.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "tgfx/core/Canvas.h"
@@ -189,30 +195,67 @@ TGFX_TEST(RecordingTest, CompletionDoesNotRunForEmptyRecording) {
   EXPECT_EQ(calls->load(), 0);
 }
 
-TGFX_TEST(RecordingTest, CompletionRejectsUnsupportedBackend) {
+namespace {
+class RecordingCompletionWaiter {
+ public:
+  void operator()(RecordingCompletionResult value) {
+    std::lock_guard<std::mutex> lock(mutex);
+    result = std::move(value);
+    ++calls;
+    condition.notify_all();
+  }
+
+  bool wait(std::chrono::seconds timeout) {
+    std::unique_lock<std::mutex> lock(mutex);
+    return condition.wait_for(lock, timeout, [this] { return calls > 0; });
+  }
+
+  int count() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return calls;
+  }
+
+  RecordingCompletionResult outcome() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return result;
+  }
+
+ private:
+  mutable std::mutex mutex;
+  std::condition_variable condition;
+  int calls = 0;
+  RecordingCompletionResult result = {};
+};
+}  // namespace
+
+TGFX_TEST(RecordingTest, CompletionReportsGpuExecution) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  if (context->backend() == Backend::Metal) {
-    GTEST_SKIP() << "This test requires a backend without Recording completion support";
-  }
-
   auto surface = Surface::Make(context, 16, 16);
   ASSERT_TRUE(surface != nullptr);
   surface->getCanvas()->clear(Color::Red());
-  auto earlier = context->flush();
-  ASSERT_TRUE(earlier != nullptr);
-  surface->getCanvas()->clear(Color::Blue());
-  auto target = context->flush();
-  ASSERT_TRUE(target != nullptr);
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
 
-  auto calls = std::make_shared<std::atomic<int>>(0);
-  RecordingCompletion completion = CountRecordingCompletions{calls};
-  BackendSemaphore signal = {};
-  EXPECT_FALSE(context->submit(std::move(target), false, &signal, completion));
-  EXPECT_FALSE(signal.isInitialized());
-  EXPECT_TRUE(context->submit(std::move(earlier), true, nullptr, {}));
-  EXPECT_EQ(calls->load(), 0);
+  auto waiter = std::make_shared<RecordingCompletionWaiter>();
+  RecordingCompletion completion = [waiter](RecordingCompletionResult result) {
+    (*waiter)(std::move(result));
+  };
+  EXPECT_TRUE(context->submit(std::move(recording), false, nullptr, std::move(completion)));
+  context->gpu()->queue()->waitUntilCompleted();
+#if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (waiter->count() == 0 && std::chrono::steady_clock::now() < deadline) {
+    // WebGPU delivers the callback through the browser event loop, so yield to it instead of
+    // blocking the main thread.
+    emscripten_sleep(0);
+  }
+#else
+  ASSERT_TRUE(waiter->wait(std::chrono::seconds(5)));
+#endif
+  ASSERT_EQ(waiter->count(), 1);
+  EXPECT_EQ(waiter->outcome().status, RecordingCompletionStatus::Completed);
 }
 
 TGFX_TEST(RecordingTest, FlushAndSubmitWithSync) {

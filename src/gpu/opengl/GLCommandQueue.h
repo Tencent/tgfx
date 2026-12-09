@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <deque>
+#include "gpu/opengl/GLUtil.h"
 #include "tgfx/gpu/CommandQueue.h"
 
 namespace tgfx {
@@ -45,8 +47,25 @@ class GLCommandQueue : public CommandQueue {
   void waitUntilCompleted() override;
 
  private:
+  bool supportsRecordingCompletion() const override {
+    return true;
+  }
+
+  SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                    RecordingCompletion completion) override;
+
+  // OpenGL can only observe fence completion on the thread that owns the context, so callbacks are
+  // delivered there during a later submit() or waitUntilCompleted().
+  void pollCompletions();
+
+  struct PendingCompletion {
+    void* sync = nullptr;
+    RecordingCompletion completion = {};
+  };
+
   GLGPU* gpu = nullptr;
   std::chrono::steady_clock::time_point completedTime = {};
   std::chrono::steady_clock::time_point lastSubmittedFrameTime = {};
+  std::deque<PendingCompletion> pendingCompletions = {};
 };
 }  // namespace tgfx
