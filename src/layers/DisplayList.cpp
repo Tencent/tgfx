@@ -1273,7 +1273,7 @@ void DisplayList::prepareLevelSurfaceBatch(std::vector<DrawTask>& tileTasks) con
 
 size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surface* renderSurface,
                                           const std::vector<ScaleCapture>& scaleCaptures,
-                                          bool* drewContent) const {
+                                          bool* drewContent, double* batchMs) const {
   if (!TILE_LEVEL_SURFACE_ENABLED || renderSurface == nullptr) {
     return 0;
   }
@@ -1360,13 +1360,16 @@ size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surf
     task.setLevelBlitted(true);
     blitted++;
   }
+  const auto elapsedMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - batchStart)
+          .count();
+  if (batchMs != nullptr) {
+    *batchMs = elapsedMs;
+  }
   if (TilePerformanceLog::Enabled() && blitted > 0) {
-    const auto batchMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - batchStart)
-            .count();
     TilePerformanceLog::LogLevelBatch(level, static_cast<int>(blitted),
                                       FloatCeilToInt(unionRect.width()),
-                                      FloatCeilToInt(unionRect.height()), batchMs);
+                                      FloatCeilToInt(unionRect.height()), elapsedMs);
   }
   return blitted;
 }
@@ -1395,8 +1398,11 @@ std::vector<Rect> DisplayList::drawTileTasks(std::vector<DrawTask>& tileTasks,
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
   const auto logEnabled = TilePerformanceLog::Enabled();
   bool levelBatchContent = false;
+  double levelBatchMs = 0.0;
   if (TILE_LEVEL_SURFACE_ENABLED) {
-    drawLevelSurfaceBatch(tileTasks, surface, scaleCaptures, &levelBatchContent);
+    auto batchTiles =
+        drawLevelSurfaceBatch(tileTasks, surface, scaleCaptures, &levelBatchContent, &levelBatchMs);
+    TilePerformanceLog::CountLevelBatch(static_cast<int>(batchTiles), levelBatchMs);
   }
   int otherPicked = 0;
   int otherDrawn = 0;
@@ -1516,6 +1522,7 @@ std::vector<Rect> DisplayList::drawTileTasks(std::vector<DrawTask>& tileTasks,
         }
         snapshots = tileSnapshots.get();
       }
+      TilePerformanceLog::CountTileCaptureMs(taskCaptureMs);
     } else {
       snapshots = FindScaleSnapshots(scaleCaptures, rasterScale);
     }
@@ -1531,6 +1538,7 @@ std::vector<Rect> DisplayList::drawTileTasks(std::vector<DrawTask>& tileTasks,
     if (logEnabled) {
       const auto& tile = *task.getTiles().front();
       auto taskMs = budget.elapsedMs() - startMs;
+      TilePerformanceLog::CountWorstTile(taskMs);
       auto rtSwitches = budget.manager != nullptr ? budget.usedSwitches() - startSwitches : 0;
       auto draws = budget.manager != nullptr ? budget.manager->drawMark() - drawMark : 0;
       TilePerformanceLog::LogTask(task.treeLevel(), rasterScale, tile.tileX, tile.tileY, taskMs,

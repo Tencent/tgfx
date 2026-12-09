@@ -47,6 +47,12 @@ struct TilePerfFrameInfo {
   int tileSize = 0;
   double captureMs = 0.0;
   double tilesMs = 0.0;
+  // The part of tilesMs spent capturing single tiles, and the slowest tile of the frame.
+  double tileCaptureMs = 0.0;
+  double worstTileMs = 0.0;
+  // The continuous level batch of the frame: how many tiles it covered and what it cost.
+  int levelBatchTiles = 0;
+  double levelBatchMs = 0.0;
 };
 
 /**
@@ -94,6 +100,23 @@ class TilePerformanceLog {
    * @param drawn true when the tile was drawn, false when it was dropped.
    */
   static void CountOptional(bool grid, bool base, bool drawn);
+
+  /**
+   * Counts the capture a single tile did for itself, in milliseconds.
+   */
+  static void CountTileCaptureMs(double ms);
+
+  /**
+   * Counts the slowest tile of the frame.
+   */
+  static void CountWorstTile(double ms);
+
+  /**
+   * Counts the continuous level batch of the frame.
+   * @param tiles the number of tiles it covered.
+   * @param ms the time its draw and split took, in milliseconds.
+   */
+  static void CountLevelBatch(int tiles, double ms);
 
   /**
    * Counts a tile that read its backdrop from its own pixels instead of a capture.

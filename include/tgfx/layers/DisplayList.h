@@ -584,11 +584,11 @@ class DisplayList {
   /**
    * Draws the forced coarsest fallback batch into one continuous surface and copies its tiles into
    * their atlas slots, so layers spanning several tiles are drawn once. Returns the number of tiles
-   * that no longer need a draw of their own.
+   * that no longer need a draw of their own. `batchMs` receives the time the batch took.
    */
   size_t drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surface* renderSurface,
-                               const std::vector<ScaleCapture>& scaleCaptures,
-                               bool* drewContent) const;
+                               const std::vector<ScaleCapture>& scaleCaptures, bool* drewContent,
+                               double* batchMs) const;
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;

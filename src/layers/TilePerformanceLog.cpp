@@ -49,6 +49,10 @@ struct FrameCounters {
   int treeDrawn = 0;
   int dropped = 0;
   int readTiles = 0;
+  double tileCaptureMs = 0.0;
+  double worstTileMs = 0.0;
+  int levelBatchTiles = 0;
+  double levelBatchMs = 0.0;
 };
 
 FrameCounters& CurrentFrame() {
@@ -147,6 +151,40 @@ void TilePerformanceLog::CountOptional(bool grid, bool base, bool drawn) {
   if (!drawn) {
     ++frame.dropped;
   }
+}
+
+void TilePerformanceLog::CountTileCaptureMs(double ms) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  frame.tileCaptureMs += ms;
+}
+
+void TilePerformanceLog::CountWorstTile(double ms) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  frame.worstTileMs = std::max(frame.worstTileMs, ms);
+}
+
+void TilePerformanceLog::CountLevelBatch(int tiles, double ms) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  frame.levelBatchTiles += tiles;
+  frame.levelBatchMs += ms;
 }
 
 void TilePerformanceLog::CountTileBackdrop(bool read) {
@@ -363,14 +401,16 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   LOGI(
       "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
       "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
-      "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f",
+      "tree=%d/%d drop=%d read=%d | ms cap=%.2f tiles=%.2f total=%.2f "
+      "| capt=%.2f batch=%d/%.2f worst=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
       static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
       info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
       info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
       frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
       frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs);
+      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs, info.tileCaptureMs,
+      info.levelBatchTiles, info.levelBatchMs, info.worstTileMs);
   frame.active = false;
 }
 
