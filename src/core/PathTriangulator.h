@@ -33,8 +33,7 @@ class PathTriangulator {
   static bool ShouldTriangulatePath(const Path& path);
 
   /**
-   * Returns the number of vertices based on the buffer size. Each vertex has 4 float slots (x, y,
-   * a constant 1.0 coverage and a white color filler) — the same layout as the AA triangles.
+   * Returns the number of vertices based on the buffer size. Each vertex has 2 floats (x, y).
    */
   static size_t GetNonAAVertexCount(size_t bufferSize);
 
@@ -47,7 +46,7 @@ class PathTriangulator {
 
   /**
    * Returns the number of vertices for antialiasing triangles based on the buffer size. Each vertex
-   * has 4 float slots (x, y, coverage and a white color filler).
+   * has 3 floats (x, y, coverage).
    */
   static size_t GetAAVertexCount(size_t bufferSize);
 

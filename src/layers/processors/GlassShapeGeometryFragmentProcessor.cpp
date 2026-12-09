@@ -36,7 +36,14 @@ GlassUDFGeometryFragmentProcessor::GlassUDFGeometryFragmentProcessor(
 }
 
 size_t GlassUDFGeometryFragmentProcessor::onCountTextureSamplers() const {
-  return enableEdgeLighting ? 2 : 1;
+  // A slot counts only when its proxy carries an instantiated view: a missing view keeps the
+  // count down and the emission's sampler lookup fails the draw instead of binding a null.
+  size_t count = maskProxy != nullptr && maskProxy->getTextureView() != nullptr ? 1 : 0;
+  if (enableEdgeLighting && edgeMaskProxy != nullptr &&
+      edgeMaskProxy->getTextureView() != nullptr) {
+    count += 1;
+  }
+  return count;
 }
 
 std::shared_ptr<Texture> GlassUDFGeometryFragmentProcessor::onTextureAt(size_t index) const {

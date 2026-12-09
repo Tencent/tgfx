@@ -32,6 +32,12 @@ bool DeviceSpaceTextureEffect::isAlphaOnly() const {
   return textureProxy->isAlphaOnly();
 }
 
+void DeviceSpaceTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
+  // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(); the emission branches on the
+  // proxy's flag, so the key must carry the flag the shader builds on.
+  bytesKey->write(textureProxy->isAlphaOnly() ? 1 : 0);
+}
+
 size_t DeviceSpaceTextureEffect::onCountTextureSamplers() const {
   return textureProxy->getTextureView() ? 1 : 0;
 }

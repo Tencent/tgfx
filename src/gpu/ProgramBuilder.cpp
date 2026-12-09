@@ -573,6 +573,11 @@ void ProgramBuilder::emitAndInstallXferProc() {
 
 SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
                                           const std::string& name) {
+  if (texture == nullptr) {
+    // A proxy whose view has not been instantiated must fail the build rather than crash here.
+    programIR.MarkFailed("a texture sampler is registered without a texture");
+    return {};
+  }
   // The same texture can be added multiple times, each with a different name.
   UniformFormat format;
   switch (texture->type()) {

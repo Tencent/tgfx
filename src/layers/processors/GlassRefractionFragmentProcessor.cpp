@@ -48,7 +48,7 @@ void GlassRefractionFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey)
 }
 
 size_t GlassRefractionFragmentProcessor::onCountTextureSamplers() const {
-  return 1;
+  return sourceProxy->getTextureView() != nullptr ? 1 : 0;
 }
 
 std::shared_ptr<Texture> GlassRefractionFragmentProcessor::onTextureAt(size_t) const {

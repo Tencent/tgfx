@@ -138,6 +138,17 @@ const UniformSlotMapping* MetalRenderPipeline::getUniformSlots(unsigned binding)
 
 bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
                                               const RenderPipelineDescriptor& descriptor) {
+  // The explicit location list is indexed per attribute below, so a list that does not cover the
+  // attributes would read past its end.
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty() &&
+        layout.shaderLocations.size() != layout.attributes.size()) {
+      LOGE("MetalRenderPipeline: shaderLocations (%zu) and attributes (%zu) disagree; the layout "
+           "contract requires equal counts when the slot list is set.",
+           layout.shaderLocations.size(), layout.attributes.size());
+      return false;
+    }
+  }
   auto device = gpu->device();
   // Create Metal render pipeline descriptor
   MTLRenderPipelineDescriptor* metalDescriptor = [[MTLRenderPipelineDescriptor alloc] init];

@@ -66,6 +66,19 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
     return false;
   }
 
+  // The explicit location list is indexed per attribute below, so a list that does not cover the
+  // attributes would read past its end.
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty() &&
+        layout.shaderLocations.size() != layout.attributes.size()) {
+      LOGE(
+          "WebGPURenderPipeline: shaderLocations (%zu) and attributes (%zu) disagree; the layout "
+          "contract requires equal counts when the slot list is set.",
+          layout.shaderLocations.size(), layout.attributes.size());
+      return false;
+    }
+  }
+
   cullMode = ToWGPUCullMode(descriptor.primitive.cullMode);
   frontFace = ToWGPUFrontFace(descriptor.primitive.frontFace);
 
