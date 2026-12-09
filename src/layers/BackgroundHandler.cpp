@@ -532,23 +532,20 @@ std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args
                                                             float contentScale,
                                                             Point* offset) const {
   DEBUG_ASSERT(tileBackdrop.has_value());
-  if (tileBackdrop->surface == nullptr) {
+  Matrix deviceToLocal = Matrix::I();
+  if (!canvas->getMatrix().invert(&deviceToLocal)) {
     return nullptr;
   }
-  Matrix surfaceToLocal = Matrix::I();
-  if (!canvas->getMatrix().invert(&surfaceToLocal)) {
-    return nullptr;
-  }
-  // Copy only the content rect out of the backdrop surface, then drop the snapshot before anything
-  // else is drawn into it: holding it past the next draw would trigger the surface's copy-on-write
-  // of the whole atlas. The copy also keeps the backdrop a separate texture from the surface it is
+  // Copy only the content rect out of the tile, then drop the snapshot before anything else is
+  // drawn into the tile: holding it past the next draw would trigger the surface's copy-on-write
+  // of the whole atlas. The copy also keeps the backdrop a separate texture from the tile it is
   // composited back into.
   auto snapshot = tileBackdrop->surface->makeImageSnapshot();
   if (snapshot == nullptr) {
     return nullptr;
   }
   Point copyOffset = {};
-  auto backdropCopy = MakeDetachedBgCopy(args.context, snapshot, surfaceToLocal, contentBounds,
+  auto backdropCopy = MakeDetachedBgCopy(args.context, snapshot, deviceToLocal, contentBounds,
                                          args.dstColorSpace, &copyOffset);
   snapshot = nullptr;
   if (backdropCopy == nullptr) {
@@ -561,7 +558,7 @@ std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args
   PictureRecorder recorder = {};
   auto* recording = recorder.beginRecording();
   recording->scale(contentScale, contentScale);
-  recording->concat(surfaceToLocal);
+  recording->concat(deviceToLocal);
   recording->translate(copyOffset.x, copyOffset.y);
   recording->drawImage(std::move(backdropCopy));
   auto picture = recorder.finishRecordingAsPicture();
@@ -569,36 +566,6 @@ std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args
     return nullptr;
   }
   return PictureUtils::ToImageWithOffset(std::move(picture), offset, &bounds, args.dstColorSpace);
-}
-
-bool BackgroundConsumer::needsSurface(Layer* layer) const {
-  // Mirrors BackgroundCapturer so a tile that reads its own pixels gets the same surface-backed
-  // offscreens the capture pass would sample, and only those: a tile that consumes captured
-  // snapshots must not pay for surfaces it never reads.
-  return TILE_BACKDROP_OFFSCREEN_SCOPE && tileBackdrop.has_value() && layer != nullptr &&
-         layer->hasDescendantBackgroundStyle(1.0f);
-}
-
-void BackgroundConsumer::pushBackdropSurface(Surface* surface) {
-  if (!tileBackdrop.has_value()) {
-    return;
-  }
-  BackdropScope scope = {};
-  scope.backdrop = *tileBackdrop;
-  scope.drawnBounds = std::move(drawnBackdropBounds);
-  backdropScopes.push_back(std::move(scope));
-  tileBackdrop->surface = surface;
-  drawnBackdropBounds.clear();
-}
-
-void BackgroundConsumer::popBackdropSurface() {
-  if (backdropScopes.empty() || !tileBackdrop.has_value()) {
-    return;
-  }
-  auto scope = std::move(backdropScopes.back());
-  backdropScopes.pop_back();
-  *tileBackdrop = scope.backdrop;
-  drawnBackdropBounds = std::move(scope.drawnBounds);
 }
 
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
