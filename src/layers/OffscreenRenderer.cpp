@@ -44,6 +44,30 @@ void SeedBackdrop(Canvas* canvas, const std::shared_ptr<Image>& backdrop, const 
   canvas->restore();
 }
 
+// Rebinds the active handler's backdrop to the surface the offscreen draws into, so a background
+// style inside it reads the same pixels the capture pass reads from its sub background source.
+// A nullptr surface marks a recording whose pixels cannot be read back.
+class BackdropSurfaceScope {
+ public:
+  BackdropSurfaceScope(BackgroundHandler* handler, Surface* surface) : handler(handler) {
+    if (handler != nullptr) {
+      handler->pushBackdropSurface(surface);
+    }
+  }
+
+  ~BackdropSurfaceScope() {
+    if (handler != nullptr) {
+      handler->popBackdropSurface();
+    }
+  }
+
+  BackdropSurfaceScope(const BackdropSurfaceScope&) = delete;
+  BackdropSurfaceScope& operator=(const BackdropSurfaceScope&) = delete;
+
+ private:
+  BackgroundHandler* handler = nullptr;
+};
+
 }  // namespace
 
 OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& args,
@@ -158,6 +182,7 @@ OffscreenResult OffscreenRenderer::RenderContentOnSurface(
     // subtree (e.g. Consumer keys snapshots by Layer*/Style*, independent of canvas matrix).
   }
 
+  BackdropSurfaceScope scope(drawArgs.backgroundHandler, surface.get());
   layer->drawDirectly(drawArgs, canvas, 1.0f);
 
   OffscreenResult result;
@@ -191,6 +216,7 @@ OffscreenResult OffscreenRenderer::RenderContentOnPicture(Layer* layer, const Dr
   // placement inside the recording. Restore any previous value afterwards so nested offscreen
   // recordings stay balanced.
   auto* capturer = args.backgroundHandler ? args.backgroundHandler->asCapturer() : nullptr;
+  BackdropSurfaceScope scope(args.backgroundHandler, nullptr);
   if (capturer != nullptr && !capturer->needsSurface(layer)) {
     auto savedMatrix = capturer->captureWorldMatrix();
     // contentMatrix maps layer-local coordinates into the coordinate space of the canvas the
@@ -244,6 +270,8 @@ OffscreenResult OffscreenRenderer::RenderPassThroughOnSurface(
     }
   }
 
+  BackdropSurfaceScope scope(drawArgs.backgroundHandler, surface.get());
+
   layer->drawDirectly(drawArgs, canvas, 1.0f);
 
   OffscreenResult result;
@@ -269,6 +297,7 @@ OffscreenResult OffscreenRenderer::RenderPassThroughOnPicture(
   SeedBackdrop(canvas, backdrop, surfaceRect);
   canvas->setMatrix(localToSurface);
 
+  BackdropSurfaceScope scope(args.backgroundHandler, nullptr);
   layer->drawDirectly(args, canvas, 1.0f);
 
   OffscreenResult result;
