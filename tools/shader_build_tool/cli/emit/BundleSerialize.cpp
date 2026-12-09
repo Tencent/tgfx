@@ -16,10 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/BundleSerialize.h"
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "cli/emit/BundleSerialize.h"
 #include "cli/emit/LibrarySection.h"
 
 namespace tgfx {
@@ -45,16 +45,24 @@ uint64_t HashBundle(const std::string& bundle) {
 
 }  // namespace
 
-void SerializeBundle(const std::vector<LibrarySection>& sections, std::string* bundle) {
+void SerializeBundle(std::vector<LibrarySection>& sections, std::string* bundle) {
   const uint32_t sectionCount = static_cast<uint32_t>(sections.size());
   std::vector<uint32_t> entryOffsets(sectionCount);
   std::vector<uint32_t> poolOffsets(sectionCount);
+  for (auto& section : sections) {
+    // Each pool starts where the previous one ends, so one pool of any length would drag every
+    // later pool off the word boundary, and the loader hands the SPIR-V bytes to the linker as
+    // uint32_t words in place. Padded here so every pool offset computed below stays aligned.
+    while (section.pool.size() % sizeof(uint32_t) != 0) {
+      section.pool.push_back('\0');
+    }
+  }
   uint32_t cursor =
       SHADER_LIBRARY_BUNDLE_HEADER_SIZE + sectionCount * SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
   for (size_t index = 0; index < sections.size(); ++index) {
     entryOffsets[index] = cursor;
-    cursor += static_cast<uint32_t>(sections[index].entries.size() *
-                                    SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE);
+    cursor +=
+        static_cast<uint32_t>(sections[index].entries.size() * SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE);
     poolOffsets[index] = cursor;
     cursor += static_cast<uint32_t>(sections[index].pool.size());
   }

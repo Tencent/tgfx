@@ -25,7 +25,9 @@
 namespace tgfx {
 
 /// Writes the sections into the bundle byte layout: header, section tables, then each section's
-/// pool, with the digest of the whole bundle filled in last.
-void SerializeBundle(const std::vector<LibrarySection>& sections, std::string* bundle);
+/// pool, with the digest of the whole bundle filled in last. Every pool is padded to a word
+/// boundary first, so each pool offset, and the SPIR-V words the Vulkan route links in place,
+/// always starts four bytes in.
+void SerializeBundle(std::vector<LibrarySection>& sections, std::string* bundle);
 
 }  // namespace tgfx

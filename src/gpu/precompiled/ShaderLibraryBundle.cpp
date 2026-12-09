@@ -182,6 +182,11 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
         // The Vulkan route hands these bytes to the linker as uint32_t words without copying them;
         // a module that does not start on a word boundary is a bundle the writer broke, not
         // something to copy around.
+        LOGE(
+            "ShaderLibraryBundle: a SPIR-V module starts %zu bytes into a word (poolOffset=%u, "
+            "sourceOffset=%u)",
+            (static_cast<size_t>(poolOffset) + sourceOffset) % sizeof(uint32_t), poolOffset,
+            sourceOffset);
         DEBUG_ASSERT(false);
         _sections.clear();
         _status = Status::BadAlignment;

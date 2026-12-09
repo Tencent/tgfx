@@ -28,8 +28,9 @@ namespace tgfx {
 /// a trimmed bundle still parses.
 /// Version 2 adds the SPIR-V section (the operator modules the Vulkan stitching route links); a
 /// version 1 bundle carries no such section and is refused rather than read through a branch the
-/// loader no longer has.
-constexpr uint32_t SHADER_LIBRARY_BUNDLE_VERSION = 2;
+/// loader no longer has. Version 3 pads every pool to a word boundary, so the SPIR-V words the
+/// loader links in place never start off one.
+constexpr uint32_t SHADER_LIBRARY_BUNDLE_VERSION = 3;
 constexpr uint32_t SHADER_LIBRARY_BUNDLE_HEADER_SIZE = 32;
 constexpr uint32_t SHADER_LIBRARY_BUNDLE_SECTION_SIZE = 24;
 constexpr uint32_t SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE = 16;

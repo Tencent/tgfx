@@ -183,5 +183,26 @@ TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
   }
 }
 
+// The Vulkan route links the SPIR-V words in place, so every pool the writer lays out must start
+// on a word boundary; one pool of any length would drag every later pool off it. The loader
+// refuses a misaligned module, so this is the writer's side of the guarantee the loader asserts.
+TEST(ShaderLibraryMslTest, PadsEveryPoolOntoAWordBoundary) {
+  ScratchDir scratch("library_pool_alignment");
+  StageCompiler compiler;
+  std::string error;
+  const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
+  ASSERT_TRUE(
+      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, true, &error))
+      << error;
+  const auto data = ReadBundle(bundlePath);
+  ASSERT_FALSE(data.empty());
+  const auto sections = SectionsOf(data);
+  ASSERT_FALSE(sections.empty());
+  for (const auto& section : sections) {
+    EXPECT_EQ(section.poolOffset % sizeof(uint32_t), 0u)
+        << "section " << section.language << " starts its pool off a word boundary";
+  }
+}
+
 }  // namespace
 }  // namespace tgfx
