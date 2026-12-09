@@ -1030,7 +1030,7 @@ TGFX_TEST(PathTest, AccumulatedUnionSkipsZeroAreaSources) {
         EXPECT_EQ(PathRef::GetUniqueKey(path), key);
         EXPECT_EQ(path.getFillType(), PathFillType::Winding);
         EXPECT_EQ(CountMoveVerbs(path), index + 1);
-        EXPECT_TRUE(path.contains(static_cast<float>(index * 100 + 5), 5));
+        EXPECT_TRUE(path.contains(static_cast<float>(index * 100 + 5), 5.0f));
       }
       EXPECT_TRUE(source.isSame(sourceBefore));
       EXPECT_EQ(source, sourceBefore);
@@ -1075,7 +1075,7 @@ TGFX_TEST(PathTest, AccumulatedUnionReplacesZeroAreaDestinations) {
           ASSERT_TRUE(PathRef::AccumulateUnion(path, rect));
           EXPECT_EQ(path.getFillType(), sourceFillType);
           EXPECT_EQ(CountMoveVerbs(path), index + 1);
-          EXPECT_TRUE(path.contains(static_cast<float>(index * 100 + 5), 5));
+          EXPECT_TRUE(path.contains(static_cast<float>(index * 100 + 5), 5.0f));
         }
         EXPECT_TRUE(source.isSame(sourceBefore));
         EXPECT_EQ(source, sourceBefore);

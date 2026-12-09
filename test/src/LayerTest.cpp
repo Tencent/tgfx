@@ -29,7 +29,7 @@
 #include "layers/OpaqueContext.h"
 #include "layers/RootLayer.h"
 #include "layers/SubtreeCache.h"
-#include "layers/TileCache.h"
+#include "layers/TilePool.h"
 #include "layers/compositing3d/Render3DContext.h"
 #include "layers/contents/ComposeContent.h"
 #include "layers/contents/MatrixContent.h"
@@ -1789,6 +1789,280 @@ TGFX_TEST(LayerTest, LayerVisible) {
   layer->setVisible(true);
   displayList->render(surface.get());
   EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/LayerVisible"));
+}
+
+TGFX_TEST(LayerTest, DirectDrawIgnoresLayerState) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 100, 100);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  auto path = Path();
+  path.addRect(Rect::MakeWH(100, 100));
+  DisplayList displayList;
+  auto layer = ShapeLayer::Make();
+  layer->setPath(path);
+  layer->setFillStyle(ShapeStyle::Make(Color::Red()));
+  displayList.root()->addChild(layer);
+  displayList.render(surface.get());
+
+  // Layer::draw() must ignore the layer's own visible flag.
+  layer->setVisible(false);
+  canvas->clear();
+  layer->draw(canvas);
+  auto color = surface->getColor(50, 50);
+  EXPECT_NEAR(color.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(color.alpha, 1.0f, 2.0f / 255.0f);
+
+  // Layer::draw() must ignore the layer's own alpha.
+  layer->setVisible(true);
+  layer->setAlpha(0.0f);
+  canvas->clear();
+  layer->draw(canvas);
+  color = surface->getColor(50, 50);
+  EXPECT_NEAR(color.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(color.alpha, 1.0f, 2.0f / 255.0f);
+
+  // A subtree the tree never updates bounds for, because its parent is hidden, must still draw.
+  layer->setAlpha(1.0f);
+  auto hiddenGroup = Layer::Make();
+  hiddenGroup->setVisible(false);
+  auto child = ShapeLayer::Make();
+  child->setPath(path);
+  child->setFillStyle(ShapeStyle::Make(Color::Red()));
+  hiddenGroup->addChild(child);
+  displayList.root()->addChild(hiddenGroup);
+  canvas->clear();
+  hiddenGroup->draw(canvas);
+  color = surface->getColor(50, 50);
+  EXPECT_NEAR(color.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(color.alpha, 1.0f, 2.0f / 255.0f);
+}
+
+TGFX_TEST(LayerTest, DirectDrawIgnoresOwnScrollRect) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 100, 100);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  DisplayList displayList;
+  auto group = Layer::Make();
+  group->setScrollRect(Rect::MakeWH(50, 100));
+  auto inside = ShapeLayer::Make();
+  Path insidePath;
+  insidePath.addRect(Rect::MakeWH(50, 100));
+  inside->setPath(insidePath);
+  inside->setFillStyle(ShapeStyle::Make(Color::Red()));
+  group->addChild(inside);
+  auto outside = ShapeLayer::Make();
+  Path outsidePath;
+  outsidePath.addRect(Rect::MakeXYWH(50, 0, 50, 100));
+  outside->setPath(outsidePath);
+  outside->setFillStyle(ShapeStyle::Make(Color::Blue()));
+  group->addChild(outside);
+  displayList.root()->addChild(group);
+  displayList.render(surface.get());
+
+  // Layer::draw() ignores the layer's own scroll rect, so a child the scroll rect hides is drawn.
+  canvas->clear();
+  group->draw(canvas);
+  auto color = surface->getColor(75, 50);
+  EXPECT_NEAR(color.blue, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(color.alpha, 1.0f, 2.0f / 255.0f);
+
+  // The same holds when the canvas clip only covers the part the scroll rect hides.
+  canvas->clear();
+  canvas->save();
+  canvas->clipRect(Rect::MakeXYWH(50, 0, 50, 100));
+  group->draw(canvas);
+  canvas->restore();
+  color = surface->getColor(75, 50);
+  EXPECT_NEAR(color.blue, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(color.alpha, 1.0f, 2.0f / 255.0f);
+}
+
+// A child scrolled out of an ancestor's scroll rect draws nothing, so culling skips it even when
+// it lies inside the area being drawn.
+TGFX_TEST_PRIVATE(LayerTest, CullScrolledOutDescendant) {
+  DisplayList displayList;
+  Path path;
+  path.addRect(Rect::MakeWH(50, 50));
+  auto clipped = Layer::Make();
+  clipped->setScrollRect(Rect::MakeWH(100, 100));
+  auto group = Layer::Make();
+  auto inside = ShapeLayer::Make();
+  inside->setPath(path);
+  inside->setFillStyle(ShapeStyle::Make(Color::Red()));
+  group->addChild(inside);
+  auto scrolledOut = ShapeLayer::Make();
+  scrolledOut->setPath(path);
+  scrolledOut->setFillStyle(ShapeStyle::Make(Color::Blue()));
+  scrolledOut->setMatrix(Matrix::MakeTrans(500, 0));
+  group->addChild(scrolledOut);
+  clipped->addChild(group);
+  displayList.root()->addChild(clipped);
+  auto sibling = ShapeLayer::Make();
+  sibling->setPath(path);
+  sibling->setFillStyle(ShapeStyle::Make(Color::Green()));
+  sibling->setMatrix(Matrix::MakeTrans(500, 0));
+  displayList.root()->addChild(sibling);
+
+  PictureRecorder recorder = {};
+  auto canvas = recorder.beginRecording();
+  displayList.root()->draw(canvas);
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(picture->drawCount, 2u));
+}
+
+// A child outside the mask of an ancestor draws nothing, so culling skips it even when it lies
+// inside the area being drawn.
+TGFX_TEST_PRIVATE(LayerTest, CullMaskedOutDescendant) {
+  DisplayList displayList;
+  Path path;
+  path.addRect(Rect::MakeWH(50, 50));
+  auto masked = Layer::Make();
+  auto mask = ShapeLayer::Make();
+  Path maskPath;
+  maskPath.addRect(Rect::MakeWH(100, 100));
+  mask->setPath(maskPath);
+  mask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  masked->setMask(mask);
+  auto group = Layer::Make();
+  auto inside = ShapeLayer::Make();
+  inside->setPath(path);
+  inside->setFillStyle(ShapeStyle::Make(Color::Red()));
+  group->addChild(inside);
+  auto maskedOut = ShapeLayer::Make();
+  maskedOut->setPath(path);
+  maskedOut->setFillStyle(ShapeStyle::Make(Color::Blue()));
+  maskedOut->setMatrix(Matrix::MakeTrans(500, 0));
+  group->addChild(maskedOut);
+  masked->addChild(group);
+  displayList.root()->addChild(masked);
+  displayList.root()->addChild(mask);
+  auto sibling = ShapeLayer::Make();
+  sibling->setPath(path);
+  sibling->setFillStyle(ShapeStyle::Make(Color::Green()));
+  sibling->setMatrix(Matrix::MakeTrans(500, 0));
+  displayList.root()->addChild(sibling);
+
+  PictureRecorder recorder = {};
+  auto canvas = recorder.beginRecording();
+  displayList.root()->draw(canvas);
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(picture->drawCount, 2u));
+}
+
+// A drop shadow reaches outside the bounds of the children it is cast from, so a tile that only
+// covers the shadow must still draw those children into the style's input.
+TGFX_TEST(LayerTest, CullKeepsChildrenOfAncestorEffects) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 100);
+  ASSERT_TRUE(surface != nullptr);
+  DisplayList displayList;
+  displayList.setRenderMode(RenderMode::Tiled);
+  displayList.setTileSize(64);
+  auto group = Layer::Make();
+  group->setLayerStyles({DropShadowStyle::Make(60, 0, 0, 0, Color::Blue())});
+  auto child = ShapeLayer::Make();
+  Path path;
+  path.addRect(Rect::MakeWH(50, 50));
+  child->setPath(path);
+  child->setFillStyle(ShapeStyle::Make(Color::Red()));
+  group->addChild(child);
+  displayList.root()->addChild(group);
+  displayList.render(surface.get());
+  auto content = surface->getColor(25, 25);
+  EXPECT_NEAR(content.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(content.alpha, 1.0f, 2.0f / 255.0f);
+  auto shadow = surface->getColor(100, 25);
+  EXPECT_NEAR(shadow.blue, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(shadow.alpha, 1.0f, 2.0f / 255.0f);
+
+  // A canvas clip that only covers the shadow culls the same way.
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  canvas->save();
+  canvas->clipRect(Rect::MakeXYWH(64, 0, 64, 64));
+  group->draw(canvas);
+  canvas->restore();
+  shadow = surface->getColor(100, 25);
+  EXPECT_NEAR(shadow.blue, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(shadow.alpha, 1.0f, 2.0f / 255.0f);
+}
+
+// A mask outside the shadowed group has render bounds without the shadow, so culling it by them
+// would drop the mask content that feeds the shadow outside the area being drawn.
+TGFX_TEST(LayerTest, CullKeepsMaskOfAncestorEffects) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 100);
+  ASSERT_TRUE(surface != nullptr);
+  DisplayList displayList;
+  auto group = Layer::Make();
+  group->setLayerStyles({DropShadowStyle::Make(60, 0, 0, 0, Color::Blue())});
+  Path path;
+  path.addRect(Rect::MakeWH(50, 50));
+  auto child = ShapeLayer::Make();
+  child->setPath(path);
+  child->setFillStyle(ShapeStyle::Make(Color::Red()));
+  auto mask = Layer::Make();
+  auto maskChild = ShapeLayer::Make();
+  maskChild->setPath(path);
+  maskChild->setFillStyle(ShapeStyle::Make(Color::Black()));
+  mask->addChild(maskChild);
+  group->addChild(child);
+  child->setMask(mask);
+  displayList.root()->addChild(group);
+  displayList.root()->addChild(mask);
+  displayList.render(surface.get());
+
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  canvas->save();
+  canvas->clipRect(Rect::MakeXYWH(64, 0, 64, 64));
+  group->draw(canvas);
+  canvas->restore();
+  auto shadow = surface->getColor(100, 25);
+  EXPECT_NEAR(shadow.blue, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(shadow.alpha, 1.0f, 2.0f / 255.0f);
+}
+
+// Layer::draw() does not apply the filters above the layer, so a filter that moves the bounds of
+// the layers below it must not cull them.
+TGFX_TEST(LayerTest, DirectDrawIgnoresAncestorFilter) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 100, 100);
+  ASSERT_TRUE(surface != nullptr);
+  DisplayList displayList;
+  auto shadowed = Layer::Make();
+  shadowed->setFilters({DropShadowFilter::Make(200, 0, 0, 0, Color::Black(), true)});
+  auto group = Layer::Make();
+  auto child = ShapeLayer::Make();
+  Path path;
+  path.addRect(Rect::MakeWH(100, 100));
+  child->setPath(path);
+  child->setFillStyle(ShapeStyle::Make(Color::Red()));
+  group->addChild(child);
+  shadowed->addChild(group);
+  displayList.root()->addChild(shadowed);
+  displayList.render(surface.get());
+
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  group->draw(canvas);
+  auto color = surface->getColor(50, 50);
+  EXPECT_NEAR(color.red, 1.0f, 2.0f / 255.0f);
+  EXPECT_NEAR(color.alpha, 1.0f, 2.0f / 255.0f);
 }
 
 TGFX_TEST(LayerTest, PartialDrawLayer) {
@@ -7059,11 +7333,15 @@ TGFX_TEST(LayerTest, GroupBlurTiledZoom) {
   CenterTiledContent(&displayList, *surface, contentCenter, 36.505f);
   // Refine one tile per frame until every tile is rasterized at the target zoom; a fixed frame
   // count would leave the last tiles at the stale zoom and make the image depend on scheduling.
+  // A zoom of 36.505 covers 8x4 exact tiles here, and the tree levels on top of them take the
+  // refinement to just over 200 frames at one tile per frame, so the bound only has to stay well
+  // clear of that while still failing a refinement that never ends.
+  constexpr int MaxFrames = 400;
   int frames = 0;
   do {
     displayList.render(surface.get());
     ++frames;
-  } while (displayList.hasContentChanged() && frames < 200);
+  } while (displayList.hasContentChanged() && frames < MaxFrames);
   ASSERT_FALSE(displayList.hasContentChanged()) << "tile refinement did not settle";
   EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/GroupBlurTiledZoom"));
 }
@@ -9886,9 +10164,8 @@ TGFX_TEST(LayerTest, TiledDirtyRegionOutsideViewport) {
   auto displayList = std::make_unique<DisplayList>();
   displayList->setRenderMode(RenderMode::Tiled);
   displayList->setTileSize(64);
-  // A large tile pool keeps the tiles covering the first viewport cached while the viewport moves,
-  // so a missing invalidation shows up as stale pixels instead of a reclaimed tile.
-  displayList->setMaxTileCount(400);
+  // The tile pool is large enough to keep the tiles covering the first viewport cached while the
+  // viewport moves, so a missing invalidation shows up as stale pixels instead of a reclaimed tile.
   auto solidLayer = SolidLayer::Make();
   solidLayer->setColor(Color::Red());
   solidLayer->setWidth(400);

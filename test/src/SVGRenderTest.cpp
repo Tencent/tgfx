@@ -32,13 +32,13 @@
 #include "tgfx/core/Stream.h"
 #include "tgfx/core/Typeface.h"
 #include "tgfx/svg/SVGCustomParser.h"
-#include "tgfx/svg/SVGCustomWriter.h"
 #include "tgfx/svg/SVGDOM.h"
 #include "tgfx/svg/SVGExporter.h"
 #include "tgfx/svg/SVGLengthContext.h"
 #include "tgfx/svg/TextShaper.h"
 #include "tgfx/svg/node/SVGNode.h"
 #include "tgfx/svg/xml/XMLDOM.h"
+#include "utils/ProtocolWriter.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -589,40 +589,6 @@ TGFX_TEST(SVGRenderTest, FilterCustomAttribute) {
     EXPECT_TRUE(attribute[0].value == "TGFX");
   }
 }
-
-// Custom protocol: use "filter-data" attribute to store Filter parameters
-// Blur: "blur:blurX,blurY,tileMode"
-// DropShadow: "dropshadow:dx,dy,blurX,blurY,r,g,b,a,shadowOnly"
-// InnerShadow: "innershadow:dx,dy,blurX,blurY,r,g,b,a,shadowOnly"
-class ProtocolWriter : public SVGCustomWriter {
- public:
-  DOMAttribute writeBlurImageFilter(float blurrinessX, float blurrinessY,
-                                    TileMode tileMode) override {
-    std::string value = "blur:" + std::to_string(blurrinessX) + "," + std::to_string(blurrinessY) +
-                        "," + std::to_string(static_cast<int>(tileMode));
-    return {"filter-data", value};
-  }
-
-  DOMAttribute writeDropShadowImageFilter(float dx, float dy, float blurrinessX, float blurrinessY,
-                                          Color color, bool dropShadowOnly) override {
-    std::string value = "dropshadow:" + std::to_string(dx) + "," + std::to_string(dy) + "," +
-                        std::to_string(blurrinessX) + "," + std::to_string(blurrinessY) + "," +
-                        std::to_string(color.red) + "," + std::to_string(color.green) + "," +
-                        std::to_string(color.blue) + "," + std::to_string(color.alpha) + "," +
-                        (dropShadowOnly ? "1" : "0");
-    return {"filter-data", value};
-  }
-
-  DOMAttribute writeInnerShadowImageFilter(float dx, float dy, float blurrinessX, float blurrinessY,
-                                           Color color, bool innerShadowOnly) override {
-    std::string value = "innershadow:" + std::to_string(dx) + "," + std::to_string(dy) + "," +
-                        std::to_string(blurrinessX) + "," + std::to_string(blurrinessY) + "," +
-                        std::to_string(color.red) + "," + std::to_string(color.green) + "," +
-                        std::to_string(color.blue) + "," + std::to_string(color.alpha) + "," +
-                        (innerShadowOnly ? "1" : "0");
-    return {"filter-data", value};
-  }
-};
 
 class ProtocolSetter : public SVGCustomParser {
  public:
