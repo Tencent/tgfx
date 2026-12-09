@@ -1079,65 +1079,6 @@ TGFX_TEST(LayerMaskTest, MaskUnderPreserve3DParent) {
   EXPECT_EQ(outsidePixel, 0xFFFFFFFFu);
 }
 
-TGFX_TEST(LayerMaskTest, Preserve3D) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  DisplayList displayList;
-  auto container = Layer::Make();
-  displayList.root()->addChild(container);
-
-  {
-    auto owner = SolidLayer::Make();
-    owner->setColor(Color::Red());
-    owner->setWidth(100);
-    owner->setHeight(100);
-    owner->setMaskType(LayerMaskType::Alpha);
-    auto mask = Layer::Make();
-    mask->setPreserve3D(true);
-    auto child = SolidLayer::Make();
-    child->setColor(Color::White());
-    child->setWidth(100);
-    child->setHeight(100);
-    child->setMatrix3D(Matrix3D::MakeRotate({0, 1, 0}, -45));
-    mask->addChild(child);
-    owner->setMask(mask);
-    auto ownerMatrix = Matrix3D::MakeTranslate(50, 50, 0);
-    owner->setMatrix3D(ownerMatrix);
-    auto maskMatrix = Matrix3D::MakeRotate({0, 1, 0}, 45);
-    maskMatrix.postTranslate(50, 50, 0);
-    mask->setMatrix3D(maskMatrix);
-    container->addChild(owner);
-    container->addChild(mask);
-  }
-
-  {
-    auto owner = SolidLayer::Make();
-    owner->setColor(Color::Red());
-    owner->setWidth(100);
-    owner->setHeight(100);
-    owner->setMaskType(LayerMaskType::Alpha);
-    auto mask = Layer::Make();
-    auto child = SolidLayer::Make();
-    child->setColor(Color::White());
-    child->setWidth(100);
-    child->setHeight(100);
-    child->setMatrix3D(Matrix3D::MakeRotate({0, 1, 0}, -45));
-    mask->addChild(child);
-    owner->setMask(mask);
-    auto ownerMatrix = Matrix3D::MakeTranslate(180, 50, 0);
-    owner->setMatrix3D(ownerMatrix);
-    auto maskMatrix = Matrix3D::MakeRotate({0, 1, 0}, 45);
-    maskMatrix.postTranslate(180, 50, 0);
-    mask->setMatrix3D(maskMatrix);
-    container->addChild(owner);
-    container->addChild(mask);
-  }
-
-  auto surface = Surface::Make(context, 300, 200);
-  ASSERT_TRUE(surface != nullptr);
-  displayList.render(surface.get());
-  EXPECT_TRUE(Baseline::Compare(surface, "LayerMaskTest/Preserve3D"));
 // A mask under a hidden ancestor still applies, so culling must not drop its children even though
 // the layer tree never computes render bounds below a hidden layer.
 TGFX_TEST(LayerMaskTest, MaskUnderHiddenAncestor) {
@@ -1338,6 +1279,67 @@ TGFX_TEST(LayerMaskTest, MaskIgnoresOwnScrollRect) {
   EXPECT_NEAR(outside.alpha, 1.0f, 2.0f / 255.0f);
   auto between = surface->getColor(125, 50);
   EXPECT_NEAR(between.alpha, 0.0f, 2.0f / 255.0f);
+}
+
+TGFX_TEST(LayerMaskTest, Preserve3D) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  DisplayList displayList;
+  auto container = Layer::Make();
+  displayList.root()->addChild(container);
+
+  {
+    auto owner = SolidLayer::Make();
+    owner->setColor(Color::Red());
+    owner->setWidth(100);
+    owner->setHeight(100);
+    owner->setMaskType(LayerMaskType::Alpha);
+    auto mask = Layer::Make();
+    mask->setPreserve3D(true);
+    auto child = SolidLayer::Make();
+    child->setColor(Color::White());
+    child->setWidth(100);
+    child->setHeight(100);
+    child->setMatrix3D(Matrix3D::MakeRotate({0, 1, 0}, -45));
+    mask->addChild(child);
+    owner->setMask(mask);
+    auto ownerMatrix = Matrix3D::MakeTranslate(50, 50, 0);
+    owner->setMatrix3D(ownerMatrix);
+    auto maskMatrix = Matrix3D::MakeRotate({0, 1, 0}, 45);
+    maskMatrix.postTranslate(50, 50, 0);
+    mask->setMatrix3D(maskMatrix);
+    container->addChild(owner);
+    container->addChild(mask);
+  }
+
+  {
+    auto owner = SolidLayer::Make();
+    owner->setColor(Color::Red());
+    owner->setWidth(100);
+    owner->setHeight(100);
+    owner->setMaskType(LayerMaskType::Alpha);
+    auto mask = Layer::Make();
+    auto child = SolidLayer::Make();
+    child->setColor(Color::White());
+    child->setWidth(100);
+    child->setHeight(100);
+    child->setMatrix3D(Matrix3D::MakeRotate({0, 1, 0}, -45));
+    mask->addChild(child);
+    owner->setMask(mask);
+    auto ownerMatrix = Matrix3D::MakeTranslate(180, 50, 0);
+    owner->setMatrix3D(ownerMatrix);
+    auto maskMatrix = Matrix3D::MakeRotate({0, 1, 0}, 45);
+    maskMatrix.postTranslate(180, 50, 0);
+    mask->setMatrix3D(maskMatrix);
+    container->addChild(owner);
+    container->addChild(mask);
+  }
+
+  auto surface = Surface::Make(context, 300, 200);
+  ASSERT_TRUE(surface != nullptr);
+  displayList.render(surface.get());
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerMaskTest/Preserve3D"));
 }
 
 }  // namespace tgfx
