@@ -147,6 +147,9 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
       return Fail(error, "operand 1 of a min or max is " + NumberOf(right) + ", expected " +
                              NumberOf(left));
     }
+    if (MatrixDimensionOf(left) != 0) {
+      return Fail(error, "a min or max takes no matrix operand");
+    }
     *result = left;
     return true;
   }
@@ -180,6 +183,14 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
   const auto rightDimension = MatrixDimensionOf(right);
   if (rightDimension != 0 && SLTypeComponentCount(left) == rightDimension) {
     *result = left;
+    return true;
+  }
+  if (leftDimension != 0 && SLTypeComponentCount(right) == 1) {
+    *result = left;
+    return true;
+  }
+  if (rightDimension != 0 && SLTypeComponentCount(left) == 1) {
+    *result = right;
     return true;
   }
   return Fail(error, "operand 1 of the binary operation is " + NumberOf(right) + ", expected " +
@@ -312,6 +323,13 @@ bool TypeCheckAssign(SLType dstType, const SwizzleMask& swizzle, SLType srcType,
     selected = SLType::Void;
     if (!TypeCheckSwizzle(dstType, swizzle, &selected, error)) {
       return false;
+    }
+    for (size_t index = 0; index < swizzle.count; ++index) {
+      for (size_t other = index + 1; other < swizzle.count; ++other) {
+        if (swizzle.components[index] == swizzle.components[other]) {
+          return Fail(error, "an assignment writes one component twice");
+        }
+      }
     }
   }
   if (FamilyOf(selected) != FamilyOf(srcType)) {

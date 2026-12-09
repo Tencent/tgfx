@@ -22,6 +22,7 @@
 #include <vector>
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/ir/OperatorManifest.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
@@ -155,9 +156,11 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     return false;
   }
   // The notes lead the fragment body, so a dumped shader names the operators it links.
-  const std::string notes = CollectOperatorNotes(ir);
-  if (!notes.empty()) {
-    *fragmentBody = notes + *fragmentBody;
+  if (ShaderDump::ShaderDirectory() != nullptr) {
+    const std::string notes = CollectOperatorNotes(ir);
+    if (!notes.empty()) {
+      fragmentBody->insert(0, notes);
+    }
   }
   return true;
 }

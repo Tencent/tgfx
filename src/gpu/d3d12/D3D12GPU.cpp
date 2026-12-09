@@ -372,6 +372,7 @@ std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
   key.format = static_cast<uint32_t>(descriptor.format);
   key.code = descriptor.code;
   key.binary.assign(descriptor.binaryData.begin(), descriptor.binaryData.end());
+  key.uniformSlots = descriptor.uniformSlots;
   if (auto it = shaderModuleCache.find(key); it != shaderModuleCache.end()) {
     return it->second;
   }
@@ -579,6 +580,11 @@ void D3D12GPU::markContextLost(const char* tag) {
   _rtvRing.resetForContextLost();
   _dsvRing.resetForContextLost();
   _uploadHeap.resetForContextLost();
+  // The caches hold objects the removed device created: a cached module or root signature would
+  // never execute again, so drop them here the way releaseAll does at teardown.
+  samplerCache.clear();
+  shaderModuleCache.clear();
+  rootSignatureCache.clear();
   dumpDeviceRemovedExtendedData(tag);
 }
 

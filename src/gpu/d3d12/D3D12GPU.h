@@ -22,6 +22,7 @@
 #include <chrono>
 #include <deque>
 #include <list>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -318,9 +319,10 @@ class D3D12GPU : public GPU {
     uint32_t format = 0;
     std::string code;
     std::string binary;
+    std::map<std::string, unsigned> uniformSlots;
     bool operator==(const ShaderCacheKey& other) const {
       return stage == other.stage && format == other.format && code == other.code &&
-             binary == other.binary;
+             binary == other.binary && uniformSlots == other.uniformSlots;
     }
   };
   struct ShaderCacheKeyHash {
@@ -330,6 +332,10 @@ class D3D12GPU : public GPU {
           std::hash<std::string>{}(k.binary) + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2);
       hash ^= static_cast<size_t>(k.stage) * 0x9E3779B97F4A7C15ull;
       hash ^= static_cast<size_t>(k.format) * 0xC2B2AE3D27D4EB4Full;
+      for (const auto& entry : k.uniformSlots) {
+        hash ^= std::hash<std::string>{}(entry.first) * 0x9E3779B97F4A7C15ull;
+        hash ^= static_cast<size_t>(entry.second) * 0xC2B2AE3D27D4EB4Full;
+      }
       return hash;
     }
   };

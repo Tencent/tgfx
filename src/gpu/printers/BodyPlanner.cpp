@@ -177,6 +177,11 @@ std::vector<BodyItem> BodyPlanner::Plan(const ProgramIR& program, const TextDial
   for (const auto& statement : statements) {
     if (statement.kind == IRStatementKind::ForLoopEnd) {
       items.push_back({BodyItemKind::LoopEnd, INVALID_VALUE_ID, statement});
+      if (blocks.size() <= 1) {
+        // A stray loop end cannot come from the builder; a hand-built program reaching here
+        // would pop the function body's own block and read past its end.
+        break;
+      }
       // The loop block is closed: what it declared is not visible to what follows.
       for (const auto value : blocks.back()) {
         declared[value] = 0;

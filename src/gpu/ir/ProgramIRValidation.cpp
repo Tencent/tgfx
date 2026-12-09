@@ -153,7 +153,11 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
       openLoops.push_back(index);
       continue;
     }
-    if (statement.kind != IRStatementKind::ForLoopEnd || openLoops.empty()) {
+    if (statement.kind == IRStatementKind::ForLoopEnd && openLoops.empty()) {
+      *error = "a for loop end has no matching begin";
+      return false;
+    }
+    if (statement.kind != IRStatementKind::ForLoopEnd) {
       continue;
     }
     const auto beginIndex = openLoops.back();
@@ -180,6 +184,10 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
                "' which the loop body writes, so the backends would run different iterations";
       return false;
     }
+  }
+  if (!openLoops.empty()) {
+    *error = "a for loop begin has no matching end";
+    return false;
   }
   return true;
 }

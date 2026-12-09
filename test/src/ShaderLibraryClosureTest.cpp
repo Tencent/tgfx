@@ -201,6 +201,11 @@ TEST(ShaderLibraryClosureTest, EveryOperatorCarriesASpirvModule) {
       // language builtin directly (Clamp over clamp()) and never pulls a bundle module.
       continue;
     }
+    if (TakesOpenGLOnlySampler(*desc)) {
+      // The SPIR-V section skips exactly these too: an OpenGL-only sampler has no SPIR-V type
+      // Vulkan accepts, so the bundle carries no module for them.
+      continue;
+    }
     const auto module = bundle.findOperatorModule(desc->id);
     EXPECT_NE(module.data, nullptr)
         << "operator '" << (desc->debugName != nullptr ? desc->debugName : "?")
