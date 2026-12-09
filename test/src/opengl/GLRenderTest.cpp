@@ -340,7 +340,6 @@ TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
   EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 
-
 TGFX_TEST(GLRenderTest, TileModeFallback) {
   ContextScope scope;
   auto context = scope.getContext();

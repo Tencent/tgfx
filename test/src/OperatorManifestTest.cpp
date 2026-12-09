@@ -65,9 +65,9 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
   ASSERT_EQ(coord->params.size(), 4u);
   EXPECT_EQ(coord->params[0].type, SLType::Float);
   EXPECT_EQ(coord->params[3].type, SLType::Int);
-  for (const auto op : {OperatorID::TiledAxisClamp, OperatorID::TiledRepeatCoord,
-                        OperatorID::TiledBorderLinear, OperatorID::TiledBorderNearest,
-                        OperatorID::TiledBlend2, OperatorID::TiledBlend4}) {
+  for (const auto op :
+       {OperatorID::TiledAxisClamp, OperatorID::TiledRepeatCoord, OperatorID::TiledBorderLinear,
+        OperatorID::TiledBorderNearest, OperatorID::TiledBlend2, OperatorID::TiledBlend4}) {
     const auto* desc = FindOperator(op);
     ASSERT_NE(desc, nullptr);
     for (const auto& param : desc->params) {

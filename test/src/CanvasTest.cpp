@@ -29,8 +29,8 @@
 #include "core/images/SubsetImage.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "core/utils/MathExtra.h"
-#include "gpu/GlobalCache.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/GlobalCache.h"
 #include "gpu/RenderContext.h"
 #include "gpu/ops/RRectDrawOp.h"
 #include "gpu/ops/RectDrawOp.h"
@@ -2946,8 +2946,8 @@ static void RenderShaderLocalPerspectiveNoise(NoiseSceneMode mode, Bitmap* outBi
     }
     canvas->clear(Color::White());
   }
-  auto projected =
-      noise->makeWithMatrix(Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.002f, 0.0f, 1.0f));
+  auto projected = noise->makeWithMatrix(
+      Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.002f, 0.0f, 1.0f));
   Paint paint;
   paint.setShader(std::move(projected));
   canvas->drawRect(Rect::MakeXYWH(50, 50, 100, 100), paint);

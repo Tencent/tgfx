@@ -16,8 +16,8 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <string>
 #include "cli/emit/LibrarySection.h"
+#include <string>
 
 namespace tgfx {
 
@@ -33,8 +33,8 @@ void AppendU64(std::string* out, uint64_t value) {
   AppendU32(out, static_cast<uint32_t>(value >> 32));
 }
 
-void AppendLibraryEntry(LibrarySection* section, const std::string& name,
-                        const std::string& source, const std::string& requires) {
+void AppendLibraryEntry(LibrarySection* section, const std::string& name, const std::string& source,
+                        const std::string& requires) {
   LibrarySectionEntry entry = {};
   entry.name = static_cast<uint32_t>(section->pool.size());
   section->pool += name;

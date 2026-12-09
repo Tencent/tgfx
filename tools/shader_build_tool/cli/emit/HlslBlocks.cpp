@@ -16,10 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/HlslBlocks.h"
 #include <cctype>
 #include <string>
 #include <vector>
-#include "cli/emit/HlslBlocks.h"
 
 namespace tgfx {
 namespace {

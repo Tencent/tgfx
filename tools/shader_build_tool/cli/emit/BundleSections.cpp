@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/BundleSections.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -24,7 +25,6 @@
 #include "cli/catalog/CatalogScan.h"
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/OperatorSignature.h"
-#include "cli/emit/BundleSections.h"
 #include "cli/emit/HlslCatalog.h"
 #include "cli/emit/MslCatalog.h"
 #include "cli/emit/SpirvSection.h"

@@ -16,10 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/BlockName.h"
 #include <cctype>
 #include <sstream>
 #include <string>
-#include "cli/emit/BlockName.h"
 
 namespace tgfx {
 

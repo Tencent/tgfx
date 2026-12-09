@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/WgslCatalog.h"
 #include <map>
 #include <set>
 #include <string>
@@ -24,7 +25,6 @@
 #include "cli/emit/BlockName.h"
 #include "cli/emit/FunctionModule.h"
 #include "cli/emit/WgslBlocks.h"
-#include "cli/emit/WgslCatalog.h"
 #include "cli/emit/WgslMutable.h"
 #include "cli/emit/WgslRewrite.h"
 #include "compile/StageCompiler.h"

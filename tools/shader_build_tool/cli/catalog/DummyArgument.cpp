@@ -23,7 +23,8 @@
 namespace tgfx {
 
 bool DummyCallArgument(const ParsedParam& param, std::vector<std::string>* samplerNames,
-                       std::vector<std::string>* locals, std::string* argument, std::string* error) {
+                       std::vector<std::string>* locals, std::string* argument,
+                       std::string* error) {
   const std::string& base = param.type;
   if (base.rfind("sampler", 0) == 0) {
     samplerNames->push_back(param.name);

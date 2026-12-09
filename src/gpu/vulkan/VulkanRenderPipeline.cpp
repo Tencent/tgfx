@@ -203,7 +203,6 @@ void VulkanRenderPipeline::onRelease(VulkanGPU* gpu) {
   }
 }
 
-
 const UniformSlotMapping* VulkanRenderPipeline::getUniformSlots(unsigned binding) const {
   auto result = uniformSlots.find(binding);
   return result != uniformSlots.end() ? &result->second : nullptr;

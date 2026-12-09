@@ -16,10 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/MslBlocks.h"
 #include <cctype>
 #include <string>
 #include <vector>
-#include "cli/emit/MslBlocks.h"
 
 namespace tgfx {
 

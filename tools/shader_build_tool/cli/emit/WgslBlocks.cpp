@@ -16,10 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/WgslBlocks.h"
 #include <string>
 #include <vector>
 #include "cli/emit/BlockName.h"
-#include "cli/emit/WgslBlocks.h"
 
 namespace tgfx {
 namespace {

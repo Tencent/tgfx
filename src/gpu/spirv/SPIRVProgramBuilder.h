@@ -21,8 +21,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "gpu/operators/OperatorBundle.h"
 #include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/operators/OperatorBundle.h"
 #include "gpu/spirv/SPIRVInterfaceLayout.h"
 
 namespace tgfx {

@@ -44,20 +44,20 @@ struct Std140Row {
 // Indexed by the format's pinned value (see the static_assert in Uniform.h): one row per
 // enumerator, in enumeration order. Adding a format means adding a row here.
 inline constexpr Std140Row kStd140Rows[] = {
-    {SLType::Float, {4, 4, 16}},            // Float
-    {SLType::Float2, {8, 8, 16}},           // Float2
-    {SLType::Float3, {12, 16, 16}},         // Float3
-    {SLType::Float4, {16, 16, 16}},         // Float4
-    {SLType::Float2x2, {32, 16, 32}},       // Float2x2
-    {SLType::Float3x3, {48, 16, 48}},       // Float3x3
-    {SLType::Float4x4, {64, 16, 64}},       // Float4x4
-    {SLType::Int, {4, 4, 16}},              // Int
-    {SLType::Int2, {8, 8, 16}},             // Int2
-    {SLType::Int3, {12, 16, 16}},           // Int3
-    {SLType::Int4, {16, 16, 16}},           // Int4
-    {SLType::Texture2DSampler, {}},         // Texture2DSampler: a binding, not a block member
-    {SLType::TextureExternalSampler, {}},   // TextureExternalSampler
-    {SLType::Texture2DRectSampler, {}},     // Texture2DRectSampler
+    {SLType::Float, {4, 4, 16}},           // Float
+    {SLType::Float2, {8, 8, 16}},          // Float2
+    {SLType::Float3, {12, 16, 16}},        // Float3
+    {SLType::Float4, {16, 16, 16}},        // Float4
+    {SLType::Float2x2, {32, 16, 32}},      // Float2x2
+    {SLType::Float3x3, {48, 16, 48}},      // Float3x3
+    {SLType::Float4x4, {64, 16, 64}},      // Float4x4
+    {SLType::Int, {4, 4, 16}},             // Int
+    {SLType::Int2, {8, 8, 16}},            // Int2
+    {SLType::Int3, {12, 16, 16}},          // Int3
+    {SLType::Int4, {16, 16, 16}},          // Int4
+    {SLType::Texture2DSampler, {}},        // Texture2DSampler: a binding, not a block member
+    {SLType::TextureExternalSampler, {}},  // TextureExternalSampler
+    {SLType::Texture2DRectSampler, {}},    // Texture2DRectSampler
 };
 
 inline constexpr size_t kStd140RowCount = sizeof(kStd140Rows) / sizeof(kStd140Rows[0]);

@@ -218,8 +218,9 @@ std::shared_ptr<Sampler> GLGPU::createSampler(const SamplerDescriptor& descripto
 std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescriptor& descriptor) {
   DumpShaderModule(descriptor);
   if (descriptor.format != ShaderCodeFormat::GLSL) {
-    LOGE("GLGPU::createShaderModule() unsupported shader format; the OpenGL backend only accepts "
-         "GLSL source text.");
+    LOGE(
+        "GLGPU::createShaderModule() unsupported shader format; the OpenGL backend only accepts "
+        "GLSL source text.");
     return nullptr;
   }
   if (descriptor.code.empty()) {

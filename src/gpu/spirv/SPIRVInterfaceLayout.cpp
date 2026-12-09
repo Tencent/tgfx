@@ -97,9 +97,9 @@ bool SPIRVInterfaceLayout::BuildBindingLayout(BindingLayout* layout, std::string
         }
         return false;
       }
-      const auto expected = static_cast<unsigned>(binding.stage == ShaderStage::Vertex
-                                                    ? VERTEX_UBO_BINDING_POINT
-                                                    : FRAGMENT_UBO_BINDING_POINT);
+      const auto expected =
+          static_cast<unsigned>(binding.stage == ShaderStage::Vertex ? VERTEX_UBO_BINDING_POINT
+                                                                     : FRAGMENT_UBO_BINDING_POINT);
       if (logicalBinding != expected) {
         if (error != nullptr) {
           *error = "the uniform block " + binding.name + " landed on binding " +

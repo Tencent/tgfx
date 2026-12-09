@@ -16,11 +16,11 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/catalog/Signature.h"
 #include <cstdlib>
 #include <sstream>
 #include <string>
 #include <vector>
-#include "cli/catalog/Signature.h"
 
 namespace tgfx {
 namespace {

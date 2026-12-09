@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/WgslMutable.h"
 #include <string>
 #include <vector>
-#include "cli/emit/WgslMutable.h"
 
 namespace tgfx {
 namespace {
