@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
@@ -206,31 +207,42 @@ class RecordingCompletionWaiter {
   }
 
   bool wait(std::chrono::seconds timeout) {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+#if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
+    // The WebGPU callback is delivered by the browser event loop, not another WASM thread.
+    while (count() == 0 && std::chrono::steady_clock::now() < deadline) {
+      emscripten_sleep(0);
+    }
+    return count() != 0;
+#else
     std::unique_lock<std::mutex> lock(mutex);
-    return condition.wait_for(lock, timeout, [this] { return calls > 0; });
+    while (calls == 0 && condition.wait_until(lock, deadline) != std::cv_status::timeout) {
+    }
+    return calls != 0;
+#endif
   }
 
-  int count() const {
+  int count() {
     std::lock_guard<std::mutex> lock(mutex);
     return calls;
   }
 
-  RecordingCompletionResult outcome() const {
+  RecordingCompletionResult outcome() {
     std::lock_guard<std::mutex> lock(mutex);
     return result;
   }
 
  private:
-  mutable std::mutex mutex;
+  std::mutex mutex;
   std::condition_variable condition;
   int calls = 0;
   RecordingCompletionResult result = {};
 };
 }  // namespace
 
-TGFX_TEST(RecordingTest, CompletionReportsGpuExecution) {
+TGFX_TEST(RecordingTest, CompletionReportsBackendGuarantee) {
 #if defined(__EMSCRIPTEN__) && !defined(TGFX_USE_ASYNCIFY)
-  GTEST_SKIP() << "WebGL cannot pump the browser event loop from this test";
+  GTEST_SKIP() << "A real WebGL fence requires returning to the browser event loop";
 #endif
   ContextScope scope;
   auto context = scope.getContext();
@@ -242,23 +254,22 @@ TGFX_TEST(RecordingTest, CompletionReportsGpuExecution) {
   ASSERT_TRUE(recording != nullptr);
 
   auto waiter = std::make_shared<RecordingCompletionWaiter>();
-  RecordingCompletion completion = [waiter](RecordingCompletionResult result) {
-    (*waiter)(std::move(result));
-  };
-  EXPECT_TRUE(context->submit(std::move(recording), false, nullptr, std::move(completion)));
-  context->gpu()->queue()->waitUntilCompleted();
-#if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (waiter->count() == 0 && std::chrono::steady_clock::now() < deadline) {
-    // WebGPU delivers the callback through the browser event loop, so yield to it instead of
-    // blocking the main thread.
-    emscripten_sleep(0);
+  ASSERT_TRUE(context->submit(
+      std::move(recording), false, nullptr,
+      std::bind(&RecordingCompletionWaiter::operator(), waiter, std::placeholders::_1)));
+  auto backend = context->backend();
+  if (backend == Backend::OpenGL) {
+    EXPECT_EQ(waiter->count(), 0);
+    context->gpu()->queue()->waitUntilCompleted();
   }
-#else
   ASSERT_TRUE(waiter->wait(std::chrono::seconds(5)));
-#endif
-  ASSERT_EQ(waiter->count(), 1);
-  EXPECT_EQ(waiter->outcome().status, RecordingCompletionStatus::Completed);
+  EXPECT_EQ(waiter->count(), 1);
+  auto expected = backend == Backend::OpenGL || backend == Backend::WebGPU
+                      ? RecordingCompletionStatus::QueueProgress
+                      : RecordingCompletionStatus::Completed;
+  auto result = waiter->outcome();
+  EXPECT_EQ(result.status, expected);
+  EXPECT_TRUE(result.errorMessage.empty());
 }
 
 TGFX_TEST(RecordingTest, FlushAndSubmitWithSync) {
