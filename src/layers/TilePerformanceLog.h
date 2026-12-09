@@ -138,9 +138,10 @@ class TilePerformanceLog {
    * @param rasterScale the scale the capture renders at.
    * @param ms the time the capture took, in milliseconds.
    * @param draws the draw calls the capture recorded.
+   * @param walkMs the part of the time spent walking the tree for the styles it serves.
    */
   static void LogCapture(bool required, int rects, int width, int height, float rasterScale,
-                         double ms, uint64_t draws);
+                         double ms, uint64_t draws, double walkMs);
 
   /**
    * Appends a [TileBackdrop] line with what the tile path would have done for the tiles of one

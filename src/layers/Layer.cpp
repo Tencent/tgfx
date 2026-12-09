@@ -2223,6 +2223,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
     return;
   }
   maxBackgroundOutset = 0;
+  ownBackgroundOutset = 0;
   minBackgroundOutset = std::numeric_limits<float>::max();
   auto contentScale = 1.0f;
   if (!_layerStyles.empty() || !_filters.empty()) {
@@ -2373,6 +2374,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
       }
     }
   }
+  ownBackgroundOutset = backOutset;
   if (backOutset > 0) {
     maxBackgroundOutset = std::max(backOutset, maxBackgroundOutset);
     minBackgroundOutset = std::min(downsampleOutset, minBackgroundOutset);
@@ -2492,16 +2494,17 @@ bool Layer::needsBackgroundStyleOutput(const LayerStyle* style, float alpha) con
 
 std::shared_ptr<BackgroundSource> Layer::createBackgroundSource(
     Context* context, const Rect& drawRect, const Matrix& viewMatrix, bool fullLayer,
-    std::shared_ptr<ColorSpace> colorSpace) const {
+    std::shared_ptr<ColorSpace> colorSpace, float contentOutset) const {
   if (fullLayer) {
     return BackgroundSource::Make(context, drawRect, 0, 0, viewMatrix, colorSpace);
   }
-  if (maxBackgroundOutset <= 0.0f) {
+  auto outset = contentOutset >= 0.0f ? contentOutset : maxBackgroundOutset;
+  if (outset <= 0.0f) {
     return nullptr;
   }
   auto scale = viewMatrix.getMaxScale();
-  return BackgroundSource::Make(context, drawRect, maxBackgroundOutset * scale,
-                                minBackgroundOutset * scale, viewMatrix, colorSpace);
+  return BackgroundSource::Make(context, drawRect, outset * scale, minBackgroundOutset * scale,
+                                viewMatrix, colorSpace);
 }
 
 bool Layer::canPreserve3D() const {

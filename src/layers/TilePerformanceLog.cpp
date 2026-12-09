@@ -192,7 +192,7 @@ void TilePerformanceLog::LogAtlas(int index, int width, int height, int tiles) {
 }
 
 void TilePerformanceLog::LogCapture(bool required, int rects, int width, int height,
-                                    float rasterScale, double ms, uint64_t draws) {
+                                    float rasterScale, double ms, uint64_t draws, double walkMs) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -200,9 +200,9 @@ void TilePerformanceLog::LogCapture(bool required, int rects, int width, int hei
   if (!frame.active) {
     return;
   }
-  LOGI("[TileCapture] f=%llu kind=%s rects=%d size=%dx%d scale=%.4f draw=%llu ms=%.2f",
+  LOGI("[TileCapture] f=%llu kind=%s rects=%d size=%dx%d scale=%.4f draw=%llu walk=%.2f ms=%.2f",
        static_cast<unsigned long long>(frame.index), required ? "req" : "opt", rects, width, height,
-       static_cast<double>(rasterScale), static_cast<unsigned long long>(draws), ms);
+       static_cast<double>(rasterScale), static_cast<unsigned long long>(draws), walkMs, ms);
 }
 
 void TilePerformanceLog::LogBackdrop(float rasterScale, int tiles, int optional, int needed,

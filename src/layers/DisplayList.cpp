@@ -1129,7 +1129,9 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
           drawMark = manager->drawMark();
         }
       }
-      auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale));
+      double walkMs = 0.0;
+      auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale),
+                                    logEnabled ? &walkMs : nullptr);
       if (logEnabled) {
         auto captureMs = std::chrono::duration<double, std::milli>(
                              std::chrono::steady_clock::now() - captureStart)
@@ -1138,10 +1140,10 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
         for (const auto& rect : groupRects) {
           unionRect.join(rect);
         }
-        TilePerformanceLog::LogCapture(true, static_cast<int>(groupRects.size()),
-                                       FloatCeilToInt(unionRect.width()),
-                                       FloatCeilToInt(unionRect.height()), rasterScale, captureMs,
-                                       manager != nullptr ? manager->drawMark() - drawMark : 0);
+        TilePerformanceLog::LogCapture(
+            true, static_cast<int>(groupRects.size()), FloatCeilToInt(unionRect.width()),
+            FloatCeilToInt(unionRect.height()), rasterScale, captureMs,
+            manager != nullptr ? manager->drawMark() - drawMark : 0, walkMs);
       }
       scaleCaptures->push_back({rasterScale, std::move(map)});
     }
@@ -1268,8 +1270,9 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
           const auto captureStart = TileBudgetClock::Clock::now();
           const auto captureDrawMark =
               budget.manager != nullptr ? budget.manager->drawMark() : uint64_t{0};
-          tileSnapshots =
-              captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
+          double walkMs = 0.0;
+          tileSnapshots = captureBackgrounds(surface, {task.tileRect()},
+                                             Matrix::MakeScale(rasterScale), &walkMs);
           taskCaptureMs = std::chrono::duration<double, std::milli>(TileBudgetClock::Clock::now() -
                                                                     captureStart)
                               .count();
@@ -1277,7 +1280,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
           TilePerformanceLog::LogCapture(
               false, 1, FloatCeilToInt(captureRect.width()), FloatCeilToInt(captureRect.height()),
               rasterScale, taskCaptureMs,
-              budget.manager != nullptr ? budget.manager->drawMark() - captureDrawMark : 0);
+              budget.manager != nullptr ? budget.manager->drawMark() - captureDrawMark : 0, walkMs);
         } else {
           tileSnapshots =
               captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
@@ -2564,15 +2567,19 @@ std::vector<Rect> DisplayList::collectCaptureFootprints(const Rect& drawRect,
   }
   auto worldRect = inverse.mapRect(drawRect);
   worldRect.roundOut();
-  if (!HasVisibleBackgroundStyle(_root.get(), worldRect, {worldRect}, viewMatrix.getMaxScale())) {
+  auto pruneRect = worldRect;
+  pruneRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
+  if (!CollectVisibleBackgroundOutset(_root.get(), pruneRect, {worldRect}, viewMatrix.getMaxScale(),
+                                      nullptr)) {
     return {};
   }
   worldRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
   return collectBackgroundFootprints(worldRect);
 }
 
-bool DisplayList::HasVisibleBackgroundStyle(const Layer* layer, const Rect& unionRect,
-                                            const std::vector<Rect>& rects, float scale) {
+bool DisplayList::CollectVisibleBackgroundOutset(const Layer* layer, const Rect& unionRect,
+                                                 const std::vector<Rect>& rects, float scale,
+                                                 float* outset) {
   if (layer->maxBackgroundOutset <= 0 || !Rect::Intersects(unionRect, layer->renderBounds)) {
     return false;
   }
@@ -2583,6 +2590,7 @@ bool DisplayList::HasVisibleBackgroundStyle(const Layer* layer, const Rect& unio
   }
   auto layerScale =
       isRoot ? scale : scale * layer->getMatrixWithScrollRect().asMatrix().getMaxScale();
+  bool visible = false;
   for (const auto& style : layer->_layerStyles) {
     if (style == nullptr || (style->extraSourceType() &
                              static_cast<uint32_t>(LayerStyleExtraSourceType::Background)) == 0) {
@@ -2596,21 +2604,33 @@ bool DisplayList::HasVisibleBackgroundStyle(const Layer* layer, const Rect& unio
     // a layer that only touches a gap would produce nothing.
     for (const auto& rect : rects) {
       if (Rect::Intersects(rect, layer->renderBounds)) {
-        return true;
+        visible = true;
+        break;
       }
     }
-    return false;
-  }
-  for (const auto& child : layer->_children) {
-    if (HasVisibleBackgroundStyle(child.get(), unionRect, rects, layerScale)) {
-      return true;
+    if (visible) {
+      break;
     }
   }
-  return false;
+  if (visible && outset != nullptr) {
+    // Only this layer's own styles widen the capture; what its descendants need is accounted for
+    // when the walk reaches them.
+    *outset = std::max(*outset, layer->ownBackgroundOutset);
+  }
+  for (const auto& child : layer->_children) {
+    if (CollectVisibleBackgroundOutset(child.get(), unionRect, rects, layerScale, outset)) {
+      visible = true;
+    }
+  }
+  return visible;
 }
 
 std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
-    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
+    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
+    double* walkMs) const {
+  if (walkMs != nullptr) {
+    *walkMs = 0.0;
+  }
   DEBUG_ASSERT(surface != nullptr);
   if (!_root->hasBackgroundStyle(1.0f)) {
     return nullptr;
@@ -2654,19 +2674,37 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   for (const auto& rect : worldRects) {
     unionRect.join(rect);
   }
-  if (!HasVisibleBackgroundStyle(_root.get(), unionRect, worldRects, deviceScale)) {
+  // Prune with the widest outset the tree can need, so the walk reaches every style whose blur can
+  // draw into these rects; the outsets it reports then replace that bound for the capture itself.
+  auto pruneRect = unionRect;
+  pruneRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
+  float captureOutset = 0.0f;
+  const auto logEnabled = TilePerformanceLog::Enabled();
+  auto walkStart = std::chrono::steady_clock::now();
+  auto hasStyle = CollectVisibleBackgroundOutset(_root.get(), pruneRect, worldRects, deviceScale,
+                                                 &captureOutset);
+  if (logEnabled && walkMs != nullptr) {
+    *walkMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - walkStart)
+            .count();
+  }
+  if (!hasStyle) {
     return nullptr;
   }
-  // Expand by the max blur outset so layers whose bounds sit just outside the dirty rects but
-  // still contribute pixels to the blur sampling region are not culled by the capture pass.
+  if (captureOutset <= 0.0f) {
+    captureOutset = _root->maxBackgroundOutset;
+  }
+  // Expand by the blur outset the styles in these rects need, so layers whose bounds sit just
+  // outside the dirty rects but still contribute pixels to the blur sampling region are not culled
+  // by the capture pass.
   for (auto& rect : worldRects) {
-    rect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
+    rect.outset(captureOutset, captureOutset);
   }
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
-  auto bgSource =
-      _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
+  auto bgSource = _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false,
+                                                args.dstColorSpace, captureOutset);
   if (bgSource == nullptr) {
     return nullptr;
   }
