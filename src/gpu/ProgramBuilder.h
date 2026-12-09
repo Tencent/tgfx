@@ -82,10 +82,6 @@ class ProgramBuilder {
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
 
-  /// Registers one varying into the program IR where it is declared, so the interface and the
-  /// handler cannot disagree about which varyings exist.
-  ValueID registerVarying(const std::string& name, SLType type, bool isFlat);
-
   /// Registers one sampler into the program IR where it is created. Both the emit path and the
   /// processors that add a sampler directly end up here.
   ValueID registerSampler(const std::string& name, SLType type);
@@ -229,8 +225,8 @@ class ProgramBuilder {
   bool checkVaryingWriters() const;
 
   /// Pushes the processor onto the name-mangling stack and mirrors its owner and suffix into
-  /// the IR builder, so both uniform routes (the handler and the generated operator glue)
-  /// register under the same identity. The leave restores the parent scope, never a blank one.
+  /// the IR builder, so every uniform the processors register lands under the same identity.
+  /// The leave restores the parent scope, never a blank one.
   void enterProcessorScope(const Processor* processor);
 
   void leaveProcessorScope();
@@ -238,7 +234,6 @@ class ProgramBuilder {
   void syncProcessorScope();
 
   friend class ProgramAssembler;
-  friend class ShaderBuilder;
   friend class ShaderCtx;
   friend class ProcessorGuard;
 };

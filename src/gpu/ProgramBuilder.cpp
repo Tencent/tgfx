@@ -333,10 +333,6 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   return descriptor;
 }
 
-ValueID ProgramBuilder::registerVarying(const std::string& name, SLType type, bool isFlat) {
-  return programIR.AddVarying({name, type, Precision::High, 0, isFlat});
-}
-
 ValueID ProgramBuilder::registerSampler(const std::string& name, SLType type) {
   return programIR.AddSampler({name, type, 0});
 }
@@ -467,8 +463,6 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   }
   FragmentProcessor::TransformedCoordVars coords(
       processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
-  size_t samplerCount = 0;
-  const auto* samplerData = samplerSlice(processor, &samplerCount);
   ShaderCtx ctx = {};
   ctx.ir = &programIR;
   ctx.programBuilder = this;
@@ -478,8 +472,6 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   ctx.rawOwner = processor;
   ctx.rawCoords = coords.data();
   ctx.rawCoordCount = coords.count();
-  ctx.rawSamplers = samplerData;
-  ctx.rawSamplerCount = samplerCount;
 
   const auto output = processor->emitCode(ctx);
   if (!output.valid()) {

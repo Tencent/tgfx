@@ -300,17 +300,13 @@ class ShaderCtx {
                       TagTraits<Tag>::kType == SLType::Texture2DRectSampler ||
                       TagTraits<Tag>::kType == SLType::TextureExternalSampler,
                   "a sampler handle carries one of the three texture reader types");
-    if (ir == nullptr || rawSamplers == nullptr || index >= rawSamplerCount) {
-      if (ir != nullptr) {
-        ir->ReportMissing("sampler value");
-      }
+    if (ir == nullptr) {
       return {};
     }
-    const auto id = samplerValueOf(rawSamplers[index]);
+    const auto handle = samplerHandle(index);
+    const auto id = samplerValueOf(handle);
     if (id == INVALID_VALUE_ID) {
-      if (ir != nullptr) {
-        ir->ReportMissing("sampler value");
-      }
+      ir->ReportMissing("sampler value");
       return {};
     }
     return Value<Tag>::Make(ir, id);
@@ -575,13 +571,14 @@ class ShaderCtx {
   ValueID rawSubset = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
   bool rawIsCoverage = false;
-  /// The processor whose coordinates and samplers the two arrays below belong to. A child slice is
-  /// found by walking this processor's subtree, so the owner travels with the arrays.
+  /// The processor whose coordinates and samplers the reads resolve against. A child slice is
+  /// found by walking this processor's subtree, so the owner travels with the arrays. The
+  /// samplers live in the program builder's vector, which a processor can grow mid-emission by
+  /// registering its own, so a sampler read resolves the slice each time instead of caching a
+  /// base that the growth would dangle.
   const FragmentProcessor* rawOwner = nullptr;
   const CoordValue* rawCoords = nullptr;
   size_t rawCoordCount = 0;
-  const SamplerHandle* rawSamplers = nullptr;
-  size_t rawSamplerCount = 0;
   /// The table a geometry processor appends its published coordinates to, and the subset it
   /// publishes for the fragment stage. Both stay in the emit layer: a processor names a coordinate
   /// and a subset, never the value ids these carry.

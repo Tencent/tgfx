@@ -411,10 +411,15 @@ void ShaderCtx::toFragment() const {
 }
 
 SamplerHandle ShaderCtx::samplerHandle(size_t index) const {
-  if (rawSamplers == nullptr || index >= rawSamplerCount) {
+  if (programBuilder == nullptr || rawOwner == nullptr) {
     return {};
   }
-  return rawSamplers[index];
+  size_t count = 0;
+  const auto* slice = programBuilder->samplerSlice(rawOwner, &count);
+  if (slice == nullptr || index >= count) {
+    return {};
+  }
+  return slice[index];
 }
 
 const CoordValue* ShaderCtx::ChildCoords(size_t childIndex, size_t* count) const {
@@ -543,7 +548,6 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
   programBuilder->enterProcessorScope(child);
 
   childCtx.rawCoords = ChildCoords(childIndex, &childCtx.rawCoordCount);
-  childCtx.rawSamplers = ChildSamplers(childIndex, &childCtx.rawSamplerCount);
   childCtx.rawOwner = child;
 
   // A non-default input becomes a local minted inside the child's scope, so its mangled name is

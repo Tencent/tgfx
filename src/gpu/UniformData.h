@@ -42,6 +42,11 @@ struct InterfaceIR;
  *
  * Every name a processor writes must be spelled exactly as the IR registers it: one spelling per
  * name, so the declaration and the upload can never drift apart.
+ *
+ * Two debug-only environment variables inject failures into the upload so the draw-skip path can
+ * be exercised without a test API: TGFX_INJECT_UNIFORM_WRITE_FAILURE (read once per setBuffer)
+ * fails every store of the upload, and TGFX_INJECT_UNIFORM_MAP_FAILURE (read per upload attempt in
+ * ProgramInfo) fails the mapping itself. Neither is read in a release build.
  */
 class UniformData {
  public:
@@ -62,7 +67,7 @@ class UniformData {
                        !std::is_same_v<std::decay_t<T>, Matrix> &&
                        !std::is_same_v<std::decay_t<T>, ColorMatrix33>,
                    void>
-  setData(const std::string& name, const T& value) const {
+  setData(const std::string& name, const T& value) {
     onSetData(name, &value, sizeof(value));
   }
 
@@ -71,7 +76,7 @@ class UniformData {
    */
   template <typename T>
   std::enable_if_t<std::is_same_v<std::decay_t<T>, Matrix>, void> setData(const std::string& name,
-                                                                          const T& matrix) const {
+                                                                          const T& matrix) {
     float values[9] = {};
     matrix.get9(values);
 
@@ -87,7 +92,7 @@ class UniformData {
 
   template <typename T>
   std::enable_if_t<std::is_same_v<std::decay_t<T>, ColorMatrix33>, void> setData(
-      const std::string& name, const T& matrix) const {
+      const std::string& name, const T& matrix) {
 
     // clang-format off
       const float data[] = {
@@ -149,7 +154,7 @@ class UniformData {
     uint32_t owner = NO_UNIFORM_OWNER;
     size_t offset = 0;
     size_t size = 0;
-    mutable bool written = false;
+    bool written = false;
   };
 
   UniformData() = default;
@@ -158,16 +163,17 @@ class UniformData {
   size_t bufferSize = 0;
   uint32_t owner = NO_UNIFORM_OWNER;
   std::unordered_map<std::string, std::vector<Field>> byBaseName = {};
-  mutable bool uploadError = false;
-  mutable std::string failureDetail = {};
+  bool uploadError = false;
+  std::string failureDetail = {};
+  bool injectWriteFailure = false;
 
-  void onSetData(const std::string& baseName, const void* data, size_t size) const;
+  void onSetData(const std::string& baseName, const void* data, size_t size);
 
   /// Records the failure that aborts the current upload, keeping the first one for the log.
-  void recordFailure(std::string detail) const;
+  void recordFailure(std::string detail);
 
   /// The member named by the base name and owned by the current owner, or null.
-  const Field* findField(const std::string& baseName) const;
+  Field* findField(const std::string& baseName);
 
   friend class ProgramInfo;
 };

@@ -71,6 +71,12 @@ void UniformData::setBuffer(void* buffer) {
   _buffer = static_cast<uint8_t*>(buffer);
   uploadError = false;
   failureDetail.clear();
+#if DEBUG
+  // Test seam: TGFX_INJECT_UNIFORM_WRITE_FAILURE turns every store of this upload into a recorded
+  // failure, so the draw-skip behavior can be exercised on a program that is otherwise valid. Read
+  // once per upload rather than once per store.
+  injectWriteFailure = std::getenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE") != nullptr;
+#endif
   for (auto& [baseName, fields] : byBaseName) {
     for (auto& field : fields) {
       field.written = false;
@@ -89,7 +95,7 @@ bool UniformData::hasUnwrittenMembers() const {
   return false;
 }
 
-void UniformData::recordFailure(std::string detail) const {
+void UniformData::recordFailure(std::string detail) {
   if (!uploadError) {
     uploadError = true;
     failureDetail = std::move(detail);
@@ -120,7 +126,7 @@ std::vector<UniformData::UnwrittenMember> UniformData::unwrittenMembers() const 
   return members;
 }
 
-void UniformData::onSetData(const std::string& baseName, const void* data, size_t size) const {
+void UniformData::onSetData(const std::string& baseName, const void* data, size_t size) {
   if (_buffer == nullptr) {
     // No mapped backing store: record the failure instead of writing through a null pointer. The
     // caller checks hasUploadError() and skips the draw.
@@ -128,7 +134,7 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
     return;
   }
 
-  const auto* field = findField(baseName);
+  auto* field = findField(baseName);
   if (field == nullptr) {
     std::string known;
     for (const auto& [name, fields] : byBaseName) {
@@ -150,9 +156,7 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
     return;
   }
 #if DEBUG
-  // Test seam: forces a failed store without a malformed uniform name, so the draw-skip behavior
-  // can be exercised on a program that is otherwise valid. Debug builds only, read per store.
-  if (std::getenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE") != nullptr) {
+  if (injectWriteFailure) {
     recordFailure("the uniform '" + baseName + "' was injected to fail");
     return;
   }
@@ -161,12 +165,12 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
   field->written = true;
 }
 
-const UniformData::Field* UniformData::findField(const std::string& baseName) const {
+UniformData::Field* UniformData::findField(const std::string& baseName) {
   const auto iter = byBaseName.find(baseName);
   if (iter == byBaseName.end()) {
     return nullptr;
   }
-  for (const auto& field : iter->second) {
+  for (auto& field : iter->second) {
     if (field.owner == owner) {
       return &field;
     }
