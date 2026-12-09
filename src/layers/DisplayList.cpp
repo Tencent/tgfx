@@ -1198,6 +1198,52 @@ bool DisplayList::LevelSurfaceServesBatch(const TileBackdropVerdict& verdict) {
          verdict.offscreen == TileBackdropOffscreen::NoPassThrough;
 }
 
+bool DisplayList::selectLevelBatch(const std::vector<DrawTask>& tileTasks, int* level,
+                                   float* rasterScale, Rect* unionRect) const {
+  struct Group {
+    int level = -1;
+    float rasterScale = 0.0f;
+    size_t count = 0;
+    Rect unionRect = {};
+  };
+  std::vector<Group> groups = {};
+  for (const auto& task : tileTasks) {
+    if (task.optional() || task.treeLevel() < 0 || FloatNearlyZero(task.rasterScale())) {
+      continue;
+    }
+    Group* group = nullptr;
+    for (auto& candidate : groups) {
+      if (candidate.rasterScale == task.rasterScale()) {
+        group = &candidate;
+        break;
+      }
+    }
+    if (group == nullptr) {
+      groups.push_back({task.treeLevel(), task.rasterScale(), 0, Rect::MakeEmpty()});
+      group = &groups.back();
+    }
+    group->count++;
+    group->unionRect.join(task.tileRect());
+  }
+  Group* best = nullptr;
+  for (auto& group : groups) {
+    if (best == nullptr || group.count > best->count) {
+      best = &group;
+    }
+  }
+  if (best == nullptr || best->unionRect.isEmpty()) {
+    return false;
+  }
+  if (static_cast<double>(best->unionRect.width()) * best->unionRect.height() >
+      TILE_LEVEL_SURFACE_MAX_AREA) {
+    return false;
+  }
+  *level = best->level;
+  *rasterScale = best->rasterScale;
+  *unionRect = best->unionRect;
+  return true;
+}
+
 void DisplayList::prepareLevelSurfaceBatch(std::vector<DrawTask>& tileTasks) const {
   if (!TILE_LEVEL_SURFACE_ENABLED || !TILE_LEVEL_SURFACE_READ_BACKDROP) {
     return;
@@ -1205,22 +1251,7 @@ void DisplayList::prepareLevelSurfaceBatch(std::vector<DrawTask>& tileTasks) con
   int level = -1;
   float rasterScale = 0.0f;
   Rect unionRect = Rect::MakeEmpty();
-  for (const auto& task : tileTasks) {
-    if (!task.isBase() || task.optional() || task.treeLevel() < 0 ||
-        FloatNearlyZero(task.rasterScale())) {
-      continue;
-    }
-    if (level >= 0 && (task.treeLevel() != level || task.rasterScale() != rasterScale)) {
-      continue;
-    }
-    level = task.treeLevel();
-    rasterScale = task.rasterScale();
-    unionRect.join(task.tileRect());
-  }
-  if (level < 0 || unionRect.isEmpty()) {
-    return;
-  }
-  if (static_cast<double>(unionRect.width()) * unionRect.height() > TILE_LEVEL_SURFACE_MAX_AREA) {
+  if (!selectLevelBatch(tileTasks, &level, &rasterScale, &unionRect)) {
     return;
   }
   auto contentRect = unionRect;
@@ -1234,8 +1265,7 @@ void DisplayList::prepareLevelSurfaceBatch(std::vector<DrawTask>& tileTasks) con
     return;
   }
   for (auto& task : tileTasks) {
-    if (task.isBase() && !task.optional() && task.treeLevel() == level &&
-        task.rasterScale() == rasterScale) {
+    if (!task.optional() && task.treeLevel() == level && task.rasterScale() == rasterScale) {
       task.setSkipCapture(true);
     }
   }
@@ -1247,27 +1277,13 @@ size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surf
   if (!TILE_LEVEL_SURFACE_ENABLED || renderSurface == nullptr) {
     return 0;
   }
-  // Only the forced coarsest fallback batch is drawn this way: it is the one that rasterizes a
-  // page-sized region in one frame, and every tile of it is required anyway.
+  // Every required tile of one tree level is drawn this way when they are the largest such group:
+  // together they rasterize a page-sized region in one frame, so drawing them once beats drawing
+  // each of them clipped and capturing their backdrops again.
   int level = -1;
   float rasterScale = 0.0f;
   Rect unionRect = Rect::MakeEmpty();
-  for (const auto& task : tileTasks) {
-    if (!task.isBase() || task.optional() || task.treeLevel() < 0 ||
-        FloatNearlyZero(task.rasterScale())) {
-      continue;
-    }
-    if (level >= 0 && (task.treeLevel() != level || task.rasterScale() != rasterScale)) {
-      continue;
-    }
-    level = task.treeLevel();
-    rasterScale = task.rasterScale();
-    unionRect.join(task.tileRect());
-  }
-  if (level < 0 || unionRect.isEmpty()) {
-    return 0;
-  }
-  if (static_cast<double>(unionRect.width()) * unionRect.height() > TILE_LEVEL_SURFACE_MAX_AREA) {
+  if (!selectLevelBatch(tileTasks, &level, &rasterScale, &unionRect)) {
     return 0;
   }
   auto context = renderSurface->getContext();
@@ -1285,8 +1301,8 @@ size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surf
   viewMatrix.postTranslate(-unionRect.left, -unionRect.top);
   bool readBackdrop = TILE_LEVEL_SURFACE_READ_BACKDROP;
   for (const auto& task : tileTasks) {
-    if (task.isBase() && !task.optional() && task.treeLevel() == level &&
-        task.rasterScale() == rasterScale && !task.skipCapture()) {
+    if (!task.optional() && task.treeLevel() == level && task.rasterScale() == rasterScale &&
+        !task.skipCapture()) {
       readBackdrop = false;
       break;
     }
@@ -1296,8 +1312,7 @@ size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surf
   std::vector<Rect> cellRects = {};
   Path cellClip = {};
   for (const auto& task : tileTasks) {
-    if (!task.isBase() || task.optional() || task.treeLevel() != level ||
-        task.rasterScale() != rasterScale) {
+    if (task.optional() || task.treeLevel() != level || task.rasterScale() != rasterScale) {
       continue;
     }
     auto cell = task.tileRect();
@@ -1329,8 +1344,7 @@ size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surf
   static SamplingOptions nearest(FilterMode::Nearest, MipmapMode::None);
   size_t blitted = 0;
   for (auto& task : tileTasks) {
-    if (!task.isBase() || task.optional() || task.treeLevel() != level ||
-        task.rasterScale() != rasterScale) {
+    if (task.optional() || task.treeLevel() != level || task.rasterScale() != rasterScale) {
       continue;
     }
     auto sourceRect = task.tileRect();

@@ -568,6 +568,14 @@ class DisplayList {
   static bool LevelSurfaceServesBatch(const TileBackdropVerdict& verdict);
 
   /**
+   * Picks the tree level whose required tiles this frame draws in one continuous surface, the one
+   * with the most tiles, and returns its raster scale and union. Returns false when there is none
+   * or its union is too large.
+   */
+  bool selectLevelBatch(const std::vector<DrawTask>& tileTasks, int* level, float* rasterScale,
+                        Rect* unionRect) const;
+
+  /**
    * Marks the forced coarsest fallback batch so the capture pass skips it and the continuous
    * surface supplies its backdrops. Does nothing when that surface cannot serve the batch.
    */
