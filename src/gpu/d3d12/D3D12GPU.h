@@ -71,6 +71,13 @@ class D3D12GPU : public GPU {
     return _lastSignalledFenceValue;
   }
 
+#ifdef TGFX_D3D12_TEST_HOOKS
+  /** Forces the next internal fence signal to fail without removing the device. */
+  void failNextFrameFenceSignalForTesting() {
+    failNextFrameFenceSignal = true;
+  }
+#endif
+
   const GPUInfo* info() const override {
     return &_info;
   }
@@ -421,6 +428,7 @@ class D3D12GPU : public GPU {
   CommandQueue::SubmitResult trackSubmission(SubmitRequest& request, bool externalSignalFailed);
   void reclaimSubmission(InflightSubmission& submission);
   void pollCompletedSubmissions();
+  HRESULT signalFrameFence();
   HRESULT retryCompletionSignal();
   bool waitForFrameFence(uint64_t fenceValue);
   bool pollRetirement();
@@ -458,6 +466,9 @@ class D3D12GPU : public GPU {
   bool retiring = false;
   // Closing the context does not retire work already accepted by a live device.
   bool completionSignalMissing = false;
+#ifdef TGFX_D3D12_TEST_HOOKS
+  bool failNextFrameFenceSignal = false;
+#endif
   std::atomic<HMODULE> retirementModule{nullptr};
   ULONGLONG retirementWarningTime = 0;
 };
