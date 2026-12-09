@@ -241,6 +241,30 @@ void GlobalCache::clearPrograms() {
 
 void GlobalCache::onDeviceLost() {
   clearPrograms();
+  // Every cached GPU object belongs to the device that is gone, so the texture proxies, the
+  // shared index buffers and the uniform buffers are all dropped. The uniform pool's shape stays
+  // (activePacket keeps pointing into it) while its buffers are released, so a caller that still
+  // reaches the cache reallocates instead of touching the dead device.
+  gradientLRU.clear();
+  gradientTextures.clear();
+  aaQuadIndexBuffer = nullptr;
+  nonAAQuadIndexBuffer = nullptr;
+  rRectFillIndexBuffer = nullptr;
+  rRectStrokeIndexBuffer = nullptr;
+  nonAARRectIndexBuffer = nullptr;
+  aaRectMiterStrokeIndexBuffer = nullptr;
+  aaRectRoundStrokeIndexBuffer = nullptr;
+  aaRectBevelStrokeIndexBuffer = nullptr;
+  nonAARectMiterStrokeIndexBuffer = nullptr;
+  nonAARectBevelStrokeIndexBuffer = nullptr;
+  nonAARectRoundStrokeIndexBuffer = nullptr;
+  hairlineLineIndexBuffer = nullptr;
+  hairlineQuadIndexBuffer = nullptr;
+  for (auto& packet : uniformBufferPool) {
+    packet.gpuBuffers.clear();
+    packet.bufferIndex = 0;
+    packet.cursor = 0;
+  }
 }
 
 std::shared_ptr<TextureProxy> GlobalCache::getGradient(const Color* colors, const float* positions,

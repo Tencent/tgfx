@@ -96,8 +96,9 @@ class GlobalCache {
   void clearPrograms();
 
   /**
-   * Drops every cached program, the remembered failures and the dummy GPU objects. Called when the
-   * GPU device is lost: the cached pipelines and textures belong to the device that is gone.
+   * Drops every cached program, the remembered failures and every cached GPU object: the gradient
+   * textures, the shared index buffers and the uniform buffers all belong to the device that is
+   * gone. Called when the GPU device is lost.
    */
   void onDeviceLost();
 

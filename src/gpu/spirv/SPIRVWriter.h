@@ -31,8 +31,6 @@ namespace spirv {
 enum : uint16_t {
   kOpName = 5,
   kOpMemberName = 6,
-  kOpExtInstImport = 11,
-  kOpExtInst = 12,
   kOpMemoryModel = 14,
   kOpEntryPoint = 15,
   kOpExecutionMode = 16,
@@ -128,7 +126,6 @@ enum : uint32_t {
   kStorageFunction = 7,
 };
 enum : uint32_t { kLinkageTypeExport = 0, kLinkageTypeImport = 1 };
-enum : uint32_t { kGLSLStd450FMin = 37, kGLSLStd450FMax = 40 };
 enum : uint32_t { kImageDim2D = 1 };
 
 /**

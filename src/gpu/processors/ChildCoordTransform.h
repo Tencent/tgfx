@@ -39,7 +39,7 @@ inline const CoordTransform* GetChildCoordTransform(const FragmentProcessor* chi
   }
   const auto count = child->numCoordTransforms();
   if (count != 1) {
-    LOGE("%s: the blur child declares %d coordinate transforms, expected 1", what, count);
+    LOGE("%s: the blur child declares %zu coordinate transforms, expected 1", what, count);
     return nullptr;
   }
   return child->coordTransform(0);
