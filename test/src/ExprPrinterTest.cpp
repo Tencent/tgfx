@@ -119,6 +119,65 @@ TEST(ExprPrinterTest, TransposesAMatrixConstructForHlslOnly) {
   EXPECT_NE(hlsl.find("float3x3(1.0, 4.0, 7.0, 2.0, 5.0, 8.0, 3.0, 6.0, 9.0)"), std::string::npos);
 }
 
+// A repeated vector operand is component concatenation (vec4(a, a), a: vec2), not a broadcast:
+// the one-operand spelling vec4(a) would compile in MSL by zero-filling but carries different
+// components, so every operand prints.
+TEST(ExprPrinterTest, PrintsEveryOperandOfARepeatedVectorConstruct) {
+  ProgramIRBuilder builder = {};
+  const auto xy = builder.InternValue("uv", SLType::Float2, Precision::High, IRValueKind::Local);
+  const auto vec = builder.CreateConstruct(SLType::Float4, {xy, xy});
+  ASSERT_NE(vec, INVALID_VALUE_ID);
+  const auto target =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "value");
+  ASSERT_NE(target, INVALID_VALUE_ID);
+  builder.Assign({target}, vec);
+  ASSERT_FALSE(builder.Failed());
+
+  std::string expression = {};
+  std::string error = {};
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &expression, &error)) << error;
+  EXPECT_EQ(expression, "vec4(uv, uv)");
+}
+
+// A repeated matrix column vector is the concatenation case of matrices: the columns all print,
+// which mat3(uv) cannot stand in for.
+TEST(ExprPrinterTest, PrintsEveryOperandOfARepeatedMatrixConstruct) {
+  ProgramIRBuilder builder = {};
+  const auto column =
+      builder.InternValue("col", SLType::Float3, Precision::High, IRValueKind::Local);
+  const auto matrix = builder.CreateConstruct(SLType::Float3x3, {column, column, column});
+  ASSERT_NE(matrix, INVALID_VALUE_ID);
+  const auto target =
+      builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local, "matrix");
+  ASSERT_NE(target, INVALID_VALUE_ID);
+  builder.Assign({target}, matrix);
+  ASSERT_FALSE(builder.Failed());
+
+  std::string expression = {};
+  std::string error = {};
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &expression, &error)) << error;
+  EXPECT_EQ(expression, "mat3(col, col, col)");
+}
+
+// The scalar broadcast keeps its one-operand spelling: the IR spells a splat as one repeated
+// operand, and the printer must not inflate it into vec4(1.0, 1.0, 1.0, 1.0).
+TEST(ExprPrinterTest, KeepsTheScalarBroadcastSpelling) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto vec = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  ASSERT_NE(vec, INVALID_VALUE_ID);
+  const auto target =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "value");
+  ASSERT_NE(target, INVALID_VALUE_ID);
+  builder.Assign({target}, vec);
+  ASSERT_FALSE(builder.Failed());
+
+  std::string expression = {};
+  std::string error = {};
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &expression, &error)) << error;
+  EXPECT_EQ(expression, "vec4(1.0)");
+}
+
 TEST(ExprPrinterTest, RejectsAnInvalidValue) {
   ProgramIRBuilder builder = {};
   std::string expression = {};

@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <string>
 #include "gpu/UniformData.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/emit/ShaderCtx.h"
 #include "tgfx/core/Matrix.h"
@@ -36,9 +37,9 @@ namespace tgfx {
  * uniform whose upload type is spelled separately is exactly how a float reached an int uniform
  * without a diagnostic -- both are four bytes.
  *
- * Scalar and kComponents describe the same field for an array uniform, whose data is the components
- * of every element packed back to back: the array's bytes are exactly the uniform's size, so a flat
- * scalar array is both the natural shape and the one a kernel's packed output already has.
+ * Scalar and kComponents describe the same field for an array uniform, whose data is every element
+ * padded to its std140 stride: the array's bytes are exactly the uniform's size, which
+ * ArrayUniformScalarCount below derives from the layout table instead of restating it.
  */
 template <typename Tag>
 struct UniformField;
@@ -87,6 +88,21 @@ struct UniformField<Int1> {
   static constexpr size_t kComponents = 1;
 };
 
+/// The scalar count an array uniform's field needs: every element occupies its std140 stride, so
+/// the field's bytes are exactly the block's bytes. The layout table is the single source of the
+/// stride; a type with no std140 row has none and cannot appear as an array uniform.
+template <typename Tag>
+constexpr size_t ArrayUniformScalarCount(uint32_t count) {
+  static_assert(Std140LayoutOf(TagTraits<Tag>::kType).arrayStride != 0,
+                "no std140 row covers this uniform type, so it cannot be an array uniform");
+  static_assert(Std140LayoutOf(TagTraits<Tag>::kType).arrayStride %
+                        sizeof(typename UniformField<Tag>::Scalar) ==
+                    0,
+                "the std140 stride must hold whole scalars of the field type");
+  return Std140LayoutOf(TagTraits<Tag>::kType).arrayStride /
+         sizeof(typename UniformField<Tag>::Scalar) * count;
+}
+
 // ---- The uniform struct ---------------------------------------------------------------------
 //
 // One macro call declares a processor's uniform table: the plain fields the upload fills, the
@@ -95,8 +111,8 @@ struct UniformField<Int1> {
 // declaration and an upload can no longer name the same uniform in two places.
 //
 // Each element is a parenthesized pair, which keeps the comma inside the parentheses and out of
-// the macro argument list. An array uniform is not an element here: the two processors that carry
-// one spell their struct by hand, because their slots are also read through a loop.
+// the macro argument list. An array uniform is a three-half element: its field and its handle walk
+// are arrays, and both take their length from the third half.
 
 // Preprocessor plumbing: one expansion per element. The count has to be resolved in a separate
 // expansion, because '##' cannot paste a name onto a __VA_ARGS__ that still holds several
@@ -160,23 +176,23 @@ struct UniformField<Int1> {
 #define TGFX_UNIFORM_DATA_FIELD(pair) TGFX_UNIFORM_PICK_FIELD(TGFX_UNIFORM_DATA_FIELD_, pair)
 #define TGFX_UNIFORM_DATA_FIELD_2(pair) \
   ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::Type TGFX_UNIFORM_NAME(pair) = {};
-// An array's data is the components of every element packed back to back, which is exactly the
-// uniform's size and the shape a kernel's packed output already has.
-#define TGFX_UNIFORM_DATA_FIELD_3(pair)                                                            \
-  std::array<typename ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::Scalar,                        \
-             ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::kComponents * TGFX_UNIFORM_COUNT(pair)> \
+// An array's data is every element padded to its std140 stride, which is exactly the uniform's
+// size and the shape the block declares; the stride comes from the layout table, so the field and
+// the GPU side can never disagree about the bytes between elements.
+#define TGFX_UNIFORM_DATA_FIELD_3(pair)                                                         \
+  std::array<typename ::tgfx::UniformField<TGFX_UNIFORM_TAG(pair)>::Scalar,                     \
+             ::tgfx::ArrayUniformScalarCount<TGFX_UNIFORM_TAG(pair)>(TGFX_UNIFORM_COUNT(pair))> \
       TGFX_UNIFORM_NAME(pair) = {};
 
 #define TGFX_UNIFORM_DECLARE(pair) TGFX_UNIFORM_PICK_FIELD(TGFX_UNIFORM_DECLARE_, pair)
-#define TGFX_UNIFORM_DECLARE_2(pair)                                          \
-  handles.TGFX_UNIFORM_NAME(pair) =                                           \
-      ctx.fragmentUniform<TGFX_UNIFORM_TAG(pair)>(                            \
-          TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
+#define TGFX_UNIFORM_DECLARE_2(pair)                                             \
+  handles.TGFX_UNIFORM_NAME(pair) = ctx.fragmentUniform<TGFX_UNIFORM_TAG(pair)>( \
+      TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
 // An array uniform is declared once and read one element at a time with a compile-time index: the
 // operators take a scalar per parameter, and a dynamic index into a std140 block array is what the
 // backends miscompile. Each handle is therefore an Index() of the declared array.
-#define TGFX_UNIFORM_DECLARE_3(pair)                                          \
-  handles.TGFX_UNIFORM_NAME(pair) =                                           \
+#define TGFX_UNIFORM_DECLARE_3(pair)                                              \
+  handles.TGFX_UNIFORM_NAME(pair) =                                               \
       ctx.fragmentUniformArray<TGFX_UNIFORM_TAG(pair), TGFX_UNIFORM_COUNT(pair)>( \
           TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
 
@@ -189,26 +205,25 @@ struct UniformField<Int1> {
  * its colour in the fragment block -- so it declares one table per stage and uploads each into the
  * matching UniformData.
  */
-#define TGFX_VERTEX_UNIFORM_STRUCT(StructName, ...)                \
-  struct StructName {                                              \
-    struct Handles {                                               \
-      TGFX_UNIFORM_EACH(TGFX_UNIFORM_HANDLE_FIELD, __VA_ARGS__)    \
-    };                                                             \
-    TGFX_UNIFORM_EACH(TGFX_UNIFORM_DATA_FIELD, __VA_ARGS__)        \
-    static Handles declare(const ::tgfx::ShaderCtx& ctx) {         \
-      Handles handles = {};                                        \
-      TGFX_UNIFORM_EACH(TGFX_VERTEX_DECLARE, __VA_ARGS__)          \
-      return handles;                                              \
-    }                                                              \
-    void upload(::tgfx::UniformData* data) const {                 \
-      TGFX_UNIFORM_EACH(TGFX_UNIFORM_UPLOAD, __VA_ARGS__)          \
-    }                                                              \
+#define TGFX_VERTEX_UNIFORM_STRUCT(StructName, ...)             \
+  struct StructName {                                           \
+    struct Handles {                                            \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_HANDLE_FIELD, __VA_ARGS__) \
+    };                                                          \
+    TGFX_UNIFORM_EACH(TGFX_UNIFORM_DATA_FIELD, __VA_ARGS__)     \
+    static Handles declare(const ::tgfx::ShaderCtx& ctx) {      \
+      Handles handles = {};                                     \
+      TGFX_UNIFORM_EACH(TGFX_VERTEX_DECLARE, __VA_ARGS__)       \
+      return handles;                                           \
+    }                                                           \
+    void upload(::tgfx::UniformData* data) const {              \
+      TGFX_UNIFORM_EACH(TGFX_UNIFORM_UPLOAD, __VA_ARGS__)       \
+    }                                                           \
   };
 
-#define TGFX_VERTEX_DECLARE(pair)                                    \
-  handles.TGFX_UNIFORM_NAME(pair) =                                  \
-      ctx.vertexUniform<TGFX_UNIFORM_TAG(pair)>(                     \
-          TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
+#define TGFX_VERTEX_DECLARE(pair)   \
+  handles.TGFX_UNIFORM_NAME(pair) = \
+      ctx.vertexUniform<TGFX_UNIFORM_TAG(pair)>(TGFX_UNIFORM_STRINGIZE(TGFX_UNIFORM_NAME(pair)));
 
 /**
  * Declares a processor's uniform table. Every element is (tag, field name) for one uniform or

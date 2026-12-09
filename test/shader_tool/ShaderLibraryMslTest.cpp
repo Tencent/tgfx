@@ -133,6 +133,32 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   EXPECT_EQ(support.find("#include"), std::string::npos);
 }
 
+// Each translated helper travels once: the dedupe compares whole blocks, so a block that happens
+// to sit inside another cannot hide it. The unsafe-array prelude is the visible case -- it opens
+// the support text and must never appear twice.
+TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
+  ScratchDir scratch("library_msl_dedupe");
+  const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
+  StageCompiler compiler;
+  std::string error;
+  ASSERT_TRUE(
+      WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, false, false, &error))
+      << error;
+
+  std::ifstream file(bundlePath, std::ios::binary);
+  ASSERT_TRUE(file.is_open());
+  std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
+                            std::istreambuf_iterator<char>());
+  const auto sections = SectionsOf(data);
+  ASSERT_EQ(sections.size(), 2u);
+  const std::string support = SourceOf(data, sections[1], "__msl_support__");
+  ASSERT_FALSE(support.empty());
+  const std::string preludeHead = "template<typename T, size_t Num>";
+  const auto first = support.find(preludeHead);
+  ASSERT_NE(first, std::string::npos);
+  EXPECT_EQ(support.find(preludeHead, first + 1), std::string::npos);
+}
+
 std::vector<uint8_t> ReadBundle(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

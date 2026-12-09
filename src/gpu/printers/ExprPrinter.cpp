@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "gpu/ir/IRTypeRules.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 
 namespace tgfx {
@@ -171,6 +172,13 @@ struct ExpressionPrinter {
     for (const auto argument : arguments) {
       sameArgument = sameArgument && argument == arguments[0];
     }
+    // The one-operand spelling is a scalar broadcast (vec4(x)); repeating a vector operand is
+    // component concatenation (vec4(a, a), a: vec2), which that spelling cannot express. MSL
+    // accepts float4(float2) by zero-filling, so the wrong spelling would not even fail to compile
+    // there.
+    const bool scalarBroadcast = sameArgument && arguments[0] != INVALID_VALUE_ID &&
+                                 arguments[0] < program.values.size() &&
+                                 TypeWidth(program.values[arguments[0]].type) == 1;
     out->append(typeName);
     out->append("(");
     const size_t dimension = SLTypeInfoOf(expr.type).dimension;
@@ -189,7 +197,7 @@ struct ExpressionPrinter {
           }
         }
       }
-    } else if (sameArgument && language != ShaderLibraryLanguage::HLSL) {
+    } else if (scalarBroadcast && language != ShaderLibraryLanguage::HLSL) {
       if (!append(arguments[0])) {
         return false;
       }

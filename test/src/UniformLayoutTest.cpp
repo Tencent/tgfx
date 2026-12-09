@@ -16,7 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <array>
+#include <type_traits>
 #include "gpu/UniformLayout.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gtest/gtest.h"
 
@@ -118,6 +121,23 @@ TEST(UniformLayoutTest, TheIRPlacesMembersWithTheSameTable) {
   const auto& blocks = builder.IR().interface.uniformBlocks;
   ASSERT_EQ(blocks.size(), 1u);
   EXPECT_EQ(blocks[0].size, 80u);
+}
+
+// An array uniform's field covers every element's std140 stride, so its bytes are exactly the
+// block's: a vec2 array pads each element to sixteen bytes, while a vec4's stride equals its size
+// and the field keeps the packed kernel's own shape.
+TEST(UniformLayoutTest, AnArrayUniformFieldCoversEveryElementsStride) {
+  static_assert(ArrayUniformScalarCount<Float2>(2) == 8);
+  static_assert(ArrayUniformScalarCount<Float3>(2) == 8);
+  static_assert(ArrayUniformScalarCount<Float4>(2) == 8);
+  static_assert(ArrayUniformScalarCount<Float4x4>(2) == 32);
+  static_assert(ArrayUniformScalarCount<Int1>(2) == 8);
+  static_assert(ArrayUniformScalarCount<Float4>(17) == 4 * 17);
+  static_assert(std::is_same_v<std::array<float, ArrayUniformScalarCount<Float4>(17)>,
+                               std::array<float, 4 * 17>>);
+  static_assert(Std140LayoutOf(SLType::Float2).arrayStride * 2u ==
+                sizeof(std::array<float, ArrayUniformScalarCount<Float2>(2)>));
+  SUCCEED();
 }
 
 }  // namespace tgfx

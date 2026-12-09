@@ -36,6 +36,7 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
   }
+  std::set<std::string> supportSeen = {};
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
     if (TakesOpenGLOnlySampler(entry)) {
@@ -72,8 +73,9 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
       const std::string name = BlockName(block);
       if (catalogNames.find(name) == catalogNames.end()) {
         // A helper the translator emitted for this function alone: the support text carries it
-        // once, ahead of every function the assembler pulls.
-        if (support->find(block) == std::string::npos) {
+        // once, ahead of every function the assembler pulls. The set compares whole blocks, so
+        // one block cannot hide inside another.
+        if (supportSeen.insert(block).second) {
           *support += block;
           *support += '\n';
         }

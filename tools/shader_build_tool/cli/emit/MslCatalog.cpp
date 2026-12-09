@@ -75,9 +75,11 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
   }
+  std::set<std::string> supportSeen = {};
   if (support->empty()) {
     *support += SPV_UNSAFE_ARRAY_BLOCK;
     *support += '\n';
+    supportSeen.insert(SPV_UNSAFE_ARRAY_BLOCK);
   }
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
@@ -114,7 +116,9 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     for (const auto& block : blocks) {
       const std::string name = BlockName(block);
       if (catalogNames.find(name) == catalogNames.end()) {
-        if (support->find(block) == std::string::npos) {
+        // A helper the translator emitted for this function alone: the support text carries it
+        // once, and the set compares whole blocks so one block cannot hide inside another.
+        if (supportSeen.insert(block).second) {
           *support += block;
           *support += '\n';
         }
