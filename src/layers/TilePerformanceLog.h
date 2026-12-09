@@ -22,13 +22,15 @@
 
 namespace tgfx {
 
+class Layer;
+
 /**
  * Set to true to print the temporary performance log of tiled rendering to the console. The log
  * adds a [TilePerf] line per tiled frame and a [TilePerfTile] line for every slow tile, which the
  * caller can copy out of the console and process afterwards. Set it back to false once the
  * performance experiment ends.
  */
-static constexpr bool TILE_PERF_LOG_ENABLED = false;
+static constexpr bool TILE_PERF_LOG_ENABLED = true;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
@@ -47,6 +49,32 @@ struct TilePerfFrameInfo {
   int tileSize = 0;
   double captureMs = 0.0;
   double tilesMs = 0.0;
+};
+
+/**
+ * One tile rejection found by the tile-backdrop probe: which layer's background style blocked the
+ * tile path, and how that layer relates to the offscreen its style draws through.
+ */
+struct TileBackdropRejectInfo {
+  /** An offscreen condition, "position", "outside" or "overlap". */
+  const char* reason = "";
+  const char* layerName = "";
+  /** The layer's distance from the root, 0 being the root. */
+  int depth = 0;
+  /** The layer that created the offscreen, empty when the rejection involves no offscreen. */
+  const char* ownerName = "";
+  /** Whether the rejected layer is the one that created the offscreen. */
+  bool onOwner = false;
+  /** Whether that owner has a descendant background style, so its capture reads the offscreen. */
+  bool ownerNeedsSurface = false;
+  /** The rejected style's LayerStyleType value. */
+  int styleType = 0;
+  /** The rejected layer's LayerMaskType value, or -1 when it has no mask. */
+  int maskType = -1;
+  /** The width of the rejected layer's render bounds, in global coordinates. */
+  float width = 0.0f;
+  /** The height of the rejected layer's render bounds, in global coordinates. */
+  float height = 0.0f;
 };
 
 /**
@@ -163,16 +191,12 @@ class TilePerformanceLog {
                                       float height);
 
   /**
-   * Appends a [TileBackdropMask] line the first time a frame meets a masked layer, so the mask types
-   * a document uses can be checked against the rule that decides whether the tile path may read.
-   * @param name the masked layer's name.
-   * @param maskType its LayerMaskType value: 0 alpha, 1 contour, 2 luminance, 3-5 the inverted ones.
-   * @param readable whether the tile path is allowed to read through this mask.
-   * @param width the width of its render bounds, in global coordinates.
-   * @param height the height of its render bounds, in global coordinates.
+   * Appends a [TileBackdropReject] line the first time a frame rejects a tile for one layer, so the
+   * layer that blocks the tile path can be checked against the offscreen its style draws through.
+   * @param layer the layer whose style was rejected, used to report it once per frame.
+   * @param info what the rejection found.
    */
-  static void LogBackdropMask(const char* name, int maskType, bool readable, float width,
-                              float height);
+  static void LogBackdropReject(const Layer* layer, const TileBackdropRejectInfo& info);
 
   /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
