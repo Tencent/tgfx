@@ -534,7 +534,7 @@ class DisplayList {
   TileBackdropVerdict tileBackdropVerdict(const DrawTask& task) const;
 
   void collectTileBackdropVerdict(Layer* layer, const Rect& globalRect, float parentAlpha,
-                                  float scale, TileBackdropOffscreen offscreen,
+                                  float scale, TileBackdropOffscreen offscreen, int depth,
                                   std::vector<Rect>* drawnBounds,
                                   TileBackdropVerdict* verdict) const;
 
