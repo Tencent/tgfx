@@ -17,17 +17,42 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "OperatorBundle.h"
+#include "core/utils/Log.h"
 
 namespace tgfx {
 
+namespace {
+
+bool ArtifactsAreSorted(const std::vector<OperatorArtifact>& artifacts) {
+  for (size_t index = 1; index < artifacts.size(); ++index) {
+    if (static_cast<uint32_t>(artifacts[index].id) <=
+        static_cast<uint32_t>(artifacts[index - 1].id)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 OperatorBundle::OperatorBundle(std::vector<OperatorArtifact> artifacts)
     : artifacts(std::move(artifacts)) {
+  DEBUG_ASSERT(ArtifactsAreSorted(this->artifacts));
 }
 
 const OperatorArtifact* OperatorBundle::Find(OperatorID id) const {
-  for (const auto& artifact : artifacts) {
-    if (artifact.id == id) {
-      return &artifact;
+  const auto target = static_cast<uint32_t>(id);
+  size_t low = 0;
+  size_t high = artifacts.size();
+  while (low < high) {
+    const auto mid = low + (high - low) / 2;
+    const auto midId = static_cast<uint32_t>(artifacts[mid].id);
+    if (midId < target) {
+      low = mid + 1;
+    } else if (midId > target) {
+      high = mid;
+    } else {
+      return &artifacts[mid];
     }
   }
   return nullptr;

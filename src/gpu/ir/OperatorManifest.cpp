@@ -18,39 +18,40 @@
 
 #include "gpu/ir/OperatorManifest.h"
 #include "GeneratedOperatorManifest.h"
+#include "core/utils/Log.h"
 
 namespace tgfx {
 
-const std::vector<OperatorDesc>& Operators() {
-  // The table comes from the same //@op signatures as the Emit/upload glue (GeneratedOperatorManifest.cpp
-  // generates it beside the bundle): the .inc files are the single source of truth, and a
-  // signature drift fails the build of the generated file instead of surfacing at runtime. The
-  // ids live in GeneratedOperatorIDs.h, generated from the same set, so the enum, the name lookup
-  // and this table cannot disagree.
-  //
-  static const std::vector<OperatorDesc> operators = [] {
-    std::vector<OperatorDesc> table(kGeneratedOperatorDescs,
-                                    kGeneratedOperatorDescs + kGeneratedOperatorDescCount);
-    return table;
-  }();
-  return operators;
-}
+namespace {
 
-const OperatorDesc* FindOperator(OperatorID id) {
-  for (const auto& op : Operators()) {
-    if (op.id == id) {
-      return &op;
+// The tool builds the id enum and the table from one sorted name list, so entry i carries id i.
+// FindOperator indexes the generated table directly on that invariant. The check runs on the first
+// lookup, not during static initialization: the table lives in another translation unit, so a
+// global checker could read it before its vectors are constructed.
+bool TableIsDense() {
+  for (uint32_t index = 0; index < kGeneratedOperatorDescCount; ++index) {
+    if (static_cast<uint32_t>(kGeneratedOperatorDescs[index].id) != index) {
+      return false;
     }
   }
-  return nullptr;
+  return true;
+}
+
+}  // namespace
+
+const OperatorDesc* FindOperator(OperatorID id) {
+  static const bool tableIsDense = TableIsDense();
+  DEBUG_ASSERT(tableIsDense);
+  const auto index = static_cast<uint32_t>(id);
+  return index < kGeneratedOperatorDescCount ? &kGeneratedOperatorDescs[index] : nullptr;
 }
 
 size_t OperatorCount() {
-  return Operators().size();
+  return kGeneratedOperatorDescCount;
 }
 
 const OperatorDesc* OperatorAt(size_t index) {
-  return index < Operators().size() ? &Operators()[index] : nullptr;
+  return index < kGeneratedOperatorDescCount ? &kGeneratedOperatorDescs[index] : nullptr;
 }
 
 }  // namespace tgfx
