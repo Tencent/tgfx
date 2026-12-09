@@ -196,7 +196,8 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
         }
         const std::string token = body.substr(index, end - index);
         size_t next = end;
-        while (next < body.size() && (body[next] == ' ' || body[next] == '\t')) {
+        while (next < body.size() && (body[next] == ' ' || body[next] == '\t' ||
+                                      body[next] == '\n' || body[next] == '\r')) {
           ++next;
         }
         if (next < body.size() && body[next] == '(' && token != entry.name &&

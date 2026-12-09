@@ -22,6 +22,26 @@
 #include "cli/emit/HlslBlocks.h"
 
 namespace tgfx {
+namespace {
+
+/// The entry wrappers SPIRV-Cross emits. The match must start an identifier (whitespace or line
+/// start immediately before it) so a function whose name merely ends in "main" — remain, xmain —
+/// is not mistaken for the entry wrapper and silently dropped.
+bool IsHlslEntrySignature(const std::string& trimmed) {
+  static const char* const ENTRY_SIGNATURES[] = {"main(", "frag_main(", "vert_main(", "comp_main("};
+  for (const char* signature : ENTRY_SIGNATURES) {
+    const auto at = trimmed.find(signature);
+    if (at == std::string::npos) {
+      continue;
+    }
+    if (at == 0 || trimmed[at - 1] == ' ' || trimmed[at - 1] == '\t') {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
 
 bool SplitTopLevelBlocks(const std::string& body, std::vector<std::string>* blocks,
                          std::string* error) {
@@ -118,7 +138,7 @@ bool CollectHlslBlocks(const std::string& hlsl, std::vector<std::string>* blocks
       if (trimmed.find("};") == std::string::npos) {
         skippingStruct = true;
       }
-    } else if (trimmed.find("main(") != std::string::npos) {
+    } else if (IsHlslEntrySignature(trimmed)) {
       // The entry wrapper (main, frag_main, vert_main): its signature may span lines, so entering
       // the skip is unconditional and the brace count starts at the first '{' the head carries.
       functionDepth = 0;
@@ -145,6 +165,12 @@ bool CollectHlslBlocks(const std::string& hlsl, std::vector<std::string>* blocks
       break;
     }
     lineStart = lineEnd + 1;
+  }
+  if (skippingStruct || skippingFunction) {
+    // A struct or function head that never closed swallows the rest of the module; report it
+    // instead of silently dropping every definition after it.
+    *error = "the translated HLSL module has an unterminated struct or function";
+    return false;
   }
   return SplitTopLevelBlocks(body, blocks, error);
 }

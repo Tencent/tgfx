@@ -98,6 +98,12 @@ bool CollectMslBlocks(const std::string& msl, std::vector<std::string>* blocks,
     }
     lineStart = lineEnd + 1;
   }
+  if (skippingStruct || skippingFunction) {
+    // A struct or function head that never closed swallows the rest of the module; report it
+    // instead of silently dropping every definition after it.
+    *error = "the translated MSL module has an unterminated struct or function";
+    return false;
+  }
   size_t index = 0;
   while (index < body.size()) {
     while (index < body.size() && std::isspace(static_cast<unsigned char>(body[index])) != 0) {
