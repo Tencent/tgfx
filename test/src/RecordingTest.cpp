@@ -229,6 +229,9 @@ class RecordingCompletionWaiter {
 }  // namespace
 
 TGFX_TEST(RecordingTest, CompletionReportsGpuExecution) {
+#if defined(__EMSCRIPTEN__) && !defined(TGFX_USE_ASYNCIFY)
+  GTEST_SKIP() << "WebGL cannot pump the browser event loop from this test";
+#endif
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
