@@ -137,9 +137,10 @@ class TilePerformanceLog {
    * @param height the height of their union, in surface pixels.
    * @param rasterScale the scale the capture renders at.
    * @param ms the time the capture took, in milliseconds.
+   * @param draws the draw calls the capture recorded.
    */
   static void LogCapture(bool required, int rects, int width, int height, float rasterScale,
-                         double ms);
+                         double ms, uint64_t draws);
 
   /**
    * Appends a [TileBackdrop] line with what the tile path would have done for the tiles of one

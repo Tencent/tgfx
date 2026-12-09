@@ -1120,8 +1120,14 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
       // need it costs the surface, not the drawing.
       const auto logEnabled = TilePerformanceLog::Enabled();
       auto captureStart = std::chrono::steady_clock::time_point();
+      auto drawMark = uint64_t{0};
+      auto* manager =
+          surface->getContext() != nullptr ? surface->getContext()->drawingManager() : nullptr;
       if (logEnabled) {
         captureStart = std::chrono::steady_clock::now();
+        if (manager != nullptr) {
+          drawMark = manager->drawMark();
+        }
       }
       auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale));
       if (logEnabled) {
@@ -1134,7 +1140,8 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
         }
         TilePerformanceLog::LogCapture(true, static_cast<int>(groupRects.size()),
                                        FloatCeilToInt(unionRect.width()),
-                                       FloatCeilToInt(unionRect.height()), rasterScale, captureMs);
+                                       FloatCeilToInt(unionRect.height()), rasterScale, captureMs,
+                                       manager != nullptr ? manager->drawMark() - drawMark : 0);
       }
       scaleCaptures->push_back({rasterScale, std::move(map)});
     }
@@ -1259,15 +1266,18 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale) && !readTileBackdrop) {
         if (logEnabled) {
           const auto captureStart = TileBudgetClock::Clock::now();
+          const auto captureDrawMark =
+              budget.manager != nullptr ? budget.manager->drawMark() : uint64_t{0};
           tileSnapshots =
               captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
           taskCaptureMs = std::chrono::duration<double, std::milli>(TileBudgetClock::Clock::now() -
                                                                     captureStart)
                               .count();
           const auto& captureRect = task.tileRect();
-          TilePerformanceLog::LogCapture(false, 1, FloatCeilToInt(captureRect.width()),
-                                         FloatCeilToInt(captureRect.height()), rasterScale,
-                                         taskCaptureMs);
+          TilePerformanceLog::LogCapture(
+              false, 1, FloatCeilToInt(captureRect.width()), FloatCeilToInt(captureRect.height()),
+              rasterScale, taskCaptureMs,
+              budget.manager != nullptr ? budget.manager->drawMark() - captureDrawMark : 0);
         } else {
           tileSnapshots =
               captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(rasterScale));
