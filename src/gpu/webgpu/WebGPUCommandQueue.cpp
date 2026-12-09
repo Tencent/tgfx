@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPUCommandQueue.h"
+#include <memory>
+#include <utility>
 #include "WebGPUBuffer.h"
 #include "WebGPUCommandBuffer.h"
 #include "WebGPUGPU.h"
@@ -36,16 +38,17 @@ CommandQueue::SubmitResult WebGPUCommandQueue::submit(
 }
 
 static void OnSubmittedWorkDone(WGPUQueueWorkDoneStatus status, void* userdata) {
-  auto completion = static_cast<RecordingCompletion*>(userdata);
+  std::unique_ptr<RecordingCompletion> completion(static_cast<RecordingCompletion*>(userdata));
   RecordingCompletionResult result = {};
   if (status == WGPUQueueWorkDoneStatus_Success) {
-    result.status = RecordingCompletionStatus::Completed;
+    // The queue promise can resolve even when validation rejected the target command buffer.
+    result.status = RecordingCompletionStatus::QueueProgress;
   } else {
-    result.status = RecordingCompletionStatus::Error;
-    result.errorMessage = "WebGPU submission failed.";
+    result.errorDomain = "WebGPU";
+    result.errorCode = status;
+    result.errorMessage = "WebGPU queue progress notification failed.";
   }
   (*completion)(std::move(result));
-  delete completion;
 }
 
 CommandQueue::SubmitResult WebGPUCommandQueue::submitWithCompletion(
