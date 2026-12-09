@@ -70,6 +70,14 @@ bool TilePerformanceLog::Enabled() {
   return TILE_PERF_LOG_ENABLED;
 }
 
+void TilePerformanceLog::LogConfig(bool levelSurface, bool readBackdrop, double maxArea) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[TilePerfConfig] levelSurface=%d readBackdrop=%d maxArea=%.0f log=%d", levelSurface ? 1 : 0,
+       readBackdrop ? 1 : 0, maxArea, TILE_PERF_LOG_ENABLED ? 1 : 0);
+}
+
 void TilePerformanceLog::BeginFrame() {
   if (!TILE_PERF_LOG_ENABLED) {
     return;

@@ -925,6 +925,12 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                            const std::vector<Rect>& dirtyRegions) {
+  static bool loggedConfig = false;
+  if (TilePerformanceLog::Enabled() && !loggedConfig) {
+    loggedConfig = true;
+    TilePerformanceLog::LogConfig(TILE_LEVEL_SURFACE_ENABLED, TILE_LEVEL_SURFACE_READ_BACKDROP,
+                                  TILE_LEVEL_SURFACE_MAX_AREA);
+  }
   TilePerformanceLog::BeginFrame();
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),

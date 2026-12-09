@@ -68,6 +68,15 @@ class TilePerformanceLog {
   static bool Enabled();
 
   /**
+   * Appends a [TilePerfConfig] line once per process, so every recording states which experiment
+   * switches it ran with.
+   * @param levelSurface whether the continuous level surface path is enabled.
+   * @param readBackdrop whether its batch skips the capture pass.
+   * @param maxArea the largest continuous surface it may allocate, in pixels.
+   */
+  static void LogConfig(bool levelSurface, bool readBackdrop, double maxArea);
+
+  /**
    * Starts the counters of a tiled frame. Does nothing while the log is disabled.
    */
   static void BeginFrame();
