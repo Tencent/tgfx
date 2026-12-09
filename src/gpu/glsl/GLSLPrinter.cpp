@@ -133,6 +133,7 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.openUniformBlock = AppendUniformBlockOpen;
   dialect.appendUniformMember = AppendUniformMember;
   dialect.arrayTypeName = ArrayTypeName;
+  dialect.arrayDimensionPlacement = ArrayDimensionPlacement::AfterName;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   return dialect;
 }

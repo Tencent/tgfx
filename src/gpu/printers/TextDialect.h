@@ -63,6 +63,11 @@ namespace tgfx {
 /// dense location/semantic convention).
 enum class AttributeBinding { ByName, ByLocation };
 
+/// How an array local meets its dimension: the template-form languages (MSL, WGSL) carry it inside
+/// the type spelling, while the C-family declarators (GLSL, HLSL) hang it off the name, so the
+/// shared assembler cannot close the type before the name is spelled.
+enum class ArrayDimensionPlacement { InType, AfterName };
+
 /// How the operator library reaches the two shells.
 enum class LibraryPlacement : uint8_t {
   /// Each stage's shell carries the operators that stage calls.
@@ -131,6 +136,11 @@ struct TextDialect {
   const char* uniformBlockClose = "};\n";
   /// The type of a block member or local array such as "spvUnsafeArray<float4, 4>" or "float4[4]".
   std::string (*arrayTypeName)(SLType type, uint32_t count) = nullptr;
+  /// Where an array local's dimension lands: inside the type spelling (the default, the MSL and
+  /// WGSL template forms) or after the name (the C-family declarators GLSL and HLSL set
+  /// explicitly). A C-family dialect that leaves the default prints a type none of its compilers
+  /// accepts.
+  ArrayDimensionPlacement arrayDimensionPlacement = ArrayDimensionPlacement::InType;
 
   // ---- body spelling
   /// Writes the head of one local declaration. With an initializer the head ends in " = " (the

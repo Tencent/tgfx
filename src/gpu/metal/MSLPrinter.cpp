@@ -87,6 +87,7 @@ TextDialect MakeDialect() {
   dialect.openUniformBlock = AppendUniformBlockOpen;
   dialect.appendUniformMember = AppendUniformMember;
   dialect.arrayTypeName = ArrayTypeName;
+  dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   return dialect;
 }

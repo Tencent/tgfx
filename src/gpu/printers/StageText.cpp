@@ -67,6 +67,18 @@ void AppendLocalHead(std::string* out, const TextDialect& dialect, const char* n
   out->append(dialect.indent);
   out->append(dialect.localKeyword);
   if (dialect.typedLocals) {
+    if (count > 1 && dialect.arrayDimensionPlacement == ArrayDimensionPlacement::AfterName) {
+      // The C-family declarators hang the array dimension off the name (float4 kernel[2]) rather
+      // than off the type (float4[2] kernel), so the head spells the type, the name and the
+      // dimension in that order and a type text alone cannot stand in for it.
+      out->append(DeclaredTypeName(dialect, type));
+      out->append(" ");
+      out->append(name);
+      out->append("[");
+      out->append(std::to_string(count));
+      out->append("]");
+      return;
+    }
     AppendArrayType(out, dialect, type, count);
     out->append(" ");
   }
