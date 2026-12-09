@@ -28,7 +28,7 @@ namespace tgfx {
  * caller can copy out of the console and process afterwards. Set it back to false once the
  * performance experiment ends.
  */
-static constexpr bool TILE_PERF_LOG_ENABLED = false;
+static constexpr bool TILE_PERF_LOG_ENABLED = true;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
@@ -112,9 +112,22 @@ class TilePerformanceLog {
    * @param captureMs the part of the time spent capturing backgrounds, in milliseconds.
    * @param base true when the tile is a coarsest-level tree tile.
    * @param readTileBackdrop true when the tile read its backdrops from its own pixels.
+   * @param draws the draw calls the tile recorded.
+   * @param atlasIndex the index of the tile atlas surface the tile was drawn into.
    */
   static void LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
-                      uint32_t rtSwitches, double captureMs, bool base, bool readTileBackdrop);
+                      uint32_t rtSwitches, double captureMs, bool base, bool readTileBackdrop,
+                      uint64_t draws, int atlasIndex);
+
+  /**
+   * Appends a [TileAtlas] line whenever the tiled renderer allocates a new tile atlas surface, so a
+   * one-off slow tile can be matched against the atlas it had to bring up.
+   * @param index the index of the new surface in the tile surface list.
+   * @param width the width of the atlas, in pixels.
+   * @param height the height of the atlas, in pixels.
+   * @param tiles the number of tiles the atlas holds.
+   */
+  static void LogAtlas(int index, int width, int height, int tiles);
 
   /**
    * Appends a [TileCapture] line for one background capture call.

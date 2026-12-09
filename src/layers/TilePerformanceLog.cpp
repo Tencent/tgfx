@@ -162,7 +162,7 @@ void TilePerformanceLog::CountTileBackdrop(bool read) {
 
 void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
                                  uint32_t rtSwitches, double captureMs, bool base,
-                                 bool readTileBackdrop) {
+                                 bool readTileBackdrop, uint64_t draws, int atlasIndex) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -171,10 +171,24 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
     return;
   }
   LOGI(
-      "[TilePerfTile] f=%llu lvl=%d scale=%.4f tile=%d,%d ms=%.2f rt=%u cap=%.2f base=%d "
-      "read=%d",
+      "[TilePerfTile] f=%llu lvl=%d scale=%.4f tile=%d,%d ms=%.2f rt=%u draw=%llu atlas=%d "
+      "cap=%.2f "
+      "base=%d read=%d",
       static_cast<unsigned long long>(frame.index), treeLevel, static_cast<double>(rasterScale),
-      tileX, tileY, ms, rtSwitches, captureMs, base ? 1 : 0, readTileBackdrop ? 1 : 0);
+      tileX, tileY, ms, rtSwitches, static_cast<unsigned long long>(draws), atlasIndex, captureMs,
+      base ? 1 : 0, readTileBackdrop ? 1 : 0);
+}
+
+void TilePerformanceLog::LogAtlas(int index, int width, int height, int tiles) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI("[TileAtlas] f=%llu idx=%d size=%dx%d tiles=%d",
+       static_cast<unsigned long long>(frame.index), index, width, height, tiles);
 }
 
 void TilePerformanceLog::LogCapture(bool required, int rects, int width, int height,

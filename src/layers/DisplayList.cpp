@@ -1277,6 +1277,8 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     } else {
       snapshots = FindScaleSnapshots(scaleCaptures, rasterScale);
     }
+    const auto drawMark =
+        logEnabled && budget.manager != nullptr ? budget.manager->drawMark() : uint64_t{0};
     auto hasContent = drawTileTask(task, snapshots, readTileBackdrop);
     TilePerformanceLog::CountTileBackdrop(readTileBackdrop);
     if (task.isBase() && budget.manager != nullptr) {
@@ -1287,8 +1289,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       const auto& tile = *task.getTiles().front();
       auto taskMs = budget.elapsedMs() - startMs;
       auto rtSwitches = budget.manager != nullptr ? budget.usedSwitches() - startSwitches : 0;
+      auto draws = budget.manager != nullptr ? budget.manager->drawMark() - drawMark : 0;
       TilePerformanceLog::LogTask(task.treeLevel(), rasterScale, tile.tileX, tile.tileY, taskMs,
-                                  rtSwitches, taskCaptureMs, task.isBase(), readTileBackdrop);
+                                  rtSwitches, taskCaptureMs, task.isBase(), readTileBackdrop, draws,
+                                  static_cast<int>(tile.sourceIndex));
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
@@ -1952,6 +1956,8 @@ std::vector<std::shared_ptr<Tile>> DisplayList::createContinuousTiles(const Surf
   }
   surfaceCaches.push_back(std::move(surface));
   auto surfaceIndex = surfaceCaches.size() - 1;
+  TilePerformanceLog::LogAtlas(static_cast<int>(surfaceIndex), countX * _tileSize,
+                               countY * _tileSize, countX * countY);
   auto emptyCount = countX * countY - requestCount;
   emptyTiles.reserve(emptyTiles.size() + static_cast<size_t>(emptyCount));
   std::vector<std::shared_ptr<Tile>> renderTiles = {};
@@ -1990,6 +1996,8 @@ bool DisplayList::createEmptyTiles(const Surface* renderSurface) {
   }
   surfaceCaches.push_back(std::move(surface));
   auto surfaceIndex = surfaceCaches.size() - 1;
+  TilePerformanceLog::LogAtlas(static_cast<int>(surfaceIndex), countX * _tileSize,
+                               countY * _tileSize, countX * countY);
   emptyTiles.reserve(emptyTiles.size() + static_cast<size_t>(countX * countY));
   for (int y = 0; y < countY; ++y) {
     for (int x = 0; x < countX; ++x) {
