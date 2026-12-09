@@ -1844,69 +1844,123 @@ TGFX_TEST(LayerTest, PartialDrawLayer) {
   }
 
   {
-    // A nested preserve3D layer can be drawn at the position it is rendered at.
+    // Draw a layer in an arbitrary target layer's coordinate space.
+    // A (Preserve 3D)
+    // --- B
+    // --- --- C1
+    // --- --- --- D1 (Preserve 3D)
+    // --- --- C2 (Preserve 3D)
+    // --- --- --- D2 (Preserve 3D)
+    // --- --- --- --- E1
+    // --- --- --- --- E2
     auto displayList3D = std::make_unique<DisplayList>();
     Matrix3D perspective = Matrix3D::I();
     perspective.setRowColumn(3, 2, -1.0f / 500.0f);
-    auto layerA = SolidLayer::Make();
-    layerA->setColor(Color::Red());
-    layerA->setWidth(220);
-    layerA->setHeight(220);
-    auto layerAMatrix = Matrix3D::MakeTranslate(-110, -110, 0);
-    layerAMatrix.postRotate({0, 0, 1}, 45);
-    layerAMatrix.postTranslate(110, 110, 0);
-    layerA->setMatrix3D(layerAMatrix);
+    auto layerA = Layer::Make();
+    layerA->setPreserve3D(true);
     auto layerB = SolidLayer::Make();
-    layerB->setColor(Color::Green());
-    layerB->setWidth(200);
-    layerB->setHeight(200);
-    layerB->setPreserve3D(true);
-    auto layerBMatrix = Matrix3D::MakeTranslate(-100, -100, 0);
-    layerBMatrix.postRotate({0, 1, 0}, 45);
-    layerBMatrix.postConcat(perspective);
+    layerB->setColor(Color::Red());
+    layerB->setWidth(220);
+    layerB->setHeight(220);
+    auto layerBMatrix = Matrix3D::MakeTranslate(-110, -110, 0);
+    layerBMatrix.postRotate({0, 0, 1}, 45);
+    layerBMatrix.postRotate({0, 1, 0}, 30);
     layerBMatrix.postTranslate(110, 110, 0);
     layerB->setMatrix3D(layerBMatrix);
-    auto layerC = SolidLayer::Make();
-    layerC->setColor(Color::Blue());
-    layerC->setWidth(200);
-    layerC->setHeight(200);
-    layerC->setPreserve3D(true);
-    auto layerCMatrix = Matrix3D::MakeTranslate(-100, -100, 0);
-    layerCMatrix.postRotate({0, 1, 0}, -45);
-    layerCMatrix.postConcat(perspective);
-    layerCMatrix.postTranslate(100, 100, 0);
-    layerC->setMatrix3D(layerCMatrix);
-    auto layerD1 = SolidLayer::Make();
-    layerD1->setColor(Color::FromRGBA(255, 255, 0, 255));
-    layerD1->setWidth(200);
-    layerD1->setHeight(100);
-    auto layerD1Matrix = Matrix3D::MakeTranslate(-100, -50, 0);
-    layerD1Matrix.postRotate({0, 1, 0}, -45);
-    layerD1Matrix.postTranslate(100, 100, 0);
-    layerD1->setMatrix3D(layerD1Matrix);
+    auto layerC2 = SolidLayer::Make();
+    layerC2->setColor(Color::Green());
+    layerC2->setWidth(200);
+    layerC2->setHeight(200);
+    layerC2->setPreserve3D(true);
+    auto layerC2Matrix = Matrix3D::MakeTranslate(-100, -100, 0);
+    layerC2Matrix.postRotate({0, 1, 0}, 45);
+    layerC2Matrix.postConcat(perspective);
+    layerC2Matrix.postTranslate(110, 110, 0);
+    layerC2->setMatrix3D(layerC2Matrix);
     auto layerD2 = SolidLayer::Make();
-    layerD2->setColor(Color::FromRGBA(255, 0, 255, 255));
-    layerD2->setWidth(100);
-    layerD2->setHeight(100);
-    auto layerD2Matrix = Matrix3D::MakeTranslate(-50, -50, 0);
-    layerD2Matrix.postRotate({0, 1, 0}, 45);
+    layerD2->setColor(Color::Blue());
+    layerD2->setWidth(200);
+    layerD2->setHeight(200);
+    layerD2->setPreserve3D(true);
+    auto layerD2Matrix = Matrix3D::MakeTranslate(-100, -100, 0);
+    layerD2Matrix.postRotate({0, 1, 0}, -45);
+    layerD2Matrix.postConcat(perspective);
     layerD2Matrix.postTranslate(100, 100, 0);
     layerD2->setMatrix3D(layerD2Matrix);
-    layerC->addChild(layerD1);
-    layerC->addChild(layerD2);
-    layerB->addChild(layerC);
+    auto layerE1 = SolidLayer::Make();
+    layerE1->setColor(Color::FromRGBA(255, 255, 0, 255));
+    layerE1->setWidth(200);
+    layerE1->setHeight(100);
+    auto layerE1Matrix = Matrix3D::MakeTranslate(-100, -50, 0);
+    layerE1Matrix.postRotate({0, 1, 0}, -45);
+    layerE1Matrix.postTranslate(100, 100, 0);
+    layerE1->setMatrix3D(layerE1Matrix);
+    auto layerE2 = SolidLayer::Make();
+    layerE2->setColor(Color::FromRGBA(255, 0, 255, 255));
+    layerE2->setWidth(100);
+    layerE2->setHeight(100);
+    auto layerE2Matrix = Matrix3D::MakeTranslate(-50, -50, 0);
+    layerE2Matrix.postRotate({0, 1, 0}, 45);
+    layerE2Matrix.postTranslate(100, 100, 0);
+    layerE2->setMatrix3D(layerE2Matrix);
+    auto layerC1 = SolidLayer::Make();
+    layerC1->setColor(Color::FromRGBA(0, 255, 255, 255));
+    layerC1->setWidth(220);
+    layerC1->setHeight(220);
+    auto layerC1Matrix = Matrix3D::MakeTranslate(-110, -110, 0);
+    layerC1Matrix.postRotate({0, 1, 0}, 30);
+    layerC1Matrix.postTranslate(110, 110, 0);
+    layerC1->setMatrix3D(layerC1Matrix);
+    auto layerD1 = SolidLayer::Make();
+    layerD1->setColor(Color::FromRGBA(255, 165, 0, 255));
+    layerD1->setWidth(200);
+    layerD1->setHeight(200);
+    layerD1->setPreserve3D(true);
+    layerD2->addChild(layerE1);
+    layerD2->addChild(layerE2);
+    layerC2->addChild(layerD2);
+    layerC1->addChild(layerD1);
+    layerB->addChild(layerC1);
+    layerB->addChild(layerC2);
     layerA->addChild(layerB);
     displayList3D->root()->addChild(layerA);
 
-    auto bounds = layerC->getBounds(displayList3D->root());
-    bounds.roundOut();
-    auto surface3D =
-        Surface::Make(context, static_cast<int>(bounds.width()), static_cast<int>(bounds.height()));
-    auto canvas3D = surface3D->getCanvas();
-    canvas3D->clear();
-    canvas3D->setMatrix(Matrix::MakeTrans(-bounds.left, -bounds.top));
-    layerC->draw(canvas3D, 1.0f, BlendMode::SrcOver, displayList3D->root());
-    EXPECT_TRUE(Baseline::Compare(surface3D, "LayerTest/PartialDrawLayer_preserve3D"));
+    auto fullBounds = displayList3D->root()->getBounds();
+    fullBounds.roundOut();
+    auto targetD1Bounds = layerD2->getBounds(layerD1.get());
+    targetD1Bounds.roundOut();
+    auto targetABounds = layerD2->getBounds(layerA.get());
+    targetABounds.roundOut();
+
+    constexpr float margin = 50.0f;
+    constexpr float gap = 50.0f;
+    auto maxHeight =
+        std::max(fullBounds.height(), std::max(targetD1Bounds.height(), targetABounds.height()));
+    auto surfaceWidth = 2.0f * margin + fullBounds.width() + targetD1Bounds.width() +
+                        targetABounds.width() + 2.0f * gap;
+    auto surfaceHeight = 2.0f * margin + maxHeight;
+    auto surface = Surface::Make(context, static_cast<int>(surfaceWidth),
+                                 static_cast<int>(surfaceHeight));
+    ASSERT_TRUE(surface != nullptr);
+
+    auto fullX = margin;
+    auto fullY = margin + (maxHeight - fullBounds.height()) / 2.0f;
+    displayList3D->setContentOffset(fullX - fullBounds.left, fullY - fullBounds.top);
+    displayList3D->render(surface.get());
+
+    auto targetD1X = fullX + fullBounds.width() + gap;
+    auto targetD1Y = margin + (maxHeight - targetD1Bounds.height()) / 2.0f;
+    auto canvas = surface->getCanvas();
+    canvas->setMatrix(
+        Matrix::MakeTrans(targetD1X - targetD1Bounds.left, targetD1Y - targetD1Bounds.top));
+    layerD2->draw(canvas, 1.0f, BlendMode::SrcOver, layerD1.get());
+
+    auto targetAX = targetD1X + targetD1Bounds.width() + gap;
+    auto targetAY = margin + (maxHeight - targetABounds.height()) / 2.0f;
+    canvas->setMatrix(
+        Matrix::MakeTrans(targetAX - targetABounds.left, targetAY - targetABounds.top));
+    layerD2->draw(canvas, 1.0f, BlendMode::SrcOver, layerA.get());
+    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_preserve3D"));
   }
 }
 

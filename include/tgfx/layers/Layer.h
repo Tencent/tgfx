@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_set>
+#include <utility>
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Matrix.h"
@@ -633,6 +634,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
   bool doContains(const Layer* child) const;
 
   Matrix3D getGlobalMatrix() const;
+
+  std::pair<Matrix3D, Matrix> get3DContextTransforms(const Layer* target) const;
 
   Matrix3D getMatrixWithScrollRect() const;
 

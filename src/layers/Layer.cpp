@@ -696,6 +696,15 @@ bool Layer::replaceChild(std::shared_ptr<Layer> oldChild, std::shared_ptr<Layer>
 }
 
 Rect Layer::getBounds(const Layer* targetCoordinateSpace, bool computeTightBounds) {
+  if (targetCoordinateSpace != nullptr && targetCoordinateSpace != this && canPreserve3D()) {
+    // Preserve depth while computing the subtree bounds, then map the projected context bounds to
+    // the target space.
+    auto [localToContextMatrix, contextToTargetMatrix] =
+        get3DContextTransforms(targetCoordinateSpace);
+    auto bounds = getBoundsInternal(localToContextMatrix, computeTightBounds);
+    return contextToTargetMatrix.mapRect(bounds);
+  }
+
   auto matrix = getRelativeMatrix3D(targetCoordinateSpace);
   return getBoundsInternal(matrix, computeTightBounds);
 }
@@ -774,9 +783,8 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
     }
     // Inverted masks retain the complement, so their bounds cannot clip the child.
     if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
-      auto maskRelativeMatrix = child->_mask->getRelativeMatrix3D(child.get());
-      maskRelativeMatrix.postConcat(childMatrix);
-      auto maskBounds = child->_mask->getBoundsInternal(maskRelativeMatrix, computeTightBounds);
+      auto maskBoundsInChild = child->_mask->getBounds(child.get(), computeTightBounds);
+      auto maskBounds = childMatrix.mapRect(maskBoundsInChild);
       if (!childBounds.intersect(maskBounds)) {
         continue;
       }
@@ -826,10 +834,18 @@ Point Layer::localToGlobal(const Point& localPoint) const {
   return {result.x, result.y};
 }
 
+/**
+ * Maps points on this layer's plane to the X and Y components of their coordinates in the target
+ * space.
+ */
 Matrix Layer::getRelativeMatrix(const Layer* target) const {
   return getRelativeMatrix3D(target).asMatrix();
 }
 
+/**
+ * Returns the 3D transform between the two layers' coordinate spaces after flattening below the
+ * root. It does not describe their original spatial relationship before flattening.
+ */
 Matrix3D Layer::getRelativeMatrix3D(const Layer* target) const {
   if (target == nullptr || target == this) {
     return {};
@@ -842,6 +858,25 @@ Matrix3D Layer::getRelativeMatrix3D(const Layer* target) const {
   Matrix3D matrix = getGlobalMatrix();
   matrix.postConcat(targetInverseMatrix);
   return matrix;
+}
+
+std::pair<Matrix3D, Matrix> Layer::get3DContextTransforms(const Layer* target) const {
+  Matrix3D localToContextMatrix = Matrix3D::I();
+  Matrix contextToTargetMatrix = Matrix::I();
+  if (target == nullptr || target == this) {
+    return {localToContextMatrix, contextToTargetMatrix};
+  }
+
+  auto boundary = this;
+  // Keep the continuous preserve3D chain in the 3D context and apply the rest to its 2D output.
+  while (boundary->_parent && boundary->canPreserve3D()) {
+    localToContextMatrix.postConcat(boundary->getMatrixWithScrollRect());
+    boundary = boundary->_parent;
+  }
+  if (boundary != target) {
+    contextToTargetMatrix = boundary->getRelativeMatrix(target);
+  }
+  return {localToContextMatrix, contextToTargetMatrix};
 }
 
 bool Layer::hitTestPoint(float x, float y, bool shapeHitTest) {
@@ -913,13 +948,11 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
   Context* context = nullptr;
   const bool use3DContext = canPreserve3D();
   auto target = targetCoordinateSpace == nullptr ? this : targetCoordinateSpace;
-  auto localToSpaceMatrix = getRelativeMatrix3D(target);
+  auto [localToContextMatrix, contextToTargetMatrix] = get3DContextTransforms(target);
   AutoCanvasRestore autoRestore(canvas);
-  if (!use3DContext) {
-    canvas->concat(getRelativeMatrix(target));
-  }
-  // Check the clip in the target space for preserve3D and in the layer's local space otherwise.
-  auto bounds = use3DContext ? getBoundsInternal(localToSpaceMatrix, false) : getBounds();
+  canvas->concat(contextToTargetMatrix);
+  // Check the clip in the 3D context space for preserve3D and in the layer's local space otherwise.
+  auto bounds = getBoundsInternal(localToContextMatrix, false);
   auto clippedBounds = GetClippedBounds(bounds, canvas);
   if (clippedBounds.isEmpty()) {
     return;
@@ -935,8 +968,10 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
     // The bounds the background styles need depend on the alpha that reaches them, so pass the
     // draw alpha down instead of assuming an opaque draw.
     _root->updateRenderBounds(nullptr, false, alpha);
-    renderRect = use3DContext ? target->getGlobalMatrix().mapRect(clippedBounds)
-                              : localToGlobalMatrix.mapRect(clippedBounds);
+    renderRect =
+        use3DContext
+            ? target->getGlobalMatrix().mapRect(contextToTargetMatrix.mapRect(clippedBounds))
+            : localToGlobalMatrix.mapRect(clippedBounds);
     renderRectsVec = {renderRect};
     args.renderRects = &renderRectsVec;
   }
@@ -991,7 +1026,7 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
   DrawArgs drawArgs = args;
   drawArgs.backgroundHandler = handler;
   if (use3DContext) {
-    drawByStarting3DContext(drawArgs, canvas, localToSpaceMatrix, &Layer::drawLayer, alpha);
+    drawByStarting3DContext(drawArgs, canvas, localToContextMatrix, &Layer::drawLayer, alpha);
   } else {
     drawLayer(drawArgs, canvas, alpha, blendMode);
   }
@@ -1251,8 +1286,9 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
   maskArgs.excludeEffects |= isContourMode;
   maskArgs.backgroundHandler = BackgroundHandler::NoOp();
   auto maskCanPreserve3D = _mask->canPreserve3D();
-  // When mask enables 3D context, the full 3D relative matrix is handled by the 3D context.
-  // Otherwise, use the 2D projection of the relative matrix on canvas.
+  // A preserve3D mask keeps its local 3D transform in the 3D context. The canvas applies the
+  // remaining transform to the context's projected output.
+  auto [localToContextMatrix, contextToTargetMatrix] = _mask->get3DContextTransforms(this);
   auto canvasMatrix = relativeMatrix3D.asMatrix();
   if (isContourMode) {
     OpaqueContext opaqueContext;
@@ -1260,8 +1296,9 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
     contourCanvas->scale(scale, scale);
     maskArgs.opaqueContext = &opaqueContext;
     if (maskCanPreserve3D) {
-      _mask->drawByStarting3DContext(maskArgs, contourCanvas, relativeMatrix3D, &Layer::drawContour,
-                                     _mask->_alpha);
+      contourCanvas->concat(contextToTargetMatrix);
+      _mask->drawByStarting3DContext(maskArgs, contourCanvas, localToContextMatrix,
+                                     &Layer::drawContour, _mask->_alpha);
     } else {
       contourCanvas->concat(canvasMatrix);
       _mask->drawContour(maskArgs, contourCanvas, _mask->_alpha, BlendMode::SrcOver);
@@ -1272,8 +1309,9 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
   auto* recordingCanvas = recorder.beginRecording();
   recordingCanvas->scale(scale, scale);
   if (maskCanPreserve3D) {
-    _mask->drawByStarting3DContext(maskArgs, recordingCanvas, relativeMatrix3D, &Layer::drawLayer,
-                                   _mask->_alpha);
+    recordingCanvas->concat(contextToTargetMatrix);
+    _mask->drawByStarting3DContext(maskArgs, recordingCanvas, localToContextMatrix,
+                                   &Layer::drawLayer, _mask->_alpha);
   } else {
     recordingCanvas->concat(canvasMatrix);
     _mask->drawLayer(maskArgs, recordingCanvas, _mask->_alpha, BlendMode::SrcOver);
