@@ -417,8 +417,8 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
       info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
       frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
       frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs, info.tileCaptureMs,
-      info.levelBatchTiles, info.levelBatchMs, info.worstTileMs);
+      frame.dropped, frame.readTiles, info.captureMs, info.tilesMs, totalMs, frame.tileCaptureMs,
+      frame.levelBatchTiles, frame.levelBatchMs, frame.worstTileMs);
   frame.active = false;
 }
 
