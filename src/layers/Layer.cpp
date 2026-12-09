@@ -1956,9 +1956,19 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
   // way: making getGeometrySource() depend on the bucket would silently change both.
+  const auto sourceStart = std::chrono::steady_clock::now();
+  const bool sourceInCapture =
+      args.backgroundHandler != nullptr && args.backgroundHandler->asCapturer() != nullptr;
+  double geometryMs = 0.0;
+  double contourMs = 0.0;
+  double contentMs = 0.0;
   std::shared_ptr<GeometryInputSource> geometrySource = nullptr;
   if (layerUsesGeometry) {
+    const auto geometryStart = std::chrono::steady_clock::now();
     geometrySource = getGeometrySource(drawArgs, contentScale);
+    geometryMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - geometryStart)
+            .count();
   }
 
   for (int i = 0; i < 2; i++) {
@@ -1971,7 +1981,11 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
     bool allContourMatch = false;
     if (needContour[i]) {
+      const auto contourStart = std::chrono::steady_clock::now();
       auto contourSource = getContentContourSource(drawArgs, contentScale, &allContourMatch);
+      contourMs +=
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - contourStart)
+              .count();
       if (contourSource == nullptr) {
         bucketUsable = false;
       } else {
@@ -1984,6 +1998,7 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     }
 
     if (needContent[i] && bucketUsable) {
+      const auto contentStart = std::chrono::steady_clock::now();
       OpaqueContext opaqueContext;
       auto* contourCanvas = opaqueContext.beginRecording();
       contourCanvas->scale(contentScale, contentScale);
@@ -1994,6 +2009,9 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       } else {
         group->content = StyleInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
       }
+      contentMs +=
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - contentStart)
+              .count();
     }
 
     if (bucketNeedsGeometry[i]) {
@@ -2028,6 +2046,15 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     source->groups[i] = std::move(group);
   }
 
+  if (TilePerformanceLog::Enabled()) {
+    const auto totalMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sourceStart)
+            .count();
+    if (totalMs >= 5.0) {
+      TilePerformanceLog::LogStyleSource(name().c_str(), static_cast<int>(_children.size()),
+                                         geometryMs, contourMs, contentMs, sourceInCapture);
+    }
+  }
   if (source->groups[0] == nullptr && source->groups[1] == nullptr) {
     // Nothing usable was recorded in any bucket: keep the previous fail-closed result so a style
     // whose input is entirely absent draws nothing.

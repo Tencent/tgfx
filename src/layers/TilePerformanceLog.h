@@ -120,6 +120,19 @@ class TilePerformanceLog {
                       uint64_t draws, int atlasIndex);
 
   /**
+   * Appends a [TileStyleSource] line for a layer whose style sources took long enough to matter,
+   * split by the recording it spent its time in.
+   * @param name the layer's name.
+   * @param children the number of children it recorded.
+   * @param geometryMs the part spent recording its geometry.
+   * @param contourMs the part spent recording its content contour.
+   * @param contentMs the part spent recording its content.
+   * @param capture whether this ran in the background capture pass.
+   */
+  static void LogStyleSource(const char* name, int children, double geometryMs, double contourMs,
+                             double contentMs, bool capture);
+
+  /**
    * Appends a [TileLevelBatch] line when a frame draws its coarsest fallback batch into one
    * continuous surface.
    * @param level the tree level of the batch.

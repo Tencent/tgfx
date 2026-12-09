@@ -179,6 +179,20 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
+void TilePerformanceLog::LogStyleSource(const char* name, int children, double geometryMs,
+                                        double contourMs, double contentMs, bool capture) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI("[TileStyleSource] f=%llu cap=%d name=%s children=%d geo=%.2f contour=%.2f content=%.2f",
+       static_cast<unsigned long long>(frame.index), capture ? 1 : 0, name == nullptr ? "" : name,
+       children, geometryMs, contourMs, contentMs);
+}
+
 void TilePerformanceLog::LogLevelBatch(int level, int cells, int surfaceWidth, int surfaceHeight,
                                        double ms) {
   if (!TILE_PERF_LOG_ENABLED) {
