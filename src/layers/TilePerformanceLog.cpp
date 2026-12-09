@@ -32,8 +32,8 @@ struct FrameCounters {
   // Set once the [TileBackdropBlend] line of this frame is printed, so a document-wide flag does
   // not spam a line per tile.
   bool loggedBlendSubtree = false;
-  // Same for [TileBackdropReject], per rejecting layer.
-  const Layer* loggedRejectLayer = nullptr;
+  // Same for [TileBackdropMask].
+  bool loggedMask = false;
   bool active = false;
   uint64_t index = 0;
   LogClock::time_point start = {};
@@ -228,22 +228,19 @@ void TilePerformanceLog::LogBackdropBlendSubtree(const char* name, int depth, in
       static_cast<double>(height));
 }
 
-void TilePerformanceLog::LogBackdropReject(const Layer* layer, const TileBackdropRejectInfo& info) {
+void TilePerformanceLog::LogBackdropMask(const char* name, int maskType, bool readable, float width,
+                                         float height) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
   auto& frame = CurrentFrame();
-  if (!frame.active || frame.loggedRejectLayer == layer) {
+  if (!frame.active || frame.loggedMask) {
     return;
   }
-  frame.loggedRejectLayer = layer;
-  LOGI(
-      "[TileBackdropReject] f=%llu reason=%s layer=%s depth=%d owner=%s onOwner=%d chain=%d "
-      "needsSurface=%d stype=%d type=%d size=%.0fx%.0f",
-      static_cast<unsigned long long>(frame.index), info.reason, info.layerName, info.depth,
-      info.ownerName, info.onOwner ? 1 : 0, info.chain, info.ownerNeedsSurface ? 1 : 0,
-      info.styleType, info.maskType, static_cast<double>(info.width),
-      static_cast<double>(info.height));
+  frame.loggedMask = true;
+  LOGI("[TileBackdropMask] f=%llu name=%s type=%d readable=%d size=%.0fx%.0f",
+       static_cast<unsigned long long>(frame.index), name == nullptr ? "" : name, maskType,
+       readable ? 1 : 0, static_cast<double>(width), static_cast<double>(height));
 }
 
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {

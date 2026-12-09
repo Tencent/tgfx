@@ -536,23 +536,9 @@ class DisplayList {
   TileBackdropVerdict tileBackdropVerdict(const DrawTask& task) const;
 
   void collectTileBackdropVerdict(Layer* layer, const Rect& globalRect, float parentAlpha,
-                                  float scale, TileBackdropOffscreen offscreen,
-                                  Layer* offscreenOwner, int offscreenChain, int depth,
+                                  float scale, TileBackdropOffscreen offscreen, int depth,
                                   std::vector<Rect>* drawnBounds,
                                   TileBackdropVerdict* verdict) const;
-
-  /**
-   * Reports one rejected background style to the demand log: which style blocked the tile path and
-   * whether it belongs to the layer that created the offscreen it draws through.
-   */
-  void logTileBackdropReject(Layer* layer, Layer* offscreenOwner, int offscreenChain,
-                             TileBackdropOffscreen reason, const LayerStyle* style,
-                             int depth) const;
-
-  /**
-   * Returns the name of an offscreen condition, in the order the enum declares it.
-   */
-  static const char* TileBackdropReasonName(TileBackdropOffscreen reason);
 
   /**
    * Reports, per raster scale, how many of the tiles the capture pass serves draw a background
