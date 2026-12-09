@@ -59,6 +59,10 @@ static constexpr size_t MAX_CULL_RECTS = 32;
 // altogether. Measured: ignoring them made no tile readable, because the tiles a mask rejects fail
 // on the sampling area instead, so 0 stays.
 static constexpr int TILE_BACKDROP_MASK_MODE = 0;
+// TEMP: whether a zoom-in forces the coarsest fallback for the cells nothing covers. Forcing it
+// keeps the background hidden but rasterizes a whole coarse level in one frame; turning it off
+// leaves those cells to the budget, which can show the background until a later frame.
+static constexpr bool TILE_FORCE_FALLBACK_ON_ZOOM_IN = false;
 
 static bool captureCullingEnabledForTests = true;
 
@@ -1661,7 +1665,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           for (auto& cell : cells) {
             auto dropped = remembers && std::find(droppedBaseCells.begin(), droppedBaseCells.end(),
                                                   cell) != droppedBaseCells.end();
-            if (zoomingIn && !dropped) {
+            if (TILE_FORCE_FALLBACK_ON_ZOOM_IN && zoomingIn && !dropped) {
               forcedCells.push_back(cell);
             } else {
               budgetCells.push_back(cell);
