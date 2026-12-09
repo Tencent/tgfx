@@ -5,7 +5,7 @@
 // per-variant call arguments stay the only thing that distinguishes the programs.
 //@op GlassRefraction
 vec4 tgxxGlassRefraction(sampler2D sourceSampler, highp vec2 texCoord,
-                         vec4 geometry, vec4 GlassOpticsP0, vec4 GlassOpticsP1,
+                         vec4 geometry, vec4 GlassOpticsP0, vec2 GlassOpticsP1,
                          vec4 GlassOpticsP2, vec4 GlassOpticsP3, int udfShape,
                          int dispersionOn, int lightingOn) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;

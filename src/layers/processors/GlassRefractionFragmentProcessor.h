@@ -89,7 +89,7 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
   // clang-format off
   TGFX_UNIFORM_STRUCT(FParameters,
                       (Float4, GlassOpticsP0),
-                      (Float4, GlassOpticsP1),
+                      (Float2, GlassOpticsP1),
                       (Float4, GlassOpticsP2),
                       (Float4, GlassOpticsP3))
   // clang-format on

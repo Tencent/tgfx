@@ -100,9 +100,8 @@ void GlassRefractionFragmentProcessor::onSetData(UniformData*,
   p.GlassOpticsP0 = {1.0f / sourceWidth, 1.0f / sourceHeight, params.dispersion,
                      params.maxDisplacement};
 
-  // The precompiled refraction kernel dropped the directional-light angle term, so the runtime
-  // emission matches it with a fixed head-on light instead of reviving the old field.
-  float angle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
+  // The directional light lives in the geometry processor (GlassLightDir), so the refraction
+  // uniforms carry only the layer-pixel-to-source-pixel ratio.
   float layerToSourceX = params.layerPixelToSourcePixelX;
   float layerToSourceY = params.layerPixelToSourcePixelY;
   if (layerToSourceX <= 0.0f) {
@@ -111,8 +110,7 @@ void GlassRefractionFragmentProcessor::onSetData(UniformData*,
   if (layerToSourceY <= 0.0f) {
     layerToSourceY = params.origHeight > 0.0f ? sourceHeight / params.origHeight : 1.0f;
   }
-  p.GlassOpticsP1 = {layerToSourceX / sourceWidth, layerToSourceY / sourceHeight, std::sin(angle),
-                     std::cos(angle)};
+  p.GlassOpticsP1 = {layerToSourceX / sourceWidth, layerToSourceY / sourceHeight};
 
   float glassUVScaleX = params.glassUVScaleX > 0.0f ? params.glassUVScaleX : 1.0f / sourceWidth;
   float glassUVScaleY = params.glassUVScaleY > 0.0f ? params.glassUVScaleY : 1.0f / sourceHeight;

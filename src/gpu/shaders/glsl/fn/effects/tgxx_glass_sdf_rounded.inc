@@ -42,16 +42,21 @@ vec4 tgxxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   float cornerWeightY = smoothstep(0.0, straightHalfH, absP.y);
   float cornerWeight = (qx > 0.0 && qy > 0.0) ? 1.0 : ((qx > qy) ? cornerWeightY : cornerWeightX);
   effectiveSplay = min(cornerWeight + GlassShapeP1.y, 1.0);
+  // Keep a fallback direction so the analytical edge light still evaluates on degenerate gradient
+  // pixels; only the direction computation is gated below, not the light response.
+  vec2 refractDir = vec2(0.0);
   float gradientLength = length(grad);
-  vec2 gradientDir = vec2(0.0);
   if (gradientLength > 0.000001) {
-    gradientDir = -vec2(sign(px) * grad.x, sign(py) * grad.y) / gradientLength;
+    vec2 gradientDir = -vec2(sign(px) * grad.x, sign(py) * grad.y) / gradientLength;
+    float centerDistance = length(vec2(px, py));
+    vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : gradientDir;
+    refractDir = mix(gradientDir, centerDir, effectiveSplay);
+    float refractLength = length(refractDir);
+    refractDir = refractLength < 0.000001 ? gradientDir : refractDir / refractLength;
   }
-  float centerDistance = length(vec2(px, py));
-  vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : gradientDir;
-  vec2 refractDir = mix(gradientDir, centerDir, effectiveSplay);
-  float refractLength = length(refractDir);
-  refractDir = refractLength < 0.000001 ? gradientDir : refractDir / refractLength;
+  // The edge light does not depend on the gradient direction, so it is evaluated outside the gate
+  // above: degenerate gradient pixels keep a zero refraction (refractDir stays (0, 0)) but still
+  // receive the analytical highlight.
   // The edge light is the only consumer of the light direction, so a program drawn with the light
   // off stops shading it; the enable arrives as an int constant so its branch folds in the driver.
   float lightResponse = 0.0;
