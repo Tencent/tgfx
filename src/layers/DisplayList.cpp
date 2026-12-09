@@ -1444,8 +1444,9 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   const auto maxLevel = maxTreeLevel();
   const auto availableLevels = static_cast<int64_t>(maxLevel) - static_cast<int64_t>(baseLevel) + 1;
   const auto fallbackLevelCount =
-      availableLevels <= 0 ? 0
-                           : static_cast<int>(std::min<int64_t>(treeLevelCount, availableLevels));
+      availableLevels <= 0
+          ? 0
+          : static_cast<int>(std::min<int64_t>(treeLevelCount + 1, availableLevels));
   struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
     Rect viewportRect = {};
@@ -1568,8 +1569,11 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   // allocation must not be added above this point.
   std::vector<TreeLevelCoverage> coverages = {};
   if (useFallback) {
+    // One level past the retained window still serves as coverage: after a level switch the level
+    // that just left the window is the only content many cells can show, and building the new
+    // coarsest level for them instead costs a whole-tree rasterization in one frame.
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
-                                     _tileSize, treeLevelCount, maxTreeLevel());
+                                     _tileSize, treeLevelCount + 1, maxTreeLevel());
   }
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
@@ -1641,7 +1645,12 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
       // keeps the background under the ones it skips.
       if (!uncoveredRects.empty()) {
-        auto& coarsest = coverages.back();
+        // Pass 1 builds the coarsest retained level, never the extra coverage level: a level that
+        // covers 256 cells makes one tile draw the whole tree, which is far slower than the tiles of
+        // the retained coarsest level.
+        auto coarsestIndex =
+            std::min<size_t>(static_cast<size_t>(treeLevelCount), coverages.size());
+        auto& coarsest = coverages[coarsestIndex - 1];
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
         // On a zoom-in the coarsest level is the only content those cells can show this frame, so it
         // is drawn regardless of the budget, the way Figma's mandatory first pass always draws its
@@ -1727,8 +1736,12 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     // other tile work only reports what is left, so the loop keeps running until the levels are
     // full.
     if (useFallback) {
-      DEBUG_ASSERT(!coverages.empty() && coverages.size() <= static_cast<size_t>(treeLevelCount));
-      const auto finerLevelCount = static_cast<int>(coverages.size()) - 1;
+      DEBUG_ASSERT(!coverages.empty() &&
+                   coverages.size() <= static_cast<size_t>(treeLevelCount) + 1);
+      // The chain tops up the levels below the coarsest retained one; the extra coverage level and
+      // the coarsest itself are left to pass 1, which builds them when a zoom needs them.
+      const auto finerLevelCount =
+          static_cast<int>(std::min(coverages.size(), static_cast<size_t>(treeLevelCount))) - 1;
       const bool mayRefine = tileTasks->empty();
       const bool gridComplete = missingGrids.empty();
       // Once the grid is complete, the budget tops up the retained levels from the second coarsest
@@ -1857,7 +1870,7 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
   std::vector<TreeLevelCoverage> coverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
-                                     _tileSize, treeLevelCount, maxTreeLevel());
+                                     _tileSize, treeLevelCount + 1, maxTreeLevel());
   }
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
