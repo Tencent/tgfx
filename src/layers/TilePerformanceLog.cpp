@@ -179,6 +179,20 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
+void TilePerformanceLog::LogSlowLayerSplit(const char* name, double sourceMs, double contentMs,
+                                           bool capture) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI("[TileLayerSplit] f=%llu cap=%d name=%s src=%.2f content=%.2f",
+       static_cast<unsigned long long>(frame.index), capture ? 1 : 0, name == nullptr ? "" : name,
+       sourceMs, contentMs);
+}
+
 void TilePerformanceLog::LogCaptureSlow(float rasterScale, double totalMs, double walkMs,
                                         double sourceMs, double runMs, int surfaceWidth,
                                         int surfaceHeight, float surfaceScale) {

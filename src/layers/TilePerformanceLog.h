@@ -120,6 +120,16 @@ class TilePerformanceLog {
                       uint64_t draws, int atlasIndex);
 
   /**
+   * Appends a [TileLayerSplit] line for a layer whose direct draw took long enough to matter,
+   * splitting the time into building its style sources and drawing its content.
+   * @param name the layer's name.
+   * @param sourceMs the part spent building and caching the layer style sources.
+   * @param contentMs the part spent drawing the content and its styles.
+   * @param capture true when the draw ran in the background capture pass.
+   */
+  static void LogSlowLayerSplit(const char* name, double sourceMs, double contentMs, bool capture);
+
+  /**
    * Appends a [TileCaptureSlow] line for a capture that took long enough to matter, broken down by
    * phase, so the reason a capture stalls can be read straight from the log.
    * @param rasterScale the scale the capture renders at.

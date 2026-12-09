@@ -1624,6 +1624,7 @@ std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipB
 }
 
 void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
+  const auto sourceStart = std::chrono::steady_clock::now();
   // Capture and consume passes share the same per-layer LayerStyleSource via the active handler,
   // so the content, contour and geometry intermediate renders happen once per snapshot map
   // instead of once per pass.
@@ -1642,7 +1643,21 @@ void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
       sourcePtr = ownedSource.get();
     }
   }
+  const auto contentStart = std::chrono::steady_clock::now();
   drawContents(args, canvas, alpha, sourcePtr);
+  if (TilePerformanceLog::Enabled()) {
+    const auto now = std::chrono::steady_clock::now();
+    const auto totalMs = std::chrono::duration<double, std::milli>(now - sourceStart).count();
+    if (totalMs >= 2.0) {
+      auto* capturer =
+          args.backgroundHandler != nullptr ? args.backgroundHandler->asCapturer() : nullptr;
+      TilePerformanceLog::LogSlowLayerSplit(
+          name().c_str(),
+          std::chrono::duration<double, std::milli>(contentStart - sourceStart).count(),
+          std::chrono::duration<double, std::milli>(now - contentStart).count(),
+          capturer != nullptr);
+    }
+  }
 }
 
 void Layer::drawContents(const DrawArgs& args, Canvas* canvas, float alpha,
