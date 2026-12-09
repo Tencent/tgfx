@@ -193,7 +193,7 @@ void TilePerformanceLog::LogCapture(bool required, int rects, int width, int hei
 
 void TilePerformanceLog::LogBackdrop(float rasterScale, int tiles, int optional, int needed,
                                      int readable, int outside, int overlap, int offscreen,
-                                     const char* reason) {
+                                     float overshoot, const char* reason) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -203,9 +203,10 @@ void TilePerformanceLog::LogBackdrop(float rasterScale, int tiles, int optional,
   }
   LOGI(
       "[TileBackdrop] f=%llu scale=%.4f tiles=%d opt=%d needed=%d readable=%d "
-      "miss=outside:%d,overlap:%d,offscreen:%d reason=%s",
+      "miss=outside:%d,overlap:%d,offscreen:%d over=%.0f reason=%s",
       static_cast<unsigned long long>(frame.index), static_cast<double>(rasterScale), tiles,
-      optional, needed, readable, outside, overlap, offscreen, reason);
+      optional, needed, readable, outside, overlap, offscreen, static_cast<double>(overshoot),
+      reason);
 }
 
 void TilePerformanceLog::LogBackdropBlendSubtree(const char* name, int depth, int blendMode,

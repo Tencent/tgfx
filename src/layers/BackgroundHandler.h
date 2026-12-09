@@ -315,7 +315,8 @@ class BackgroundConsumer : public BackgroundHandler {
    * styles in global coordinates, in draw order.
    */
   static TileBackdropFit TileBackdropFitFor(const Layer* layer, const Rect& globalRect,
-                                            const std::vector<Rect>& drawnBounds);
+                                            const std::vector<Rect>& drawnBounds,
+                                            float* overshoot = nullptr);
 
   /**
    * Returns true when layer can read its backdrop from the tile, i.e. TileBackdropFitFor() reports

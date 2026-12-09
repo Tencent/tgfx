@@ -502,10 +502,16 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
 }
 
 BackgroundConsumer::TileBackdropFit BackgroundConsumer::TileBackdropFitFor(
-    const Layer* layer, const Rect& globalRect, const std::vector<Rect>& drawnBounds) {
+    const Layer* layer, const Rect& globalRect, const std::vector<Rect>& drawnBounds,
+    float* overshoot) {
   auto sampleBounds = layer->renderBounds;
   sampleBounds.outset(layer->maxBackgroundOutset, layer->maxBackgroundOutset);
   if (!globalRect.contains(sampleBounds)) {
+    if (overshoot != nullptr) {
+      *overshoot =
+          std::max({globalRect.left - sampleBounds.left, sampleBounds.right - globalRect.right,
+                    globalRect.top - sampleBounds.top, sampleBounds.bottom - globalRect.bottom});
+    }
     return TileBackdropFit::Outside;
   }
   for (const auto& bounds : drawnBounds) {

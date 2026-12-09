@@ -518,6 +518,8 @@ class DisplayList {
     bool needed = false;
     bool outside = false;
     bool overlap = false;
+    // How far the sampling area reaches past the tile when outside is set, in tile pixels.
+    float overshoot = 0.0f;
     TileBackdropOffscreen offscreen = TileBackdropOffscreen::None;
 
     bool readable() const {

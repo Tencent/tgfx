@@ -56,8 +56,9 @@ static constexpr double BUDGET_RT_PER_FOOTPRINT = 14.0;
 static constexpr size_t MAX_CULL_RECTS = 32;
 // TEMP: how a masked layer is judged for the tile backdrop. 0 keeps every mask unreadable (the
 // original rule), 1 treats a contour mask as a plain clip it is drawn with, 2 ignores masks
-// altogether: the performance upper bound, which reads a backdrop the mask may have altered.
-static constexpr int TILE_BACKDROP_MASK_MODE = 2;
+// altogether. Measured: ignoring them made no tile readable, because the tiles a mask rejects fail
+// on the sampling area instead, so 0 stays.
+static constexpr int TILE_BACKDROP_MASK_MODE = 0;
 
 static bool captureCullingEnabledForTests = true;
 
@@ -1006,6 +1007,8 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
     int outside = 0;
     int overlap = 0;
     int offscreen = 0;
+    // How far past the tile the largest rejected sampling area reaches, in tile pixels.
+    float overshoot = 0.0f;
     // How many tiles each offscreen condition rejected, and the one that rejected the most.
     int reasonCounts[static_cast<int>(TileBackdropOffscreen::Position) + 1] = {};
     TileBackdropOffscreen reason = TileBackdropOffscreen::None;
@@ -1048,6 +1051,7 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
       ++demand->readable;
     } else if (verdict.outside) {
       ++demand->outside;
+      demand->overshoot = std::max(demand->overshoot, verdict.overshoot);
     } else if (verdict.overlap) {
       ++demand->overlap;
     } else {
@@ -1067,7 +1071,8 @@ void DisplayList::logTileBackdropDemand(const std::vector<DrawTask>& tileTasks,
   for (auto& demand : demands) {
     TilePerformanceLog::LogBackdrop(demand.rasterScale, demand.tiles, demand.optional,
                                     demand.needed, demand.readable, demand.outside, demand.overlap,
-                                    demand.offscreen, ReasonNames[static_cast<int>(demand.reason)]);
+                                    demand.offscreen, demand.overshoot,
+                                    ReasonNames[static_cast<int>(demand.reason)]);
   }
 }
 
@@ -2127,9 +2132,11 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
       verdict->offscreen = TileBackdropOffscreen::Position;
       return;
     }
-    switch (BackgroundConsumer::TileBackdropFitFor(layer, globalRect, *drawnBounds)) {
+    float overshoot = 0.0f;
+    switch (BackgroundConsumer::TileBackdropFitFor(layer, globalRect, *drawnBounds, &overshoot)) {
       case BackgroundConsumer::TileBackdropFit::Outside:
         verdict->outside = true;
+        verdict->overshoot = overshoot;
         return;
       case BackgroundConsumer::TileBackdropFit::Overlap:
         verdict->overlap = true;

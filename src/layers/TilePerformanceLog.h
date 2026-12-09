@@ -140,10 +140,12 @@ class TilePerformanceLog {
    * @param overlap the number of them whose style samples an earlier background style's output.
    * @param offscreen the number of them whose style is drawn through an offscreen subtree or from
    * another style position.
+   * @param overshoot how far past the tile the largest rejected sampling area reaches, in pixels.
    * @param reason the offscreen condition that rejected the most of them.
    */
   static void LogBackdrop(float rasterScale, int tiles, int optional, int needed, int readable,
-                          int outside, int overlap, int offscreen, const char* reason);
+                          int outside, int overlap, int offscreen, float overshoot,
+                          const char* reason);
 
   /**
    * Appends a [TileBackdropBlend] line the first time a frame rejects the tile path because a
