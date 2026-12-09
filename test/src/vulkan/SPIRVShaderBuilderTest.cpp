@@ -276,8 +276,11 @@ TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), sample, &valueId, &error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  const auto& statements = program.IR().StatementsOf(ShaderStage::Fragment);
+  ASSERT_FALSE(statements.empty());
+  ASSERT_TRUE(builder.Assign(program.IR(), statements.back().dst, statements.back().src, &error))
+      << error;
   ASSERT_TRUE(builder.StoreOutput(program.IR(), sample, &error)) << error;
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
@@ -300,8 +303,10 @@ TEST(SPIRVShaderBuilderTest, NamesTheSamplerTypeTheVulkanPathCannotSample) {
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  EXPECT_FALSE(builder.EmitValue(program.IR(), sample, &valueId, &error));
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  const auto& statements = program.IR().StatementsOf(ShaderStage::Fragment);
+  ASSERT_FALSE(statements.empty());
+  EXPECT_FALSE(builder.Assign(program.IR(), statements.back().dst, statements.back().src, &error));
   EXPECT_NE(error.find("sampler2DRect"), std::string::npos);
 }
 
