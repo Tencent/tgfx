@@ -21,11 +21,15 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
 #include <vector>
+#include "gpu/DrawingManager.h"
 #include "gpu/metal/MetalCommandBuffer.h"
+#include "gpu/metal/MetalCommandEncoder.h"
 #include "gpu/metal/MetalCommandQueue.h"
 #include "gpu/metal/MetalGPU.h"
 #include "gpu/metal/MetalSemaphore.h"
@@ -34,6 +38,79 @@
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
 #include "utils/TestUtils.h"
+
+// This stand-in drives terminal status independently of commit and is used only with an
+// observation task, without rendering, uploads, or semaphore commands.
+@interface TGFXTestMetalErrorCommandBuffer : NSObject {
+  MTLCommandBufferStatus commandStatus;
+  NSError* commandError;
+  NSMutableArray* completionHandlers;
+}
+- (MTLCommandBufferStatus)status;
+- (NSError*)error;
+- (void)addCompletedHandler:(MTLCommandBufferHandler)handler;
+- (void)commit;
+- (void)waitUntilCompleted;
+- (void)completeWithError:(NSError*)error;
+@end
+
+@implementation TGFXTestMetalErrorCommandBuffer
+- (instancetype)init {
+  self = [super init];
+  if (self != nil) {
+    commandStatus = MTLCommandBufferStatusNotEnqueued;
+    completionHandlers = [[NSMutableArray alloc] init];
+  }
+  return self;
+}
+
+- (MTLCommandBufferStatus)status {
+  return commandStatus;
+}
+
+- (NSError*)error {
+  return commandError;
+}
+
+- (void)addCompletedHandler:(MTLCommandBufferHandler)handler {
+  EXPECT_EQ(commandStatus, MTLCommandBufferStatusNotEnqueued);
+  id retainedHandler = [handler copy];
+  [completionHandlers addObject:retainedHandler];
+  [retainedHandler release];
+}
+
+- (void)commit {
+  EXPECT_EQ(commandStatus, MTLCommandBufferStatusNotEnqueued);
+  commandStatus = MTLCommandBufferStatusCommitted;
+}
+
+- (void)waitUntilCompleted {
+  EXPECT_EQ(commandStatus, MTLCommandBufferStatusError);
+}
+
+- (void)completeWithError:(NSError*)error {
+  ASSERT_EQ(commandStatus, MTLCommandBufferStatusCommitted);
+  commandError = [error retain];
+  commandStatus = MTLCommandBufferStatusError;
+  for (MTLCommandBufferHandler handler in completionHandlers) {
+    handler((id<MTLCommandBuffer>)self);
+  }
+  [completionHandlers removeAllObjects];
+}
+
+- (void)dealloc {
+  [completionHandlers release];
+  [commandError release];
+  [super dealloc];
+}
+@end
+
+@interface TGFXTestMetalCommandQueue : NSObject
+@property(nonatomic, assign) id<MTLCommandBuffer> commandBuffer;
+@end
+
+@implementation TGFXTestMetalCommandQueue
+@end
 
 namespace tgfx {
 
@@ -749,6 +826,199 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, RecordingsPreserveUploadOrder) {
   context->submit(std::move(firstRecording), true);
   EXPECT_TRUE(SurfacePixelMatches(surface.get(), 1, 1, {255, 0, 0, 255}));
   EXPECT_TRUE(SurfacePixelMatches(surface.get(), 5, 1, {0, 255, 0, 255}));
+}
+
+namespace {
+struct CompletionObservation {
+  void record(RecordingCompletionResult value) {
+    std::lock_guard<std::mutex> lock(mutex);
+    result = std::move(value);
+    ++calls;
+  }
+
+  int count() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return calls;
+  }
+
+  RecordingCompletionResult outcome() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return result;
+  }
+
+ private:
+  mutable std::mutex mutex;
+  int calls = 0;
+  RecordingCompletionResult result;
+};
+
+class ObserveMetalRecording final : public RenderTask {
+ public:
+  ObserveMetalRecording(BlockAllocator* allocator, id<MTLCommandBuffer>* commands,
+                        id<MTLSharedEvent> gate)
+      : RenderTask(allocator), commands(commands), gate(gate) {
+  }
+
+  void execute(CommandEncoder* encoder) override {
+    *commands = [static_cast<MetalCommandEncoder*>(encoder)->metalCommandBuffer() retain];
+    if (gate != nil) {
+      [*commands encodeWaitForEvent:gate value:1];
+    }
+  }
+
+ private:
+  id<MTLCommandBuffer>* commands = nullptr;
+  id<MTLSharedEvent> gate = nil;
+};
+
+static void ObserveNextMetalRecording(Context* context, id<MTLCommandBuffer>* commands,
+                                      id<MTLSharedEvent> gate = nil) {
+  auto buffer = context->drawingManager()->getDrawingBuffer();
+  auto* allocator = &buffer->drawingAllocator;
+  buffer->renderTasks.emplace_back(
+      allocator->make<ObserveMetalRecording>(allocator, commands, gate));
+}
+}  // namespace
+
+TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, NotifiesOnlyTargetAfterGPUCompletion) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  queue->waitUntilCompleted();
+  auto surface = Surface::Make(context, 8, 4);
+  ASSERT_TRUE(surface != nullptr);
+
+  MetalCommandQueue gateQueue(gpu);
+  TextureUploadGate gate(&gateQueue);
+  ASSERT_TRUE(gate.isValid());
+  id<MTLCommandBuffer> earlierCommands = nil;
+  id<MTLCommandBuffer> targetCommands = nil;
+  surface->getCanvas()->clear(Color::Red());
+  ObserveNextMetalRecording(context, &earlierCommands);
+  auto earlier = context->flush();
+  ASSERT_TRUE(earlier != nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  ObserveNextMetalRecording(context, &targetCommands, gate.metalEvent());
+  auto target = context->flush();
+  ASSERT_TRUE(target != nullptr);
+
+  auto observation = std::make_shared<CompletionObservation>();
+  BackendSemaphore signal;
+  auto submitted = context->submit(
+      std::move(target), false, &signal,
+      std::bind(&CompletionObservation::record, observation, std::placeholders::_1));
+  EXPECT_TRUE(submitted);
+  EXPECT_TRUE(gate.isClosed());
+  EXPECT_NE(earlierCommands, nil);
+  EXPECT_NE(targetCommands, nil);
+  EXPECT_NE(earlierCommands, targetCommands);
+  [earlierCommands waitUntilCompleted];
+  EXPECT_EQ(earlierCommands.status, MTLCommandBufferStatusCompleted);
+  EXPECT_TRUE(gate.isClosed());
+  EXPECT_NE(targetCommands.status, MTLCommandBufferStatusCompleted);
+  EXPECT_NE(targetCommands.status, MTLCommandBufferStatusError);
+  EXPECT_EQ(observation->count(), 0);
+
+  MetalSyncInfo info = {};
+  EXPECT_TRUE(signal.getMetalSync(&info));
+  EXPECT_NE(info.event, nullptr);
+  EXPECT_EQ(info.value, 1u);
+  gate.release();
+  [targetCommands waitUntilCompleted];
+  EXPECT_EQ(targetCommands.status, MTLCommandBufferStatusCompleted);
+  EXPECT_EQ(observation->count(), 1);
+  auto result = observation->outcome();
+  EXPECT_EQ(result.status, RecordingCompletionStatus::Completed);
+  EXPECT_TRUE(result.errorDomain.empty());
+  EXPECT_EQ(result.errorCode, 0);
+  EXPECT_TRUE(result.errorMessage.empty());
+  EXPECT_FALSE(context->submit(std::move(earlier)));
+  queue->waitUntilCompleted();
+  if (info.event != nullptr) {
+    CFRelease(info.event);
+  }
+  [targetCommands release];
+  [earlierCommands release];
+}
+
+TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, ReportsInjectedExecutionErrorAfterCommit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  queue->waitUntilCompleted();
+
+  id<MTLCommandBuffer> commands = nil;
+  ObserveNextMetalRecording(context, &commands);
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
+  auto observation = std::make_shared<CompletionObservation>();
+  auto nativeQueue = queue->commandQueue;
+  auto testCommands = [[TGFXTestMetalErrorCommandBuffer alloc] init];
+  auto testQueue = [[TGFXTestMetalCommandQueue alloc] init];
+  testQueue.commandBuffer = (id<MTLCommandBuffer>)testCommands;
+  queue->commandQueue = (id<MTLCommandQueue>)testQueue;
+  auto submitted = context->submit(
+      std::move(recording), false, nullptr,
+      std::bind(&CompletionObservation::record, observation, std::placeholders::_1));
+  queue->commandQueue = nativeQueue;
+
+  EXPECT_TRUE(submitted);
+  EXPECT_EQ(commands, testQueue.commandBuffer);
+  EXPECT_EQ(commands.status, MTLCommandBufferStatusCommitted);
+  EXPECT_EQ(observation->count(), 0);
+  constexpr NSInteger ErrorCode = -17;
+  @autoreleasepool {
+    [testCommands
+        completeWithError:[NSError errorWithDomain:MTLCommandBufferErrorDomain
+                                              code:ErrorCode
+                                          userInfo:@{
+                                            NSLocalizedDescriptionKey : @"Injected execution error"
+                                          }]];
+  }
+  queue->waitUntilCompleted();
+  [commands release];
+  [testQueue release];
+  [testCommands release];
+
+  EXPECT_EQ(observation->count(), 1);
+  auto result = observation->outcome();
+  EXPECT_EQ(result.status, RecordingCompletionStatus::Error);
+  EXPECT_EQ(result.errorDomain, MTLCommandBufferErrorDomain.UTF8String);
+  EXPECT_EQ(result.errorCode, ErrorCode);
+  EXPECT_EQ(result.errorMessage, "Injected execution error");
+}
+
+TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, DoesNotNotifyWhenEncoderCreationFails) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto queue = static_cast<MetalCommandQueue*>(context->gpu()->queue());
+  queue->waitUntilCompleted();
+  auto surface = Surface::Make(context, 8, 4);
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
+
+  auto observation = std::make_shared<CompletionObservation>();
+  BackendSemaphore signal;
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  auto submitted = context->submit(
+      std::move(recording), false, &signal,
+      std::bind(&CompletionObservation::record, observation, std::placeholders::_1));
+  queue->commandQueue = nativeQueue;
+  EXPECT_FALSE(submitted);
+  EXPECT_FALSE(signal.isInitialized());
+  EXPECT_EQ(observation->count(), 0);
+
+  surface->getCanvas()->clear(Color::Blue());
+  EXPECT_TRUE(context->flushAndSubmit(true));
+  EXPECT_EQ(observation->count(), 0);
 }
 
 }  // namespace tgfx
