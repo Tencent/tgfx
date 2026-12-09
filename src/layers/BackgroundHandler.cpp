@@ -532,40 +532,134 @@ std::shared_ptr<Image> BackgroundConsumer::makeTileBackdrop(const DrawArgs& args
                                                             float contentScale,
                                                             Point* offset) const {
   DEBUG_ASSERT(tileBackdrop.has_value());
-  Matrix deviceToLocal = Matrix::I();
-  if (!canvas->getMatrix().invert(&deviceToLocal)) {
+  if (tileBackdrop->surface == nullptr) {
     return nullptr;
   }
-  // Copy only the content rect out of the tile, then drop the snapshot before anything else is
-  // drawn into the tile: holding it past the next draw would trigger the surface's copy-on-write
-  // of the whole atlas. The copy also keeps the backdrop a separate texture from the tile it is
-  // composited back into.
-  auto snapshot = tileBackdrop->surface->makeImageSnapshot();
-  if (snapshot == nullptr) {
+  auto styleToSurface = canvas->getMatrix();
+  Matrix surfaceToLocal = Matrix::I();
+  if (!styleToSurface.invert(&surfaceToLocal)) {
     return nullptr;
   }
-  Point copyOffset = {};
-  auto backdropCopy = MakeDetachedBgCopy(args.context, snapshot, deviceToLocal, contentBounds,
-                                         args.dstColorSpace, &copyOffset);
-  snapshot = nullptr;
-  if (backdropCopy == nullptr) {
+  auto targetRect = contentBounds;
+  styleToSurface.mapRect(&targetRect);
+  targetRect.roundOut();
+  if (targetRect.isEmpty()) {
     return nullptr;
+  }
+  // The innermost offscreen only holds the pixels it drew, so the levels around it supply the
+  // rest: the composition runs from the tile outwards in, the same order the capture pass
+  // composes its sub background source.
+  std::vector<Surface*> surfaces = {};
+  std::vector<Matrix> styleToLevel = {};
+  auto styleToLevelSurface = styleToSurface;
+  for (auto it = backdropScopes.rbegin(); it != backdropScopes.rend(); ++it) {
+    if (it->surface == nullptr) {
+      return nullptr;
+    }
+    surfaces.push_back(it->surface);
+    styleToLevel.push_back(styleToLevelSurface);
+    Matrix localToSurface = Matrix::I();
+    if (!it->localToSurface.invert(&localToSurface)) {
+      return nullptr;
+    }
+    auto levelToParent = it->parentFromLocal;
+    levelToParent.preConcat(localToSurface);
+    styleToLevelSurface = levelToParent * styleToLevelSurface;
+  }
+  surfaces.push_back(tileBackdrop->surface);
+  styleToLevel.push_back(styleToLevelSurface);
+
+  auto targetSurface =
+      Surface::Make(args.context, static_cast<int>(targetRect.width()),
+                    static_cast<int>(targetRect.height()), false, 1, false, 0, args.dstColorSpace);
+  if (targetSurface == nullptr) {
+    return nullptr;
+  }
+  auto* targetCanvas = targetSurface->getCanvas();
+  targetCanvas->translate(-targetRect.left, -targetRect.top);
+  for (size_t i = surfaces.size(); i > 0; --i) {
+    Matrix levelToLocal = Matrix::I();
+    if (!styleToLevel[i - 1].invert(&levelToLocal)) {
+      continue;
+    }
+    auto imageToTarget = styleToSurface;
+    imageToTarget.preConcat(levelToLocal);
+    Matrix targetToImage = Matrix::I();
+    if (!imageToTarget.invert(&targetToImage)) {
+      continue;
+    }
+    auto imageRect = targetRect;
+    targetToImage.mapRect(&imageRect);
+    // Copy only the part of that level the target covers, and drop the snapshot before the next
+    // draw into it: holding it there would trigger the surface's copy-on-write.
+    auto snapshot = surfaces[i - 1]->makeImageSnapshot();
+    if (snapshot == nullptr) {
+      continue;
+    }
+    if (!imageRect.intersect(Rect::MakeWH(snapshot->width(), snapshot->height()))) {
+      continue;
+    }
+    imageRect.roundOut();
+    auto subset = snapshot->makeSubset(imageRect);
+    snapshot = nullptr;
+    if (subset == nullptr) {
+      continue;
+    }
+    AutoCanvasRestore restore(targetCanvas);
+    targetCanvas->concat(imageToTarget);
+    targetCanvas->translate(imageRect.left, imageRect.top);
+    targetCanvas->drawImage(std::move(subset));
   }
   // Same layout as a captured snapshot: the layer's content rect in style space.
   auto bounds = contentBounds;
   bounds.scale(contentScale, contentScale);
   bounds.roundOut();
+  auto composite = targetSurface->makeImageSnapshot();
+  if (composite == nullptr) {
+    return nullptr;
+  }
   PictureRecorder recorder = {};
   auto* recording = recorder.beginRecording();
   recording->scale(contentScale, contentScale);
-  recording->concat(deviceToLocal);
-  recording->translate(copyOffset.x, copyOffset.y);
-  recording->drawImage(std::move(backdropCopy));
+  recording->concat(surfaceToLocal);
+  recording->translate(targetRect.left, targetRect.top);
+  recording->drawImage(std::move(composite));
   auto picture = recorder.finishRecordingAsPicture();
   if (picture == nullptr) {
     return nullptr;
   }
   return PictureUtils::ToImageWithOffset(std::move(picture), offset, &bounds, args.dstColorSpace);
+}
+
+bool BackgroundConsumer::needsSurface(Layer* layer) const {
+  // Mirrors BackgroundCapturer so a tile that reads its own pixels gets the same surface-backed
+  // offscreens the capture pass samples, and only those: a tile that consumes captured snapshots
+  // must not pay for surfaces it never reads.
+  return TILE_BACKDROP_OFFSCREEN_SCOPE && tileBackdrop.has_value() && layer != nullptr &&
+         layer->hasDescendantBackgroundStyle(1.0f);
+}
+
+void BackgroundConsumer::pushBackdropSurface(Surface* surface, const Matrix& localToSurface,
+                                             const Matrix& parentFromLocal) {
+  if (!tileBackdrop.has_value()) {
+    return;
+  }
+  BackdropScope scope = {};
+  scope.surface = surface;
+  scope.localToSurface = localToSurface;
+  scope.parentFromLocal = parentFromLocal;
+  scope.drawnBounds = std::move(drawnBackdropBounds);
+  backdropScopes.push_back(std::move(scope));
+  drawnBackdropBounds.clear();
+}
+
+void BackgroundConsumer::popBackdropSurface() {
+  if (backdropScopes.empty() || !tileBackdrop.has_value()) {
+    return;
+  }
+  auto scope = std::move(backdropScopes.back());
+  backdropScopes.pop_back();
+  drawnBackdropBounds = std::move(scope.drawnBounds);
 }
 
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,

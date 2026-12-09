@@ -39,6 +39,14 @@ class Surface;
 struct LayerStyleSource;
 
 /**
+ * Whether a background style drawn through a surface-backed offscreen reads its backdrop from the
+ * surfaces it draws through instead of the capture pass. The capture pass composes the parent
+ * backdrop with the offscreen's own pixels through its sub background source, so the tile path
+ * composes the same levels from the innermost offscreen out to the tile.
+ */
+static constexpr bool TILE_BACKDROP_OFFSCREEN_SCOPE = true;
+
+/**
  * Strategy for rendering Background-sourced LayerStyles.
  *   - BackgroundCapturer: samples the bg surface into a snapshot map during the capture pass.
  *   - BackgroundConsumer: blits matched snapshots back during the consume pass.
@@ -102,8 +110,9 @@ class BackgroundHandler {
 
   // Returns true when descendants of `layer` should render onto a real Surface so a sub
   // background source can sample them back. Capturer returns true only when `layer` actually has
-  // descendant background-sourced styles AND a GPU context is available; Consumer / NoOp always
-  // return false.
+  // descendant background-sourced styles AND a GPU context is available; Consumer returns the same
+  // when it draws a tile that reads its own pixels, so it can read that surface back instead of
+  // going through a capture; NoOp always returns false.
   virtual bool needsSurface(Layer* /*layer*/) const {
     return false;
   }
@@ -116,6 +125,22 @@ class BackgroundHandler {
       Surface* /*surface*/, const DrawArgs& /*parentArgs*/, const Rect& /*localBounds*/,
       const Matrix& /*localToWorld*/, const Matrix& /*localToSurface*/) const {
     return nullptr;
+  }
+
+  /**
+   * Pushes the surface the following draws render into, so a tile-backed consumer composes its
+   * backdrop from that surface plus the surfaces around it. `localToSurface` maps the owning
+   * layer's local space to the new surface, and `parentFromLocal` maps it to the surface the
+   * parent level draws into. A nullptr surface marks a recording whose pixels cannot be read back.
+   */
+  virtual void pushBackdropSurface(Surface* /*surface*/, const Matrix& /*localToSurface*/,
+                                   const Matrix& /*parentFromLocal*/) {
+  }
+
+  /**
+   * Undoes the matching pushBackdropSurface().
+   */
+  virtual void popBackdropSurface() {
   }
 
   // Returns the narrowed renderRects this sub-handler should use, or nullptr when the caller
@@ -283,17 +308,23 @@ class BackgroundConsumer : public BackgroundHandler {
       : snapshots(snapshots), shareStyleOutput(shareStyleOutput) {
   }
 
-  // The tile this consumer draws into, so a background style can read its backdrop from the pixels
-  // already drawn there instead of from a captured snapshot.
+  // The surface the style reads its backdrop from, so a style can take the pixels already drawn
+  // there instead of a captured snapshot. It is the tile at the root and the innermost
+  // surface-backed offscreen inside a subtree; the scopes around it supply the pixels outside it.
   struct TileBackdrop {
     Surface* surface = nullptr;
-    // The rect being drawn, in global coordinates.
-    Rect globalRect = {};
   };
 
   void setTileBackdrop(const TileBackdrop& backdrop) {
     tileBackdrop = backdrop;
   }
+
+  bool needsSurface(Layer* layer) const override;
+
+  void pushBackdropSurface(Surface* surface, const Matrix& localToSurface,
+                           const Matrix& parentFromLocal) override;
+
+  void popBackdropSurface() override;
 
   /**
    * Why a background style cannot read its backdrop from the tile it is drawn into.
@@ -331,8 +362,18 @@ class BackgroundConsumer : public BackgroundHandler {
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
  private:
-  // Copies the tile pixels the style samples into a detached image laid out like a captured
-  // snapshot: the layer's content rect in style space.
+  // One surface-backed offscreen on the path, kept so a style can compose the pixels outside its
+  // own surface from the levels around it. The drawn bounds belong to the surface, so a style
+  // drawn into an offscreen must not count as an overlap for the outer surface.
+  struct BackdropScope {
+    Surface* surface = nullptr;
+    Matrix localToSurface = Matrix::I();
+    Matrix parentFromLocal = Matrix::I();
+    std::vector<Rect> drawnBounds = {};
+  };
+
+  // Copies the pixels the style samples into a detached image laid out like a captured snapshot:
+  // the layer's content rect in style space.
   std::shared_ptr<Image> makeTileBackdrop(const DrawArgs& args, Canvas* canvas,
                                           const Rect& contentBounds, float contentScale,
                                           Point* offset) const;
@@ -340,7 +381,9 @@ class BackgroundConsumer : public BackgroundHandler {
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
   std::optional<TileBackdrop> tileBackdrop = std::nullopt;
-  // Bounds of the background styles drawn so far into this tile, in global coordinates.
+  // One entry per surface-backed offscreen currently being drawn through.
+  std::vector<BackdropScope> backdropScopes = {};
+  // Bounds of the background styles drawn so far into the current surface, in global coordinates.
   std::vector<Rect> drawnBackdropBounds = {};
   // Per-consumer read cursors: each (Layer, LayerStyle) entry list is consumed in dispatch order
   // through this map, so a shared snapshot map can be consumed by multiple consumers (e.g. one
