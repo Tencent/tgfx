@@ -585,8 +585,14 @@ class DisplayList {
   std::vector<Rect> computeCaptureCullRects(const std::vector<Rect>& worldRects,
                                             const Matrix& pixelToWorld) const;
 
-  static bool HasVisibleBackgroundStyle(const Layer* layer, const Rect& unionRect,
-                                        const std::vector<Rect>& rects, float scale);
+  /**
+   * Returns true when a visible background style samples one of `rects`, accumulating in `outset`
+   * the largest outset those styles need. `unionRect` bounds the walk; it must already include the
+   * outsets the styles can reach with.
+   */
+  static bool CollectVisibleBackgroundOutset(const Layer* layer, const Rect& unionRect,
+                                             const std::vector<Rect>& rects, float scale,
+                                             float* outset);
 
   /**
    * Returns the footprints captureBackgrounds() culls against when it captures drawRect alone, or
@@ -598,11 +604,14 @@ class DisplayList {
    * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
    * `viewMatrix`, which maps the layer space to those pixels; a tile passes its own raster scale so
    * the snapshot density matches the tile it is drawn into. The layers drawn are culled to the
-   * footprints those styles sample inside it.
+   * footprints those styles sample inside it, and the surface only grows by the outsets those
+   * styles need instead of by the widest one in the tree. `walkMs` receives the time the style walk
+   * took, when the performance log asks for it.
    */
   std::unique_ptr<BackgroundSnapshotMap> captureBackgrounds(Surface* surface,
                                                             const std::vector<Rect>& renderRects,
-                                                            const Matrix& viewMatrix) const;
+                                                            const Matrix& viewMatrix,
+                                                            double* walkMs = nullptr) const;
 
   void updateMousePosition();
 };
