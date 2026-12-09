@@ -2136,17 +2136,6 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
       }
     }
   }
-  // The consumer composes its backdrop from the offscreen surfaces a style draws through, so a
-  // surface-backed offscreen still lets the styles inside it read the tile. The pixels outside the
-  // innermost surface come from the levels around it, all the way out to this tile.
-  std::vector<Rect> scopeBounds = {};
-  std::vector<Rect>* bounds = drawnBounds;
-  if (offscreen != TileBackdropOffscreen::None && TILE_BACKDROP_OFFSCREEN_SCOPE &&
-      offscreen != TileBackdropOffscreen::Perspective &&
-      offscreen != TileBackdropOffscreen::ThreeD && layer->hasDescendantBackgroundStyle(1.0f)) {
-    offscreen = TileBackdropOffscreen::None;
-    bounds = &scopeBounds;
-  }
   for (const auto& style : layer->_layerStyles) {
     if (style == nullptr || !layer->needsBackgroundStyleOutput(style.get(), alpha) ||
         BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), layerScale)) {
@@ -2162,7 +2151,7 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
       return;
     }
     float overshoot = 0.0f;
-    switch (BackgroundConsumer::TileBackdropFitFor(layer, globalRect, *bounds, &overshoot)) {
+    switch (BackgroundConsumer::TileBackdropFitFor(layer, globalRect, *drawnBounds, &overshoot)) {
       case BackgroundConsumer::TileBackdropFit::Outside:
         verdict->outside = true;
         verdict->overshoot = overshoot;
@@ -2173,11 +2162,11 @@ void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRec
       case BackgroundConsumer::TileBackdropFit::Readable:
         break;
     }
-    bounds->push_back(layer->renderBounds);
+    drawnBounds->push_back(layer->renderBounds);
   }
   for (const auto& child : layer->_children) {
     collectTileBackdropVerdict(child.get(), globalRect, alpha, layerScale, offscreen, depth + 1,
-                               bounds, verdict);
+                               drawnBounds, verdict);
     if (verdict->outside || verdict->overlap || verdict->offscreen != TileBackdropOffscreen::None) {
       return;
     }
@@ -2348,6 +2337,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   if (readTileBackdrop) {
     BackgroundConsumer::TileBackdrop backdrop = {};
     backdrop.surface = surface;
+    backdrop.globalRect = renderRect;
     consumer.setTileBackdrop(backdrop);
   }
   args.backgroundHandler =

@@ -1375,55 +1375,6 @@ TGFX_TEST(TilePoolTest, TileBudgetEstimatesBaseTilesFromFootprints) {
   EXPECT_EQ(RenderBaseTileUnderBlurPanels(context, 40), OPAQUE_WHITE);
 }
 
-// A background blur inside a masked group samples past the group's bounds, so its backdrop has to
-// compose the group's offscreen with the tile around it. A direct render captures the same
-// backdrop, so both must produce the same picture.
-static std::vector<uint8_t> RenderMaskedBlurOverflowScene(Context* context, RenderMode mode) {
-  constexpr int Size = 512;
-  auto surface = Surface::Make(context, Size, Size);
-  auto displayList = std::make_unique<DisplayList>();
-  displayList->setRenderMode(mode);
-  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
-  displayList->setMaxTilesRefinedPerFrame(4);
-  displayList->setBackgroundColor(Color::White());
-  auto root = displayList->root();
-  root->addChild(MakeSolid(1024, 1024, Color::Red()));
-  auto group = Layer::Make();
-  group->addChild(MakeSolid(200, 200, Color::FromRGBA(0, 0, 255, 40)));
-  auto panel = ShapeLayer::Make();
-  Path path = {};
-  path.addRect(Rect::MakeWH(160, 160));
-  panel->setPath(path);
-  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 2)));
-  panel->setMatrix(Matrix::MakeTrans(20, 20));
-  panel->setLayerStyles({BackgroundBlurStyle::Make(30, 30)});
-  group->addChild(panel);
-  group->setMask(MakeSolid(200, 200, Color::White()));
-  group->setMatrix(Matrix::MakeTrans(100, 100));
-  root->addChild(group);
-  for (int i = 0; i < 50 && displayList->hasContentChanged(); ++i) {
-    displayList->render(surface.get());
-  }
-  auto info = ImageInfo::Make(Size, Size, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  std::vector<uint8_t> pixels(static_cast<size_t>(Size) * Size * 4);
-  EXPECT_TRUE(surface->readPixels(info, pixels.data(), 0, 0));
-  return pixels;
-}
-
-TGFX_TEST(TilePoolTest, MaskedBackgroundBlurOverflowMatchesDirectRendering) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto tiled = RenderMaskedBlurOverflowScene(context, RenderMode::Tiled);
-  auto direct = RenderMaskedBlurOverflowScene(context, RenderMode::Direct);
-  ASSERT_EQ(tiled.size(), direct.size());
-  int maxDiff = 0;
-  for (size_t i = 0; i < tiled.size(); ++i) {
-    maxDiff = std::max(maxDiff, std::abs(static_cast<int>(tiled[i]) - static_cast<int>(direct[i])));
-  }
-  EXPECT_LE(maxDiff, 2);
-}
-
 static size_t RenderAndCountDeepTreeTiles(Context* context) {
   auto surface = Surface::Make(context, 512, 512);
   auto displayList = std::make_unique<DisplayList>();
