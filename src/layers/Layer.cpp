@@ -19,6 +19,7 @@
 #include "tgfx/layers/Layer.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <unordered_map>
@@ -45,6 +46,7 @@
 #include "layers/RegionTransformer.h"
 #include "layers/RootLayer.h"
 #include "layers/SubtreeCache.h"
+#include "layers/TilePerformanceLog.h"
 #include "layers/contents/LayerContent.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -1193,12 +1195,24 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
                      (alpha < 1.0f && bitFields.allowsGroupOpacity) ||
                      (!_filters.empty() && !args.excludeEffects) || needsMaskFilter;
   }
+  const auto probeStart = std::chrono::steady_clock::now();
   if (needsOffscreen) {
     // Content and children are rendered together in an offscreen buffer.
     drawOffscreen(args, canvas, alpha, blendMode, maskFilter);
   } else {
     // Content and children are rendered independently.
     drawDirectly(args, canvas, alpha);
+  }
+  if (TilePerformanceLog::Enabled()) {
+    const auto layerMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probeStart)
+            .count();
+    if (layerMs >= 2.0) {
+      auto* capturer =
+          args.backgroundHandler != nullptr ? args.backgroundHandler->asCapturer() : nullptr;
+      TilePerformanceLog::LogSlowLayer(name().c_str(), layerMs, capturer != nullptr,
+                                       renderBounds.width(), renderBounds.height());
+    }
   }
   return true;
 }

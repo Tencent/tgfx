@@ -179,6 +179,20 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
+void TilePerformanceLog::LogSlowLayer(const char* name, double ms, bool capture, float width,
+                                      float height) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI("[TileSlowLayer] f=%llu cap=%d name=%s size=%.0fx%.0f ms=%.2f",
+       static_cast<unsigned long long>(frame.index), capture ? 1 : 0, name == nullptr ? "" : name,
+       static_cast<double>(width), static_cast<double>(height), ms);
+}
+
 void TilePerformanceLog::LogAtlas(int index, int width, int height, int tiles) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;

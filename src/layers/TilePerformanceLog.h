@@ -120,6 +120,17 @@ class TilePerformanceLog {
                       uint64_t draws, int atlasIndex);
 
   /**
+   * Appends a [TileSlowLayer] line for a layer whose draw took long enough to matter, so a slow
+   * capture can be traced to the layer it spent its time in.
+   * @param name the layer's name.
+   * @param ms the time the layer's draw took, in milliseconds.
+   * @param capture true when the draw ran in the background capture pass.
+   * @param width the width of its render bounds, in global coordinates.
+   * @param height the height of its render bounds, in global coordinates.
+   */
+  static void LogSlowLayer(const char* name, double ms, bool capture, float width, float height);
+
+  /**
    * Appends a [TileAtlas] line whenever the tiled renderer allocates a new tile atlas surface, so a
    * one-off slow tile can be matched against the atlas it had to bring up.
    * @param index the index of the new surface in the tile surface list.
