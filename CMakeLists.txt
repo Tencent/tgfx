@@ -917,17 +917,15 @@ if (TGFX_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 endif ()
 # A host without vendored shaderc/SPIRV-Cross can still build the tool when no translated section
 # is needed. Otherwise the configure stops with an explanation: every build generates its own
-# bundle, there is no published-bundle fallback. TGFX_HOST_CAN_BUILD_SHADER_TOOL overrides the
-# detection.
-set(TGFX_HOST_CAN_BUILD_SHADER_TOOL ON CACHE BOOL
-    "The build host can build shader_build_tool (its dependencies are vendored for the host)")
-if (NOT TGFX_HOST_CAN_BUILD_SHADER_TOOL AND TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
+# bundle, there is no published-bundle fallback. The check runs automatically against the host
+# platform vendor.json covers, so the stop happens at configure time instead of mid-build.
+if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR AND
+    NOT CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows|Linux")
   message(FATAL_ERROR
           "This build needs a translated shader bundle, but shader_build_tool cannot be built on "
-          "the host (${CMAKE_HOST_SYSTEM_NAME}) without vendored shaderc/SPIRV-Cross, and "
-          "TGFX_HOST_CAN_BUILD_SHADER_TOOL is OFF. The tool runs on the build host alone, so "
-          "vendor.json lists host platforms only: add the host platform to the shaderc and "
-          "SPIRV-Cross entries.")
+          "the host (${CMAKE_HOST_SYSTEM_NAME}): vendor.json vendors shaderc and SPIRV-Cross for "
+          "mac, win and linux hosts only, and the tool runs on the build host alone. Build from "
+          "one of those hosts, or keep TGFX_SHADER_LIBRARY_LANGUAGES at \"glsl\".")
 endif ()
 if (NOT CMAKE_CROSSCOMPILING)
   # The include root exposed to the tool is `src` — every shared header spells its path as
@@ -1231,7 +1229,8 @@ if (TGFX_BUILD_TESTS)
         list(APPEND TGFX_TEST_COMPILE_OPTIONS -fno-access-control)
         list(APPEND TGFX_TEST_DEFINES TGFX_TEST_ACCESS_PRIVATE)
     endif ()
-    list(APPEND TGFX_TEST_DEFINES ${TGFX_DEFINES} TGFX_BACKEND_NAME="${TGFX_BACKEND_NAME}")
+    list(APPEND TGFX_TEST_DEFINES ${TGFX_DEFINES} TGFX_BACKEND_NAME="${TGFX_BACKEND_NAME}"
+            TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES="${TGFX_SHADER_LIBRARY_LANGUAGES}")
 
     foreach (FILE_PATH ${TGFX_TEST_FILES})
         get_filename_component(FILE_NAME "${FILE_PATH}" NAME_WE)
