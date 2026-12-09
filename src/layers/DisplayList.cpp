@@ -31,6 +31,7 @@
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/BackgroundSource.h"
 #include "layers/CaptureCulling.h"
+#include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/RootLayer.h"
 #include "layers/TilePool.h"
@@ -167,21 +168,6 @@ class DrawTask {
     _strictRect = tile->getSourceRect(tileSize);
   }
 };
-
-struct ScaleCapture {
-  float rasterScale = 0.0f;
-  std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
-};
-
-static BackgroundSnapshotMap* FindScaleSnapshots(const std::vector<ScaleCapture>& scaleCaptures,
-                                                 float rasterScale) {
-  for (auto& capture : scaleCaptures) {
-    if (capture.rasterScale == rasterScale) {
-      return capture.snapshots.get();
-    }
-  }
-  return nullptr;
-}
 
 static std::vector<Rect> GetNonIntersectingRects(const Rect& a, const Rect& b) {
   std::vector<Rect> rects = {};
@@ -696,11 +682,11 @@ void DisplayList::render(Surface* surface, bool autoClear) {
 
 std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) const {
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
-  std::unique_ptr<BackgroundSnapshotMap> snapshotMap = nullptr;
+  std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
   if (_root->hasBackgroundStyle(1.0f)) {
-    snapshotMap = captureBackgrounds(surface, {surfaceRect}, getViewMatrix());
+    crossPassCache = captureBackgrounds(surface, {surfaceRect}, getViewMatrix());
   }
-  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, snapshotMap.get());
+  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get());
   return {Rect::MakeEmpty()};
 }
 
@@ -780,13 +766,13 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
   }
   // Pass the full rect list so each replay is scoped to a single rect; otherwise Layers in the
   // gaps between scattered dirty regions get skipped.
-  std::unique_ptr<BackgroundSnapshotMap> snapshotMap = nullptr;
+  std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
   if (_root->hasBackgroundStyle(1.0f)) {
-    snapshotMap = captureBackgrounds(surface, renderRects, viewMatrix);
+    crossPassCache = captureBackgrounds(surface, renderRects, viewMatrix);
   }
   auto canvas = surface->getCanvas();
   for (auto& drawRect : renderRects) {
-    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, snapshotMap.get());
+    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, crossPassCache.get());
   }
   AutoCanvasRestore restore(canvas);
   canvas->resetMatrix();
@@ -820,63 +806,65 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     return renderDirect(surface, autoClear);
   }
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  std::vector<ScaleCapture> scaleCaptures = {};
-  captureBackgroundsByScale(surface, tileTasks, &scaleCaptures);
-  auto dirtyRects = drawTileTasks(tileTasks, scaleCaptures, surface, zoomScale);
+  auto crossPassCache = captureBackgroundsByScale(surface, tileTasks);
+  auto dirtyRects = drawTileTasks(tileTasks, crossPassCache.get(), surface, zoomScale);
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
   return dirtyRects;
 }
 
-void DisplayList::captureBackgroundsByScale(Surface* surface,
-                                            const std::vector<DrawTask>& tileTasks,
-                                            std::vector<ScaleCapture>* scaleCaptures) const {
+std::unique_ptr<CrossPassCache> DisplayList::captureBackgroundsByScale(
+    Surface* surface, const std::vector<DrawTask>& tileTasks) const {
   // Each capture serves all tiles of one raster scale, so a tile is captured with the density it
   // is drawn with.
-  scaleCaptures->clear();
-  if (_root->hasBackgroundStyle(1.0f)) {
-    // Group by scale first: one capture transform cannot serve two raster scales.
-    std::vector<std::pair<float, std::vector<size_t>>> groups = {};
-    for (size_t i = 0; i < tileTasks.size(); ++i) {
-      auto rasterScale = tileTasks[i].rasterScale();
-      auto found = false;
-      for (auto& group : groups) {
-        if (group.first == rasterScale) {
-          group.second.push_back(i);
-          found = true;
-          break;
-        }
-      }
-      if (!found) {
-        groups.push_back({rasterScale, {i}});
+  if (!_root->hasBackgroundStyle(1.0f)) {
+    return nullptr;
+  }
+  auto crossPassCache = std::make_unique<CrossPassCache>();
+  // Group by scale first: one capture transform cannot serve two raster scales.
+  std::vector<std::pair<float, std::vector<size_t>>> groups = {};
+  for (size_t i = 0; i < tileTasks.size(); ++i) {
+    auto rasterScale = tileTasks[i].rasterScale();
+    auto found = false;
+    for (auto& group : groups) {
+      if (group.first == rasterScale) {
+        group.second.push_back(i);
+        found = true;
+        break;
       }
     }
-    for (const auto& group : groups) {
-      auto rasterScale = group.first;
-      if (FloatNearlyZero(rasterScale)) {
-        continue;
-      }
-      std::vector<Rect> groupRects = {};
-      groupRects.reserve(group.second.size());
-      for (auto index : group.second) {
-        groupRects.push_back(tileTasks[index].tileRect());
-      }
-      // One capture serves every tile of this scale: the capturer culls the layers no background
-      // style samples inside the rects it covers, so a capture spanning more than the tiles that
-      // need it costs the surface, not the drawing.
-      auto map = captureBackgrounds(surface, groupRects, Matrix::MakeScale(rasterScale));
-      scaleCaptures->push_back({rasterScale, std::move(map)});
+    if (!found) {
+      groups.push_back({rasterScale, {i}});
     }
   }
+  for (const auto& group : groups) {
+    auto rasterScale = group.first;
+    if (FloatNearlyZero(rasterScale)) {
+      continue;
+    }
+    std::vector<Rect> groupRects = {};
+    groupRects.reserve(group.second.size());
+    for (auto index : group.second) {
+      groupRects.push_back(tileTasks[index].tileRect());
+    }
+    // One capture serves every tile of this scale: the capturer culls the layers no background
+    // style samples inside the rects it covers, so a capture spanning more than the tiles that
+    // need it costs the surface, not the drawing.
+    captureBackgroundsInto(surface, groupRects, Matrix::MakeScale(rasterScale),
+                           crossPassCache.get());
+  }
+  if (crossPassCache->captures.empty()) {
+    return nullptr;
+  }
+  return crossPassCache;
 }
 
 std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTasks,
-                                             const std::vector<ScaleCapture>& scaleCaptures,
-                                             Surface* surface, float zoomScale) {
+                                             CrossPassCache* crossPassCache, Surface* surface,
+                                             float zoomScale) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   for (auto& task : tileTasks) {
-    auto* snapshots = FindScaleSnapshots(scaleCaptures, task.rasterScale());
-    auto hasContent = drawTileTask(task, snapshots);
+    auto hasContent = drawTileTask(task, crossPassCache);
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
     }
@@ -1521,7 +1509,7 @@ int DisplayList::getMaxTileCountPerAtlas(Context* context) const {
   return (maxTextureSize / _tileSize) * (maxTextureSize / _tileSize);
 }
 
-bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots) const {
+bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const {
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -1536,7 +1524,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snap
   viewMatrix.postTranslate(offsetX, offsetY);
   auto clipRect = tileRect;
   clipRect.offset(offsetX, offsetY);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache);
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -1643,7 +1631,7 @@ void DisplayList::resetCaches() {
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, BackgroundSnapshotMap* snapshots) const {
+                                bool autoClear, CrossPassCache* crossPassCache) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -1670,13 +1658,22 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);
-  // Consume pass: replay snapshots produced by the capture pass. When the tree has no
-  // background-sourced styles, snapshots is null and we fall back to NoOp, which makes
-  // background-sourced styles (if any show up unexpectedly) silently no-op — matching the
-  // contour / 3D subtree semantics.
+  // Consume pass: replay snapshots produced by the capture pass. When there is no capture for
+  // this scale, snapshots is null and we fall back to NoOp, which makes background-sourced styles
+  // silently no-op — matching the contour / 3D subtree semantics.
   // SrcOver compositing of the shared style output matches the style's own Src draw only over
   // an opaque backdrop, and caching only pays off when the frame renders through multiple
   // passes, so sharing is gated on both.
+  auto* capture = crossPassCache != nullptr
+                      ? crossPassCache->captureForScale(viewMatrix.getMaxScale())
+                      : nullptr;
+  BackgroundSnapshotMap* snapshots = nullptr;
+  if (capture != nullptr) {
+    snapshots = capture->snapshots.get();
+    args.fragmentSequences = &capture->fragmentSequences;
+  }
+  // A cache can exist for another raster scale while this scale has no capture. Treat that case as
+  // a surface path with no snapshots so styles are skipped rather than synthesized.
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
   args.backgroundHandler = snapshots ? &consumer : BackgroundHandler::NoOp();
@@ -1922,18 +1919,28 @@ bool DisplayList::HasVisibleBackgroundStyle(const Layer* layer, const Rect& unio
   return false;
 }
 
-std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
+std::unique_ptr<CrossPassCache> DisplayList::captureBackgrounds(
     Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
-  DEBUG_ASSERT(surface != nullptr);
-  if (!_root->hasBackgroundStyle(1.0f)) {
+  auto crossPassCache = std::make_unique<CrossPassCache>();
+  if (!captureBackgroundsInto(surface, renderRects, viewMatrix, crossPassCache.get())) {
     return nullptr;
   }
+  return crossPassCache;
+}
+
+bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rect>& renderRects,
+                                         const Matrix& viewMatrix, CrossPassCache* cache) const {
+  DEBUG_ASSERT(surface != nullptr);
+  DEBUG_ASSERT(cache != nullptr);
+  if (!_root->hasBackgroundStyle(1.0f)) {
+    return false;
+  }
   if (renderRects.empty()) {
-    return nullptr;
+    return false;
   }
   auto context = surface->getContext();
   if (context == nullptr) {
-    return nullptr;
+    return false;
   }
   DEBUG_ASSERT(viewMatrix.invertible());
   // createBackgroundSource takes a surface-pixel-space rect for sizing; BackgroundCapturer::Run
@@ -1953,7 +1960,7 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
     worldRects.push_back(worldRect);
   }
   if (worldRects.empty()) {
-    return nullptr;
+    return false;
   }
   auto visibleRects = worldRects;
   // A background style whose blur radius is under a pixel on the device cannot change the picture:
@@ -1968,20 +1975,23 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
     unionRect.join(rect);
   }
   if (!HasVisibleBackgroundStyle(_root.get(), unionRect, worldRects, deviceScale)) {
-    return nullptr;
+    return false;
   }
   // Expand by the max blur outset so layers whose bounds sit just outside the dirty rects but
   // still contribute pixels to the blur sampling region are not culled by the capture pass.
   for (auto& rect : worldRects) {
     rect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
   }
+  CrossPassCache::ScaleCapture capture = {};
+  capture.rasterScale = viewMatrix.getMaxScale();
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
+  args.fragmentSequences = &capture.fragmentSequences;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
   if (bgSource == nullptr) {
-    return nullptr;
+    return false;
   }
   // The layers to draw can be narrowed to the area the background styles sample, while the surface
   // still covers every render rect: keeping the captured area unchanged keeps the multi-pass
@@ -2018,7 +2028,9 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
   }
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           worldRects, 1.0f);
-  return snapshotMap;
+  capture.snapshots = std::move(snapshotMap);
+  cache->appendCapture(std::move(capture));
+  return true;
 }
 
 void DisplayList::updateMousePosition() {

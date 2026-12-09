@@ -35,17 +35,19 @@ class DrawArgs;
  * Render3DContext composites layers using BSP-based depth sorting. addLayer recursively expands
  * the preserve3D subtree, collecting one node per registered layer. finishAndDrawTo builds a BSP
  * tree, rasterizes each layer (per-fragment when the subtree contains BackgroundBlur, otherwise
- * once per layer), then composites the fragments back-to-front into the compositor target. When
- * BackgroundBlur is present, the target is primed with the outer canvas snapshot so any
- * dispatch sees both "behind 3D" and "BSP-accumulated" pixels as its backdrop.
+ * once per layer), then composites the fragments back-to-front into the compositor target. A
+ * caller-supplied sequence is reused instead of rebuilding the tree. When BackgroundBlur is
+ * present, the target is primed with the outer canvas snapshot so any dispatch sees both
+ * "behind 3D" and "BSP-accumulated" pixels as its backdrop.
  */
 class Render3DContext : public Layer3DContext {
  public:
   Render3DContext(std::shared_ptr<Context3DCompositor> compositor, const Rect& renderRect,
                   float contentScale, std::shared_ptr<ColorSpace> colorSpace,
-                  const std::vector<Rect>* styleSourceRects);
+                  const std::vector<Rect>* styleSourceRects, bool wantsSequence);
 
-  void finishAndDrawTo(const DrawArgs& args, Canvas* canvas) override;
+  std::optional<FragmentSequence> finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
+                                                  const FragmentSequence* sequence) override;
 
  private:
   struct PendingNode {
@@ -54,7 +56,6 @@ class Render3DContext : public Layer3DContext {
     Rect localBounds = {};
     int depth = 0;
     float alpha = 1.0f;
-    bool antialiasing = true;
     bool hasBackgroundStyle = false;
   };
 
@@ -109,6 +110,9 @@ class Render3DContext : public Layer3DContext {
   // OR of hasBackgroundStyle across every collected node; gates outer-canvas priming and
   // capturer setup in finishAndDrawTo.
   bool _subtreeNeedsBackdrop = false;
+  // Set by the caller when this render has a cache and no sequence exists yet for the subtree.
+  // Only the capture pass sets it, so ordinary 3D draws do not copy their traversal.
+  bool _wantsSequence = false;
 };
 
 }  // namespace tgfx

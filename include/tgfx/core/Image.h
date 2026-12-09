@@ -253,9 +253,11 @@ class Image {
 
   /**
    * Returns a fully decoded Image from this Image. The returned Image shares the same GPU cache
-   * with the original Image and immediately schedules an asynchronous decoding task, which will not
-   * block the calling thread. If the Image is fully decoded or has a corresponding texture cache in
-   * the specified context, the original Image is returned.
+   * with the original Image and starts decoding immediately. If the underlying generator supports
+   * asynchronous decoding, the decode runs in the background without blocking the calling thread;
+   * otherwise the pixels are decoded synchronously before this method returns. If the Image is
+   * fully decoded or has a corresponding texture cache in the specified context, the original Image
+   * is returned.
    */
   std::shared_ptr<Image> makeDecoded(Context* context = nullptr) const;
 
