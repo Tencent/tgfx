@@ -33,7 +33,11 @@ string(REGEX REPLACE "(${LINE_PATTERN})" "\\1\n  " ARRAY_CONTENT "${HEX_BYTES}")
 string(STRIP "${ARRAY_CONTENT}" ARRAY_CONTENT)
 string(REGEX REPLACE ",$" "" ARRAY_CONTENT "${ARRAY_CONTENT}")
 
-file(WRITE "${OUTPUT_FILE}"
+# The source lands in a temporary file first and reaches its name in one rename: a build
+# interrupted mid-write leaves no half file behind, and the byte count and the array it names
+# can never describe two different writes.
+set(TEMPORARY_FILE "${OUTPUT_FILE}.tmp")
+file(WRITE "${TEMPORARY_FILE}"
 "///////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
@@ -75,4 +79,5 @@ const uint8_t* GetEmbeddedShaderLibraryBundle(size_t* size) {
 
 }  // namespace tgfx
 ")
+file(RENAME "${TEMPORARY_FILE}" "${OUTPUT_FILE}")
 message(STATUS "Generated ${OUTPUT_FILE} (${BYTE_COUNT} bytes)")

@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/HlslCatalog.h"
 #include <map>
 #include <set>
 #include <string>
@@ -24,7 +25,6 @@
 #include "cli/emit/BlockName.h"
 #include "cli/emit/FunctionModule.h"
 #include "cli/emit/HlslBlocks.h"
-#include "cli/emit/HlslCatalog.h"
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
@@ -52,8 +52,11 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     if (glsl.empty()) {
       return false;
     }
+    // The MSL pass spells the same name for the same module: both translations start from one
+    // SPIR-V compile of one GLSL text, so the second pass reuses the first pass's module instead
+    // of paying the compile again.
     const auto& spirv =
-        compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog_hlsl", moduleIndex++);
+        compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog", moduleIndex++);
     if (!spirv.success) {
       *error = "HLSL section, " + entry.name + ": GLSL to SPIR-V: " + spirv.error;
       return false;

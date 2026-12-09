@@ -18,6 +18,7 @@
 
 #include "ProgramAssembler.h"
 #include <set>
+#include <string_view>
 #include <vector>
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
@@ -52,7 +53,9 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   // text has to appear in both modules.
   std::set<std::string> emittedFunctions = {};
   std::set<std::string> emittedVertexFunctions = {};
-  std::set<const char*> notedOperators = {};
+  // The set is keyed by the symbol's text, never by the pointer: two spellings of one name may
+  // sit at different addresses, and a pointer-keyed set would note the operator twice.
+  std::set<std::string_view> notedOperators = {};
   std::vector<std::string> operatorNotes = {};
   const bool sharesLibrary = dialect.libraryPlacement == LibraryPlacement::Shared;
   if (dialect.needsSupportPrelude) {

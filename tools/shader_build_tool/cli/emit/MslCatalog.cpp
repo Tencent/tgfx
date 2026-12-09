@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "cli/emit/MslCatalog.h"
 #include <cctype>
 #include <map>
 #include <set>
@@ -25,7 +26,6 @@
 #include "cli/emit/BlockName.h"
 #include "cli/emit/FunctionModule.h"
 #include "cli/emit/MslBlocks.h"
-#include "cli/emit/MslCatalog.h"
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
@@ -96,8 +96,11 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     if (glsl.empty()) {
       return false;
     }
+    // The HLSL pass spells the same name for the same module: both translations start from one
+    // SPIR-V compile of one GLSL text, so the second pass reuses the first pass's module instead
+    // of paying the compile again.
     const auto& spirv =
-        compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog_msl", moduleIndex++);
+        compiler->compileSpirv(glsl, ShaderStageType::Fragment, "catalog", moduleIndex++);
     if (!spirv.success) {
       *error = "MSL section, " + entry.name + ": GLSL to SPIR-V: " + spirv.error;
       return false;
@@ -176,8 +179,9 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
         // A whole identifier only: a longer name that merely ends with this one is another
         // function, and renaming it would break every call to it.
         const bool wholeWord =
-            offset == 0 || (std::isalnum(static_cast<unsigned char>(pair.second[offset - 1])) == 0 &&
-                            pair.second[offset - 1] != '_');
+            offset == 0 ||
+            (std::isalnum(static_cast<unsigned char>(pair.second[offset - 1])) == 0 &&
+             pair.second[offset - 1] != '_');
         if (!wholeWord) {
           offset += from.size();
           continue;
