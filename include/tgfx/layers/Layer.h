@@ -560,7 +560,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
   /**
    * Draws the layer and all its children onto the given canvas. You can specify the alpha and blend
    * mode to control how the layer is drawn. Note: The layer is drawn without applying its own
-   * alpha, blend mode, visible, scrollRect, or mask.
+   * alpha, blend mode, visible, scrollRect clipping, or mask.
    * Note: Using a Canvas without a Surface may cause incorrect blending when passThroughBackground
    * is enabled.
    * @param canvas The canvas to draw the layer on.

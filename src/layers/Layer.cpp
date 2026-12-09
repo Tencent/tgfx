@@ -1012,11 +1012,12 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
     if (_root != nullptr) {
       // Capture replays from _root, so bgCanvas accumulates globalMatrix when reaching this
       // layer. But Layer::draw() itself paints via drawLayer without concatenating globalMatrix,
-      // so the device position is just outerCanvas * localToContext * self-local. Compose the
-      // viewMatrix as outerCanvas * localToContext * invert(globalMatrix) so that surfaceMatrix *
-      // globalMatrix collapses back to outerCanvas * localToContext, aligning capture and consume
-      // in the same device-pixel space.
-      // drawRect stays at outerCanvas.mapRect(rectForDraw) (the device-pixel layer rect)
+      // so the device position is just currentCanvas * localToContext * self-local, where
+      // currentCanvas is the canvas matrix after concat and already includes contextToTarget.
+      // Compose the viewMatrix as currentCanvas * localToContext * invert(globalMatrix) so that
+      // surfaceMatrix * globalMatrix collapses back to currentCanvas * localToContext, aligning
+      // capture and consume in the same device-pixel space.
+      // drawRect stays at currentCanvas.mapRect(rectForDraw) (the device-pixel layer rect)
       // computed above, since BackgroundSource uses it to size the surface.
       backgroundMatrix.preConcat(globalToLocalMatrix.asMatrix());
     }
@@ -1889,6 +1890,7 @@ bool Layer::drawChildren(const DrawArgs& args, Canvas* canvas, float alpha,
 
 void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const Matrix3D& matrix3D,
                                     LayerDrawFunc drawFunc, float alpha) {
+  DEBUG_ASSERT(canPreserve3D());
   // args.render3DContext may be non-null when this preserve3D layer is nested inside a
   // non-preserve3D leaf that is being rasterized in an outer 3D context. The nested context is
   // independent from the outer one — it builds and composites on its own surface.

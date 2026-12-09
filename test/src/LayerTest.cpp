@@ -2205,36 +2205,55 @@ TGFX_TEST(LayerTest, PartialDrawLayer) {
     targetD1Bounds.roundOut();
     auto targetABounds = layerD2->getBounds(layerA.get());
     targetABounds.roundOut();
+    auto noTargetBounds = layerD2->getBounds();
+    noTargetBounds.roundOut();
+    auto c1TargetABounds = layerC1->getBounds(layerA.get());
+    c1TargetABounds.roundOut();
 
     constexpr float margin = 50.0f;
     constexpr float gap = 50.0f;
-    auto maxHeight =
-        std::max(fullBounds.height(), std::max(targetD1Bounds.height(), targetABounds.height()));
-    auto surfaceWidth = 2.0f * margin + fullBounds.width() + targetD1Bounds.width() +
-                        targetABounds.width() + 2.0f * gap;
-    auto surfaceHeight = 2.0f * margin + maxHeight;
-    auto surface = Surface::Make(context, static_cast<int>(surfaceWidth),
-                                 static_cast<int>(surfaceHeight));
+    auto cellWidth = std::max({fullBounds.width(), targetD1Bounds.width(), targetABounds.width(),
+                               noTargetBounds.width(), c1TargetABounds.width()});
+    auto cellHeight =
+        std::max({fullBounds.height(), targetD1Bounds.height(), targetABounds.height(),
+                  noTargetBounds.height(), c1TargetABounds.height()});
+    auto surfaceWidth = 2.0f * margin + 3.0f * cellWidth + 2.0f * gap;
+    auto surfaceHeight = 2.0f * margin + 2.0f * cellHeight + gap;
+    auto surface =
+        Surface::Make(context, static_cast<int>(surfaceWidth), static_cast<int>(surfaceHeight));
     ASSERT_TRUE(surface != nullptr);
 
-    auto fullX = margin;
-    auto fullY = margin + (maxHeight - fullBounds.height()) / 2.0f;
+    // Render the complete layer tree as a reference.
+    auto fullX = margin + (cellWidth - fullBounds.width()) / 2.0f;
+    auto fullY = margin + (cellHeight - fullBounds.height()) / 2.0f;
     displayList3D->setContentOffset(fullX - fullBounds.left, fullY - fullBounds.top);
     displayList3D->render(surface.get());
-
-    auto targetD1X = fullX + fullBounds.width() + gap;
-    auto targetD1Y = margin + (maxHeight - targetD1Bounds.height()) / 2.0f;
     auto canvas = surface->getCanvas();
+    // Draw D2 in D1's coordinate space across different 3D contexts.
+    auto targetD1X = margin + cellWidth + gap + (cellWidth - targetD1Bounds.width()) / 2.0f;
+    auto targetD1Y = margin + (cellHeight - targetD1Bounds.height()) / 2.0f;
     canvas->setMatrix(
         Matrix::MakeTrans(targetD1X - targetD1Bounds.left, targetD1Y - targetD1Bounds.top));
     layerD2->draw(canvas, 1.0f, BlendMode::SrcOver, layerD1.get());
-
-    auto targetAX = targetD1X + targetD1Bounds.width() + gap;
-    auto targetAY = margin + (maxHeight - targetABounds.height()) / 2.0f;
+    // Draw D2 in the coordinate space of its preserve3D ancestor A.
+    auto targetAX = margin + 2.0f * (cellWidth + gap) + (cellWidth - targetABounds.width()) / 2.0f;
+    auto targetAY = margin + (cellHeight - targetABounds.height()) / 2.0f;
     canvas->setMatrix(
         Matrix::MakeTrans(targetAX - targetABounds.left, targetAY - targetABounds.top));
     layerD2->draw(canvas, 1.0f, BlendMode::SrcOver, layerA.get());
-    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_preserve3D"));
+    // A preserve3D layer drawn without a target does not apply its own matrix.
+    auto noTargetX = margin + (cellWidth - noTargetBounds.width()) / 2.0f;
+    auto noTargetY = margin + cellHeight + gap + (cellHeight - noTargetBounds.height()) / 2.0f;
+    canvas->setMatrix(
+        Matrix::MakeTrans(noTargetX - noTargetBounds.left, noTargetY - noTargetBounds.top));
+    layerD2->draw(canvas);
+    // A non-preserve3D layer drawn in an ancestor's coordinate space.
+    auto c1TargetAX = margin + cellWidth + gap + (cellWidth - c1TargetABounds.width()) / 2.0f;
+    auto c1TargetAY = margin + cellHeight + gap + (cellHeight - c1TargetABounds.height()) / 2.0f;
+    canvas->setMatrix(
+        Matrix::MakeTrans(c1TargetAX - c1TargetABounds.left, c1TargetAY - c1TargetABounds.top));
+    layerC1->draw(canvas, 1.0f, BlendMode::SrcOver, layerA.get());
+    EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/PartialDrawLayer_Complex"));
   }
 }
 
