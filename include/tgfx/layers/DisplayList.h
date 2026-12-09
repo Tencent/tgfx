@@ -562,6 +562,18 @@ class DisplayList {
                                   std::vector<DrawTask>* droppedTasks);
 
   /**
+   * Returns true when the continuous level surface alone serves every backdrop of the batch: the
+   * styles fit inside it and none draws through a filter or 3D offscreen.
+   */
+  static bool LevelSurfaceServesBatch(const TileBackdropVerdict& verdict);
+
+  /**
+   * Marks the forced coarsest fallback batch so the capture pass skips it and the continuous
+   * surface supplies its backdrops. Does nothing when that surface cannot serve the batch.
+   */
+  void prepareLevelSurfaceBatch(std::vector<DrawTask>& tileTasks) const;
+
+  /**
    * Draws the forced coarsest fallback batch into one continuous surface and copies its tiles into
    * their atlas slots, so layers spanning several tiles are drawn once. Returns the number of tiles
    * that no longer need a draw of their own.

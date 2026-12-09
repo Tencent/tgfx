@@ -65,6 +65,9 @@ static constexpr int TILE_BACKDROP_MASK_MODE = 0;
 static constexpr bool TILE_LEVEL_SURFACE_ENABLED = true;
 // The largest continuous surface the batch may allocate, in pixels.
 static constexpr double TILE_LEVEL_SURFACE_MAX_AREA = 4.0 * 1024.0 * 1024.0;
+// Lets the batch take its backdrops from the continuous surface instead of the capture pass. A
+// style inside a filter or 3D offscreen still needs the capture, which keeps this off for the batch.
+static constexpr bool TILE_LEVEL_SURFACE_READ_BACKDROP = true;
 
 static bool captureCullingEnabledForTests = true;
 
@@ -178,6 +181,18 @@ class DrawTask {
   }
 
   /**
+   * Returns true when the continuous level surface serves this task's backdrops, so the capture
+   * pass can skip it.
+   */
+  bool skipCapture() const {
+    return _skipCapture;
+  }
+
+  void setSkipCapture(bool skip) {
+    _skipCapture = skip;
+  }
+
+  /**
    * Returns true if the task rasterizes the coarsest tree level for cells nothing else covers. It
    * is drawn only when its estimated cost fits the frame budget, and never forced.
    */
@@ -211,6 +226,7 @@ class DrawTask {
   float _rasterScale = 0.0f;
   bool _optional = false;
   bool _levelBlitted = false;
+  bool _skipCapture = false;
   bool _base = false;
   int _treeLevel = -1;
 
@@ -944,6 +960,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   std::vector<ScaleCapture> scaleCaptures = {};
   // Measures the tile path the frame does not take yet, before the capture it still takes.
   logTileBackdropDemand(tileTasks, budget.enabled);
+  prepareLevelSurfaceBatch(tileTasks);
   if (logEnabled) {
     const auto captureStart = TileBudgetClock::Clock::now();
     captureBackgroundsByScale(surface, tileTasks, &scaleCaptures, budget.enabled);
@@ -1110,6 +1127,9 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
       if (skipOptional && tileTasks[i].optional()) {
         continue;
       }
+      if (tileTasks[i].skipCapture()) {
+        continue;
+      }
       auto rasterScale = tileTasks[i].rasterScale();
       auto found = false;
       for (auto& group : groups) {
@@ -1166,6 +1186,61 @@ void DisplayList::captureBackgroundsByScale(Surface* surface,
   }
 }
 
+bool DisplayList::LevelSurfaceServesBatch(const TileBackdropVerdict& verdict) {
+  if (!verdict.needed || verdict.outside || verdict.overlap) {
+    return false;
+  }
+  return verdict.offscreen == TileBackdropOffscreen::None ||
+         verdict.offscreen == TileBackdropOffscreen::Mask ||
+         verdict.offscreen == TileBackdropOffscreen::GroupOpacity ||
+         verdict.offscreen == TileBackdropOffscreen::BlendMode ||
+         verdict.offscreen == TileBackdropOffscreen::BlendSubtree ||
+         verdict.offscreen == TileBackdropOffscreen::NoPassThrough;
+}
+
+void DisplayList::prepareLevelSurfaceBatch(std::vector<DrawTask>& tileTasks) const {
+  if (!TILE_LEVEL_SURFACE_ENABLED || !TILE_LEVEL_SURFACE_READ_BACKDROP) {
+    return;
+  }
+  int level = -1;
+  float rasterScale = 0.0f;
+  Rect unionRect = Rect::MakeEmpty();
+  for (const auto& task : tileTasks) {
+    if (!task.isBase() || task.optional() || task.treeLevel() < 0 ||
+        FloatNearlyZero(task.rasterScale())) {
+      continue;
+    }
+    if (level >= 0 && (task.treeLevel() != level || task.rasterScale() != rasterScale)) {
+      continue;
+    }
+    level = task.treeLevel();
+    rasterScale = task.rasterScale();
+    unionRect.join(task.tileRect());
+  }
+  if (level < 0 || unionRect.isEmpty()) {
+    return;
+  }
+  if (static_cast<double>(unionRect.width()) * unionRect.height() > TILE_LEVEL_SURFACE_MAX_AREA) {
+    return;
+  }
+  auto contentRect = unionRect;
+  contentRect.scale(1.0f / rasterScale, 1.0f / rasterScale);
+  contentRect.roundOut();
+  TileBackdropVerdict verdict = {};
+  std::vector<Rect> drawnBounds = {};
+  collectTileBackdropVerdict(_root.get(), contentRect, 1.0f, rasterScale,
+                             TileBackdropOffscreen::None, 0, &drawnBounds, &verdict);
+  if (!LevelSurfaceServesBatch(verdict)) {
+    return;
+  }
+  for (auto& task : tileTasks) {
+    if (task.isBase() && !task.optional() && task.treeLevel() == level &&
+        task.rasterScale() == rasterScale) {
+      task.setSkipCapture(true);
+    }
+  }
+}
+
 size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surface* renderSurface,
                                           const std::vector<ScaleCapture>& scaleCaptures,
                                           bool* drewContent) const {
@@ -1208,10 +1283,18 @@ size_t DisplayList::drawLevelSurfaceBatch(std::vector<DrawTask>& tileTasks, Surf
   }
   auto viewMatrix = Matrix::MakeScale(rasterScale);
   viewMatrix.postTranslate(-unionRect.left, -unionRect.top);
-  auto snapshots = FindScaleSnapshots(scaleCaptures, rasterScale);
+  bool readBackdrop = TILE_LEVEL_SURFACE_READ_BACKDROP;
+  for (const auto& task : tileTasks) {
+    if (task.isBase() && !task.optional() && task.treeLevel() == level &&
+        task.rasterScale() == rasterScale && !task.skipCapture()) {
+      readBackdrop = false;
+      break;
+    }
+  }
+  auto snapshots = readBackdrop ? nullptr : FindScaleSnapshots(scaleCaptures, rasterScale);
   auto surfaceRect = Rect::MakeWH(unionRect.width(), unionRect.height());
   auto hasContent =
-      drawRootLayer(levelSurface.get(), surfaceRect, viewMatrix, true, snapshots, false);
+      drawRootLayer(levelSurface.get(), surfaceRect, viewMatrix, true, snapshots, readBackdrop);
   if (drewContent != nullptr) {
     *drewContent = hasContent;
   }
