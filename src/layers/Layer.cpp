@@ -1007,12 +1007,15 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
     auto rectForDraw = maxBackgroundOutset > 0.0f ? clippedBounds : bounds;
     Matrix backgroundMatrix = canvas->getMatrix();
     Rect drawRect = backgroundMatrix.mapRect(rectForDraw);
+    // The combined matrix maps local coordinates to the final canvas.
+    backgroundMatrix.preConcat(localToContextMatrix.asMatrix());
     if (_root != nullptr) {
       // Capture replays from _root, so bgCanvas accumulates globalMatrix when reaching this
       // layer. But Layer::draw() itself paints via drawLayer without concatenating globalMatrix,
-      // so the device position is just outerCanvas * self-local. Compose the viewMatrix as
-      // outerCanvas * invert(globalMatrix) so that surfaceMatrix * globalMatrix collapses back
-      // to outerCanvas, aligning capture and consume in the same device-pixel space.
+      // so the device position is just outerCanvas * localToContext * self-local. Compose the
+      // viewMatrix as outerCanvas * localToContext * invert(globalMatrix) so that surfaceMatrix *
+      // globalMatrix collapses back to outerCanvas * localToContext, aligning capture and consume
+      // in the same device-pixel space.
       // drawRect stays at outerCanvas.mapRect(rectForDraw) (the device-pixel layer rect)
       // computed above, since BackgroundSource uses it to size the surface.
       backgroundMatrix.preConcat(globalToLocalMatrix.asMatrix());

@@ -3950,7 +3950,7 @@ TGFX_TEST(BackgroundBlurTest, LayerDrawUsesSplitFragmentCapture) {
   referenceList.render(referenceSurface.get());
 
   drawSurface->getCanvas()->clear();
-  scene.stage->draw(drawSurface->getCanvas());
+  scene.stage->draw(drawSurface->getCanvas(), 1.0f, BlendMode::SrcOver, referenceList.root());
 
   auto reference = ReadSurfacePixels(referenceSurface.get());
   auto drawn = ReadSurfacePixels(drawSurface.get());
