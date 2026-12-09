@@ -38,7 +38,7 @@ AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TexturePr
   if (!commonColor.has_value()) {
     color = {"inColor", VertexFormat::UByte4Normalized};
   }
-  setVertexAttributes(&position, 4);
+  setVertexAttributes({&position, &coverage, &maskCoord, &color});
   textures.emplace_back(this->textureProxy->getTextureView()->getTexture());
   setTextureSamplerCount(textures.size());
 }

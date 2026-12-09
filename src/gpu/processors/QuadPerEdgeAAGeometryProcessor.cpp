@@ -40,7 +40,7 @@ QuadPerEdgeAAGeometryProcessor::QuadPerEdgeAAGeometryProcessor(int width, int he
   if (hasSubset) {
     subset = {"texSubset", VertexFormat::Float4};
   }
-  setVertexAttributes(&position, 5);
+  setVertexAttributes({&position, &coverage, &uvCoord, &color, &subset});
 }
 
 void QuadPerEdgeAAGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

@@ -27,12 +27,7 @@ StencilCoverStencilPassGeometryProcessor::StencilCoverStencilPassGeometryProcess
     : GeometryProcessor(ClassID()), viewMatrix(viewMatrix) {
   position = {"aPosition", VertexFormat::Float2};
   klm = {"aKLM", VertexFormat::Float3};
-  // setVertexAttributes treats the pair as Attribute[2]; verify the members really are
-  // adjacent. Attribute is not standard-layout (it holds a std::string), so offsetof is not
-  // usable here and the check has to run on a constructed instance.
-  DEBUG_ASSERT(reinterpret_cast<const Attribute*>(&klm) ==
-               reinterpret_cast<const Attribute*>(&position) + 1);
-  setVertexAttributes(&position, 2);
+  setVertexAttributes({&position, &klm});
 }
 
 PlacementPtr<StencilCoverStencilPassGeometryProcessor>

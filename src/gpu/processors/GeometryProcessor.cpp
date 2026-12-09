@@ -38,20 +38,18 @@ void GeometryProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) const 
   }
 }
 
-void GeometryProcessor::setVertexAttributes(const Attribute* attrs, int attrCount) {
-  for (int i = 0; i < attrCount; ++i) {
-    auto& attribute = attrs[i];
-    if (!attribute.empty()) {
-      attributes.push_back(attribute);
+void GeometryProcessor::setVertexAttributes(std::initializer_list<const Attribute*> attrs) {
+  for (const auto* attribute : attrs) {
+    if (attribute != nullptr && !attribute->empty()) {
+      attributes.push_back(*attribute);
     }
   }
 }
 
-void GeometryProcessor::setInstanceAttributes(const Attribute* attrs, int attrCount) {
-  for (int i = 0; i < attrCount; ++i) {
-    auto& attribute = attrs[i];
-    if (!attribute.empty()) {
-      _instanceAttributes.push_back(attribute);
+void GeometryProcessor::setInstanceAttributes(std::initializer_list<const Attribute*> attrs) {
+  for (const auto* attribute : attrs) {
+    if (attribute != nullptr && !attribute->empty()) {
+      _instanceAttributes.push_back(*attribute);
     }
   }
 }

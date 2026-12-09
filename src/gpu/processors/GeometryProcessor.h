@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <initializer_list>
 #include <vector>
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/processors/FragmentProcessor.h"
@@ -101,9 +102,13 @@ class GeometryProcessor : public Processor {
     return false;
   }
 
-  void setVertexAttributes(const Attribute* attrs, int attrCount);
+  /// Registers the attributes the processor declares, spelled out at the call site: the list
+  /// itself carries the count, so a member added to the header without a matching entry here
+  /// cannot read past the declared members as an Attribute.
+  void setVertexAttributes(std::initializer_list<const Attribute*> attrs);
 
-  void setInstanceAttributes(const Attribute* attrs, int attrCount);
+  /// The per-instance sibling of setVertexAttributes, same list form for the same reason.
+  void setInstanceAttributes(std::initializer_list<const Attribute*> attrs);
 
   /**
    * A helper to upload coord transform matrices in setData().

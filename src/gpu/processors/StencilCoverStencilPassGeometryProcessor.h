@@ -52,10 +52,9 @@ class StencilCoverStencilPassGeometryProcessor : public GeometryProcessor {
   explicit StencilCoverStencilPassGeometryProcessor(const Matrix& viewMatrix);
 
   // Attribute order must match the byte layout of the vertex stream produced by
-  // StencilCoverPathTessellator. `position` and `klm` are read as a contiguous Attribute[2] by the
-  // constructor's setVertexAttributes(&position, 2); a DEBUG_ASSERT in the .cpp file verifies
-  // the two members really do sit at adjacent offsets so a future Attribute layout change is
-  // caught at runtime instead of producing silently corrupt vertex bindings.
+  // StencilCoverPathTessellator: the constructor's setVertexAttributes lists the two members in
+  // that order, so a future Attribute layout change shows up in the list itself instead of in a
+  // silently corrupted vertex binding.
   Attribute position;
   Attribute klm;
 

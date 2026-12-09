@@ -37,7 +37,8 @@ ComplexNonAARRectGeometryProcessor::ComplexNonAARRectGeometryProcessor(
   if (stroke) {
     inStrokeWidth = {"inStrokeWidth", VertexFormat::Float2};
   }
-  this->setVertexAttributes(&inPosition, 7);
+  this->setVertexAttributes(
+      {&inPosition, &inLocalCoord, &inXRadii, &inYRadii, &inRectBounds, &inColor, &inStrokeWidth});
 }
 
 void ComplexNonAARRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

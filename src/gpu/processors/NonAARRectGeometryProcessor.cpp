@@ -36,7 +36,8 @@ NonAARRectGeometryProcessor::NonAARRectGeometryProcessor(int width, int height, 
   if (stroke) {
     inStrokeWidth = {"inStrokeWidth", VertexFormat::Float2};
   }
-  this->setVertexAttributes(&inPosition, 6);
+  this->setVertexAttributes(
+      {&inPosition, &inLocalCoord, &inRadii, &inRectBounds, &inColor, &inStrokeWidth});
 }
 
 void NonAARRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

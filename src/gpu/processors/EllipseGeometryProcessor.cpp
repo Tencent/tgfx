@@ -32,7 +32,7 @@ EllipseGeometryProcessor::EllipseGeometryProcessor(int width, int height, bool s
   }
   inEllipseOffset = {"inEllipseOffset", VertexFormat::Float2};
   inEllipseRadii = {"inEllipseRadii", VertexFormat::Float4};
-  this->setVertexAttributes(&inPosition, 4);
+  this->setVertexAttributes({&inPosition, &inColor, &inEllipseOffset, &inEllipseRadii});
 }
 
 void EllipseGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

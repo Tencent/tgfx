@@ -35,7 +35,7 @@ MeshGeometryProcessor::MeshGeometryProcessor(bool hasTexCoords, bool hasColors, 
   if (hasCoverage) {
     coverage = {"aCoverage", VertexFormat::Float};
   }
-  setVertexAttributes(&position, 4);
+  setVertexAttributes({&position, &texCoord, &this->color, &coverage});
 }
 
 void MeshGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

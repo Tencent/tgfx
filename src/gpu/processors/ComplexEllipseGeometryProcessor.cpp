@@ -36,7 +36,8 @@ ComplexEllipseGeometryProcessor::ComplexEllipseGeometryProcessor(int width, int 
   if (stroke) {
     inStrokeWidth = {"inStrokeWidth", VertexFormat::Float2};
   }
-  this->setVertexAttributes(&inPosition, 6);
+  this->setVertexAttributes(
+      {&inPosition, &inColor, &inEllipseOffset, &inEllipseRadii, &inEdgeDist, &inStrokeWidth});
 }
 
 void ComplexEllipseGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

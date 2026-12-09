@@ -32,7 +32,7 @@ HairlineLineGeometryProcessor::HairlineLineGeometryProcessor(const PMColor& colo
       coverage(coverage), aaType(aaType) {
   position = {"aPosition", VertexFormat::Float2};
   edgeDistance = {"aEdgeDistance", VertexFormat::Float};
-  setVertexAttributes(&position, 2);
+  setVertexAttributes({&position, &edgeDistance});
 }
 
 void HairlineLineGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

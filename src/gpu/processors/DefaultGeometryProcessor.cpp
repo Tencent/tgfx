@@ -29,7 +29,7 @@ DefaultGeometryProcessor::DefaultGeometryProcessor(PMColor color, int width, int
   if (aa == AAType::Coverage) {
     coverage = {"inCoverage", VertexFormat::Float};
   }
-  setVertexAttributes(&position, 2);
+  setVertexAttributes({&position, &coverage});
 }
 
 void DefaultGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

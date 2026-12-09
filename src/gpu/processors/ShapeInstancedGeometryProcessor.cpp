@@ -30,13 +30,13 @@ ShapeInstancedGeometryProcessor::ShapeInstancedGeometryProcessor(int width, int 
   if (aa == AAType::Coverage) {
     coverage = {"inCoverage", VertexFormat::Float};
   }
-  setVertexAttributes(&position, 2);
+  setVertexAttributes({&position, &coverage});
 
   offset = {"aOffset", VertexFormat::Float2};
   if (hasColors) {
     instanceColor = {"aColor", VertexFormat::UByte4Normalized};
   }
-  setInstanceAttributes(&offset, 2);
+  setInstanceAttributes({&offset, &instanceColor});
 }
 
 void ShapeInstancedGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

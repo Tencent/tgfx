@@ -25,7 +25,7 @@ StencilCoverCoverPassGeometryProcessor::StencilCoverCoverPassGeometryProcessor(
     PMColor color, const Matrix& viewMatrix)
     : GeometryProcessor(ClassID()), color(color), viewMatrix(viewMatrix) {
   position = {"aPosition", VertexFormat::Float2};
-  setVertexAttributes(&position, 1);
+  setVertexAttributes({&position});
 }
 
 PlacementPtr<StencilCoverCoverPassGeometryProcessor> StencilCoverCoverPassGeometryProcessor::Make(

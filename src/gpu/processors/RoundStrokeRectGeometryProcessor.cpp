@@ -39,7 +39,8 @@ RoundStrokeRectGeometryProcessor::RoundStrokeRectGeometryProcessor(
   if (!commonColor.has_value()) {
     inColor = {"inColor", VertexFormat::UByte4Normalized};
   }
-  setVertexAttributes(&inPosition, 6);
+  setVertexAttributes(
+      {&inPosition, &inCoverage, &inEllipseOffset, &inEllipseRadii, &inUVCoord, &inColor});
 }
 
 void RoundStrokeRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
