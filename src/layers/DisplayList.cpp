@@ -1643,6 +1643,34 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       if (!uncoveredRects.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
+        if (TilePerformanceLog::Enabled() && !cells.empty()) {
+          Rect cellsRect = Rect::MakeEmpty();
+          double sumArea = 0.0;
+          for (const auto& cell : cells) {
+            cellsRect.join(Rect::MakeXYWH(static_cast<float>(cell.first * _tileSize),
+                                          static_cast<float>(cell.second * _tileSize),
+                                          static_cast<float>(_tileSize),
+                                          static_cast<float>(_tileSize)));
+            sumArea += static_cast<double>(_tileSize) * static_cast<double>(_tileSize);
+          }
+          auto surfaceRect = cellsRect;
+          auto outset = _root->maxBackgroundOutset * coarsest.rasterScale;
+          surfaceRect.outset(outset, outset);
+          auto contentRect = cellsRect;
+          contentRect.scale(1.0f / coarsest.rasterScale, 1.0f / coarsest.rasterScale);
+          contentRect.roundOut();
+          TileBackdropVerdict verdict = {};
+          std::vector<Rect> drawnBounds = {};
+          collectTileBackdropVerdict(_root.get(), contentRect, 1.0f, coarsest.rasterScale,
+                                     TileBackdropOffscreen::None, 0, &drawnBounds, &verdict);
+          auto unionArea = static_cast<double>(cellsRect.width()) * cellsRect.height();
+          auto fill = unionArea > 0.0 ? static_cast<float>(100.0 * sumArea / unionArea) : 0.0f;
+          TilePerformanceLog::LogLevelSurface(
+              coarsest.level, static_cast<int>(cells.size()), FloatCeilToInt(surfaceRect.width()),
+              FloatCeilToInt(surfaceRect.height()), fill, verdict.needed ? 1 : 0,
+              verdict.readable() ? 1 : 0, verdict.outside ? 1 : 0, verdict.overlap ? 1 : 0,
+              verdict.offscreen != TileBackdropOffscreen::None ? 1 : 0);
+        }
         // On a zoom-in the coarsest level is the only content those cells can show this frame, so it
         // is drawn regardless of the budget, the way Figma's mandatory first pass always draws its
         // coarsest fallback. A cell the last frame dropped is left to the budget again: it showed

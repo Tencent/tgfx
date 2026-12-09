@@ -120,6 +120,23 @@ class TilePerformanceLog {
                       uint64_t draws, int atlasIndex);
 
   /**
+   * Appends a [TileLevelSurface] line for the coarsest fallback batch of a frame, describing the
+   * continuous surface that would replace drawing its tiles one by one.
+   * @param level the tree level of the batch.
+   * @param cells the number of tiles the batch rasterizes.
+   * @param surfaceWidth the width the continuous surface would need, in pixels.
+   * @param surfaceHeight the height the continuous surface would need, in pixels.
+   * @param fill the percentage of that surface the tiles actually cover.
+   * @param needed whether the batch draws a background style at all.
+   * @param readable whether every one of them could read the continuous surface.
+   * @param outside whether one of them samples past it.
+   * @param overlap whether one of them samples an earlier style's output.
+   * @param blocked whether one of them draws through an offscreen the plan cannot read back.
+   */
+  static void LogLevelSurface(int level, int cells, int surfaceWidth, int surfaceHeight, float fill,
+                              int needed, int readable, int outside, int overlap, int blocked);
+
+  /**
    * Appends a [TileLayerSplit] line for a layer whose direct draw took long enough to matter,
    * splitting the time into building its style sources and drawing its content.
    * @param name the layer's name.

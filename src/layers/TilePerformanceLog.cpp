@@ -179,6 +179,23 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
       base ? 1 : 0, readTileBackdrop ? 1 : 0);
 }
 
+void TilePerformanceLog::LogLevelSurface(int level, int cells, int surfaceWidth, int surfaceHeight,
+                                         float fill, int needed, int readable, int outside,
+                                         int overlap, int blocked) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  LOGI(
+      "[TileLevelSurface] f=%llu lvl=%d cells=%d surf=%dx%d fill=%.0f%% needed=%d readable=%d "
+      "outside=%d overlap=%d blocked=%d",
+      static_cast<unsigned long long>(frame.index), level, cells, surfaceWidth, surfaceHeight,
+      static_cast<double>(fill), needed, readable, outside, overlap, blocked);
+}
+
 void TilePerformanceLog::LogSlowLayerSplit(const char* name, double sourceMs, double contentMs,
                                            bool capture) {
   if (!TILE_PERF_LOG_ENABLED) {
