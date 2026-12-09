@@ -535,6 +535,11 @@ class DisplayList {
 
   TileBackdropVerdict tileBackdropVerdict(const DrawTask& task) const;
 
+  /**
+   * Returns the name of an offscreen condition, in the order the enum declares it.
+   */
+  static const char* TileBackdropReasonName(TileBackdropOffscreen reason);
+
   void collectTileBackdropVerdict(Layer* layer, const Rect& globalRect, float parentAlpha,
                                   float scale, TileBackdropOffscreen offscreen, int depth,
                                   std::vector<Rect>* drawnBounds,

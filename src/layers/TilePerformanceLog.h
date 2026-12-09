@@ -131,10 +131,13 @@ class TilePerformanceLog {
    * @param readable whether every one of them could read the continuous surface.
    * @param outside whether one of them samples past it.
    * @param overlap whether one of them samples an earlier style's output.
-   * @param blocked whether one of them draws through an offscreen the plan cannot read back.
+   * @param reason the offscreen condition that rejected the batch, or "none".
+   * @param planReadable whether the continuous surface alone would serve the batch: every style
+   * fits inside it and none draws through a layer-filter or 3D offscreen.
    */
   static void LogLevelSurface(int level, int cells, int surfaceWidth, int surfaceHeight, float fill,
-                              int needed, int readable, int outside, int overlap, int blocked);
+                              int needed, int readable, int outside, int overlap,
+                              const char* reason, int planReadable);
 
   /**
    * Appends a [TileLayerSplit] line for a layer whose direct draw took long enough to matter,

@@ -181,7 +181,7 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
 
 void TilePerformanceLog::LogLevelSurface(int level, int cells, int surfaceWidth, int surfaceHeight,
                                          float fill, int needed, int readable, int outside,
-                                         int overlap, int blocked) {
+                                         int overlap, const char* reason, int planReadable) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -191,9 +191,9 @@ void TilePerformanceLog::LogLevelSurface(int level, int cells, int surfaceWidth,
   }
   LOGI(
       "[TileLevelSurface] f=%llu lvl=%d cells=%d surf=%dx%d fill=%.0f%% needed=%d readable=%d "
-      "outside=%d overlap=%d blocked=%d",
+      "outside=%d overlap=%d reason=%s plan=%d",
       static_cast<unsigned long long>(frame.index), level, cells, surfaceWidth, surfaceHeight,
-      static_cast<double>(fill), needed, readable, outside, overlap, blocked);
+      static_cast<double>(fill), needed, readable, outside, overlap, reason, planReadable);
 }
 
 void TilePerformanceLog::LogSlowLayerSplit(const char* name, double sourceMs, double contentMs,

@@ -1665,11 +1665,21 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
                                      TileBackdropOffscreen::None, 0, &drawnBounds, &verdict);
           auto unionArea = static_cast<double>(cellsRect.width()) * cellsRect.height();
           auto fill = unionArea > 0.0 ? static_cast<float>(100.0 * sumArea / unionArea) : 0.0f;
+          // The continuous surface supplies what a tile cannot: pixels outside the tile. Only a
+          // layer filter or a 3D context, whose offscreen changes the mapping itself, still needs
+          // a capture.
+          const bool planReadable = verdict.needed && !verdict.outside && !verdict.overlap &&
+                                    (verdict.offscreen == TileBackdropOffscreen::None ||
+                                     verdict.offscreen == TileBackdropOffscreen::Mask ||
+                                     verdict.offscreen == TileBackdropOffscreen::GroupOpacity ||
+                                     verdict.offscreen == TileBackdropOffscreen::BlendMode ||
+                                     verdict.offscreen == TileBackdropOffscreen::BlendSubtree ||
+                                     verdict.offscreen == TileBackdropOffscreen::NoPassThrough);
           TilePerformanceLog::LogLevelSurface(
               coarsest.level, static_cast<int>(cells.size()), FloatCeilToInt(surfaceRect.width()),
               FloatCeilToInt(surfaceRect.height()), fill, verdict.needed ? 1 : 0,
               verdict.readable() ? 1 : 0, verdict.outside ? 1 : 0, verdict.overlap ? 1 : 0,
-              verdict.offscreen != TileBackdropOffscreen::None ? 1 : 0);
+              TileBackdropReasonName(verdict.offscreen), planReadable ? 1 : 0);
         }
         // On a zoom-in the coarsest level is the only content those cells can show this frame, so it
         // is drawn regardless of the budget, the way Figma's mandatory first pass always draws its
@@ -2104,6 +2114,14 @@ bool DisplayList::canReadTileBackdrop(const DrawTask& task) const {
 // Mirrors the order Layer::drawLayer paints a tile in: a layer's Below styles before its children,
 // children in order. Any condition that sends drawing to an offscreen canvas makes the styles below
 // it read something other than the tile.
+const char* DisplayList::TileBackdropReasonName(TileBackdropOffscreen reason) {
+  // Names of TileBackdropOffscreen, in the order the enum declares them.
+  static const char* const ReasonNames[] = {
+      "none",          "perspective", "threeD", "blendMode", "blendSubtree",
+      "noPassThrough", "groupAlpha",  "filter", "mask",      "position"};
+  return ReasonNames[static_cast<int>(reason)];
+}
+
 void DisplayList::collectTileBackdropVerdict(Layer* layer, const Rect& globalRect,
                                              float parentAlpha, float scale,
                                              TileBackdropOffscreen offscreen, int depth,
