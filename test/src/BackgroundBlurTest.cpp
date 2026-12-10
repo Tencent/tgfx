@@ -3950,10 +3950,25 @@ TGFX_TEST(BackgroundBlurTest, LayerDrawUsesSplitFragmentCapture) {
   referenceList.render(referenceSurface.get());
 
   drawSurface->getCanvas()->clear();
-  scene.stage->draw(drawSurface->getCanvas());
+  scene.stage->draw(drawSurface->getCanvas(), 1.0f, BlendMode::SrcOver, referenceList.root());
 
   auto reference = ReadSurfacePixels(referenceSurface.get());
   auto drawn = ReadSurfacePixels(drawSurface.get());
+  EXPECT_GT(CountPixelsDifferentFrom(reference, 0), 1000u);
+  EXPECT_LT(CountDifferentPixelsBeyond(reference, drawn, 2), 100u);
+
+  // Default-target drawing composites in the original 3D context, then maps the projected result
+  // back to the stage's local space.
+  Matrix3D stageInverse = {};
+  ASSERT_TRUE(scene.stage->matrix3D().invert(&stageInverse));
+  referenceSurface->getCanvas()->clear();
+  referenceSurface->getCanvas()->setMatrix(stageInverse.asMatrix());
+  referenceList.root()->draw(referenceSurface->getCanvas());
+  drawSurface->getCanvas()->clear();
+  scene.stage->draw(drawSurface->getCanvas(), 1.0f);
+
+  reference = ReadSurfacePixels(referenceSurface.get());
+  drawn = ReadSurfacePixels(drawSurface.get());
   EXPECT_GT(CountPixelsDifferentFrom(reference, 0), 1000u);
   EXPECT_LT(CountDifferentPixelsBeyond(reference, drawn, 2), 100u);
 }
