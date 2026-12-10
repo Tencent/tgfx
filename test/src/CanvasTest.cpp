@@ -28,6 +28,7 @@
 #include "gpu/ops/RectDrawOp.h"
 #include "gpu/ops/ShapeDrawOp.h"
 #include "gtest/gtest.h"
+#include "layers/MaskContext.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Color.h"
@@ -972,6 +973,242 @@ TGFX_TEST(CanvasTest, ScaleTest) {
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(scaledImage2->type() == Image::Type::Scaled));
   canvas->drawImage(scaledImage2, 150, 100);
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/ScaleTest"));
+}
+
+TGFX_TEST(CanvasTest, PictureMaskPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+
+  // Helper lambda to extract mask path from picture
+  auto getMaskPath = [](const std::shared_ptr<Picture>& picture, Path* maskPath) -> bool {
+    return MaskContext::GetMaskPath(picture, maskPath);
+  };
+
+  // Test 1: Simple rect - should return valid mask path
+  PictureRecorder recorder = {};
+  auto canvas = recorder.beginRecording();
+  Paint paint = {};
+  paint.setColor(Color::White());
+  canvas->drawRect(Rect::MakeXYWH(10.f, 20.f, 80.f, 60.f), paint);
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+
+  Path maskPath = {};
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  EXPECT_EQ(maskPath.getBounds(), Rect::MakeXYWH(10.f, 20.f, 80.f, 60.f));
+
+  // Test 2: RRect - should return valid mask path
+  canvas = recorder.beginRecording();
+  canvas->drawRRect(RRect::MakeRectXY(Rect::MakeWH(100.f, 80.f), 10.f, 10.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  EXPECT_EQ(maskPath.getBounds(), Rect::MakeWH(100.f, 80.f));
+
+  // Test 3: Path - should return valid mask path
+  canvas = recorder.beginRecording();
+  Path circlePath = {};
+  circlePath.addOval(Rect::MakeWH(80.f, 80.f));
+  canvas->drawPath(circlePath, paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  EXPECT_EQ(maskPath.getBounds(), Rect::MakeWH(80.f, 80.f));
+
+  // Test 4: With matrix transformation
+  canvas = recorder.beginRecording();
+  canvas->translate(20.f, 30.f);
+  canvas->drawRect(Rect::MakeWH(50.f, 40.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  EXPECT_EQ(maskPath.getBounds(), Rect::MakeXYWH(20.f, 30.f, 50.f, 40.f));
+
+  // Test 5: With clip - path should be clipped
+  canvas = recorder.beginRecording();
+  canvas->clipRect(Rect::MakeWH(60.f, 60.f));
+  canvas->drawRect(Rect::MakeWH(100.f, 100.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  EXPECT_EQ(maskPath.getBounds(), Rect::MakeWH(60.f, 60.f));
+
+  // Test 6: Semi-transparent color - should NOT return mask path
+  canvas = recorder.beginRecording();
+  paint.setAlpha(0.5f);
+  canvas->drawRect(Rect::MakeWH(100.f, 100.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_FALSE(getMaskPath(picture, &maskPath));
+  paint.setAlpha(1.0f);
+
+  // Test 7: With color filter - should NOT return mask path
+  canvas = recorder.beginRecording();
+  paint.setColorFilter(ColorFilter::Blend(Color::Red(), BlendMode::Multiply));
+  canvas->drawRect(Rect::MakeWH(100.f, 100.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_FALSE(getMaskPath(picture, &maskPath));
+  paint.setColorFilter(nullptr);
+
+  // Test 8: With mask filter - should NOT return mask path
+  canvas = recorder.beginRecording();
+  auto maskShader = Shader::MakeColorShader(Color::White());
+  paint.setMaskFilter(MaskFilter::MakeShader(maskShader));
+  canvas->drawRect(Rect::MakeWH(100.f, 100.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_FALSE(getMaskPath(picture, &maskPath));
+  paint.setMaskFilter(nullptr);
+
+  // Test 9: Draw image - should NOT return mask path
+  canvas = recorder.beginRecording();
+  auto image = MakeImage("resources/apitest/imageReplacement.png");
+  canvas->drawImage(image);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_FALSE(getMaskPath(picture, &maskPath));
+
+  // Test 10: Inverse fill path - should return mask path
+  canvas = recorder.beginRecording();
+  Path inversePath = {};
+  inversePath.addRect(Rect::MakeWH(50.f, 50.f));
+  inversePath.addRect(Rect::MakeLTRB(10.f, 10.f, 60.f, 60.f));
+  inversePath.setFillType(PathFillType::InverseWinding);
+  ASSERT_TRUE(inversePath.isInverseFillType());
+  canvas->drawPath(inversePath, paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+
+  // Test 11: Multiple draws - should combine paths
+  canvas = recorder.beginRecording();
+  canvas->drawRect(Rect::MakeXYWH(0.f, 0.f, 50.f, 50.f), paint);
+  canvas->drawRect(Rect::MakeXYWH(60.f, 60.f, 50.f, 50.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  EXPECT_EQ(maskPath.getBounds(), Rect::MakeWH(110.f, 110.f));
+  // Disjoint draws must keep concatenating: a boolean pass would leave an even-odd result behind
+  // and make every later draw pay for another boolean operation.
+  EXPECT_EQ(maskPath.getFillType(), PathFillType::Winding);
+  int moveCount = 0;
+  for (const auto& segment : maskPath) {
+    if (segment.verb == PathVerb::Move) {
+      moveCount++;
+    }
+  }
+  EXPECT_EQ(moveCount, 2) << "each disjoint draw should contribute its own contour";
+
+  // Test 12: Transparent draw - should abort
+  canvas = recorder.beginRecording();
+  paint.setAlpha(0.5f);
+  canvas->drawRect(Rect::MakeWH(100.f, 100.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_FALSE(getMaskPath(picture, &maskPath));
+
+  // Test 13: With stroke
+  paint.setAlpha(1.0f);
+  canvas = recorder.beginRecording();
+  paint.setStyle(PaintStyle::Stroke);
+  paint.setStroke(Stroke(10.0f));
+  canvas->drawRect(Rect::MakeWH(80.f, 80.f), paint);
+  picture = recorder.finishRecordingAsPicture();
+  EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  EXPECT_EQ(maskPath.getBounds(), Rect::MakeXYWH(-5, -5, 90, 90));
+
+  // Verify by reading pixels - draw the mask path and check pixel coverage
+  paint.reset();
+  paint.setColor(Color::Red());
+  surface->getCanvas()->clear();
+  surface->getCanvas()->drawPath(maskPath, paint);
+
+  Bitmap bitmap = {};
+  bitmap.allocPixels(200, 200);
+  auto pixels = bitmap.lockPixels();
+  ASSERT_TRUE(surface->readPixels(bitmap.info(), pixels));
+  bitmap.unlockPixels();
+
+  // Check that pixel at (2, 2) is red (inside the stroke area, near top-left corner)
+  auto colorStroke = bitmap.getColor(2, 2);
+  EXPECT_EQ(colorStroke, Color::Red());
+
+  // Check that pixel at (40, 40) is transparent (inside the rect, outside the stroke area)
+  auto colorCenter = bitmap.getColor(40, 40);
+  EXPECT_EQ(colorCenter, Color::Transparent());
+
+  // Check that pixel at (100, 100) is transparent (outside the stroke bounds)
+  auto colorOutside = bitmap.getColor(100, 100);
+  EXPECT_EQ(colorOutside, Color::Transparent());
+}
+
+/**
+ * Verifies the complexity guards in MaskContext that protect against runaway PathOp::Union cost
+ * when the source picture is too large or contains very dense paths. All three guards must abort
+ * extraction so callers can fall back to the MaskFilter shader path.
+ */
+TGFX_TEST(CanvasTest, PictureMaskPathComplexAbort) {
+  auto getMaskPath = [](const std::shared_ptr<Picture>& picture, Path* maskPath) -> bool {
+    return MaskContext::GetMaskPath(picture, maskPath);
+  };
+  Paint paint = {};
+  paint.setColor(Color::Black());
+
+  // Guard 1: drawCount budget at the top level. 31 draws exceeds the 30-op cap.
+  {
+    PictureRecorder recorder = {};
+    auto* canvas = recorder.beginRecording();
+    for (int i = 0; i < 31; ++i) {
+      canvas->drawRect(Rect::MakeXYWH(static_cast<float>(i), 0.f, 1.f, 1.f), paint);
+    }
+    auto picture = recorder.finishRecordingAsPicture();
+    ASSERT_TRUE(picture != nullptr);
+    Path maskPath = {};
+    EXPECT_FALSE(getMaskPath(picture, &maskPath));
+  }
+
+  // Guard 2: accumulated-verb circuit breaker. A single drawPath with thousands of segments
+  // stays under the drawCount budget but blows past the projected-verb cap before Union runs.
+  {
+    Path densePath = {};
+    densePath.moveTo(0.f, 0.f);
+    for (int i = 1; i < 4000; ++i) {
+      densePath.lineTo(static_cast<float>(i), static_cast<float>(i & 1));
+    }
+    densePath.close();
+    PictureRecorder recorder = {};
+    auto* canvas = recorder.beginRecording();
+    canvas->drawPath(densePath, paint);
+    auto picture = recorder.finishRecordingAsPicture();
+    ASSERT_TRUE(picture != nullptr);
+    TGFX_PRIVATE_ACCESS(EXPECT_LE(picture->drawCount, 30u));
+    Path maskPath = {};
+    EXPECT_FALSE(getMaskPath(picture, &maskPath));
+  }
+
+  // Guard 3: drawCount budget propagates into nested pictures. A small outer picture that
+  // embeds an oversized inner picture must abort, otherwise the inner replay would bypass the
+  // top-level cap.
+  {
+    PictureRecorder innerRecorder = {};
+    auto* innerCanvas = innerRecorder.beginRecording();
+    for (int i = 0; i < 31; ++i) {
+      innerCanvas->drawRect(Rect::MakeXYWH(static_cast<float>(i), 0.f, 1.f, 1.f), paint);
+    }
+    auto innerPicture = innerRecorder.finishRecordingAsPicture();
+    ASSERT_TRUE(innerPicture != nullptr);
+
+    PictureRecorder outerRecorder = {};
+    auto* outerCanvas = outerRecorder.beginRecording();
+    outerCanvas->drawPicture(innerPicture);
+    auto outerPicture = outerRecorder.finishRecordingAsPicture();
+    ASSERT_TRUE(outerPicture != nullptr);
+    Path maskPath = {};
+    EXPECT_FALSE(getMaskPath(outerPicture, &maskPath));
+  }
+
+  // Sanity: a small simple picture still succeeds, ensuring the new guards don't over-trigger.
+  {
+    PictureRecorder recorder = {};
+    auto* canvas = recorder.beginRecording();
+    canvas->drawRect(Rect::MakeWH(50.f, 50.f), paint);
+    auto picture = recorder.finishRecordingAsPicture();
+    ASSERT_TRUE(picture != nullptr);
+    Path maskPath = {};
+    EXPECT_TRUE(getMaskPath(picture, &maskPath));
+  }
 }
 
 TGFX_TEST(CanvasTest, DrawImage) {

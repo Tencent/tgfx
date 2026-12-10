@@ -287,13 +287,43 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   auto context = surface ? surface->getContext() : nullptr;
   auto maxTextureSize =
       context ? context->gpu()->limits()->maxTextureDimension2D : DefaultMaxTextureSize;
-  auto contentWidth = static_cast<float>(contentImage->width());
-  auto contentHeight = static_cast<float>(contentImage->height());
+  auto fullContentBounds = Rect::MakeWH(static_cast<float>(contentImage->width()),
+                                        static_cast<float>(contentImage->height()));
+  auto tightContentBounds = input.content->getBounds(true);
+  tightContentBounds.roundOut();
+  if (!tightContentBounds.intersect(fullContentBounds) || tightContentBounds.isEmpty()) {
+    return;
+  }
+  auto tightOrigin = Point::Make(tightContentBounds.left, tightContentBounds.top);
+  auto usesTightFrame = tightContentBounds != fullContentBounds;
+  auto effectImage = usesTightFrame ? contentImage->makeSubset(tightContentBounds) : contentImage;
+  if (effectImage == nullptr) {
+    return;
+  }
+  auto contentWidth = static_cast<float>(effectImage->width());
+  auto contentHeight = static_cast<float>(effectImage->height());
   auto origWidth = contentWidth / input.contentScale;
   auto origHeight = contentHeight / input.contentScale;
   auto origBounds = Rect::MakeWH(origWidth, origHeight);
-  if (origBounds.isEmpty()) {
-    return;
+  if (usesTightFrame) {
+    // Glass works in the tight raster's coordinate frame. The content raster remains conservative
+    // so sibling styles share one recording. Crop before filtering so convolution and shader
+    // phases cannot retain the conservative raster's dimensions.
+    bgOffset -= tightOrigin;
+    auto normalizedBgRect = Rect::MakeWH(contentWidth, contentHeight);
+    auto normalizedBgSubset = normalizedBgRect;
+    normalizedBgSubset.offset(-bgOffset.x, -bgOffset.y);
+    normalizedBgSubset.roundOut();
+    if (!normalizedBgSubset.intersect(Rect::MakeWH(static_cast<float>(bgImage->width()),
+                                                   static_cast<float>(bgImage->height())))) {
+      return;
+    }
+    auto normalizedBgImage = bgImage->makeSubset(normalizedBgSubset);
+    if (normalizedBgImage == nullptr) {
+      return;
+    }
+    bgImage = std::move(normalizedBgImage);
+    bgOffset += Point::Make(normalizedBgSubset.left, normalizedBgSubset.top);
   }
   auto shapeInfo = DetectGlassShape(input);
   bool edgeLightEnabled = input.contentScale > EdgeLightMinContentScale;
@@ -306,6 +336,9 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   float frostDownscale = 1.0f;
   auto evaluationLimit = std::min(static_cast<float>(maxTextureSize), MaxBackgroundSize);
   auto clipBounds = GetClipBounds(canvas);
+  if (clipBounds.has_value()) {
+    clipBounds->offset(-tightOrigin.x, -tightOrigin.y);
+  }
 
   // Frost and refraction have bounded sampling radii, so evaluate against the visible clip
   // whenever it is known; subsets exceeding the texture limit fall back to the full background.
@@ -410,7 +443,6 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
     scaleRatioX *= bgScaleX;
     scaleRatioY *= bgScaleY;
   }
-
   std::shared_ptr<Image> processedBg = bgImage;
   Point processedOffset = bgOffset;
   auto blurFilter = getFrostFilter(input.contentScale * scaleRatioX);
@@ -612,7 +644,7 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
       // The UDF distance field is computed from the content image directly: its alpha is the
       // layer's geometry as a hard mask, so only image shaders keep transparent holes.
       GlassUDFRequest maskRequest = {};
-      maskRequest.source = contentImage;
+      maskRequest.source = effectImage;
       maskRequest.coreWidth = udfWidth;
       maskRequest.coreHeight = udfHeight;
       maskRequest.textureRect = fineTextureRect;
@@ -624,7 +656,7 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
       }
       GlassUDFRequest edgeMaskRequest = {};
       if (enableEdgeLighting) {
-        edgeMaskRequest.source = contentImage;
+        edgeMaskRequest.source = effectImage;
         edgeMaskRequest.coreWidth = edgeCoreWidth;
         edgeMaskRequest.coreHeight = edgeCoreHeight;
         edgeMaskRequest.textureRect = edgeTextureRect;
@@ -654,6 +686,8 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   float finalOffsetY = processedOffset.y / scaleRatioY;
   float finalScaleX = 1.0f / scaleRatioX;
   float finalScaleY = 1.0f / scaleRatioY;
+  finalOffsetX += tightOrigin.x;
+  finalOffsetY += tightOrigin.y;
 
   Paint paint = {};
   paint.setBlendMode(blendMode);
@@ -671,9 +705,9 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
     if (filteredBg != nullptr) {
       // The filtered image's origin sits at filterOffset within the background image, so the
       // shader matrix translates by the combined offset.
-      auto filteredMatrix =
-          Matrix::MakeAll(finalScaleX, 0.0f, (processedOffset.x + filterOffset.x) / scaleRatioX,
-                          0.0f, finalScaleY, (processedOffset.y + filterOffset.y) / scaleRatioY);
+      auto filteredMatrix = Matrix::MakeAll(
+          finalScaleX, 0.0f, (processedOffset.x + filterOffset.x) / scaleRatioX + tightOrigin.x,
+          0.0f, finalScaleY, (processedOffset.y + filterOffset.y) / scaleRatioY + tightOrigin.y);
       auto imageShader =
           Shader::MakeImageShader(std::move(filteredBg), TileMode::Decal, TileMode::Decal,
                                   SamplingOptions(FilterMode::Linear));
@@ -690,7 +724,7 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   if (shapeInfo.type != GlassShapeType::AlphaMask) {
     // SDF path: draw through the vector shape (RRect) so the glass effect is clipped to the
     // layer's analytical outline. Scale layer-local coordinates to content pixel space, then
-    // subtract contentOffset because the content image is cropped to its tight bounds.
+    // subtract contentOffset because the canvas is in the conservative content raster's frame.
     auto drawRRect = shapeInfo.shapeRRect;
     drawRRect.scale(input.contentScale, input.contentScale);
     drawRRect.offset(-contentOffset.x, -contentOffset.y);

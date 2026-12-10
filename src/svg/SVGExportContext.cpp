@@ -26,6 +26,7 @@
 #include "core/codecs/png/PngCodec.h"
 #include "core/filters/GaussianBlurImageFilter.h"
 #include "core/filters/ShaderMaskFilter.h"
+#include "core/filters/TextureImageFilter.h"
 #include "core/images/CodecImage.h"
 #include "core/images/FilterImage.h"
 #include "core/images/PictureImage.h"
@@ -56,6 +57,7 @@
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/TileMode.h"
 #include "tgfx/gpu/Context.h"
+#include "tgfx/gpu/GPU.h"
 #include "tgfx/svg/SVGExporter.h"
 #include "tgfx/svg/SVGPathParser.h"
 
@@ -101,6 +103,21 @@ static const PictureImage* GetContentPictureImage(const MaskFilter* maskFilter,
     return static_cast<const PictureImage*>(image.get());
   }
   return nullptr;
+}
+
+static Matrix GetFilterContentMatrix(const std::shared_ptr<Image>& source, const Rect& filterBounds,
+                                     const Matrix& matrix) {
+  // Filter images carry their outset bounds; translate the source back to its original position
+  // inside those bounds.
+  auto sourceBounds =
+      Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height()));
+  auto outer = Point::Make((filterBounds.width() - sourceBounds.width()) / 2,
+                           (filterBounds.height() - sourceBounds.height()) / 2);
+  auto offset = Point::Make(filterBounds.centerX() - sourceBounds.centerX(),
+                            filterBounds.centerY() - sourceBounds.centerY());
+  auto contentMatrix = matrix;
+  contentMatrix.preTranslate(outer.x - offset.x, outer.y - offset.y);
+  return contentMatrix;
 }
 
 SVGExportContext::SVGExportContext(Context* context, const Rect& viewBox,
@@ -282,28 +299,23 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
                                  brush.color.alpha);
       return;
     }
-    auto modifyImage = ConvertImageColorSpace(image, context, _targetColorSpace, _assignColorSpace,
-                                              _pendingImages);
-    if (modifyImage == nullptr) {
-      // The registered readback holds the converted full-size pixels, matching the geometry below.
-      applyClip(clip, matrix.mapRect(Rect::MakeWH(image->width(), image->height())));
-      exportPendingImage(_pendingImages->back().token, image->width(), image->height(), matrix,
-                         brush);
-      return;
-    }
-    auto pendingCount = _pendingImages->size();
-    Bitmap bitmap = ImageExportToBitmap(context, modifyImage, _pendingImages);
-    if (!bitmap.isEmpty()) {
-      applyClip(clip, matrix.mapRect(Rect::MakeWH(image->width(), image->height())));
-      exportPixmap(Pixmap(bitmap), matrix, brush);
-    } else if (_pendingImages->size() > pendingCount) {
-      applyClip(clip, matrix.mapRect(Rect::MakeWH(image->width(), image->height())));
-      exportPendingImage(_pendingImages->back().token, modifyImage->width(), modifyImage->height(),
-                         matrix, brush);
-    }
+    exportImageAsRaster(image, matrix, clip, brush);
   } else if (type == Types::ImageType::Filter) {
     const auto filterImage = static_cast<const FilterImage*>(image.get());
     auto filter = filterImage->filter;
+
+    if (ContainsTextureImageFilter(filter) && !IsUniformPositiveScaleTranslate(matrix)) {
+      if (exportTextureAsRaster(image, matrix, clip, brush)) {
+        return;
+      }
+      LOGE("SVGExportContext: failed to rasterize texture image filter.");
+      clipGroupElement = nullptr;
+      currentClipPath = {};
+      drawImage(filterImage->source, sampling,
+                GetFilterContentMatrix(filterImage->source, filterImage->bounds, matrix), clip,
+                brush);
+      return;
+    }
 
     // BackgroundBlurStyle lowers to (BlendMode::Src + FilterImage<Blur> + ShaderMaskFilter).
     // Output as <foreignObject> with backdrop-filter:blur() for native SVG backdrop blur.
@@ -393,20 +405,16 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
       // Fall through to the default FilterImage rasterization path.
     }
 
-    auto bound = Rect::MakeWH(filterImage->source->width(), filterImage->source->height());
+    auto bound = Rect::MakeWH(static_cast<float>(filterImage->source->width()),
+                              static_cast<float>(filterImage->source->height()));
     auto filtBound = filterImage->bounds;
-    auto outer = Point::Make((filtBound.width() - bound.width()) / 2,
-                             (filtBound.height() - bound.height()) / 2);
-    auto offset =
-        Point::Make((filtBound.centerX() - bound.centerX()), filtBound.centerY() - bound.centerY());
-    // Source is drawn with the matrix preTranslated by (outer - offset) below (see innerMatrix).
+    // Source is drawn with the matrix preTranslated by (outer - offset) below (see contentMatrix).
     // The filter region must follow the same matrix to stay aligned in user space; using the raw
     // `matrix` here would place the <filter> region at the pre-compensation location while the
     // content renders at the compensated location, leaving the filter region clipped on one side
     // (cutting off the blur halo) and extending into empty sandbox space on the other (creating
     // hard-edged banding from the implicit source edge at the sandbox boundary).
-    auto contentMatrix = matrix;
-    contentMatrix.preTranslate(outer.x - offset.x, outer.y - offset.y);
+    auto contentMatrix = GetFilterContentMatrix(filterImage->source, filtBound, matrix);
 
     Resources resources;
     std::vector<std::string> filterIDs;
@@ -420,7 +428,7 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
       }
     }
     auto clipPath = clip.getClipPath();
-    bool needsClip = !clipPath.isEmpty() && !clipPath.contains(contentMatrix.mapRect(bound));
+    bool needsClip = !clipPath.isEmpty() && !clipPath.contains(contentMatrix.mapRect(filtBound));
     // Close any active clip group from prior draws BEFORE emitting our own <clipPath> resource
     // and brush <g>. Otherwise the <clipPath> definition would be nested inside the stale wrapper
     // and the new <g> would sit at the wrong XML depth. On exit, leave both members cleared so
@@ -480,8 +488,8 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
       // writing it as the group's transform) keeps the source-local offset correctly oriented
       // under any rotation/scale in the layer matrix, matching the raster pipeline in
       // Canvas::drawLayer (which uses drawMatrix.preTranslate(filterOffset)).
-      drawImage(filterImage->source, sampling, contentMatrix, needsClip ? ClipStack{} : clip,
-                innerBrush);
+      drawImage(filterImage->source, sampling, contentMatrix,
+                filterIDs.empty() ? clip : ClipStack{}, innerBrush);
       groupElements.clear();
       clipGroupElement = nullptr;
       currentClipPath = {};
@@ -501,22 +509,7 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
     }
     drawImage(subsetImage->source, sampling, matrix, clip, brush);
   } else {
-    auto modifyImage = ConvertImageColorSpace(image, context, _targetColorSpace, _assignColorSpace,
-                                              _pendingImages);
-    if (modifyImage == nullptr) {
-      // The registered readback holds the converted full-size pixels, matching the geometry below.
-      exportPendingImage(_pendingImages->back().token, image->width(), image->height(), matrix,
-                         brush);
-      return;
-    }
-    auto pendingCount = _pendingImages->size();
-    Bitmap bitmap = ImageExportToBitmap(context, modifyImage, _pendingImages);
-    if (!bitmap.isEmpty()) {
-      exportPixmap(Pixmap(bitmap), matrix, brush);
-    } else if (_pendingImages->size() > pendingCount) {
-      exportPendingImage(_pendingImages->back().token, modifyImage->width(), modifyImage->height(),
-                         matrix, brush);
-    }
+    exportImageAsRaster(image, matrix, clip, brush);
   }
 }
 
@@ -532,8 +525,10 @@ void SVGExportContext::drawImageRect(std::shared_ptr<Image> image, const Rect& s
   dstClip.addRect(dstRect);
   dstClip.transform(matrix);
   auto outerClipPath = clip.getClipPath();
-  if (!outerClipPath.isEmpty()) {
-    dstClip.addPath(outerClipPath, PathOp::Intersect);
+  if (!outerClipPath.isEmpty() && !dstClip.addPath(outerClipPath, PathOp::Intersect)) {
+    // A failed Intersect leaves the destination rectangle behind, which is the unclipped image.
+    // That is the one answer that widens what gets drawn, so drop the drawing instead.
+    return;
   }
   if (dstClip.isEmpty()) {
     return;
@@ -802,20 +797,22 @@ std::vector<std::unique_ptr<ElementWriter>> SVGExportContext::buildFilterGroupEl
     const std::string& clipID, const std::string& maskID, const std::string& blendStyle,
     float alpha) {
   std::vector<std::unique_ptr<ElementWriter>> groupElements;
-  if (filterIDs.size() > 1) {
-    auto outermost = std::make_unique<ElementWriter>("g", xmlWriter, resourceBucket.get());
-    ApplyGroupAttributes(outermost.get(), clipID, "url(#" + filterIDs.back() + ")", maskID,
-                         blendStyle, alpha);
-    groupElements.push_back(std::move(outermost));
-    for (size_t i = filterIDs.size() - 1; i > 0; --i) {
-      auto inner = std::make_unique<ElementWriter>("g", xmlWriter, resourceBucket.get());
-      inner->addAttribute("filter", "url(#" + filterIDs[i - 1] + ")");
-      groupElements.push_back(std::move(inner));
-    }
+  if (filterIDs.empty()) {
+    auto group = std::make_unique<ElementWriter>("g", xmlWriter, resourceBucket.get());
+    ApplyGroupAttributes(group.get(), clipID, singleFilterRef, maskID, blendStyle, alpha);
+    groupElements.push_back(std::move(group));
   } else {
-    auto groupElement = std::make_unique<ElementWriter>("g", xmlWriter, resourceBucket.get());
-    ApplyGroupAttributes(groupElement.get(), clipID, singleFilterRef, maskID, blendStyle, alpha);
-    groupElements.push_back(std::move(groupElement));
+    for (size_t i = filterIDs.size(); i > 0; --i) {
+      const auto& filterID = filterIDs[i - 1];
+      auto group = std::make_unique<ElementWriter>("g", xmlWriter, resourceBucket.get());
+      if (i == filterIDs.size()) {
+        ApplyGroupAttributes(group.get(), clipID, "url(#" + filterID + ")", maskID, blendStyle,
+                             alpha);
+      } else {
+        group->addAttribute("filter", "url(#" + filterID + ")");
+      }
+      groupElements.push_back(std::move(group));
+    }
   }
   return groupElements;
 }
@@ -824,8 +821,38 @@ void SVGExportContext::drawLayer(std::shared_ptr<Picture> picture,
                                  std::shared_ptr<ImageFilter> imageFilter, const Matrix& matrix,
                                  const ClipStack& clip, const Brush& brush) {
   DEBUG_ASSERT(picture != nullptr);
-  std::vector<std::string> filterIDs;
   auto pictureBounds = picture->getBounds();
+  if (ContainsTextureImageFilter(imageFilter)) {
+    pictureBounds.roundOut();
+  }
+  if (ContainsTextureImageFilter(imageFilter) && !IsUniformPositiveScaleTranslate(matrix)) {
+    if (!pictureBounds.isEmpty()) {
+      auto imageMatrix = Matrix::MakeTrans(-pictureBounds.left, -pictureBounds.top);
+      auto image = Image::MakeFrom(picture, FloatSaturateToInt(pictureBounds.width()),
+                                   FloatSaturateToInt(pictureBounds.height()), &imageMatrix,
+                                   _targetColorSpace);
+      if (image != nullptr) {
+        Point filterOffset = {};
+        auto filtered = image->makeWithFilter(imageFilter, &filterOffset);
+        if (filtered != nullptr) {
+          auto drawMatrix = matrix;
+          drawMatrix.preTranslate(pictureBounds.left + filterOffset.x,
+                                  pictureBounds.top + filterOffset.y);
+          if (exportTextureAsRaster(filtered, drawMatrix, clip, brush)) {
+            return;
+          }
+        }
+      }
+    }
+    if (!pictureBounds.isEmpty()) {
+      LOGE("SVGExportContext: failed to rasterize texture image filter.");
+    }
+    clipGroupElement = nullptr;
+    currentClipPath = {};
+    drawLayer(picture, nullptr, matrix, clip, brush);
+    return;
+  }
+  std::vector<std::string> filterIDs;
   if (imageFilter) {
     ElementWriter defs("defs", xmlWriter, resourceBucket.get(), _targetColorSpace,
                        _assignColorSpace);
@@ -833,7 +860,8 @@ void SVGExportContext::drawLayer(std::shared_ptr<Picture> picture,
                                          _pendingImages);
   }
   auto clipPath = clip.getClipPath();
-  auto bounds = matrix.mapRect(pictureBounds);
+  auto bounds =
+      matrix.mapRect(imageFilter ? imageFilter->filterBounds(pictureBounds) : pictureBounds);
   bool needsClip = !clipPath.isEmpty() && !clipPath.contains(bounds);
   std::string clipID;
   if (needsClip) {
@@ -857,7 +885,8 @@ void SVGExportContext::drawLayer(std::shared_ptr<Picture> picture,
     }
     auto groupElements = buildFilterGroupElements(
         filterIDs, singleFilterRef, needsClip ? clipID : "", "", blendStyle, brush.color.alpha);
-    picture->playback(this, matrix, needsClip ? ClipStack{} : clip);
+    auto contentMatrix = matrix;
+    picture->playback(this, contentMatrix, filterIDs.empty() ? clip : ClipStack{});
     groupElements.clear();
     clipGroupElement = nullptr;
     currentClipPath = {};
@@ -988,6 +1017,77 @@ Bitmap SVGExportContext::ImageExportToBitmap(Context* context, const std::shared
   readback->unlockPixels(context);
   bitmap.unlockPixels();
   return bitmap;
+}
+
+bool SVGExportContext::exportTextureAsRaster(const std::shared_ptr<Image>& image,
+                                             const Matrix& matrix, const ClipStack& clip,
+                                             const Brush& brush) {
+  Matrix inverse = {};
+  if (!matrix.invert(&inverse)) {
+    return false;
+  }
+  auto visibleBounds = viewBox;
+  auto clipPath = clip.getClipPath();
+  if (!clipPath.isEmpty() && !visibleBounds.intersect(clipPath.getBounds())) {
+    return true;
+  }
+  auto imageBounds = Rect::MakeWH(image->width(), image->height());
+  if (!imageBounds.intersect(inverse.mapRect(visibleBounds))) {
+    return true;
+  }
+  imageBounds.roundOut();
+  // Subset the filtered output, keeping the full source and anchor for reverse sampling.
+  // Tile only the readback; cropping the input would change displacement near tile edges.
+  auto tileSize = context->gpu()->limits()->maxTextureDimension2D;
+  for (float y = imageBounds.top; y < imageBounds.bottom;) {
+    auto bottom = std::min(y + static_cast<float>(tileSize), imageBounds.bottom);
+    for (float x = imageBounds.left; x < imageBounds.right;) {
+      auto right = std::min(x + static_cast<float>(tileSize), imageBounds.right);
+      auto tile = image->makeSubset(Rect::MakeLTRB(x, y, right, bottom));
+      auto tileMatrix = matrix;
+      tileMatrix.preTranslate(x, y);
+      if (tile == nullptr ||
+          !exportImageAsRaster(tile, tileMatrix, clip,
+                               brush.makeWithMatrix(Matrix::MakeTrans(-x, -y)))) {
+        return false;
+      }
+      x = right;
+    }
+    y = bottom;
+  }
+  return true;
+}
+
+bool SVGExportContext::exportImageAsRaster(const std::shared_ptr<Image>& image,
+                                           const Matrix& matrix, const ClipStack& clip,
+                                           const Brush& brush) {
+  auto pendingCount = _pendingImages == nullptr ? 0u : _pendingImages->size();
+  auto modifyImage =
+      ConvertImageColorSpace(image, context, _targetColorSpace, _assignColorSpace, _pendingImages);
+  if (modifyImage == nullptr) {
+    // The registered readback holds the converted full-size pixels, so its geometry uses the
+    // original image dimensions.
+    if (_pendingImages != nullptr && _pendingImages->size() > pendingCount) {
+      applyClip(clip, matrix.mapRect(Rect::MakeWH(image->width(), image->height())));
+      exportPendingImage(_pendingImages->back().token, image->width(), image->height(), matrix,
+                         brush);
+      return true;
+    }
+    return false;
+  }
+  Bitmap bitmap = ImageExportToBitmap(context, modifyImage, _pendingImages);
+  if (!bitmap.isEmpty()) {
+    applyClip(clip, matrix.mapRect(Rect::MakeWH(modifyImage->width(), modifyImage->height())));
+    exportPixmap(Pixmap(bitmap), matrix, brush);
+    return true;
+  }
+  if (_pendingImages != nullptr && _pendingImages->size() > pendingCount) {
+    applyClip(clip, matrix.mapRect(Rect::MakeWH(modifyImage->width(), modifyImage->height())));
+    exportPendingImage(_pendingImages->back().token, modifyImage->width(), modifyImage->height(),
+                       matrix, brush);
+    return true;
+  }
+  return false;
 }
 
 std::shared_ptr<Data> SVGExportContext::ImageToEncodedData(const std::shared_ptr<Image>& image) {

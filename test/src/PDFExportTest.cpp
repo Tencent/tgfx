@@ -18,15 +18,21 @@
 
 #include <hb-subset.h>
 #include <hb.h>
+#include <cstdint>
 #include <cstring>
+#include <sstream>
+#include <vector>
 #include "base/TGFXTest.h"
 #include "core/utils/MD5.h"
 #include "pdf/PDFDocumentImpl.h"
+#include "pdf/PDFFont.h"
 #include "pdf/PDFTypes.h"
 #include "tgfx/core/Color.h"
+#include "tgfx/core/CustomTypeface.h"
 #include "tgfx/core/Font.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageFilter.h"
+#include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Picture.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -42,6 +48,7 @@
 #include "tgfx/core/Typeface.h"
 #include "tgfx/core/WriteStream.h"
 #include "tgfx/layers/DisplayList.h"
+#include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/ShapeStyle.h"
 #include "tgfx/layers/TextLayer.h"
@@ -49,6 +56,7 @@
 #include "tgfx/layers/filters/DropShadowFilter.h"
 #include "tgfx/layers/filters/InnerShadowFilter.h"
 #include "tgfx/layers/filters/NoiseFilter.h"
+#include "tgfx/layers/filters/TextureFilter.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
@@ -1376,16 +1384,21 @@ EmittedStream RunPDFStreamOut(const std::string& input,
   return EmittedStream{};
 }
 
-// Searches `bytes` for the byte sequence `needle` and returns its start offset, or
+// Searches [`start`, `end`) in `bytes` for `needle` and returns its start offset, or
 // std::string::npos if not found.
-size_t IndexOf(const std::shared_ptr<Data>& bytes, const char* needle) {
+size_t IndexOf(const std::shared_ptr<Data>& bytes, const char* needle, size_t start = 0,
+               size_t end = std::string::npos) {
   size_t needleSize = std::strlen(needle);
-  if (bytes == nullptr || needleSize == 0 || bytes->size() < needleSize) {
+  if (bytes == nullptr || needleSize == 0 || start > bytes->size()) {
     return std::string::npos;
   }
   const auto* base = static_cast<const uint8_t*>(bytes->data());
   size_t size = bytes->size();
-  for (size_t i = 0; i + needleSize <= size; ++i) {
+  size_t limit = end < size ? end : size;
+  if (limit < start || limit - start < needleSize) {
+    return std::string::npos;
+  }
+  for (size_t i = start; i + needleSize <= limit; ++i) {
     if (memcmp(base + i, needle, needleSize) == 0) {
       return i;
     }
@@ -1407,6 +1420,51 @@ size_t ParseUnsigned(const std::shared_ptr<Data>& bytes, size_t offset, size_t* 
   }
   *consumed = i - offset;
   return value;
+}
+
+bool ReadDictionaryUnsigned(const std::shared_ptr<Data>& bytes, size_t start, size_t end,
+                            const char* key, size_t* value) {
+  auto at = IndexOf(bytes, key, start, end);
+  if (at == std::string::npos) {
+    return false;
+  }
+  size_t consumed = 0;
+  *value = ParseUnsigned(bytes, at + std::strlen(key), &consumed);
+  return consumed > 0;
+}
+
+// Reads an image payload from the single-layer PDFs exported below with compression disabled.
+std::vector<uint8_t> ReadPDFImage(const std::shared_ptr<Data>& bytes, const char* colorSpace,
+                                  size_t* width, size_t* height) {
+  static constexpr auto imageSubtype = "/Subtype /Image";
+  size_t search = 0;
+  while ((search = IndexOf(bytes, imageSubtype, search)) != std::string::npos) {
+    size_t dictionaryStart = 0;
+    size_t scan = 0;
+    size_t candidate = 0;
+    while ((candidate = IndexOf(bytes, "<<", scan, search)) != std::string::npos) {
+      dictionaryStart = candidate;
+      scan = candidate + 2;
+    }
+    auto dictionaryEnd = IndexOf(bytes, ">>", search);
+    if (dictionaryEnd != std::string::npos &&
+        IndexOf(bytes, colorSpace, dictionaryStart, dictionaryEnd) != std::string::npos) {
+      size_t length = 0;
+      if (!ReadDictionaryUnsigned(bytes, dictionaryStart, dictionaryEnd, "/Width ", width) ||
+          !ReadDictionaryUnsigned(bytes, dictionaryStart, dictionaryEnd, "/Height ", height) ||
+          !ReadDictionaryUnsigned(bytes, dictionaryStart, dictionaryEnd, "/Length ", &length)) {
+        break;
+      }
+      auto stream = IndexOf(bytes, "stream\n", dictionaryEnd);
+      if (stream == std::string::npos || stream + 7 + length > bytes->size()) {
+        break;
+      }
+      auto begin = static_cast<const uint8_t*>(bytes->data()) + stream + 7;
+      return {begin, begin + length};
+    }
+    search += std::strlen(imageSubtype);
+  }
+  return {};
 }
 
 // Reads "/Length <N>" from the emitted bytes and returns N. Fails the current test if the entry
@@ -1651,6 +1709,154 @@ TGFX_TEST(PDFExportTest, NoiseEffects) {
   surface->getCanvas()->translate(-bounds.left + 50.f, -bounds.top + 50.f);
   root->draw(surface->getCanvas());
   EXPECT_TRUE(Baseline::Compare(surface, "PDFExportTest/NoiseEffects"));
+}
+
+TGFX_TEST(PDFExportTest, TextureFilterLayerExport) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  constexpr int ImageWidth = 120;
+  constexpr int ImageHeight = 90;
+  std::vector<uint8_t> pixels(ImageWidth * ImageHeight * 4);
+  for (int y = 0; y < ImageHeight; ++y) {
+    for (int x = 0; x < ImageWidth; ++x) {
+      auto offset = (static_cast<size_t>(y) * ImageWidth + static_cast<size_t>(x)) * 4;
+      auto isRed = ((x / 12) + (y / 12)) % 2 == 0;
+      pixels[offset] = isRed ? 235 : 20;
+      pixels[offset + 1] = isRed ? 45 : 75;
+      pixels[offset + 2] = isRed ? 25 : 225;
+      pixels[offset + 3] = 255;
+    }
+  }
+  auto imageInfo =
+      ImageInfo::Make(ImageWidth, ImageHeight, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  auto image = Image::MakeFrom(imageInfo, Data::MakeWithCopy(pixels.data(), pixels.size()));
+  ASSERT_TRUE(image != nullptr);
+
+  auto renderPDF = [&](const std::shared_ptr<Layer>& content) {
+    auto PDFStream = MemoryWriteStream::Make();
+    PDFMetadata metadata;
+    metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+    auto document = PDFDocument::Make(PDFStream, context, metadata);
+    auto canvas = document->beginPage(400.0f, 320.0f);
+    canvas->clipRect(Rect::MakeWH(400.0f, 320.0f));
+    content->draw(canvas);
+    document->endPage();
+    document->close();
+    PDFStream->flush();
+    return PDFStream->readData();
+  };
+
+  auto makeImageLayer = [&](bool textured, bool preserveInputAlpha = false) {
+    auto content = Layer::Make();
+    auto layer = ImageLayer::Make();
+    layer->setImage(image);
+    layer->setMatrix(Matrix::MakeTrans(40.0f, 30.0f));
+    if (textured) {
+      layer->setFilters({TextureFilter::Make(16.0f, 12.0f, 8.0f, 3491, preserveInputAlpha)});
+    }
+    content->addChild(layer);
+    return content;
+  };
+
+  auto originalData = renderPDF(makeImageLayer(false));
+  ASSERT_TRUE(originalData != nullptr);
+  for (bool preserveInputAlpha : {false, true}) {
+    SCOPED_TRACE(preserveInputAlpha);
+    auto texturedData = renderPDF(makeImageLayer(true, preserveInputAlpha));
+    ASSERT_TRUE(texturedData != nullptr);
+
+    size_t originalWidth = 0;
+    size_t originalHeight = 0;
+    auto original =
+        ReadPDFImage(originalData, "/ColorSpace /DeviceRGB", &originalWidth, &originalHeight);
+    size_t texturedWidth = 0;
+    size_t texturedHeight = 0;
+    auto textured =
+        ReadPDFImage(texturedData, "/ColorSpace /DeviceRGB", &texturedWidth, &texturedHeight);
+    ASSERT_EQ(originalWidth, static_cast<size_t>(ImageWidth));
+    ASSERT_EQ(originalHeight, static_cast<size_t>(ImageHeight));
+    ASSERT_EQ(original.size(), originalWidth * originalHeight * 3);
+    if (preserveInputAlpha) {
+      ASSERT_EQ(texturedWidth, originalWidth);
+      ASSERT_EQ(texturedHeight, originalHeight);
+    } else {
+      ASSERT_GT(texturedWidth, originalWidth);
+      ASSERT_GT(texturedHeight, originalHeight);
+    }
+    ASSERT_EQ(textured.size(), texturedWidth * texturedHeight * 3);
+
+    // The filter bounds are symmetric around the source. Compare the displaced center against the
+    // original image with the same content, rather than treating any non-empty image as success.
+    auto insetX = static_cast<size_t>((texturedWidth - originalWidth) / 2);
+    auto insetY = static_cast<size_t>((texturedHeight - originalHeight) / 2);
+    uint64_t originalChannelSum[3] = {};
+    uint64_t texturedChannelSum[3] = {};
+    uint64_t totalDifference = 0;
+    size_t changedPixels = 0;
+    int maximumDifference = 0;
+    for (size_t y = 0; y < originalHeight; ++y) {
+      for (size_t x = 0; x < originalWidth; ++x) {
+        auto originalOffset = (y * originalWidth + x) * 3;
+        auto texturedOffset = ((y + insetY) * texturedWidth + x + insetX) * 3;
+        int pixelDifference = 0;
+        for (size_t channel = 0; channel < 3; ++channel) {
+          auto originalValue = original[originalOffset + channel];
+          auto texturedValue = textured[texturedOffset + channel];
+          originalChannelSum[channel] += originalValue;
+          texturedChannelSum[channel] += texturedValue;
+          auto difference = static_cast<int>(originalValue) - static_cast<int>(texturedValue);
+          if (difference < 0) {
+            difference = -difference;
+          }
+          pixelDifference = difference > pixelDifference ? difference : pixelDifference;
+          totalDifference += static_cast<uint64_t>(difference);
+        }
+        if (pixelDifference > 32) {
+          ++changedPixels;
+        }
+        maximumDifference =
+            pixelDifference > maximumDifference ? pixelDifference : maximumDifference;
+      }
+    }
+    auto pixelCount = originalWidth * originalHeight;
+    EXPECT_GT(maximumDifference, 64);
+    EXPECT_GT(changedPixels * 10, pixelCount);
+    EXPECT_GT(totalDifference, pixelCount * 3 * 4);
+    for (size_t channel = 0; channel < 3; ++channel) {
+      auto originalMean = originalChannelSum[channel] / pixelCount;
+      auto texturedMean = texturedChannelSum[channel] / pixelCount;
+      EXPECT_LT(
+          originalMean > texturedMean ? originalMean - texturedMean : texturedMean - originalMean,
+          12u);
+    }
+  }
+
+  auto oversizedContent = Layer::Make();
+  auto oversizedLayer = ShapeLayer::Make();
+  Path oversizedPath = {};
+  oversizedPath.addRect(Rect::MakeXYWH(40.0f, 30.0f, 40000.0f, 90.0f));
+  oversizedLayer->setPath(oversizedPath);
+  oversizedLayer->setFillStyle(ShapeStyle::Make(Color::Blue()));
+  oversizedLayer->setFilters({TextureFilter::Make(16.0f, 12.0f, 8.0f, 3491, false)});
+  oversizedContent->addChild(oversizedLayer);
+  auto oversizedData = renderPDF(oversizedContent);
+  ASSERT_TRUE(oversizedData != nullptr);
+  size_t oversizedWidth = 0;
+  size_t oversizedHeight = 0;
+  auto oversizedRGB =
+      ReadPDFImage(oversizedData, "/ColorSpace /DeviceRGB", &oversizedWidth, &oversizedHeight);
+  EXPECT_GT(oversizedWidth, 0u);
+  // Layer recording retains the reverse-sampling halo before filtering. Its output may extend
+  // by one more forward halo; the PDF clip still limits the visible result to the page.
+  auto page = Rect::MakeWH(400.0f, 320.0f);
+  auto filter = oversizedLayer->filters().front();
+  auto sampleBounds = filter->filterBounds(page, 1.0f, MapDirection::Reverse);
+  auto outputBounds = filter->filterBounds(sampleBounds, 1.0f);
+  EXPECT_LE(oversizedWidth, static_cast<size_t>(outputBounds.width()));
+  EXPECT_LE(oversizedHeight, static_cast<size_t>(outputBounds.height()));
+  EXPECT_EQ(oversizedRGB.size(), oversizedWidth * oversizedHeight * 3);
 }
 
 TGFX_TEST(PDFExportTest, TextLayerStyleAlignment) {
@@ -1977,6 +2183,92 @@ TGFX_TEST(PDFExportTest, ShapeNoiseStyle) {
   surface->getCanvas()->translate(-bounds.left + 50.f, -bounds.top + 50.f);
   root->draw(surface->getCanvas());
   EXPECT_TRUE(Baseline::Compare(surface, "PDFExportTest/ShapeNoiseStyle"));
+}
+
+namespace {
+
+static Path ExportRuleTestRing(PathFillType rule) {
+  Path path = {};
+  path.addRect(Rect::MakeLTRB(0.0f, 0.0f, 100.0f, 100.0f));
+  path.addRect(Rect::MakeLTRB(20.0f, 20.0f, 80.0f, 80.0f));
+  path.setFillType(rule);
+  return path;
+}
+
+static std::string ReadTestCharProc(const std::string& pdf, const std::string& glyphName) {
+  auto dictionary = pdf.find("/CharProcs");
+  if (dictionary == std::string::npos) {
+    return {};
+  }
+  auto reference = pdf.find("/" + glyphName + " ", dictionary);
+  if (reference == std::string::npos) {
+    return {};
+  }
+  std::istringstream input(pdf.substr(reference + glyphName.size() + 2));
+  int object = 0;
+  if (!(input >> object) || object <= 0) {
+    return {};
+  }
+  auto objectStart = pdf.find("\n" + std::to_string(object) + " 0 obj");
+  if (objectStart == std::string::npos) {
+    return {};
+  }
+  auto objectEnd = pdf.find("endobj", objectStart);
+  auto streamStart = pdf.find("stream\n", objectStart);
+  auto streamEnd = pdf.find("endstream", streamStart);
+  if (objectEnd == std::string::npos || streamStart == std::string::npos ||
+      streamEnd == std::string::npos || streamEnd > objectEnd) {
+    return {};
+  }
+  return pdf.substr(streamStart + 7, streamEnd - streamStart - 7);
+}
+
+}  // namespace
+
+TGFX_TEST(PDFExportTest, Type3CharProcUsesActualGlyphFillRule) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  PathTypefaceBuilder builder(100);
+  ASSERT_NE(builder.addGlyph(ExportRuleTestRing(PathFillType::Winding), 100.0f), 0);
+  ASSERT_NE(builder.addGlyph(ExportRuleTestRing(PathFillType::EvenOdd), 100.0f), 0);
+  ASSERT_NE(builder.addGlyph(ExportRuleTestRing(PathFillType::InverseWinding), 100.0f), 0);
+  // PDF reserves glyph zero when calculating the resource range. Keep an unused trailing glyph
+  // so all requested glyphs lie inside that range for a custom typeface.
+  ASSERT_NE(builder.addGlyph(ExportRuleTestRing(PathFillType::Winding), 100.0f), 0);
+  auto typeface = builder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+  auto stream = MemoryWriteStream::Make();
+  PDFMetadata metadata = {};
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(stream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto impl = static_cast<PDFDocumentImpl*>(document.get());
+  impl->toUnicodeMap[typeface->uniqueID()] = std::vector<Unichar>(typeface->glyphsCount(), 'A');
+  document->beginPage(240.0f, 120.0f);
+  auto strike = PDFStrike::Make(impl, Font(typeface, 100.0f));
+  ASSERT_TRUE(strike != nullptr);
+  auto font = strike->getFontResource(1);
+  ASSERT_TRUE(font != nullptr);
+  font->noteGlyphUsage(1);
+  font->noteGlyphUsage(2);
+  font->noteGlyphUsage(3);
+  document->endPage();
+  document->close();
+  auto pdf = stream->readString();
+  ASSERT_NE(pdf.find("/Subtype /Type3"), std::string::npos);
+  auto winding = ReadTestCharProc(pdf, "g1");
+  auto parity = ReadTestCharProc(pdf, "g2");
+  auto inverse = ReadTestCharProc(pdf, "g3");
+  ASSERT_FALSE(winding.empty());
+  ASSERT_FALSE(parity.empty());
+  ASSERT_FALSE(inverse.empty());
+  EXPECT_NE(winding.find("\nf\n"), std::string::npos);
+  EXPECT_EQ(winding.find("\nf*\n"), std::string::npos);
+  EXPECT_NE(parity.find("\nf*\n"), std::string::npos);
+  EXPECT_NE(inverse.find(" d1\n"), std::string::npos);
+  EXPECT_EQ(inverse.find("\nf\n"), std::string::npos);
+  EXPECT_EQ(inverse.find("\nf*\n"), std::string::npos);
 }
 
 }  // namespace tgfx

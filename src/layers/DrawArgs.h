@@ -26,6 +26,7 @@
 
 namespace tgfx {
 class BackgroundHandler;
+class FragmentSequenceCache;
 class OpaqueContext;
 
 /**
@@ -48,9 +49,10 @@ class DrawArgs {
   // Whether to exclude effects during the drawing process.
   // Note: When set to true, all layer styles and filters will be skipped.
   bool excludeEffects = false;
-  // World-space cull rects for this draw pass. When non-null and non-empty, drawLayer culls each
-  // Layer whose renderBounds does not intersect any of these rects. Callers should pre-outset the
-  // rects if blur sampling range needs to be included. nullptr means no culling (full recording).
+  // World-space cull rects for this draw pass. When non-null and non-empty, drawChildren culls
+  // each child whose renderBounds is empty or does not intersect any of these rects. Callers should
+  // pre-outset the rects if blur sampling range needs to be included. nullptr means no culling
+  // (full recording).
   const std::vector<Rect>* renderRects = nullptr;
 
   std::shared_ptr<ColorSpace> dstColorSpace = ColorSpace::SRGB();
@@ -72,5 +74,15 @@ class DrawArgs {
   // BackgroundHandler::NoOp() on intermediate-artifact paths (mask prep, contour, subtree cache,
   // layer style source, 3D entry). nullptr falls back to NoOp in DispatchOrSkip.
   BackgroundHandler* backgroundHandler = nullptr;
+
+  // Set while rasterizing one BSP fragment of a 3D subtree. When a render-level sequence cache is
+  // present, its fragment index stays stable across passes, so a tile can skip fragments outside
+  // its viewport without shifting another fragment's snapshot. Zero means the normal dispatch-order
+  // path used outside 3D.
+  uint32_t backgroundFragmentIndex = 0;
+
+  // Fragment sequence cache for the active raster-scale capture. Null when the current pass takes
+  // no part in fragment reuse, in which case each 3D subtree rebuilds locally.
+  FragmentSequenceCache* fragmentSequences = nullptr;
 };
 }  // namespace tgfx

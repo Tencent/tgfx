@@ -21,9 +21,11 @@
 #include <memory>
 #include <optional>
 #include <unordered_set>
+#include <utility>
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/Size.h"
 #include "tgfx/layers/LayerMaskType.h"
 #include "tgfx/layers/LayerRecorder.h"
 #include "tgfx/layers/LayerType.h"
@@ -40,6 +42,7 @@ class RegionTransformer;
 class RootLayer;
 class OpaqueContext;
 class GeometryInputSource;
+class ContourInputSource;
 struct LayerStyleSource;
 struct MaskData;
 class BackgroundSource;
@@ -556,16 +559,19 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   /**
    * Draws the layer and all its children onto the given canvas. You can specify the alpha and blend
-   * mode to control how the layer is drawn. Note: The layer is drawn in its local space without
-   * applying its own matrix, alpha, blend mode, visible, scrollRect, or mask.
+   * mode to control how the layer is drawn. Note: The layer is drawn without applying its own
+   * alpha, blend mode, visible, scrollRect clipping, or mask.
    * Note: Using a Canvas without a Surface may cause incorrect blending when passThroughBackground
    * is enabled.
    * @param canvas The canvas to draw the layer on.
    * @param alpha The alpha transparency value used for drawing the layer and its children.
    * @param blendMode The blend mode used to composite the layer with the existing content on the
    * canvas.
+   * @param targetCoordinateSpace The layer whose coordinate space the layer is drawn in. If
+   * nullptr, the layer is drawn in its local space.
    */
-  void draw(Canvas* canvas, float alpha = 1.0f, BlendMode blendMode = BlendMode::SrcOver);
+  void draw(Canvas* canvas, float alpha = 1.0f, BlendMode blendMode = BlendMode::SrcOver,
+            const Layer* targetCoordinateSpace = nullptr);
 
  protected:
   Layer();
@@ -601,6 +607,13 @@ class Layer : public std::enable_shared_from_this<Layer> {
    */
   virtual std::optional<StyledShape> onGetContentShape();
 
+  /**
+   * Returns the logical content size used to anchor procedural filters. Subclasses can override
+   * this when their layout size differs from the rendered content bounds. The base class returns
+   * std::nullopt, which selects the rendered content bounds.
+   */
+  virtual std::optional<Size> onGetFilterContentSize() const;
+
  private:
   /**
    * Marks the layer as needing to be redrawn. Unlike invalidateContent(), this method only marks
@@ -630,11 +643,13 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   Matrix3D getGlobalMatrix() const;
 
+  std::pair<Matrix3D, Matrix> get3DContextTransforms(const Layer* target) const;
+
   Matrix3D getMatrixWithScrollRect() const;
 
   LayerContent* getContent();
 
-  Rect mapContentBoundsToImage(float scale, const Rect& imageBounds);
+  Rect getScaledContentBounds(float scale);
 
   Rect mapOutputBoundsToInput(const Rect& srcRect, float contentScale);
 
@@ -666,7 +681,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
   bool drawChild(const DrawArgs& args, Canvas* canvas, Layer* child, float alpha,
                  LayerDrawFunc drawFunc);
 
-  std::unique_ptr<LayerStyleSource> getLayerStyleSource(const DrawArgs& args, const Matrix& matrix);
+  std::unique_ptr<LayerStyleSource> getLayerStyleSource(const DrawArgs& args, const Matrix& matrix,
+                                                        float alpha);
 
   void drawLayerStyles(const DrawArgs& args, Canvas* canvas, float alpha,
                        const LayerStyleSource* source, LayerStylePosition position);
@@ -698,30 +714,52 @@ class Layer : public std::enable_shared_from_this<Layer> {
   std::shared_ptr<Picture> getMaskPicture(const DrawArgs& args, bool isContourMode, float scale,
                                           const Matrix3D& relativeMatrix3D);
 
-  std::shared_ptr<Image> getContentContourImage(const DrawArgs& args, float contentScale,
-                                                Point* offset, bool* contourMatchesContent);
+  std::shared_ptr<ContourInputSource> getContentContourSource(const DrawArgs& args,
+                                                              float contentScale,
+                                                              bool* contourMatchesContent);
 
   // Records the layer's geometry, not what it paints: the contour keeps the geometries no paint
   // captured and the painters with alpha=0. The returned source pairs that one recording's raster
   // with its outline, read back from the same picture.
-  std::shared_ptr<GeometryInputSource> getGeometryImage(const DrawArgs& args, float contentScale);
+  std::shared_ptr<GeometryInputSource> getGeometrySource(const DrawArgs& args, float contentScale);
 
   bool hasValidMask() const;
 
+  bool canCullByRenderBounds() const;
+
+  void clearRenderBounds();
+
+  // `alpha` is the alpha that reaches this layer from its ancestors. It keeps accumulating through
+  // an offscreen boundary on purpose: the subtree drawn offscreen composites with the group alpha
+  // afterwards, which leaves a style output and the content under it equally translucent, so the
+  // bounds side only ever overestimates an outset instead of missing one.
   void updateRenderBounds(std::shared_ptr<RegionTransformer> transformer = nullptr,
-                          bool forceDirty = false);
+                          bool forceDirty = false, float alpha = 1.0f);
 
-  void checkBackgroundStyles(std::shared_ptr<RegionTransformer> transformer);
+  void checkBackgroundStyles(std::shared_ptr<RegionTransformer> transformer, float alpha);
 
-  void updateBackgroundBounds(float contentScale, const std::vector<Rect>& sourceRects);
+  void updateBackgroundBounds(float contentScale, const std::vector<Rect>& sourceRects,
+                              float alpha);
 
   void propagateLayerState();
 
-  bool hasBackgroundStyle();
+  bool hasBackgroundStyle(float alpha);
 
-  bool hasOwnBackgroundStyle() const;
+  bool hasOwnBackgroundStyle(float alpha) const;
 
-  bool hasDescendantBackgroundStyle();
+  // Whether everything the subtree paints is fully opaque and composited in place: the content and
+  // every visible child are opaque, and no filter, layer style, attenuating mask, 3D context, group
+  // alpha or non-SrcOver blend breaks it up. Reads the layer's own compositing state live and the
+  // content and children as of the last render bounds update.
+  bool isSubtreeOpaque() const;
+
+  // Whether the style still samples the background when the given alpha reaches the layer. False
+  // when every pixel it would draw is already hidden: the style paints only inside the input it
+  // draws, and that input — the layer's content with its descendants — paints opaquely wherever it
+  // paints.
+  bool needsBackgroundStyleOutput(const LayerStyle* style, float alpha) const;
+
+  bool hasDescendantBackgroundStyle(float alpha);
 
   std::shared_ptr<BackgroundSource> createBackgroundSource(
       Context* context, const Rect& drawRect, const Matrix& viewMatrix, bool fullLayer = false,
@@ -729,7 +767,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   bool shouldPassThroughBackground(BlendMode blendMode) const;
 
-  bool canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode);
+  bool canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha);
 
   SubtreeCache* getValidSubtreeCache(const DrawArgs& args, int longEdge, const Rect& layerBounds);
 
@@ -763,6 +801,10 @@ class Layer : public std::enable_shared_from_this<Layer> {
     bool hasBlendMode : 1;
     bool matrix3DIsAffine : 1;  // Whether the matrix3D is equivalent to a 2D affine matrix
     bool staticSubtree : 1;  // Whether the subtree (content, children, filters, styles) is static.
+    // Whether the layer's own content paints only fully opaque pixels.
+    bool contentOpaque : 1;
+    // Whether every visible child that is not a mask owner passes isSubtreeOpaque().
+    bool childrenOpaque : 1;
     uint8_t blendMode : 5;
     uint8_t maskType : 3;
   } bitFields = {};

@@ -24,6 +24,9 @@
 namespace tgfx {
 class MeasureContext : public DrawContext {
  public:
+  explicit MeasureContext(bool useTightBounds = false) : useTightBounds(useTightBounds) {
+  }
+
   Rect getBounds() const {
     return bounds;
   }
@@ -63,6 +66,7 @@ class MeasureContext : public DrawContext {
                  const Matrix& matrix, const ClipStack& clip, const Brush& brush) override;
 
  private:
+  bool useTightBounds = false;
   Rect bounds = {};
 
   void addLocalBounds(const Matrix& matrix, const ClipStack& clip, const Rect& localBounds,

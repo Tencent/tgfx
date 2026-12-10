@@ -19,18 +19,24 @@
 #include <algorithm>
 #include <vector>
 #include "layers/BackgroundSnapshotMap.h"
+#include "layers/BackgroundSource.h"
 #include "layers/CaptureCulling.h"
+#include "layers/CrossPassCache.h"
 #include "layers/RootLayer.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/SolidLayer.h"
+#include "tgfx/layers/VectorLayer.h"
 #include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/GlassStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
+#include "tgfx/layers/vectors/FillStyle.h"
+#include "tgfx/layers/vectors/ShapePath.h"
+#include "tgfx/layers/vectors/SolidColor.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -58,6 +64,163 @@ class CaptureCullScope {
  private:
   bool previous = true;
 };
+
+namespace {
+
+Matrix3D FixtureTransform(float x, float y, float w, float h, Vec3 axis, float angle,
+                          float perspective, float depth = 0.0f) {
+  auto projection = Matrix3D::I();
+  projection.setRowColumn(3, 2, -1.0f / perspective);
+  return Matrix3D::MakeTranslate(x + w * 0.5f, y + h * 0.5f, depth) * projection *
+         Matrix3D::MakeRotate(axis, angle) * Matrix3D::MakeTranslate(-w * 0.5f, -h * 0.5f, 0);
+}
+
+std::shared_ptr<Image> MakeCheckerboardImage(int width, int height) {
+  std::vector<uint8_t> pixels(static_cast<size_t>(width * height * 4));
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      auto index = static_cast<size_t>((y * width + x) * 4);
+      auto gray = static_cast<uint8_t>(((x / 24 + y / 24) % 2) ? 210 : 45);
+      auto colored = x > width / 4 && x < width * 3 / 4;
+      pixels[index] = colored ? static_cast<uint8_t>(y < height / 2 ? 15 : 240) : gray;
+      pixels[index + 1] = colored ? static_cast<uint8_t>(y < height / 2 ? 220 : 25) : gray;
+      pixels[index + 2] = colored ? static_cast<uint8_t>(230) : gray;
+      pixels[index + 3] = 255;
+    }
+  }
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  return Image::MakeFrom(info, Data::MakeWithCopy(pixels.data(), pixels.size()));
+}
+
+Matrix3D MatrixFromRows(float m00, float m01, float m02, float m03, float m10, float m11, float m12,
+                        float m13, float m20, float m21, float m22, float m23, float m30, float m31,
+                        float m32, float m33) {
+  Matrix3D matrix = {};
+  matrix.setRow(0, {m00, m01, m02, m03});
+  matrix.setRow(1, {m10, m11, m12, m13});
+  matrix.setRow(2, {m20, m21, m22, m23});
+  matrix.setRow(3, {m30, m31, m32, m33});
+  return matrix;
+}
+
+Matrix3D RelativeToParent(const Matrix3D& parentInverse, const Matrix3D& absolute) {
+  auto relative = parentInverse;
+  relative.preConcat(absolute);
+  return relative;
+}
+
+struct SplitFragmentBlurScene {
+  std::shared_ptr<Layer> stage = nullptr;
+  std::shared_ptr<Layer> panel = nullptr;
+};
+
+SplitFragmentBlurScene MakeSplitFragmentBlurScene(DisplayList* list) {
+  // Perspective transforms from the I06 component: the stage, tilted background rectangle and
+  // blurred panel intersect, so BSP splits the panel into several fragments.
+  const auto stageAbsolute =
+      MatrixFromRows(1.006935f, 0, 0.072476f, 12.848724f, 0.023350f, 1, -0.109853f, 82.123886f,
+                     -0.207912f, 0, 0.978148f, 34.513344f, 0.000160f, 0, -0.000752f, 0.973451f);
+  Matrix3D stageInverse = {};
+  auto inverted = stageAbsolute.invert(&stageInverse);
+  DEBUG_ASSERT(inverted);
+  (void)inverted;
+
+  Path stagePath;
+  stagePath.addRoundRect(Rect::MakeWH(332, 120), 6, 6);
+  auto stage = ShapeLayer::Make();
+  stage->setPath(stagePath);
+  stage->setFillStyle(ShapeStyle::Make(Color::FromRGBA(237, 242, 250, 255)));
+  stage->setMatrix3D(stageAbsolute);
+  stage->setPreserve3D(true);
+  stage->setPassThroughBackground(true);
+
+  auto contents = Layer::Make();
+  contents->setPreserve3D(true);
+  contents->setPassThroughBackground(true);
+  stage->addChild(contents);
+
+  Path rectanglePath;
+  rectanglePath.addRoundRect(Rect::MakeWH(110, 70), 8, 8);
+  const auto rectangleAbsolute =
+      MatrixFromRows(0.752345f, 0, -0.710770f, 208.099548f, -0.123837f, 1, -0.261192f, 114.422188f,
+                     0.317983f, 0, 0.966586f, -31.834984f, -0.000870f, 0, -0.001826f, 1.058863f);
+  auto rectangle = ShapeLayer::Make();
+  rectangle->setPath(rectanglePath);
+  rectangle->setFillStyle(ShapeStyle::Make(Color::FromRGBA(236, 72, 153, 255)));
+  rectangle->setMatrix3D(RelativeToParent(stageInverse, rectangleAbsolute));
+  contents->addChild(rectangle);
+
+  Path panelPath;
+  panelPath.addRoundRect(Rect::MakeWH(200, 50), 8, 8);
+  const auto panelAbsolute =
+      MatrixFromRows(1.012616f, 0, 0.055877f, 72.696739f, 0.070214f, 1, -0.263734f, 113.838524f,
+                     -0.374366f, 0, 0.925819f, 38.684063f, 0.000481f, 0, -0.001806f, 0.950949f);
+  auto panel = ShapeLayer::Make();
+  panel->setPath(panelPath);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 255, 255, 51)));
+  panel->setMatrix3D(RelativeToParent(stageInverse, panelAbsolute));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(4, 4)});
+  contents->addChild(panel);
+
+  list->root()->addChild(stage);
+  return {std::move(stage), std::move(panel)};
+}
+
+void MakePerspectiveBlurScene(DisplayList* list, const std::shared_ptr<Image>& source) {
+  list->setContentOffset(786, 463);
+  list->setMaxTileCount(1024);
+  list->setMaxTilesRefinedPerFrame(2);
+  list->setZoomScale(2.81f);
+  auto card = ShapeLayer::Make();
+  Path cardPath;
+  cardPath.addRoundRect(Rect::MakeXYWH(-14, -86, 360, 230), 12, 12);
+  card->setPath(cardPath);
+  card->setFillStyle(ShapeStyle::Make(Color::FromRGBA(26, 33, 48, 255)));
+  card->setMatrix(Matrix::MakeTrans(-166, -29));
+  auto cardMask = ShapeLayer::Make();
+  cardMask->setPath(cardPath);
+  cardMask->setFillStyle(ShapeStyle::Make(Color::Black()));
+  card->addChild(cardMask);
+  auto cardContents = Layer::Make();
+  cardContents->setMask(cardMask);
+  card->addChild(cardContents);
+  list->root()->addChild(card);
+  auto background = ImageLayer::Make();
+  background->setImage(source);
+  auto imageScale = Matrix3D::MakeScale(332.0f / static_cast<float>(source->width()),
+                                        120.0f / static_cast<float>(source->height()), 1);
+  background->setMatrix3D(FixtureTransform(0, 0, 332, 120, {1, 0, 0}, 8, 1200) * imageScale);
+  cardContents->addChild(background);
+  auto stage = VectorLayer::Make();
+  Path stagePath;
+  stagePath.addRoundRect(Rect::MakeWH(332, 120), 6, 6);
+  auto stageShape = ShapePath::Make();
+  stageShape->setPath(stagePath);
+  stage->setContents(
+      {stageShape, FillStyle::Make(SolidColor::Make(Color::FromRGBA(255, 255, 255, 64)))});
+  stage->setMatrix3D(FixtureTransform(0, 0, 332, 120, {0, 1, 0}, 20, 1000));
+  stage->setLayerStyles({BackgroundBlurStyle::Make(7, 7)});
+  cardContents->addChild(stage);
+  auto glass = VectorLayer::Make();
+  Path glassPath;
+  glassPath.addRoundRect(Rect::MakeWH(110, 60), 8, 8);
+  auto glassShape = ShapePath::Make();
+  glassShape->setPath(glassPath);
+  glass->setContents(
+      {glassShape, FillStyle::Make(SolidColor::Make(Color::FromRGBA(255, 255, 255, 51)))});
+  glass->setMatrix3D(FixtureTransform(110, 30, 110, 60, {0, 1, 0}, -15, 700));
+  glass->setLayerStyles({GlassStyle::Make(80, 100, 6, 80, 15, 45, 80)});
+  auto mask = VectorLayer::Make();
+  mask->setContents({stageShape, FillStyle::Make(SolidColor::Make(Color::Black()))});
+  mask->setVisible(false);
+  auto contents = Layer::Make();
+  contents->setMask(mask);
+  contents->addChild(glass);
+  stage->addChild(mask);
+  stage->addChild(contents);
+}
+
+}  // namespace
 
 TGFX_TEST(BackgroundBlurTest, BackgroundBlur) {
   ContextScope scope;
@@ -1207,6 +1370,71 @@ TGFX_TEST(BackgroundBlurTest, BackgroundBlur3DLayer) {
   EXPECT_TRUE(Baseline::Compare(surface, "BackgroundBlurTest/BackgroundBlur3DLayer_Nested3D"));
 }
 
+TGFX_TEST(BackgroundBlurTest, DirectPreserve3DBackdropCapture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 500, 400);
+  ASSERT_NE(surface, nullptr);
+
+  auto root = Layer::Make();
+  root->setPreserve3D(true);
+
+  auto background = SolidLayer::Make();
+  background->setColor(Color::FromRGBA(59, 130, 246, 255));
+  background->setWidth(300);
+  background->setHeight(200);
+  root->addChild(background);
+
+  auto accent = SolidLayer::Make();
+  accent->setColor(Color::FromRGBA(239, 68, 68, 255));
+  accent->setWidth(60);
+  accent->setHeight(60);
+  accent->setMatrix3D(Matrix3D::MakeTranslate(120, 70, 5));
+  root->addChild(accent);
+
+  Path panelPath;
+  panelPath.addRoundRect(Rect::MakeWH(150, 80), 10, 10);
+  auto panel = ShapeLayer::Make();
+  panel->setPath(panelPath);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 255, 255, 51)));
+  panel->setMatrix3D(Matrix3D::MakeTranslate(80, 60, 20));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(8, 8)});
+  root->addChild(panel);
+
+  DisplayList list;
+  list.root()->addChild(root);
+
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::FromRGBA(15, 20, 30, 255));
+  canvas->scale(2.0f, 2.0f);
+  root->draw(canvas, 1.0f);
+
+  Bitmap bitmap(500, 400, false, false, surface->colorSpace());
+  Pixmap pixmap(bitmap);
+  ASSERT_TRUE(surface->readPixels(pixmap.info(), pixmap.writablePixels()));
+  const auto* pixels = static_cast<const uint8_t*>(pixmap.pixels());
+  auto sample = [&](int x, int y) {
+    auto offset = static_cast<size_t>((y * 500 + x) * 4);
+    return std::array<uint8_t, 4>{pixels[offset], pixels[offset + 1], pixels[offset + 2],
+                                  pixels[offset + 3]};
+  };
+
+  // The panel crosses the accent's left edge. Direct 3D drawing must capture the backdrop, or
+  // the panel samples nothing and leaves a hard red edge.
+  const auto blendedEdge = sample(240, 200);
+  EXPECT_GT(blendedEdge[2], 140);
+  EXPECT_LT(blendedEdge[0], 225);
+
+  const auto accentCenter = sample(300, 200);
+  EXPECT_GT(accentCenter[0], 220);
+  EXPECT_LT(accentCenter[1], 150);
+
+  const auto backgroundFill = sample(480, 200);
+  EXPECT_LT(backgroundFill[0], 100);
+  EXPECT_GT(backgroundFill[2], 200);
+}
+
 TGFX_TEST(BackgroundBlurTest, BackgroundBlurWithDropShadow) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -1388,6 +1616,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleShareCompactGate){TGFX_PRIVATE_ACCESS
   DisplayList displayList;
   displayList.setBackgroundColor(Color::White());
   auto blurLayer = SolidLayer::Make();
+  blurLayer->setColor(Color::FromRGBA(255, 255, 255, 60));
   blurLayer->setWidth(400);
   blurLayer->setHeight(400);
   blurLayer->setLayerStyles({BackgroundBlurStyle::Make(2, 2)});
@@ -1398,21 +1627,30 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleShareCompactGate){TGFX_PRIVATE_ACCESS
 
   // Two 100x100 rects across the diagonal of a 200x200 box: the union is exactly twice their sum,
   // which is the gate's boundary, and the boundary itself still shares.
-  auto atBoundary = displayList.captureBackgrounds(
-      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(100, 100, 100, 100)});
-  EXPECT_TRUE(atBoundary != nullptr);
+  auto atBoundaryCache = displayList.captureBackgrounds(
+      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(100, 100, 100, 100)},
+      displayList.getViewMatrix());
+  ASSERT_TRUE(atBoundaryCache != nullptr);
+  auto* atBoundary = atBoundaryCache->captures.front().snapshots.get();
+  ASSERT_TRUE(atBoundary != nullptr);
   EXPECT_TRUE(atBoundary->styleShareCompact);
 
   // One pixel further apart and the union grows past the boundary.
-  auto pastBoundary = displayList.captureBackgrounds(
-      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(101, 100, 100, 100)});
-  EXPECT_TRUE(pastBoundary != nullptr);
+  auto pastBoundaryCache = displayList.captureBackgrounds(
+      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(101, 100, 100, 100)},
+      displayList.getViewMatrix());
+  ASSERT_TRUE(pastBoundaryCache != nullptr);
+  auto* pastBoundary = pastBoundaryCache->captures.front().snapshots.get();
+  ASSERT_TRUE(pastBoundary != nullptr);
   EXPECT_FALSE(pastBoundary->styleShareCompact);
 
   // Opposite corners of the surface: the union is the whole surface.
-  auto scattered = displayList.captureBackgrounds(
-      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(300, 300, 100, 100)});
-  EXPECT_TRUE(scattered != nullptr);
+  auto scatteredCache = displayList.captureBackgrounds(
+      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(300, 300, 100, 100)},
+      displayList.getViewMatrix());
+  ASSERT_TRUE(scatteredCache != nullptr);
+  auto* scattered = scatteredCache->captures.front().snapshots.get();
+  ASSERT_TRUE(scattered != nullptr);
   EXPECT_FALSE(scattered->styleShareCompact);
 
   // Submitting flushes the render tasks these captures queued, so they do not leak into the next
@@ -1461,12 +1699,15 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleOutputOversizeFallsBack){TGFX_PRIVATE
   // which is what the shared style output requires.
   const auto halfWidth = static_cast<float>(TargetWidth) * 0.5f;
   const auto height = static_cast<float>(TargetHeight);
-  auto snapshots = displayList.captureBackgrounds(
+  auto capture = displayList.captureBackgrounds(
       surface.get(),
-      {Rect::MakeWH(halfWidth, height), Rect::MakeXYWH(halfWidth, 0.f, halfWidth, height)});
+      {Rect::MakeWH(halfWidth, height), Rect::MakeXYWH(halfWidth, 0.f, halfWidth, height)},
+      displayList.getViewMatrix());
+  ASSERT_TRUE(capture != nullptr);
+  auto* snapshots = capture->captures.front().snapshots.get();
   ASSERT_TRUE(snapshots != nullptr);
   displayList.drawRootLayer(surface.get(), Rect::MakeWH(static_cast<float>(TargetWidth), height),
-                            displayList.getViewMatrix(), true, snapshots.get());
+                            displayList.getViewMatrix(), true, capture.get());
 
   // Submitting flushes the render tasks this frame queued, so they do not leak into the next test
   // through the shared drawing buffer.
@@ -1522,7 +1763,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CullFootprintsCoverTheSampledArea) {
         Matrix3D::MakeTranslate(120, 120, 0) * projection * Matrix3D::MakeRotate({0, 1, 0}, 30);
     ASSERT_TRUE(matrix3D.asMatrix().hasPerspective());
     perspective->setPath(rect);
-    perspective->setFillStyle(ShapeStyle::Make(Color::Blue()));
+    perspective->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 255, 128)));
     perspective->setMatrix3D(matrix3D);
     perspective->setLayerStyles({BackgroundBlurStyle::Make(2, 2)});
     displayList->root()->addChild(perspective);
@@ -1581,6 +1822,26 @@ static size_t CountDifferentPixels(const std::vector<uint8_t>& a, const std::vec
   for (size_t i = 0; i < a.size(); i += 4) {
     if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] || a[i + 3] != b[i + 3]) {
       ++different;
+    }
+  }
+  return different;
+}
+
+// Counts the pixels whose channels differ by more than the given amount, so a rounding difference
+// of one unit between two render paths does not read as content.
+static size_t CountDifferentPixelsBeyond(const std::vector<uint8_t>& a,
+                                         const std::vector<uint8_t>& b, int threshold) {
+  if (a.size() != b.size()) {
+    return a.size() + b.size();
+  }
+  size_t different = 0;
+  for (size_t i = 0; i + 3 < a.size(); i += 4) {
+    for (size_t channel = 0; channel < 4; ++channel) {
+      auto delta = std::abs(static_cast<int>(a[i + channel]) - static_cast<int>(b[i + channel]));
+      if (delta > threshold) {
+        ++different;
+        break;
+      }
     }
   }
   return different;
@@ -2947,77 +3208,769 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest,
 
 // A 3D subtree is composited through the BSP, but its styles still sample only their own bounds, so
 // the capture culls to those bounds instead of covering everything the subtree draws.
-TGFX_TEST_PRIVATE(BackgroundBlurTest, ThreeDSubtreeCullsToItsStyles) {
+TGFX_TEST_PRIVATE(BackgroundBlurTest, ThreeDSubtreeCullsToItsStyles){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int SurfaceSize = 240;
+
+  auto render = [&](bool cull) {
+    auto surface = Surface::Make(context, SurfaceSize, SurfaceSize);
+    EXPECT_TRUE(surface != nullptr);
+    auto displayList = std::make_unique<DisplayList>();
+    displayList->setRenderMode(RenderMode::Tiled);
+    CaptureCullScope cullScope(cull);
+    displayList->setBackgroundColor(Color::FromRGBA(20, 90, 180, 255));
+
+    Path blockPath;
+    blockPath.addRect(Rect::MakeWH(20, 20));
+    for (auto offset : {Point::Make(30, 30), Point::Make(160, 160)}) {
+      auto block = ShapeLayer::Make();
+      block->setPath(blockPath);
+      block->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 40, 40, 255)));
+      block->setMatrix(Matrix::MakeTrans(offset.x, offset.y));
+      displayList->root()->addChild(block);
+    }
+
+    auto group = Layer::Make();
+    group->setPreserve3D(true);
+    auto cube = ShapeLayer::Make();
+    Path cubePath;
+    cubePath.addRect(Rect::MakeWH(40, 40));
+    cube->setPath(cubePath);
+    cube->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 120, 0, 255)));
+    cube->setMatrix(Matrix::MakeTrans(150, 20));
+    group->addChild(cube);
+
+    auto blurred3D = ShapeLayer::Make();
+    Path blurPath;
+    blurPath.addRect(Rect::MakeWH(40, 40));
+    blurred3D->setPath(blurPath);
+    blurred3D->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 80)));
+    blurred3D->setMatrix(Matrix::MakeTrans(20, 20));
+    blurred3D->setLayerStyles({BackgroundBlurStyle::Make(4, 4)});
+    group->addChild(blurred3D);
+    displayList->root()->addChild(group);
+
+    auto blurred = ShapeLayer::Make();
+    blurred->setPath(blurPath);
+    blurred->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 80)));
+    blurred->setMatrix(Matrix::MakeTrans(150, 150));
+    blurred->setLayerStyles({BackgroundBlurStyle::Make(4, 4)});
+    displayList->root()->addChild(blurred);
+
+    displayList->render(surface.get());
+    return std::make_pair(std::move(displayList), ReadSurfacePixels(surface.get()));
+  };
+
+  auto culledResult = render(true);
+  auto unculledResult = render(false);
+  EXPECT_GT(CountPixelsDifferentFrom(unculledResult.second, 0), 1000u);
+  ExpectMatchingRenders(unculledResult.second, culledResult.second);
+
+  auto& displayList = culledResult.first;
+  auto cullRects =
+      displayList->computeCaptureCullRects({Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
+  ASSERT_EQ(cullRects.size(), 2u);
+  auto blurred3D = displayList->root()->_children[2]->_children[1].get();
+  auto blurred = displayList->root()->_children[3].get();
+  EXPECT_EQ(cullRects[0], SampledBounds(blurred3D->renderBounds));
+  EXPECT_EQ(cullRects[1], SampledBounds(blurred->renderBounds));
+  context->flushAndSubmit();
+})}
+
+// A background blur under fully opaque content, its own fill and its children, is hidden by that
+// content, so the layer stops depending on the background altogether.
+TGFX_TEST_PRIVATE(BackgroundBlurTest, OpaqueContentHidesBackgroundBlur) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
     auto context = scope.getContext();
     ASSERT_TRUE(context != nullptr);
-    constexpr int SurfaceSize = 240;
+    auto surface = Surface::Make(context, 240, 200);
+    DisplayList displayList;
+    displayList.setBackgroundColor(Color::White());
+    // Direct rendering draws every frame, so the subtree cache gets built once the tree is static.
+    displayList.setRenderMode(RenderMode::Direct);
+    displayList.setSubtreeCacheMaxSize(2048);
+    Path stripes;
+    for (int x = 0; x < 240; x += 6) {
+      stripes.addRect(Rect::MakeXYWH(static_cast<float>(x), 0.0f, 3.0f, 200.0f));
+    }
+    auto stripeLayer = ShapeLayer::Make();
+    stripeLayer->setPath(stripes);
+    stripeLayer->setFillStyle(ShapeStyle::Make(Color::Black()));
+    displayList.root()->addChild(stripeLayer);
 
-    auto render = [&](bool cull) {
-      auto surface = Surface::Make(context, SurfaceSize, SurfaceSize);
-      EXPECT_TRUE(surface != nullptr);
-      auto displayList = std::make_unique<DisplayList>();
-      displayList->setRenderMode(RenderMode::Tiled);
-      CaptureCullScope cullScope(cull);
-      displayList->setBackgroundColor(Color::FromRGBA(20, 90, 180, 255));
+    auto container = Layer::Make();
+    container->setMatrix(Matrix::MakeTrans(20, 20));
+    displayList.root()->addChild(container);
+    auto card = SolidLayer::Make();
+    card->setColor(Color::FromRGBA(30, 120, 220, 255));
+    card->setWidth(160);
+    card->setHeight(120);
+    auto blur = BackgroundBlurStyle::Make(6, 6);
+    blur->setExcludeChildEffects(true);
+    card->setLayerStyles({blur});
+    container->addChild(card);
+    Path childPath;
+    childPath.addRect(Rect::MakeXYWH(20, 20, 60, 40));
+    auto child = ShapeLayer::Make();
+    child->setPath(childPath);
+    child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 255)));
+    card->addChild(child);
+    for (int i = 0; i < 3; ++i) {
+      displayList.render(surface.get());
+    }
+    EXPECT_FALSE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
+    EXPECT_FALSE(card->hasBackgroundStyle(1.0f));
+    EXPECT_FALSE(container->hasBackgroundStyle(1.0f));
+    // Nothing samples the background, so the container caches like any other static subtree.
+    EXPECT_TRUE(container->subtreeCache != nullptr);
+    auto inside = surface->getColor(130, 110);
+    EXPECT_NEAR(inside.red, 30.0f / 255.0f, 2.0f / 255.0f);
+    EXPECT_NEAR(inside.blue, 220.0f / 255.0f, 2.0f / 255.0f);
 
-      Path blockPath;
-      blockPath.addRect(Rect::MakeWH(20, 20));
-      for (auto offset : {Point::Make(30, 30), Point::Make(160, 160)}) {
-        auto block = ShapeLayer::Make();
-        block->setPath(blockPath);
-        block->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 40, 40, 255)));
-        block->setMatrix(Matrix::MakeTrans(offset.x, offset.y));
-        displayList->root()->addChild(block);
-      }
+    // Nothing samples the background, so the frame skips the capture pass entirely.
+    EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
+                                               displayList.getViewMatrix()) == nullptr);
 
-      auto group = Layer::Make();
-      group->setPreserve3D(true);
-      auto cube = ShapeLayer::Make();
-      Path cubePath;
-      cubePath.addRect(Rect::MakeWH(40, 40));
-      cube->setPath(cubePath);
-      cube->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 120, 0, 255)));
-      cube->setMatrix(Matrix::MakeTrans(150, 20));
-      group->addChild(cube);
+    // A child that lets the backdrop through brings the blur back.
+    child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 200)));
+    displayList.render(surface.get());
+    EXPECT_TRUE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
+    EXPECT_TRUE(container->hasBackgroundStyle(1.0f));
+    EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
+                                               displayList.getViewMatrix()) != nullptr);
 
-      auto blurred3D = ShapeLayer::Make();
-      Path blurPath;
-      blurPath.addRect(Rect::MakeWH(40, 40));
-      blurred3D->setPath(blurPath);
-      blurred3D->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 80)));
-      blurred3D->setMatrix(Matrix::MakeTrans(20, 20));
-      blurred3D->setLayerStyles({BackgroundBlurStyle::Make(4, 4)});
-      group->addChild(blurred3D);
-      displayList->root()->addChild(group);
+    // So does a fill that is not fully opaque.
+    child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 255)));
+    card->setColor(Color::FromRGBA(30, 120, 220, 252));
+    displayList.render(surface.get());
+    EXPECT_TRUE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
+    EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
+                                               displayList.getViewMatrix()) != nullptr);
 
-      auto blurred = ShapeLayer::Make();
-      blurred->setPath(blurPath);
-      blurred->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 80)));
-      blurred->setMatrix(Matrix::MakeTrans(150, 150));
-      blurred->setLayerStyles({BackgroundBlurStyle::Make(4, 4)});
-      displayList->root()->addChild(blurred);
+    // Whichever source bucket the blur samples, the opaque fill still covers it.
+    card->setColor(Color::FromRGBA(30, 120, 220, 255));
+    displayList.render(surface.get());
+    EXPECT_FALSE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
+    blur->setExcludeChildEffects(false);
+    EXPECT_FALSE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
 
-      displayList->render(surface.get());
-      return std::make_pair(std::move(displayList), ReadSurfacePixels(surface.get()));
-    };
-
-    auto culledResult = render(true);
-    auto unculledResult = render(false);
-    EXPECT_GT(CountPixelsDifferentFrom(unculledResult.second, 0), 1000u);
-    ExpectMatchingRenders(unculledResult.second, culledResult.second);
-
-    auto& displayList = culledResult.first;
-    auto cullRects =
-        displayList->computeCaptureCullRects({Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
-    ASSERT_EQ(cullRects.size(), 2u);
-    auto blurred3D = displayList->root()->_children[2]->_children[1].get();
-    auto blurred = displayList->root()->_children[3].get();
-    EXPECT_EQ(cullRects[0], SampledBounds(blurred3D->renderBounds));
-    EXPECT_EQ(cullRects[1], SampledBounds(blurred->renderBounds));
+    // A child effect can paint past the opaque fill, and the blur mask follows it there.
+    child->setLayerStyles({DropShadowStyle::Make(0, 20, 0, 0, Color::FromRGBA(0, 0, 0, 128))});
+    displayList.render(surface.get());
+    EXPECT_TRUE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
     context->flushAndSubmit();
-  })
+  });
+}
+
+// The subtree cache records its image at full alpha. A fade lowers the alpha that reaches the
+// subtree and brings back a background style that opaque content used to hide, so that frame has to
+// ignore the cache and draw the blur again.
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FadedBlurMatchesAnUncachedRender) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_TRUE(context != nullptr);
+    DisplayList displayList;
+    displayList.setRenderMode(RenderMode::Direct);
+    displayList.setSubtreeCacheMaxSize(2048);
+    Path stripes;
+    for (int x = 0; x < 240; x += 6) {
+      stripes.addRect(Rect::MakeXYWH(static_cast<float>(x), 0.0f, 3.0f, 200.0f));
+    }
+    auto stripeLayer = ShapeLayer::Make();
+    stripeLayer->setPath(stripes);
+    stripeLayer->setFillStyle(ShapeStyle::Make(Color::Black()));
+    displayList.root()->addChild(stripeLayer);
+    auto container = Layer::Make();
+    container->setMatrix(Matrix::MakeTrans(20, 20));
+    displayList.root()->addChild(container);
+    auto card = SolidLayer::Make();
+    card->setColor(Color::FromRGBA(30, 120, 220, 255));
+    card->setWidth(160);
+    card->setHeight(120);
+    auto blur = BackgroundBlurStyle::Make(6, 6);
+    blur->setExcludeChildEffects(true);
+    card->setLayerStyles({blur});
+    container->addChild(card);
+
+    auto surface = Surface::Make(context, 240, 200);
+    ASSERT_TRUE(surface != nullptr);
+    for (int i = 0; i < 3; ++i) {
+      displayList.render(surface.get());
+    }
+    EXPECT_TRUE(container->subtreeCache != nullptr);
+    EXPECT_FALSE(container->hasBackgroundStyle(1.0f));
+
+    // The opacity animation lowers the alpha that reaches the card, so the blur is visible again
+    // even though the cached image was recorded without it.
+    container->setAlpha(0.5f);
+    displayList.render(surface.get());
+    auto faded = ReadSurfacePixels(surface.get());
+    // The control swaps the blur for a zero-radius style, so the layer bounds and the capture stay
+    // the same while the blur disappears.
+    card->setLayerStyles({BackgroundBlurStyle::Make(0, 0)});
+    displayList.render(surface.get());
+    EXPECT_GT(CountDifferentPixelsBeyond(faded, ReadSurfacePixels(surface.get()), 2), 100u);
+    context->flushAndSubmit();
+  });
+}
+
+// Layer::draw() hands the same alpha to the bounds update and to the capture pass, so a blur that
+// opaque content hides at full alpha still shows up in a faded draw.
+TGFX_TEST_PRIVATE(BackgroundBlurTest, PartialAlphaDrawKeepsTheBlur) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_TRUE(context != nullptr);
+    DisplayList displayList;
+    Path stripes;
+    for (int x = 0; x < 240; x += 6) {
+      stripes.addRect(Rect::MakeXYWH(static_cast<float>(x), 0.0f, 3.0f, 200.0f));
+    }
+    auto stripeLayer = ShapeLayer::Make();
+    stripeLayer->setPath(stripes);
+    stripeLayer->setFillStyle(ShapeStyle::Make(Color::Black()));
+    displayList.root()->addChild(stripeLayer);
+    auto card = SolidLayer::Make();
+    card->setMatrix(Matrix::MakeTrans(20, 20));
+    card->setColor(Color::FromRGBA(30, 120, 220, 255));
+    card->setWidth(160);
+    card->setHeight(120);
+    auto blur = BackgroundBlurStyle::Make(6, 6);
+    blur->setExcludeChildEffects(true);
+    card->setLayerStyles({blur});
+    displayList.root()->addChild(card);
+
+    auto withStyle = Surface::Make(context, 240, 200);
+    ASSERT_TRUE(withStyle != nullptr);
+    displayList.root()->draw(withStyle->getCanvas(), 0.5f);
+    auto styled = ReadSurfacePixels(withStyle.get());
+
+    // The zero-radius style leaves the layer bounds unchanged while adding no blur of its own.
+    card->setLayerStyles({BackgroundBlurStyle::Make(0, 0)});
+    auto withoutBlur = Surface::Make(context, 240, 200);
+    ASSERT_TRUE(withoutBlur != nullptr);
+    displayList.root()->draw(withoutBlur->getCanvas(), 0.5f);
+    EXPECT_GT(CountDifferentPixelsBeyond(styled, ReadSurfacePixels(withoutBlur.get()), 2), 100u);
+    context->flushAndSubmit();
+  });
+}
+
+// A layer whose effects reach into the captured area while its content lies outside it still has
+// its background style dispatched by the capture, which records an empty entry for it instead of
+// holding on to the capture surface.
+TGFX_TEST_PRIVATE(BackgroundBlurTest, CaptureSkipsStyleOutsideItsSurface) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_TRUE(context != nullptr);
+    auto surface = Surface::Make(context, 240, 200);
+    DisplayList displayList;
+    displayList.setBackgroundColor(Color::White());
+    auto backdrop = ShapeLayer::Make();
+    Path backdropPath = {};
+    backdropPath.addRect(Rect::MakeXYWH(0, 0, 240, 100));
+    backdrop->setPath(backdropPath);
+    backdrop->setFillStyle(ShapeStyle::Make(Color::Black()));
+    displayList.root()->addChild(backdrop);
+    auto card = SolidLayer::Make();
+    card->setColor(Color::FromRGBA(30, 120, 220, 128));
+    card->setWidth(64);
+    card->setHeight(64);
+    card->setMatrix(Matrix::MakeTrans(600, 40));
+    auto blur = BackgroundBlurStyle::Make(4, 4);
+    card->setLayerStyles(
+        {blur, DropShadowStyle::Make(-560, 0, 0, 0, Color::FromRGBA(0, 0, 0, 255))});
+    displayList.root()->addChild(card);
+    displayList.render(surface.get());
+
+    auto capture = displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
+                                                  displayList.getViewMatrix());
+    ASSERT_TRUE(capture != nullptr);
+    auto* map = capture->captures.front().snapshots.get();
+    ASSERT_TRUE(map != nullptr);
+    auto entries = map->snapshots.find(BackgroundSnapshotKey{card.get(), blur.get()});
+    ASSERT_TRUE(entries != map->snapshots.end());
+    ASSERT_EQ(entries->second.size(), 1u);
+    EXPECT_TRUE(entries->second[0].image == nullptr);
+    // The drop shadow lands inside the surface while the blurred card stays out of it.
+    auto shadow = surface->getColor(60, 60);
+    EXPECT_NEAR(shadow.red, 0.0f, 2.0f / 255.0f);
+    auto outside = surface->getColor(60, 150);
+    EXPECT_NEAR(outside.red, 1.0f, 2.0f / 255.0f);
+    context->flushAndSubmit();
+  });
+}
+
+TGFX_TEST(BackgroundBlurTest, PerspectiveBlurTiles) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 1500, 1000);
+  ASSERT_NE(surface, nullptr);
+  const auto visible = Rect::MakeLTRB(256, 48, 1180, 970);
+  surface->getCanvas()->clipRect(visible, false);
+
+  DisplayList list;
+  list.setBackgroundColor(Color::White());
+  MakePerspectiveBlurScene(&list, MakeCheckerboardImage(1344, 496));
+  list.setTileSize(128);
+  list.setRenderMode(RenderMode::Direct);
+  list.render(surface.get());
+  auto direct = ReadSurfacePixels(surface.get());
+  EXPECT_GT(CountPixelsDifferentFrom(direct, 0), 1000u);
+
+  list.setRenderMode(RenderMode::Tiled);
+  list.setTileUpdateMode(TileUpdateMode::Smooth);
+  list.setZoomScale(1.0f);
+  list.render(surface.get());
+  list.setZoomScale(2.81f);
+  for (int frame = 0; frame < 128 && list.hasContentChanged(); ++frame) {
+    list.render(surface.get());
+  }
+  ASSERT_FALSE(list.hasContentChanged());
+  auto tiled = ReadSurfacePixels(surface.get());
+  // Metal may cross a few antialiasing/quantization boundaries between tile passes. The broken
+  // perspective-density path differed on more than 16000 visible pixels.
+  EXPECT_LT(CountDifferentPixelsBeyond(direct, tiled, 2), 5000u);
+}
+
+struct FragmentBlurRender {
+  std::vector<uint8_t> pixels = {};
+  PMColor anchor = {};
+};
+
+static Point FragmentBlurOffset(float scale) {
+  constexpr Point Anchor = {200, 180};
+  return Point::Make(Anchor.x / scale - Anchor.x + 40.0f, Anchor.y / scale - Anchor.y + 40.0f);
+}
+
+static FragmentBlurRender RenderFragmentBlur(Surface* surface, float zoom, bool tiled,
+                                             const std::vector<float>& zoomSteps) {
+  DisplayList list;
+  list.setBackgroundColor(Color::FromRGBA(15, 20, 30, 255));
+  MakeSplitFragmentBlurScene(&list);
+  list.setRenderMode(tiled ? RenderMode::Tiled : RenderMode::Direct);
+  if (tiled) {
+    list.setTileUpdateMode(TileUpdateMode::Smooth);
+    list.setTileSize(256);
+    list.setMaxTileCount(1024);
+    list.setMaxTilesRefinedPerFrame(2);
+    list.setZoomScale(1.0f);
+    list.setContentOffset(40.0f, 40.0f);
+    list.render(surface);
+    list.render(surface);
+    for (auto step : zoomSteps) {
+      if (step <= 1.0f || step > zoom + 0.001f) {
+        continue;
+      }
+      auto offset = FragmentBlurOffset(step);
+      list.setZoomScale(step);
+      list.setContentOffset(offset.x, offset.y);
+      for (int frame = 0; frame < 128 && (frame < 2 || list.hasContentChanged()); ++frame) {
+        list.render(surface);
+      }
+    }
+  } else {
+    auto offset = FragmentBlurOffset(zoom);
+    list.setZoomScale(zoom);
+    list.setContentOffset(offset.x, offset.y);
+    list.render(surface);
+  }
+  return {ReadSurfacePixels(surface), surface->getColor(200, 180)};
+}
+
+TGFX_TEST(BackgroundBlurTest, PerspectiveBlurFragmentBackdrop) {
+  // The blur panel and its 3D siblings split across several BSP fragments. Tiled rendering must
+  // pair each tile's fragments with their own captured backdrop rather than a fragment from another
+  // tile.
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 800, 500);
+  ASSERT_NE(surface, nullptr);
+
+  const std::vector<float> zoomSteps = {1.0f, 1.25f, 1.5f, 3.16f};
+  for (auto zoom : zoomSteps) {
+    auto direct = RenderFragmentBlur(surface.get(), zoom, false, zoomSteps);
+    auto tiled = RenderFragmentBlur(surface.get(), zoom, true, zoomSteps);
+    auto different = CountDifferentPixelsBeyond(direct.pixels, tiled.pixels, 2);
+    // The broken fragment pairing differs by 8k-11k pixels at 1.25x and above. Tile AA stays far
+    // below that boundary.
+    EXPECT_LT(different, 6000u) << "zoom=" << zoom;
+    if (zoom == 1.5f) {
+      EXPECT_NEAR(tiled.anchor.red, direct.anchor.red, 4.0f / 255.0f);
+      EXPECT_NEAR(tiled.anchor.green, direct.anchor.green, 4.0f / 255.0f);
+      EXPECT_NEAR(tiled.anchor.blue, direct.anchor.blue, 4.0f / 255.0f);
+      EXPECT_GT(tiled.anchor.red, 0.5f);
+    }
+  }
+}
+
+static SplitFragmentBlurScene ConfigureFragmentSequenceScene(DisplayList* list, RenderMode mode) {
+  list->setBackgroundColor(Color::FromRGBA(15, 20, 30, 255));
+  auto scene = MakeSplitFragmentBlurScene(list);
+  list->setRenderMode(mode);
+  list->setTileUpdateMode(TileUpdateMode::Smooth);
+  list->setTileSize(64);
+  list->setMaxTileCount(1024);
+  list->setMaxTilesRefinedPerFrame(8);
+  list->setZoomScale(1.5f);
+  list->setContentOffset(-26.6667f, -20.0f);
+  return scene;
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceStoresOncePerCapture) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList tiled;
+    ConfigureFragmentSequenceScene(&tiled, RenderMode::Tiled);
+    tiled.render(surface.get());
+    auto tiledCache =
+        tiled.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, tiled.getViewMatrix());
+    ASSERT_NE(tiledCache, nullptr);
+    ASSERT_EQ(tiledCache->captures.size(), 1u);
+    EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
+    tiled.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), tiled.getViewMatrix(), true,
+                        tiledCache.get());
+    EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
+    EXPECT_GT(tiled.totalTileCount, 1);
+
+    DisplayList direct;
+    ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);
+    direct.render(surface.get());
+    auto directCache =
+        direct.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, direct.getViewMatrix());
+    ASSERT_NE(directCache, nullptr);
+    ASSERT_EQ(directCache->captures.size(), 1u);
+    EXPECT_EQ(directCache->captures.front().fragmentSequences.storeCount(), 1u);
+    direct.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), direct.getViewMatrix(), true,
+                         directCache.get());
+    EXPECT_EQ(directCache->captures.front().fragmentSequences.storeCount(), 1u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceIsUsedByConsumePass) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto captureSurface = Surface::Make(context, 800, 500);
+    auto referenceSurface = Surface::Make(context, 800, 500);
+    auto poisonedSurface = Surface::Make(context, 800, 500);
+    ASSERT_NE(captureSurface, nullptr);
+    ASSERT_NE(referenceSurface, nullptr);
+    ASSERT_NE(poisonedSurface, nullptr);
+
+    DisplayList list;
+    auto scene = ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    ASSERT_NE(scene.stage, nullptr);
+    list.render(captureSurface.get());
+    auto drawRect = Rect::MakeWH(800, 500);
+    auto viewMatrix = list.getViewMatrix();
+    auto cache = list.captureBackgrounds(captureSurface.get(), {drawRect}, viewMatrix);
+    ASSERT_NE(cache, nullptr);
+    ASSERT_EQ(cache->captures.size(), 1u);
+    auto* scaleCapture = cache->captureForScale(viewMatrix.getMaxScale());
+    ASSERT_NE(scaleCapture, nullptr);
+    auto* sequence =
+        const_cast<FragmentSequence*>(scaleCapture->fragmentSequences.find(scene.stage.get()));
+    ASSERT_NE(sequence, nullptr);
+
+    list.drawRootLayer(referenceSurface.get(), drawRect, viewMatrix, true, cache.get());
+    sequence->baseOrigin.x += 1000.0f;
+    list.drawRootLayer(poisonedSurface.get(), drawRect, viewMatrix, true, cache.get());
+
+    auto reference = ReadSurfacePixels(referenceSurface.get());
+    auto poisoned = ReadSurfacePixels(poisonedSurface.get());
+    EXPECT_GT(CountDifferentPixelsBeyond(reference, poisoned, 2), 1000u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceSkipsWithoutCapture) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList fallback;
+    auto fallbackScene = ConfigureFragmentSequenceScene(&fallback, RenderMode::Tiled);
+    ASSERT_NE(fallbackScene.panel, nullptr);
+    fallbackScene.panel->setLayerStyles({});
+    fallback.render(surface.get());
+    EXPECT_EQ(fallback.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)},
+                                          fallback.getViewMatrix()),
+              nullptr);
+  });
+}
+
+TGFX_TEST(BackgroundBlurTest, CrossPassCacheScaleLookup) {
+  CrossPassCache cache;
+  CrossPassCache::ScaleCapture first = {};
+  first.rasterScale = 1.0f;
+  first.snapshots = std::make_unique<BackgroundSnapshotMap>();
+  auto* snapshotsPtr = first.snapshots.get();
+  cache.appendCapture(std::move(first));
+  CrossPassCache::ScaleCapture second = {};
+  second.rasterScale = 2.0f;
+  second.snapshots = std::make_unique<BackgroundSnapshotMap>();
+  auto* snapshotsPtr2 = second.snapshots.get();
+  cache.appendCapture(std::move(second));
+  auto* firstCapture = cache.captureForScale(1.0f);
+  auto* secondCapture = cache.captureForScale(2.0f);
+  ASSERT_NE(firstCapture, nullptr);
+  ASSERT_NE(secondCapture, nullptr);
+  EXPECT_EQ(firstCapture->snapshots.get(), snapshotsPtr);
+  EXPECT_EQ(secondCapture->snapshots.get(), snapshotsPtr2);
+  EXPECT_NE(&firstCapture->fragmentSequences, &secondCapture->fragmentSequences);
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequencesBelongToTheirCaptureScale) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    list.render(surface.get());
+    auto cache = std::make_unique<CrossPassCache>();
+    auto captureRect = Rect::MakeWH(800, 500);
+    ASSERT_TRUE(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.0f),
+                                            cache.get()));
+    ASSERT_TRUE(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.25f),
+                                            cache.get()));
+    ASSERT_EQ(cache->captures.size(), 2u);
+    EXPECT_EQ(cache->captures[0].fragmentSequences.storeCount(), 1u);
+    EXPECT_EQ(cache->captures[1].fragmentSequences.storeCount(), 1u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, ConsumeDoesNotStoreFragmentSequence) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    auto scene = ConfigureFragmentSequenceScene(&list, RenderMode::Direct);
+    ASSERT_NE(scene.panel, nullptr);
+    list.render(surface.get());
+    scene.panel->setLayerStyles({});
+
+    CrossPassCache cache;
+    CrossPassCache::ScaleCapture scaleCapture = {};
+    scaleCapture.rasterScale = 1.0f;
+    scaleCapture.snapshots = std::make_unique<BackgroundSnapshotMap>();
+    cache.appendCapture(std::move(scaleCapture));
+    auto* capture = cache.captureForScale(1.0f);
+    ASSERT_NE(capture, nullptr);
+    ASSERT_EQ(capture->fragmentSequences.storeCount(), 0u);
+    list.drawRootLayer(surface.get(), Rect::MakeWH(200, 500), Matrix::I(), true, &cache);
+    list.drawRootLayer(surface.get(), Rect::MakeXYWH(200, 0, 200, 500), Matrix::I(), true, &cache);
+    EXPECT_EQ(capture->fragmentSequences.storeCount(), 0u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 800, 500);
+    ASSERT_NE(surface, nullptr);
+
+    DisplayList list;
+    auto firstScene = ConfigureFragmentSequenceScene(&list, RenderMode::Tiled);
+    auto secondScene = MakeSplitFragmentBlurScene(&list);
+    list.render(surface.get());
+
+    auto capture =
+        list.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, list.getViewMatrix());
+    ASSERT_NE(capture, nullptr);
+    auto* map = capture->captures.front().snapshots.get();
+    ASSERT_NE(map, nullptr);
+    // The I06 stage, tilted rectangle and panel produce three BSP fragments.
+    constexpr size_t ExpectedFragmentCount = 3;
+    const SplitFragmentBlurScene* scenes[] = {&firstScene, &secondScene};
+    for (auto* scene : scenes) {
+      auto& panel = scene->panel;
+      ASSERT_NE(panel, nullptr);
+      ASSERT_FALSE(panel->layerStyles().empty());
+
+      BackgroundSnapshotKey aggregateKey{panel.get(), panel->layerStyles().front().get()};
+      ASSERT_TRUE(map->snapshotDispatchCounts.find(aggregateKey) !=
+                  map->snapshotDispatchCounts.end());
+      EXPECT_EQ(map->snapshotDispatchCounts[aggregateKey], ExpectedFragmentCount);
+      size_t fragmentKeys = 0;
+      for (const auto& snapshot : map->snapshots) {
+        if (snapshot.first.layer == panel.get() &&
+            snapshot.first.style == panel->layerStyles().front().get() &&
+            snapshot.first.fragmentIndex != 0) {
+          ++fragmentKeys;
+        }
+      }
+      EXPECT_EQ(fragmentKeys, ExpectedFragmentCount);
+    }
+  });
+}
+
+TGFX_TEST(BackgroundBlurTest, FragmentSequenceSurvivesDownsampledCapture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 2048, 256);
+  ASSERT_NE(surface, nullptr);
+
+  auto source = BackgroundSource::Make(context, Rect::MakeWH(2048, 256), 0, 0, Matrix::I(),
+                                       surface->colorSpace());
+  ASSERT_NE(source, nullptr);
+  EXPECT_LT(source->surfaceScale(), 1.0f);
+
+  const std::vector<float> zoomSteps = {1.0f};
+  auto direct = RenderFragmentBlur(surface.get(), 1.0f, false, zoomSteps);
+  auto tiled = RenderFragmentBlur(surface.get(), 1.0f, true, zoomSteps);
+  EXPECT_GT(CountPixelsDifferentFrom(direct.pixels, 0), 1000u);
+  EXPECT_LT(CountDifferentPixelsBeyond(direct.pixels, tiled.pixels, 2), 6000u);
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto referenceSurface = Surface::Make(context, 800, 500);
+    auto cachedSurface = Surface::Make(context, 800, 500);
+    ASSERT_NE(referenceSurface, nullptr);
+    ASSERT_NE(cachedSurface, nullptr);
+
+    DisplayList referenceList;
+    auto referenceScene = ConfigureFragmentSequenceScene(&referenceList, RenderMode::Direct);
+    auto drawRect = Rect::MakeXYWH(50, 30, 650, 420);
+    auto drawView = Matrix::MakeScale(1.5f);
+    drawView.postTranslate(-10.0f, 20.0f);
+    referenceList.render(referenceSurface.get());
+    ASSERT_NE(referenceScene.panel, nullptr);
+    referenceScene.panel->setLayerStyles({});
+    referenceList.render(referenceSurface.get());
+    referenceList.drawRootLayer(referenceSurface.get(), drawRect, drawView, true, nullptr);
+
+    DisplayList cachedList;
+    auto cachedScene = ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
+    ASSERT_NE(cachedScene.panel, nullptr);
+    auto captureRect = Rect::MakeWH(800, 500);
+    auto captureView = Matrix::MakeScale(1.5f);
+    captureView.postTranslate(30.0f, -20.0f);
+    cachedList.render(cachedSurface.get());
+    auto cache = cachedList.captureBackgrounds(cachedSurface.get(), {captureRect}, captureView);
+    ASSERT_NE(cache, nullptr);
+    auto* scaleCapture = cache->captureForScale(captureView.getMaxScale());
+    ASSERT_NE(scaleCapture, nullptr);
+    EXPECT_EQ(scaleCapture->fragmentSequences.storeCount(), 1u);
+    cachedScene.panel->setLayerStyles({});
+    cachedList.drawRootLayer(cachedSurface.get(), drawRect, drawView, true, cache.get());
+    EXPECT_EQ(scaleCapture->fragmentSequences.storeCount(), 1u);
+
+    auto rebuilt = ReadSurfacePixels(referenceSurface.get());
+    auto cached = ReadSurfacePixels(cachedSurface.get());
+    EXPECT_GT(CountPixelsDifferentFrom(rebuilt, 0), 1000u);
+    // SwiftShader rounds transformed AA edges by up to four levels. Keep the count limit so a
+    // systematic content shift still fails.
+    EXPECT_LT(CountDifferentPixelsBeyond(rebuilt, cached, 4), 100u);
+  });
+}
+
+TGFX_TEST_PRIVATE(BackgroundBlurTest, LayerDrawUsesPassAlphaFor3DSubtree) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    auto surface = Surface::Make(context, 220, 180);
+    ASSERT_NE(surface, nullptr);
+    surface->getCanvas()->clear(Color::White());
+
+    DisplayList list;
+    auto parent = Layer::Make();
+    parent->setAlpha(0.5f);
+    list.root()->addChild(parent);
+
+    auto stage = Layer::Make();
+    stage->setPreserve3D(true);
+    parent->addChild(stage);
+
+    auto red = SolidLayer::Make();
+    red->setColor(Color::Red());
+    red->setWidth(100);
+    red->setHeight(100);
+    stage->addChild(red);
+
+    auto blur = SolidLayer::Make();
+    blur->setColor(Color::Transparent());
+    blur->setWidth(20);
+    blur->setHeight(20);
+    blur->setMatrix(Matrix::MakeTrans(130, 30));
+    blur->setLayerStyles({BackgroundBlurStyle::Make(2, 2)});
+    stage->addChild(blur);
+
+    stage->draw(surface->getCanvas(), 1.0f);
+    auto center = surface->getColor(50, 50);
+    EXPECT_NEAR(center.red, 1.0f, 2.0f / 255.0f);
+    EXPECT_NEAR(center.green, 0.0f, 2.0f / 255.0f);
+    EXPECT_NEAR(center.blue, 0.0f, 2.0f / 255.0f);
+  });
+}
+
+TGFX_TEST(BackgroundBlurTest, LayerDrawUsesSplitFragmentCapture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto referenceSurface = Surface::Make(context, 800, 500);
+  auto drawSurface = Surface::Make(context, 800, 500);
+  ASSERT_NE(referenceSurface, nullptr);
+  ASSERT_NE(drawSurface, nullptr);
+
+  DisplayList referenceList;
+  auto scene = MakeSplitFragmentBlurScene(&referenceList);
+  ASSERT_NE(scene.stage, nullptr);
+  referenceList.setRenderMode(RenderMode::Direct);
+  referenceList.render(referenceSurface.get());
+
+  drawSurface->getCanvas()->clear();
+  scene.stage->draw(drawSurface->getCanvas(), 1.0f, BlendMode::SrcOver, referenceList.root());
+
+  auto reference = ReadSurfacePixels(referenceSurface.get());
+  auto drawn = ReadSurfacePixels(drawSurface.get());
+  EXPECT_GT(CountPixelsDifferentFrom(reference, 0), 1000u);
+  EXPECT_LT(CountDifferentPixelsBeyond(reference, drawn, 2), 100u);
+
+  // Default-target drawing composites in the original 3D context, then maps the projected result
+  // back to the stage's local space.
+  Matrix3D stageInverse = {};
+  ASSERT_TRUE(scene.stage->matrix3D().invert(&stageInverse));
+  referenceSurface->getCanvas()->clear();
+  referenceSurface->getCanvas()->setMatrix(stageInverse.asMatrix());
+  referenceList.root()->draw(referenceSurface->getCanvas());
+  drawSurface->getCanvas()->clear();
+  scene.stage->draw(drawSurface->getCanvas(), 1.0f);
+
+  reference = ReadSurfacePixels(referenceSurface.get());
+  drawn = ReadSurfacePixels(drawSurface.get());
+  EXPECT_GT(CountPixelsDifferentFrom(reference, 0), 1000u);
+  EXPECT_LT(CountDifferentPixelsBeyond(reference, drawn, 2), 100u);
 }
 
 }  // namespace tgfx

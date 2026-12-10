@@ -42,6 +42,82 @@
 
 namespace tgfx {
 
+TGFX_TEST(ImageRenderTest, DecodedScaledImageCache) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_NE(source, nullptr);
+  constexpr int width = 64;
+  constexpr int height = 80;
+  auto image = source->makeScaled(width, height);
+  auto reference = source->makeScaled(width, height);
+  ASSERT_NE(image, nullptr);
+  ASSERT_NE(reference, nullptr);
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> expected(info.byteSize()), actual(info.byteSize());
+  surface->getCanvas()->drawImage(reference);
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  ASSERT_EQ(expected[3], 255);
+
+  auto prepared = image->makeDecoded(context);
+  ASSERT_NE(prepared, image);
+  ASSERT_EQ(prepared->width(), image->width());
+  ASSERT_EQ(prepared->height(), image->height());
+  auto texture = prepared->makeTextureImage(context);
+  ASSERT_NE(texture, nullptr);
+  auto backend = texture->getBackendTexture(context);
+  ASSERT_TRUE(backend.isValid());
+  EXPECT_EQ(backend.width(), width);
+  EXPECT_EQ(backend.height(), width);
+  surface->getCanvas()->clear();
+  surface->getCanvas()->drawImage(prepared);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  EXPECT_EQ(actual, expected);
+
+  texture.reset();
+  prepared.reset();
+  EXPECT_EQ(image->makeDecoded(context), image);
+
+  surface->getCanvas()->clear();
+  surface->getCanvas()->drawImage(image);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  EXPECT_EQ(actual, expected);
+}
+
+static std::shared_ptr<Image> MakeCroppedImage(const std::shared_ptr<Image>& source) {
+  return source->makeScaled(64, 64)->makeSubset(Rect::MakeXYWH(32, 16, 24, 24))->makeRasterized();
+}
+
+TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_NE(source, nullptr);
+  auto image = MakeCroppedImage(source);
+  auto surface = Surface::Make(context, 24, 24);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(24, 24, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> expected(info.byteSize()), actual(info.byteSize());
+  surface->getCanvas()->drawImage(MakeCroppedImage(source));
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  ASSERT_EQ(expected[3], 255);
+
+  surface->getCanvas()->clear();
+  surface->getCanvas()->drawImage(image->makeDecoded());
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  EXPECT_EQ(actual, expected);
+  EXPECT_EQ(image->makeDecoded(context), image);
+
+  surface->getCanvas()->clear();
+  surface->getCanvas()->drawImage(image);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  EXPECT_EQ(actual, expected);
+}
+
 TGFX_TEST(ImageRenderTest, TileMode) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -628,6 +704,33 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
                       TPArgs tpArgs(context, 0, false, 0.5f, BackingFit::Exact);
                       auto proxy = raster->lockTextureProxy(tpArgs); ASSERT_TRUE(proxy != nullptr);
                       EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
+}
+
+TGFX_TEST(ImageRenderTest, RasterizedTextureBackedMipmap) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  // A texture backed image cannot generate mipmaps, so makeMipmapped(true) on it returns nullptr.
+  // The rasterized wrapper must propagate that failure instead of wrapping the nullptr in a
+  // non-null image whose empty source crashes on the next width() or hasMipmaps() call.
+  auto image = MakeImage("resources/apitest/imageReplacement.png");
+  ASSERT_TRUE(image != nullptr);
+  auto textureImage = image->makeTextureImage(context);
+  ASSERT_TRUE(textureImage != nullptr);
+  ASSERT_TRUE(textureImage->isTextureBacked());
+  auto subset = textureImage->makeSubset(Rect::MakeXYWH(15, 15, 80, 90));
+  ASSERT_TRUE(subset != nullptr);
+  EXPECT_TRUE(subset->makeMipmapped(true) == nullptr);
+  auto rasterized = subset->makeRasterized();
+  ASSERT_TRUE(rasterized != nullptr);
+  EXPECT_FALSE(rasterized->hasMipmaps());
+  EXPECT_EQ(rasterized->makeMipmapped(false), rasterized);
+  EXPECT_TRUE(rasterized->makeMipmapped(true) == nullptr);
+  // Disabling mipmaps leaves the image untouched, so the rasterized wrapper is still drawable.
+  auto surface = Surface::Make(context, rasterized->width(), rasterized->height());
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->drawImage(rasterized, 0, 0);
+  context->flushAndSubmit();
 }
 
 namespace {

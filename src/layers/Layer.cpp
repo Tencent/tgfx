@@ -28,6 +28,7 @@
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
 #include "core/images/TextureImage.h"
+#include "core/utils/GeometryExtra.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -36,6 +37,7 @@
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/BackgroundSource.h"
 #include "layers/CanvasUtils.h"
+#include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/LayerStyleSource.h"
 #include "layers/MaskContext.h"
@@ -63,6 +65,19 @@ static bool NeedsBackgroundSource(uint32_t sourceFlags) {
 
 static bool NeedsContourSource(uint32_t sourceFlags) {
   return HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour);
+}
+
+// Intermediate recordings change their clip, density, or coordinate scope. They do not belong to
+// the capture unit that produced the render-local fragment cache.
+static void DetachFragmentSequenceCache(DrawArgs* args) {
+  args->fragmentSequences = nullptr;
+}
+
+static bool IsInvertedMaskType(LayerMaskType type) {
+  // An inverted mask covers the complement of its layer, so the mask layer's bounds are not a
+  // finite visible-region clip.
+  return type == LayerMaskType::AlphaInverted || type == LayerMaskType::LuminanceInverted ||
+         type == LayerMaskType::ContourInverted;
 }
 
 // The minimum size (longest edge) for subtree cache. This prevents creating excessively small
@@ -179,9 +194,11 @@ static int GetMipmapCacheLongEdge(int maxSize, float contentScale, const Rect& l
 /**
  * Creates a 3D rendering context for compositing layers with 3D transformations.
  * @param bounds The bounding rectangle of the 3D context in DisplayList coordinates.
+ * @param wantsSequence Whether the context should return the fragment traversal it builds when no
+ * external sequence is available. Only the capture pass sets this.
  */
 static std::shared_ptr<Layer3DContext> Create3DContext(const DrawArgs& args, Canvas* canvas,
-                                                       const Rect& bounds) {
+                                                       const Rect& bounds, bool wantsSequence) {
   if (args.context == nullptr) {
     DEBUG_ASSERT(false);
     return nullptr;
@@ -211,7 +228,8 @@ static std::shared_ptr<Layer3DContext> Create3DContext(const DrawArgs& args, Can
   bool opaqueMode = args.opaqueContext != nullptr;
   return Layer3DContext::Make(
       opaqueMode, args.context, validRenderRect, contentScale, args.dstColorSpace,
-      args.backgroundHandler != nullptr ? args.backgroundHandler->styleSourceRects() : nullptr);
+      args.backgroundHandler != nullptr ? args.backgroundHandler->styleSourceRects() : nullptr,
+      wantsSequence);
 }
 
 bool Layer::DefaultAllowsEdgeAntialiasing() {
@@ -550,7 +568,7 @@ std::shared_ptr<Layer> Layer::removeChildAt(int index) {
   _children.erase(_children.begin() + index);
   if (_root) {
     _root->invalidateRect(child->renderBounds);
-    child->renderBounds = {};
+    child->clearRenderBounds();
   }
   invalidateDescendents();
   return child;
@@ -590,7 +608,7 @@ bool Layer::setChildIndex(std::shared_ptr<Layer> child, int index) {
     // Immediately invalidate the old render bounds, as this may affect the background of the above
     // layer styles.
     _root->invalidateRect(child->renderBounds);
-    child->renderBounds = {};
+    child->clearRenderBounds();
   }
   child->invalidateTransform();
   invalidateDescendents();
@@ -641,7 +659,7 @@ void Layer::setChildren(const std::vector<std::shared_ptr<Layer>>& children) {
       ptr->onDetachFromRoot();
       if (_root) {
         _root->invalidateRect(ptr->renderBounds);
-        ptr->renderBounds = {};
+        ptr->clearRenderBounds();
       }
     } else {
       retainedChildren.push_back(ptr);
@@ -689,6 +707,15 @@ bool Layer::replaceChild(std::shared_ptr<Layer> oldChild, std::shared_ptr<Layer>
 }
 
 Rect Layer::getBounds(const Layer* targetCoordinateSpace, bool computeTightBounds) {
+  if (targetCoordinateSpace != nullptr && targetCoordinateSpace != this && canPreserve3D()) {
+    // Preserve depth while computing the subtree bounds, then map the projected context bounds to
+    // the target space.
+    auto [localToContextMatrix, contextToTargetMatrix] =
+        get3DContextTransforms(targetCoordinateSpace);
+    auto bounds = getBoundsInternal(localToContextMatrix, computeTightBounds);
+    return contextToTargetMatrix.mapRect(bounds);
+  }
+
   auto matrix = getRelativeMatrix3D(targetCoordinateSpace);
   return getBoundsInternal(matrix, computeTightBounds);
 }
@@ -765,10 +792,10 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
         continue;
       }
     }
-    if (child->hasValidMask()) {
-      auto maskRelativeMatrix = child->_mask->getRelativeMatrix3D(child.get());
-      maskRelativeMatrix.postConcat(childMatrix);
-      auto maskBounds = child->_mask->getBoundsInternal(maskRelativeMatrix, computeTightBounds);
+    // Inverted masks retain the complement, so their bounds cannot clip the child.
+    if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
+      auto maskBoundsInChild = child->_mask->getBounds(child.get(), computeTightBounds);
+      auto maskBounds = childMatrix.mapRect(maskBoundsInChild);
       if (!childBounds.intersect(maskBounds)) {
         continue;
       }
@@ -818,10 +845,18 @@ Point Layer::localToGlobal(const Point& localPoint) const {
   return {result.x, result.y};
 }
 
+/**
+ * Maps points on this layer's plane to the X and Y components of their coordinates in the target
+ * space.
+ */
 Matrix Layer::getRelativeMatrix(const Layer* target) const {
   return getRelativeMatrix3D(target).asMatrix();
 }
 
+/**
+ * Returns the 3D transform between the two layers' coordinate spaces after flattening below the
+ * root. It does not describe their original spatial relationship before flattening.
+ */
 Matrix3D Layer::getRelativeMatrix3D(const Layer* target) const {
   if (target == nullptr || target == this) {
     return {};
@@ -834,6 +869,25 @@ Matrix3D Layer::getRelativeMatrix3D(const Layer* target) const {
   Matrix3D matrix = getGlobalMatrix();
   matrix.postConcat(targetInverseMatrix);
   return matrix;
+}
+
+std::pair<Matrix3D, Matrix> Layer::get3DContextTransforms(const Layer* target) const {
+  Matrix3D localToContextMatrix = Matrix3D::I();
+  Matrix contextToTargetMatrix = Matrix::I();
+  if (target == nullptr) {
+    return {localToContextMatrix, contextToTargetMatrix};
+  }
+
+  auto boundary = this;
+  // Keep the continuous preserve3D chain in the 3D context and apply the rest to its 2D output.
+  while (boundary->_parent && boundary->canPreserve3D()) {
+    localToContextMatrix.postConcat(boundary->getMatrixWithScrollRect());
+    boundary = boundary->_parent;
+  }
+  if (boundary != target) {
+    contextToTargetMatrix = boundary->getRelativeMatrix(target);
+  }
+  return {localToContextMatrix, contextToTargetMatrix};
 }
 
 bool Layer::hitTestPoint(float x, float y, bool shapeHitTest) {
@@ -894,7 +948,8 @@ static Rect GetClippedBounds(const Rect& bounds, const Canvas* canvas) {
   return clippedBounds;
 }
 
-void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
+void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
+                 const Layer* targetCoordinateSpace) {
   if (canvas == nullptr || alpha <= 0) {
     return;
   }
@@ -902,12 +957,18 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
   auto surface = canvas->getSurface();
   DrawArgs args = {};
   Context* context = nullptr;
-
-  auto bounds = getBounds();
+  const bool use3DContext = canPreserve3D();
+  auto target = targetCoordinateSpace == nullptr ? this : targetCoordinateSpace;
+  auto [localToContextMatrix, contextToTargetMatrix] = get3DContextTransforms(target);
+  AutoCanvasRestore autoRestore(canvas);
+  canvas->concat(contextToTargetMatrix);
+  // Check the clip in the 3D context space for preserve3D and in the layer's local space otherwise.
+  auto bounds = getBoundsInternal(localToContextMatrix, false);
   auto clippedBounds = GetClippedBounds(bounds, canvas);
   if (clippedBounds.isEmpty()) {
     return;
   }
+
   auto localToGlobalMatrix = getGlobalMatrix();
   auto globalToLocalMatrix = Matrix3D::I();
   bool canInvert = localToGlobalMatrix.invert(&globalToLocalMatrix);
@@ -915,10 +976,17 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
   Rect renderRect = {};
   std::vector<Rect> renderRectsVec = {};
   if (_root && canInvert) {
-    _root->updateRenderBounds();
-    renderRect = localToGlobalMatrix.mapRect(clippedBounds);
-    renderRectsVec = {renderRect};
-    args.renderRects = &renderRectsVec;
+    // The bounds the background styles need depend on the alpha that reaches them, so pass the
+    // draw alpha down instead of assuming an opaque draw.
+    _root->updateRenderBounds(nullptr, false, alpha);
+    renderRect =
+        use3DContext
+            ? target->getGlobalMatrix().mapRect(contextToTargetMatrix.mapRect(clippedBounds))
+            : localToGlobalMatrix.mapRect(clippedBounds);
+    if (canCullByRenderBounds()) {
+      renderRectsVec = {renderRect};
+      args.renderRects = &renderRectsVec;
+    }
   }
 
   if (surface) {
@@ -928,24 +996,28 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
       args.context = context;
     }
   }
-
-  // Capture pass — only when this layer or descendants have Background-sourced styles. Disabled
-  // in 3D subtrees. Requires a GPU context; on picture-canvas paths the capture is skipped and
-  // the consumer falls back to on-the-fly synthesis (signalled by passing a null snapshot map).
-  BackgroundSnapshotMap snapshotMap = {};
-  BackgroundSnapshotMap* snapshotsPtr = nullptr;
-  bool needBackground = canInvert && !canPreserve3D() && hasBackgroundStyle();
+  // Capture pass — only when this layer or descendants have Background-sourced styles. Requires
+  // a GPU context; on picture-canvas paths the capture is skipped and the consumer falls back to
+  // on-the-fly synthesis (signalled by passing a null snapshot map). Preserve-3D layers use the
+  // same path; the per-fragment 3D compositor consumes the captured snapshots.
+  CrossPassCache crossPassCache = {};
+  CrossPassCache::ScaleCapture* capturePtr = nullptr;
+  bool needBackground = canInvert && hasBackgroundStyle(alpha);
   if (needBackground && context != nullptr) {
     auto rectForDraw = maxBackgroundOutset > 0.0f ? clippedBounds : bounds;
     Matrix backgroundMatrix = canvas->getMatrix();
     Rect drawRect = backgroundMatrix.mapRect(rectForDraw);
+    // The combined matrix maps local coordinates to the final canvas.
+    backgroundMatrix.preConcat(localToContextMatrix.asMatrix());
     if (_root != nullptr) {
       // Capture replays from _root, so bgCanvas accumulates globalMatrix when reaching this
       // layer. But Layer::draw() itself paints via drawLayer without concatenating globalMatrix,
-      // so the device position is just outerCanvas * self-local. Compose the viewMatrix as
-      // outerCanvas * invert(globalMatrix) so that surfaceMatrix * globalMatrix collapses back
-      // to outerCanvas, aligning capture and consume in the same device-pixel space.
-      // drawRect stays at outerCanvas.mapRect(rectForDraw) (the device-pixel layer rect)
+      // so the device position is just currentCanvas * localToContext * self-local, where
+      // currentCanvas is the canvas matrix after concat and already includes contextToTarget.
+      // Compose the viewMatrix as currentCanvas * localToContext * invert(globalMatrix) so that
+      // surfaceMatrix * globalMatrix collapses back to currentCanvas * localToContext, aligning
+      // capture and consume in the same device-pixel space.
+      // drawRect stays at currentCanvas.mapRect(rectForDraw) (the device-pixel layer rect)
       // computed above, since BackgroundSource uses it to size the surface.
       backgroundMatrix.preConcat(globalToLocalMatrix.asMatrix());
     }
@@ -956,25 +1028,33 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
       // rooted, or this layer's local bounds when orphan.
       Layer* captureRoot = _root ? _root : this;
       Rect captureRect = _root ? renderRect : clippedBounds;
-      BackgroundCapturer::Run(captureRoot, args, std::move(bgSource), &snapshotMap, {captureRect},
-                              {captureRect});
-      snapshotsPtr = &snapshotMap;
+      auto snapshotMap = std::make_unique<BackgroundSnapshotMap>();
+      CrossPassCache::ScaleCapture capture = {};
+      auto captureScale = backgroundMatrix.getMaxScale();
+      capture.rasterScale = captureScale;
+      // Only this capture may build the fragment sequence shared with the consume pass.
+      args.fragmentSequences = &capture.fragmentSequences;
+      BackgroundCapturer::Run(captureRoot, args, std::move(bgSource), snapshotMap.get(),
+                              {captureRect}, {captureRect}, alpha);
+      capture.snapshots = std::move(snapshotMap);
+      crossPassCache.appendCapture(std::move(capture));
+      // Layer::draw capture and consume may use different matrices. Reuse the only capture created
+      // by this call instead of looking it up with the consume scale.
+      capturePtr = crossPassCache.captureForScale(captureScale);
     }
   }
 
   // Consume pass — normal render. NoOp when there's no background style so stray ones silently
   // skip (same as contour / 3D subtrees). A null snapshot map signals the picture-canvas path,
   // which makes the consumer synthesize backdrops on the fly via PictureRecorder.
-  AutoCanvasRestore autoRestore(canvas);
-  BackgroundConsumer consumer(snapshotsPtr, false);
+  BackgroundConsumer consumer(capturePtr != nullptr ? capturePtr->snapshots.get() : nullptr, false);
   BackgroundHandler* handler =
       needBackground ? static_cast<BackgroundHandler*>(&consumer) : BackgroundHandler::NoOp();
   DrawArgs drawArgs = args;
+  drawArgs.fragmentSequences = capturePtr != nullptr ? &capturePtr->fragmentSequences : nullptr;
   drawArgs.backgroundHandler = handler;
-  // Check if the current layer needs to start a 3D context. Since Layer::draw is called directly
-  // without going through a parent layer's drawChildren, 3D context handling must be done here.
-  if (canPreserve3D()) {
-    drawByStarting3DContext(drawArgs, canvas, getMatrixWithScrollRect(), &Layer::drawLayer, alpha);
+  if (use3DContext) {
+    drawByStarting3DContext(drawArgs, canvas, localToContextMatrix, &Layer::drawLayer, alpha);
   } else {
     drawLayer(drawArgs, canvas, alpha, blendMode);
   }
@@ -1034,6 +1114,10 @@ std::optional<StyledShape> Layer::onGetContentShape() {
   // The default implementation has no exact vector outline to offer: deriving a rect from the
   // content bounds would be an approximation, which the exact-or-null StyledShape contract
   // forbids. Layer types whose content is an exact vector shape override this.
+  return std::nullopt;
+}
+
+std::optional<Size> Layer::onGetFilterContentSize() const {
   return std::nullopt;
 }
 
@@ -1137,11 +1221,16 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
   return image;
 }
 
-Rect Layer::mapContentBoundsToImage(float scale, const Rect& imageBounds) {
-  auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
-  return Rect::MakeXYWH(layerBounds.left * scale - imageBounds.left,
-                        layerBounds.top * scale - imageBounds.top, layerBounds.width() * scale,
-                        layerBounds.height() * scale);
+Rect Layer::getScaledContentBounds(float scale) {
+  auto contentSize = onGetFilterContentSize();
+  if (!contentSize) {
+    auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
+    contentSize = Size::Make(layerBounds.width(), layerBounds.height());
+  }
+  // Procedural filters anchor to the logical content size, not to how the current input image was
+  // clipped or tiled. applyFilters() translates this rectangle after a preceding filter shifts the
+  // image, which is the only origin change that must affect the anchor.
+  return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
 }
 
 Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
@@ -1159,24 +1248,12 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
   if (FloatNearlyZero(contentScale)) {
     return true;
   }
-  if (args.renderRects != nullptr && !args.renderRects->empty() && !renderBounds.isEmpty()) {
-    bool anyHit = false;
-    for (const auto& rect : *args.renderRects) {
-      if (Rect::Intersects(rect, renderBounds)) {
-        anyHit = true;
-        break;
-      }
-    }
-    if (!anyHit) {
-      return true;
-    }
-  }
   std::shared_ptr<MaskFilter> maskFilter = nullptr;
   if (!prepareMask(args, canvas, &maskFilter)) {
     return true;
   }
   bool needsMaskFilter = maskFilter != nullptr;
-  if (canUseSubtreeCache(args, blendMode) &&
+  if (canUseSubtreeCache(args, blendMode, alpha) &&
       drawWithSubtreeCache(args, canvas, alpha, blendMode, maskFilter)) {
     return true;
   }
@@ -1212,6 +1289,7 @@ bool Layer::prepareMask(const DrawArgs& args, Canvas* canvas,
   // detach the mask draw from that context.
   DrawArgs maskArgs = args;
   maskArgs.render3DContext = nullptr;
+  DetachFragmentSequenceCache(&maskArgs);
   auto maskData = getMaskData(maskArgs, contentScale, clipBounds);
   if (maskData.maskFilter == nullptr) {
     if (maskData.clipPath.isEmpty() && !maskData.clipPath.isInverseFillType()) {
@@ -1231,11 +1309,16 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
   // Note: Does not use layerClipBounds here. Using clipBounds may cause PathOp errors when
   // extracting maskPath from the picture, resulting in incorrect clip regions.
   DrawArgs maskArgs = args;
+  DetachFragmentSequenceCache(&maskArgs);
   maskArgs.excludeEffects |= isContourMode;
   maskArgs.backgroundHandler = BackgroundHandler::NoOp();
+  // The render bounds below the mask follow the mask's own place in the tree, not how it is drawn
+  // here, so they cannot cull it. The picture is clipped to the masked layer afterwards anyway.
+  maskArgs.renderRects = nullptr;
   auto maskCanPreserve3D = _mask->canPreserve3D();
-  // When mask enables 3D context, the full 3D relative matrix is handled by the 3D context.
-  // Otherwise, use the 2D projection of the relative matrix on canvas.
+  // A preserve3D mask keeps its local 3D transform in the 3D context. The canvas applies the
+  // remaining transform to the context's projected output.
+  auto [localToContextMatrix, contextToTargetMatrix] = _mask->get3DContextTransforms(this);
   auto canvasMatrix = relativeMatrix3D.asMatrix();
   if (isContourMode) {
     OpaqueContext opaqueContext;
@@ -1243,8 +1326,9 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
     contourCanvas->scale(scale, scale);
     maskArgs.opaqueContext = &opaqueContext;
     if (maskCanPreserve3D) {
-      _mask->drawByStarting3DContext(maskArgs, contourCanvas, relativeMatrix3D, &Layer::drawContour,
-                                     _mask->_alpha);
+      contourCanvas->concat(contextToTargetMatrix);
+      _mask->drawByStarting3DContext(maskArgs, contourCanvas, localToContextMatrix,
+                                     &Layer::drawContour, _mask->_alpha);
     } else {
       contourCanvas->concat(canvasMatrix);
       _mask->drawContour(maskArgs, contourCanvas, _mask->_alpha, BlendMode::SrcOver);
@@ -1255,8 +1339,9 @@ std::shared_ptr<Picture> Layer::getMaskPicture(const DrawArgs& args, bool isCont
   auto* recordingCanvas = recorder.beginRecording();
   recordingCanvas->scale(scale, scale);
   if (maskCanPreserve3D) {
-    _mask->drawByStarting3DContext(maskArgs, recordingCanvas, relativeMatrix3D, &Layer::drawLayer,
-                                   _mask->_alpha);
+    recordingCanvas->concat(contextToTargetMatrix);
+    _mask->drawByStarting3DContext(maskArgs, recordingCanvas, localToContextMatrix,
+                                   &Layer::drawLayer, _mask->_alpha);
   } else {
     recordingCanvas->concat(canvasMatrix);
     _mask->drawLayer(maskArgs, recordingCanvas, _mask->_alpha, BlendMode::SrcOver);
@@ -1273,9 +1358,7 @@ MaskData Layer::getMaskData(const DrawArgs& args, float scale,
       maskType == LayerMaskType::Contour || maskType == LayerMaskType::ContourInverted;
   bool needLuminance =
       maskType == LayerMaskType::Luminance || maskType == LayerMaskType::LuminanceInverted;
-  bool inverted = maskType == LayerMaskType::AlphaInverted ||
-                  maskType == LayerMaskType::LuminanceInverted ||
-                  maskType == LayerMaskType::ContourInverted;
+  bool inverted = IsInvertedMaskType(maskType);
 
   auto relativeMatrix3D = _mask->getRelativeMatrix3D(this);
   auto maskPicture = getMaskPicture(args, isContourMode, scale, relativeMatrix3D);
@@ -1319,8 +1402,9 @@ MaskData Layer::getMaskData(const DrawArgs& args, float scale,
   return {{}, MaskFilter::MakeShader(shader, inverted)};
 }
 
-std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float contentScale,
-                                                     Point* offset, bool* contourMatchesContent) {
+std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArgs& args,
+                                                                   float contentScale,
+                                                                   bool* contourMatchesContent) {
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1329,6 +1413,7 @@ std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float
   auto* contourCanvas = opaqueContext.beginRecording();
   contourCanvas->scale(contentScale, contentScale);
   auto contourArgs = args;
+  DetachFragmentSequenceCache(&contourArgs);
   contourArgs.opaqueContext = &opaqueContext;
   // Contour recording is an intermediate artifact — skip background capture / consume.
   contourArgs.backgroundHandler = BackgroundHandler::NoOp();
@@ -1341,20 +1426,17 @@ std::shared_ptr<Image> Layer::getContentContourImage(const DrawArgs& args, float
     allMatch = false;
   }
   auto picture = opaqueContext.finishRecordingAsPicture();
-  auto imageOffset = Point::Zero();
-  auto image = PictureUtils::ToImageWithOffset(std::move(picture), &imageOffset, nullptr,
-                                               args.dstColorSpace);
-  if (offset) {
-    *offset = imageOffset;
+  if (picture == nullptr) {
+    return nullptr;
   }
   if (contourMatchesContent) {
     *contourMatchesContent = allMatch;
   }
-  return image;
+  return ContourInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
 }
 
-std::shared_ptr<GeometryInputSource> Layer::getGeometryImage(const DrawArgs& args,
-                                                             float contentScale) {
+std::shared_ptr<GeometryInputSource> Layer::getGeometrySource(const DrawArgs& args,
+                                                              float contentScale) {
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1369,6 +1451,9 @@ std::shared_ptr<GeometryInputSource> Layer::getGeometryImage(const DrawArgs& arg
     content->drawContour(contourCanvas, bitFields.allowsEdgeAntialiasing, true);
   }
   auto picture = opaqueContext.finishRecordingAsPicture();
+  if (picture == nullptr) {
+    return nullptr;
+  }
   // The source owns the pairing: the raster and the shape are read from this one picture.
   return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace);
 }
@@ -1401,7 +1486,7 @@ bool Layer::shouldPassThroughBackground(BlendMode blendMode) const {
   return true;
 }
 
-bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode) {
+bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha) {
   if (canPreserve3D()) {
     return false;
   }
@@ -1415,21 +1500,31 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode) {
     if (subtreeCache->maxSize() != args.subtreeCacheMaxSize) {
       subtreeCache = std::make_unique<SubtreeCache>(args.subtreeCacheMaxSize);
     }
+    // The cached image holds only the styles that were visible when it was recorded. A fade lowers
+    // the alpha that reaches the subtree, which brings back a background style that opaque content
+    // used to hide, so such a frame cannot be served from the cache.
+    if (alpha < 1.0f && hasBackgroundStyle(alpha)) {
+      return false;
+    }
     return true;
   }
-  if (shouldPassThroughBackground(blendMode) || hasBackgroundStyle()) {
+  if (shouldPassThroughBackground(blendMode) || hasBackgroundStyle(alpha)) {
     return false;
   }
   if (!bitFields.staticSubtree) {
+    return false;
+  }
+  // A subtree with empty bounds has no cache to build, whether it holds no content or only geometry
+  // no paint captured. Filters and styles outset even empty bounds, so a layer that has them but
+  // nothing to draw still gets here, which only costs an empty cache.
+  if (getBounds().isEmpty()) {
     return false;
   }
   // Skip caching for leaf nodes with basic shapes (Rect, RRect) that have no filters or layer
   // styles, as they can be efficiently merged during rendering.
   if (_children.empty() && _layerStyles.empty() && _filters.empty()) {
     auto content = getContent();
-    // Content that draws nothing stays out of the cache: either it has none, or everything it
-    // holds is geometry no paint captured, whose painted-caliber bounds are empty.
-    if (content == nullptr || getBounds().isEmpty()) {
+    if (content == nullptr) {
       return false;
     }
     auto contentType = Types::Get(content);
@@ -1451,6 +1546,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   }
 
   auto drawArgs = args;
+  DetachFragmentSequenceCache(&drawArgs);
   drawArgs.renderFlags |= RenderFlags::DisableCache;
   // The cache is reused across frames, so it records the whole subtree.
   drawArgs.renderRects = nullptr;
@@ -1482,9 +1578,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
 
   if (!_filters.empty()) {
     Point filterOffset = {};
-    auto contentBounds = mapContentBoundsToImage(contentScale, pictureBounds);
-    contentBounds.offset(-(contentBounds.left + pictureBounds.left),
-                         -(contentBounds.top + pictureBounds.top));
+    auto contentBounds = getScaledContentBounds(contentScale);
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
     offset += filterOffset;
   }
@@ -1605,7 +1699,7 @@ void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
   }
   std::unique_ptr<LayerStyleSource> ownedSource;
   if (sourcePtr == nullptr) {
-    ownedSource = getLayerStyleSource(args, canvas->getMatrix());
+    ownedSource = getLayerStyleSource(args, canvas->getMatrix(), alpha);
     if (ownedSource != nullptr && args.backgroundHandler != nullptr &&
         args.backgroundHandler->canCacheLayerStyleSource(this)) {
       sourcePtr = args.backgroundHandler->cacheLayerStyleSource(this, std::move(ownedSource));
@@ -1671,6 +1765,7 @@ bool Layer::drawContourInternal(const DrawArgs& args, Canvas* canvas, bool conte
     // detach the mask draw from that context.
     DrawArgs maskArgs = args;
     maskArgs.render3DContext = nullptr;
+    DetachFragmentSequenceCache(&maskArgs);
     auto maskData = getMaskData(maskArgs, contentScale, clipBounds);
     if (maskData.maskFilter == nullptr) {
       if (maskData.clipPath.isEmpty() && !maskData.clipPath.isInverseFillType()) {
@@ -1685,12 +1780,13 @@ bool Layer::drawContourInternal(const DrawArgs& args, Canvas* canvas, bool conte
   // Handle offscreen rendering for mask filter
   if (maskFilter) {
     auto contentScale = canvas->getMatrix().getMaxScale();
-    auto offset = Point::Zero();
     bool contourMatchesContent = true;
-    auto image = getContentContourImage(args, contentScale, &offset, &contourMatchesContent);
-    if (image == nullptr) {
+    auto contourSource = getContentContourSource(args, contentScale, &contourMatchesContent);
+    if (contourSource == nullptr) {
       return allMatch;
     }
+    auto image = contourSource->image();
+    auto offset = contourSource->imageOffset();
     if (!contourMatchesContent) {
       allMatch = false;
     }
@@ -1735,6 +1831,24 @@ bool Layer::drawContourInternal(const DrawArgs& args, Canvas* canvas, bool conte
   return allMatch;
 }
 
+// Culling belongs to the parent: the layer a draw starts from is drawn on request, so it is never
+// culled itself. A child is skipped when it draws nothing (empty render bounds) or lies outside
+// every cull rect. An empty rect list means no culling at all.
+static bool IsCulledByRenderRects(const Rect& renderBounds, const std::vector<Rect>* renderRects) {
+  if (renderRects == nullptr || renderRects->empty()) {
+    return false;
+  }
+  if (renderBounds.isEmpty()) {
+    return true;
+  }
+  for (const auto& rect : *renderRects) {
+    if (Rect::Intersects(rect, renderBounds)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool Layer::drawChildren(const DrawArgs& args, Canvas* canvas, float alpha,
                          const Layer* stopChild) {
   // 3D middle node: descendants are independently registered with the active Layer3DContext and
@@ -1759,7 +1873,8 @@ bool Layer::drawChildren(const DrawArgs& args, Canvas* canvas, float alpha,
       // Background-walk truncation: the caller only wants prior siblings of stopChild.
       break;
     }
-    if (child->maskOwner || !child->visible() || child->_alpha <= 0) {
+    if (child->maskOwner || !child->visible() || child->_alpha <= 0 ||
+        IsCulledByRenderRects(child->renderBounds, args.renderRects)) {
       continue;
     }
     if (args.backgroundHandler != nullptr && i < maxIndex) {
@@ -1781,13 +1896,23 @@ void Layer::drawByStarting3DContext(const DrawArgs& args, Canvas* canvas, const 
   // independent from the outer one — it builds and composites on its own surface.
 
   const auto bounds = getBoundsInternal(matrix3D, false);
-  const auto newContext = Create3DContext(args, canvas, bounds);
+  const FragmentSequence* sequence = nullptr;
+  if (args.fragmentSequences != nullptr) {
+    sequence = args.fragmentSequences->find(this);
+  }
+  const bool canStore =
+      args.backgroundHandler != nullptr && args.backgroundHandler->asCapturer() != nullptr;
+  const bool wantsSequence = canStore && args.fragmentSequences != nullptr && sequence == nullptr;
+  const auto newContext = Create3DContext(args, canvas, bounds, wantsSequence);
   if (newContext == nullptr) {
     return;
   }
 
   newContext->addLayer(this, matrix3D, alpha, drawFunc);
-  newContext->finishAndDrawTo(args, canvas);
+  auto builtSequence = newContext->finishAndDrawTo(args, canvas, sequence);
+  if (builtSequence.has_value()) {
+    args.fragmentSequences->store(this, std::move(*builtSequence));
+  }
 }
 
 bool Layer::drawChild(const DrawArgs& args, Canvas* canvas, Layer* child, float alpha,
@@ -1808,11 +1933,21 @@ bool Layer::drawChild(const DrawArgs& args, Canvas* canvas, Layer* child, float 
 }
 
 std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& args,
-                                                             const Matrix& matrix) {
+                                                             const Matrix& matrix, float alpha) {
   if (_layerStyles.empty() || args.excludeEffects) {
     return nullptr;
   }
   auto contentScale = matrix.getMaxScale();
+  if (matrix.hasPerspective()) {
+    // The affine coefficients of a projective matrix change under device translation. Its
+    // Jacobian at the layer center does not, so tiles must derive the same recording density.
+    auto bounds = getBounds();
+    Matrix localMatrix = {};
+    if (!TryGetLocalJacobianAtCenter(matrix, bounds, &localMatrix)) {
+      return nullptr;
+    }
+    contentScale = localMatrix.getMaxScale();
+  }
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1823,8 +1958,21 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   bool needContour[2] = {false, false};
   bool bucketNeedsGeometry[2] = {false, false};
   bool needsContentShape = false;
+  // A background blur too small to change a pixel is left out entirely, so a layer that has no other
+  // style does not record and rasterize its content for nothing. The density is the one the
+  // consumer draws with, so the capture and consume passes decide the same.
+  auto* handler = args.backgroundHandler;
+  auto styleDensity =
+      handler != nullptr ? handler->consumerContentScale(contentScale) : contentScale;
   for (const auto& layerStyle : _layerStyles) {
+    if (BackgroundHandler::IsNegligibleBackgroundStyle(layerStyle.get(), styleDensity)) {
+      continue;
+    }
     auto index = static_cast<int>(layerStyle->excludeChildEffects());
+    if (NeedsBackgroundSource(layerStyle->extraSourceType()) &&
+        !needsBackgroundStyleOutput(layerStyle.get(), alpha)) {
+      continue;
+    }
     if (DeclaresGeometry(layerStyle.get())) {
       bucketNeedsGeometry[index] = true;
     } else {
@@ -1854,6 +2002,7 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   const bool layerUsesGeometry = bucketNeedsGeometry[0] || bucketNeedsGeometry[1];
 
   DrawArgs drawArgs = args;
+  DetachFragmentSequenceCache(&drawArgs);
   drawArgs.render3DContext = nullptr;
   // The cached sources are reused outside the rects that limit the capture's own draw calls, so a
   // capture pass records them against the whole area it captured. Read that range from the pass
@@ -1869,10 +2018,10 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
-  // way: making getGeometryImage() depend on the bucket would silently change both.
+  // way: making getGeometrySource() depend on the bucket would silently change both.
   std::shared_ptr<GeometryInputSource> geometrySource = nullptr;
   if (layerUsesGeometry) {
-    geometrySource = getGeometryImage(drawArgs, contentScale);
+    geometrySource = getGeometrySource(drawArgs, contentScale);
   }
 
   for (int i = 0; i < 2; i++) {
@@ -1885,16 +2034,12 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
     bool allContourMatch = false;
     if (needContour[i]) {
-      std::shared_ptr<Image> image = nullptr;
-      Point offset = {};
-      image = getContentContourImage(drawArgs, contentScale, &offset, &allContourMatch);
-      if (image == nullptr) {
+      auto contourSource = getContentContourSource(drawArgs, contentScale, &allContourMatch);
+      if (contourSource == nullptr) {
         bucketUsable = false;
       } else {
-        auto contourSource = std::make_shared<ContourInputSource>(image, offset);
         if (allContourMatch) {
-          // The contour also answers as content: both roles wrap the same recording.
-          group->content = std::make_shared<StyleInputSource>(image, offset);
+          group->content = contourSource;
           needContent[i] = false;
         }
         group->contour = std::move(contourSource);
@@ -1907,13 +2052,10 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       contourCanvas->scale(contentScale, contentScale);
       drawContents(drawArgs, contourCanvas, 1.0f);
       auto picture = opaqueContext.finishRecordingAsPicture();
-      Point offset = {};
-      auto image =
-          PictureUtils::ToImageWithOffset(std::move(picture), &offset, nullptr, args.dstColorSpace);
-      if (image == nullptr) {
+      if (picture == nullptr) {
         bucketUsable = false;
       } else {
-        group->content = std::make_shared<StyleInputSource>(image, offset);
+        group->content = StyleInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
       }
     }
 
@@ -1932,11 +2074,9 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
         // A layer whose geometry lives in children records none, so fall back to the contour, which
         // keeps descendants' alpha=0 painters, and a failed recording only skips this style. This
         // recording reads drawArgs.excludeEffects, so it must stay inside the loop.
-        std::shared_ptr<Image> image = nullptr;
-        Point offset = {};
-        image = getContentContourImage(drawArgs, contentScale, &offset, nullptr);
-        if (image != nullptr) {
-          group->contour = std::make_shared<ContourInputSource>(image, offset);
+        auto contourSource = getContentContourSource(drawArgs, contentScale, nullptr);
+        if (contourSource != nullptr) {
+          group->contour = std::move(contourSource);
           bucketUsable = true;
         }
       }
@@ -1973,7 +2113,9 @@ void Layer::drawLayerStyles(const DrawArgs& args, Canvas* canvas, float alpha,
       continue;
     }
     if (NeedsBackgroundSource(layerStyle->extraSourceType())) {
-      BackgroundHandler::DispatchOrSkip(args, canvas, this, alpha, layerStyle.get(), source);
+      if (needsBackgroundStyleOutput(layerStyle.get(), alpha)) {
+        BackgroundHandler::DispatchOrSkip(args, canvas, this, alpha, layerStyle.get(), source);
+      }
       continue;
     }
     drawLayerStyleDefault(args, canvas, alpha, layerStyle.get(), source);
@@ -1989,7 +2131,7 @@ float Layer::drawBackgroundLayers(const DrawArgs& args, Canvas* canvas) {
   // come before `this`. The current frame's `this` is the parent's stopChild, so siblings at or
   // after `this` are skipped.
   auto currentAlpha = _parent->drawBackgroundLayers(args, canvas);
-  auto parentSource = _parent->getLayerStyleSource(args, canvas->getMatrix());
+  auto parentSource = _parent->getLayerStyleSource(args, canvas->getMatrix(), currentAlpha);
   _parent->drawContents(args, canvas, currentAlpha, parentSource.get(), this);
   canvas->concat(getMatrixWithScrollRect().asMatrix());
   if (_scrollRect) {
@@ -2025,11 +2167,12 @@ std::shared_ptr<Image> Layer::synthesizeBackgroundImage(const DrawArgs& args, fl
   // also short-circuits Below style dispatch for backdrop styles encountered along the way, which
   // matches the semantics of drawing pure backdrop content.
   DrawArgs subArgs = args;
+  DetachFragmentSequenceCache(&subArgs);
   subArgs.backgroundHandler = BackgroundHandler::NoOp();
   subArgs.excludeEffects = false;
 
   auto currentAlpha = drawBackgroundLayers(subArgs, recordingCanvas);
-  auto belowSource = getLayerStyleSource(subArgs, recordingCanvas->getMatrix());
+  auto belowSource = getLayerStyleSource(subArgs, recordingCanvas->getMatrix(), currentAlpha);
   if (belowSource) {
     drawLayerStyles(subArgs, recordingCanvas, currentAlpha, belowSource.get(),
                     LayerStylePosition::Below);
@@ -2069,12 +2212,15 @@ void Layer::drawLayerStyleDefault(const DrawArgs& /*args*/, Canvas* canvas, floa
   if (HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour)) {
     // The Contour extra source is the shared contour; its contentShape is the legacy spread outline
     // derived from the shared content side, so it is not this raster's own shape.
-    auto contourImage = group->contour != nullptr ? group->contour->image() : nullptr;
-    auto contourOffset = contourImage
-                             ? group->contour->imageOffset() - styleInput.content->imageOffset()
-                             : Point::Zero();
-    styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-        std::move(contourImage), contourOffset, source->contentShape));
+    auto* contourSource = group->contour.get();
+    if (contourSource != nullptr) {
+      auto contourOffset = contourSource->imageOffset() - styleInput.content->imageOffset();
+      styleInput.extraSources.push_back(
+          contourSource->makeWithOffset(contourOffset, source->contentShape));
+    } else {
+      styleInput.extraSources.push_back(
+          std::make_shared<ContourInputSource>(nullptr, Point::Zero(), source->contentShape));
+    }
   }
   layerStyle->draw(canvas, styleInput, alpha);
 }
@@ -2128,12 +2274,43 @@ bool Layer::hasValidMask() const {
   return _mask && _mask->root() == root() && _mask->bitFields.visible;
 }
 
-void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, bool forceDirty) {
+bool Layer::canCullByRenderBounds() const {
+  // The render bounds of the layer tree are clipped by every scroll rect and non-inverted mask on
+  // the way down from the root, and left uncomputed below a hidden layer. A draw starting from the
+  // middle of the tree applies none of that, so the bounds below it hold only when nothing above
+  // hides or clips. The root's own scroll rect and mask never apply to the bounds.
+  if (_root == nullptr) {
+    return false;
+  }
+  for (auto layer = this; layer->_parent != nullptr; layer = layer->_parent) {
+    if (!layer->bitFields.visible || layer->_alpha <= 0 || layer->_scrollRect != nullptr ||
+        (layer->hasValidMask() && !IsInvertedMaskType(layer->maskType()))) {
+      return false;
+    }
+    // A filter above the start layer can move the bounds below it, such as a drop shadow that
+    // keeps only the shadow, while the direct draw does not apply it.
+    if (!layer->_parent->_filters.empty()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void Layer::clearRenderBounds() {
+  renderBounds = {};
+  for (auto& child : _children) {
+    child->clearRenderBounds();
+  }
+}
+
+void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, bool forceDirty,
+                               float alpha) {
+  const auto accumulatedAlpha = alpha * _alpha;
   if (!forceDirty && !bitFields.dirtyDescendents) {
     if (maxBackgroundOutset > 0 || bitFields.hasBlendMode) {
       propagateLayerState();
       if (_root->hasDirtyRegions()) {
-        checkBackgroundStyles(transformer);
+        checkBackgroundStyles(transformer, accumulatedAlpha);
       }
     }
     return;
@@ -2199,7 +2376,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
     if (!child->bitFields.visible || child->_alpha <= 0) {
       if (child->bitFields.dirtyTransform) {
         _root->invalidateRect(child->renderBounds);
-        child->renderBounds = {};
+        child->clearRenderBounds();
       }
       child->bitFields.dirtyTransform = false;
       continue;
@@ -2217,13 +2394,14 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
     if (child->_scrollRect) {
       clipRect = *child->_scrollRect;
     }
-    if (child->hasValidMask()) {
+    // Inverted masks retain the complement, so their bounds cannot clip the child.
+    if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
       auto maskBounds = child->_mask->getBounds(child.get());
       if (clipRect.has_value()) {
         if (!clipRect->intersect(maskBounds)) {
           if (child->bitFields.dirtyTransform) {
             _root->invalidateRect(child->renderBounds);
-            child->renderBounds = {};
+            child->clearRenderBounds();
           }
           child->bitFields.dirtyTransform = false;
           continue;
@@ -2236,10 +2414,19 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
       childTransformer = RegionTransformer::MakeFromClip(*clipRect, std::move(childTransformer));
     }
     auto childForceDirty = forceDirty || child->bitFields.dirtyTransform;
-    child->updateRenderBounds(std::move(childTransformer), childForceDirty);
+    child->updateRenderBounds(std::move(childTransformer), childForceDirty, accumulatedAlpha);
     child->bitFields.dirtyTransform = false;
     if (!child->maskOwner) {
       renderBounds.join(child->renderBounds);
+    }
+  }
+  bitFields.contentOpaque = content == nullptr || content->isFullyOpaque();
+  bitFields.childrenOpaque = true;
+  for (const auto& child : _children) {
+    if (child->bitFields.visible && child->_alpha > 0 && child->maskOwner == nullptr &&
+        !child->isSubtreeOpaque()) {
+      bitFields.childrenOpaque = false;
+      break;
     }
   }
   auto backOutset = 0.f;
@@ -2250,7 +2437,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
   if (!renderBounds.isEmpty()) {
     for (auto& style : _layerStyles) {
       DEBUG_ASSERT(style != nullptr);
-      if (!NeedsBackgroundSource(style->extraSourceType())) {
+      if (!needsBackgroundStyleOutput(style.get(), accumulatedAlpha)) {
         continue;
       }
       auto bounds = style->filterBackground(Rect::MakeEmpty(), contentScale);
@@ -2282,7 +2469,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
   if (backOutset > 0) {
     maxBackgroundOutset = std::max(backOutset, maxBackgroundOutset);
     minBackgroundOutset = std::min(downsampleOutset, minBackgroundOutset);
-    updateBackgroundBounds(contentScale, backgroundSourceRects);
+    updateBackgroundBounds(contentScale, backgroundSourceRects, accumulatedAlpha);
   }
   if (bitFields.blendMode != static_cast<uint8_t>(BlendMode::SrcOver) ||
       (content && content->hasBlendMode())) {
@@ -2292,26 +2479,27 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
   bitFields.dirtyDescendents = false;
 }
 
-void Layer::checkBackgroundStyles(std::shared_ptr<RegionTransformer> transformer) {
+void Layer::checkBackgroundStyles(std::shared_ptr<RegionTransformer> transformer, float alpha) {
   for (auto& child : _children) {
     if (child->maxBackgroundOutset <= 0 || !child->bitFields.visible || child->_alpha <= 0) {
       continue;
     }
     auto childMatrix = child->getMatrixWithScrollRect();
     auto childTransformer = RegionTransformer::MakeFromMatrix(childMatrix.asMatrix(), transformer);
-    child->checkBackgroundStyles(childTransformer);
+    child->checkBackgroundStyles(childTransformer, alpha * child->_alpha);
   }
   // Fast path: this layer's subtree did not change, so every current dirty rect originates from
   // outside this subtree and is a legitimate blur input candidate. Passing the live list is safe
   // because invalidateBackground collects all expanded rects locally before re-appending them.
   updateBackgroundBounds(transformer ? transformer->getMaxScale() : 1.0f,
-                         _root->currentDirtyRects());
+                         _root->currentDirtyRects(), alpha);
 }
 
-void Layer::updateBackgroundBounds(float contentScale, const std::vector<Rect>& sourceRects) {
+void Layer::updateBackgroundBounds(float contentScale, const std::vector<Rect>& sourceRects,
+                                   float alpha) {
   for (auto& style : _layerStyles) {
     DEBUG_ASSERT(style != nullptr);
-    if (NeedsBackgroundSource(style->extraSourceType())) {
+    if (needsBackgroundStyleOutput(style.get(), alpha)) {
       _root->invalidateBackground(renderBounds, style.get(), contentScale, sourceRects);
     }
   }
@@ -2344,30 +2532,55 @@ void Layer::propagateLayerState() {
   }
 }
 
-bool Layer::hasOwnBackgroundStyle() const {
+bool Layer::hasOwnBackgroundStyle(float alpha) const {
   for (const auto& style : _layerStyles) {
     DEBUG_ASSERT(style != nullptr);
-    if (NeedsBackgroundSource(style->extraSourceType())) {
+    if (needsBackgroundStyleOutput(style.get(), alpha)) {
       return true;
     }
   }
   return false;
 }
 
-bool Layer::hasBackgroundStyle() {
-  if (!bitFields.dirtyDescendents) {
+bool Layer::hasBackgroundStyle(float alpha) {
+  // maxBackgroundOutset is accumulated with the alpha that reached each layer when the bounds were
+  // last built, so it answers the question only for an opaque draw.
+  if (alpha >= 1.0f && !bitFields.dirtyDescendents) {
     return maxBackgroundOutset > 0;
   }
-  return hasOwnBackgroundStyle() || hasDescendantBackgroundStyle();
+  return hasOwnBackgroundStyle(alpha) || hasDescendantBackgroundStyle(alpha);
 }
 
-bool Layer::hasDescendantBackgroundStyle() {
+bool Layer::hasDescendantBackgroundStyle(float alpha) {
   for (const auto& child : _children) {
-    if (child->hasBackgroundStyle()) {
+    if (child->hasBackgroundStyle(alpha * child->_alpha)) {
       return true;
     }
   }
   return false;
+}
+
+bool Layer::isSubtreeOpaque() const {
+  auto maskType = static_cast<LayerMaskType>(bitFields.maskType);
+  // A contour mask clips with a path, while the other mask types can fall back to a per-pixel mask
+  // filter that attenuates the subtree and lets a background style show through.
+  const bool maskAttenuates = hasValidMask() && maskType != LayerMaskType::Contour;
+  // A layer style can paint past its content (a drop shadow, a blur), so the subtree does not
+  // cover what sits below it there.
+  return _alpha >= 1.0f && static_cast<BlendMode>(bitFields.blendMode) == BlendMode::SrcOver &&
+         _filters.empty() && _layerStyles.empty() && !maskAttenuates && !canPreserve3D() &&
+         bitFields.contentOpaque && bitFields.childrenOpaque;
+}
+
+bool Layer::needsBackgroundStyleOutput(const LayerStyle* style, float alpha) const {
+  if (style == nullptr || !NeedsBackgroundSource(style->extraSourceType())) {
+    return false;
+  }
+  if (style->isHiddenByOpaqueInput() && alpha >= 1.0f && bitFields.contentOpaque &&
+      bitFields.childrenOpaque) {
+    return false;
+  }
+  return true;
 }
 
 std::shared_ptr<BackgroundSource> Layer::createBackgroundSource(

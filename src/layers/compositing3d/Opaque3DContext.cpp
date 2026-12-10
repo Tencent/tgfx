@@ -45,10 +45,11 @@ void Opaque3DContext::emitNode(Layer* layer, const Rect& localBounds, const Matr
   _pendingNodes.push_back(node);
 }
 
-void Opaque3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
+std::optional<FragmentSequence> Opaque3DContext::finishAndDrawTo(
+    const DrawArgs& args, Canvas* canvas, const FragmentSequence* /*sequence*/) {
   DEBUG_ASSERT(!FloatNearlyZero(_contentScale));
   if (_pendingNodes.empty()) {
-    return;
+    return std::nullopt;
   }
 
   // Rasterize each node's contour into an opaque picture, then convert to image so it can be
@@ -92,12 +93,12 @@ void Opaque3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
   }
 
   if (opaqueImages.empty()) {
-    return;
+    return std::nullopt;
   }
 
   Paint paint = {};
   AutoCanvasRestore outerRestore(canvas);
-  // The caller's canvas is already scaled by contentScale (see getContentContourImage / mask
+  // The caller's canvas is already scaled by contentScale (see getContentContourSource / mask
   // recording paths), so polygon vertices computed below stay in layer-local coordinates and the
   // existing canvas scale takes them to scaled-canvas pixels.
   for (const auto& entry : opaqueImages) {
@@ -109,6 +110,7 @@ void Opaque3DContext::finishAndDrawTo(const DrawArgs& args, Canvas* canvas) {
     canvas->concat(matrix);
     canvas->drawImage(entry.image, &paint);
   }
+  return std::nullopt;
 }
 
 }  // namespace tgfx

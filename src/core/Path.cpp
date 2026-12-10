@@ -786,19 +786,91 @@ void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) 
   }
 }
 
+bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firstBounds,
+                                    PathFillType secondFillType, const Rect& secondBounds) {
+  if (firstFillType != secondFillType) {
+    return false;
+  }
+  // Inverse fills extend outside their bounds, so disjoint bounds do not prove disjoint areas.
+  if (firstFillType == PathFillType::InverseWinding ||
+      firstFillType == PathFillType::InverseEvenOdd) {
+    return false;
+  }
+  // A zero-area operand makes the union an outline normalization of the other path rather than a
+  // merge of two disjoint areas: that path may still hold overlapping contours, which only the
+  // boolean pass merges.
+  if (firstBounds.isEmpty() || secondBounds.isEmpty()) {
+    return false;
+  }
+  return !Rect::Intersects(firstBounds, secondBounds);
+}
+
 bool Path::addPath(const Path& src, PathOp op) {
-  auto& path = writableRef(false)->path;
-  const auto& newPath = src.pathRef->path;
+  bool concatenate = false;
+  if (op == PathOp::Union && getFillType() == src.getFillType() && !isInverseFillType()) {
+    // The bounds are read before the destination is made writable, which drops its cached bounds:
+    // reading them after that would leave the cache holding the bounds from before the merge.
+    auto bounds = getBounds();
+    auto sourceBounds = src.getBounds();
+    concatenate =
+        PathRef::UnionsByConcatenation(getFillType(), bounds, src.getFillType(), sourceBounds);
+  }
+  return PathRef::AddPath(*this, src, op, concatenate);
+}
+
+bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
+  // SkPath::isFinite() writes the shared lazy bounds cache, so scan the immutable points instead.
+  const auto& sourcePath = ReadAccess(source);
+  auto pointCount = sourcePath.countPoints();
+  for (int index = 0; index < pointCount; ++index) {
+    auto point = sourcePath.getPoint(index);
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
+      return false;
+    }
+  }
+  auto sourceBounds = source.getBounds();
+  if (!source.isInverseFillType() && sourceBounds.isEmpty()) {
+    return true;
+  }
+  // An empty destination adds no area, so taking the source outline as the base keeps its rule.
+  // Running the boolean pass here instead would write an even-odd result, and every later Winding
+  // operand would take the boolean path even when the two bounds are disjoint.
+  auto destinationBounds = destination.getBounds();
+  if (!destination.isInverseFillType() && destinationBounds.isEmpty()) {
+    destination = source;
+    return true;
+  }
+  return AddPath(destination, source, PathOp::Union,
+                 UnionsByConcatenation(destination.getFillType(), destinationBounds,
+                                       source.getFillType(), sourceBounds));
+}
+
+bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool concatenate) {
   if (op == PathOp::Append || op == PathOp::Extend) {
-    if (path.isEmpty()) {
-      const auto type = src.pathRef->type;
-      const auto smoothness = src.pathRef->smoothness;
+    auto& path = WriteAccess(destination, false);
+    const auto& newPath = ReadAccess(source);
+    // An empty inverse path fills the whole plane, so it is not a no-op operand: overwriting it with
+    // the next one would drop the plane. Only a path with neither contours nor an inverse rule is.
+    if (path.isEmpty() && !path.isInverseFillType()) {
+      const auto type = source.pathRef->type;
+      const auto smoothness = source.pathRef->smoothness;
       path = newPath;
-      pathRef->setShapeInfo(type, smoothness);
+      destination.pathRef->setShapeInfo(type, smoothness);
     } else {
       auto mode = op == PathOp::Extend ? SkPath::kExtend_AddPathMode : SkPath::kAppend_AddPathMode;
       path.addPath(newPath, mode);
-      pathRef->setShapeInfo(PathRef::Type::General);
+      destination.pathRef->setShapeInfo(PathRef::Type::General);
+    }
+    return true;
+  }
+  if (concatenate) {
+    auto& path = WriteAccess(destination);
+    const auto& newPath = ReadAccess(source);
+    // An empty destination can take the operand directly instead of appending a copy of it.
+    if (path.isEmpty()) {
+      path = newPath;
+    } else {
+      path.addPath(newPath, SkPath::kAppend_AddPathMode);
     }
     return true;
   }
@@ -817,8 +889,14 @@ bool Path::addPath(const Path& src, PathOp op) {
       pathOp = SkPathOp::kUnion_SkPathOp;
       break;
   }
-  pathRef->setShapeInfo(PathRef::Type::General);
-  return Op(path, newPath, pathOp, &path);
+  // Simplify can write partial contours before it fails, so neither operand may be detached or
+  // invalidated before the complete boolean result exists.
+  SkPath result;
+  if (!Op(ReadAccess(destination), ReadAccess(source), pathOp, &result)) {
+    return false;
+  }
+  WriteAccess(destination) = std::move(result);
+  return true;
 }
 
 struct PathAreaBounds {
@@ -1114,21 +1192,14 @@ bool Path::toWinding() {
     return true;
   }
   auto& path = PathRef::WriteAccess(*this);
-  // AsWinding() decides each contour's direction from the nesting depth it sits at, reversing the
-  // ones that disagree with the contour containing them. An outermost contour keeps the direction
-  // it already has, so two of them that overlap while running opposite ways still cancel and leave
-  // the overlap empty -- forcing every outermost contour to one shared direction, which no fill
-  // rule asks for, would fill it in. It copies the curves it was given rather than rebuilding them,
-  // so the geometry survives unchanged. It does not detect self-crossings or contours that cross
-  // each other, so those still come back with the filled area changed; see Path::toWinding().
-  //
-  // The other pathkit entry for this conversion is deliberately not used. SkOpBuilder - add() once
-  // and resolve(), which runs Simplify followed by FixWinding - decides the directions the same
-  // way, but Simplify rebuilds the contours and quantises their coordinates, so a counter a
-  // fraction of a unit wide closes up: PathTest.ToWindingKeepsThinCurveCounter fails under it while
-  // passing here. Only reversing contours is what keeps that geometry.
+  // AsWinding() normalizes the outermost contours to clockwise and orients the counters against
+  // them, which is what makes the result safe to append. It copies the curves rather than rebuilding
+  // them, so a counter a fraction of a unit wide keeps its geometry; the SkOpBuilder path instead
+  // runs Simplify, which quantises coordinates and closes such a band up. Contours that cross each
+  // other or themselves still change the filled area, as the contract in Path.h states.
   SkPath result;
   if (!AsWinding(path, &result)) {
+    LOGE("Path::toWinding() failed to normalize the outline; keeping the even-odd fill rule.");
     return false;
   }
   result.setFillType(fillType == PathFillType::InverseEvenOdd ? SkPathFillType::kInverseWinding
