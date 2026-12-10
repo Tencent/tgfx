@@ -156,16 +156,19 @@ void Repeater::apply(VectorContext* context) {
     context->budget->reject(VectorPrepareUsage::Limit::Draws);
     return;
   }
-  // Drop a copy as a whole when any final matrix is non-finite instead of failing the layer.
-  std::vector<bool> skipCopy(static_cast<size_t>(maxCount), false);
-  for (int i = 0; i < maxCount; ++i) {
-    auto repeatMatrix = getMatrix(static_cast<float>(i) + _offset);
-    for (const auto& geometry : context->geometries) {
-      auto finalMatrix = geometry->matrix;
-      finalMatrix.postConcat(repeatMatrix);
-      if (!finalMatrix.isFinite()) {
-        skipCopy[static_cast<size_t>(i)] = true;
-        break;
+  // Prepared rendering drops a copy as a whole when any final matrix is non-finite.
+  std::vector<bool> skipCopy;
+  if (!context->isRecording()) {
+    skipCopy.assign(static_cast<size_t>(maxCount), false);
+    for (int i = 0; i < maxCount; ++i) {
+      auto repeatMatrix = getMatrix(static_cast<float>(i) + _offset);
+      for (const auto& geometry : context->geometries) {
+        auto finalMatrix = geometry->matrix;
+        finalMatrix.postConcat(repeatMatrix);
+        if (!finalMatrix.isFinite()) {
+          skipCopy[static_cast<size_t>(i)] = true;
+          break;
+        }
       }
     }
   }
@@ -181,7 +184,7 @@ void Repeater::apply(VectorContext* context) {
   auto step = _order == RepeaterOrder::BelowOriginal ? -1 : 1;
 
   for (int i = startIndex; i != endIndex; i += step) {
-    if (skipCopy[static_cast<size_t>(i)]) {
+    if (!skipCopy.empty() && skipCopy[static_cast<size_t>(i)]) {
       continue;
     }
     auto progress = static_cast<float>(i) + _offset;
@@ -226,7 +229,9 @@ void Repeater::apply(VectorContext* context) {
         }
       }
       cloned->matrix.postConcat(repeatMatrix);
-      DEBUG_ASSERT(cloned->matrix.isFinite());
+      if (!context->isRecording()) {
+        DEBUG_ASSERT(cloned->matrix.isFinite());
+      }
       geometryMap[geometry.get()] = cloned.get();
       context->geometries.push_back(std::move(cloned));
     }

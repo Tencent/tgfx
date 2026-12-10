@@ -338,8 +338,12 @@ bool VectorContext::prepareElement(const VectorElement* element) {
       break;
     }
     case VectorElement::Type::Text: {
+      // Recording reserves no text budget; skip the textBlob() shared_ptr copy.
+      if (budget->isRecording()) {
+        return true;
+      }
       const auto blob = static_cast<const Text*>(element)->textBlob();
-      if (blob == nullptr || budget->isRecording()) {
+      if (blob == nullptr) {
         return true;
       }
       // Count run metadata before consumeTextPoints acquires glyph outlines.
@@ -379,12 +383,20 @@ bool VectorContext::prepareElement(const VectorElement* element) {
       break;
     }
     case VectorElement::Type::FillStyle:
+      // Recording reserves no color source budget; skip the colorSource() shared_ptr copy.
+      if (budget->isRecording()) {
+        return true;
+      }
       if (!geometries.empty() && !budget->consumeColorSource(
                                      static_cast<const FillStyle*>(element)->colorSource().get())) {
         return false;
       }
       break;
     case VectorElement::Type::StrokeStyle:
+      // Recording reserves no color source budget; skip the colorSource() shared_ptr copy.
+      if (budget->isRecording()) {
+        return true;
+      }
       if (!geometries.empty() && static_cast<const StrokeStyle*>(element)->strokeWidth() > 0 &&
           !budget->consumeColorSource(
               static_cast<const StrokeStyle*>(element)->colorSource().get())) {
