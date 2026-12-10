@@ -29,6 +29,7 @@ void ImageLayer::setSampling(const SamplingOptions& value) {
     return;
   }
   _sampling = value;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "imageSampling");
   invalidateContent();
 }
 
@@ -42,6 +43,7 @@ void ImageLayer::setImage(std::shared_ptr<Image> value) {
   TilePerformanceLog::LogImageUpdate(name().c_str(), oldWidth, oldHeight,
                                      _image != nullptr ? _image->width() : 0,
                                      _image != nullptr ? _image->height() : 0);
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "imageLayer");
   invalidateContent();
 }
 

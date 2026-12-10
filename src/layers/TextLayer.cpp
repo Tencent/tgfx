@@ -18,6 +18,7 @@
 
 #include "tgfx/layers/TextLayer.h"
 #include "core/utils/Log.h"
+#include "layers/TilePerformanceLog.h"
 #include "tgfx/core/TextBlob.h"
 #include "tgfx/core/TextBlobBuilder.h"
 #include "tgfx/core/UTF.h"
@@ -101,6 +102,7 @@ void TextLayer::setText(const std::string& text) {
     return;
   }
   _text = text;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "text");
   invalidateContent();
 }
 
@@ -109,6 +111,7 @@ void TextLayer::setTextColor(const Color& color) {
     return;
   }
   _textColor = color;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "textColor");
   invalidateContent();
 }
 
@@ -117,6 +120,7 @@ void TextLayer::setFont(const Font& font) {
     return;
   }
   _font = font;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "font");
   invalidateContent();
 }
 
@@ -128,6 +132,7 @@ void TextLayer::setWidth(float width) {
     return;
   }
   _width = width;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "width");
   invalidateContent();
 }
 
@@ -139,6 +144,7 @@ void TextLayer::setHeight(float height) {
     return;
   }
   _height = height;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "height");
   invalidateContent();
 }
 
@@ -147,6 +153,7 @@ void TextLayer::setTextAlign(TextAlign align) {
     return;
   }
   _textAlign = align;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "textAlign");
   invalidateContent();
 }
 
@@ -155,6 +162,7 @@ void TextLayer::setAutoWrap(bool value) {
     return;
   }
   _autoWrap = value;
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "autoWrap");
   invalidateContent();
 }
 
