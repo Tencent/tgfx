@@ -77,8 +77,17 @@ static void LogDirtyRegion(const Layer* layer, const Rect& rect, const char* rea
   for (auto* parent = layer->parent(); parent != nullptr; parent = parent->parent()) {
     ++depth;
   }
+  const char* rootName = "";
+  int rootChildren = 0;
+  auto* root = layer->root();
+  if (root != nullptr) {
+    rootChildren = static_cast<int>(root->children().size());
+    if (!root->children().empty()) {
+      rootName = root->children().front()->name().c_str();
+    }
+  }
   TilePerformanceLog::LogDirty(layer->name().c_str(), depth, reason, rect.left, rect.top,
-                               rect.width(), rect.height());
+                               rect.width(), rect.height(), rootName, rootChildren);
 }
 
 static bool IsInvertedMaskType(LayerMaskType type) {

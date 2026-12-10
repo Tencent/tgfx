@@ -229,9 +229,11 @@ class TilePerformanceLog {
    * @param y the top edge of the region, in layer space.
    * @param width the width of the region.
    * @param height the height of the region.
+   * @param rootName the name of the root's first child, which tells the display list apart.
+   * @param rootChildren the number of children the root holds.
    */
   static void LogDirty(const char* name, int depth, const char* reason, float x, float y,
-                       float width, float height);
+                       float width, float height, const char* rootName, int rootChildren);
 
   /**
    * Appends a [TileDirtyImage] line when an image layer replaces its image, so an image-driven

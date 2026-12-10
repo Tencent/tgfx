@@ -201,13 +201,15 @@ void TilePerformanceLog::LogInvalidate(float zoomScale, bool cameraMoved, int di
 }
 
 void TilePerformanceLog::LogDirty(const char* name, int depth, const char* reason, float x, float y,
-                                  float width, float height) {
+                                  float width, float height, const char* rootName,
+                                  int rootChildren) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
-  LOGI("[TileDirty] name=%s depth=%d reason=%s rect=%.0f,%.0f %.0fx%.0f",
+  LOGI("[TileDirty] name=%s depth=%d reason=%s rect=%.0f,%.0f %.0fx%.0f root=%s rn=%d",
        name == nullptr ? "" : name, depth, reason == nullptr ? "" : reason, static_cast<double>(x),
-       static_cast<double>(y), static_cast<double>(width), static_cast<double>(height));
+       static_cast<double>(y), static_cast<double>(width), static_cast<double>(height),
+       rootName == nullptr ? "" : rootName, rootChildren);
 }
 
 void TilePerformanceLog::LogImageUpdate(const char* name, int oldWidth, int oldHeight, int newWidth,
