@@ -519,7 +519,7 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, BackgroundSnapshotMap* snapshots, bool tilePass,
+                     bool autoClear, BackgroundSnapshotMap* snapshots, bool storeStyleSources,
                      int* missingBackdrops = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
