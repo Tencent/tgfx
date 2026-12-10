@@ -235,6 +235,16 @@ void TilePerformanceLog::LogDirtyCause(const char* name, int layerType, const ch
        reason == nullptr ? "" : reason);
 }
 
+void TilePerformanceLog::LogShapePath(const char* name, int layerType, int verbs, int points,
+                                      float width, float height) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[TileShapePath] name=%s type=%d verbs=%d points=%d bounds=%.1fx%.1f",
+       name == nullptr ? "" : name, layerType, verbs, points, static_cast<double>(width),
+       static_cast<double>(height));
+}
+
 void TilePerformanceLog::LogImageUpdate(const char* name, int oldWidth, int oldHeight, int newWidth,
                                         int newHeight) {
   if (!TILE_PERF_LOG_ENABLED) {

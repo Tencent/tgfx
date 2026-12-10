@@ -249,6 +249,19 @@ class TilePerformanceLog {
   static void LogDirtyCause(const char* name, int layerType, const char* reason);
 
   /**
+   * Appends a [TileShapePath] line when a shape layer takes a new path, with the metrics of that
+   * path, so a rebuild that produces the same geometry can be told from a real edit.
+   * @param name the layer's name.
+   * @param layerType the LayerType of the layer.
+   * @param verbs the number of verbs in the new path, or -1 when the shape is not a simple path.
+   * @param points the number of points in the new path, or -1 when the shape is not a simple path.
+   * @param width the width of the new path bounds.
+   * @param height the height of the new path bounds.
+   */
+  static void LogShapePath(const char* name, int layerType, int verbs, int points, float width,
+                           float height);
+
+  /**
    * Appends a [TileDirtyImage] line when an image layer replaces its image, so an image-driven
    * dirty region can be told from an edit the document made.
    * @param name the layer's name.
