@@ -69,8 +69,9 @@ void MergePath::apply(VectorContext* context) {
     if (!context->budget->consumePoints(geometry->pointCount) ||
         !context->budget->consumeMetadata(geometry->sourceProvenance.size()) ||
         !context->budget->consumeMetadata(geometry->dependencies.size()) ||
-        geometry->pointCount > context->budget->limits.maxGeometryPoints - pointCount) {
-      context->budget->failed = true;
+        (!context->isRecording() &&
+         geometry->pointCount > context->budget->limits.maxGeometryPoints - pointCount)) {
+      context->budget->reject(VectorPrepareUsage::Limit::None);
       return;
     }
     for (const auto& origin : geometry->sourceProvenance) {

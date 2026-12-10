@@ -145,7 +145,8 @@ class Geometry {
  private:
   friend class VectorContext;
 
-  void expandToGlyphs();
+  /** Returns false when the glyph count cannot be counted or reserved safely. */
+  bool expandToGlyphs();
   void convertToShape();
 
   TextBlobResult buildTextBlob(const std::vector<Glyph>& inputGlyphs);

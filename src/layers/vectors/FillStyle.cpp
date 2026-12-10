@@ -62,12 +62,17 @@ class FillPainter : public Painter {
       innerShape = Shape::ApplyFillType(innerShape, fillRule);
     }
     // Use the resolved path bounds so the fit region matches the actual fill footprint rather than the conservative cover.
-    *snapshot = makeBaseSnapshot(bounds);
-    paint->shader = wrapShaderWithFit(*snapshot);
+    if (snapshot != nullptr) {
+      *snapshot = makeBaseSnapshot(bounds);
+      paint->shader = wrapShaderWithFit(*snapshot);
+    } else {
+      paint->shader = makeFittedShader(bounds);
+    }
     return innerShape;
   }
 
-  GlyphRunEmit prepareGlyphRun(const StyledGlyphRun& run, size_t /*index*/) override {
+  GlyphRunEmit prepareGlyphRun(const StyledGlyphRun& run, size_t /*index*/,
+                               bool captureSnapshots) override {
     GlyphRunEmit emit = {};
     if (run.textBlob == nullptr) {
       return emit;
@@ -79,18 +84,26 @@ class FillPainter : public Painter {
     }
     emit.textBlob = run.textBlob;
     auto bounds = run.textBlob->getTightBounds();
-    auto baseSnapshot = makeBaseSnapshot(bounds, run.style.alpha);
-    if (budget != nullptr && budget->failed) {
-      return {};
+    VectorPaintSnapshot baseSnapshot = {};
+    std::shared_ptr<Shader> baseShader = nullptr;
+    if (captureSnapshots) {
+      baseSnapshot = makeBaseSnapshot(bounds, run.style.alpha);
+      if (budget != nullptr && budget->failed) {
+        return {};
+      }
+      baseShader = wrapShaderWithFit(baseSnapshot);
+    } else {
+      baseShader = makeFittedShader(bounds);
     }
-    auto baseShader = wrapShaderWithFit(baseSnapshot);
     float runAlpha = alpha * run.style.alpha;
     if (blendFactor < 1.0f) {
       auto paint = makeBasePaint();
       paint.color.alpha = runAlpha;
       paint.shader = baseShader;
       emit.paints.push_back(std::move(paint));
-      emit.paintSnapshots.push_back(std::move(baseSnapshot));
+      if (captureSnapshots) {
+        emit.paintSnapshots.push_back(std::move(baseSnapshot));
+      }
     }
     if (blendFactor > 0.0f) {
       const auto& fillColor = run.style.fillColor;
@@ -100,7 +113,9 @@ class FillPainter : public Painter {
       paint.shader = Shader::MakeColorShader(overlayColor);
       paint.color.alpha = runAlpha;
       emit.paints.push_back(std::move(paint));
-      emit.paintSnapshots.push_back(makeOverlaySnapshot(bounds, overlayColor, run.style.alpha));
+      if (captureSnapshots) {
+        emit.paintSnapshots.push_back(makeOverlaySnapshot(bounds, overlayColor, run.style.alpha));
+      }
     }
     return emit;
   }
@@ -177,17 +192,20 @@ void FillStyle::apply(VectorContext* context) {
     return;
   }
 
+  auto recording = context->isRecording();
   auto painter = std::make_unique<FillPainter>();
   painter->shader = std::move(shader);
   painter->colorSource = _colorSource;
-  painter->colorSnapshot = VectorColorSnapshot::Capture(_colorSource.get());
   painter->sourceTag = sourceTag();
   painter->runtimeEndpoint = this;
   painter->blendMode = _blendMode;
   painter->alpha = _alpha;
-  painter->budget = context->budget.get();
-  painter->alphaFactors.push_back({VectorAlphaFactor::Kind::Painter,
-                                   sourceTag() != nullptr ? sourceTag() : this, _alpha, this});
+  if (!recording) {
+    painter->colorSnapshot = VectorColorSnapshot::Capture(_colorSource.get());
+    painter->budget = context->budget.get();
+    painter->alphaFactors.push_back({VectorAlphaFactor::Kind::Painter,
+                                     sourceTag() != nullptr ? sourceTag() : this, _alpha, this});
+  }
   painter->placement = _placement;
   painter->fillRule = ToPathFillType(_fillRule);
   painter->captureGeometries(context);

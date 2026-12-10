@@ -28,6 +28,7 @@
 
 namespace tgfx {
 
+class LayerRecorder;
 class VectorContext;
 
 /**
@@ -49,7 +50,7 @@ struct PainterStyle {
 };
 
 /** Prepares captured geometry with a shared traversal, preserving inner-space fit and outer CTM.
- * Subclasses supply shape and glyph paints alongside their owned snapshots.
+ * Subclasses supply shape and glyph paints and, for prepared draws, owned snapshots.
  */
 class Painter {
  public:
@@ -66,6 +67,9 @@ class Painter {
 
   /** Walks captured shapes and glyph runs and delivers prepared operations to sink. */
   void draw(VectorDrawSink* sink);
+
+  /** Records the same evaluated draws directly to recorder without export snapshots. */
+  void draw(LayerRecorder* recorder);
 
   /**
    * Creates a copy of this painter.
@@ -94,8 +98,8 @@ class Painter {
   std::vector<Matrix> innerMatrices = {};
 
  protected:
-  /** Prepares non-null innerShape for geometry index; fills paint and snapshot, or null skips emission.
-   * Shape and fit bounds are in the captured painter's inner space, before the outer CTM.
+  /** Prepares non-null innerShape for geometry index; fills paint and, when snapshot is non-null,
+   * its export snapshot. Shape and fit bounds are in the captured painter's inner space.
    */
   virtual std::shared_ptr<Shape> prepareShape(std::shared_ptr<Shape> innerShape, size_t index,
                                               LayerPaint* paint, VectorPaintSnapshot* snapshot) = 0;
@@ -107,11 +111,17 @@ class Painter {
     std::vector<LayerPaint> paints = {};
     std::vector<VectorPaintSnapshot> paintSnapshots = {};
   };
-  /** Prepares run for geometry index in run-local space; empty paints skip emission. */
-  virtual GlyphRunEmit prepareGlyphRun(const StyledGlyphRun& run, size_t index) = 0;
+  /** Prepares run for geometry index in run-local space; empty paints skip emission. Snapshots are
+   * captured only for prepared draws, never for direct recording.
+   */
+  virtual GlyphRunEmit prepareGlyphRun(const StyledGlyphRun& run, size_t index,
+                                       bool captureSnapshots) = 0;
 
   /** Applies snapshot's exact fit matrix to the painter shader, or returns it without fitting. */
   std::shared_ptr<Shader> wrapShaderWithFit(const VectorPaintSnapshot& snapshot) const;
+
+  /** Applies the color source's fit matrix to the painter shader for direct recording. */
+  std::shared_ptr<Shader> makeFittedShader(const Rect& bounds) const;
 
   /** Checks every copied painter field against the shared budget before clone allocation. */
   bool canClone() const;
@@ -132,8 +142,10 @@ class Painter {
   virtual PainterStyle onGetStyle() const = 0;
 
  private:
+  void drawInternal(VectorDrawSink* sink, LayerRecorder* recorder);
   VectorDrawOp makeDrawOp(size_t index) const;
   Matrix computeOuterMatrix(size_t index) const;
+  Matrix computeFitMatrix(const Rect& bounds) const;
 };
 
 }  // namespace tgfx

@@ -17,7 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <limits>
-#include "layers/contents/LayerContent.h"
+#include "core/ScalerContext.h"
+#include "core/utils/UniqueID.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PathMeasure.h"
 #include "tgfx/core/RSXform.h"
@@ -5617,11 +5618,6 @@ TGFX_TEST(VectorLayerTest, TextSetTextBlob) {
   EXPECT_TRUE(Baseline::Compare(surface, "VectorLayerTest/TextSetTextBlob"));
 }
 
-/**
- * Test Text::clearTextBlob: a reshape that legitimately produces no glyphs must remove the drawn
- * content while keeping the Text object and its position valid for the parent VectorLayer. The
- * rendered pixels are checked directly because a new baseline is not required for the empty state.
- */
 static int CountNonWhitePixels(Surface* surface, int width, int height) {
   std::vector<uint32_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height));
   auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
@@ -5637,6 +5633,10 @@ static int CountNonWhitePixels(Surface* surface, int width, int height) {
   return count;
 }
 
+/**
+ * Clearing must remove drawn glyphs and anchors while keeping the Text valid for its parent; the
+ * opaque white background exposes glyphs that partial redraws fail to clear.
+ */
 TGFX_TEST(VectorLayerTest, TextClearTextBlob) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -5647,23 +5647,35 @@ TGFX_TEST(VectorLayerTest, TextClearTextBlob) {
   ASSERT_TRUE(surface != nullptr);
 
   auto displayList = std::make_unique<DisplayList>();
+  displayList->setBackgroundColor(Color::White());
   auto vectorLayer = VectorLayer::Make();
 
   auto typeface = GetTestTypeface();
-  if (typeface == nullptr) {
-    return;
-  }
+  ASSERT_TRUE(typeface != nullptr);
   Font font(typeface, 36.0f);
 
   auto blob = TextBlob::MakeFrom("Hello", font);
-  auto textSpan = Text::Make(blob);
+  ASSERT_TRUE(blob != nullptr);
+  size_t glyphCount = 0;
+  for (auto run : *blob) {
+    glyphCount += run.glyphCount;
+  }
+  ASSERT_GT(glyphCount, 0u);
+  std::vector<Point> anchors(glyphCount, Point::Zero());
+  anchors[0] = {0, -6};
+
+  auto textSpan = Text::Make(blob, anchors);
+  ASSERT_TRUE(textSpan != nullptr);
+  EXPECT_FALSE(textSpan->anchors().empty());
   textSpan->setPosition({50, 80});
   auto fill = MakeFillStyle(Color::Black());
   vectorLayer->setContents({textSpan, fill});
   displayList->root()->addChild(vectorLayer);
 
   displayList->render(surface.get());
-  EXPECT_GT(CountNonWhitePixels(surface.get(), Width, Height), 0);
+  auto textPixelCount = CountNonWhitePixels(surface.get(), Width, Height);
+  EXPECT_GT(textPixelCount, 0);
+  EXPECT_LT(textPixelCount, Width * Height);
 
   textSpan->clearTextBlob();
   ASSERT_EQ(textSpan->textBlob(), nullptr);
@@ -5698,6 +5710,45 @@ class CollectingVectorDrawSink : public VectorDrawSink {
   std::vector<VectorDrawOp> shapes = {};
   std::vector<VectorDrawOp> glyphRuns = {};
   std::vector<VectorDrawOp> ownGeometries = {};
+};
+
+/**
+ * Replays prepared vector draws as ordinary layer content, so a DisplayList renders them through
+ * the same public Layer path as any other layer.
+ */
+class PreparedReplayLayer final : public Layer {
+ public:
+  static std::shared_ptr<PreparedReplayLayer> Make() {
+    return std::shared_ptr<PreparedReplayLayer>(new PreparedReplayLayer());
+  }
+
+  void setDraws(std::vector<VectorDrawOp> value) {
+    draws = std::move(value);
+    invalidateContent();
+  }
+
+ protected:
+  void onUpdateContent(LayerRecorder* recorder) override {
+    for (const auto& op : draws) {
+      recorder->setMatrix(op.matrix);
+      if (op.paints.empty() && op.shape != nullptr) {
+        recorder->addShape(op.shape, nullptr);
+      }
+      for (const auto& paint : op.paints) {
+        if (op.shape != nullptr) {
+          recorder->addShape(op.shape, &paint);
+        } else {
+          recorder->addTextBlob(op.textBlob, &paint);
+        }
+      }
+      recorder->resetMatrix();
+    }
+  }
+
+ private:
+  PreparedReplayLayer() = default;
+
+  std::vector<VectorDrawOp> draws = {};
 };
 
 /**
@@ -6077,6 +6128,50 @@ TGFX_TEST(VectorLayerTest, PreparedDrawCopyAndMergeIdentity) {
   EXPECT_EQ(ownSink.ownGeometries[0].colorSource, nullptr);
 }
 
+struct SurfacePixels {
+  int width = 0;
+  int height = 0;
+  std::vector<uint8_t> rgba = {};
+};
+
+// Byte-wise RGBA_8888 sampling keeps results independent of the host byte order.
+static std::optional<SurfacePixels> ReadSurfacePixels(Surface* surface) {
+  SurfacePixels pixels = {};
+  pixels.width = surface->width();
+  pixels.height = surface->height();
+  auto info =
+      ImageInfo::Make(pixels.width, pixels.height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  pixels.rgba.resize(static_cast<size_t>(pixels.width) * static_cast<size_t>(pixels.height) * 4);
+  if (!surface->readPixels(info, pixels.rgba.data())) {
+    return std::nullopt;
+  }
+  return pixels;
+}
+
+static PMColor SamplePixelColor(const SurfacePixels& pixels, int x, int y) {
+  auto offset =
+      (static_cast<size_t>(y) * static_cast<size_t>(pixels.width) + static_cast<size_t>(x)) * 4;
+  return {static_cast<float>(pixels.rgba[offset]) / 255.0f,
+          static_cast<float>(pixels.rgba[offset + 1]) / 255.0f,
+          static_cast<float>(pixels.rgba[offset + 2]) / 255.0f,
+          static_cast<float>(pixels.rgba[offset + 3]) / 255.0f};
+}
+
+static int CountNonWhitePixels(const SurfacePixels& pixels) {
+  int count = 0;
+  for (size_t offset = 0; offset < pixels.rgba.size(); offset += 4) {
+    if (pixels.rgba[offset] != 255 || pixels.rgba[offset + 1] != 255 ||
+        pixels.rgba[offset + 2] != 255) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Replaying prepared draws through a plain Layer must match the VectorLayer's bounds, hit testing,
+ * and pixels, including fill, stroke, repeater copies, text overlay, and unpainted geometry.
+ */
 TGFX_TEST(VectorLayerTest, PreparedRecorderOutputEquivalent) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -6084,7 +6179,7 @@ TGFX_TEST(VectorLayerTest, PreparedRecorderOutputEquivalent) {
   auto typeface = GetTestTypeface();
   ASSERT_TRUE(typeface != nullptr);
   Font font(typeface, 36);
-  auto layer = ContentShapeVectorLayer::Make();
+  auto layer = VectorLayer::Make();
   auto gradient = Gradient::MakeLinear({0, 0}, {1, 1}, {Color::Red(), Color::Blue()}, {0, 1});
   auto shapeGroup = VectorGroup::Make();
   auto repeater = Repeater::Make();
@@ -6108,56 +6203,102 @@ TGFX_TEST(VectorLayerTest, PreparedRecorderOutputEquivalent) {
   own->setPosition({350, 240});
   layer->setContents({shapeGroup, textGroup, own});
 
-  LayerRecorder actualRecorder = {};
-  layer->recordForTesting(&actualRecorder);
-  CollectingVectorDrawSink sink = {};
-  ASSERT_TRUE(layer->prepareDraws(&sink, VectorPrepareLimits{}));
-  ASSERT_FALSE(sink.draws.empty());
-  LayerRecorder replayRecorder = {};
-  for (const auto& op : sink.draws) {
-    replayRecorder.setMatrix(op.matrix);
-    if (op.paints.empty()) {
-      replayRecorder.addShape(op.shape, nullptr);
+  CollectingVectorDrawSink preparedSink = {};
+  ASSERT_TRUE(layer->prepareDraws(&preparedSink, VectorPrepareLimits{}));
+  ASSERT_FALSE(preparedSink.shapes.empty());
+  ASSERT_FALSE(preparedSink.glyphRuns.empty());
+  ASSERT_EQ(preparedSink.ownGeometries.size(), 1u);
+  size_t repeatedShapes = 0;
+  size_t overlayPaints = 0;
+  for (const auto& op : preparedSink.shapes) {
+    if (!op.copyProvenance.empty()) {
+      repeatedShapes++;
     }
-    for (const auto& paint : op.paints) {
-      if (op.shape != nullptr) {
-        replayRecorder.addShape(op.shape, &paint);
-      } else {
-        replayRecorder.addTextBlob(op.textBlob, &paint);
+  }
+  for (const auto& op : preparedSink.glyphRuns) {
+    for (const auto& paint : op.paintSnapshots) {
+      if (paint.role == VectorPaintSnapshot::Role::Overlay) {
+        overlayPaints++;
       }
     }
-    replayRecorder.resetMatrix();
   }
-  std::unique_ptr<LayerContent> actualContent = nullptr;
-  std::unique_ptr<LayerContent> replayContent = nullptr;
-  TGFX_PRIVATE_ACCESS(actualContent = actualRecorder.finishRecording();
-                      replayContent = replayRecorder.finishRecording());
-  ASSERT_TRUE(actualContent != nullptr);
-  ASSERT_TRUE(replayContent != nullptr);
-  EXPECT_EQ(actualContent->getBounds(false), replayContent->getBounds(false));
-  EXPECT_EQ(actualContent->getBounds(true), replayContent->getBounds(true));
-  EXPECT_EQ(actualContent->getTightBounds(Matrix::I(), true),
-            replayContent->getTightBounds(Matrix::I(), true));
-  EXPECT_EQ(actualContent->hasBlendMode(), replayContent->hasBlendMode());
-  auto actualSurface = Surface::Make(context, 450, 350);
-  auto replaySurface = Surface::Make(context, 450, 350);
+  EXPECT_GT(repeatedShapes, 0u);
+  EXPECT_GT(overlayPaints, 0u);
+
+  auto replayLayer = PreparedReplayLayer::Make();
+  replayLayer->setDraws(std::move(preparedSink.draws));
+
+  constexpr int Width = 450;
+  constexpr int Height = 350;
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Direct);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(layer);
+  auto replayDisplayList = std::make_unique<DisplayList>();
+  replayDisplayList->setRenderMode(RenderMode::Direct);
+  replayDisplayList->setBackgroundColor(Color::White());
+  replayDisplayList->root()->addChild(replayLayer);
+
+  auto actualBounds = layer->getBounds();
+  EXPECT_FALSE(actualBounds.isEmpty());
+  EXPECT_EQ(actualBounds, replayLayer->getBounds());
+  EXPECT_EQ(layer->getBounds(nullptr, true), replayLayer->getBounds(nullptr, true));
+  EXPECT_TRUE(actualBounds.contains(75, 75));
+  EXPECT_FALSE(actualBounds.contains(350, 240));
+  EXPECT_TRUE(layer->hitTestPoint(75, 75, true));
+  EXPECT_TRUE(replayLayer->hitTestPoint(75, 75, true));
+  EXPECT_FALSE(layer->hitTestPoint(350, 240, true));
+  EXPECT_FALSE(replayLayer->hitTestPoint(350, 240, true));
+
+  auto actualSurface = Surface::Make(context, Width, Height);
+  auto replaySurface = Surface::Make(context, Width, Height);
   ASSERT_TRUE(actualSurface != nullptr);
   ASSERT_TRUE(replaySurface != nullptr);
-  actualSurface->getCanvas()->clear(Color::White());
-  replaySurface->getCanvas()->clear(Color::White());
-  auto actualForeground = actualContent->drawDefault(actualSurface->getCanvas(), 1, true);
-  auto replayForeground = replayContent->drawDefault(replaySurface->getCanvas(), 1, true);
-  EXPECT_EQ(actualForeground, replayForeground);
-  if (actualForeground) {
-    actualContent->drawForeground(actualSurface->getCanvas(), 1, true);
-    replayContent->drawForeground(replaySurface->getCanvas(), 1, true);
+  displayList->render(actualSurface.get());
+  replayDisplayList->render(replaySurface.get());
+
+  // One full-surface readback feeds every sample and the exact pixel comparison.
+  auto actualPixels = ReadSurfacePixels(actualSurface.get());
+  auto replayPixels = ReadSurfacePixels(replaySurface.get());
+  ASSERT_TRUE(actualPixels.has_value());
+  ASSERT_TRUE(replayPixels.has_value());
+
+  auto actualDrawnPixels = CountNonWhitePixels(*actualPixels);
+  EXPECT_GT(actualDrawnPixels, 1000);
+  EXPECT_EQ(actualDrawnPixels, CountNonWhitePixels(*replayPixels));
+
+  auto firstCopy = SamplePixelColor(*actualPixels, 75, 75);
+  EXPECT_GT(firstCopy.red, firstCopy.green + 0.1f);
+  EXPECT_GT(firstCopy.red, firstCopy.blue + 0.1f);
+  EXPECT_GT(firstCopy.green, 0.25f);
+  EXPECT_LT(firstCopy.green, 0.9f);
+  auto secondCopy = SamplePixelColor(*actualPixels, 225, 75);
+  EXPECT_GT(secondCopy.red, secondCopy.green + 0.1f);
+  auto strokePixel = SamplePixelColor(*actualPixels, 100, 51);
+  EXPECT_GT(strokePixel.green, 0.4f);
+  EXPECT_GT(strokePixel.green, strokePixel.red + 0.15f);
+  EXPECT_GT(strokePixel.green, strokePixel.blue + 0.15f);
+  EXPECT_EQ(SamplePixelColor(*actualPixels, 175, 100), PMColor::White());
+  EXPECT_EQ(SamplePixelColor(*actualPixels, 350, 240), PMColor::White());
+
+  int textOverlayPixels = 0;
+  int textBasePixels = 0;
+  // The modifier paints glyph 0 red over the blue fill; glyphs 1-2 keep the blue fill.
+  for (int y = 200; y < 250; y++) {
+    for (int x = 45; x < 150; x++) {
+      auto color = SamplePixelColor(*actualPixels, x, y);
+      if (color.red > 0.3f && color.blue > 0.3f && color.green < 0.2f) {
+        textOverlayPixels++;
+      }
+      if (color.red < 0.2f && color.blue > 0.7f && color.green < 0.2f) {
+        textBasePixels++;
+      }
+    }
   }
-  auto info = ImageInfo::Make(450, 350, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  std::vector<uint32_t> actualPixels(450 * 350);
-  std::vector<uint32_t> replayPixels(450 * 350);
-  ASSERT_TRUE(actualSurface->readPixels(info, actualPixels.data()));
-  ASSERT_TRUE(replaySurface->readPixels(info, replayPixels.data()));
-  EXPECT_EQ(actualPixels, replayPixels);
+  EXPECT_GT(textOverlayPixels, 0);
+  EXPECT_GT(textBasePixels, 0);
+
+  EXPECT_EQ(actualPixels->rgba, replayPixels->rgba);
 }
 
 TGFX_TEST(VectorLayerTest, PreparedDrawBudgetExhaustion) {
@@ -6266,6 +6407,96 @@ TGFX_TEST(VectorLayerTest, PreparedDrawBudgetExhaustion) {
   CollectingVectorDrawSink expandedGlyphSink = {};
   EXPECT_FALSE(layer->prepareDraws(&expandedGlyphSink, limits));
   EXPECT_TRUE(expandedGlyphSink.draws.empty());
+}
+
+// A non-finite repeater offset skips only that element while recording, so the rectangle and fill
+// still draw; the same scene fails as an all-or-nothing export.
+static void VerifyNonFiniteRepeaterOffsetOnlySkipsElement(Context* context) {
+  auto layer = VectorLayer::Make();
+  auto repeater = Repeater::Make();
+  repeater->setCopies(2);
+  repeater->setOffset(std::numeric_limits<float>::infinity());
+  layer->setContents({MakeRoundedRectangle(), MakeFillStyle(Color::Red()), repeater});
+
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Direct);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(layer);
+  EXPECT_EQ(layer->getBounds(), Rect::MakeXYWH(50, 50, 100, 100));
+
+  constexpr int Size = 200;
+  auto surface = Surface::Make(context, Size, Size);
+  ASSERT_TRUE(surface != nullptr);
+  displayList->render(surface.get());
+  EXPECT_EQ(surface->getColor(100, 100), PMColor::Red());
+  EXPECT_EQ(surface->getColor(25, 25), PMColor::White());
+
+  VectorPrepareLimits limits = {};
+  CollectingVectorDrawSink sink = {};
+  EXPECT_FALSE(layer->prepareDraws(&sink, limits));
+  EXPECT_TRUE(sink.draws.empty());
+}
+
+TGFX_TEST(VectorLayerTest, PreparedDefaultDepthBudgetRejectsNestedGroup) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  // One group deeper than the default maxDepth of 256; only the innermost group paints.
+  constexpr size_t GroupCount = 257;
+  auto innermost = VectorGroup::Make();
+  innermost->setElements({MakeRoundedRectangle(), MakeFillStyle(Color::Red())});
+  std::shared_ptr<VectorGroup> root = innermost;
+  for (size_t i = 1; i < GroupCount; i++) {
+    auto parent = VectorGroup::Make();
+    parent->setElements({root});
+    root = std::move(parent);
+  }
+  auto layer = VectorLayer::Make();
+  layer->setContents({root});
+
+  // Pass the default budget explicitly so the rejection is attributable to the 256 depth ceiling.
+  VectorPrepareLimits limits = {};
+  ASSERT_EQ(limits.maxDepth, 256u);
+  CollectingVectorDrawSink rejectedSink = {};
+  VectorPrepareUsage usage = {};
+  EXPECT_FALSE(layer->prepareDraws(&rejectedSink, limits, &usage));
+  EXPECT_TRUE(rejectedSink.shapes.empty());
+  EXPECT_TRUE(rejectedSink.glyphRuns.empty());
+  EXPECT_TRUE(rejectedSink.ownGeometries.empty());
+  EXPECT_TRUE(rejectedSink.draws.empty());
+  EXPECT_EQ(usage.limit, VectorPrepareUsage::Limit::Depth);
+  EXPECT_EQ(usage.peakDepth, limits.maxDepth);
+  EXPECT_EQ(usage.draws, 0u);
+  EXPECT_EQ(usage.geometries, 0u);
+  EXPECT_EQ(usage.painters, 0u);
+  EXPECT_EQ(usage.captures, 0u);
+  EXPECT_EQ(usage.geometryPoints, 0u);
+  EXPECT_EQ(usage.glyphs, 0u);
+  EXPECT_EQ(usage.copies, 0u);
+  EXPECT_EQ(usage.metadataEntries, 0u);
+
+  // Recording has no export budget, so the same layer still bounds, hits, and renders.
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Direct);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(layer);
+  auto bounds = layer->getBounds();
+  EXPECT_EQ(bounds, Rect::MakeXYWH(50, 50, 100, 100));
+  EXPECT_FLOAT_EQ(bounds.width() * bounds.height(), 10000.0f);
+  EXPECT_TRUE(layer->hitTestPoint(100, 100, true));
+  EXPECT_FALSE(layer->hitTestPoint(25, 25, true));
+
+  constexpr int SurfaceSize = 200;
+  auto surface = Surface::Make(context, SurfaceSize, SurfaceSize);
+  ASSERT_TRUE(surface != nullptr);
+  displayList->render(surface.get());
+  auto drawnPixels = CountNonWhitePixels(surface.get(), SurfaceSize, SurfaceSize);
+  EXPECT_GT(drawnPixels, 9000);
+  EXPECT_LT(drawnPixels, 10000);
+  EXPECT_EQ(surface->getColor(100, 100), PMColor::Red());
+  EXPECT_EQ(surface->getColor(25, 25), PMColor::White());
+
+  VerifyNonFiniteRepeaterOffsetOnlySkipsElement(context);
 }
 
 TGFX_TEST(VectorLayerTest, PreparedAlphaFactorScopeAndZeroRecovery) {
@@ -6462,6 +6693,204 @@ TGFX_TEST(VectorLayerTest, PreparedKnownGlyphPointAndWrapperBudgets) {
   ASSERT_TRUE(layer->prepareDraws(&exactWrapperSink, limits));
   ASSERT_EQ(exactWrapperSink.glyphRuns.size(), 1u);
   EXPECT_TRUE(exactWrapperSink.glyphRuns[0].shape != nullptr);
+}
+
+class AdvanceCountingScalerContext final : public ScalerContext {
+ public:
+  AdvanceCountingScalerContext(std::shared_ptr<Typeface> typeface, float size,
+                               std::shared_ptr<size_t> advanceCounter)
+      : ScalerContext(std::move(typeface), size), advanceCount(std::move(advanceCounter)) {
+  }
+
+  Rect getBounds(GlyphID, bool, bool) const override {
+    return Rect::MakeWH(10, 10);
+  }
+
+  float getAdvance(GlyphID, bool) const override {
+    ++(*advanceCount);
+    return 10.0f;
+  }
+
+  Point getVerticalOffset(GlyphID) const override {
+    return {};
+  }
+
+  bool generatePath(GlyphID, bool, bool, Path* path) const override {
+    if (path == nullptr) {
+      return false;
+    }
+    path->reset();
+    path->addRect(Rect::MakeWH(10, 10));
+    return true;
+  }
+
+  Rect getImageTransform(GlyphID, bool, const Stroke*, Matrix*) const override {
+    return {};
+  }
+
+  bool readPixels(GlyphID, bool, const Stroke*, const ImageInfo&, void*,
+                  const Point&) const override {
+    return false;
+  }
+
+ protected:
+  FontMetrics onComputeFontMetrics() const override {
+    return {};
+  }
+
+ private:
+  std::shared_ptr<size_t> advanceCount = nullptr;
+};
+
+// Its scaler contexts count getAdvance calls so tests can observe advances.
+class AdvanceCountingTypeface final : public Typeface {
+ public:
+  static std::shared_ptr<AdvanceCountingTypeface> Make() {
+    auto typeface = std::shared_ptr<AdvanceCountingTypeface>(new AdvanceCountingTypeface());
+    typeface->weakThis = typeface;
+    return typeface;
+  }
+
+  void resetAdvanceCount() const {
+    *advanceCount = 0;
+  }
+
+  size_t getAdvanceCount() const {
+    return *advanceCount;
+  }
+
+  uint32_t uniqueID() const override {
+    return _uniqueID;
+  }
+
+  std::string fontFamily() const override {
+    return "AdvanceCounting";
+  }
+
+  std::string fontStyle() const override {
+    return "Regular";
+  }
+
+  size_t glyphsCount() const override {
+    return 26;
+  }
+
+  int unitsPerEm() const override {
+    return 1000;
+  }
+
+  bool hasColor() const override {
+    return false;
+  }
+
+  bool hasOutlines() const override {
+    return true;
+  }
+
+  GlyphID getGlyphID(Unichar unichar) const override {
+    if (unichar < 'A' || unichar > 'Z') {
+      return 0;
+    }
+    return static_cast<GlyphID>(unichar - 'A' + 1);
+  }
+
+  std::unique_ptr<Stream> openStream() const override {
+    return nullptr;
+  }
+
+  std::shared_ptr<Data> copyTableData(FontTableTag) const override {
+    return nullptr;
+  }
+
+ private:
+  AdvanceCountingTypeface() = default;
+
+  std::shared_ptr<ScalerContext> onCreateScalerContext(float size) const override {
+    return std::make_shared<AdvanceCountingScalerContext>(weakThis.lock(), size, advanceCount);
+  }
+
+  std::shared_ptr<size_t> advanceCount = std::make_shared<size_t>(0);
+  uint32_t _uniqueID = UniqueID::Next();
+};
+
+TGFX_TEST(VectorLayerTest, PreparedTextGlyphBudgetRejectsBeforeAdvances) {
+  auto typeface = AdvanceCountingTypeface::Make();
+  ASSERT_TRUE(typeface != nullptr);
+  Font font(typeface, 36);
+  auto blob = TextBlob::MakeFrom("ABC", font);
+  ASSERT_TRUE(blob != nullptr);
+  auto text = Text::Make(blob);
+  ASSERT_TRUE(text != nullptr);
+  // Text::Make() iterates the blob to validate anchors, so clear construction-time advances.
+  typeface->resetAdvanceCount();
+
+  auto layer = VectorLayer::Make();
+  layer->setContents({text, MakeFillStyle(Color::Red())});
+  VectorPrepareLimits limits = {};
+  limits.maxGlyphs = 2;
+  CollectingVectorDrawSink rejectedSink = {};
+  EXPECT_FALSE(layer->prepareDraws(&rejectedSink, limits));
+  EXPECT_TRUE(rejectedSink.draws.empty());
+  EXPECT_EQ(typeface->getAdvanceCount(), 0u);
+
+  limits.maxGlyphs = 3;
+  CollectingVectorDrawSink acceptedSink = {};
+  ASSERT_TRUE(layer->prepareDraws(&acceptedSink, limits));
+  ASSERT_EQ(acceptedSink.glyphRuns.size(), 1u);
+  EXPECT_GT(typeface->getAdvanceCount(), 0u);
+
+  TextBlobBuilder builder;
+  auto firstRun = builder.allocRun(font, 2, 0, 0);
+  firstRun.glyphs[0] = 1;
+  firstRun.glyphs[1] = 2;
+  auto secondRun = builder.allocRun(font, 1, 120, 0);
+  secondRun.glyphs[0] = 3;
+  auto multiRunBlob = builder.build();
+  ASSERT_TRUE(multiRunBlob != nullptr);
+  auto multiRunText = Text::Make(multiRunBlob);
+  ASSERT_TRUE(multiRunText != nullptr);
+  typeface->resetAdvanceCount();
+
+  layer->setContents({multiRunText, MakeFillStyle(Color::Red())});
+  limits = {};
+  limits.maxGlyphs = 2;
+  CollectingVectorDrawSink cumulativeSink = {};
+  EXPECT_FALSE(layer->prepareDraws(&cumulativeSink, limits));
+  EXPECT_TRUE(cumulativeSink.draws.empty());
+  EXPECT_EQ(typeface->getAdvanceCount(), 0u);
+
+  limits.maxGlyphs = 3;
+  CollectingVectorDrawSink exactSink = {};
+  ASSERT_TRUE(layer->prepareDraws(&exactSink, limits));
+  ASSERT_EQ(exactSink.glyphRuns.size(), 1u);
+
+  layer->setContents({multiRunText, MakeFillStyle(Color::Red())});
+  typeface->resetAdvanceCount();
+  limits = {};
+  limits.maxGlyphs = 3;
+  limits.maxGeometryPoints = 1;
+  CollectingVectorDrawSink pointSink = {};
+  EXPECT_FALSE(layer->prepareDraws(&pointSink, limits));
+  EXPECT_TRUE(pointSink.draws.empty());
+  EXPECT_EQ(typeface->getAdvanceCount(), 0u);
+
+  limits = {};
+  limits.maxGlyphs = 3;
+  layer->setContents({multiRunText});
+  typeface->resetAdvanceCount();
+  CollectingVectorDrawSink wrapperSink = {};
+  EXPECT_FALSE(layer->prepareDraws(&wrapperSink, limits));
+  EXPECT_TRUE(wrapperSink.draws.empty());
+  EXPECT_EQ(typeface->getAdvanceCount(), 0u);
+
+  auto modifier = TextModifier::Make();
+  modifier->setFillColor(Color::Blue());
+  layer->setContents({multiRunText, modifier});
+  typeface->resetAdvanceCount();
+  CollectingVectorDrawSink expandSink = {};
+  EXPECT_FALSE(layer->prepareDraws(&expandSink, limits));
+  EXPECT_TRUE(expandSink.draws.empty());
+  EXPECT_EQ(typeface->getAdvanceCount(), 0u);
 }
 
 TGFX_TEST(VectorLayerTest, PreparedDashNormalizationBudget) {

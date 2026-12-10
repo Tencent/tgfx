@@ -19,6 +19,7 @@
 #include "Painter.h"
 #include "VectorContext.h"
 #include "core/utils/Types.h"
+#include "tgfx/layers/LayerRecorder.h"
 #include "tgfx/layers/vectors/Gradient.h"
 #include "tgfx/layers/vectors/ImagePattern.h"
 #include "tgfx/layers/vectors/SolidColor.h"
@@ -93,7 +94,11 @@ VectorColorSnapshot VectorColorSnapshot::Capture(const ColorSource* source) {
 
 void Painter::applyAlpha(float groupAlpha, const void* sourceTag, const void* runtimeEndpoint,
                          VectorAlphaFactor::Kind kind) {
-  if (budget != nullptr && !budget->consumeMetadata(1)) {
+  if (budget == nullptr) {
+    alpha *= groupAlpha;
+    return;
+  }
+  if (!budget->consumeMetadata(1)) {
     return;
   }
   alphaFactors.push_back({kind, sourceTag, groupAlpha, runtimeEndpoint});
@@ -120,6 +125,16 @@ static void CaptureShaderFold(const LayerPaint& paint, VectorPaintSnapshot* snap
 }
 
 void Painter::draw(VectorDrawSink* sink) {
+  drawInternal(sink, nullptr);
+}
+
+void Painter::draw(LayerRecorder* recorder) {
+  drawInternal(nullptr, recorder);
+}
+
+void Painter::drawInternal(VectorDrawSink* sink, LayerRecorder* recorder) {
+  DEBUG_ASSERT((sink != nullptr) != (recorder != nullptr));
+  auto prepared = sink != nullptr;
   for (size_t i = 0; i < geometries.size(); i++) {
     if (budget != nullptr && budget->failed) {
       return;
@@ -134,30 +149,47 @@ void Painter::draw(VectorDrawSink* sink) {
         if (budget != nullptr && !budget->consumeTextPoints(run.textBlob.get(), nullptr)) {
           return;
         }
-        auto emit = prepareGlyphRun(run, i);
+        auto emit = prepareGlyphRun(run, i, prepared);
         if (budget != nullptr && budget->failed) {
           return;
         }
         if (emit.paints.empty() || (emit.shape == nullptr && emit.textBlob == nullptr)) {
           continue;
         }
-        DEBUG_ASSERT(emit.paints.size() == emit.paintSnapshots.size());
-        for (size_t paintIndex = 0; paintIndex < emit.paints.size(); paintIndex++) {
-          CaptureShaderFold(emit.paints[paintIndex], &emit.paintSnapshots[paintIndex]);
+        if (prepared) {
+          DEBUG_ASSERT(emit.paints.size() == emit.paintSnapshots.size());
+          for (size_t paintIndex = 0; paintIndex < emit.paints.size(); paintIndex++) {
+            CaptureShaderFold(emit.paints[paintIndex], &emit.paintSnapshots[paintIndex]);
+          }
+          auto op = makeDrawOp(i);
+          if (budget != nullptr && budget->failed) {
+            return;
+          }
+          op.matrix = run.matrix;
+          op.matrix.postConcat(innerMatrix);
+          op.matrix.postConcat(outerMatrix);
+          op.runOrdinal = runIndex;
+          op.textBlob = std::move(emit.textBlob);
+          op.shape = std::move(emit.shape);
+          op.paints = std::move(emit.paints);
+          op.paintSnapshots = std::move(emit.paintSnapshots);
+          sink->drawGlyphRun(op);
+        } else {
+          auto runMatrix = run.matrix;
+          runMatrix.postConcat(innerMatrix);
+          runMatrix.postConcat(outerMatrix);
+          recorder->setMatrix(runMatrix);
+          for (size_t paintIndex = 0; paintIndex < emit.paints.size(); paintIndex++) {
+            const auto& paint = emit.paints[paintIndex];
+            auto lastPaint = paintIndex + 1 == emit.paints.size();
+            if (emit.shape != nullptr) {
+              recorder->addShape(lastPaint ? std::move(emit.shape) : emit.shape, &paint);
+            } else {
+              recorder->addTextBlob(lastPaint ? std::move(emit.textBlob) : emit.textBlob, &paint);
+            }
+          }
+          recorder->resetMatrix();
         }
-        auto op = makeDrawOp(i);
-        if (budget != nullptr && budget->failed) {
-          return;
-        }
-        op.matrix = run.matrix;
-        op.matrix.postConcat(innerMatrix);
-        op.matrix.postConcat(outerMatrix);
-        op.runOrdinal = runIndex;
-        op.textBlob = std::move(emit.textBlob);
-        op.shape = std::move(emit.shape);
-        op.paints = std::move(emit.paints);
-        op.paintSnapshots = std::move(emit.paintSnapshots);
-        sink->drawGlyphRun(op);
       }
       continue;
     }
@@ -174,24 +206,34 @@ void Painter::draw(VectorDrawSink* sink) {
       continue;
     }
     auto paint = makeBasePaint();
-    VectorPaintSnapshot snapshot = {};
-    shape = prepareShape(std::move(shape), i, &paint, &snapshot);
-    if (budget != nullptr && budget->failed) {
-      return;
+    if (prepared) {
+      VectorPaintSnapshot snapshot = {};
+      shape = prepareShape(std::move(shape), i, &paint, &snapshot);
+      if (budget != nullptr && budget->failed) {
+        return;
+      }
+      if (shape == nullptr) {
+        continue;
+      }
+      CaptureShaderFold(paint, &snapshot);
+      auto op = makeDrawOp(i);
+      if (budget != nullptr && budget->failed) {
+        return;
+      }
+      op.shape = std::move(shape);
+      op.matrix = outerMatrix;
+      op.paints.push_back(std::move(paint));
+      op.paintSnapshots.push_back(std::move(snapshot));
+      sink->drawShape(op);
+    } else {
+      shape = prepareShape(std::move(shape), i, &paint, nullptr);
+      if (shape == nullptr) {
+        continue;
+      }
+      recorder->setMatrix(outerMatrix);
+      recorder->addShape(std::move(shape), &paint);
+      recorder->resetMatrix();
     }
-    if (shape == nullptr) {
-      continue;
-    }
-    CaptureShaderFold(paint, &snapshot);
-    auto op = makeDrawOp(i);
-    if (budget != nullptr && budget->failed) {
-      return;
-    }
-    op.shape = std::move(shape);
-    op.matrix = outerMatrix;
-    op.paints.push_back(std::move(paint));
-    op.paintSnapshots.push_back(std::move(snapshot));
-    sink->drawShape(op);
   }
 }
 
@@ -200,6 +242,20 @@ std::shared_ptr<Shader> Painter::wrapShaderWithFit(const VectorPaintSnapshot& sn
     return shader;
   }
   return shader->makeWithMatrix(snapshot.fitMatrix);
+}
+
+std::shared_ptr<Shader> Painter::makeFittedShader(const Rect& bounds) const {
+  if (colorSource == nullptr || !colorSource->fitsToGeometry()) {
+    return shader;
+  }
+  return shader->makeWithMatrix(computeFitMatrix(bounds));
+}
+
+Matrix Painter::computeFitMatrix(const Rect& bounds) const {
+  if (colorSource == nullptr) {
+    return Matrix::I();
+  }
+  return colorSource->getFitMatrix(bounds);
 }
 
 bool Painter::canClone() const {
@@ -233,7 +289,7 @@ VectorPaintSnapshot Painter::makeBaseSnapshot(const Rect& bounds, float glyphAlp
   snapshot.glyphAlpha = glyphAlpha;
   snapshot.fitBounds = bounds;
   if (colorSnapshot.fitsToGeometry) {
-    snapshot.fitMatrix = colorSource->getFitMatrix(bounds);
+    snapshot.fitMatrix = computeFitMatrix(bounds);
   }
   return snapshot;
 }

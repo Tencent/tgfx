@@ -137,7 +137,7 @@ void Repeater::apply(VectorContext* context) {
 
   if (!std::isfinite(_copies) || !std::isfinite(_offset) ||
       static_cast<double>(_copies) > std::numeric_limits<int>::max()) {
-    context->budget->failed = true;
+    context->budget->reject(VectorPrepareUsage::Limit::None);
     return;
   }
   auto maxCount = static_cast<int>(ceilf(_copies));
@@ -147,11 +147,12 @@ void Repeater::apply(VectorContext* context) {
   if (!context->budget->consumeCopies(count) ||
       !context->budget->multiply(context->geometries.size(), count, &geometryCount) ||
       !context->budget->multiply(context->painters.size(), count, &painterCount) ||
-      geometryCount > context->budget->limits.maxDraws - context->budget->geometries ||
-      painterCount > context->budget->limits.maxDraws - context->budget->painters ||
+      (!context->isRecording() &&
+       (geometryCount > context->budget->limits.maxDraws - context->budget->geometries ||
+        painterCount > context->budget->limits.maxDraws - context->budget->painters)) ||
       !context->budget->consumeMetadata(geometryCount) ||
       !context->budget->consumeMetadata(painterCount)) {
-    context->budget->fail(VectorPrepareUsage::Limit::Draws);
+    context->budget->reject(VectorPrepareUsage::Limit::Draws);
     return;
   }
   std::vector<std::unique_ptr<Geometry>> originalGeometries = std::move(context->geometries);
@@ -194,16 +195,18 @@ void Repeater::apply(VectorContext* context) {
                                   sourceTag() != nullptr ? sourceTag() : this, this)) {
         return;
       }
-      VectorCopyProvenance copy = {};
-      copy.sourceTag = sourceTag();
-      copy.copyIndex = static_cast<size_t>(i);
-      copy.progress = progress;
-      copy.matrix = repeatMatrix;
-      copy.alpha = copyAlpha;
-      copy.runtimeEndpoint = this;
-      cloned->copyProvenance.push_back(copy);
-      for (auto& origin : cloned->sourceProvenance) {
-        origin.copyProvenance.push_back(copy);
+      if (!context->isRecording()) {
+        VectorCopyProvenance copy = {};
+        copy.sourceTag = sourceTag();
+        copy.copyIndex = static_cast<size_t>(i);
+        copy.progress = progress;
+        copy.matrix = repeatMatrix;
+        copy.alpha = copyAlpha;
+        copy.runtimeEndpoint = this;
+        cloned->copyProvenance.push_back(copy);
+        for (auto& origin : cloned->sourceProvenance) {
+          origin.copyProvenance.push_back(copy);
+        }
       }
       cloned->matrix.postConcat(repeatMatrix);
       geometryMap[geometry.get()] = cloned.get();

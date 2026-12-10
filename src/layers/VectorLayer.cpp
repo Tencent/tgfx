@@ -66,41 +66,6 @@ void VectorLayer::setContents(std::vector<std::shared_ptr<VectorElement>> value)
   invalidateContent();
 }
 
-class RecorderVectorDrawSink : public VectorDrawSink {
- public:
-  explicit RecorderVectorDrawSink(LayerRecorder* recorder) : recorder(recorder) {
-  }
-
-  void drawShape(const VectorDrawOp& op) override {
-    record(op);
-  }
-
-  void drawGlyphRun(const VectorDrawOp& op) override {
-    record(op);
-  }
-
-  void drawOwnGeometry(const VectorDrawOp& op) override {
-    recorder->setMatrix(op.matrix);
-    recorder->addShape(op.shape, nullptr);
-    recorder->resetMatrix();
-  }
-
- private:
-  void record(const VectorDrawOp& op) {
-    recorder->setMatrix(op.matrix);
-    for (const auto& paint : op.paints) {
-      if (op.shape != nullptr) {
-        recorder->addShape(op.shape, &paint);
-      } else {
-        recorder->addTextBlob(op.textBlob, &paint);
-      }
-    }
-    recorder->resetMatrix();
-  }
-
-  LayerRecorder* recorder = nullptr;
-};
-
 class PreparedVectorDrawSink : public VectorDrawSink {
  public:
   explicit PreparedVectorDrawSink(VectorPrepareBudget* budget) : budget(budget) {
@@ -173,9 +138,46 @@ class VectorPrepareUsageRecorder {
 };
 
 void VectorLayer::onUpdateContent(LayerRecorder* recorder) {
-  RecorderVectorDrawSink sink(recorder);
-  VectorPrepareLimits limits = {};
-  prepareDraws(&sink, limits);
+  DEBUG_ASSERT(recorder != nullptr);
+  if (_contents.empty()) {
+    return;
+  }
+  VectorContext context = {};
+  for (const auto& element : _contents) {
+    DEBUG_ASSERT(element != nullptr);
+    if (element->enabled() && context.prepareElement(element.get())) {
+      element->apply(&context);
+    }
+    if (context.budget->failed) {
+      return;
+    }
+  }
+  // Record directly; prepareDraws() owns export snapshots and quotas.
+  for (const auto& painter : context.painters) {
+    DEBUG_ASSERT(painter != nullptr);
+    painter->draw(recorder);
+  }
+  std::unordered_set<const Geometry*> capturedGeometries = {};
+  capturedGeometries.reserve(context.geometries.size());
+  for (const auto& painter : context.painters) {
+    DEBUG_ASSERT(painter != nullptr);
+    capturedGeometries.insert(painter->geometries.begin(), painter->geometries.end());
+  }
+  for (const auto& geometry : context.geometries) {
+    DEBUG_ASSERT(geometry != nullptr);
+    if (capturedGeometries.count(geometry.get()) != 0) {
+      continue;
+    }
+    auto shape = geometry->getShape();
+    if (shape == nullptr) {
+      continue;
+    }
+    // The recorder applies its CTM to the geometry, so the matrix stays a transform instead of
+    // being baked into the shape.
+    recorder->setMatrix(geometry->matrix);
+    recorder->addShape(std::move(shape), nullptr);
+    recorder->resetMatrix();
+  }
 }
 
 bool VectorLayer::prepareDraws(VectorDrawSink* sink, const VectorPrepareLimits& limits,

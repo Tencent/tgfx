@@ -19,6 +19,7 @@
 #include "VectorContext.h"
 #include <cmath>
 #include <limits>
+#include "core/RunRecord.h"
 #include "core/utils/Types.h"
 #include "tgfx/layers/vectors/FillStyle.h"
 #include "tgfx/layers/vectors/Gradient.h"
@@ -30,6 +31,9 @@
 #include "tgfx/layers/vectors/TextPath.h"
 
 namespace tgfx {
+
+VectorPrepareBudget::VectorPrepareBudget() : recording(true) {
+}
 
 VectorPrepareBudget::VectorPrepareBudget(const VectorPrepareLimits& limits) : limits(limits) {
   if (limits.maxDepth > std::numeric_limits<size_t>::max() - 8 ||
@@ -57,7 +61,13 @@ void VectorPrepareBudget::fail(VectorPrepareUsage::Limit kind) {
 
 bool VectorPrepareBudget::consume(size_t* counter, size_t count, size_t limit,
                                   VectorPrepareUsage::Limit kind) {
-  if (failed || *counter > limit || count > limit - *counter) {
+  if (failed) {
+    return false;
+  }
+  if (recording) {
+    return true;
+  }
+  if (*counter > limit || count > limit - *counter) {
     fail(kind);
     return false;
   }
@@ -93,15 +103,27 @@ bool VectorPrepareBudget::consumeMetadata(size_t count) {
 
 bool VectorPrepareBudget::multiply(size_t first, size_t second, size_t* result) {
   if (failed || (second != 0 && first > std::numeric_limits<size_t>::max() / second)) {
-    fail(VectorPrepareUsage::Limit::None);
+    if (!recording) {
+      fail(VectorPrepareUsage::Limit::None);
+    }
     return false;
   }
   *result = first * second;
   return true;
 }
 
+bool VectorPrepareBudget::reject(VectorPrepareUsage::Limit kind) {
+  if (!recording) {
+    fail(kind);
+  }
+  return false;
+}
+
 bool VectorPrepareBudget::enterGroup() {
-  if (failed || depth >= limits.maxDepth) {
+  if (failed) {
+    return false;
+  }
+  if (!recording && depth >= limits.maxDepth) {
     fail(VectorPrepareUsage::Limit::Depth);
     return false;
   }
@@ -118,9 +140,18 @@ void VectorPrepareBudget::leaveGroup() {
 }
 
 bool VectorPrepareBudget::consumeColorSource(const ColorSource* source) {
-  if (source == nullptr || failed) {
+  if (source == nullptr) {
+    if (recording) {
+      return !failed;
+    }
     failed = true;
     return false;
+  }
+  if (failed) {
+    return false;
+  }
+  if (recording) {
+    return true;
   }
   if (Types::Get(source) == Types::ColorSourceType::Gradient) {
     const auto* gradient = static_cast<const Gradient*>(source);
@@ -150,26 +181,53 @@ bool VectorPrepareBudget::consumeDrawOp(const VectorDrawOp& op) {
   return true;
 }
 
+bool VectorPrepareBudget::getTextGlyphCount(const TextBlob* blob, size_t* glyphCount) {
+  // Run records hold glyph counts before Default-run positions and advances are materialized.
+  size_t total = 0;
+  const RunRecord* run = blob->firstRun();
+  for (size_t i = 0; i < blob->runCount; i++) {
+    if (run->glyphCount > std::numeric_limits<size_t>::max() - total) {
+      return false;
+    }
+    total += run->glyphCount;
+    run = run->next();
+  }
+  *glyphCount = total;
+  return true;
+}
+
 bool VectorPrepareBudget::consumeTextPoints(const TextBlob* blob, size_t* pointCount) {
   if (failed) {
     return false;
   }
+  if (recording) {
+    if (pointCount != nullptr) {
+      *pointCount = 0;
+    }
+    return true;
+  }
   size_t total = 0;
-  for (const auto& run : *blob) {
-    if (!run.font.hasOutlines()) {
-      continue;
-    }
-    for (size_t i = 0; i < run.glyphCount; i++) {
-      Path path = {};
-      if (!run.font.getPath(run.glyphs[i], &path)) {
-        continue;
+  const RunRecord* run = blob->firstRun();
+  for (size_t runIndex = 0; runIndex < blob->runCount; runIndex++) {
+    if (run->font.hasOutlines()) {
+      const GlyphID* glyphs = run->glyphBuffer();
+      for (uint32_t glyphIndex = 0; glyphIndex < run->glyphCount; glyphIndex++) {
+        Path path = {};
+        if (!run->font.getPath(glyphs[glyphIndex], &path)) {
+          continue;
+        }
+        const auto count = static_cast<size_t>(path.countPoints());
+        if (!consumePoints(count)) {
+          return false;
+        }
+        if (count > std::numeric_limits<size_t>::max() - total) {
+          fail(VectorPrepareUsage::Limit::None);
+          return false;
+        }
+        total += count;
       }
-      const auto count = static_cast<size_t>(path.countPoints());
-      if (!consumePoints(count)) {
-        return false;
-      }
-      total += count;
     }
+    run = run->next();
   }
   if (pointCount != nullptr) {
     *pointCount = total;
@@ -178,10 +236,18 @@ bool VectorPrepareBudget::consumeTextPoints(const TextBlob* blob, size_t* pointC
 }
 
 bool VectorPrepareBudget::consumeTextGlyphs(const TextBlob* blob) {
-  for (const auto& run : *blob) {
-    if (!consumeGlyphs(run.glyphCount)) {
+  if (failed) {
+    return false;
+  }
+  if (recording) {
+    return true;
+  }
+  const RunRecord* run = blob->firstRun();
+  for (size_t i = 0; i < blob->runCount; i++) {
+    if (!consumeGlyphs(run->glyphCount)) {
       return false;
     }
+    run = run->next();
   }
   return !failed;
 }
@@ -192,8 +258,7 @@ bool VectorPrepareBudget::consumeDashPattern(size_t count) {
   if (!multiply(count, count % 2 == 0 ? 1 : 2, &normalized) ||
       normalized > static_cast<size_t>(std::numeric_limits<int>::max()) ||
       !multiply(normalized, count % 2 == 0 ? 2 : 3, &copiedEntries)) {
-    fail(VectorPrepareUsage::Limit::GeometryPoints);
-    return false;
+    return reject(VectorPrepareUsage::Limit::GeometryPoints);
   }
   return consumePoints(count) && consumePoints(copiedEntries);
 }
@@ -213,7 +278,7 @@ VectorPrepareUsage VectorPrepareBudget::getUsage() const {
   return usage;
 }
 
-VectorContext::VectorContext() : VectorContext(VectorPrepareLimits{}) {
+VectorContext::VectorContext() : VectorContext(std::make_shared<VectorPrepareBudget>()) {
 }
 
 VectorContext::VectorContext(const VectorPrepareLimits& limits)
@@ -245,16 +310,14 @@ bool VectorContext::prepareElement(const VectorElement* element) {
       const auto* star = static_cast<const Polystar*>(element);
       const double points = star->pointCount();
       if (!std::isfinite(points) || points > std::numeric_limits<int>::max() / 2) {
-        budget->failed = true;
-        return false;
+        return budget->reject(VectorPrepareUsage::Limit::None);
       }
       const bool isStar = star->polystarType() == PolystarType::Star;
       const double count = points > 0 ? (isStar ? std::ceil(points) : std::floor(points)) : 0;
       const size_t vertices = static_cast<size_t>(count);
       if (!budget->multiply(vertices, isStar ? 6 : 3, &preparedPoints) ||
           preparedPoints == std::numeric_limits<size_t>::max()) {
-        budget->failed = true;
-        return false;
+        return budget->reject(VectorPrepareUsage::Limit::None);
       }
       if (points > 0) {
         preparedPoints++;
@@ -267,21 +330,20 @@ bool VectorContext::prepareElement(const VectorElement* element) {
       if (path.isEmpty() && !path.isInverseFillType()) {
         return true;
       }
-      preparedPoints = static_cast<size_t>(path.countPoints());
+      if (!budget->isRecording()) {
+        preparedPoints = static_cast<size_t>(path.countPoints());
+      }
       producesGeometry = true;
       break;
     }
     case VectorElement::Type::Text: {
       const auto blob = static_cast<const Text*>(element)->textBlob();
-      if (blob == nullptr) {
+      if (blob == nullptr || budget->isRecording()) {
         return true;
       }
-      for (const auto& run : *blob) {
-        if (run.glyphCount > budget->limits.maxGlyphs - preparedGlyphs) {
-          budget->fail(VectorPrepareUsage::Limit::Glyphs);
-          return false;
-        }
-        preparedGlyphs += run.glyphCount;
+      // Count run metadata before consumeTextPoints acquires glyph outlines.
+      if (!budget->getTextGlyphCount(blob.get(), &preparedGlyphs)) {
+        return budget->reject(VectorPrepareUsage::Limit::None);
       }
       if (budget->geometries >= budget->limits.maxDraws) {
         budget->fail(VectorPrepareUsage::Limit::Draws);
@@ -293,8 +355,10 @@ bool VectorContext::prepareElement(const VectorElement* element) {
       return budget->consumeTextPoints(blob.get(), &preparedPoints);
     }
     case VectorElement::Type::TextPath:
-      preparedPoints =
-          static_cast<size_t>(static_cast<const TextPath*>(element)->path().countPoints());
+      if (!budget->isRecording()) {
+        preparedPoints =
+            static_cast<size_t>(static_cast<const TextPath*>(element)->path().countPoints());
+      }
       break;
     case VectorElement::Type::Repeater: {
       const auto* repeater = static_cast<const Repeater*>(element);
@@ -304,10 +368,10 @@ bool VectorContext::prepareElement(const VectorElement* element) {
       }
       if (!std::isfinite(copies) || !std::isfinite(repeater->offset()) ||
           copies > std::numeric_limits<int>::max()) {
-        budget->failed = true;
-        return false;
+        return budget->reject(VectorPrepareUsage::Limit::None);
       }
-      if (copies > 0 && std::ceil(copies) > static_cast<double>(budget->limits.maxCopies)) {
+      if (!budget->isRecording() && copies > 0 &&
+          std::ceil(copies) > static_cast<double>(budget->limits.maxCopies)) {
         budget->fail(VectorPrepareUsage::Limit::Copies);
         return false;
       }
@@ -333,7 +397,7 @@ bool VectorContext::prepareElement(const VectorElement* element) {
     case VectorElement::Type::TextModifier:
       break;
   }
-  if (producesGeometry && budget->geometries >= budget->limits.maxDraws) {
+  if (!budget->isRecording() && producesGeometry && budget->geometries >= budget->limits.maxDraws) {
     budget->fail(VectorPrepareUsage::Limit::Draws);
     return false;
   }
@@ -356,7 +420,9 @@ void VectorContext::addShape(std::shared_ptr<Shape> shape, const Point& position
   geometry->sourceEndpoint = preparedEndpoint;
   geometry->pointCount = preparedPoints;
   geometry->budget = budget.get();
-  geometry->sourceProvenance.push_back({sourceTag, {}, preparedEndpoint});
+  if (!budget->isRecording()) {
+    geometry->sourceProvenance.push_back({sourceTag, {}, preparedEndpoint});
+  }
   geometries.push_back(std::move(geometry));
 }
 
@@ -375,7 +441,9 @@ void VectorContext::addTextBlob(std::shared_ptr<TextBlob> blob, const Point& pos
   geometry->glyphCount = preparedGlyphs;
   geometry->pointCount = preparedPoints;
   geometry->budget = budget.get();
-  geometry->sourceProvenance.push_back({sourceTag, {}, preparedEndpoint});
+  if (!budget->isRecording()) {
+    geometry->sourceProvenance.push_back({sourceTag, {}, preparedEndpoint});
+  }
   geometries.push_back(std::move(geometry));
 }
 
@@ -408,8 +476,8 @@ std::vector<Geometry*> VectorContext::getGlyphGeometries() {
       continue;
     }
     if (geometry->textBlob != nullptr) {
-      geometry->expandToGlyphs();
-      if (budget->failed) {
+      if (!geometry->expandToGlyphs()) {
+        budget->reject(VectorPrepareUsage::Limit::None);
         return {};
       }
     }
@@ -420,6 +488,9 @@ std::vector<Geometry*> VectorContext::getGlyphGeometries() {
 
 bool VectorContext::addDependency(Geometry* geometry, VectorGeometryDependency::Kind kind,
                                   const void* sourceTag, const void* runtimeEndpoint) {
+  if (budget->isRecording()) {
+    return true;
+  }
   if (!budget->consumeMetadata(1)) {
     return false;
   }

@@ -18,6 +18,7 @@
 
 #include "tgfx/layers/vectors/TextModifier.h"
 #include <cmath>
+#include <limits>
 #include "VectorContext.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -182,7 +183,12 @@ void TextModifier::apply(VectorContext* context) {
 
   size_t totalCount = 0;
   for (auto* geometry : glyphGeometries) {
-    if (geometry->glyphs.size() > context->budget->limits.maxGlyphs - totalCount) {
+    if (geometry->glyphs.size() > std::numeric_limits<size_t>::max() - totalCount) {
+      context->budget->reject(VectorPrepareUsage::Limit::None);
+      return;
+    }
+    if (!context->isRecording() &&
+        geometry->glyphs.size() > context->budget->limits.maxGlyphs - totalCount) {
       context->budget->fail(VectorPrepareUsage::Limit::Glyphs);
       return;
     }
@@ -198,7 +204,7 @@ void TextModifier::apply(VectorContext* context) {
   }
   for (const auto& selector : _selectors) {
     if (selector == nullptr || !context->budget->consumeGlyphs(selectorEntries)) {
-      context->budget->failed = true;
+      context->budget->reject(VectorPrepareUsage::Limit::None);
       return;
     }
   }
