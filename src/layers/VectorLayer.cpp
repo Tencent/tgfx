@@ -64,7 +64,7 @@ void VectorLayer::setContents(std::vector<std::shared_ptr<VectorElement>> value)
     attachProperty(element.get());
     _contents.push_back(std::move(element));
   }
-  TilePerformanceLog::LogDirtyCause(name().c_str(), "vectorContents");
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "vectorContents");
   invalidateContent();
 }
 

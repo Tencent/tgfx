@@ -54,7 +54,7 @@ void ShapeLayer::setPath(Path path) {
     return;
   }
   _shape = Shape::MakeFrom(std::move(path));
-  TilePerformanceLog::LogDirtyCause(name().c_str(), "path");
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "path");
   invalidateContent();
 }
 
@@ -63,7 +63,7 @@ void ShapeLayer::setShape(std::shared_ptr<Shape> value) {
     return;
   }
   _shape = std::move(value);
-  TilePerformanceLog::LogDirtyCause(name().c_str(), "shape");
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "shape");
   invalidateContent();
 }
 
@@ -73,7 +73,7 @@ void ShapeLayer::setFillStyles(std::vector<std::shared_ptr<ShapeStyle>> fills) {
     return;
   }
   _fillStyles = std::move(fills);
-  TilePerformanceLog::LogDirtyCause(name().c_str(), "fills");
+  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "fills");
   invalidateContent();
 }
 

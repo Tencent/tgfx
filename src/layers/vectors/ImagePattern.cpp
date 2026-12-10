@@ -19,17 +19,8 @@
 #include "tgfx/layers/vectors/ImagePattern.h"
 #include <algorithm>
 #include "core/utils/Log.h"
-#include "layers/TilePerformanceLog.h"
-#include "tgfx/layers/Layer.h"
 
 namespace tgfx {
-namespace {
-// Temporary probe: reports the layer whose content an image pattern change invalidates.
-void LogOwnerCause(const std::vector<Layer*>& owners, const char* reason) {
-  auto name = owners.empty() ? std::string() : owners.front()->name();
-  TilePerformanceLog::LogDirtyCause(name.c_str(), reason);
-}
-}  // namespace
 
 std::shared_ptr<ImagePattern> ImagePattern::Make(std::shared_ptr<Image> image, TileMode tileModeX,
                                                  TileMode tileModeY,
@@ -51,7 +42,7 @@ void ImagePattern::setMatrix(const Matrix& matrix) {
     return;
   }
   _matrix = matrix;
-  LogOwnerCause(owners, "patternMatrix");
+  LogPropertyChange(owners, "patternMatrix");
   invalidateContent();
 }
 
@@ -60,7 +51,7 @@ void ImagePattern::setImage(std::shared_ptr<Image> image) {
     return;
   }
   _image = std::move(image);
-  LogOwnerCause(owners, "patternImage");
+  LogPropertyChange(owners, "patternImage");
   invalidateContent();
 }
 
@@ -69,6 +60,7 @@ void ImagePattern::setTileModeX(TileMode tileModeX) {
     return;
   }
   _tileModeX = tileModeX;
+  LogPropertyChange(owners, "patternTileModeX");
   invalidateContent();
 }
 
@@ -77,6 +69,7 @@ void ImagePattern::setTileModeY(TileMode tileModeY) {
     return;
   }
   _tileModeY = tileModeY;
+  LogPropertyChange(owners, "patternTileModeY");
   invalidateContent();
 }
 
@@ -85,6 +78,7 @@ void ImagePattern::setSamplingOptions(const SamplingOptions& sampling) {
     return;
   }
   _sampling = sampling;
+  LogPropertyChange(owners, "patternSampling");
   invalidateContent();
 }
 
@@ -93,6 +87,7 @@ void ImagePattern::setScaleMode(ScaleMode mode) {
     return;
   }
   _scaleMode = mode;
+  LogPropertyChange(owners, "patternScaleMode");
   invalidateContent();
 }
 

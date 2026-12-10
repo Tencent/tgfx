@@ -33,6 +33,7 @@ void RoundCorner::setRadius(float value) {
   }
   _radius = value;
   _cachedEffect = nullptr;
+  LogPropertyChange(owners, "roundCornerRadius");
   invalidateContent();
 }
 

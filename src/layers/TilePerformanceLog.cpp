@@ -227,11 +227,11 @@ void TilePerformanceLog::LogDirty(const char* name, int depth, const char* reaso
        rootName == nullptr ? "" : rootName, rootChildren);
 }
 
-void TilePerformanceLog::LogDirtyCause(const char* name, const char* reason) {
+void TilePerformanceLog::LogDirtyCause(const char* name, int layerType, const char* reason) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
-  LOGI("[TileDirtyCause] name=%s reason=%s", name == nullptr ? "" : name,
+  LOGI("[TileDirtyCause] name=%s type=%d reason=%s", name == nullptr ? "" : name, layerType,
        reason == nullptr ? "" : reason);
 }
 

@@ -498,6 +498,7 @@ void Layer::setLayerStyles(const std::vector<std::shared_ptr<LayerStyle>>& value
   if (hadGeometryStyle != hasGeometryStyle()) {
     // The geometry joins the layer bounds only while a style declares it, and neither
     // invalidateSubtree() nor invalidateTransform() drops contentBounds, so rebuild it here.
+    TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "layerStyles");
     invalidateContent();
   }
   invalidateSubtree();
