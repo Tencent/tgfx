@@ -19,6 +19,7 @@
 #include "tgfx/layers/ShapeLayer.h"
 #include "core/utils/MathExtra.h"
 #include "layers/DashEffect.h"
+#include "layers/TilePerformanceLog.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/layers/LayerPaint.h"
@@ -53,6 +54,7 @@ void ShapeLayer::setPath(Path path) {
     return;
   }
   _shape = Shape::MakeFrom(std::move(path));
+  TilePerformanceLog::LogDirtyCause(name().c_str(), "path");
   invalidateContent();
 }
 
@@ -61,6 +63,7 @@ void ShapeLayer::setShape(std::shared_ptr<Shape> value) {
     return;
   }
   _shape = std::move(value);
+  TilePerformanceLog::LogDirtyCause(name().c_str(), "shape");
   invalidateContent();
 }
 
@@ -70,6 +73,7 @@ void ShapeLayer::setFillStyles(std::vector<std::shared_ptr<ShapeStyle>> fills) {
     return;
   }
   _fillStyles = std::move(fills);
+  TilePerformanceLog::LogDirtyCause(name().c_str(), "fills");
   invalidateContent();
 }
 

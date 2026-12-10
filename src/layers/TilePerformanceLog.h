@@ -239,6 +239,15 @@ class TilePerformanceLog {
                        float width, float height, const char* rootName, int rootChildren);
 
   /**
+   * Appends a [TileDirtyCause] line at the property setter that invalidates a layer's content, so
+   * the source of the dirty region can be told apart: a new image, a rebuilt path, or a rebuilt
+   * vector element list.
+   * @param name the name of the layer the replaced property belongs to.
+   * @param reason the setter that ran, such as patternImage, path or vectorContents.
+   */
+  static void LogDirtyCause(const char* name, const char* reason);
+
+  /**
    * Appends a [TileDirtyImage] line when an image layer replaces its image, so an image-driven
    * dirty region can be told from an edit the document made.
    * @param name the layer's name.
