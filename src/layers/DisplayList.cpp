@@ -67,6 +67,7 @@ struct TileBackdropProbe {
   size_t deferred = 0;
   size_t borrowed = 0;
   size_t maxGroupTasks = 0;
+  size_t dupPatches = 0;
 };
 static thread_local TileBackdropProbe tileBackdropProbe = {};
 
@@ -827,7 +828,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         "tasks=%zu groups=%zu capturedTasks=%zu emptyGroups=%zu pre=%.3f cap=%.3f missing=%zu "
         "force=%zu deferred=%zu borrowed=%zu copy=%d reads=%zu styles=%zu "
         "flush=%.2f passes=%zu px=%.0f sw=%zu capRun=%.2f capCopy=%.2f capStyles=%zu "
-        "zoom=%.4f levels=%d maxGroup=%zu",
+        "zoom=%.4f levels=%d maxGroup=%zu dups=%zu",
         gapMs, totalMs, tileBackdropProbe.invalMs, tileBackdropProbe.screenMs,
         tileBackdropProbe.tileMs, tileBackdropProbe.blitMs, tileBackdropProbe.tasks,
         tileBackdropProbe.groups, tileBackdropProbe.capturedTasks, tileBackdropProbe.emptyGroups,
@@ -838,7 +839,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         gpuFlushProbe.pixels, gpuFlushProbe.targetSwitches, tileBackdropReadProbe.captureRunMs,
         tileBackdropReadProbe.captureCopyMs, tileBackdropReadProbe.captureStyles,
         ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision), treeLevelCount,
-        tileBackdropProbe.maxGroupTasks);
+        tileBackdropProbe.maxGroupTasks, tileBackdropProbe.dupPatches);
     // The flush of this frame happens after renderTiled returns, so what is printed here belongs to
     // the previous frame.
     gpuFlushProbe = {};
@@ -1008,22 +1009,15 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     std::vector<size_t> taskIndices = {};
   };
   std::vector<TaskGroup> groups = {};
-  // Block coordinates live in the zoom grid, so a block is 2x2 cells of the screen at every raster
-  // scale. Counting in a tile's own grid instead would make a block 2x2 tiles of that scale, which
-  // covers a different area at each level.
-  const auto blockSize = 2.0f * static_cast<float>(_tileSize);
   for (size_t i = 0; i < tileTasks.size(); ++i) {
     const auto& tiles = tileTasks[i].getTiles();
-    auto rasterScale = tileTasks[i].rasterScale();
     auto blockX = 0;
     auto blockY = 0;
     if (splitBlocks && !tiles.empty()) {
-      auto blockRect = tileTasks[i].tileRect();
-      auto displayScale = zoomScale / rasterScale;
-      blockRect.scale(displayScale, displayScale);
-      blockX = FloatFloorToInt(blockRect.left / blockSize);
-      blockY = FloatFloorToInt(blockRect.top / blockSize);
+      blockX = FloatFloorToInt(static_cast<float>(tiles.front()->tileX) / 2.0f);
+      blockY = FloatFloorToInt(static_cast<float>(tiles.front()->tileY) / 2.0f);
     }
+    auto rasterScale = tileTasks[i].rasterScale();
     auto found = false;
     for (auto& group : groups) {
       if (group.rasterScale == rasterScale && group.blockX == blockX && group.blockY == blockY) {
@@ -1091,7 +1085,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       for (auto taskIndex : group.taskIndices) {
         const auto& task = tileTasks[taskIndex];
         for (const auto& tile : task.getTiles()) {
-          deferredPatches.emplace_back(tile, task.rasterScale());
+          deferTilePatch(tile, task.rasterScale());
         }
       }
     }
@@ -1112,7 +1106,7 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
       // A patch keeps its tiles: they already hold content, so the cell shows it until the patch is
       // drawn.
       for (const auto& tile : task.getTiles()) {
-        deferredPatches.emplace_back(tile, task.rasterScale());
+        deferTilePatch(tile, task.rasterScale());
       }
       continue;
     }
@@ -1126,12 +1120,43 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
   }
 }
 
+void DisplayList::deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale) {
+  for (const auto& patch : deferredPatches) {
+    if (patch.first == tile) {
+      ++tileBackdropProbe.dupPatches;
+      return;
+    }
+  }
+  deferredPatches.emplace_back(tile, rasterScale);
+}
+
 void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
   auto patches = std::move(deferredPatches);
   deferredPatches.clear();
   for (auto& patch : patches) {
     // A tile recycled since then, for a zoom change or an eviction, has no outdated content left.
     if (tilePool->find({patch.first->tileX, patch.first->tileY, patch.second}) != patch.first) {
+      continue;
+    }
+    // A task that redraws the whole tile replaces its content, so the patch would only redraw it a
+    // second time.
+    auto redrawn = false;
+    for (const auto& task : *tileTasks) {
+      if (!task.coversTiles()) {
+        continue;
+      }
+      for (const auto& tile : task.getTiles()) {
+        if (tile == patch.first) {
+          redrawn = true;
+          break;
+        }
+      }
+      if (redrawn) {
+        break;
+      }
+    }
+    if (redrawn) {
+      ++tileBackdropProbe.dupPatches;
       continue;
     }
     tileTasks->emplace_back(patch.first, _tileSize, patch.second);
