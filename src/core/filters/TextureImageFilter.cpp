@@ -124,7 +124,7 @@ bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& source
   auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
   // Both forward output and reverse sampling bounds must fit Image's integer dimensions.
   // Use doubles for bounds arithmetic so adding a finite displacement cannot overflow.
-  auto outset = static_cast<double>(maximumDisplacement) + TextureGrainSamplingPadding;
+  auto outset = static_cast<double>(maximumDisplacement);
   auto integerLimit = static_cast<double>(MaxS32FitsInFloat);
   auto boundsRepresentable =
       sourceBounds.left - outset >= -integerLimit && sourceBounds.top - outset >= -integerLimit &&
@@ -168,9 +168,8 @@ Rect TextureImageFilter::onFilterBounds(const Rect& rect, MapDirection direction
     return rect;
   }
   // Reverse is the source-sampling direction. It must account for displaced reads outside the
-  // requested output, even when Forward output bounds intentionally stay clipped. The padding
-  // covers linear filtering and filtered source sampling at the crop boundary.
-  auto outset = TextureGrainMaximumDisplacement(params) + TextureGrainSamplingPadding;
+  // requested output, even when Forward output bounds intentionally stay clipped.
+  auto outset = TextureGrainMaximumDisplacement(params);
   return rect.makeOutset(outset, outset);
 }
 

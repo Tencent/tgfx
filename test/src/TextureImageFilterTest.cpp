@@ -1008,7 +1008,7 @@ TGFX_TEST(TextureImageFilterTest, ScaledCropUsesRoundedDrawScale) {
   ASSERT_TRUE(source != nullptr);
 
   auto params = MakeTextureGrainParams(
-      18.0f, 18.0f, 0.001f, Point::Make(sourceWidth * 0.5f, sourceHeight * 0.5f), 3491, 1.0f, true);
+      18.0f, 18.0f, 2.0f, Point::Make(sourceWidth * 0.5f, sourceHeight * 0.5f), 3491, 1.0f, true);
   auto filter = std::make_shared<TextureImageFilter>(params);
   Point offset = {};
   auto filtered = source->makeWithFilter(filter, &offset);
