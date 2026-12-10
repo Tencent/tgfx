@@ -14,4 +14,11 @@ macro(tgfx_append_warning_options)
         list(APPEND TGFX_COMPILE_OPTIONS /w44251 /w44275)
         list(APPEND TGFX_COMPILE_OPTIONS /W4)
     endif (MSVC)
+
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        # The uniform-table macros pass a function-like macro name through a variadic callback and
+        # rely on the standard rescan to invoke it. cl's traditional preprocessor leaves that name
+        # in the translation unit as an identifier; clang-cl already follows the standard behaviour.
+        list(APPEND TGFX_COMPILE_OPTIONS "/Zc:preprocessor")
+    endif ()
 endmacro()
