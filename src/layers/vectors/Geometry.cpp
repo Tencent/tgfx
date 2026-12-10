@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "Geometry.h"
+#include "VectorContext.h"
 #include "core/GlyphTransform.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -36,26 +37,59 @@ bool GlyphStyle::operator!=(const GlyphStyle& other) const {
 }
 
 std::unique_ptr<Geometry> Geometry::clone() const {
+  // A null budget has no ledger to charge, so it copies the complete geometry.
+  const bool copyExportMetadata = budget == nullptr || !budget->isRecording();
+  if (budget != nullptr && copyExportMetadata) {
+    if (!budget->consumeGeometries(1) || !budget->consumePoints(pointCount) ||
+        !budget->consumeGlyphs(glyphCount) || !budget->consumeMetadata(textAnchors.size()) ||
+        !budget->consumeMetadata(copyProvenance.size()) ||
+        !budget->consumeMetadata(sourceProvenance.size()) ||
+        !budget->consumeMetadata(dependencies.size())) {
+      return nullptr;
+    }
+    for (const auto& origin : sourceProvenance) {
+      if (!budget->consumeMetadata(origin.copyProvenance.size())) {
+        return nullptr;
+      }
+    }
+  }
   auto cloned = std::make_unique<Geometry>();
   cloned->matrix = matrix;
   cloned->shape = shape;
   cloned->textBlob = textBlob;
   cloned->glyphs = glyphs;
   cloned->textAnchors = textAnchors;
+  cloned->sourceTag = sourceTag;
+  cloned->sourceEndpoint = sourceEndpoint;
+  cloned->ordinal = ordinal;
+  if (copyExportMetadata) {
+    cloned->copyProvenance = copyProvenance;
+    cloned->sourceProvenance = sourceProvenance;
+    cloned->dependencies = dependencies;
+  }
+  cloned->pointCount = pointCount;
+  cloned->glyphCount = glyphCount;
+  cloned->budget = budget;
   return cloned;
 }
 
 std::shared_ptr<Shape> Geometry::getShape() {
   if (shape == nullptr) {
-    auto blob = textBlob;
+    // Borrow the member blob; only a blob built from glyphs needs local ownership.
+    std::shared_ptr<TextBlob> builtBlob = nullptr;
+    const TextBlob* blob = textBlob.get();
     Matrix blobMatrix = Matrix::I();
     if (blob == nullptr && !glyphs.empty()) {
       auto result = buildTextBlob(glyphs);
-      blob = result.blob;
+      builtBlob = std::move(result.blob);
+      blob = builtBlob.get();
       blobMatrix = result.commonMatrix;
     }
     if (blob != nullptr) {
-      shape = Shape::MakeFrom(blob);
+      if (budget != nullptr && !budget->consumeTextGlyphs(blob)) {
+        return nullptr;
+      }
+      shape = Shape::MakeFrom(builtBlob != nullptr ? std::move(builtBlob) : textBlob);
       if (!blobMatrix.isIdentity()) {
         shape = Shape::ApplyMatrix(shape, blobMatrix);
       }
@@ -78,12 +112,21 @@ void Geometry::convertToShape() {
   glyphs.clear();
 }
 
-void Geometry::expandToGlyphs() {
+bool Geometry::expandToGlyphs() {
   DEBUG_ASSERT(textBlob != nullptr);
+  size_t count = 0;
+  if (!VectorPrepareBudget::getTextGlyphCount(textBlob.get(), &count)) {
+    return false;
+  }
+  if (budget != nullptr && !budget->consumeGlyphs(count)) {
+    return false;
+  }
+  glyphCount = count;
   glyphs.clear();
+  glyphs.reserve(count);
   size_t glyphIndex = 0;
+  // The reservation above is metadata-only; this pass materializes positions and advances.
   for (auto run : *textBlob) {
-    glyphs.reserve(glyphs.size() + run.glyphCount);
     for (size_t i = 0; i < run.glyphCount; i++) {
       Glyph glyph = {};
       glyph.glyphID = run.glyphs[i];
@@ -103,6 +146,7 @@ void Geometry::expandToGlyphs() {
   textBlob = nullptr;
   textAnchors.clear();
   shape = nullptr;
+  return true;
 }
 
 enum class PositioningType {
@@ -267,6 +311,9 @@ static Geometry::TextBlobResult BuildTextBlob(const Glyph* glyphs, size_t count)
 }
 
 Geometry::TextBlobResult Geometry::buildTextBlob(const std::vector<Glyph>& inputGlyphs) {
+  if (budget != nullptr && !budget->consumeGlyphs(inputGlyphs.size())) {
+    return {};
+  }
   return BuildTextBlob(inputGlyphs.data(), inputGlyphs.size());
 }
 
@@ -274,11 +321,19 @@ void Geometry::buildGlyphRuns() {
   glyphRuns.clear();
   if (glyphs.empty()) {
     if (textBlob) {
+      if (budget != nullptr && !budget->consumeMetadata(1)) {
+        return;
+      }
       glyphRuns.push_back({textBlob, Matrix::I(), {}});
     }
     return;
   }
 
+  if (budget != nullptr &&
+      (!budget->consumeGlyphs(glyphs.size()) || !budget->consumeMetadata(glyphs.size()))) {
+    return;
+  }
+  glyphRuns.reserve(glyphs.size());
   const Glyph* data = glyphs.data();
   size_t count = glyphs.size();
   size_t runStart = 0;

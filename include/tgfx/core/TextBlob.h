@@ -158,5 +158,6 @@ class TextBlob {
   Rect computeBounds() const;
 
   friend class TextBlobBuilder;
+  friend class VectorPrepareBudget;
 };
 }  // namespace tgfx

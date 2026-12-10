@@ -114,8 +114,26 @@ class Gradient : public ColorSource {
 
   /**
    * Sets the array of colors to be distributed between the start and end points of the gradient.
+   * Changing the number of colors clears any per-stop color spaces so that every stop falls back
+   * to the source-level colorSpace().
    */
   void setColors(std::vector<Color> colors);
+
+  /**
+   * Returns the authored color space of each entry in colors(). An empty vector means every stop
+   * uses the source-level colorSpace(); a non-empty vector always holds exactly one entry per
+   * stop.
+   */
+  const std::vector<VectorColorSpace>& colorSpaces() const {
+    return _colorSpaces;
+  }
+
+  /**
+   * Sets the authored color space of each stop. An empty vector means all stops use the
+   * source-level colorSpace(). A non-empty vector must hold exactly one entry per stop; a shorter
+   * vector is padded with colorSpace() and a longer vector is truncated to colors().size().
+   */
+  void setColorSpaces(std::vector<VectorColorSpace> colorSpaces);
 
   /**
    * Returns the relative position of each corresponding color in the color array. If this is empty,
@@ -175,6 +193,7 @@ class Gradient : public ColorSource {
 
   std::vector<Color> _colors = {};
   std::vector<float> _positions = {};
+  std::vector<VectorColorSpace> _colorSpaces = {};
 
   Gradient(const std::vector<Color>& colors, const std::vector<float>& positions)
       : _colors(colors), _positions(positions) {
