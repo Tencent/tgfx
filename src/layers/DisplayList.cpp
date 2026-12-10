@@ -960,9 +960,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
   drawn->assign(tileTasks.size(), false);
   size_t drawnCount = 0;
-  TileBudget budget = {};
-  bool borrowedCache = false;
-  borrowedSubtreeCache = &borrowedCache;
+  RenderBudget budget = {};
   budget.deadline = std::chrono::steady_clock::now() +
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                         std::chrono::duration<double>(budgetSeconds));
@@ -1017,8 +1015,8 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
                                             [&](size_t index) {
                                               return tileTasks[index].requiresExactCaches();
                                             });
-    tileBudget = mayBorrow ? &budget : nullptr;
-    std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
+    renderBudget = mayBorrow ? &budget : nullptr;
+    std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
     if (hasBackgroundStyle) {
       snapshots = captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale);
     }
@@ -1052,10 +1050,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       (*drawn)[taskIndex] = true;
       ++drawnCount;
     }
-    if (borrowedCache) {
+    if (budget.borrowedCache) {
       // Layers of this group drew subtree caches of other sizes, so its tiles show that instead of
       // what their own scale needs. They are drawn again in a later frame.
-      borrowedCache = false;
+      budget.borrowedCache = false;
       for (auto taskIndex : group.taskIndices) {
         const auto& task = tileTasks[taskIndex];
         for (const auto& tile : task.getTiles()) {
@@ -1064,8 +1062,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       }
     }
   }
-  tileBudget = nullptr;
-  borrowedSubtreeCache = nullptr;
+  renderBudget = nullptr;
   return dirtyRects;
 }
 
@@ -2086,8 +2083,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   args.renderRects = &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
-  args.tileBudget = tileBudget;
-  args.borrowedSubtreeCache = borrowedSubtreeCache;
+  args.renderBudget = renderBudget;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);
@@ -2447,8 +2443,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
-  args.tileBudget = tileBudget;
-  args.borrowedSubtreeCache = borrowedSubtreeCache;
+  args.renderBudget = renderBudget;
   args.fragmentSequences = &capture.fragmentSequences;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
