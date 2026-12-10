@@ -75,8 +75,9 @@ class TilePerformanceLog {
 
   /**
    * Counts a required coarsest-level base tile.
+   * @param treeLevel the tree level of the tile.
    */
-  static void CountRequiredBase();
+  static void CountRequiredBase(int treeLevel);
 
   /**
    * Counts a required tile rasterized at the current zoom scale, which is a grid patch or a
@@ -86,16 +87,18 @@ class TilePerformanceLog {
 
   /**
    * Counts a required tile rasterized at a tree level scale, which is a fallback patch.
+   * @param treeLevel the tree level of the tile.
    */
-  static void CountRequiredTree();
+  static void CountRequiredTree(int treeLevel);
 
   /**
    * Counts an optional tile and whether the budget let it draw.
    * @param grid true for a grid tile, false for a tree tile.
    * @param base true for a coarsest-level tree tile.
    * @param drawn true when the tile was drawn, false when it was dropped.
+   * @param treeLevel the tree level of the tile, or -1 for a grid tile.
    */
-  static void CountOptional(bool grid, bool base, bool drawn);
+  static void CountOptional(bool grid, bool base, bool drawn, int treeLevel);
 
   /**
    * Counts a tile that read its backdrop from its own pixels instead of a capture.

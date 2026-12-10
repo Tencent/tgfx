@@ -29,6 +29,9 @@ using LogClock = std::chrono::steady_clock;
 
 constexpr double SLOW_TASK_MS = 2.0;
 
+// Tree levels are small positive numbers, so a fixed table covers every level a frame can draw.
+constexpr int MAX_LEVEL_SLOTS = 32;
+
 struct FrameCounters {
   // Set once the [TileBackdropBlend] line of this frame is printed, so a document-wide flag does
   // not spam a line per tile.
@@ -51,11 +54,19 @@ struct FrameCounters {
   int dropped = 0;
   int readTiles = 0;
   int evicted = 0;
+  int drawnByLevel[MAX_LEVEL_SLOTS] = {};
 };
 
 FrameCounters& CurrentFrame() {
   thread_local FrameCounters frame = {};
   return frame;
+}
+
+void AddDrawnLevel(FrameCounters& frame, int treeLevel) {
+  if (treeLevel < 0 || treeLevel >= MAX_LEVEL_SLOTS) {
+    return;
+  }
+  ++frame.drawnByLevel[treeLevel];
 }
 
 std::atomic<uint64_t>& FrameCounter() {
@@ -86,7 +97,7 @@ void TilePerformanceLog::CancelFrame() {
   CurrentFrame().active = false;
 }
 
-void TilePerformanceLog::CountRequiredBase() {
+void TilePerformanceLog::CountRequiredBase(int treeLevel) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -96,6 +107,7 @@ void TilePerformanceLog::CountRequiredBase() {
   }
   ++frame.required;
   ++frame.reqBase;
+  AddDrawnLevel(frame, treeLevel);
 }
 
 void TilePerformanceLog::CountRequiredGrid() {
@@ -110,7 +122,7 @@ void TilePerformanceLog::CountRequiredGrid() {
   ++frame.reqGrid;
 }
 
-void TilePerformanceLog::CountRequiredTree() {
+void TilePerformanceLog::CountRequiredTree(int treeLevel) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -120,9 +132,10 @@ void TilePerformanceLog::CountRequiredTree() {
   }
   ++frame.required;
   ++frame.reqTree;
+  AddDrawnLevel(frame, treeLevel);
 }
 
-void TilePerformanceLog::CountOptional(bool grid, bool base, bool drawn) {
+void TilePerformanceLog::CountOptional(bool grid, bool base, bool drawn, int treeLevel) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -146,7 +159,9 @@ void TilePerformanceLog::CountOptional(bool grid, bool base, bool drawn) {
       ++frame.treeDrawn;
     }
   }
-  if (!drawn) {
+  if (drawn) {
+    AddDrawnLevel(frame, treeLevel);
+  } else {
     ++frame.dropped;
   }
 }
@@ -261,9 +276,17 @@ void TilePerformanceLog::LogCapture(bool required, int rects, int width, int hei
   if (!frame.active) {
     return;
   }
-  LOGI("[TileCapture] f=%llu kind=%s rects=%d size=%dx%d scale=%.4f draw=%llu ms=%.2f",
-       static_cast<unsigned long long>(frame.index), required ? "req" : "opt", rects, width, height,
-       static_cast<double>(rasterScale), static_cast<unsigned long long>(draws), ms);
+  int level = 0;
+  if (IsTileLevelScale(rasterScale, &level)) {
+    LOGI("[TileCapture] f=%llu kind=%s rects=%d size=%dx%d scale=%.4f draw=%llu ms=%.2f lvl=%d",
+         static_cast<unsigned long long>(frame.index), required ? "req" : "opt", rects, width,
+         height, static_cast<double>(rasterScale), static_cast<unsigned long long>(draws), ms,
+         level);
+  } else {
+    LOGI("[TileCapture] f=%llu kind=%s rects=%d size=%dx%d scale=%.4f draw=%llu ms=%.2f lvl=g",
+         static_cast<unsigned long long>(frame.index), required ? "req" : "opt", rects, width,
+         height, static_cast<double>(rasterScale), static_cast<unsigned long long>(draws), ms);
+  }
 }
 
 void TilePerformanceLog::LogBackdrop(float rasterScale, int tiles, int optional, int needed,
@@ -332,17 +355,31 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
                              std::chrono::system_clock::now().time_since_epoch())
                              .count();
   const auto tasks = frame.required + frame.gridPicked + frame.basePicked + frame.treePicked;
+  char levels[160] = {};
+  int levelsLength = 0;
+  for (int level = 0; level < MAX_LEVEL_SLOTS; ++level) {
+    if (frame.drawnByLevel[level] == 0) {
+      continue;
+    }
+    auto written =
+        std::snprintf(levels + levelsLength, sizeof(levels) - static_cast<size_t>(levelsLength),
+                      levelsLength == 0 ? "L%d=%d" : ",L%d=%d", level, frame.drawnByLevel[level]);
+    if (written <= 0 || static_cast<size_t>(levelsLength + written) >= sizeof(levels)) {
+      break;
+    }
+    levelsLength += written;
+  }
   LOGI(
       "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
       "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
-      "tree=%d/%d drop=%d read=%d pool=%d/%d evict=%d | ms cap=%.2f tiles=%.2f total=%.2f",
+      "tree=%d/%d drop=%d read=%d pool=%d/%d evict=%d lvl=%s | ms cap=%.2f tiles=%.2f total=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
       static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
       info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
       info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
       frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
       frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, info.poolSize, info.poolCapacity, frame.evicted,
+      frame.dropped, frame.readTiles, info.poolSize, info.poolCapacity, frame.evicted, levels,
       info.captureMs, info.tilesMs, totalMs);
   frame.active = false;
 }

@@ -1233,7 +1233,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       }
       if (drop) {
         droppedTasks->push_back(task);
-        TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), false);
+        TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), false, task.treeLevel());
         continue;
       }
       if (!task.isBase()) {
@@ -1242,13 +1242,13 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       if (!isTreeTask) {
         gridDrawn++;
       }
-      TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), true);
+      TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), true, task.treeLevel());
     } else if (task.isBase()) {
-      TilePerformanceLog::CountRequiredBase();
+      TilePerformanceLog::CountRequiredBase(task.treeLevel());
     } else if (rasterScale == zoomScale) {
       TilePerformanceLog::CountRequiredGrid();
     } else {
-      TilePerformanceLog::CountRequiredTree();
+      TilePerformanceLog::CountRequiredTree(task.treeLevel());
     }
     const auto startMs = task.isBase() || logEnabled ? budget.elapsedMs() : 0.0;
     const auto startSwitches =
