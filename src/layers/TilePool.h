@@ -53,6 +53,12 @@ class Tile {
    * The tile's y-coordinate in its rasterization grid.
    */
   int tileY = 0;
+  /**
+   * True once a rasterization task was created for this tile since the pool handed it out. A tile
+   * the screen draws with the flag clear was never drawn, so its slot still holds whatever the
+   * driver had in it.
+   */
+  bool rasterized = false;
 
   /**
    * Returns the source rectangle of the tile in the atlas.
