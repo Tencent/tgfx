@@ -26,6 +26,7 @@
 
 namespace tgfx {
 
+class D3D12Buffer;
 class D3D12Texture;
 
 /**
@@ -62,6 +63,7 @@ struct D3D12FrameSession {
   // When cleared after the fence signals, refcounts decrement; resources reaching zero enter the
   // ReturnQueue and are safely destroyed during processUnreferencedResources().
   std::vector<std::shared_ptr<D3D12Resource>> retainedResources;
+  std::vector<D3D12Buffer*> readbacks;
   // Auxiliary command allocators/lists used to record one-off work (texture uploads) outside the
   // main command list. Captured here so they outlive GPU execution; freed after the fence signals.
   std::vector<ComPtr<ID3D12CommandAllocator>> auxAllocators;
@@ -75,7 +77,7 @@ struct D3D12FrameSession {
   // retainedResources for the session's lifetime). Populated by the helper recordTextureState-
   // Change(): the first call for a given texture saves its current state, subsequent calls do
   // nothing. If the session is abandoned (~D3D12CommandBuffer or ~D3D12CommandEncoder before
-  // submit), reclaimAbandonedSession walks this map to roll D3D12Texture::_currentState back
+  // submit), ReclaimAbandonedSession walks this map to roll D3D12Texture::_currentState back
   // to what the GPU still sees, preventing the next render pass from emitting transitions
   // whose StateBefore disagrees with reality.
   std::unordered_map<D3D12Texture*, D3D12_RESOURCE_STATES> initialTextureStates;

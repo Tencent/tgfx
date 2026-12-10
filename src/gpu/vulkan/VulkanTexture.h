@@ -66,6 +66,13 @@ class VulkanTexture : public Texture, public VulkanResource {
   }
 
   /**
+   * Returns the submitted layout state. Swapchain images share it with their transient wrappers.
+   */
+  const std::shared_ptr<VkImageLayout>& layoutStatePtr() const {
+    return layoutState;
+  }
+
+  /**
    * Returns the VkDeviceMemory guarded by a Win32 keyed mutex, or VK_NULL_HANDLE if none. Only
    * VulkanHardwareTexture on Windows returns a non-null handle; other textures short-circuit.
    */

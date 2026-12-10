@@ -26,13 +26,17 @@ namespace tgfx {
 class TransferPixelsTask : public RenderTask {
  public:
   TransferPixelsTask(BlockAllocator* allocator, std::shared_ptr<RenderTargetProxy> source,
-                     const Rect& srcRect, std::shared_ptr<GPUBufferProxy> dest);
+                     const Rect& srcRect, std::shared_ptr<GPUBufferProxy> dest, size_t bufferSize);
 
   void execute(CommandEncoder* encoder) override;
+
+  void onSubmitted(bool submitted) override;
 
  private:
   std::shared_ptr<RenderTargetProxy> source = nullptr;
   Rect srcRect = {};
   std::shared_ptr<GPUBufferProxy> dest = nullptr;
+  size_t bufferSize = 0;
+  std::shared_ptr<BufferResource> pendingBuffer = nullptr;
 };
 }  // namespace tgfx

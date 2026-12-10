@@ -44,14 +44,13 @@ bool MetalCommandQueue::ensureTextureUploadEncoder() {
     LOGE("MetalCommandQueue::writeTexture() failed to create command buffer.");
     return false;
   }
-  auto waitSemaphore = pendingWaitSemaphore;
-  encodePendingWait(commandBuffer);
+  encodePendingWaits(commandBuffer);
   id<MTLBlitCommandEncoder> encoder = [commandBuffer blitCommandEncoder];
   if (encoder == nil) {
-    pendingWaitSemaphore = std::move(waitSemaphore);
     LOGE("MetalCommandQueue::writeTexture() failed to create blit command encoder.");
     return false;
   }
+  pendingWaitSemaphores.clear();
   pendingUploadCommandBuffer = [commandBuffer retain];
   pendingUploadEncoder = [encoder retain];
   return true;
@@ -113,55 +112,99 @@ MetalCommandQueue::~MetalCommandQueue() {
   // Wait for the last submitted command buffer to complete before releasing, ensuring all
   // async completion handlers (which capture `this`) have fired before the object is destroyed.
   waitUntilCompleted();
-  // Release drawables that were never submitted.
+  discardSubmission();
+  [commandQueue release];
+}
+
+void MetalCommandQueue::discardSubmission() {
+  pendingSignalSemaphores.clear();
   for (auto& drawable : pendingDrawables) {
     [drawable release];
   }
   pendingDrawables.clear();
-  [commandQueue release];
 }
 
-void MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+static RecordingCompletionResult GetRecordingCompletionResult(id<MTLCommandBuffer> commands) {
+  RecordingCompletionResult result = {};
+  auto status = commands.status;
+  if (status == MTLCommandBufferStatusCompleted) {
+    result.status = RecordingCompletionStatus::Completed;
+    return result;
+  }
+  DEBUG_ASSERT(status == MTLCommandBufferStatusError);
+  auto error = commands.error;
+  if (auto domain = error.domain.UTF8String) {
+    result.errorDomain = domain;
+  }
+  result.errorCode = error.code;
+  if (auto description = error.localizedDescription.UTF8String) {
+    result.errorMessage = description;
+  }
+  return result;
+}
+
+CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult MetalCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
   if (!commandBuffer) {
-    return;
+    discardSubmission();
+    return SubmitResult::Failed;
   }
   flushTextureUploads();
   @autoreleasepool {
     auto metalCommandBuffer = std::static_pointer_cast<MetalCommandBuffer>(commandBuffer);
-    if (metalCommandBuffer->metalCommandBuffer()) {
-      // Signal the pending semaphore after this command buffer completes
-      if (pendingSignalSemaphore != nullptr) {
-        auto value = pendingSignalSemaphore->nextSignalValue();
-        [metalCommandBuffer->metalCommandBuffer()
-            encodeSignalEvent:pendingSignalSemaphore->metalEvent()
-                        value:value];
-        pendingSignalSemaphore = nullptr;
-      }
-
-      // Present pending drawables after the GPU work; the command buffer keeps them alive.
-      for (auto& drawable : pendingDrawables) {
-        [metalCommandBuffer->metalCommandBuffer() presentDrawable:drawable];
-        [drawable release];
-      }
-      pendingDrawables.clear();
-
-      auto frameTicks = _frameTime.time_since_epoch().count();
-      [metalCommandBuffer->metalCommandBuffer() addCompletedHandler:^(id<MTLCommandBuffer>) {
-        _completedFrameTime.store(frameTicks, std::memory_order_release);
-      }];
-
-      [metalCommandBuffer->metalCommandBuffer() commit];
-
-      if (lastSubmittedCommandBuffer != nil) {
-        [lastSubmittedCommandBuffer release];
-      }
-      lastSubmittedCommandBuffer = [metalCommandBuffer->metalCommandBuffer() retain];
+    id<MTLCommandBuffer> nativeCommandBuffer = metalCommandBuffer->metalCommandBuffer();
+    if (nativeCommandBuffer == nil || !flushPendingWaits()) {
+      discardSubmission();
+      return SubmitResult::Failed;
     }
+    if (!pendingSignalSemaphores.empty()) {
+      std::vector<std::shared_ptr<MetalSemaphore>> signalSemaphores;
+      signalSemaphores.swap(pendingSignalSemaphores);
+      for (const auto& semaphore : signalSemaphores) {
+        auto value = semaphore->nextSignalValue();
+        [nativeCommandBuffer encodeSignalEvent:semaphore->metalEvent() value:value];
+      }
+      // Capture the list by value to retain the semaphores until the GPU executes the signals.
+      [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+        (void)signalSemaphores;
+      }];
+    }
+
+    // Present pending drawables after the GPU work; the command buffer keeps them alive.
+    for (auto& drawable : pendingDrawables) {
+      [nativeCommandBuffer presentDrawable:drawable];
+      [drawable release];
+    }
+    pendingDrawables.clear();
+
+    auto frameTicks = _frameTime.time_since_epoch().count();
+    [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+      _completedFrameTime.store(frameTicks, std::memory_order_release);
+    }];
+    if (completion) {
+      [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completedCommands) {
+        @autoreleasepool {
+          completion(GetRecordingCompletionResult(completedCommands));
+        }
+      }];
+    }
+
+    [nativeCommandBuffer commit];
+
+    if (lastSubmittedCommandBuffer != nil) {
+      [lastSubmittedCommandBuffer release];
+    }
+    lastSubmittedCommandBuffer = [nativeCommandBuffer retain];
   }
 
   // Process unreferenced resources after submission
   gpu->processUnreferencedResources();
   collectCompletedTextureUploads();
+  return SubmitResult::Submitted;
 }
 
 void MetalCommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset,
@@ -297,7 +340,7 @@ std::shared_ptr<Semaphore> MetalCommandQueue::insertSemaphore() {
   if (semaphore == nullptr) {
     return nullptr;
   }
-  pendingSignalSemaphore = semaphore;
+  pendingSignalSemaphores.push_back(semaphore);
   return semaphore;
 }
 
@@ -312,16 +355,36 @@ void MetalCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
   }
 
   flushTextureUploads();
-  pendingWaitSemaphore = metalSemaphore;
+  pendingWaitSemaphores.push_back(std::move(metalSemaphore));
 }
 
-void MetalCommandQueue::encodePendingWait(id<MTLCommandBuffer> commandBuffer) {
-  if (pendingWaitSemaphore == nullptr || commandBuffer == nil) {
+bool MetalCommandQueue::flushPendingWaits() {
+  if (pendingWaitSemaphores.empty()) {
+    return true;
+  }
+  id<MTLCommandBuffer> waitBuffer = [commandQueue commandBuffer];
+  if (waitBuffer == nil) {
+    LOGE("MetalCommandQueue::submit() failed to create a command buffer for the wait.");
+    return false;
+  }
+  // An event appended to the render buffer would only protect commands encoded after it.
+  encodePendingWaits(waitBuffer);
+  [waitBuffer commit];
+  pendingWaitSemaphores.clear();
+  return true;
+}
+
+void MetalCommandQueue::encodePendingWaits(id<MTLCommandBuffer> commandBuffer) {
+  if (pendingWaitSemaphores.empty()) {
     return;
   }
-  [commandBuffer encodeWaitForEvent:pendingWaitSemaphore->metalEvent()
-                              value:pendingWaitSemaphore->signalValue()];
-  pendingWaitSemaphore = nullptr;
+  for (const auto& wait : pendingWaitSemaphores) {
+    [commandBuffer encodeWaitForEvent:wait->metalEvent() value:wait->signalValue()];
+  }
+  auto waits = pendingWaitSemaphores;
+  [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+    (void)waits;
+  }];
 }
 
 void MetalCommandQueue::schedulePresent(id<CAMetalDrawable> drawable) {

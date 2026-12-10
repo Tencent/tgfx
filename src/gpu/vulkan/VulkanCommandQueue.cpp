@@ -27,24 +27,55 @@
 #include "vk_mem_alloc.h"
 
 namespace tgfx {
+namespace {
+constexpr uint64_t COMPLETION_WAIT_TIMEOUT_NS = 100000000;
+
+struct WaitForVulkanCompletion {
+  bool operator()(RecordingCompletionResult& result) const {
+    auto native = semaphore->vulkanSemaphore();
+    auto value = semaphore->signalValue();
+    VkSemaphoreWaitInfoKHR info = {};
+    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO_KHR;
+    info.semaphoreCount = 1;
+    info.pSemaphores = &native;
+    info.pValues = &value;
+    while (!watcher->isStopping()) {
+      auto status = wait(device, &info, COMPLETION_WAIT_TIMEOUT_NS);
+      if (status == VK_TIMEOUT) {
+        continue;
+      }
+      if (status == VK_SUCCESS) {
+        result.status = RecordingCompletionStatus::Completed;
+      } else {
+        result.errorDomain = "Vulkan";
+        result.errorCode = status;
+        result.errorMessage = status == VK_ERROR_DEVICE_LOST ? "Vulkan device lost."
+                                                             : "Vulkan completion wait failed.";
+      }
+      return true;
+    }
+    return false;
+  }
+
+  VkDevice device = VK_NULL_HANDLE;
+  PFN_vkWaitSemaphoresKHR wait = nullptr;
+  const CompletionWatcher* watcher = nullptr;
+  std::shared_ptr<VulkanSemaphore> semaphore = nullptr;
+};
+}  // namespace
 
 VulkanCommandQueue::VulkanCommandQueue(VulkanGPU* gpu) : gpu(gpu) {
+  if (gpu->extensions().timelineSemaphore) {
+    // TGFX creates Vulkan 1.1 instances. The 1.2 core entry point is not guaranteed to exist.
+    waitForTimelineSemaphores = reinterpret_cast<PFN_vkWaitSemaphoresKHR>(
+        vkGetDeviceProcAddr(gpu->device(), "vkWaitSemaphoresKHR"));
+  }
 }
 
 VulkanCommandQueue::~VulkanCommandQueue() {
+  completionWatcher.stopAndJoin();
   cleanupPendingUploads();
-  if (!pendingPresents.empty()) {
-    vkDeviceWaitIdle(gpu->device());
-    for (auto& present : pendingPresents) {
-      if (present.imageAvailableSemaphore != VK_NULL_HANDLE) {
-        vkDestroySemaphore(gpu->device(), present.imageAvailableSemaphore, nullptr);
-      }
-      // The image can no longer be presented; rebuild the swapchain as abandonPresents() does.
-      if (present.outOfDate != nullptr) {
-        *present.outOfDate = true;
-      }
-    }
-  }
+  gpu->abandonPresents(pendingPresents);
 }
 
 std::chrono::steady_clock::time_point VulkanCommandQueue::completedFrameTime() const {
@@ -66,7 +97,7 @@ void VulkanCommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t b
 
 void VulkanCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Rect& rect,
                                       const void* pixels, size_t rowBytes) {
-  if (!texture || !pixels) {
+  if (!texture || !pixels || gpu->isContextLost()) {
     return;
   }
   auto vulkanTexture = std::static_pointer_cast<VulkanTexture>(texture);
@@ -119,60 +150,40 @@ void VulkanCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Re
   region.imageOffset = {static_cast<int32_t>(rect.x()), static_cast<int32_t>(rect.y()), 0};
   region.imageExtent = {width, height, 1};
 
-  auto originalLayout = vulkanTexture->currentLayout();
-  pendingUploads.push_back({stagingBuffer, stagingAlloc, vulkanTexture, region, originalLayout});
-  vulkanTexture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
+  pendingUploadImages.insert(vulkanTexture->vulkanImage());
+  pendingUploads.push_back({stagingBuffer, stagingAlloc, std::move(vulkanTexture), region});
 }
 
-void VulkanCommandQueue::flushUploads(VkCommandBuffer commandBuffer,
-                                      std::vector<VulkanGPU::PendingUpload>& uploads) {
-  if (uploads.empty()) {
-    return;
-  }
+VkImageLayout VulkanCommandQueue::layoutAfterUploads(const VulkanTexture& texture) const {
+  return pendingUploadImages.count(texture.vulkanImage()) != 0 ? VK_IMAGE_LAYOUT_GENERAL
+                                                               : texture.currentLayout();
+}
 
+void VulkanCommandQueue::flushUploads(VkCommandBuffer commandBuffer) {
   std::vector<VkImageMemoryBarrier> preCopyBarriers;
   std::unordered_set<VkImage> transitionedImages;
   VkPipelineStageFlags combinedSrcStage = 0;
-  for (auto& upload : uploads) {
-    // The dedup map keys on image only, assuming all uploads target mip level 0.
+  for (auto& upload : pendingUploads) {
     DEBUG_ASSERT(upload.region.imageSubresource.mipLevel == 0);
     auto image = upload.texture->vulkanImage();
-    if (transitionedImages.count(image)) {
+    if (!transitionedImages.insert(image).second) {
       continue;
     }
-    transitionedImages.insert(image);
-
-    // Derive srcStage/srcAccess from the layout to ensure prior writes are visible to the copy.
-    VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-    VkAccessFlags srcAccess = 0;
-    switch (upload.originalLayout) {
-      case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
-      case VK_IMAGE_LAYOUT_GENERAL:
-        srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        break;
-      case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-        srcStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        srcAccess = VK_ACCESS_SHADER_READ_BIT;
-        break;
-      case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-        srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        srcAccess = VK_ACCESS_TRANSFER_WRITE_BIT;
-        break;
-      default:
-        break;
-    }
-    combinedSrcStage |= srcStage;
+    auto oldLayout = upload.texture->currentLayout();
+    bool hasContents = oldLayout != VK_IMAGE_LAYOUT_UNDEFINED;
+    combinedSrcStage |=
+        hasContents ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
 
     VkImageMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout = upload.originalLayout;
+    barrier.oldLayout = oldLayout;
     barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
-    barrier.srcAccessMask = srcAccess;
+    barrier.srcAccessMask =
+        hasContents ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : 0;
     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     preCopyBarriers.push_back(barrier);
   }
@@ -183,7 +194,7 @@ void VulkanCommandQueue::flushUploads(VkCommandBuffer commandBuffer,
                        nullptr, 0, nullptr, static_cast<uint32_t>(preCopyBarriers.size()),
                        preCopyBarriers.data());
 
-  for (auto& upload : uploads) {
+  for (auto& upload : pendingUploads) {
     vkCmdCopyBufferToImage(commandBuffer, upload.stagingBuffer, upload.texture->vulkanImage(),
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &upload.region);
   }
@@ -200,17 +211,12 @@ void VulkanCommandQueue::flushUploads(VkCommandBuffer commandBuffer,
     barrier.image = image;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-                            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     postCopyBarriers.push_back(barrier);
   }
-  for (auto& upload : uploads) {
-    upload.texture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
-  }
-  vkCmdPipelineBarrier(
-      commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
-      nullptr, 0, nullptr, static_cast<uint32_t>(postCopyBarriers.size()), postCopyBarriers.data());
+  vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
+                       static_cast<uint32_t>(postCopyBarriers.size()), postCopyBarriers.data());
 }
 
 void VulkanCommandQueue::cleanupPendingUploads() {
@@ -218,147 +224,177 @@ void VulkanCommandQueue::cleanupPendingUploads() {
     vmaDestroyBuffer(gpu->allocator(), upload.stagingBuffer, upload.stagingAlloc);
   }
   pendingUploads.clear();
+  pendingUploadImages.clear();
 }
 
-void VulkanCommandQueue::abandonSubmit(FrameSession session,
-                                       std::vector<VulkanGPU::PendingUpload> uploads) {
+VkCommandBuffer VulkanCommandQueue::beginCommands(VkCommandPool pool) {
+  VkCommandBufferAllocateInfo allocInfo = {};
+  allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  allocInfo.commandPool = pool;
+  allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  allocInfo.commandBufferCount = 1;
+  VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+  auto result = vkAllocateCommandBuffers(gpu->device(), &allocInfo, &commandBuffer);
+  if (result != VK_SUCCESS) {
+    LOGE("VulkanCommandQueue: vkAllocateCommandBuffers failed: %s", VkResultToString(result));
+    return VK_NULL_HANDLE;
+  }
+  VkCommandBufferBeginInfo beginInfo = {};
+  beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  result = vkBeginCommandBuffer(commandBuffer, &beginInfo);
+  if (result != VK_SUCCESS) {
+    LOGE("VulkanCommandQueue: vkBeginCommandBuffer failed: %s", VkResultToString(result));
+    return VK_NULL_HANDLE;
+  }
+  return commandBuffer;
+}
+
+static bool EndCommands(VkCommandBuffer commandBuffer) {
+  auto result = vkEndCommandBuffer(commandBuffer);
+  if (result != VK_SUCCESS) {
+    LOGE("VulkanCommandQueue: vkEndCommandBuffer failed: %s", VkResultToString(result));
+    return false;
+  }
+  return true;
+}
+
+VkCommandBuffer VulkanCommandQueue::recordUploads(VkCommandPool pool) {
+  auto commandBuffer = beginCommands(pool);
+  if (commandBuffer == VK_NULL_HANDLE) {
+    return VK_NULL_HANDLE;
+  }
+  flushUploads(commandBuffer);
+  return EndCommands(commandBuffer) ? commandBuffer : VK_NULL_HANDLE;
+}
+
+CommandQueue::SubmitResult VulkanCommandQueue::discardSubmission(FrameSession session) {
+  pendingSignalSemaphores.clear();
+  gpu->abandonPresents(pendingPresents);
   gpu->reclaimAbandonedSession(std::move(session));
-  for (auto& upload : uploads) {
-    vmaDestroyBuffer(gpu->allocator(), upload.stagingBuffer, upload.stagingAlloc);
-  }
+  return SubmitResult::Failed;
 }
 
-void VulkanCommandQueue::abandonPresents(std::vector<PendingPresent>& presents) {
-  if (presents.empty()) {
-    return;
-  }
-  // The acquired images can no longer be presented; rebuild the swapchains.
-  vkDeviceWaitIdle(gpu->device());
-  for (auto& present : presents) {
-    if (present.imageAvailableSemaphore != VK_NULL_HANDLE) {
-      vkDestroySemaphore(gpu->device(), present.imageAvailableSemaphore, nullptr);
-    }
-    if (present.outOfDate != nullptr) {
-      *present.outOfDate = true;
-    }
-  }
-  presents.clear();
+CommandQueue::SubmitResult VulkanCommandQueue::submit(
+    std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
 }
 
-void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
-  VkCommandBuffer cmd = VK_NULL_HANDLE;
-  VkCommandPool renderPool = VK_NULL_HANDLE;
-  FrameSession session = {};
-  if (commandBuffer) {
-    auto vulkanCmdBuffer = std::static_pointer_cast<VulkanCommandBuffer>(commandBuffer);
-    cmd = vulkanCmdBuffer->vulkanCommandBuffer();
-    // Capture the command pool before moving the session, since vulkanCommandPool() reads from it.
-    renderPool = vulkanCmdBuffer->vulkanCommandPool();
-    session = std::move(vulkanCmdBuffer->frameSession());
+CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
+  if (commandBuffer == nullptr) {
+    return discardSubmission({});
   }
-
-  // Move all pending state to local scope so that any early return leaves the queue clean.
-  auto uploads = std::move(pendingUploads);
-  auto signalSem = std::move(pendingSignalSemaphore);
-  auto waitSem = std::move(pendingWaitSemaphore);
-  auto presents = std::move(pendingPresents);
-  pendingUploads.clear();
-  pendingSignalSemaphore = nullptr;
-  pendingWaitSemaphore = nullptr;
-  pendingPresents.clear();
-
-  if (cmd == VK_NULL_HANDLE) {
-    // Encoding failed: drop the acquired frames and rebuild their swapchains.
-    abandonSubmit(std::move(session), std::move(uploads));
-    abandonPresents(presents);
-    return;
+  auto vulkanCommandBuffer = std::static_pointer_cast<VulkanCommandBuffer>(commandBuffer);
+  VulkanGPU::SubmitRequest request = {};
+  request.session = std::move(vulkanCommandBuffer->frameSession());
+  auto pool = request.session.commandPool;
+  if (request.session.commandBuffer == VK_NULL_HANDLE || pool == VK_NULL_HANDLE) {
+    return discardSubmission(std::move(request.session));
   }
-
-  VkCommandBuffer uploadCmd = VK_NULL_HANDLE;
-  if (!uploads.empty() && renderPool != VK_NULL_HANDLE) {
-    VkCommandBufferAllocateInfo cmdAllocInfo = {};
-    cmdAllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    cmdAllocInfo.commandPool = renderPool;
-    cmdAllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmdAllocInfo.commandBufferCount = 1;
-    auto result = vkAllocateCommandBuffers(gpu->device(), &cmdAllocInfo, &uploadCmd);
-    if (result == VK_SUCCESS) {
-      VkCommandBufferBeginInfo beginInfo = {};
-      beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-      beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-      vkBeginCommandBuffer(uploadCmd, &beginInfo);
-      flushUploads(uploadCmd, uploads);
-      vkEndCommandBuffer(uploadCmd);
-    } else {
-      LOGE("VulkanCommandQueue::submit: failed to allocate upload command buffer (result=%d).",
-           static_cast<int>(result));
-      abandonSubmit(std::move(session), std::move(uploads));
-      abandonPresents(presents);
-      return;
+  if (completion) {
+    if (!supportsRecordingCompletion()) {
+      return discardSubmission(std::move(request.session));
+    }
+    request.completionSemaphore = VulkanSemaphore::Make(gpu);
+    if (request.completionSemaphore == nullptr) {
+      LOGE("VulkanCommandQueue::submitWithCompletion: failed to create a completion semaphore.");
+      return discardSubmission(std::move(request.session));
     }
   }
 
-  std::vector<VkCommandBuffer> cmdBuffers;
-  if (uploadCmd != VK_NULL_HANDLE) {
-    cmdBuffers.push_back(uploadCmd);
+  for (const auto& layout : request.session.imageLayouts) {
+    auto submittedLayout =
+        pendingUploadImages.count(layout.image) != 0 ? VK_IMAGE_LAYOUT_GENERAL : *layout.state;
+    if (layout.initialLayout && *layout.initialLayout != submittedLayout) {
+      LOGE("VulkanCommandQueue::submit: image layout changed after recording.");
+      return discardSubmission(std::move(request.session));
+    }
   }
-  cmdBuffers.push_back(cmd);
+  if (!pendingUploads.empty()) {
+    auto uploadCmd = recordUploads(pool);
+    if (uploadCmd == VK_NULL_HANDLE) {
+      return discardSubmission(std::move(request.session));
+    }
+    request.commandBuffers.push_back(uploadCmd);
+  }
+  request.commandBuffers.push_back(request.session.commandBuffer);
 
   std::vector<VkImageMemoryBarrier> presentBarriers;
-  for (auto& present : presents) {
+  for (const auto& present : pendingPresents) {
     if (!present.presents) {
       continue;
     }
     VkImageMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout = *present.layout;
+    barrier.oldLayout =
+        pendingUploadImages.count(present.image) != 0 ? VK_IMAGE_LAYOUT_GENERAL : *present.layout;
+    for (const auto& layout : request.session.imageLayouts) {
+      if (layout.state == present.layout) {
+        barrier.oldLayout = layout.finalLayout;
+        break;
+      }
+    }
     barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = present.image;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-    barrier.dstAccessMask = 0;
     presentBarriers.push_back(barrier);
   }
-  if (!presentBarriers.empty() && renderPool != VK_NULL_HANDLE) {
-    VkCommandBufferAllocateInfo presentAllocInfo = {};
-    presentAllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    presentAllocInfo.commandPool = renderPool;
-    presentAllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    presentAllocInfo.commandBufferCount = 1;
-    VkCommandBuffer presentCmd = VK_NULL_HANDLE;
-    if (vkAllocateCommandBuffers(gpu->device(), &presentAllocInfo, &presentCmd) != VK_SUCCESS) {
-      LOGE("VulkanCommandQueue::submit: failed to allocate present command buffer.");
-      abandonSubmit(std::move(session), std::move(uploads));
-      abandonPresents(presents);
-      return;
+  if (!presentBarriers.empty()) {
+    auto presentCmd = beginCommands(pool);
+    if (presentCmd == VK_NULL_HANDLE) {
+      return discardSubmission(std::move(request.session));
     }
-    VkCommandBufferBeginInfo presentBeginInfo = {};
-    presentBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    presentBeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(presentCmd, &presentBeginInfo);
     vkCmdPipelineBarrier(presentCmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
                          static_cast<uint32_t>(presentBarriers.size()), presentBarriers.data());
-    vkEndCommandBuffer(presentCmd);
-    cmdBuffers.push_back(presentCmd);
+    if (!EndCommands(presentCmd)) {
+      return discardSubmission(std::move(request.session));
+    }
+    request.commandBuffers.push_back(presentCmd);
   }
 
-  VulkanGPU::SubmitRequest request = {};
-  request.session = std::move(session);
-  request.uploads = std::move(uploads);
-  request.commandBuffers = std::move(cmdBuffers);
-  request.signalSemaphore = std::move(signalSem);
-  request.waitSemaphore = std::move(waitSem);
+  auto completionSemaphore = request.completionSemaphore;
+  request.signalSemaphores.swap(pendingSignalSemaphores);
+  request.presents.swap(pendingPresents);
+  auto result = submitRequest(std::move(request));
+  if (!completion || result == SubmitResult::Failed) {
+    return result;
+  }
+  if (result == SubmitResult::SubmittedWithoutOutputs) {
+    RecordingCompletionResult error = {};
+    error.errorDomain = "Vulkan";
+    error.errorMessage = "Vulkan submission outputs are unavailable.";
+    completion(std::move(error));
+    return result;
+  }
+  completionWatcher.enqueue(
+      WaitForVulkanCompletion{gpu->device(), waitForTimelineSemaphores, &completionWatcher,
+                              std::move(completionSemaphore)},
+      std::move(completion));
+  return result;
+}
+
+CommandQueue::SubmitResult VulkanCommandQueue::submitRequest(VulkanGPU::SubmitRequest request) {
+  request.uploads.swap(pendingUploads);
+  request.waitSemaphores.swap(pendingWaitSemaphores);
   request.frameTime = _frameTime;
-  for (auto& present : presents) {
-    request.presents.push_back(VulkanGPU::SubmitRequest::PresentInfo{
-        present.swapchain, present.imageIndex, present.imageAvailableSemaphore,
-        present.presentSemaphore, present.layout, present.outOfDate, present.presents});
+  if (!gpu->executeSubmission(request)) {
+    pendingWaitSemaphores.swap(request.waitSemaphores);
+    pendingUploads.swap(request.uploads);
+    gpu->abandonPresents(request.presents);
+    gpu->reclaimAbandonedSession(std::move(request.session));
+    if (gpu->isContextLost()) {
+      pendingWaitSemaphores.clear();
+      cleanupPendingUploads();
+    }
+    return SubmitResult::Failed;
   }
-
-  gpu->executeSubmission(std::move(request));
+  pendingUploadImages.clear();
+  return gpu->isContextLost() ? SubmitResult::SubmittedWithoutOutputs : SubmitResult::Submitted;
 }
 
 std::shared_ptr<Semaphore> VulkanCommandQueue::insertSemaphore() {
@@ -366,7 +402,7 @@ std::shared_ptr<Semaphore> VulkanCommandQueue::insertSemaphore() {
   if (semaphore == nullptr) {
     return nullptr;
   }
-  pendingSignalSemaphore = semaphore;
+  pendingSignalSemaphores.push_back(semaphore);
   return semaphore;
 }
 
@@ -374,15 +410,23 @@ void VulkanCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
   if (semaphore == nullptr) {
     return;
   }
-  pendingWaitSemaphore = std::static_pointer_cast<VulkanSemaphore>(semaphore);
+  auto wait = std::static_pointer_cast<VulkanSemaphore>(std::move(semaphore));
+  for (auto& pending : pendingWaitSemaphores) {
+    if (pending->vulkanSemaphore() == wait->vulkanSemaphore()) {
+      if (wait->signalValue() > pending->signalValue()) {
+        pending = std::move(wait);
+      }
+      return;
+    }
+  }
+  pendingWaitSemaphores.push_back(std::move(wait));
 }
 
-void VulkanCommandQueue::scheduleAcquireWait(VkSemaphore imageAvailableSemaphore,
+void VulkanCommandQueue::scheduleAcquireWait(VulkanAcquireSync acquire,
                                              std::shared_ptr<bool> outOfDate) {
-  PendingPresent entry = {};
-  entry.imageAvailableSemaphore = imageAvailableSemaphore;
+  VulkanGPU::SubmitRequest::PresentInfo entry = {};
+  entry.acquire = acquire;
   entry.outOfDate = std::move(outOfDate);
-  entry.presents = false;
   pendingPresents.push_back(std::move(entry));
 }
 
@@ -390,7 +434,7 @@ void VulkanCommandQueue::schedulePresent(VkSwapchainKHR swapchain, uint32_t imag
                                          VkImage image, VkSemaphore presentSemaphore,
                                          std::shared_ptr<VkImageLayout> layout,
                                          std::shared_ptr<bool> outOfDate) {
-  PendingPresent entry = {};
+  VulkanGPU::SubmitRequest::PresentInfo entry = {};
   entry.swapchain = swapchain;
   entry.imageIndex = imageIndex;
   entry.image = image;
@@ -405,49 +449,35 @@ void VulkanCommandQueue::waitUntilCompleted() {
   if (gpu == nullptr) {
     return;
   }
-  // Release acquired frames that were never submitted.
-  abandonPresents(pendingPresents);
-  if (!pendingUploads.empty()) {
+  gpu->abandonPresents(pendingPresents);
+  if (!pendingUploads.empty() && !gpu->isContextLost()) {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandPoolCreateInfo poolInfo = {};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     poolInfo.queueFamilyIndex = gpu->graphicsQueueIndex();
-    if (vkCreateCommandPool(gpu->device(), &poolInfo, nullptr, &pool) != VK_SUCCESS) {
-      LOGE("VulkanCommandQueue::waitUntilCompleted: failed to create command pool for flush.");
+    auto result = vkCreateCommandPool(gpu->device(), &poolInfo, nullptr, &pool);
+    if (result != VK_SUCCESS) {
+      LOGE("VulkanCommandQueue::waitUntilCompleted: vkCreateCommandPool failed: %s",
+           VkResultToString(result));
       cleanupPendingUploads();
-      gpu->waitAllInflightSubmissions();
-      return;
+    } else {
+      auto cmd = recordUploads(pool);
+      if (cmd == VK_NULL_HANDLE) {
+        vkDestroyCommandPool(gpu->device(), pool, nullptr);
+        cleanupPendingUploads();
+      } else {
+        VulkanGPU::SubmitRequest request = {};
+        request.session.commandPool = pool;
+        request.commandBuffers = {cmd};
+        if (submitRequest(std::move(request)) == SubmitResult::Failed) {
+          cleanupPendingUploads();
+        }
+      }
     }
-    VkCommandBufferAllocateInfo allocInfo = {};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.commandPool = pool;
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = 1;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    if (vkAllocateCommandBuffers(gpu->device(), &allocInfo, &cmd) != VK_SUCCESS) {
-      LOGE("VulkanCommandQueue::waitUntilCompleted: failed to allocate command buffer for flush.");
-      vkDestroyCommandPool(gpu->device(), pool, nullptr);
-      cleanupPendingUploads();
-      gpu->waitAllInflightSubmissions();
-      return;
-    }
-    VkCommandBufferBeginInfo beginInfo = {};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &beginInfo);
-    flushUploads(cmd, pendingUploads);
-    vkEndCommandBuffer(cmd);
-
-    VulkanGPU::SubmitRequest request = {};
-    request.session.commandPool = pool;
-    request.commandBuffers = {cmd};
-    request.uploads = std::move(pendingUploads);
-    request.frameTime = _frameTime;
-    pendingUploads.clear();
-    gpu->executeSubmission(std::move(request));
   }
   gpu->waitAllInflightSubmissions();
+  gpu->reclaimRetiredSwapchains();
 }
 
 }  // namespace tgfx

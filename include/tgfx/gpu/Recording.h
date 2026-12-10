@@ -19,12 +19,46 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace tgfx {
 
 class Window;
+
+/**
+ * Result of a completion notification requested for a Recording.
+ */
+enum class RecordingCompletionStatus {
+  /** The backend confirmed that the target command buffer executed successfully. */
+  Completed,
+  /** The backend reported an execution or notification failure. */
+  Error,
+  /** The backend reported queue progress, without confirming that the target executed successfully. */
+  QueueProgress,
+};
+
+/**
+ * Execution or queue progress notification for a Recording, with error details when available.
+ */
+struct RecordingCompletionResult {
+  /** The notification status. Only Completed confirms successful execution. */
+  RecordingCompletionStatus status = RecordingCompletionStatus::Error;
+  /** The native error domain, or an empty string if unavailable. */
+  std::string errorDomain;
+  /** The native error or status code, or zero if unavailable. */
+  int64_t errorCode = 0;
+  /** A human-readable error description, or an empty string if unavailable. */
+  std::string errorMessage;
+};
+
+/**
+ * Receives the completion notification for a submitted Recording. See Context::submit() for
+ * backend guarantees, threading, and lifetime requirements.
+ */
+using RecordingCompletion = std::function<void(RecordingCompletionResult)>;
 
 /**
  * Recording represents a snapshot of rendering commands that have been flushed from a Context but

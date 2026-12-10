@@ -25,6 +25,7 @@
 #include "gpu/metal/MetalCommandQueue.h"
 #include "gpu/metal/MetalDrawableProxy.h"
 #include "gpu/metal/MetalGPU.h"
+#include "gpu/metal/MetalSemaphore.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/SurfaceReadback.h"
@@ -161,6 +162,183 @@ TGFX_TEST(MetalWindowTest, ReadbackAfterFlushIsRejected) {
 
   surface->getCanvas()->clear(Color::Green());
   EXPECT_TRUE(ReadCenterPixel(surface.get(), Color::Green()));
+}
+
+/**
+ * Verifies that command buffer creation failure drops recordings without scheduling their
+ * drawables or signaling a batch fence, and that a later recording can still render and read back.
+ */
+TGFX_TEST(MetalWindowTest, CommandEncoderCreationFailureDropsBatches) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  auto window =
+      MetalWindow::MakeFrom(MakeTestLayer(gpu->device(), 16, 16), nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  ASSERT_TRUE(surface != nullptr);
+  ASSERT_TRUE(SurfaceProxy(surface.get())->getRenderTarget() != nullptr);
+
+  surface->getCanvas()->clear(Color::Red());
+  auto readback = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(readback != nullptr);
+  auto first = context->flush();
+  ASSERT_TRUE(first != nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto second = context->flush();
+  ASSERT_TRUE(second != nullptr);
+  surface->getCanvas()->clear(Color::Green());
+  auto recoveryReadback = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(recoveryReadback != nullptr);
+  auto recovery = context->flush();
+  ASSERT_TRUE(recovery != nullptr);
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  context->submit(std::move(second), true);
+  queue->commandQueue = nativeQueue;
+
+  EXPECT_TRUE(queue->pendingDrawables.empty());
+  EXPECT_TRUE(queue->pendingWaitSemaphores.empty());
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
+  EXPECT_TRUE(SurfaceProxy(surface.get())->getMetalDrawable() == nil);
+  EXPECT_EQ(context->getDrawingBuffer(first.get()), nullptr);
+  EXPECT_EQ(readback->status(context), ReadbackStatus::Failed);
+  EXPECT_EQ(readback->getGPUBuffer(context), nullptr);
+
+  context->submit(std::move(recovery), true);
+  EXPECT_TRUE(ReadbackMatches(context, recoveryReadback.get(), Color::Green()));
+  EXPECT_TRUE(SurfaceProxy(surface.get())->getMetalDrawable() == nil);
+}
+
+TGFX_TEST(MetalWindowTest, PendingSignalsAreDiscardedOnFailedSubmission) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
+  auto first = std::static_pointer_cast<MetalSemaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<MetalSemaphore>(queue->insertSemaphore());
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  EXPECT_FALSE(context->submit(std::move(recording), true));
+  queue->commandQueue = nativeQueue;
+
+  surface->getCanvas()->clear(Color::Blue());
+  EXPECT_TRUE(context->flushAndSubmit(true));
+  EXPECT_EQ(first->signalValue(), 0u);
+  EXPECT_EQ(second->signalValue(), 0u);
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
+}
+
+TGFX_TEST(MetalWindowTest, FailedSnapshotOnlyBatchDiscardsDrawable) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  auto window =
+      MetalWindow::MakeFrom(MakeTestLayer(gpu->device(), 16, 16), nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  ASSERT_TRUE(surface != nullptr);
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  auto proxy = SurfaceProxy(surface.get());
+  ASSERT_TRUE(proxy->getRenderTarget() != nullptr);
+  auto snapshot = surface->makeImageSnapshot();
+  ASSERT_TRUE(snapshot != nullptr);
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
+  auto drawingBuffer = context->getDrawingBuffer(recording.get());
+  ASSERT_TRUE(drawingBuffer != nullptr);
+  EXPECT_TRUE(drawingBuffer->presentables.empty());
+  ASSERT_EQ(drawingBuffer->windowUsages.size(), 1u);
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  auto submitted = context->submit(std::move(recording));
+  queue->commandQueue = nativeQueue;
+  EXPECT_FALSE(submitted);
+  EXPECT_TRUE(proxy->getMetalDrawable() == nil);
+}
+
+/**
+ * Verifies that callers of flushAndSubmit() can detect a dropped batch and that the next
+ * successful batch is reported normally.
+ */
+TGFX_TEST(MetalWindowTest, FlushAndSubmitReportsEncoderCreationFailure) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto queue = static_cast<MetalCommandQueue*>(context->gpu()->queue());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->clear(Color::Red());
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  auto submitted = context->flushAndSubmit(true);
+  queue->commandQueue = nativeQueue;
+  EXPECT_FALSE(submitted);
+
+  surface->getCanvas()->clear(Color::Green());
+  EXPECT_TRUE(context->flushAndSubmit(true));
+  EXPECT_TRUE(ReadCenterPixel(surface.get(), Color::Green()));
+}
+
+/**
+ * Verifies that the signal semaphore is exported only for the submitted target recording and is
+ * not produced when the target batch is dropped.
+ */
+TGFX_TEST(MetalWindowTest, SignalSemaphoreFollowsTargetSubmission) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto queue = static_cast<MetalCommandQueue*>(context->gpu()->queue());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_TRUE(surface != nullptr);
+
+  surface->getCanvas()->clear(Color::Red());
+  auto first = context->flush();
+  ASSERT_TRUE(first != nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto second = context->flush();
+  ASSERT_TRUE(second != nullptr);
+
+  BackendSemaphore signal = {};
+  ASSERT_TRUE(context->submit(std::move(second), true, &signal));
+  MetalSyncInfo info = {};
+  ASSERT_TRUE(signal.getMetalSync(&info));
+  EXPECT_NE(info.event, nullptr);
+  CFRelease(info.event);
+
+  surface->getCanvas()->clear(Color::Green());
+  auto dropped = context->flush();
+  ASSERT_TRUE(dropped != nullptr);
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  BackendSemaphore droppedSignal = {};
+  EXPECT_FALSE(context->submit(std::move(dropped), true, &droppedSignal));
+  queue->commandQueue = nativeQueue;
+  EXPECT_FALSE(droppedSignal.isInitialized());
 }
 
 /**

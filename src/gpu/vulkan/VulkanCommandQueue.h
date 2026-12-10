@@ -19,8 +19,10 @@
 #pragma once
 
 #include <memory>
+#include <unordered_set>
 #include <vector>
 #include "VulkanPresentationState.h"
+#include "gpu/CompletionWatcher.h"
 #include "gpu/vulkan/VulkanGPU.h"
 #include "tgfx/gpu/CommandQueue.h"
 
@@ -37,7 +39,8 @@ class VulkanTexture;
  *   - pendingUploads: staging buffers from writeTexture(), consumed by submit().
  *   - pendingPresents: one swapchain frame per window from schedulePresent(), consumed by
  *     submit() and aggregated into a single vkQueueSubmit + vkQueuePresentKHR batch.
- *   - pendingSignal/WaitSemaphore: from insertSemaphore()/waitSemaphore(), consumed by submit().
+ *   - pendingSignalSemaphores/pendingWaitSemaphores: from insertSemaphore()/waitSemaphore(),
+ *     consumed by submit(). All pending signal semaphores are encoded into the next submission.
  *
  * On submit(), this class assembles the upload/render/present command buffers and the SubmitRequest
  * struct, then delegates everything to VulkanGPU::executeSubmission() which handles fence
@@ -61,7 +64,7 @@ class VulkanCommandQueue : public CommandQueue {
   void writeTexture(std::shared_ptr<Texture> texture, const Rect& rect, const void* pixels,
                     size_t rowBytes) override;
 
-  void submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
+  SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
 
   std::shared_ptr<Semaphore> insertSemaphore() override;
 
@@ -69,9 +72,11 @@ class VulkanCommandQueue : public CommandQueue {
 
   void waitUntilCompleted() override;
 
-  /// Makes the next submit() wait for a swapchain image acquisition, taking ownership of the
-  /// semaphore. Called once per acquired frame.
-  void scheduleAcquireWait(VkSemaphore imageAvailableSemaphore, std::shared_ptr<bool> outOfDate);
+  /// Returns the image layout that commands submitted after the pending uploads will see.
+  VkImageLayout layoutAfterUploads(const VulkanTexture& texture) const;
+
+  /// Transfers the acquire synchronization objects to the next submission.
+  void scheduleAcquireWait(VulkanAcquireSync acquire, std::shared_ptr<bool> outOfDate);
 
   /// Presents an acquired swapchain image at the end of the next submit().
   void schedulePresent(VkSwapchainKHR swapchain, uint32_t imageIndex, VkImage image,
@@ -79,34 +84,38 @@ class VulkanCommandQueue : public CommandQueue {
                        std::shared_ptr<bool> outOfDate);
 
  private:
-  void flushUploads(VkCommandBuffer commandBuffer, std::vector<VulkanGPU::PendingUpload>& uploads);
+  bool supportsRecordingCompletion() const override {
+    return waitForTimelineSemaphores != nullptr;
+  }
+
+  SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                    RecordingCompletion completion) override;
+
+  VkCommandBuffer beginCommands(VkCommandPool pool);
+  VkCommandBuffer recordUploads(VkCommandPool pool);
+  void flushUploads(VkCommandBuffer commandBuffer);
   void cleanupPendingUploads();
-  void abandonSubmit(FrameSession session, std::vector<VulkanGPU::PendingUpload> uploads);
+  SubmitResult discardSubmission(FrameSession session);
+  SubmitResult submitRequest(VulkanGPU::SubmitRequest request);
 
   VulkanGPU* gpu = nullptr;
 
   // Produced by writeTexture(), consumed by submit() which records copy commands into the
   // command buffer and then moves staging buffers into InflightSubmission for deferred cleanup.
   std::vector<VulkanGPU::PendingUpload> pendingUploads;
+  std::unordered_set<VkImage> pendingUploadImages;
 
   // Produced by insertSemaphore()/waitSemaphore(), consumed by submit().
-  std::shared_ptr<VulkanSemaphore> pendingSignalSemaphore;
-  std::shared_ptr<VulkanSemaphore> pendingWaitSemaphore;
+  std::vector<std::shared_ptr<VulkanSemaphore>> pendingSignalSemaphores;
+  std::vector<std::shared_ptr<VulkanSemaphore>> pendingWaitSemaphores;
 
   // Produced by scheduleAcquireWait() and schedulePresent(), consumed by submit().
-  struct PendingPresent {
-    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-    uint32_t imageIndex = 0;
-    VkImage image = VK_NULL_HANDLE;
-    VkSemaphore imageAvailableSemaphore = VK_NULL_HANDLE;
-    VkSemaphore presentSemaphore = VK_NULL_HANDLE;
-    std::shared_ptr<VkImageLayout> layout;
-    std::shared_ptr<bool> outOfDate;
-    bool presents = false;
-  };
-  std::vector<PendingPresent> pendingPresents;
+  std::vector<VulkanGPU::SubmitRequest::PresentInfo> pendingPresents;
 
-  void abandonPresents(std::vector<PendingPresent>& presents);
+  // Waits on a dedicated timeline semaphore signalled by the target submission. The semaphore is
+  // CPU-waitable, so delivery does not depend on the context thread polling.
+  PFN_vkWaitSemaphoresKHR waitForTimelineSemaphores = nullptr;
+  CompletionWatcher completionWatcher;
 };
 
 }  // namespace tgfx

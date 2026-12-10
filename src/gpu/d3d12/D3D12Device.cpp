@@ -20,6 +20,7 @@
 #include <dxgi1_4.h>
 #include "D3D12GPU.h"
 #include "core/utils/Log.h"
+#include "tgfx/gpu/Context.h"
 
 namespace tgfx {
 
@@ -149,7 +150,11 @@ D3D12Device::D3D12Device(std::unique_ptr<D3D12GPU> gpu) : Device(std::move(gpu))
 }
 
 D3D12Device::~D3D12Device() {
-  static_cast<D3D12GPU*>(_gpu)->releaseAll(true);
+  delete context;
+  context = nullptr;
+  auto gpu = std::unique_ptr<D3D12GPU>(static_cast<D3D12GPU*>(_gpu));
+  _gpu = nullptr;
+  D3D12GPU::Retire(std::move(gpu));
 }
 
 bool D3D12Device::onLockContext() {

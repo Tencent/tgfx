@@ -60,10 +60,22 @@ class DrawingBuffer {
   }
 
   /**
-   * Encodes all pending render tasks into GPU commands and returns a CommandBuffer ready for
-   * submission to the GPU. Returns nullptr if there are no tasks to encode.
+   * Runs resource and atlas tasks before creating the command encoder so queued uploads can be
+   * ordered before rendering. Returns nullptr if the encoder could not be created.
    */
-  std::shared_ptr<CommandBuffer> encode();
+  std::shared_ptr<CommandEncoder> prepareEncoding();
+
+  /**
+   * Encodes all pending render tasks with the non-null encoder from prepareEncoding(). Returns
+   * nullptr if the encoder fails to finish. The tasks stay alive until completeSubmission().
+   */
+  std::shared_ptr<CommandBuffer> encode(std::shared_ptr<CommandEncoder> encoder);
+
+  /**
+   * Publishes or discards outputs prepared by render tasks after the batch submission result is
+   * known, then releases the tasks.
+   */
+  void completeSubmission(bool submitted);
 
   /**
    * Attaches the frame acquisition waits of the window frames this batch uses. Called right
@@ -78,9 +90,10 @@ class DrawingBuffer {
   void schedulePresents(Context* context);
 
   /**
-   * Delivers the batch's window presentations after the command buffer submission.
+   * Presents the batch's scheduled frames if its outputs are usable. Otherwise discards every
+   * window frame the batch used or attempted to present.
    */
-  void deliverFrames(Context* context);
+  void deliverFrames(Context* context, bool presented);
 
  private:
   // Window frames this batch draws into or copies from.

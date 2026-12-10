@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPUCommandQueue.h"
+#include <memory>
+#include <utility>
 #include "WebGPUBuffer.h"
 #include "WebGPUCommandBuffer.h"
 #include "WebGPUGPU.h"
@@ -30,16 +32,42 @@ WebGPUCommandQueue::WebGPUCommandQueue(WebGPUGPU* gpu) : _gpu(gpu) {
   queue = wgpuDeviceGetQueue(gpu->device());
 }
 
-void WebGPUCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+CommandQueue::SubmitResult WebGPUCommandQueue::submit(
+    std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+static void OnSubmittedWorkDone(WGPUQueueWorkDoneStatus status, void* userdata) {
+  std::unique_ptr<RecordingCompletion> completion(static_cast<RecordingCompletion*>(userdata));
+  RecordingCompletionResult result = {};
+  if (status == WGPUQueueWorkDoneStatus_Success) {
+    // The queue promise can resolve even when validation rejected the target command buffer.
+    result.status = RecordingCompletionStatus::QueueProgress;
+  } else {
+    result.errorDomain = "WebGPU";
+    result.errorCode = status;
+    result.errorMessage = "WebGPU queue progress notification failed.";
+  }
+  (*completion)(std::move(result));
+}
+
+CommandQueue::SubmitResult WebGPUCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
   if (!commandBuffer) {
-    return;
+    return SubmitResult::Failed;
   }
   auto webgpuCommandBuffer = std::static_pointer_cast<WebGPUCommandBuffer>(commandBuffer);
   auto cmdBuffer = webgpuCommandBuffer->webgpuCommandBuffer();
-  if (cmdBuffer != nullptr) {
-    wgpuQueueSubmit(queue, 1, &cmdBuffer);
+  if (cmdBuffer == nullptr) {
+    return SubmitResult::Failed;
+  }
+  wgpuQueueSubmit(queue, 1, &cmdBuffer);
+  if (completion) {
+    auto callback = new RecordingCompletion(std::move(completion));
+    wgpuQueueOnSubmittedWorkDone(queue, OnSubmittedWorkDone, callback);
   }
   _gpu->processUnreferencedResources();
+  return SubmitResult::Submitted;
 }
 
 void WebGPUCommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset,

@@ -52,6 +52,11 @@ class MetalDrawableProxy : public RenderTargetProxy {
   void onPresentFrame(Context* context) override;
 
   /**
+   * Releases the drawable without presenting it after a failed batch.
+   */
+  void onDiscardFrame(Context* context) override;
+
+  /**
    * Returns true if the current drawable has a valid render target.
    */
   bool hasRenderTarget() const {

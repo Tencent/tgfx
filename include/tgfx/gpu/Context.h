@@ -152,26 +152,70 @@ class Context {
   /**
    * Flushes all pending drawing operations for this context into a Recording object and returns it.
    * The flush fixes the batch, including its window presentations. A call to Context::submit is
-   * always required to ensure work is actually sent to the GPU. If signalSemaphore is not null, a
-   * new semaphore will be created and assigned to signalSemaphore. The caller is responsible for
-   * deleting the semaphore returned in signalSemaphore. Returns nullptr if there are no pending
-   * drawing operations. In that case, signalSemaphore will not be initialized, and the caller
-   * should not wait on it.
+   * always required to ensure work is actually sent to the GPU. Returns nullptr if there are no
+   * pending drawing operations.
    */
-  std::unique_ptr<Recording> flush(BackendSemaphore* signalSemaphore = nullptr);
+  std::unique_ptr<Recording> flush();
 
   /**
-   * Submit the provided recording object to the GPU for execution. The recording must have been
-   * created by this context via a call to Context::flush(). Window frames of each batch are
-   * presented after its commands. If the syncCpu flag is true, this function will return once the
-   * gpu has finished with all submitted work.
+   * Submits the provided recording object to the GPU for execution. The recording must have been
+   * created by this context via a call to Context::flush(). Batches recorded before the target
+   * recording are submitted first. Window frames of each batch are presented after its commands.
+   * A batch is discarded without presentation if it cannot be encoded or enqueued, or the backend
+   * detects that its outputs cannot be delivered.
+   *
+   * If signalSemaphore is not nullptr, a new semaphore is created and assigned to it only when the
+   * target batch was submitted and its signal was successfully encoded; the signal covers the
+   * target batch's commands. The caller owns the underlying native semaphore and must release it
+   * after waiting, and must not wait on it when the batch was not submitted or the signal could not
+   * be encoded.
+   * @param recording The recording to submit, which also submits earlier pending batches in order.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
+   * @param signalSemaphore Optional output for a semaphore signaled after the target batch.
+   * @return True if the target batch was submitted.
    */
-  void submit(std::unique_ptr<Recording> recording, bool syncCpu = false);
+  bool submit(std::unique_ptr<Recording> recording, bool syncCpu = false,
+              BackendSemaphore* signalSemaphore = nullptr);
 
   /**
-   * Call to ensure all drawing to the context has been flushed and submitted to the underlying 3D
-   * API. This is equivalent to calling Context::flush() followed by Context::submit().
-   * Returns false if there are no pending drawing operations and nothing was flushed to the GPU.
+   * Submits a Recording with an optional completion notification. A backend that cannot provide
+   * the notification rejects the call with false, clears the semaphore output, and leaves pending
+   * batches unsubmitted. An empty callback behaves the same as the overload without a callback.
+   *
+   * A nonempty callback is invoked once for a submitted target, subject to the polling and
+   * lifetime requirements below. If this call returns false, the callback is not invoked.
+   * Completed confirms that the target executed successfully; it does not report on earlier
+   * batches. OpenGL, WebGL, and WebGPU provide only queue progress: QueueProgress means a fence
+   * was reached or a queue completion request resolved. It does not confirm that the target was
+   * accepted, executed, or safe to publish. These backends never report Completed. Error may also
+   * mean that the progress notification itself failed.
+   *
+   * Metal dispatches the callback on a completion thread; Vulkan and D3D12 normally dispatch it
+   * from a queue-owned thread. WebGPU uses the browser event loop. OpenGL and WebGL poll on the
+   * thread that owns the context during a subsequent submission or a wait for completion. On
+   * WebGL, fence progress requires returning control to the browser before polling again. A
+   * callback may run before submit() returns, for example if progress tracking cannot be started.
+   *
+   * Do not read the semaphore output from the callback before submit() returns. Do not access this
+   * Context, lock or destroy its Device, or wait for GPU work on the same queue in the callback.
+   * Dispatch work that needs the Context to the thread that locks it. The callback does not
+   * change semaphore ownership, and the semaphore may not be signaled if execution fails.
+   * Pending callbacks may be dropped when the Device is destroyed or, for OpenGL and WebGL, when
+   * the context can no longer be polled.
+   *
+   * @param recording The target recording, which also submits earlier pending batches in order.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
+   * @param signalSemaphore Optional output for a semaphore signaled after the target batch.
+   * @param completion Optional callback for the target's execution result or queue progress.
+   * @return True if the target batch was submitted, not whether execution succeeded.
+   */
+  bool submit(std::unique_ptr<Recording> recording, bool syncCpu, BackendSemaphore* signalSemaphore,
+              RecordingCompletion completion);
+
+  /**
+   * Flushes pending drawing operations and submits the resulting batch to the GPU. Returns false
+   * if there are no pending operations or the resulting batch could not be encoded or submitted.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
    */
   bool flushAndSubmit(bool syncCpu = false);
 
@@ -203,6 +247,8 @@ class Context {
 
  private:
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
+  bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore,
+                       RecordingCompletion completion = {});
 
   Device* _device = nullptr;
   GPU* _gpu = nullptr;

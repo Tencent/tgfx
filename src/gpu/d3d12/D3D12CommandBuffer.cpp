@@ -26,9 +26,7 @@ D3D12CommandBuffer::~D3D12CommandBuffer() {
     // Session was already moved out by submit(). Normal path — nothing to clean up.
     return;
   }
-  // Abandon path: CommandBuffer was created (finish() succeeded) but never submitted.
-  // Reclaim all session resources through the same unified path used by reclaimSubmission().
-  _gpu->reclaimAbandonedSession(std::move(session));
+  D3D12GPU::ReclaimAbandonedSession(std::move(session));
 }
 
 }  // namespace tgfx

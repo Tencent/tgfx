@@ -23,6 +23,7 @@
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
+#include "tgfx/gpu/Recording.h"
 #include "tgfx/gpu/Semaphore.h"
 #include "tgfx/gpu/Texture.h"
 
@@ -33,6 +34,30 @@ namespace tgfx {
  */
 class CommandQueue {
  public:
+  /**
+   * Describes the outcome of a submission.
+   */
+  enum class SubmitResult {
+    /**
+     * The command buffer was not submitted.
+     */
+    Failed,
+    /**
+     * The command buffer was submitted and every requested signal was encoded.
+     */
+    Submitted,
+    /**
+     * The command buffer was submitted, but at least one requested signal could not be encoded.
+     * Other requested signals may still have been encoded.
+     */
+    SubmittedWithoutSignal,
+    /**
+     * The command buffer was enqueued, but its outputs cannot be delivered because the queue
+     * could not track completion or the device was lost. Do not present or export a signal.
+     */
+    SubmittedWithoutOutputs,
+  };
+
   virtual ~CommandQueue() = default;
 
   /**
@@ -60,12 +85,15 @@ class CommandQueue {
   /**
    * Schedules the execution of the specified command buffer on the GPU.
    */
-  virtual void submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
+  virtual SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
 
   /**
-   * Inserts a Semaphore into the command queue. This allows other synchronization points to be
-   * notified when all previous GPU commands have finished executing. Returns nullptr if the
-   * Semaphore cannot be inserted due to lack of support (for example, on WebGPU).
+   * Inserts a Semaphore into the command queue. Metal, Vulkan, and D3D12 enqueue signals for all
+   * pending semaphores after the commands of the next submit() call. Discarding that submission
+   * drops its pending signals. A signal that could not be enqueued or executed must not be waited
+   * on. OpenGL instead inserts a fence immediately, covering only commands issued before this
+   * call. Multiple semaphores may be inserted without replacing earlier ones.
+   * @return The new semaphore, or nullptr if it could not be created or is unsupported.
    */
   virtual std::shared_ptr<Semaphore> insertSemaphore() = 0;
 
@@ -97,6 +125,18 @@ class CommandQueue {
   std::chrono::steady_clock::time_point _frameTime = {};
 
  private:
+  virtual bool signalSucceeded(const Semaphore*) const {
+    return false;
+  }
+
+  virtual bool supportsRecordingCompletion() const {
+    return false;
+  }
+
+  virtual SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer>, RecordingCompletion) {
+    return SubmitResult::Failed;
+  }
+
   friend class Context;
   friend class GlobalCache;
   friend class GPU;

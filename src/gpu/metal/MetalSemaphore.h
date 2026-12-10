@@ -68,6 +68,11 @@ class MetalSemaphore : public Semaphore, public MetalResource {
 
   BackendSemaphore getBackendSemaphore() const override;
 
+  /**
+   * Transfers ownership of the event to the caller. The semaphore no longer releases it.
+   */
+  id<MTLEvent> detachEvent();
+
  protected:
   void onRelease(MetalGPU* gpu) override;
 

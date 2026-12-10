@@ -16,8 +16,15 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <emscripten/emscripten.h>
 #include <emscripten/val.h>
+#include <memory>
+#include <utility>
+#include <vector>
+#include "gpu/opengl/GLDefines.h"
+#include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/opengl/webgl/WebGLDevice.h"
 #include "tgfx/gpu/opengl/webgl/WebGLWindow.h"
 #include "utils/TestUtils.h"
@@ -32,6 +39,100 @@ static emscripten::val MakeTestCanvas() {
   canvas.set("width", 64);
   canvas.set("height", 64);
   return canvas;
+}
+
+EM_JS(void, SetWebGLFenceWaitStatus, (unsigned status), {
+  const gl = GL.currentContext.GLctx;
+  if (!status) {
+    delete gl.clientWaitSync;
+  } else {
+    gl.clientWaitSync = function() {
+      return status;
+    };
+  }
+});
+
+EM_JS(unsigned, CountWebGLSyncObjects, (), { return GL.syncs.filter(Boolean).length; });
+
+namespace {
+struct CollectWebGLRecordingResults {
+  void operator()(RecordingCompletionResult result) const {
+    results->push_back(std::move(result));
+  }
+
+  std::shared_ptr<std::vector<RecordingCompletionResult>> results;
+};
+}  // namespace
+
+TGFX_TEST(WebGLDeviceTest, ReportsQueueProgressAndFenceFailure) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto earlier = context->flush();
+  ASSERT_NE(earlier, nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto target = context->flush();
+  ASSERT_NE(target, nullptr);
+
+  auto results = std::make_shared<std::vector<RecordingCompletionResult>>();
+  CollectWebGLRecordingResults completion{results};
+  auto queue = context->gpu()->queue();
+  SetWebGLFenceWaitStatus(GL_TIMEOUT_EXPIRED);
+  EXPECT_TRUE(context->submit(std::move(earlier), false, nullptr, completion));
+  EXPECT_TRUE(context->submit(std::move(target), false, nullptr, completion));
+  EXPECT_TRUE(results->empty());
+
+  SetWebGLFenceWaitStatus(GL_ALREADY_SIGNALED);
+  queue->waitUntilCompleted();
+  SetWebGLFenceWaitStatus(0);
+  ASSERT_EQ(results->size(), 2u);
+  EXPECT_EQ((*results)[0].status, RecordingCompletionStatus::QueueProgress);
+  EXPECT_EQ((*results)[1].status, RecordingCompletionStatus::QueueProgress);
+
+  surface->getCanvas()->clear(Color::Green());
+  auto failed = context->flush();
+  ASSERT_NE(failed, nullptr);
+  SetWebGLFenceWaitStatus(GL_WAIT_FAILED);
+  EXPECT_TRUE(context->submit(std::move(failed), false, nullptr, completion));
+  EXPECT_EQ(results->size(), 2u);
+  queue->waitUntilCompleted();
+  queue->waitUntilCompleted();
+  SetWebGLFenceWaitStatus(0);
+  ASSERT_EQ(results->size(), 3u);
+  const auto& result = results->back();
+  EXPECT_EQ(result.status, RecordingCompletionStatus::Error);
+  EXPECT_EQ(result.errorDomain, "OpenGL");
+  EXPECT_EQ(result.errorCode, GL_WAIT_FAILED);
+}
+
+TGFX_TEST(WebGLDeviceTest, ReleasesPendingProgressFenceOnDestroy) {
+  auto canvas = MakeTestCanvas();
+  auto device = WebGLDevice::MakeFrom(canvas);
+  ASSERT_NE(device, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+
+  auto syncCount = CountWebGLSyncObjects();
+  auto results = std::make_shared<std::vector<RecordingCompletionResult>>();
+  auto surface = Surface::Make(context, 16, 16);
+  EXPECT_NE(surface, nullptr);
+  if (surface != nullptr) {
+    surface->getCanvas()->clear(Color::Red());
+    auto recording = context->flush();
+    EXPECT_NE(recording, nullptr);
+    EXPECT_TRUE(context->submit(std::move(recording), false, nullptr,
+                                CollectWebGLRecordingResults{results}));
+    EXPECT_EQ(CountWebGLSyncObjects(), syncCount + 1);
+    EXPECT_TRUE(results->empty());
+    surface.reset();
+  }
+  device->unlock();
+  device.reset();
+  EXPECT_EQ(CountWebGLSyncObjects(), syncCount);
+  EXPECT_TRUE(results->empty());
 }
 
 TGFX_TEST(WebGLDeviceTest, MakeFromCanvasObject) {

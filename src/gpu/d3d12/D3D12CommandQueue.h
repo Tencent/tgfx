@@ -22,6 +22,7 @@
 #include <vector>
 #include "D3D12GPU.h"
 #include "D3D12Util.h"
+#include "gpu/CompletionWatcher.h"
 #include "tgfx/gpu/CommandQueue.h"
 
 namespace tgfx {
@@ -36,7 +37,8 @@ class D3D12Semaphore;
  *
  * Pending state held here:
  *   - pendingUploads: staging UPLOAD buffers from writeTexture(), consumed by submit().
- *   - pendingSignal/WaitSemaphore: from insertSemaphore()/waitSemaphore(), consumed by submit().
+ *   - pendingSignalSemaphores/pendingWaitSemaphores: from insertSemaphore()/waitSemaphore(),
+ *     consumed by submit(). All pending signal semaphores are encoded into the next submission.
  */
 class D3D12CommandQueue : public CommandQueue {
  public:
@@ -47,7 +49,7 @@ class D3D12CommandQueue : public CommandQueue {
     return commandQueue.Get();
   }
 
-  void submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
+  SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
 
   void writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset, const void* data,
                    size_t dataSize) override;
@@ -70,6 +72,17 @@ class D3D12CommandQueue : public CommandQueue {
   std::chrono::steady_clock::time_point completedFrameTime() const override;
 
  private:
+  bool signalSucceeded(const Semaphore* semaphore) const override;
+
+  bool supportsRecordingCompletion() const override {
+    return true;
+  }
+
+  SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                    RecordingCompletion completion) override;
+
+  SubmitResult submitRequest(D3D12GPU::SubmitRequest request);
+
   // Records the upload command list, retaining the staging buffer references inside `session` so
   // it can carry them through to the inflight submission and so an abandoned submit can roll
   // back any texture state changes the upload introduced.
@@ -98,8 +111,12 @@ class D3D12CommandQueue : public CommandQueue {
   };
   std::vector<UploadFootprint> pendingFootprints;
 
-  std::shared_ptr<D3D12Semaphore> pendingSignalSemaphore;
-  std::shared_ptr<D3D12Semaphore> pendingWaitSemaphore;
+  std::vector<std::shared_ptr<D3D12Semaphore>> pendingSignalSemaphores;
+  std::vector<std::shared_ptr<D3D12Semaphore>> pendingWaitSemaphores;
+
+  // Waits on the GPU frame fence without blocking the context thread.
+  HANDLE completionEvent = nullptr;
+  CompletionWatcher completionWatcher;
 };
 
 }  // namespace tgfx
