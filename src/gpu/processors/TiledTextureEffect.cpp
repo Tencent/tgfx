@@ -435,7 +435,7 @@ TiledTextureEffect::UniformFlags TiledTextureEffect::uniformFlags(const Sampling
 bool TiledTextureEffect::describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
                                            TiledReadDescription* description) const {
   auto textureView = getTextureView();
-  if (textureView == nullptr || isStrict() || isAlphaOnly() || hasPerspective()) {
+  if (textureView == nullptr || isStrict() || hasPerspective()) {
     return false;
   }
   if (!ctx.is2DSampler(sampler)) {
@@ -674,20 +674,34 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
         // The seam blend is the one tiled step that keeps its sampler, so it is also the one
         // step that picks a body per sampler type. Every other step is type-neutral and the taps
         // above went through the IR sample node. The sampler tag follows the runtime type, so
-        // this one place still wraps the raw sampler id.
+        // this one place still wraps the raw sampler id. A backend that requires uniform control
+        // flow picks the variant whose single-axis read precedes the per-pixel branch; the other
+        // backends keep the retired text route's branch-local read.
+        const bool uniformReads = ctx.requiresUniformControlFlow();
         switch (ctx.samplerKind(sampler)) {
           case ShaderCtx::SamplerKind::TextureRect:
-            color = TiledRepeatBlendRectOp::Emit(ctx, ctx.sampler<Texture2DRect>(0), color, scaled,
-                                                 repeatCoord, errX, errY, repeatOnX, repeatOnY);
+            color = uniformReads ? TiledRepeatBlendRectUniformOp::Emit(
+                                       ctx, ctx.sampler<Texture2DRect>(0), color, scaled,
+                                       repeatCoord, errX, errY, repeatOnX, repeatOnY)
+                                 : TiledRepeatBlendRectOp::Emit(ctx, ctx.sampler<Texture2DRect>(0),
+                                                                color, scaled, repeatCoord, errX,
+                                                                errY, repeatOnX, repeatOnY);
             break;
           case ShaderCtx::SamplerKind::TextureExternal:
-            color = TiledRepeatBlendExternalOp::Emit(ctx, ctx.sampler<TextureExternal>(0), color,
-                                                     scaled, repeatCoord, errX, errY, repeatOnX,
-                                                     repeatOnY);
+            color = uniformReads ? TiledRepeatBlendExternalUniformOp::Emit(
+                                       ctx, ctx.sampler<TextureExternal>(0), color, scaled,
+                                       repeatCoord, errX, errY, repeatOnX, repeatOnY)
+                                 : TiledRepeatBlendExternalOp::Emit(
+                                       ctx, ctx.sampler<TextureExternal>(0), color, scaled,
+                                       repeatCoord, errX, errY, repeatOnX, repeatOnY);
             break;
           default:
-            color = TiledRepeatBlendOp::Emit(ctx, ctx.sampler<Texture2D>(0), color, scaled,
-                                             repeatCoord, errX, errY, repeatOnX, repeatOnY);
+            color =
+                uniformReads
+                    ? TiledRepeatBlendUniformOp::Emit(ctx, ctx.sampler<Texture2D>(0), color, scaled,
+                                                      repeatCoord, errX, errY, repeatOnX, repeatOnY)
+                    : TiledRepeatBlendOp::Emit(ctx, ctx.sampler<Texture2D>(0), color, scaled,
+                                               repeatCoord, errX, errY, repeatOnX, repeatOnY);
             break;
         }
       }

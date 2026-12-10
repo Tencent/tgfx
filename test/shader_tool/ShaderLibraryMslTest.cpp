@@ -103,7 +103,24 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   // instead of storing an empty entry; every other GLSL function keeps its translated body.
   EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTextureSampleRect").empty());
   EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRect").empty());
+  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRectUniform").empty());
   EXPECT_FALSE(SourceOf(data, sections[1], "__msl_support__").empty());
+
+  const auto uniformBlend = SourceOf(data, sections[1], "tgfxTiledRepeatBlendUniform");
+  ASSERT_FALSE(uniformBlend.empty());
+  EXPECT_NE(uniformBlend.find("tgfxTiledRepeatBlendUniform"), std::string::npos);
+  const auto readSwizzle = SourceOf(data, sections[0], "tgfxReadSwizzle");
+  ASSERT_FALSE(readSwizzle.empty());
+  EXPECT_NE(SourceOf(data, sections[0], "tgxxGlassRefraction").find("tgfxReadSwizzle"),
+            std::string::npos);
+  EXPECT_NE(SourceOf(data, sections[0], "tgxxGlassUDFGeometry").find("tgfxReadSwizzle"),
+            std::string::npos);
+  EXPECT_NE(SourceOf(data, sections[0], "tgxxGlassUDFTentBlur").find("tgfxReadSwizzle"),
+            std::string::npos);
+  const auto perlin = SourceOf(data, sections[0], "tgxxPerlinNoise");
+  ASSERT_FALSE(perlin.empty());
+  EXPECT_NE(perlin.find("octave < 255"), std::string::npos)
+      << "the constant bound must cover the public 1-255 octave range";
 
   const std::string source = SourceOf(data, sections[1], "transferTF");
   ASSERT_FALSE(source.empty());
@@ -111,6 +128,36 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   EXPECT_NE(source.find("float3"), std::string::npos);
   EXPECT_EQ(source.find("main0"), std::string::npos);
   EXPECT_EQ(source.find("#include"), std::string::npos);
+}
+
+TEST(ShaderLibraryMslTest, WritesTheUniformRepeatVariantToWgsl) {
+  ScratchDir scratch("library_wgsl");
+  const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
+  StageCompiler compiler;
+  std::string error;
+  if (!WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, true, false, false,
+                                &error)) {
+    if (error.find("WebGPU translation is unavailable") != std::string::npos) {
+      GTEST_SKIP() << error;
+    }
+    FAIL() << error;
+  }
+
+  std::ifstream file(bundlePath, std::ios::binary);
+  ASSERT_TRUE(file.is_open());
+  const std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
+                                  std::istreambuf_iterator<char>());
+  const auto sections = SectionsOf(data);
+  ASSERT_EQ(sections.size(), 2u);
+  EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::GLSL));
+  EXPECT_EQ(sections[1].language, static_cast<uint32_t>(ShaderLibraryLanguage::WGSL));
+
+  const auto branchLocal = SourceOf(data, sections[1], "tgfxTiledRepeatBlend");
+  const auto uniform = SourceOf(data, sections[1], "tgfxTiledRepeatBlendUniform");
+  ASSERT_FALSE(branchLocal.empty());
+  ASSERT_FALSE(uniform.empty());
+  EXPECT_NE(uniform, branchLocal)
+      << "the uniform variant must move a single-axis read ahead of its per-pixel branch";
 }
 
 TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {

@@ -7,7 +7,8 @@
 vec4 tgxxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
                           vec4 GlassShapeP0, vec4 GlassShapeP1, vec4 GlassFineMaskUV,
                           vec2 GlassEdgeSpan, vec4 GlassEdgeMaskUV, float GlassGradientRadius,
-                          vec2 GlassLightDir, int edgeOn) {
+                          vec2 GlassLightDir, int edgeOn, int maskReadSwizzle,
+                          int edgeReadSwizzle) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -20,12 +21,14 @@ vec4 tgxxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inp
   const vec3 UNPACK24 = vec3(1.0, 1.0/255.0, 1.0/65025.0);
   vec2 maskUV = vec2(glassUV.x, 1.0 - glassUV.y);
   vec2 fineUV = maskUV * GlassFineMaskUV.xy + GlassFineMaskUV.zw;
-  vec4 packedCenter = texture(maskSampler, fineUV);
+  vec4 packedCenter = tgfxReadSwizzle(texture(maskSampler, fineUV), maskReadSwizzle);
   float height = dot(packedCenter.rgb, UNPACK24);
   vec2 gradientStep = vec2(max(GlassGradientRadius, 0.0001));
   vec2 gradientUVStep = gradientStep * vec2(0.5 / halfW, 0.5 / halfH) * GlassFineMaskUV.xy;
-  vec4 packedRight = texture(maskSampler, fineUV + vec2(gradientUVStep.x, 0.0));
-  vec4 packedUp = texture(maskSampler, fineUV - vec2(0.0, gradientUVStep.y));
+  vec4 packedRight =
+      tgfxReadSwizzle(texture(maskSampler, fineUV + vec2(gradientUVStep.x, 0.0)), maskReadSwizzle);
+  vec4 packedUp =
+      tgfxReadSwizzle(texture(maskSampler, fineUV - vec2(0.0, gradientUVStep.y)), maskReadSwizzle);
   float deltaRight = dot(packedRight.rgb, UNPACK24) - height;
   float deltaUp = dot(packedUp.rgb, UNPACK24) - height;
   vec2 gradient = vec2(deltaRight, deltaUp) / gradientStep;
@@ -35,16 +38,20 @@ vec4 tgxxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inp
   float edgeWeight = 0.0;
   if (edgeOn != 0) {
     vec2 edgeUV = maskUV * GlassEdgeMaskUV.xy + GlassEdgeMaskUV.zw;
-    float edgeHeight = texture(edgeSampler, edgeUV).a;
+    float edgeHeight = tgfxReadSwizzle(texture(edgeSampler, edgeUV), edgeReadSwizzle).a;
     // Sample half a span to each side so the center difference spans exactly the tent radius
     // that produced the edge field; dividing the height difference by that same span makes the
     // reconstructed distance independent of the radius.
     vec2 edgeUVStep = GlassEdgeSpan * vec2(0.25 / max(halfW, 0.0001), 0.25 / max(halfH, 0.0001)) *
                       GlassEdgeMaskUV.xy;
-    vec4 packedEdgeRight = texture(edgeSampler, edgeUV + vec2(edgeUVStep.x, 0.0));
-    vec4 packedEdgeLeft = texture(edgeSampler, edgeUV - vec2(edgeUVStep.x, 0.0));
-    vec4 packedEdgeUp = texture(edgeSampler, edgeUV - vec2(0.0, edgeUVStep.y));
-    vec4 packedEdgeDown = texture(edgeSampler, edgeUV + vec2(0.0, edgeUVStep.y));
+    vec4 packedEdgeRight = tgfxReadSwizzle(
+        texture(edgeSampler, edgeUV + vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
+    vec4 packedEdgeLeft = tgfxReadSwizzle(
+        texture(edgeSampler, edgeUV - vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
+    vec4 packedEdgeUp = tgfxReadSwizzle(
+        texture(edgeSampler, edgeUV - vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
+    vec4 packedEdgeDown = tgfxReadSwizzle(
+        texture(edgeSampler, edgeUV + vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
     vec2 edgeGradient = vec2((packedEdgeRight.a - packedEdgeLeft.a) / max(GlassEdgeSpan.x, 0.0001),
                              (packedEdgeUp.a - packedEdgeDown.a) / max(GlassEdgeSpan.y, 0.0001));
     float edgeGradientLength = max(length(edgeGradient), 0.0001);

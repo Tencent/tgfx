@@ -10,7 +10,9 @@ vec4 tgxxPerlinNoise(sampler2D permSampler, sampler2D noiseSampler, highp vec2 t
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);
   vec4 color = vec4(0.0);
   float ratio = 1.0;
-  for (int octave = 0; octave < 8; ++octave) {
+  // PerlinNoiseShader::MAX_OCTAVES is 255. The dynamic break still exits at numOctaves, so this
+  // keeps the constant bound GLSL ES needs without truncating every request above eight octaves.
+  for (int octave = 0; octave < 255; ++octave) {
     if (octave >= numOctaves) {
       break;
     }

@@ -7,7 +7,7 @@
 vec4 tgxxGlassRefraction(sampler2D sourceSampler, highp vec2 texCoord,
                          vec4 geometry, vec4 GlassOpticsP0, vec2 GlassOpticsP1,
                          vec4 GlassOpticsP2, vec4 GlassOpticsP3, int udfShape,
-                         int dispersionOn, int lightingOn) {
+                         int dispersionOn, int lightingOn, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
   vec2 refractDir = geometry.xy;
   float edgeWeight = geometry.w;
@@ -28,13 +28,13 @@ vec4 tgxxGlassRefraction(sampler2D sourceSampler, highp vec2 texCoord,
     vec2 uvR = sourceUV + uvOffset * (1.0 + GlassOpticsP0.z);
     vec2 uvG = sourceUV + uvOffset;
     vec2 uvB = sourceUV + uvOffset * (1.0 - GlassOpticsP0.z);
-    vec4 srcG = texture(sourceSampler, uvG);
-    finalColor.r = texture(sourceSampler, uvR).r;
+    vec4 srcG = tgfxReadSwizzle(texture(sourceSampler, uvG), readSwizzle);
+    finalColor.r = tgfxReadSwizzle(texture(sourceSampler, uvR), readSwizzle).r;
     finalColor.g = srcG.g;
-    finalColor.b = texture(sourceSampler, uvB).b;
+    finalColor.b = tgfxReadSwizzle(texture(sourceSampler, uvB), readSwizzle).b;
     srcAlpha = srcG.a;
   } else {
-    vec4 srcColor = texture(sourceSampler, sourceUV + uvOffset);
+    vec4 srcColor = tgfxReadSwizzle(texture(sourceSampler, sourceUV + uvOffset), readSwizzle);
     finalColor = srcColor.rgb;
     srcAlpha = srcColor.a;
   }

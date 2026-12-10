@@ -75,7 +75,9 @@ Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The IR route is the only route: the displacement math, the source reads, the edge light and
   // the final assembly live in the shared function, and the compile-time shape/effect flags ride
   // the call as int constants.
-  const auto sampler = ctx.sampler<Texture2D>(0);
+  const auto samplerHandle = ctx.samplerHandle(0);
+  const auto sampler = ctx.samplerOf(samplerHandle);
+  const auto readSwizzle = ctx.samplerReadSwizzleMode(samplerHandle);
   const auto texCoord = ctx.perspCoord(0);
   auto p = FParameters::declare(ctx);
   const auto& opticsP0 = p.GlassOpticsP0;
@@ -89,7 +91,7 @@ Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   return GlassRefractionOp::Emit(ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets,
                                  mapping, params.shapeType == GlassShapeType::AlphaMask ? 1 : 0,
                                  params.dispersion >= 0.01f ? 1 : 0,
-                                 params.lightIntensity > 0.0f ? 1 : 0);
+                                 params.lightIntensity > 0.0f ? 1 : 0, readSwizzle);
 }
 
 void GlassRefractionFragmentProcessor::onSetData(UniformData*,

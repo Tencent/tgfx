@@ -292,6 +292,14 @@ bool ShaderCtx::supportsFramebufferFetch() const {
   return caps != nullptr && caps->frameBufferFetchSupport;
 }
 
+bool ShaderCtx::requiresUniformControlFlow() const {
+  if (programBuilder == nullptr) {
+    return false;
+  }
+  const auto* caps = programBuilder->getContext()->shaderCaps();
+  return caps != nullptr && caps->requiresUniformControlFlow;
+}
+
 Value<Float4> ShaderCtx::destinationColor() const {
   if (ir == nullptr) {
     return {};
@@ -469,6 +477,23 @@ Value<Float4> ShaderCtx::applySamplerSwizzle(SamplerHandle handle, Value<Float4>
     return value;
   }
   return Value<Float4>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(value), swizzle.c_str()));
+}
+
+int ShaderCtx::samplerReadSwizzleMode(SamplerHandle handle) const {
+  if (programBuilder == nullptr) {
+    return 0;
+  }
+  const auto swizzle = programBuilder->samplerSwizzle(handle);
+  if (swizzle == Swizzle::RRRA()) {
+    return 1;
+  }
+  if (swizzle == Swizzle::RGRG()) {
+    return 2;
+  }
+  if (swizzle == Swizzle::RRRR()) {
+    return 3;
+  }
+  return 0;
 }
 
 Value<Float3x3> ShaderCtx::identityMatrix() const {

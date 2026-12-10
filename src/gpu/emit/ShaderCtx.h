@@ -331,6 +331,10 @@ class ShaderCtx {
   /// composes its own channel selection after the fact. An identity swizzle adds no node.
   Value<Float4> applySamplerSwizzle(SamplerHandle handle, Value<Float4> value) const;
 
+  /// The channel-selection mode a shared function applies to every tap of this sampler:
+  /// 0 RGBA, 1 RRRA, 2 RGRG, 3 RRRR.
+  int samplerReadSwizzleMode(SamplerHandle handle) const;
+
   /// The handle of the sampler this stage declared at an index, for a caller that hands the handle
   /// to something else instead of reading through it here. An index the stage never declared yields
   /// the invalid handle.
@@ -418,6 +422,10 @@ class ShaderCtx {
   /// Whether the backend fetches the framebuffer color in the fragment shader, the path an advanced
   /// blend takes instead of sampling a destination copy.
   bool supportsFramebufferFetch() const;
+
+  /// Whether implicit-lod texture reads must stay in uniform control flow. WGSL requires it; the
+  /// other backends keep the retired text route's branch-local reads.
+  bool requiresUniformControlFlow() const;
 
   /// The framebuffer color the fragment shader fetches, as a named local the shell binds.
   Value<Float4> destinationColor() const;

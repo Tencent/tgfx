@@ -7,21 +7,19 @@
 // Every tap is read the way the source's own texture effect would read it. The source's sampling
 // travels with the call: a plain read samples directly, and a tiled read (repeat, mirror,
 // clamp-to-border) goes through the same shared tiling functions, so the border handling and the
-// seam blend are applied at every tap. This is the one form the kernel takes; a source whose
-// sampling those functions cannot describe is refused by the processor instead of being read as
-// a bare texture.
+// seam blend are applied at every merged tap. A source whose sampling those functions cannot
+// describe is emitted by the processor through the generic per-tap child path instead.
 //@op GlassUDFTentBlur
 vec4 tgxxGlassUDFTentBlur(sampler2D sourceSampler, highp vec2 texCoord, float Radius,
                           vec2 Step, int maxRadius, int refractionPacked,
                           int edgeLight, int tiledSource, int tiledModeX, int tiledModeY,
                           highp vec4 tiledSubset, highp vec4 tiledClamp,
-                          highp vec2 tiledDimension, int seamBlend, int borderPass) {
+                          highp vec2 tiledDimension, int seamBlend, int borderPass,
+                          int readSwizzle) {
   vec2 offset = Step;
   float radius = Radius;
   float sum = 0.0;
   float total = 0.0;
-  // RGBA8 unpack constants: dot(rgb, UNPACK24) recovers the original float.
-  const vec3 UNPACK24 = vec3(1.0, 1.0/255.0, 1.0/65025.0);
   // Pairwise bilinear sampling: combine adjacent positions (k, k+1) into a single texture fetch
   // via hardware bilinear filtering. The tent kernel's linear weights make this exact. The fixed
   // upper bound satisfies GLSL ES 1.0's constant-loop constraint; the actual exit is the
@@ -60,27 +58,14 @@ vec4 tgxxGlassUDFTentBlur(sampler2D sourceSampler, highp vec2 texCoord, float Ra
     } else {
       tempColor = texture(sourceSampler, sampleCoord);
     }
-    if (refractionPacked != 0) {
-      sum += dot(tempColor.rgb, UNPACK24) * weight;
-    } else {
-      sum += tempColor.a * weight;
-    }
+    // The channel selection applies once over the finished tap: every pass above is linear over
+    // the raw texel, so selecting after the seam and border mixes selects every contributing tap.
+    tempColor = tgfxReadSwizzle(tempColor, readSwizzle);
+    sum += tgxxGlassUDFTentContribution(tempColor, weight, refractionPacked);
     if (j > 0) {
       if (s < 0.0) { k += 2; }
       s = -s;
     }
   }
-  float result = sum / total;
-  if (edgeLight != 0) {
-    // The coarse field carries one 8-bit value in alpha.
-    return vec4(0.0, 0.0, 0.0, clamp(result, 0.0, 1.0));
-  }
-  // Encode the fine field into RGB with true 24-bit precision; the fract chain pre-compensates
-  // the 8-bit rounding of the following channel. The upper clamp is required because fract(1.0)
-  // == 0.0 and interior UDF samples are exactly 1.0.
-  float fineValue = clamp(result, 0.0, 1.0 - 1.0 / 16581375.0);
-  vec3 enc = fract(vec3(1.0, 255.0, 65025.0) * fineValue);
-  enc.x -= enc.y / 255.0;
-  enc.y -= enc.z / 255.0;
-  return vec4(enc, 0.0);
+  return tgxxGlassUDFTentPack(sum / total, edgeLight);
 }

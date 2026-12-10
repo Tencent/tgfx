@@ -119,10 +119,15 @@ PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcesso
 }
 
 Value<Float4> GlassUDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  const auto maskSampler = ctx.sampler<Texture2D>(0);
+  const auto maskHandle = ctx.samplerHandle(0);
+  const auto maskSampler = ctx.samplerOf(maskHandle);
+  const auto maskReadSwizzle = ctx.samplerReadSwizzleMode(maskHandle);
   // The edge sampler rides the second slot when edge lighting is enabled; otherwise the mask
   // sampler fills the parameter and the folded branch never reads it.
-  const auto edgeSampler = enableEdgeLighting ? ctx.sampler<Texture2D>(1) : maskSampler;
+  const auto edgeHandle = enableEdgeLighting ? ctx.samplerHandle(1) : maskHandle;
+  const auto edgeSampler = enableEdgeLighting ? ctx.samplerOf(edgeHandle) : maskSampler;
+  const auto edgeReadSwizzle =
+      enableEdgeLighting ? ctx.samplerReadSwizzleMode(edgeHandle) : maskReadSwizzle;
   auto p = FParameters::declare(ctx);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
@@ -133,7 +138,7 @@ Value<Float4> GlassUDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const auto& lightDir = p.GlassLightDir;
   return GlassUDFGeometryOp::Emit(ctx, maskSampler, edgeSampler, ctx.input(), shapeP0, shapeP1,
                                   fineMaskUV, edgeSpan, edgeMaskUV, gradientRadius, lightDir,
-                                  enableEdgeLighting ? 1 : 0);
+                                  enableEdgeLighting ? 1 : 0, maskReadSwizzle, edgeReadSwizzle);
 }
 
 void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,

@@ -37,6 +37,7 @@
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
+#include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Pixmap.h"
@@ -2271,6 +2272,37 @@ class DefaultInputParent final : public FragmentProcessor {
   }
 };
 
+// A sampler-free child with its own coordinate. The UDF tent blur cannot lower it to the direct
+// texture kernel, so it exercises the generic per-tap child path.
+class CoordinateChild final : public FragmentProcessor {
+ public:
+  friend class BlockAllocator;
+
+  static PlacementPtr<CoordinateChild> Make(BlockAllocator* allocator) {
+    return allocator->make<CoordinateChild>();
+  }
+
+  std::string name() const override {
+    return "CoordinateChild";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    const auto coordinate = ctx.textureCoord(0);
+    return ctx.construct<Float4>(coordinate.x(), coordinate.y(), ctx.constant(0.0f),
+                                 ctx.constant(1.0f));
+  }
+
+ protected:
+  DEFINE_PROCESSOR_CLASS_ID
+
+ private:
+  CoordinateChild() : FragmentProcessor(ClassID()), coordTransform(Matrix::I()) {
+    addCoordTransform(&coordTransform);
+  }
+
+  CoordTransform coordTransform;
+};
+
 bool RenderProcessorColor(Context* context, PlacementPtr<FragmentProcessor> processor,
                           PMColor* color) {
   auto target = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
@@ -2387,6 +2419,24 @@ TGFX_TEST(GPURenderTest, SingleChildXfermodeUsesDefaultWhiteInput) {
   PMColor dstColor = {};
   ASSERT_TRUE(RenderProcessorColor(context, std::move(dstProcessor), &dstColor));
   EXPECT_EQ(dstColor, PMColor::White());
+}
+
+// A source the direct UDF kernel cannot lower keeps the retired text route's generic per-tap child
+// emission. The sampler-free coordinate child proves the fallback builds and produces its field.
+TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto source = CoordinateChild::Make(allocator);
+  auto processor = GlassUDFTentBlurFragmentProcessor::Make(
+      allocator, nullptr, std::move(source), 0.0f, 1.0f, GlassUDFBlurDirection::Horizontal, 4,
+      false, GlassUDFField::EdgeLight);
+  ASSERT_TRUE(processor != nullptr);
+
+  PMColor color = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
+  EXPECT_EQ(color.alpha, 1.0f);
 }
 
 // Two processors that read the same input differently must not share one program key, or the draw
