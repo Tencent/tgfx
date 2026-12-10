@@ -56,6 +56,7 @@ void DropShadowStyle::setBlurrinessX(float blurrinessX) {
     return;
   }
   _blurrinessX = blurrinessX;
+  invalidateSubtree();
   invalidateFilter();
 }
 
@@ -64,6 +65,7 @@ void DropShadowStyle::setBlurrinessY(float blurrinessY) {
     return;
   }
   _blurrinessY = blurrinessY;
+  invalidateSubtree();
   invalidateFilter();
 }
 

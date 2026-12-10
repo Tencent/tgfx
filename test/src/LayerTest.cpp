@@ -10065,4 +10065,85 @@ TGFX_TEST(LayerTest, TiledDirtyRegionOutsideViewport) {
   EXPECT_EQ(pixel, 0xFFFF0000u) << "off-screen tiles kept stale content after scrolling back";
 }
 
+// ===== A blurred drop shadow must refresh the isolated layer bounds =====
+//
+// An isolated group renders its subtree into an offscreen buffer sized from the group's cached
+// bounds, so those bounds decide how much of the shadow survives. Changing the blur radius of a
+// drop shadow widens the shadow, and a bounds cache that survives the change clips it to the old
+// footprint. The test draws a frame at a small radius, changes the same style object in place, and
+// compares the next frame with a freshly created style carrying the same radius.
+
+constexpr int DropShadowBlurSurfaceSize = 240;
+constexpr float DropShadowBlurGroupOrigin = 24.0f;
+constexpr float DropShadowBlurContentSize = 72.0f;
+
+static std::shared_ptr<Layer> MakeIsolatedDropShadowLayer(
+    const std::shared_ptr<DropShadowStyle>& shadow) {
+  auto group = Layer::Make();
+  group->setPassThroughBackground(false);
+  group->setLayerStyles({shadow});
+  group->setMatrix(Matrix::MakeTrans(DropShadowBlurGroupOrigin, DropShadowBlurGroupOrigin));
+  auto content = SolidLayer::Make();
+  content->setColor(Color::White());
+  content->setWidth(DropShadowBlurContentSize);
+  content->setHeight(DropShadowBlurContentSize);
+  group->addChild(content);
+  return group;
+}
+
+TGFX_TEST(LayerTest, DropShadowBlurUpdatesIsolatedLayerBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, DropShadowBlurSurfaceSize, DropShadowBlurSurfaceSize);
+  ASSERT_TRUE(surface != nullptr);
+
+  auto shadow = DropShadowStyle::Make(0.0f, 0.0f, 2.0f, 2.0f, Color::Black());
+  DisplayList displayList;
+  auto group = MakeIsolatedDropShadowLayer(shadow);
+  displayList.root()->addChild(group);
+  displayList.render(surface.get());
+  auto initialBounds = group->getBounds();
+  EXPECT_FLOAT_EQ(initialBounds.width(), 80.0f)
+      << "fixture control: a blur radius of 2 outsets the 72x72 content by 4 per side";
+  EXPECT_FLOAT_EQ(initialBounds.height(), 80.0f)
+      << "fixture control: a blur radius of 2 outsets the 72x72 content by 4 per side";
+
+  auto checkFrame = [&](float blurrinessX, float blurrinessY) {
+    shadow->setBlurrinessX(blurrinessX);
+    shadow->setBlurrinessY(blurrinessY);
+    displayList.render(surface.get());
+
+    auto referenceSurface =
+        Surface::Make(context, DropShadowBlurSurfaceSize, DropShadowBlurSurfaceSize);
+    ASSERT_TRUE(referenceSurface != nullptr);
+    DisplayList referenceDisplayList;
+    auto referenceShadow =
+        DropShadowStyle::Make(0.0f, 0.0f, blurrinessX, blurrinessY, Color::Black());
+    auto referenceGroup = MakeIsolatedDropShadowLayer(referenceShadow);
+    referenceDisplayList.root()->addChild(referenceGroup);
+    referenceDisplayList.render(referenceSurface.get());
+
+    auto bounds = group->getBounds();
+    auto referenceBounds = referenceGroup->getBounds();
+    EXPECT_EQ(bounds, referenceBounds)
+        << "the bounds of a shadow changed in place must match a shadow created with the same "
+           "radius, blur=("
+        << blurrinessX << ", " << blurrinessY << "), actual=" << bounds.left << "," << bounds.top
+        << " " << bounds.width() << "x" << bounds.height() << " expected=" << referenceBounds.left
+        << "," << referenceBounds.top << " " << referenceBounds.width() << "x"
+        << referenceBounds.height();
+    auto differing =
+        CountDifferingPixels(surface.get(), referenceSurface.get(),
+                             Rect::MakeWH(DropShadowBlurSurfaceSize, DropShadowBlurSurfaceSize), 0);
+    EXPECT_EQ(differing, 0)
+        << "a shadow changed in place must draw the same pixels as a shadow created with the same "
+           "radius, blur=("
+        << blurrinessX << ", " << blurrinessY << ")";
+  };
+
+  checkFrame(20.0f, 2.0f);
+  checkFrame(20.0f, 20.0f);
+}
+
 }  // namespace tgfx
