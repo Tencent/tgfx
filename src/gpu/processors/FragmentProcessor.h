@@ -274,15 +274,16 @@ class FragmentProcessor : public Processor {
   /**
    * The typed child emission: the child's processor scope, its coordinate and sampler slice, its
    * input alias and its output local all come from the context, and the returned value is the
-   * child's output. An invalid input handle keeps the parent's own input value; the scope itself
-   * only pushes and pops the child's processor scope.
+   * child's output. An invalid input handle gives the child the default white input the retired
+   * text route passed as vec4(1.0); the scope itself only pushes and pops the child's processor
+   * scope.
    */
   Value<Float4> emitChild(size_t childIndex, ShaderCtx& ctx, Value<Float4> inputColor = {}) const;
 
   /**
    * The typed child emission at a coordinate the parent supplies: the coordinate replaces the
    * child's own first transformed coordinate, which is how a parent evaluates one child once per
-   * loop iteration. An invalid input handle keeps the parent's own input value.
+   * loop iteration. An invalid input handle gives the child the default white input.
    */
   Value<Float4> emitChildAt(size_t childIndex, ShaderCtx& ctx, Value<Float2> coordinate = {},
                             Value<Float4> inputColor = {}) const;

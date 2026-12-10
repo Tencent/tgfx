@@ -534,6 +534,12 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
     auto childInput = childCtx.namedLocal<Float4>(inputName);
     childInput.assign(inputColor);
     childCtx.rawInput = ValueAccess::Id(childInput.handle());
+  } else {
+    // An omitted input is the retired text route's vec4(1.0), not the parent's own color and not a
+    // missing value: strict children read it through input(), and modulating children multiply by
+    // it. Copying the parent context would leak the chain color into a child that starts its own
+    // chain, so the default is minted here as a valid white constant.
+    childCtx.rawInput = ValueAccess::Id(childCtx.one());
   }
   childCtx.rawCoordinateOverride =
       coordinateOverride.valid() ? ValueAccess::Id(coordinateOverride) : INVALID_VALUE_ID;

@@ -2217,6 +2217,97 @@ PlacementPtr<FragmentProcessor> MakeIgnoredColor(BlockAllocator* allocator, PMCo
   return ConstColorProcessor::Make(allocator, color, InputMode::Ignore);
 }
 
+// A child that reads its input strictly. The retired text route always supplied vec4(1.0) when a
+// parent omitted the input, so this child must build and return white in that case.
+class StrictInputChild final : public FragmentProcessor {
+ public:
+  friend class BlockAllocator;
+
+  static PlacementPtr<StrictInputChild> Make(BlockAllocator* allocator) {
+    return allocator->make<StrictInputChild>();
+  }
+
+  std::string name() const override {
+    return "StrictInputChild";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    return ctx.input();
+  }
+
+ protected:
+  DEFINE_PROCESSOR_CLASS_ID
+
+ private:
+  StrictInputChild() : FragmentProcessor(ClassID()) {
+  }
+};
+
+// A parent that emits its only child without passing an input color.
+class DefaultInputParent final : public FragmentProcessor {
+ public:
+  friend class BlockAllocator;
+
+  static PlacementPtr<DefaultInputParent> Make(BlockAllocator* allocator,
+                                               PlacementPtr<FragmentProcessor> child) {
+    return allocator->make<DefaultInputParent>(std::move(child));
+  }
+
+  std::string name() const override {
+    return "DefaultInputParent";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    return emitChild(0, ctx);
+  }
+
+ protected:
+  DEFINE_PROCESSOR_CLASS_ID
+
+ private:
+  explicit DefaultInputParent(PlacementPtr<FragmentProcessor> child)
+      : FragmentProcessor(ClassID()) {
+    registerChildProcessor(std::move(child));
+  }
+};
+
+bool RenderProcessorColor(Context* context, PlacementPtr<FragmentProcessor> processor,
+                          PMColor* color) {
+  auto target = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
+  if (target == nullptr) {
+    return false;
+  }
+  auto manager = context->drawingManager();
+  manager->addOpsRenderTask(target, {}, PMColor::Transparent());
+  if (!manager->fillRTWithFP(target, std::move(processor), 0)) {
+    return false;
+  }
+  if (!context->flushAndSubmit(true)) {
+    return false;
+  }
+  auto backing = target->getRenderTarget();
+  if (backing == nullptr) {
+    return false;
+  }
+  auto surface =
+      Surface::MakeFrom(context, backing->getBackendRenderTarget(), ImageOrigin::TopLeft);
+  if (surface == nullptr) {
+    return false;
+  }
+  *color = surface->getColor(0, 0);
+  return true;
+}
+
+PlacementPtr<FragmentProcessor> MakeSingleChildXfermode(BlockAllocator* allocator, bool srcChild) {
+  auto child = ConstColorProcessor::Make(allocator, PMColor::White(), InputMode::ModulateRGBA);
+  if (srcChild) {
+    return XfermodeFragmentProcessor::MakeFromSrcProcessor(allocator, std::move(child),
+                                                           BlendMode::SrcOver);
+  }
+  return XfermodeFragmentProcessor::MakeFromDstProcessor(allocator, std::move(child),
+                                                         BlendMode::DstOver);
+}
+
 // Compose(X(Compose(colors), blendColor), tail...): the blend of a composition with a constant
 // color, followed by the given tail processors.
 PlacementPtr<FragmentProcessor> MakeBlendedComposition(
@@ -2247,6 +2338,56 @@ PlacementPtr<FragmentProcessor> MakeNoise(BlockAllocator* allocator, Context* co
 }
 
 }  // namespace
+
+// A parent that omits the child input starts that child with white, not with the parent's own
+// chain color. The strict child proves the value stays valid, and the non-white parent proves the
+// color does not leak into it.
+TGFX_TEST(GPURenderTest, DefaultChildInputIsWhite) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto parent = DefaultInputParent::Make(allocator, StrictInputChild::Make(allocator));
+  std::vector<PlacementPtr<FragmentProcessor>> processors = {};
+  processors.push_back(MakeIgnoredColor(allocator, PMColor(0.25f, 0.125f, 0.375f, 0.5f)));
+  processors.push_back(std::move(parent));
+  auto processor = ComposeFragmentProcessor::Make(allocator, std::move(processors));
+  ASSERT_TRUE(processor != nullptr);
+
+  PMColor color = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
+  EXPECT_EQ(color, PMColor::White());
+}
+
+// The single-child xfer forms blend the child against the chain input; only the two-child form hands
+// its children the opaque input. A child that modulates RGB must therefore see white.
+TGFX_TEST(GPURenderTest, SingleChildXfermodeUsesDefaultWhiteInput) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+
+  std::vector<PlacementPtr<FragmentProcessor>> srcProcessors = {};
+  srcProcessors.push_back(MakeIgnoredColor(allocator, PMColor(0.25f, 0.125f, 0.375f, 0.5f)));
+  srcProcessors.push_back(MakeSingleChildXfermode(allocator, /*srcChild=*/true));
+  auto srcProcessor = ComposeFragmentProcessor::Make(allocator, std::move(srcProcessors));
+  ASSERT_TRUE(srcProcessor != nullptr);
+  PMColor srcColor = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(srcProcessor), &srcColor));
+  EXPECT_EQ(srcColor, PMColor::White());
+
+  // The first flush recycles its drawing buffer, so the second tree has to allocate from the new
+  // buffer's allocator instead of the stale one captured before the render.
+  allocator = context->drawingAllocator();
+  std::vector<PlacementPtr<FragmentProcessor>> dstProcessors = {};
+  dstProcessors.push_back(MakeIgnoredColor(allocator, PMColor(0.25f, 0.125f, 0.375f, 0.5f)));
+  dstProcessors.push_back(MakeSingleChildXfermode(allocator, /*srcChild=*/false));
+  auto dstProcessor = ComposeFragmentProcessor::Make(allocator, std::move(dstProcessors));
+  ASSERT_TRUE(dstProcessor != nullptr);
+  PMColor dstColor = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(dstProcessor), &dstColor));
+  EXPECT_EQ(dstColor, PMColor::White());
+}
 
 // Two processors that read the same input differently must not share one program key, or the draw
 // that comes second reuses the first one's shader. Each case compares the keys of two processor
