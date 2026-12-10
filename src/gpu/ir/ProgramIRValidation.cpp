@@ -20,6 +20,7 @@
 #include <set>
 #include <string>
 #include "gpu/SLType.h"
+#include "gpu/ir/IRTypeRules.h"
 
 namespace tgfx {
 namespace {
@@ -171,6 +172,39 @@ bool ValidateValueTypes(const ProgramIR& program, std::string* error) {
   return true;
 }
 
+/// Every store carries the shape its emitters lower: a component selection must fit the destination
+/// vector, name each component once, and receive a source of exactly the selected width. The builder
+/// enforces this while recording; validation repeats it so every consumer may assume the contract
+/// instead of re-deriving it at each lowering boundary.
+bool ValidateStageStores(const ProgramIR& program, const std::vector<IRStatement>& statements,
+                         std::string* error) {
+  for (size_t index = 0; index < statements.size(); ++index) {
+    const auto& statement = statements[index];
+    if (statement.kind != IRStatementKind::Assign &&
+        statement.kind != IRStatementKind::StoreOutput &&
+        statement.kind != IRStatementKind::StoreVarying) {
+      continue;
+    }
+    if (statement.dst.base == INVALID_VALUE_ID || statement.dst.base >= program.values.size() ||
+        statement.src == INVALID_VALUE_ID || statement.src >= program.values.size()) {
+      *error =
+          "store statement " + std::to_string(index) + " names a value the program does not carry";
+      return false;
+    }
+    if (statement.kind == IRStatementKind::StoreVarying && statement.dst.swizzle.count != 0) {
+      *error = "a varying store cannot write a component selection";
+      return false;
+    }
+    std::string shapeError = {};
+    if (!TypeCheckAssign(program.values[statement.dst.base].type, statement.dst.swizzle,
+                         program.values[statement.src].type, &shapeError)) {
+      *error = "store statement " + std::to_string(index) + " is not portable: " + shapeError;
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Whether the value reaches, through its expression tree, any value the caller marks as
 /// written. The walk spreads over the operands of every defining expression, so a header built
 /// from several layers of arithmetic still finds the local underneath it.
@@ -292,6 +326,10 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     return false;
   }
   if (!ValidateValueTypes(program, error)) {
+    return false;
+  }
+  if (!ValidateStageStores(program, program.vertexStatements, error) ||
+      !ValidateStageStores(program, program.fragmentStatements, error)) {
     return false;
   }
   return ValidateLoopHeaders(program, error);

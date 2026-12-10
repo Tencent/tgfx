@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <memory>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/glsl/GLSLPrinter.h"
@@ -39,6 +40,65 @@ static std::string PrintFragmentBody(const ProgramIR& program) {
     return {};
   }
   return fragmentBody;
+}
+
+static std::string PrintFragmentBody(const ProgramIR& program, const TextDialect& dialect) {
+  std::string vertexBody = {};
+  std::string fragmentBody = {};
+  if (!ProgramBodyPrinter::Print(program, dialect, &vertexBody, &fragmentBody)) {
+    return {};
+  }
+  return fragmentBody;
+}
+
+// The WGSL body spelling without linking the WebGPU shell into every native test target. The
+// component-store contract under test belongs to the shared body printer, not to the shell.
+static void AppendWGSLTestLocal(std::string* out, const char* indent, const char* name, SLType type,
+                                Precision, const char* initializer) {
+  out->append(indent);
+  out->append("var ");
+  out->append(name);
+  if (initializer == nullptr) {
+    out->append(": ");
+    out->append(ValueTypeName(ShaderLibraryLanguage::WGSL, type));
+    return;
+  }
+  out->append(" = ");
+  out->append(initializer);
+}
+
+static TextDialect WGSLTestDialect() {
+  TextDialect dialect = GLSLPrinter::Dialect(false);
+  dialect.language = ShaderLibraryLanguage::WGSL;
+  dialect.format = ShaderCodeFormat::WGSL;
+  dialect.supportsVectorSwizzleAssignment = false;
+  dialect.typedLocals = false;
+  dialect.localKeyword = "let ";
+  dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
+  dialect.appendLocalDeclaration = AppendWGSLTestLocal;
+  return dialect;
+}
+
+// A declared vec3 whose yz components receive one vec2 source, followed by a color output.
+static std::unique_ptr<ProgramIRBuilder> MakeComponentStoreProgram() {
+  auto builder = std::make_unique<ProgramIRBuilder>();
+  const auto zero = builder->CreateConstant(0.0f);
+  const auto yuv = builder->CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
+  builder->Assign({yuv}, builder->CreateConstruct(SLType::Float3, {zero, zero, zero}));
+  const auto chroma =
+      builder->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "chroma");
+  builder->Assign({chroma}, builder->CreateConstruct(SLType::Float2, {zero, zero}));
+  SwizzleMask yz = {};
+  if (!builder->Failed() && ParseSwizzleMask("yz", &yz)) {
+    builder->Assign({yuv, yz}, chroma);
+  } else {
+    builder->MarkFailed("the component store test needs a yz selection");
+  }
+  const auto output =
+      builder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder->MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder->StoreOutput(output, builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  return builder;
 }
 
 TEST(ProgramIRTest, BuildsTypedCallAndStore) {
@@ -466,6 +526,59 @@ TEST(ProgramIRTest, DeclaresALocalOnceAndAComponentWriteAfterItsBase) {
       "  sum = v0;\n"
       "  }\n";
   EXPECT_NE(body.find(loopBody), std::string::npos);
+}
+
+TEST(ProgramIRTest, RebuildsTheWholeVectorWhenASwizzleCannotBeAssigned) {
+  const auto builder = MakeComponentStoreProgram();
+  ASSERT_FALSE(builder->Failed()) << builder->Failure();
+  const auto& program = builder->IR();
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(program, &error)) << error;
+
+  const auto glsl = PrintFragmentBody(program);
+  ASSERT_FALSE(glsl.empty());
+  EXPECT_NE(glsl.find("yuv.yz = chroma;\n"), std::string::npos)
+      << "a language with assignable swizzles keeps the direct store";
+
+  const auto wgsl = PrintFragmentBody(program, WGSLTestDialect());
+  ASSERT_FALSE(wgsl.empty());
+  EXPECT_EQ(wgsl.find("yuv.yz ="), std::string::npos) << wgsl;
+  const auto sourceLocal = "var tgfxComponentSource0 = chroma;\n";
+  EXPECT_NE(wgsl.find(sourceLocal), std::string::npos) << wgsl;
+  EXPECT_EQ(wgsl.find(sourceLocal), wgsl.rfind(sourceLocal))
+      << "the component source must be evaluated once";
+  EXPECT_NE(wgsl.find("yuv = vec3<f32>(yuv.x, tgfxComponentSource0.x, "
+                      "tgfxComponentSource0.y);\n"),
+            std::string::npos)
+      << wgsl;
+}
+
+TEST(ProgramIRTest, RejectsAComponentStoreThatWritesOneComponentTwice) {
+  ProgramIRBuilder builder = {};
+  const auto target =
+      builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "target");
+  const auto source =
+      builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "source");
+  SwizzleMask duplicate = {};
+  ASSERT_TRUE(ParseSwizzleMask("yy", &duplicate));
+  builder.Assign({target, duplicate}, source);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("writes one component twice"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAComponentStoreToAVarying) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto pair = builder.CreateConstruct(SLType::Float2, {zero, zero});
+  SwizzleMask xy = {};
+  ASSERT_TRUE(ParseSwizzleMask("xy", &xy));
+  builder.StoreVarying({varying, xy}, pair);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("cannot write a component selection"), std::string::npos);
 }
 
 TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {

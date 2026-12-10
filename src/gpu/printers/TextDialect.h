@@ -116,6 +116,10 @@ struct TextDialect {
   /// Whether the language has the ++ operator at all. WGSL removed increment and decrement, so
   /// its loop update falls back to the compound assignment every language here accepts.
   bool incrementShorthand = true;
+  /// Whether a multi-component vector selection can be the target of an assignment. WGSL exposes a
+  /// multi-component swizzle as a value rather than a writable reference, so its printer rebuilds
+  /// and stores the whole vector instead.
+  bool supportsVectorSwizzleAssignment = true;
 
   // ---- shell spelling
   /// Whether GLSL block members and globals carry a precision qualifier (the device's caps).

@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramBodyPrinter.h"
+#include <algorithm>
+#include <string>
 #include <vector>
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
@@ -29,6 +31,11 @@ namespace tgfx {
 namespace {
 
 constexpr size_t kBodyReserve = 1024;
+
+const char* ComponentName(size_t component) {
+  static const char* const kNames[] = {"x", "y", "z", "w"};
+  return component < 4 ? kNames[component] : "?";
+}
 
 /// Writes the items of one stage. Every decision about what to declare and where was made by the
 /// planner; the writer only spells the items.
@@ -132,6 +139,70 @@ class StageBodyWriter {
     return true;
   }
 
+  /// A printer-owned name that cannot collide with a value the planner already named.
+  std::string nextComponentSourceName() {
+    std::string name = {};
+    do {
+      name = "tgfxComponentSource" + std::to_string(componentSourceIndex++);
+    } while (std::find(names.begin(), names.end(), name) != names.end());
+    return name;
+  }
+
+  /// Rebuilds the whole destination vector with the selected components replaced. WGSL exposes a
+  /// multi-component swizzle as a value rather than a writable reference, so `dst.yz = src` has no
+  /// spelling there. The source is pinned first because it may be an effectful texture read.
+  bool writeWholeVectorComponentStore(const IRStatement& statement,
+                                      const std::string& destination) {
+    const auto& dstValue = program.values[statement.dst.base];
+    const auto& srcValue = program.values[statement.src];
+    const auto dstWidth = SLTypeComponentCount(dstValue.type);
+    const auto srcWidth = SLTypeComponentCount(srcValue.type);
+    const auto& mask = statement.dst.swizzle;
+    if (dstWidth == 0 || srcWidth != mask.count || mask.count < 2) {
+      error =
+          "a whole-vector component store needs a vector destination and a source of the "
+          "selection's width";
+      return false;
+    }
+    const auto* typeName = ValueTypeName(dialect.language, dstValue.type);
+    if (typeName == nullptr) {
+      error = "a component store destination has no type the body can spell";
+      return false;
+    }
+    const auto sourceName = nextComponentSourceName();
+    if (!writeSourceLocal(statement.src, sourceName.c_str())) {
+      return false;
+    }
+    out->append(dialect.indent);
+    out->append(destination);
+    out->append(" = ");
+    out->append(typeName);
+    out->append("(");
+    for (size_t component = 0; component < dstWidth; ++component) {
+      if (component != 0) {
+        out->append(", ");
+      }
+      size_t sourceIndex = mask.count;
+      for (size_t index = 0; index < mask.count; ++index) {
+        if (mask.components[index] == component) {
+          sourceIndex = index;
+          break;
+        }
+      }
+      if (sourceIndex == mask.count) {
+        out->append(destination);
+        out->append(".");
+        out->append(ComponentName(component));
+      } else {
+        out->append(sourceName);
+        out->append(".");
+        out->append(ComponentName(sourceIndex));
+      }
+    }
+    out->append(");\n");
+    return true;
+  }
+
   bool writeExpressionDeclaration(ValueID value) {
     if (ValueTypeName(dialect.language, program.values[value].type) == nullptr) {
       error = "a staged expression has a type the body cannot declare";
@@ -195,8 +266,13 @@ class StageBodyWriter {
       out->append(";\n");
       return true;
     }
+    const std::string destination =
+        isColorOutput ? CUSTOM_COLOR_OUTPUT_NAME : nameOf(statement.dst.base);
+    if (statement.dst.swizzle.count > 1 && !dialect.supportsVectorSwizzleAssignment) {
+      return writeWholeVectorComponentStore(statement, destination);
+    }
     out->append(dialect.indent);
-    out->append(isColorOutput ? CUSTOM_COLOR_OUTPUT_NAME : nameOf(statement.dst.base));
+    out->append(destination);
     if (statement.dst.swizzle.count != 0) {
       out->append(".");
       out->append(SwizzleText(statement.dst.swizzle));
@@ -308,6 +384,7 @@ class StageBodyWriter {
   const ValueNames& names;
   std::string* out;
   std::string error = {};
+  size_t componentSourceIndex = 0;
 };
 
 }  // namespace

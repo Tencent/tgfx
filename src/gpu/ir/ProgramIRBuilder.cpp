@@ -894,6 +894,12 @@ void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
     MarkFailed("a varying store targets a value that is not a varying");
     return;
   }
+  if (dst.swizzle.count != 0) {
+    // The text shells and the SPIR-V builder write a varying as one interface value; a component
+    // store would need a second lowering path and currently has no caller.
+    MarkFailed("a varying store cannot write a component selection");
+    return;
+  }
   std::string shapeError = {};
   if (!TypeCheckAssign(ir.values[dst.base].type, dst.swizzle, ir.values[src].type, &shapeError)) {
     MarkFailed("a varying store writes a value of another type: " + shapeError);
