@@ -413,15 +413,8 @@ class DisplayList {
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
-  // A tile the time budget left from an earlier frame, with the raster scale it was drawn at.
-  struct DeferredPatch {
-    std::shared_ptr<Tile> tile = nullptr;
-    float rasterScale = 0.0f;
-    // Set when the tile was drawn with subtree caches of other sizes: the redraw has to rasterize
-    // it exactly, or the same tile would borrow again on every following frame.
-    bool requiresExactCaches = false;
-  };
-  std::vector<DeferredPatch> deferredPatches = {};
+  // Tiles the time budget left from an earlier frame, to be drawn again.
+  std::vector<std::shared_ptr<Tile>> deferredPatches = {};
   // The budget of the tiles being rasterized this frame; null when the frame draws none.
   mutable TileBudget* tileBudget = nullptr;
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
@@ -492,10 +485,9 @@ class DisplayList {
   /**
    * Queues a patch for the given tile, unless one is queued already. A tile is queued at most once
    * per frame: taking it back then yields one task, so a tile the budget keeps missing cannot pile
-   * up duplicate tasks. A patch already queued keeps the stronger of the two exact-cache
-   * requirements.
+   * up duplicate tasks.
    */
-  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale, bool requiresExactCaches);
+  void deferTilePatch(const std::shared_ptr<Tile>& tile);
 
   /**
    * Appends the patches deferred earlier to tileTasks, dropping the ones whose tiles the pool no
