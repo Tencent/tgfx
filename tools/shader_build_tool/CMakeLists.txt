@@ -133,3 +133,86 @@ if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "wgsl")
     # translation path.
     target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TINT=1)
 endif ()
+
+# The standalone host build owns the clean bundle matrix. CTest drives the same C++ tool that
+# generates a product build's bundle: every shape is generated twice from an empty directory, all
+# five outputs are compared, and the independent C++ verifier accepts the first copy. No shell or
+# scripting runtime sits between the test and the tool.
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    include(CTest)
+    if (BUILD_TESTING)
+        set(SHADER_BUNDLE_MATRIX_LANGUAGES)
+        set(SHADER_BUNDLE_MATRIX_HAS_ALL_LANGUAGES ON)
+        foreach (LANGUAGE glsl msl hlsl wgsl spirv)
+            if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "(^|,)${LANGUAGE}(,|$)")
+                list(APPEND SHADER_BUNDLE_MATRIX_LANGUAGES "${LANGUAGE}")
+            else ()
+                set(SHADER_BUNDLE_MATRIX_HAS_ALL_LANGUAGES OFF)
+            endif ()
+        endforeach ()
+        if (SHADER_BUNDLE_MATRIX_HAS_ALL_LANGUAGES)
+            list(APPEND SHADER_BUNDLE_MATRIX_LANGUAGES
+                    "glsl,msl" "glsl,hlsl" "glsl,wgsl" "glsl,spirv"
+                    "glsl,msl,hlsl,wgsl,spirv")
+        endif ()
+        set(SHADER_BUNDLE_MATRIX_COMPRESSIONS none)
+        if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
+            list(APPEND SHADER_BUNDLE_MATRIX_COMPRESSIONS zlib)
+        endif ()
+
+        set(SHADER_BUNDLE_MATRIX_DIR "${CMAKE_CURRENT_BINARY_DIR}/bundle-matrix")
+        set(SHADER_BUNDLE_MATRIX_OUTPUTS
+                shader_library.bundle
+                GeneratedOperatorIDs.h
+                GeneratedOperatorManifest.h
+                GeneratedOperatorManifest.cpp
+                GeneratedOps.gen.h)
+        foreach (COMPRESSION ${SHADER_BUNDLE_MATRIX_COMPRESSIONS})
+            foreach (LANGUAGES ${SHADER_BUNDLE_MATRIX_LANGUAGES})
+                string(REPLACE "," "-" SPEC_ID "${LANGUAGES}")
+                set(TEST_PREFIX "shader-bundle-${COMPRESSION}-${SPEC_ID}")
+                set(SPEC_DIR "${SHADER_BUNDLE_MATRIX_DIR}/${COMPRESSION}/${SPEC_ID}")
+                set(FIRST_DIR "${SPEC_DIR}/first")
+                set(SECOND_DIR "${SPEC_DIR}/second")
+
+                add_test(NAME ${TEST_PREFIX}-clean
+                        COMMAND ${CMAKE_COMMAND} -E rm -rf "${SPEC_DIR}")
+                set_tests_properties(${TEST_PREFIX}-clean PROPERTIES
+                        FIXTURES_SETUP "${TEST_PREFIX}-clean")
+
+                foreach (RUN first second)
+                    if ("${RUN}" STREQUAL "first")
+                        set(RUN_DIR "${FIRST_DIR}")
+                    else ()
+                        set(RUN_DIR "${SECOND_DIR}")
+                    endif ()
+                    add_test(NAME ${TEST_PREFIX}-generate-${RUN}
+                            COMMAND $<TARGET_FILE:shader_build_tool>
+                            --shader-dir "${TGFX_SOURCE_DIR}/src/gpu/shaders/glsl"
+                            --library-bundle "${RUN_DIR}/shader_library.bundle"
+                            --library-languages "${LANGUAGES}"
+                            --library-compression "${COMPRESSION}")
+                    set_tests_properties(${TEST_PREFIX}-generate-${RUN} PROPERTIES
+                            FIXTURES_REQUIRED "${TEST_PREFIX}-clean"
+                            FIXTURES_SETUP "${TEST_PREFIX}-${RUN}")
+                endforeach ()
+
+                foreach (OUTPUT ${SHADER_BUNDLE_MATRIX_OUTPUTS})
+                    string(REPLACE "." "-" OUTPUT_ID "${OUTPUT}")
+                    add_test(NAME ${TEST_PREFIX}-compare-${OUTPUT_ID}
+                            COMMAND ${CMAKE_COMMAND} -E compare_files
+                            "${FIRST_DIR}/${OUTPUT}" "${SECOND_DIR}/${OUTPUT}")
+                    set_tests_properties(${TEST_PREFIX}-compare-${OUTPUT_ID} PROPERTIES
+                            FIXTURES_REQUIRED "${TEST_PREFIX}-first;${TEST_PREFIX}-second")
+                endforeach ()
+
+                add_test(NAME ${TEST_PREFIX}-verify
+                        COMMAND $<TARGET_FILE:shader_build_tool>
+                        --verify-bundle "${FIRST_DIR}/shader_library.bundle"
+                        --expect-languages "${LANGUAGES}")
+                set_tests_properties(${TEST_PREFIX}-verify PROPERTIES
+                        FIXTURES_REQUIRED "${TEST_PREFIX}-first")
+            endforeach ()
+        endforeach ()
+    endif ()
+endif ()

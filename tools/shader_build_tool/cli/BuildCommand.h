@@ -42,6 +42,13 @@ struct BuildOptions {
   /// The outer container payload (--library-compression): "none" stores the bundle raw and "zlib"
   /// stores one zlib stream around the unchanged v3 bundle.
   std::string libraryCompression = "none";
+  /// One existing bundle to validate and report (--verify-bundle). When set, the generation
+  /// options above are not read.
+  std::string verifyBundlePath;
+  /// The exact section set --verify-bundle must find (--expect-languages, comma separated).
+  std::string expectLanguages;
+  /// Print the verification report as JSON instead of the default text table.
+  bool reportJSON = false;
 };
 
 /// Generates the typed C++ glue from the collected signatures: the operator id enum sorted by

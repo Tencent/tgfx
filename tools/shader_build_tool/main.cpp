@@ -30,14 +30,15 @@
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
+#include "cli/verify/BundleVerifier.h"
 #include "compile/StageCompiler.h"
 
 namespace {
 
 /// Splits the comma-separated --library-languages list and rejects a name the bundle has no
 /// section for, so a typo reports a usage mistake instead of a bundle without that section.
-bool ParseLibraryLanguages(const std::string& text, std::vector<std::string>* languages,
-                           std::string* error) {
+bool ParseLanguages(const std::string& text, const char* option,
+                    std::vector<std::string>* languages, std::string* error) {
   size_t start = 0;
   for (;;) {
     const auto comma = text.find(',', start);
@@ -47,7 +48,7 @@ bool ParseLibraryLanguages(const std::string& text, std::vector<std::string>* la
     const auto last = name.find_last_not_of(" \t");
     name = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
     if (name != "glsl" && name != "msl" && name != "wgsl" && name != "hlsl" && name != "spirv") {
-      *error = "unknown library language '" + name + "' in --library-languages";
+      *error = std::string("unknown language '") + name + "' in " + option;
       return false;
     }
     languages->push_back(name);
@@ -57,7 +58,7 @@ bool ParseLibraryLanguages(const std::string& text, std::vector<std::string>* la
     start = comma + 1;
   }
   if (languages->empty()) {
-    *error = "--library-languages names no language";
+    *error = std::string(option) + " names no language";
     return false;
   }
   return true;
@@ -90,6 +91,37 @@ int main(int argc, char** argv) {
     // rejected": scripts can tell a usage mistake from a real build failure.
     return 2;
   }
+  if (!options.verifyBundlePath.empty()) {
+    if (!options.shaderDir.empty() || !options.libraryBundlePath.empty()) {
+      std::cerr << "ERROR: --verify-bundle cannot be combined with generation options\n";
+      tgfx::PrintUsage();
+      return 2;
+    }
+    std::vector<std::string> expectedLanguages = {};
+    std::string languageError = {};
+    if (!options.expectLanguages.empty() &&
+        !ParseLanguages(options.expectLanguages, "--expect-languages", &expectedLanguages,
+                        &languageError)) {
+      std::cerr << "ERROR: " << languageError << "\n";
+      tgfx::PrintUsage();
+      return 2;
+    }
+    tgfx::BundleReport report = {};
+    std::string verifyError = {};
+    if (!tgfx::VerifyShaderLibraryBundle(options.verifyBundlePath, expectedLanguages, &report,
+                                         &verifyError)) {
+      std::cerr << "ERROR: " << options.verifyBundlePath << ": " << verifyError << "\n";
+      return 1;
+    }
+    std::cout << (options.reportJSON ? tgfx::BundleReportJSON(report)
+                                     : tgfx::BundleReportText(report));
+    return 0;
+  }
+  if (!options.expectLanguages.empty() || options.reportJSON) {
+    std::cerr << "ERROR: --expect-languages and --report-json require --verify-bundle\n";
+    tgfx::PrintUsage();
+    return 2;
+  }
   if (options.shaderDir.empty() || options.libraryBundlePath.empty()) {
     std::cerr << "ERROR: --shader-dir and --library-bundle are required\n";
     tgfx::PrintUsage();
@@ -97,7 +129,8 @@ int main(int argc, char** argv) {
   }
   std::vector<std::string> languages = {};
   std::string languageError = {};
-  if (!ParseLibraryLanguages(options.libraryLanguages, &languages, &languageError)) {
+  if (!ParseLanguages(options.libraryLanguages, "--library-languages", &languages,
+                      &languageError)) {
     std::cerr << "ERROR: " << languageError << "\n";
     tgfx::PrintUsage();
     return 2;

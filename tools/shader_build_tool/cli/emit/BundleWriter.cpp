@@ -57,6 +57,15 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
     return false;
   }
   const std::filesystem::path outputPath(outPath);
+  if (!outputPath.parent_path().empty()) {
+    std::error_code directoryError;
+    std::filesystem::create_directories(outputPath.parent_path(), directoryError);
+    if (directoryError) {
+      *error =
+          "cannot create " + outputPath.parent_path().string() + ": " + directoryError.message();
+      return false;
+    }
+  }
   const std::filesystem::path operatorSource =
       outputPath.parent_path() / "GeneratedOperatorManifest.cpp";
   const std::filesystem::path operatorIds = outputPath.parent_path() / "GeneratedOperatorIDs.h";

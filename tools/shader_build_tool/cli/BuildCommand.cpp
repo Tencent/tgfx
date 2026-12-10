@@ -34,7 +34,12 @@ std::string UsageText() {
          "                        msl, hlsl, wgsl, spirv); the MSL and HLSL sections translate\n"
          "                        every function to that language\n"
          "  --library-compression <none|zlib>\n"
-         "                        Store the unchanged bundle raw or as one zlib stream\n";
+         "                        Store the unchanged bundle raw or as one zlib stream\n"
+         "  --verify-bundle <path>\n"
+         "                        Validate one existing bundle and print its report\n"
+         "  --expect-languages <list>\n"
+         "                        The exact sections --verify-bundle must find\n"
+         "  --report-json         Print the verification report as JSON\n";
 }
 
 void PrintUsage() {
@@ -49,6 +54,12 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
       options->libraryLanguages = argv[++i];
     } else if (std::strcmp(argv[i], "--library-compression") == 0 && i + 1 < argc) {
       options->libraryCompression = argv[++i];
+    } else if (std::strcmp(argv[i], "--verify-bundle") == 0 && i + 1 < argc) {
+      options->verifyBundlePath = argv[++i];
+    } else if (std::strcmp(argv[i], "--expect-languages") == 0 && i + 1 < argc) {
+      options->expectLanguages = argv[++i];
+    } else if (std::strcmp(argv[i], "--report-json") == 0) {
+      options->reportJSON = true;
     } else if (std::strcmp(argv[i], "--shader-dir") == 0 && i + 1 < argc) {
       options->shaderDir = argv[++i];
     } else {

@@ -101,6 +101,9 @@ TEST(CliTest, TheBuildOptionsAreDocumented) {
   EXPECT_NE(usage.find("--library-bundle"), std::string::npos);
   EXPECT_NE(usage.find("--library-languages"), std::string::npos);
   EXPECT_NE(usage.find("--library-compression"), std::string::npos);
+  EXPECT_NE(usage.find("--verify-bundle"), std::string::npos);
+  EXPECT_NE(usage.find("--expect-languages"), std::string::npos);
+  EXPECT_NE(usage.find("--report-json"), std::string::npos);
 }
 
 }  // namespace tgfx
