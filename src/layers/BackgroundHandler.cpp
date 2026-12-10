@@ -319,10 +319,11 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (contentSource == nullptr) {
     return;
   }
-  // From here on the consumer reads one entry for this dispatch, so reserve it up front: any
-  // failure below leaves it empty, which keeps the read cursor in step when the style is
-  // dispatched more than once and the consumer then skips the style for this dispatch.
-  auto& entries = snapshots->snapshots[BackgroundSnapshotKey{layer, style}];
+  // Reserve the slot before any failure can return. An empty entry must still occupy its place so
+  // the consumer's cursor stays aligned with the capture dispatch.
+  BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
+  auto& entries = snapshots->snapshots[key];
+  snapshots->snapshotDispatchCounts[{layer, style}]++;
   entries.emplace_back();
   auto contentOffset = contentSource->imageOffset();
   auto contentWidth = static_cast<float>(contentSource->image()->width());
@@ -581,8 +582,8 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
   ++tileBackdropReadProbe.styleDispatches;
-  BackgroundSnapshotKey key{layer, style};
   if (snapshots != nullptr) {
+    BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
     auto it = snapshots->snapshots.find(key);
     if (it == snapshots->snapshots.end()) {
       // The map is authoritative, so a miss is a capture-side coverage bug. Synthesizing here would
@@ -663,12 +664,12 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     BackgroundSnapshotKey key{layer, style};
     auto output = snapshots->styleOutputs.find(key);
     if (output == snapshots->styleOutputs.end()) {
-      // Capture pushes one entry per dispatch, so more than one entry for this key means the style
-      // was dispatched repeatedly in this frame, which a 3D subtree does by splitting the layer
-      // across BSP fragments. Each dispatch sampled a different backdrop, and one texture cannot
-      // serve them all, so let the null placeholder below force the direct path.
-      auto entryIt = snapshots->snapshots.find(key);
-      auto singleDispatch = entryIt == snapshots->snapshots.end() || entryIt->second.size() <= 1;
+      // More than one dispatch for this key means a 3D subtree split the layer across BSP
+      // fragments. Each dispatch sampled a different backdrop, and one texture cannot serve them
+      // all, so let the null placeholder below force the direct path.
+      auto countIt = snapshots->snapshotDispatchCounts.find(key);
+      auto singleDispatch =
+          countIt == snapshots->snapshotDispatchCounts.end() || countIt->second <= 1;
       if (singleDispatch) {
         auto visibleStyle = GetVisibleStyle(snapshots, layer, style);
         auto picture = RecordStyleOutput(style, styleInput, alpha, visibleStyle);

@@ -27,7 +27,8 @@ namespace tgfx {
 std::shared_ptr<Layer3DContext> Layer3DContext::Make(bool opaqueMode, Context* context,
                                                      const Rect& renderRect, float contentScale,
                                                      std::shared_ptr<ColorSpace> colorSpace,
-                                                     const std::vector<Rect>* styleSourceRects) {
+                                                     const std::vector<Rect>* styleSourceRects,
+                                                     bool wantsSequence) {
   if (opaqueMode) {
     return std::make_shared<Opaque3DContext>(renderRect, contentScale, std::move(colorSpace));
   }
@@ -35,7 +36,7 @@ std::shared_ptr<Layer3DContext> Layer3DContext::Make(bool opaqueMode, Context* c
       std::make_shared<Context3DCompositor>(*context, static_cast<int>(renderRect.width()),
                                             static_cast<int>(renderRect.height()), colorSpace);
   return std::make_shared<Render3DContext>(std::move(compositor), renderRect, contentScale,
-                                           std::move(colorSpace), styleSourceRects);
+                                           std::move(colorSpace), styleSourceRects, wantsSequence);
 }
 
 Layer3DContext::Layer3DContext(const Rect& renderRect, float contentScale,

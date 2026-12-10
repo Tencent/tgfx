@@ -325,9 +325,10 @@ class BackgroundConsumer : public BackgroundHandler {
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
   bool storeStyleSources = false;
-  // Per-consumer read cursors: each (Layer, LayerStyle) entry list is consumed in dispatch order
-  // through this map, so a shared snapshot map can be consumed by multiple consumers (e.g. one
-  // per tile in tiled rendering) without cursors interfering.
+  // Per-consumer read cursors. The key includes the 3D fragment index, so skipping a fragment
+  // outside a tile does not advance another fragment's cursor, and each consumer keeps its own
+  // cursors so a shared snapshot map can be consumed by several of them (e.g. one per tile in
+  // tiled rendering) without them interfering.
   std::unordered_map<BackgroundSnapshotKey, std::size_t, BackgroundSnapshotKeyHash> readCursors;
 };
 

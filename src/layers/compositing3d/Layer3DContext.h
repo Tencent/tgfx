@@ -19,6 +19,8 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include "layers/compositing3d/FragmentSequenceCache.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/Matrix3D.h"
@@ -54,11 +56,14 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
    * @param renderRect The destination rectangle in the target canvas's coordinate space.
    * @param contentScale The scale factor applied to recorded content.
    * @param colorSpace The color space used for intermediate images.
+   * @param wantsSequence Whether the context should return the fragment traversal it builds when
+   * no external sequence is available. Only the capture pass sets this.
    */
   static std::shared_ptr<Layer3DContext> Make(bool opaqueMode, Context* context,
                                               const Rect& renderRect, float contentScale,
                                               std::shared_ptr<ColorSpace> colorSpace,
-                                              const std::vector<Rect>* styleSourceRects = nullptr);
+                                              const std::vector<Rect>* styleSourceRects,
+                                              bool wantsSequence);
 
   Layer3DContext(const Rect& renderRect, float contentScale,
                  std::shared_ptr<ColorSpace> colorSpace);
@@ -89,8 +94,11 @@ class Layer3DContext : public std::enable_shared_from_this<Layer3DContext> {
    * Each node is rasterized by invoking Layer::drawLayer (or Layer::drawContour for opaque mode)
    * with args.render3DContext pointing at this context, so drawChildren can detect the 3D
    * raster context and avoid double-drawing descendants that are themselves registered nodes.
+   * @param sequence An optional sequence from the capture pass. If null and the context was
+   * created with wantsSequence, the returned value carries the sequence built by this pass.
    */
-  virtual void finishAndDrawTo(const DrawArgs& args, Canvas* canvas) = 0;
+  virtual std::optional<FragmentSequence> finishAndDrawTo(const DrawArgs& args, Canvas* canvas,
+                                                          const FragmentSequence* sequence) = 0;
 
  protected:
   // Emits one descriptor per layer that should participate in 3D compositing. Subclasses push

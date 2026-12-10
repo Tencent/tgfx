@@ -27,6 +27,7 @@
 
 namespace tgfx {
 class BackgroundHandler;
+class FragmentSequenceCache;
 class OpaqueContext;
 
 /**
@@ -93,5 +94,15 @@ class DrawArgs {
   // cache of the size it needs draws one of another size instead of building it. nullptr means no
   // budget.
   TileBudget* tileBudget = nullptr;
+
+  // Set while rasterizing one BSP fragment of a 3D subtree. When a render-level sequence cache is
+  // present, its fragment index stays stable across passes, so a tile can skip fragments outside
+  // its viewport without shifting another fragment's snapshot. Zero means the normal dispatch-order
+  // path used outside 3D.
+  uint32_t backgroundFragmentIndex = 0;
+
+  // Fragment sequence cache for the active raster-scale capture. Null when the current pass takes
+  // no part in fragment reuse, in which case each 3D subtree rebuilds locally.
+  FragmentSequenceCache* fragmentSequences = nullptr;
 };
 }  // namespace tgfx
