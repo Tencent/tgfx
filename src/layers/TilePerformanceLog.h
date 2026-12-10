@@ -219,6 +219,33 @@ class TilePerformanceLog {
                             const int* patched, const int* erased, int stale);
 
   /**
+   * Appends a [TileDirty] line for every region a layer adds to the frame's dirty list, so the
+   * region a [TileInvalidate] line reports can be traced back to the layer that produced it.
+   * @param name the layer's name.
+   * @param depth its distance from the root, 0 for a direct child of the root.
+   * @param reason where the region comes from: contentOld or contentNew for a content change,
+   * transform for a moved layer, childAdd or childRemove for a child list change.
+   * @param x the left edge of the region, in layer space.
+   * @param y the top edge of the region, in layer space.
+   * @param width the width of the region.
+   * @param height the height of the region.
+   */
+  static void LogDirty(const char* name, int depth, const char* reason, float x, float y,
+                       float width, float height);
+
+  /**
+   * Appends a [TileDirtyImage] line when an image layer replaces its image, so an image-driven
+   * dirty region can be told from an edit the document made.
+   * @param name the layer's name.
+   * @param oldWidth the width of the previous image, or 0 when there was none.
+   * @param oldHeight the height of the previous image, or 0 when there was none.
+   * @param newWidth the width of the new image, or 0 when it was dropped.
+   * @param newHeight the height of the new image, or 0 when it was dropped.
+   */
+  static void LogImageUpdate(const char* name, int oldWidth, int oldHeight, int newWidth,
+                             int newHeight);
+
+  /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
    * frame is active.
    * @param info the environment of the frame.

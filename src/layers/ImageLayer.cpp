@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/ImageLayer.h"
+#include "layers/TilePerformanceLog.h"
 
 namespace tgfx {
 std::shared_ptr<ImageLayer> ImageLayer::Make() {
@@ -35,7 +36,12 @@ void ImageLayer::setImage(std::shared_ptr<Image> value) {
   if (_image == value) {
     return;
   }
+  auto oldWidth = _image != nullptr ? _image->width() : 0;
+  auto oldHeight = _image != nullptr ? _image->height() : 0;
   _image = std::move(value);
+  TilePerformanceLog::LogImageUpdate(name().c_str(), oldWidth, oldHeight,
+                                     _image != nullptr ? _image->width() : 0,
+                                     _image != nullptr ? _image->height() : 0);
   invalidateContent();
 }
 

@@ -200,6 +200,25 @@ void TilePerformanceLog::LogInvalidate(float zoomScale, bool cameraMoved, int di
       erasedCounts[1], erasedCounts[2], erasedCounts[3], stale);
 }
 
+void TilePerformanceLog::LogDirty(const char* name, int depth, const char* reason, float x, float y,
+                                  float width, float height) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[TileDirty] name=%s depth=%d reason=%s rect=%.0f,%.0f %.0fx%.0f",
+       name == nullptr ? "" : name, depth, reason == nullptr ? "" : reason, static_cast<double>(x),
+       static_cast<double>(y), static_cast<double>(width), static_cast<double>(height));
+}
+
+void TilePerformanceLog::LogImageUpdate(const char* name, int oldWidth, int oldHeight, int newWidth,
+                                        int newHeight) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[TileDirtyImage] name=%s old=%dx%d new=%dx%d", name == nullptr ? "" : name, oldWidth,
+       oldHeight, newWidth, newHeight);
+}
+
 void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
                                  uint32_t rtSwitches, double captureMs, bool base,
                                  bool readTileBackdrop, uint64_t draws, int atlasIndex) {
