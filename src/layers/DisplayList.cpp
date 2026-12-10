@@ -968,7 +968,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                         std::chrono::duration<double>(budgetSeconds));
   // A frame with nothing drawn is never cut short, or the same first block would never finish.
-  auto timeExpired = [&]() { return budgetSeconds > 0.0 && drawnCount > 0 && budget.expired(); };
+  auto refreshExpired = [&]() {
+    budget.expiredNow = budgetSeconds > 0.0 && drawnCount > 0 &&
+                        std::chrono::steady_clock::now() >= budget.deadline;
+  };
   // One capture transform cannot serve two raster scales, so a group holds the tasks of one scale.
   // While a budget is running, the tasks of one 2x2 block of cells form a group of their own, so the
   // frame can stop between blocks. Without one, every task of a scale shares a capture, which is what
@@ -1004,7 +1007,8 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     }
   }
   for (const auto& group : groups) {
-    if (timeExpired()) {
+    refreshExpired();
+    if (budget.expired()) {
       break;
     }
     // A tile drawn with borrowed caches has to be rasterized exactly this time, or it would borrow
@@ -1021,6 +1025,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
           captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale);
     }
     for (auto taskIndex : group.taskIndices) {
+      refreshExpired();
       const auto& task = tileTasks[taskIndex];
       int missingBackdrops = 0;
       auto hasContent = drawTileTask(task, crossPassCache.get(), &missingBackdrops);
