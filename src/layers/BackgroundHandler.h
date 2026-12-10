@@ -306,13 +306,13 @@ class BackgroundConsumer : public BackgroundHandler {
   // tile with a capture of its own.
   int missingCount = 0;
 
-  // Marks this consumer as the pass drawing into a tile, so it may cache the layer style sources
-  // it records in the map of its group.
-  void setTileSurface(Surface* surface) {
-    tileSurface = surface;
+  // Lets this consumer store the layer style sources it records in the map it draws with, so every
+  // other pass sharing that map reuses them. Only layers drawn straight into `surface` qualify.
+  void setStyleSourceSurface(Surface* surface) {
+    styleSourceSurface = surface;
   }
 
-  // A tile pass caches the sources it records in the map of its group, so the other tiles of the
+  // A pass that stores its layer style sources in the map of its group lets the other passes of the
   // group reuse them as they would reuse the ones recorded by a capture.
   bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
 
@@ -324,7 +324,7 @@ class BackgroundConsumer : public BackgroundHandler {
  private:
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
-  Surface* tileSurface = nullptr;
+  Surface* styleSourceSurface = nullptr;
   // Per-consumer read cursors: each (Layer, LayerStyle) entry list is consumed in dispatch order
   // through this map, so a shared snapshot map can be consumed by multiple consumers (e.g. one
   // per tile in tiled rendering) without cursors interfering.

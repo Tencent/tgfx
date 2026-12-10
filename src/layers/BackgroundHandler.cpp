@@ -515,7 +515,7 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
 }
 
 bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const {
-  if (styleSourceRects() == nullptr || canvas->getSurface() != tileSurface) {
+  if (styleSourceRects() == nullptr || canvas->getSurface() != styleSourceSurface) {
     return false;
   }
   // A layer under a perspective matrix is projected after its source is drawn, and a rasterized
@@ -534,7 +534,7 @@ const LayerStyleSource* BackgroundConsumer::cacheLayerStyleSource(
 }
 
 const std::vector<Rect>* BackgroundConsumer::styleSourceRects() const {
-  if (tileSurface == nullptr || snapshots == nullptr || snapshots->styleSourceRects.empty()) {
+  if (styleSourceSurface == nullptr || snapshots == nullptr || snapshots->styleSourceRects.empty()) {
     return nullptr;
   }
   return &snapshots->styleSourceRects;

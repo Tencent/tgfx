@@ -2146,7 +2146,8 @@ void DisplayList::resetCaches() {
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, BackgroundSnapshotMap* snapshots, bool tilePass,
+                                bool autoClear, BackgroundSnapshotMap* snapshots,
+                                bool storeStyleSources,
                                 int* missingBackdrops) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -2184,8 +2185,8 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   // passes, so sharing is gated on both.
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
-  if (tilePass) {
-    consumer.setTileSurface(surface);
+  if (storeStyleSources) {
+    consumer.setStyleSourceSurface(surface);
   }
   args.backgroundHandler = snapshots != nullptr ? &consumer : BackgroundHandler::NoOp();
   // The clear and the background color above must not count as content.
