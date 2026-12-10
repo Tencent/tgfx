@@ -45,6 +45,8 @@ struct TilePerfFrameInfo {
   int surfaceWidth = 0;
   int surfaceHeight = 0;
   int tileSize = 0;
+  int poolSize = 0;
+  int poolCapacity = 0;
   double captureMs = 0.0;
   double tilesMs = 0.0;
 };
@@ -187,6 +189,34 @@ class TilePerformanceLog {
    */
   static void LogBackdropMask(const char* name, int maskType, bool readable, float width,
                               float height);
+
+  /**
+   * Counts the tiles the pool evicted to make room for the current frame, so a tile that is built
+   * again and again can be told apart from one the dirty regions dropped.
+   * @param count the number of tiles handed out by the eviction.
+   */
+  static void CountEvicted(int count);
+
+  /**
+   * Appends a [TileInvalidate] line when the dirty regions of the frame reached the tile pool, so
+   * the reason a fallback level is rebuilt can be told from the counters: a patched fallback tile
+   * is rasterized again on the spot, an erased one is left to the next top-up.
+   * @param zoomScale the zoom scale the frame renders with.
+   * @param cameraMoved true when the zoom scale or the content offset differs from the last frame.
+   * @param dirtyRects the number of dirty regions the frame reported.
+   * @param dirtyWidth the width of their union, in screen pixels.
+   * @param dirtyHeight the height of their union, in screen pixels.
+   * @param currentCovers true when the tiles of the current scale cover the visible content.
+   * @param baseLevel the tree level of the current scale, i.e. the first index of the arrays.
+   * @param levelCount the number of fallback levels the frame keeps.
+   * @param patched the number of fallback tiles rewritten in place, per level from baseLevel.
+   * @param erased the number of fallback tiles dropped from the slot pool, per level from
+   * baseLevel.
+   * @param stale the number of dropped tiles whose scale is neither the current one nor a level.
+   */
+  static void LogInvalidate(float zoomScale, bool cameraMoved, int dirtyRects, float dirtyWidth,
+                            float dirtyHeight, bool currentCovers, int baseLevel, int levelCount,
+                            const int* patched, const int* erased, int stale);
 
   /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
