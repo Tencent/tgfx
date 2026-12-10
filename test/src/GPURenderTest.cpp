@@ -2463,8 +2463,10 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesColorAndCoverageProcessors) {
       proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
       /*numColorProcessors=*/0, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
 
-  EXPECT_FALSE(colorInfo.computeProgramKey() == coverageInfo.computeProgramKey());
-  EXPECT_TRUE(coverageInfo.computeProgramKey() == sameBoundaryInfo.computeProgramKey());
+  // computeProgramKey() is private; the diagnostic form carries the same cache identity as a
+  // comparable string, which is all the equality checks below need.
+  EXPECT_FALSE(colorInfo.diagnosticProgramKey() == coverageInfo.diagnosticProgramKey());
+  EXPECT_TRUE(coverageInfo.diagnosticProgramKey() == sameBoundaryInfo.diagnosticProgramKey());
 }
 
 TGFX_TEST(GPURenderTest, ProgramKeySeparatesComposeTreeShapes) {

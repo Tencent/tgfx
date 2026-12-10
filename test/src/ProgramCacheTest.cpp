@@ -82,7 +82,7 @@ TEST(ProgramCacheTest, DeviceLossDropsTheCachedProgramsAndFailures) {
   EXPECT_FALSE(cache.isProgramFailed(ProgramKeyOf(5)));
 }
 
-TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner) {
+TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner){TGFX_PRIVATE_ACCESS({
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -116,6 +116,7 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner) {
   EXPECT_TRUE(context->_atlasManager->atlases[0] == nullptr);
   EXPECT_TRUE(context->_atlasStrikeCache->strikes.empty());
   EXPECT_TRUE(context->pendingDrawingBuffers.empty());
+})
 }
 
 }  // namespace tgfx

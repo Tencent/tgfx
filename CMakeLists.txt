@@ -726,6 +726,10 @@ elseif (WIN32)
         list(APPEND TGFX_STATIC_LIBS ${D3D12_LIB})
         find_library(DXGI_LIB dxgi)
         list(APPEND TGFX_STATIC_LIBS ${DXGI_LIB})
+        # D3D12ShaderModule and D3D12MipmapGenerator compile HLSL and reflect cbuffer layouts at
+        # runtime, so the d3dcompiler import library stays linked on this backend.
+        find_library(D3DCOMPILER_LIB d3dcompiler)
+        list(APPEND TGFX_STATIC_LIBS ${D3DCOMPILER_LIB})
         find_library(DCOMP_LIB dcomp)
         if (NOT DCOMP_LIB)
             message(FATAL_ERROR "DirectComposition library dcomp was not found")
