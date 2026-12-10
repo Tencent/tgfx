@@ -155,6 +155,18 @@ class DrawTask {
     return _coversTiles;
   }
 
+  /**
+   * Returns true when the tiles must be rasterized with subtree caches of their own scale, so the
+   * frame may not borrow caches of other sizes for them.
+   */
+  bool requiresExactCaches() const {
+    return _requiresExactCaches;
+  }
+
+  void setRequiresExactCaches(bool requiresExactCaches) {
+    _requiresExactCaches = requiresExactCaches;
+  }
+
  private:
   // Hold strong references to tiles to ensure the pool doesn't evict them.
   std::vector<std::shared_ptr<Tile>> tiles = {};
@@ -163,6 +175,7 @@ class DrawTask {
   Rect _strictRect = {};
   bool _identityScale = true;
   bool _coversTiles = false;
+  bool _requiresExactCaches = false;
   float _rasterScale = 0.0f;
 
   bool ComputeCoversTiles(int tileSize, const Rect& drawRect) const {
@@ -1038,7 +1051,14 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     if (timeExpired()) {
       break;
     }
-    tileBudget = budgetSeconds > 0.0 ? &budget : nullptr;
+    // A tile drawn with borrowed caches has to be rasterized exactly this time, or it would borrow
+    // again on every following frame and never show what its own scale needs.
+    const bool mayBorrow =
+        budgetSeconds > 0.0 && std::none_of(group.taskIndices.begin(), group.taskIndices.end(),
+                                            [&](size_t index) {
+                                              return tileTasks[index].requiresExactCaches();
+                                            });
+    tileBudget = mayBorrow ? &budget : nullptr;
     std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
     if (hasBackgroundStyle) {
       snapshots = captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale,
@@ -1085,7 +1105,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       for (auto taskIndex : group.taskIndices) {
         const auto& task = tileTasks[taskIndex];
         for (const auto& tile : task.getTiles()) {
-          deferTilePatch(tile, task.rasterScale());
+          deferTilePatch(tile, task.rasterScale(), true);
         }
       }
     }
@@ -1106,7 +1126,7 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
       // A patch keeps its tiles: they already hold content, so the cell shows it until the patch is
       // drawn.
       for (const auto& tile : task.getTiles()) {
-        deferTilePatch(tile, task.rasterScale());
+        deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
       }
       continue;
     }
@@ -1120,14 +1140,16 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
   }
 }
 
-void DisplayList::deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale) {
-  for (const auto& patch : deferredPatches) {
-    if (patch.first == tile) {
+void DisplayList::deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale,
+                                 bool requiresExactCaches) {
+  for (auto& patch : deferredPatches) {
+    if (patch.tile == tile) {
       ++tileBackdropProbe.dupPatches;
+      patch.requiresExactCaches = patch.requiresExactCaches || requiresExactCaches;
       return;
     }
   }
-  deferredPatches.emplace_back(tile, rasterScale);
+  deferredPatches.push_back({tile, rasterScale, requiresExactCaches});
 }
 
 void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
@@ -1135,23 +1157,26 @@ void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
   deferredPatches.clear();
   for (auto& patch : patches) {
     // A tile recycled since then, for a zoom change or an eviction, has no outdated content left.
-    if (tilePool->find({patch.first->tileX, patch.first->tileY, patch.second}) != patch.first) {
+    if (tilePool->find({patch.tile->tileX, patch.tile->tileY, patch.rasterScale}) != patch.tile) {
       continue;
     }
     // A task that redraws the whole tile replaces its content, so the patch would only redraw it a
-    // second time.
+    // second time. The redraw still has to meet the exact-cache requirement of the patch.
     auto redrawn = false;
-    for (const auto& task : *tileTasks) {
+    for (auto& task : *tileTasks) {
       if (!task.coversTiles()) {
         continue;
       }
       for (const auto& tile : task.getTiles()) {
-        if (tile == patch.first) {
+        if (tile == patch.tile) {
           redrawn = true;
           break;
         }
       }
       if (redrawn) {
+        if (patch.requiresExactCaches) {
+          task.setRequiresExactCaches(true);
+        }
         break;
       }
     }
@@ -1159,7 +1184,8 @@ void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
       ++tileBackdropProbe.dupPatches;
       continue;
     }
-    tileTasks->emplace_back(patch.first, _tileSize, patch.second);
+    tileTasks->emplace_back(patch.tile, _tileSize, patch.rasterScale);
+    tileTasks->back().setRequiresExactCaches(patch.requiresExactCaches);
     // The task now owns a tile the pool lists, so a full redraw of it replaces the stale content.
     tileTasks->back().getTiles().front()->rasterized = true;
   }
