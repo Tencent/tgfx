@@ -499,6 +499,10 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
 
 ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
                                               std::string debugName) {
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("an implicit-lod texture read belongs to the fragment stage");
+    return INVALID_VALUE_ID;
+  }
   if (!CheckVisible(sampler, "texture read sampler") ||
       !CheckVisible(coordinate, "texture read coordinate")) {
     return INVALID_VALUE_ID;
@@ -848,6 +852,27 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
   }
   IRStatement statement = {};
   statement.kind = IRStatementKind::Discard;
+  statement.src = condition;
+  ir.StatementsOf(currentStage).push_back(std::move(statement));
+}
+
+void ProgramIRBuilder::CreateDiscardWhen(ValueID condition) {
+  if (Failed()) {
+    return;
+  }
+  if (!CheckVisible(condition, "conditional discard test")) {
+    return;
+  }
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("a conditional discard belongs to the fragment stage");
+    return;
+  }
+  if (ir.values[condition].type != SLType::Float) {
+    MarkFailed("a conditional discard test must be one float value");
+    return;
+  }
+  IRStatement statement = {};
+  statement.kind = IRStatementKind::DiscardWhen;
   statement.src = condition;
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }

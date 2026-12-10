@@ -176,28 +176,16 @@ struct ExpressionPrinter {
     // component concatenation (vec4(a, a), a: vec2), which that spelling cannot express. MSL
     // accepts float4(float2) by zero-filling, so the wrong spelling would not even fail to compile
     // there.
-    const bool scalarBroadcast = sameArgument && arguments[0] != INVALID_VALUE_ID &&
-                                 arguments[0] < program.values.size() &&
-                                 TypeWidth(program.values[arguments[0]].type) == 1;
+    const size_t dimension = SLTypeInfoOf(expr.type).dimension;
+    const bool scalarBroadcast =
+        sameArgument && arguments[0] != INVALID_VALUE_ID && arguments[0] < program.values.size() &&
+        TypeWidth(program.values[arguments[0]].type) == 1 && dimension == 0;
     out->append(typeName);
     out->append("(");
-    const size_t dimension = SLTypeInfoOf(expr.type).dimension;
-    if (language == ShaderLibraryLanguage::HLSL && dimension != 0 && !sameArgument &&
-        arguments.size() == dimension * dimension) {
-      // HLSL fills a matrix row by row while GLSL fills it column by column. Writing the transpose
-      // keeps m[i] (a row in HLSL, a column in GLSL) reading the same components and matches the
-      // operand order the binary path's mul() already relies on.
-      for (size_t row = 0; row < dimension; ++row) {
-        for (size_t column = 0; column < dimension; ++column) {
-          if (row != 0 || column != 0) {
-            out->append(", ");
-          }
-          if (!append(arguments[column * dimension + row])) {
-            return false;
-          }
-        }
-      }
-    } else if (scalarBroadcast && language != ShaderLibraryLanguage::HLSL) {
+    // HLSL fills a matrix row by row, so the IR's column order builds the transpose. That is the
+    // orientation row_major uniforms and mul(vector, matrix) already consume; a second transpose
+    // here would turn every non-symmetric matrix product into G^T * v.
+    if (scalarBroadcast && language != ShaderLibraryLanguage::HLSL) {
       if (!append(arguments[0])) {
         return false;
       }
@@ -228,10 +216,12 @@ struct ExpressionPrinter {
     // mul(). The operand order matches the SPIRV-Cross spelling (row-major matrix, vector
     // first): the two forms are mathematically equal but compile to different FMA groupings, so
     // only the same order reproduces the reference route's pixels bit for bit.
+    const auto leftType = program.values[data.args[0]].type;
+    const auto rightType = program.values[data.args[1]].type;
     const bool matrixProduct = data.op == IRBinaryOp::Mul &&
                                language == ShaderLibraryLanguage::HLSL &&
-                               (IsMatrix(program.values[data.args[0]].type) ||
-                                IsMatrix(program.values[data.args[1]].type));
+                               (IsMatrix(leftType) || IsMatrix(rightType)) &&
+                               TypeWidth(leftType) > 1 && TypeWidth(rightType) > 1;
     const char* symbol = nullptr;
     switch (data.op) {
       case IRBinaryOp::Add:

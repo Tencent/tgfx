@@ -69,6 +69,11 @@ class StageBodyWriter {
             return false;
           }
           break;
+        case BodyItemKind::DiscardWhen:
+          if (!writeDiscardWhen(item.statement)) {
+            return false;
+          }
+          break;
         case BodyItemKind::LoopBegin:
           if (!writeLoopBegin(item.statement)) {
             return false;
@@ -225,6 +230,24 @@ class StageBodyWriter {
     out->append(dialect.indent);
     out->append("if (discardSource.r <= 0.0 && discardSource.g <= 0.0 && ");
     out->append("discardSource.b <= 0.0) {\n");
+    out->append(dialect.indent);
+    out->append(dialect.indent);
+    out->append(dialect.discardStatement);
+    out->append("\n");
+    out->append(dialect.indent);
+    out->append("}\n");
+    return true;
+  }
+
+  bool writeDiscardWhen(const IRStatement& statement) {
+    // A scalar geometric test reads its source once, so it expands in place and needs no pinned
+    // local. The retired text route discarded the convex side of the Loop-Blinn curve here.
+    out->append(dialect.indent);
+    out->append("if (");
+    if (!appendValue(statement.src)) {
+      return fail("the conditional discard test");
+    }
+    out->append(" > 0.0) {\n");
     out->append(dialect.indent);
     out->append(dialect.indent);
     out->append(dialect.discardStatement);

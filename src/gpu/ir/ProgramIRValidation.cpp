@@ -35,6 +35,33 @@ bool IsShellSpellable(SLType type) {
   return type != SLType::Void;
 }
 
+bool IsMatrixType(SLType type) {
+  return type == SLType::Float2x2 || type == SLType::Float3x3 || type == SLType::Float4x4;
+}
+
+bool IsIntegerType(SLType type) {
+  return type == SLType::Int || type == SLType::Int2 || type == SLType::Int3 ||
+         type == SLType::Int4;
+}
+
+// The common IR is accepted by every backend only for the types they all lower. Half values and
+// integer vectors have text spellings, but the SPIR-V route has no type for them, so a program
+// carrying one would build on OpenGL and fail on Vulkan.
+bool IsPortableValueType(SLType type) {
+  switch (type) {
+    case SLType::Half:
+    case SLType::Half2:
+    case SLType::Half3:
+    case SLType::Half4:
+    case SLType::Int2:
+    case SLType::Int3:
+    case SLType::Int4:
+      return false;
+    default:
+      return true;
+  }
+}
+
 bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
   // Every declaration the shells print must carry a type they can spell. A shell used to fall back
   // to a vec4 when a spelling was missing, which produced a shader compiled against a type the
@@ -44,10 +71,22 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       *error = "attribute '" + attribute.name + "' has no type a stage shell can spell";
       return false;
     }
+    if (IsMatrixType(attribute.type)) {
+      *error = "attribute '" + attribute.name + "' cannot carry a matrix";
+      return false;
+    }
   }
   for (const auto& varying : interface.varyings) {
     if (!IsShellSpellable(varying.type)) {
       *error = "varying '" + varying.name + "' has no type a stage shell can spell";
+      return false;
+    }
+    if (IsMatrixType(varying.type)) {
+      *error = "varying '" + varying.name + "' cannot carry a matrix";
+      return false;
+    }
+    if (IsIntegerType(varying.type) && !varying.flat) {
+      *error = "varying '" + varying.name + "' carries an integer and must be flat";
       return false;
     }
   }
@@ -69,6 +108,14 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
   for (const auto& uniform : interface.uniforms) {
     if (!IsShellSpellable(uniform.type)) {
       *error = "uniform '" + uniform.name + "' has no type a stage shell can spell";
+      return false;
+    }
+    if (uniform.type == SLType::Float2x2) {
+      // CPU std140 gives every mat2 column a 16-byte stride (32 bytes total), while MSL and WGSL
+      // use the native 8-byte column stride (16 bytes total), so the second column and every
+      // member after it read from different offsets.
+      *error = "uniform '" + uniform.name +
+               "' is a mat2 whose std140 layout differs from Metal and WebGPU";
       return false;
     }
     if (uniform.type == SLType::Float3 || uniform.type == SLType::Int3) {
@@ -108,6 +155,18 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
                "' uses an element type whose stride differs on Metal and WebGPU";
       return false;
     }
+  }
+  return true;
+}
+
+bool ValidateValueTypes(const ProgramIR& program, std::string* error) {
+  for (const auto& value : program.values) {
+    if (IsPortableValueType(value.type)) {
+      continue;
+    }
+    *error = "value '" + (value.debugName.empty() ? std::to_string(value.id) : value.debugName) +
+             "' uses " + SLTypeName(value.type) + ", which the backends do not all lower";
+    return false;
   }
   return true;
 }
@@ -230,6 +289,9 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     return false;
   }
   if (!ValidateInterface(program.interface, error)) {
+    return false;
+  }
+  if (!ValidateValueTypes(program, error)) {
     return false;
   }
   return ValidateLoopHeaders(program, error);

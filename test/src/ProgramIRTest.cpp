@@ -1309,6 +1309,144 @@ TEST(ProgramIRTest, RejectsADiscardWithANarrowCondition) {
   EXPECT_NE(builder.Failure().find("three or four component"), std::string::npos);
 }
 
+TEST(ProgramIRTest, RecordsAndPrintsAConditionalDiscard) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto test = builder.CreateConstant(1.0f);
+  builder.CreateDiscardWhen(test);
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  const auto zero = builder.CreateConstant(0.0f);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  ASSERT_FALSE(builder.Failed());
+
+  std::string error = {};
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  const auto body = PrintFragmentBody(builder.IR());
+  EXPECT_NE(body.find("if (1.0 > 0.0) {\n"), std::string::npos) << body;
+  EXPECT_NE(body.find("discard;"), std::string::npos) << body;
+}
+
+TEST(ProgramIRTest, RejectsAConditionalDiscardInTheVertexStage) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  builder.CreateDiscardWhen(builder.CreateConstant(1.0f));
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAConditionalDiscardWithoutAScalarTest) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.CreateDiscardWhen(builder.CreateConstruct(SLType::Float2, {one, one}));
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("one float value"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsASingleScalarMatrixConstructor) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto matrix = builder.CreateConstruct(SLType::Float3x3, {one});
+
+  EXPECT_EQ(matrix, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("columns or one scalar per component"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAMixedMatrixConstructor) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto column =
+      builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "column");
+  const auto matrix = builder.CreateConstruct(SLType::Float3x3, {one, column, column});
+
+  EXPECT_EQ(matrix, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("columns or one scalar per component"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsMatrixDivision) {
+  ProgramIRBuilder builder = {};
+  const auto matrix =
+      builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local, "matrix");
+  const auto result = builder.CreateBinary(IRBinaryOp::Div, matrix, builder.CreateConstant(2.0f));
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("matrix takes no division"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsAnImplicitLodTextureReadInTheVertexStage) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto coordinate =
+      builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "coordinate");
+  const auto sample = builder.CreateTextureSample(sampler, coordinate);
+
+  EXPECT_EQ(sample, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
+  const auto makeOutput = [](ProgramIRBuilder* builder) {
+    const auto zero = builder->CreateConstant(0.0f);
+    const auto output =
+        builder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+    builder->MarkStageRole(output, IRStageRole::FragmentOutput);
+    builder->StoreOutput(output,
+                         builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  };
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddAttribute({"matrix", SLType::Float3x3, Precision::High, 0});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddVarying({"matrix", SLType::Float3x3, Precision::High, 0, false});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddVarying({"index", SLType::Int, Precision::High, 0, false});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("must be flat"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddUniform({"matrix", SLType::Float2x2, Precision::High, ShaderStage::Fragment, 1});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("std140 layout differs"), std::string::npos) << error;
+  }
+}
+
+TEST(ProgramIRTest, RejectsValueTypesTheBackendsDoNotAllLower) {
+  for (const auto type : {SLType::Half2, SLType::Int2, SLType::Int3, SLType::Int4}) {
+    ProgramIRBuilder builder = {};
+    builder.CreateValue(type, Precision::High, IRValueKind::Local, "unsupported");
+    const auto zero = builder.CreateConstant(0.0f);
+    const auto output =
+        builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+    builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+    builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type);
+    EXPECT_NE(error.find("backends do not all lower"), std::string::npos) << error;
+  }
+}
+
 TEST(ProgramIRTest, StopsWritingAfterAFailure) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);

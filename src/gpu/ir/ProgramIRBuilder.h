@@ -168,6 +168,9 @@ class ProgramIRBuilder {
 
   void CreateDiscard(ValueID condition);
 
+  /// Kills the fragment when the scalar test reads greater than zero.
+  void CreateDiscardWhen(ValueID condition);
+
   void StoreVarying(LValue dst, ValueID src);
 
   const ProgramIR& IR() const {

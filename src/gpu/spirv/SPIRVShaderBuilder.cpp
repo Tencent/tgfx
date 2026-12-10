@@ -481,10 +481,6 @@ uint32_t SPIRVShaderBuilder::EnsureSamplerVariable(const ProgramIR& program, con
 
 uint32_t SPIRVShaderBuilder::LoadSampler(const ProgramIR& program, ValueID sampler,
                                          std::string* error) {
-  const auto found = samplerValues.find(sampler);
-  if (found != samplerValues.end()) {
-    return found->second;
-  }
   if (sampler == INVALID_VALUE_ID || sampler >= program.values.size()) {
     Fail(error, "the sampler has an invalid value");
     return 0;
@@ -508,10 +504,12 @@ uint32_t SPIRVShaderBuilder::LoadSampler(const ProgramIR& program, ValueID sampl
   if (sampledType == 0) {
     return 0;
   }
+  // Never cache the loaded sampled image: an id minted in a loop body does not dominate a later
+  // read outside that loop. The descriptor variable is module scope, so a fresh load is always
+  // valid here.
   writer.Sink(&writer.func);
   const auto loadId = writer.NewId();
   writer.Inst(spirv::kOpLoad, {sampledType, loadId, variableId});
-  samplerValues[sampler] = loadId;
   return loadId;
 }
 
@@ -1007,6 +1005,37 @@ bool SPIRVShaderBuilder::EmitDiscard(const ProgramIR& program, ValueID condition
   return true;
 }
 
+bool SPIRVShaderBuilder::EmitDiscardWhen(const ProgramIR& program, ValueID condition,
+                                         std::string* error) {
+  if (!begun) {
+    return Fail(error, "the SPIR-V shader builder has not begun");
+  }
+  if (stage != ShaderStage::Fragment) {
+    return Fail(error, "a conditional discard is only valid in a fragment shader");
+  }
+  if (condition == INVALID_VALUE_ID || condition >= program.values.size() ||
+      program.values[condition].type != SLType::Float) {
+    return Fail(error, "a conditional discard test must be one float value");
+  }
+  const auto test = EmitValueAsValue(program, condition, error);
+  const auto boolType = BoolTypeId(error);
+  const auto zero = FloatConstantId(0.0f, error);
+  if (test == 0 || boolType == 0 || zero == 0) {
+    return false;
+  }
+  writer.Sink(&writer.func);
+  const auto kill = writer.NewId();
+  writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, kill, test, zero});
+  const auto killLabel = writer.NewId();
+  const auto mergeLabel = writer.NewId();
+  writer.Inst(spirv::kOpSelectionMerge, {mergeLabel, 0});
+  writer.Inst(spirv::kOpBranchConditional, {kill, killLabel, mergeLabel});
+  writer.Inst(spirv::kOpLabel, {killLabel});
+  writer.Inst(spirv::kOpKill);
+  writer.Inst(spirv::kOpLabel, {mergeLabel});
+  return true;
+}
+
 uint32_t SPIRVShaderBuilder::SplatScalar(uint32_t scalar, SLType type, std::string* error) {
   const auto vectorType = TypeId(type, error);
   if (vectorType == 0) {
@@ -1166,8 +1195,10 @@ struct SPIRVPayloadEmitter {
     if (memberId == 0 || elementType == 0 || elementPointer == 0) {
       return 0;
     }
-    uint32_t indexId = 0;
-    if (!self->EmitValue(program, data.args[1], &indexId, error)) {
+    // The index is an integer value, never a pointer: a loop counter is a Function-storage local,
+    // so EmitValue would hand OpAccessChain its variable id instead of an OpLoad result.
+    const auto indexId = self->EmitValueAsValue(program, data.args[1], error);
+    if (indexId == 0) {
       return 0;
     }
     self->writer.Sink(&self->writer.func);

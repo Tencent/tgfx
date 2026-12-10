@@ -122,6 +122,83 @@ bool FindInstructionOperands(const std::vector<uint32_t>& words, uint16_t opcode
   return false;
 }
 
+// The operands of every instruction with the given opcode, each past its result type and result id.
+std::vector<std::vector<uint32_t>> FindAllInstructionOperands(const std::vector<uint32_t>& words,
+                                                              uint16_t opcode) {
+  std::vector<std::vector<uint32_t>> all = {};
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if ((instruction & 0xFFFFu) == opcode) {
+      all.emplace_back(words.begin() + static_cast<std::ptrdiff_t>(index) + 3,
+                       words.begin() + static_cast<std::ptrdiff_t>(index + wordCount));
+    }
+    index += wordCount;
+  }
+  return all;
+}
+
+// Whether an id is the result of an instruction with the given opcode. The result id is the second
+// operand for the opcodes these tests inspect (OpLoad, OpVariable and OpAccessChain).
+bool IsResultOfOpcode(const std::vector<uint32_t>& words, uint32_t id, uint16_t opcode) {
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if ((instruction & 0xFFFFu) == opcode && wordCount >= 3 && words[index + 2] == id) {
+      return true;
+    }
+    index += wordCount;
+  }
+  return false;
+}
+
+bool EmitFragmentStatements(SPIRVShaderBuilder* builder, const ProgramIR& program,
+                            std::string* error) {
+  for (const auto& statement : program.fragmentStatements) {
+    switch (statement.kind) {
+      case IRStatementKind::Assign:
+        if (!builder->Assign(program, statement.dst, statement.src, error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::StoreOutput:
+        if (!builder->StoreOutput(program, statement.dst.base, statement.src, error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::Discard:
+        if (!builder->EmitDiscard(program, statement.src, error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::DiscardWhen:
+        if (!builder->EmitDiscardWhen(program, statement.src, error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::ForLoopBegin:
+        if (!builder->BeginForLoop(program, statement, error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::ForLoopEnd:
+        if (!builder->EndForLoop(error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::StoreVarying:
+        return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 TEST(SPIRVShaderBuilderTest, EmitsConstantsConstructAndStore) {
@@ -366,6 +443,106 @@ TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpTypeArray));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpAccessChain));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
+}
+
+TEST(SPIRVShaderBuilderTest, LoadsADynamicArrayIndexBeforeTheAccessChain) {
+  ProgramIRBuilder program = {};
+  const auto kernel =
+      program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
+  const auto zero = program.CreateConstant(0.0f);
+  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    const auto element = program.Index(kernel, loop.counter());
+    ASSERT_NE(element, INVALID_VALUE_ID);
+    program.Assign({sum}, element);
+  }
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(output, IRStageRole::FragmentOutput);
+  program.StoreOutput(output, sum);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  std::vector<uint32_t> operands = {};
+  ASSERT_TRUE(FindInstructionOperands(words, spirv::kOpAccessChain, &operands));
+  ASSERT_FALSE(operands.empty());
+  EXPECT_TRUE(IsResultOfOpcode(words, operands.back(), spirv::kOpLoad))
+      << "the loop counter must be loaded to an integer value before OpAccessChain";
+}
+
+TEST(SPIRVShaderBuilderTest, ReloadsASamplerAfterItsLoop) {
+  ProgramIRBuilder program = {};
+  const auto sampler = program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
+  const auto zero = program.CreateConstant(0.0f);
+  const auto coord = program.CreateConstruct(SLType::Float2, {zero, zero});
+  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(1), program.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    const auto sample = program.CreateTextureSample(sampler, coord, "loopSample");
+    ASSERT_NE(sample, INVALID_VALUE_ID);
+    program.Assign({sum}, sample);
+  }
+  const auto after = program.CreateTextureSample(sampler, coord, "afterSample");
+  ASSERT_NE(after, INVALID_VALUE_ID);
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(output, IRStageRole::FragmentOutput);
+  program.StoreOutput(output, after);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  const auto samples = FindAllInstructionOperands(words, spirv::kOpImageSampleImplicitLod);
+  ASSERT_EQ(samples.size(), 2u);
+  ASSERT_FALSE(samples[0].empty());
+  ASSERT_FALSE(samples[1].empty());
+  EXPECT_NE(samples[0][0], samples[1][0])
+      << "the read after the loop must not reuse a sampled-image load minted inside it";
+  EXPECT_TRUE(IsResultOfOpcode(words, samples[0][0], spirv::kOpLoad));
+  EXPECT_TRUE(IsResultOfOpcode(words, samples[1][0], spirv::kOpLoad));
+}
+
+TEST(SPIRVShaderBuilderTest, EmitsAConditionalDiscard) {
+  ProgramIRBuilder program = {};
+  program.CreateDiscardWhen(program.CreateConstant(1.0f));
+  const auto zero = program.CreateConstant(0.0f);
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(output, IRStageRole::FragmentOutput);
+  program.StoreOutput(output, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdGreaterThan));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpSelectionMerge));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpKill));
 }
 
 // An import whose module the bundle never carried used to declare the function anyway, so the

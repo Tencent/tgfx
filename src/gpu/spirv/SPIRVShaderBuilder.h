@@ -75,6 +75,10 @@ class SPIRVShaderBuilder {
   /// channels are compared one by one and anded before the conditional OpKill.
   bool EmitDiscard(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
 
+  /// Emits a scalar greater-than-zero test followed by the conditional OpKill the Loop-Blinn
+  /// stencil pass needs.
+  bool EmitDiscardWhen(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
+
   /// Imports a bundle function and returns its module-local id. The declaration is appended after
   /// the main function in Finish so a function is never declared inside another function.
   uint32_t ImportFunction(const OperatorDesc& desc, const OperatorArtifact& artifact,
@@ -169,7 +173,6 @@ class SPIRVShaderBuilder {
   uint32_t uniformBlockVariableId = 0;
   bool uniformBlockDeclared = false;
   bool linkageCapabilityAdded = false;
-  std::unordered_map<uint32_t, uint32_t> samplerValues = {};
   std::unordered_map<ValueID, uint32_t> samplerVariables = {};
   /// The SPIR-V ids passed as linked-call arguments that are already pointers (the sampler
   /// descriptor variables): EmitFunctionCall forwards them instead of staging them into a

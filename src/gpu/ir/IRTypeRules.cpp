@@ -142,6 +142,9 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
     *result = SLType::Int;
     return true;
   }
+  if (op == IRBinaryOp::Div && (MatrixDimensionOf(left) != 0 || MatrixDimensionOf(right) != 0)) {
+    return Fail(error, "a matrix takes no division");
+  }
   if (op == IRBinaryOp::Min || op == IRBinaryOp::Max) {
     if (left != right) {
       return Fail(error, "operand 1 of a min or max is " + NumberOf(right) + ", expected " +
@@ -236,6 +239,23 @@ bool TypeCheckConstruct(SLType target, const std::vector<SLType>& operands, std:
     if (TypeWidth(operands[index]) == 0) {
       return Fail(error, "operand " + std::to_string(index) + " of the constructor has no number");
     }
+  }
+  const auto dimension = MatrixDimensionOf(target);
+  if (dimension != 0) {
+    // A matrix has two portable spellings only: one scalar per component, or one vector per
+    // column. A single scalar means a diagonal matrix in GLSL but is not a matrix constructor the
+    // other backends agree on, and mixing the two forms leaves the column boundaries to each
+    // backend's own rules.
+    bool scalarForm = operands.size() == dimension * dimension;
+    bool columnForm = operands.size() == dimension;
+    for (const auto operand : operands) {
+      scalarForm = scalarForm && TypeWidth(operand) == 1;
+      columnForm = columnForm && SLTypeComponentCount(operand) == dimension;
+    }
+    if (!scalarForm && !columnForm) {
+      return Fail(error, "a matrix constructor takes its columns or one scalar per component");
+    }
+    return true;
   }
   if (operands.size() == 1 && TypeWidth(operands[0]) == 1) {
     return true;

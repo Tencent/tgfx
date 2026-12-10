@@ -91,7 +91,7 @@ TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {
       "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16, 2.0)");
 }
 
-TEST(ExprPrinterTest, TransposesAMatrixConstructForHlslOnly) {
+TEST(ExprPrinterTest, PrintsAMatrixConstructInIrOrderForEveryLanguage) {
   ProgramIRBuilder builder = {};
   std::vector<ValueID> arguments = {};
   for (int index = 1; index <= 9; ++index) {
@@ -115,8 +115,51 @@ TEST(ExprPrinterTest, TransposesAMatrixConstructForHlslOnly) {
   error.clear();
   ASSERT_TRUE(AppendAnchoredExpression(builder, target, &hlsl, &error, ShaderLibraryLanguage::HLSL))
       << error;
-  // HLSL fills it row by row: storing the transpose keeps m[i] reading the same components.
-  EXPECT_NE(hlsl.find("float3x3(1.0, 4.0, 7.0, 2.0, 5.0, 8.0, 3.0, 6.0, 9.0)"), std::string::npos);
+  // HLSL fills it row by row, so the same order builds the transpose that mul(vector, matrix)
+  // consumes. A second transpose here would produce G^T * v for every non-symmetric matrix.
+  EXPECT_NE(hlsl.find("float3x3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)"), std::string::npos);
+}
+
+// Repeated scalar operands are a component-wise matrix construct, never the one-operand scalar
+// broadcast: GLSL would read that spelling as a diagonal matrix while SPIR-V builds every
+// component from the scalar.
+TEST(ExprPrinterTest, PrintsEveryScalarOperandOfAMatrixConstruct) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto matrix =
+      builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  ASSERT_NE(matrix, INVALID_VALUE_ID);
+  const auto target =
+      builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local, "matrix");
+  builder.Assign({target}, matrix);
+  ASSERT_FALSE(builder.Failed());
+
+  std::string expression = {};
+  std::string error = {};
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &expression, &error)) << error;
+  EXPECT_EQ(expression, "mat3(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)");
+}
+
+// HLSL spells only a matrix product with two non-scalar operands as mul(); a scalar factor keeps
+// the ordinary multiplication operator.
+TEST(ExprPrinterTest, KeepsScalarMatrixProductsAsMultiplicationInHlsl) {
+  ProgramIRBuilder builder = {};
+  const auto matrix =
+      builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local, "matrix");
+  const auto scale = builder.CreateConstant(2.0f);
+  const auto product = builder.CreateBinary(IRBinaryOp::Mul, matrix, scale);
+  ASSERT_NE(product, INVALID_VALUE_ID);
+  const auto target =
+      builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local, "product");
+  builder.Assign({target}, product);
+  ASSERT_FALSE(builder.Failed());
+
+  std::string expression = {};
+  std::string error = {};
+  ASSERT_TRUE(
+      AppendAnchoredExpression(builder, target, &expression, &error, ShaderLibraryLanguage::HLSL))
+      << error;
+  EXPECT_EQ(expression, "(matrix * 2.0)");
 }
 
 // A repeated vector operand is component concatenation (vec4(a, a), a: vec2), not a broadcast:

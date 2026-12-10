@@ -63,8 +63,11 @@ TEST(HlslShellTest, PrintsTheVertexShell) {
   const auto inputs = MakeInputs(&interface, ShaderStage::Vertex, "  return float4(1.0);\n");
   const auto text = HLSLPrinter::PrintStage(HLSLPrinter::Dialect(), inputs);
   ASSERT_FALSE(text.empty());
-  EXPECT_NE(text.find("row_major float3x3 ub_Matrix"), std::string::npos);
+  EXPECT_NE(text.find("row_major float3x3 ub_Matrix : packoffset("), std::string::npos);
   EXPECT_NE(text.find("float3x3 Matrix = ub_Matrix;"), std::string::npos);
+  // The positive assertion above is a substring of the row-major spelling, so only this negative
+  // assertion pins the contract its comment states.
+  EXPECT_EQ(text.find("row_major float3x3 Matrix"), std::string::npos);
 }
 
 }  // namespace tgfx

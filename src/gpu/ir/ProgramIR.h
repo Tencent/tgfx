@@ -306,6 +306,8 @@ enum class IRStatementKind : uint8_t {
   /// Discard: src holds the premultiplied source; a fully transparent one (rgb all <= 0) kills
   /// the pixel, matching the text route's zero-coverage early-out.
   Discard,
+  /// DiscardWhen: src is one float; a value greater than zero kills the pixel.
+  DiscardWhen,
   StoreVarying,
   ForLoopBegin,
   ForLoopEnd,

@@ -410,6 +410,9 @@ class ShaderCtx {
   /// leaves the destination untouched.
   void discard(Value<Float4> coverage) const;
 
+  /// Kills the fragment when the geometric test reads greater than zero.
+  void discardWhen(Value<Float1> test) const;
+
   /// The destination copy an advanced blend reads. A draw whose mode needs none carries no handle,
   /// so hasDestination() answers first.
   bool hasDestination() const {

@@ -76,6 +76,11 @@ bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statem
           return false;
         }
         break;
+      case IRStatementKind::DiscardWhen:
+        if (!builder->EmitDiscardWhen(program, statement.src, error)) {
+          return false;
+        }
+        break;
     }
   }
   *words = builder->Finish(error);

@@ -274,6 +274,17 @@ void ShaderCtx::discard(Value<Float4> coverage) const {
   ir->CreateDiscard(ValueAccess::Id(coverage));
 }
 
+void ShaderCtx::discardWhen(Value<Float1> test) const {
+  if (ir == nullptr) {
+    return;
+  }
+  if (!test.valid()) {
+    ir->ReportMissing("conditional discard test");
+    return;
+  }
+  ir->CreateDiscardWhen(ValueAccess::Id(test));
+}
+
 Value<Float4> ShaderCtx::sampleDestination(Value<Float2> coord) const {
   if (ir == nullptr || !destinationSampler.isValid()) {
     if (ir != nullptr) {
