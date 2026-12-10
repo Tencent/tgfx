@@ -192,19 +192,47 @@ std::vector<Instruction> Parse(const std::vector<uint32_t>& words) {
   return instructions;
 }
 
-// The NUL-terminated literal string starting at an operand word.
-std::string LiteralStringAt(const std::vector<uint32_t>& words, size_t operandOffset) {
-  std::string text = {};
-  for (size_t i = operandOffset; i < words.size(); ++i) {
+// The NUL-terminated literal string in one instruction's operand range. A string that runs past the
+// instruction or carries no terminator is malformed SPIR-V, not a name to recover from later words.
+bool LiteralStringAt(const std::vector<uint32_t>& words, size_t begin, size_t end,
+                     std::string* text) {
+  text->clear();
+  if (begin >= end || end > words.size()) {
+    return false;
+  }
+  for (size_t index = begin; index < end; ++index) {
     for (int shift = 0; shift < 4; ++shift) {
-      const char c = static_cast<char>((words[i] >> (shift * 8)) & 0xFFu);
+      const char c = static_cast<char>((words[index] >> (shift * 8)) & 0xFFu);
       if (c == '\0') {
-        return text;
+        return true;
       }
-      text += c;
+      text->push_back(c);
     }
   }
-  return text;
+  return false;
+}
+
+// The minimum instruction word count each reflected type opcode carries, including its first
+// instruction word. Every operand access below is guarded by this table.
+size_t MinimumTypeWordCount(uint16_t opcode) {
+  switch (opcode) {
+    case kOpTypeInt:
+      return 4;
+    case kOpTypeFloat:
+      return 3;
+    case kOpTypeVector:
+    case kOpTypeMatrix:
+    case kOpTypeArray:
+    case kOpTypePointer:
+      return 4;
+    case kOpTypeImage:
+      return 9;
+    case kOpTypeSampledImage:
+    case kOpTypeFunction:
+      return 3;
+    default:
+      return 0;
+  }
 }
 
 std::vector<uint32_t> EncodeStringWords(const std::string& text) {
@@ -470,6 +498,10 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
     if (opcode == kOpTypeInt || opcode == kOpTypeFloat || opcode == kOpTypeVector ||
         opcode == kOpTypeMatrix || opcode == kOpTypeImage || opcode == kOpTypeSampledImage ||
         opcode == kOpTypeArray || opcode == kOpTypePointer || opcode == kOpTypeFunction) {
+      if (instruction.wordCount < MinimumTypeWordCount(opcode)) {
+        *error = "a type instruction is truncated and declares too few operands";
+        return {};
+      }
       TypeInfo info = {};
       info.opcode = opcode;
       for (uint32_t word = 1; word < instruction.wordCount; ++word) {
@@ -478,7 +510,13 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
       types[info.operands[0]] = std::move(info);
     } else if (opcode == kOpDecorate && instruction.wordCount >= 4 &&
                words[instruction.offset + 2] == kDecorationLinkageAttributes) {
-      if (LiteralStringAt(words, instruction.offset + 3) == functionName) {
+      std::string decoration = {};
+      if (!LiteralStringAt(words, instruction.offset + 3,
+                           instruction.offset + instruction.wordCount, &decoration)) {
+        *error = "a linkage decoration carries no NUL-terminated name inside its instruction";
+        return {};
+      }
+      if (decoration == functionName) {
         targetId = words[instruction.offset + 1];
       }
     }

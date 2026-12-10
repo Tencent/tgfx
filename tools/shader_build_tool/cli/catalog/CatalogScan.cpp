@@ -33,6 +33,35 @@ namespace {
 
 namespace fs = std::filesystem;
 
+bool RejectIncludeDirective(const std::string& text, const fs::path& path, std::string* error) {
+  size_t lineStart = 0;
+  while (lineStart <= text.size()) {
+    size_t lineEnd = text.find('\n', lineStart);
+    if (lineEnd == std::string::npos) {
+      lineEnd = text.size();
+    }
+    size_t cursor = text.find_first_not_of(" \t", lineStart);
+    if (cursor != std::string::npos && cursor < lineEnd && text[cursor] == '#') {
+      cursor = text.find_first_not_of(" \t", cursor + 1);
+      if (cursor != std::string::npos && cursor < lineEnd &&
+          text.compare(cursor, 7, "include") == 0) {
+        const auto next = cursor + 7;
+        if (next == lineEnd || text[next] == ' ' || text[next] == '\t' || text[next] == '<' ||
+            text[next] == '"') {
+          *error = path.string() +
+                   ": catalog sources do not support #include; expand it into a catalog function";
+          return false;
+        }
+      }
+    }
+    if (lineEnd == text.size()) {
+      break;
+    }
+    lineStart = lineEnd + 1;
+  }
+  return true;
+}
+
 /// Reads one annotated source into an entry and appends it. A name the catalog already carries is
 /// reported as a duplicate: two sources cannot define one function.
 bool AppendCatalogFile(const fs::path& path, const std::string& shaderDir,
@@ -44,6 +73,9 @@ bool AppendCatalogFile(const fs::path& path, const std::string& shaderDir,
   }
   std::ostringstream buffer;
   buffer << file.rdbuf();
+  if (!RejectIncludeDirective(buffer.str(), path, error)) {
+    return false;
+  }
   CatalogEntry entry = {};
   std::error_code relativeError = {};
   entry.path = fs::relative(path, fs::path(shaderDir), relativeError).generic_string();
@@ -133,11 +165,15 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
   // The geometry directory carries per-pixel edge-coverage formulas beside the vertex-side
   // layouts the printers append as plain text; only the coverage files join the scan, by name.
   std::vector<CatalogEntry> entries = {};
-  auto files = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied,
-                                                scanError);
+  auto files = fs::recursive_directory_iterator(root, fs::directory_options::none, scanError);
   for (; !scanError && files != fs::recursive_directory_iterator(); files.increment(scanError)) {
     std::error_code kindError = {};
-    if (!files->is_regular_file(kindError)) {
+    const bool regularFile = files->is_regular_file(kindError);
+    if (kindError) {
+      *error = "cannot inspect " + files->path().string() + ": " + kindError.message();
+      return false;
+    }
+    if (!regularFile) {
       continue;
     }
     if (!AppendCatalogFile(files->path(), shaderDir, &entries, error)) {
@@ -156,11 +192,15 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
     return false;
   }
   if (hasGeometry) {
-    auto coverages = fs::directory_iterator(
-        geometryRoot, fs::directory_options::skip_permission_denied, scanError);
+    auto coverages = fs::directory_iterator(geometryRoot, fs::directory_options::none, scanError);
     for (; !scanError && coverages != fs::directory_iterator(); coverages.increment(scanError)) {
       std::error_code kindError = {};
-      if (!coverages->is_regular_file(kindError) ||
+      const bool regularFile = coverages->is_regular_file(kindError);
+      if (kindError) {
+        *error = "cannot inspect " + coverages->path().string() + ": " + kindError.message();
+        return false;
+      }
+      if (!regularFile ||
           coverages->path().filename().string().rfind("_coverage.inc") == std::string::npos) {
         continue;
       }

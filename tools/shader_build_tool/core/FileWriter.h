@@ -47,9 +47,12 @@ inline bool WriteIfChanged(const std::string& path, const std::string& text, std
       return false;
     }
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    if (!out) {
+    // The destructor alone cannot report a deferred write or close failure. Commit explicitly so a
+    // full disk, a read-only mount or an I/O error never reaches the rename as a successful write.
+    out.flush();
+    out.close();
+    if (out.fail()) {
       *error = "cannot write " + temporary;
-      out.close();
       std::error_code ignored;
       std::filesystem::remove(temporary, ignored);
       return false;

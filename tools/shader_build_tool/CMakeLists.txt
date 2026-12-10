@@ -34,7 +34,9 @@ endif ()
 include("${TGFX_SOURCE_DIR}/third_party/vendor_tools/vendor.cmake")
 include("${TGFX_SOURCE_DIR}/cmake/TgfxShaderc.cmake")
 include("${TGFX_SOURCE_DIR}/cmake/TgfxTint.cmake")
-tgfx_sync_shaderc_deps()
+if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
+    tgfx_sync_shaderc_deps()
+endif ()
 
 # A host without vendored shaderc/SPIRV-Cross can still build the tool when no translated section is
 # needed. Otherwise the configure stops with an explanation: every build generates its own bundle,

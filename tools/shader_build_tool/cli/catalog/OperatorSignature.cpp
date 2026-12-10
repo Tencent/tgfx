@@ -20,7 +20,6 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "cli/catalog/CatalogScan.h"
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/Signature.h"
 #include "compile/GlslTypeTable.h"
@@ -65,13 +64,9 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
   return true;
 }
 
-bool CollectOperatorSignatures(const std::string& shaderDir,
+bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
                                std::vector<OperatorSignature>* signatures, std::string* error) {
   if (signatures == nullptr || error == nullptr) {
-    return false;
-  }
-  std::vector<CatalogEntry> entries = {};
-  if (!CollectCatalogEntries(shaderDir, &entries, error)) {
     return false;
   }
   for (const auto& entry : entries) {

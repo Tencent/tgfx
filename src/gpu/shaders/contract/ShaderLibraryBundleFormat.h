@@ -55,8 +55,14 @@ enum class ShaderLibraryLanguage : uint32_t {
   SPIRV = 5,
 };
 
+constexpr bool IsShaderLibraryLanguage(ShaderLibraryLanguage language) {
+  const auto value = static_cast<uint32_t>(language);
+  return value >= static_cast<uint32_t>(ShaderLibraryLanguage::GLSL) &&
+         value <= static_cast<uint32_t>(ShaderLibraryLanguage::SPIRV);
+}
+
 constexpr uint32_t ShaderLibraryLanguageMask(ShaderLibraryLanguage language) {
-  return 1u << (static_cast<uint32_t>(language) - 1u);
+  return IsShaderLibraryLanguage(language) ? 1u << (static_cast<uint32_t>(language) - 1u) : 0u;
 }
 
 }  // namespace tgfx

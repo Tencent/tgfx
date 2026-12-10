@@ -478,10 +478,6 @@ if (TGFX_USE_D3D12)
     endif ()
 endif ()
 
-# Auto-sync shaderc sub-dependencies (glslang, SPIRV-Tools, etc.) if any backend needs shaderc. The
-# function lives in cmake/TgfxShaderc.cmake; the shader tool project calls it too.
-tgfx_sync_shaderc_deps()
-
 file(GLOB_RECURSE EGL_PLATFORM_FILES src/gpu/opengl/egl/*.*)
 
 if (TGFX_USE_QT)
@@ -941,12 +937,28 @@ endif ()
           # reruns the bundle generation that depends on it.
           include(ExternalProject)
           set(TGFX_HOST_TOOL_DIR "${CMAKE_BINARY_DIR}/host_shader_tool")
+          set(TGFX_HOST_TOOL_BIN_DIR "${TGFX_HOST_TOOL_DIR}/bin")
+          # CMAKE_HOST_EXECUTABLE_SUFFIX only exists in recent CMake releases. The host sub-build is
+          # configured with this project's minimum, so derive the suffix from the host platform.
+          if (CMAKE_HOST_WIN32)
+              set(TGFX_HOST_EXE_SUFFIX ".exe")
+          else ()
+              set(TGFX_HOST_EXE_SUFFIX "")
+          endif ()
           set(TGFX_SHADER_TOOL_COMMAND
-                  "${TGFX_HOST_TOOL_DIR}/shader_build_tool${CMAKE_HOST_EXECUTABLE_SUFFIX}")
+                  "${TGFX_HOST_TOOL_BIN_DIR}/shader_build_tool${TGFX_HOST_EXE_SUFFIX}")
           set(TGFX_HOST_GENERATOR "${CMAKE_GENERATOR}")
           set(TGFX_HOST_CMAKE_ARGS
                   -DCMAKE_BUILD_TYPE=Release
-                  -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES})
+                  -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
+                  -DTGFX_OFFLINE=${TGFX_OFFLINE}
+                  # A multi-config host generator appends its configuration to the runtime output
+                  # directory. Pin every configuration to one directory the bundle rule can name.
+                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${TGFX_HOST_TOOL_BIN_DIR}
+                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=${TGFX_HOST_TOOL_BIN_DIR}
+                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG=${TGFX_HOST_TOOL_BIN_DIR}
+                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO=${TGFX_HOST_TOOL_BIN_DIR}
+                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL=${TGFX_HOST_TOOL_BIN_DIR})
           if (TGFX_HOST_GENERATOR MATCHES "Xcode")
               # An Xcode project would build for the target SDK; the tool needs the host's.
               set(TGFX_HOST_GENERATOR "Unix Makefiles")
@@ -960,7 +972,7 @@ endif ()
               # seeds CMAKE_OSX_SYSROOT from SDKROOT. Left alone, the host tool is built against the
               # iPhoneOS SDK: it links fine, and macOS kills it the moment the bundle rule runs it.
               # Pin the host's SDK, version and architecture so the tool is a macOS binary.
-              execute_process(COMMAND xcrun --show-sdk-path
+              execute_process(COMMAND xcrun --sdk macosx --show-sdk-path
                       OUTPUT_VARIABLE TGFX_HOST_SDK_PATH OUTPUT_STRIP_TRAILING_WHITESPACE
                       ERROR_QUIET)
               if (TGFX_HOST_SDK_PATH)
@@ -1013,10 +1025,9 @@ endif ()
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
   add_custom_command(
           OUTPUT ${TGFX_SHADER_BUNDLE_OUTPUTS}
-          # Drop the previous outputs before regenerating: a tool that fails halfway would otherwise
-          # leave files newer than their inputs, and every later build would skip the step and keep
-          # serving the partial result.
-          COMMAND ${CMAKE_COMMAND} -E remove -f ${TGFX_SHADER_BUNDLE_OUTPUTS}
+          # The tool commits each file through a temporary rename and writes the bundle last. A failed
+          # or killed run leaves the previous outputs in place, and their older timestamp makes the
+          # next build retry instead of trusting a bundle paired with stale headers.
           COMMAND ${TGFX_SHADER_TOOL_COMMAND}
                   --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}

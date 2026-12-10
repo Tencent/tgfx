@@ -59,9 +59,9 @@ struct OperatorSignature {
 bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
                           std::vector<OperatorParamInfo>* params, std::string* error);
 
-/// Reads every //@op entry of the catalog into the signature list the operator manifest and the
-/// SPIR-V section are generated from.
-bool CollectOperatorSignatures(const std::string& shaderDir,
+/// Reads every //@op entry of one immutable catalog snapshot into the signature list the operator
+/// manifest and the SPIR-V section are generated from.
+bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
                                std::vector<OperatorSignature>* signatures, std::string* error);
 
 }  // namespace tgfx

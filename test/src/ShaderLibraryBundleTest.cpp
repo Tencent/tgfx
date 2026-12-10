@@ -89,7 +89,8 @@ void PutU32(std::vector<uint32_t>* words, size_t byteOffset, uint32_t value) {
 std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t sourceOffset,
                                  uint32_t sourceSize = 4,
                                  const char* magic = SHADER_LIBRARY_BUNDLE_MAGIC,
-                                 uint32_t version = SHADER_LIBRARY_BUNDLE_VERSION) {
+                                 uint32_t version = SHADER_LIBRARY_BUNDLE_VERSION,
+                                 bool mismatchLanguageMask = false) {
   constexpr uint32_t kPoolOffset = SHADER_LIBRARY_BUNDLE_HEADER_SIZE +
                                    SHADER_LIBRARY_BUNDLE_SECTION_SIZE +
                                    SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
@@ -101,7 +102,7 @@ std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t source
   PutU32(&words, 8, version);
   PutU32(&words, 12, SHADER_LIBRARY_BUNDLE_HEADER_SIZE);
   PutU32(&words, 16, 1);
-  PutU32(&words, 20, ShaderLibraryLanguageMask(language));
+  PutU32(&words, 20, ShaderLibraryLanguageMask(language) ^ (mismatchLanguageMask ? 2u : 0u));
   PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 0, static_cast<uint32_t>(language));
   PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 4, 1);
   PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 8,
@@ -153,6 +154,14 @@ TEST(ShaderLibraryBundleTest, RejectsATruncatedHeader) {
   const std::vector<uint32_t> words((SHADER_LIBRARY_BUNDLE_HEADER_SIZE / sizeof(uint32_t)) - 1, 0);
   const auto bundle = MakeFromWords(words);
   EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::Truncated);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAHeaderMaskThatDisagreesWithItsSections) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, SHADER_LIBRARY_BUNDLE_MAGIC,
+                                SHADER_LIBRARY_BUNDLE_VERSION, true);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::LanguageMaskMismatch);
+  EXPECT_FALSE(bundle.valid());
 }
 
 TEST(ShaderLibraryBundleTest, RejectsAnEditedDigest) {

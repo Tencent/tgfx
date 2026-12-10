@@ -40,7 +40,9 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
     return false;
   }
   std::string bundle = {};
-  SerializeBundle(sections, &bundle);
+  if (!SerializeBundle(sections, &bundle, error)) {
+    return false;
+  }
   const std::filesystem::path outputPath(outPath);
   const std::filesystem::path operatorSource =
       outputPath.parent_path() / "GeneratedOperatorManifest.cpp";

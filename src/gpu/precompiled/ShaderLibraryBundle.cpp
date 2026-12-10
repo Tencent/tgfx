@@ -147,6 +147,7 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
     return;
   }
   size_t sectionOffset = headerSize;
+  uint32_t sectionMask = 0;
   for (uint32_t sectionIndex = 0; sectionIndex < sectionCount; ++sectionIndex) {
     const uint32_t languageValue = ReadU32(data, size, sectionOffset, &ok);
     const uint32_t functionCount = ReadU32(data, size, sectionOffset + 4, &ok);
@@ -161,8 +162,16 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
       _status = Status::Truncated;
       return;
     }
+    const auto language = static_cast<ShaderLibraryLanguage>(languageValue);
+    const auto languageBit = ShaderLibraryLanguageMask(language);
+    if (languageBit == 0 || (sectionMask & languageBit) != 0) {
+      _sections.clear();
+      _status = Status::LanguageMaskMismatch;
+      return;
+    }
+    sectionMask |= languageBit;
     Section section = {};
-    section.language = static_cast<ShaderLibraryLanguage>(languageValue);
+    section.language = language;
     section.functions.reserve(functionCount);
     for (uint32_t functionIndex = 0; functionIndex < functionCount; ++functionIndex) {
       const size_t entryOffsetInBundle =
@@ -209,6 +218,11 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
     }
     _sections.push_back(std::move(section));
     sectionOffset += SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
+  }
+  if (sectionMask != languageMask) {
+    _sections.clear();
+    _status = Status::LanguageMaskMismatch;
+    return;
   }
   _status = Status::Valid;
 }

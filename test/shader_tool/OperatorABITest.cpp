@@ -22,6 +22,36 @@
 
 namespace tgfx {
 
+namespace {
+
+void AppendInstruction(std::vector<uint32_t>* words, uint16_t opcode,
+                       const std::vector<uint32_t>& operands) {
+  words->push_back((static_cast<uint32_t>(operands.size() + 1) << 16) | opcode);
+  words->insert(words->end(), operands.begin(), operands.end());
+}
+
+std::vector<uint32_t> MakeModule() {
+  return {0x07230203u, 0x00010000u, 0u, 0u, 0u};
+}
+
+}  // namespace
+
+TEST(OperatorABITest, RejectsATypeInstructionWithoutItsRequiredOperands) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 32, {1, 7});  // OpTypePointer without its pointee type.
+  std::string error = {};
+  EXPECT_TRUE(ReflectFunctionSignature(words, "missing", &error).empty());
+  EXPECT_NE(error.find("type instruction is truncated"), std::string::npos) << error;
+}
+
+TEST(OperatorABITest, RejectsALinkageNameThatEscapesItsInstruction) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 71, {1, 41, 0x41414141u});  // OpDecorate with no NUL in the name.
+  std::string error = {};
+  EXPECT_TRUE(ReflectFunctionSignature(words, "missing", &error).empty());
+  EXPECT_NE(error.find("no NUL-terminated name"), std::string::npos) << error;
+}
+
 TEST(OperatorABITest, MapsTheDeclarationVocabulary) {
   EXPECT_EQ(AbiOf(SLType::Float), OperatorABIType::Float);
   EXPECT_EQ(AbiOf(SLType::Int), OperatorABIType::Int);

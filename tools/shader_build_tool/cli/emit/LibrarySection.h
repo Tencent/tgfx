@@ -47,8 +47,10 @@ void AppendU32(std::string* out, uint32_t value);
 void AppendU64(std::string* out, uint64_t value);
 
 /// Appends one name/source/requires triple. Every string is NUL terminated so the runtime resolves
-/// it through the pool; the source's length, not its terminator, decides how much is read.
-void AppendLibraryEntry(LibrarySection* section, const std::string& name, const std::string& source,
-                        const std::string& requires);
+/// it through the pool; the source's length, not its terminator, decides how much is read. Fails
+/// without mutating the section when an offset, size or entry count cannot fit the format's 32-bit
+/// fields.
+bool AppendLibraryEntry(LibrarySection* section, const std::string& name, const std::string& source,
+                        const std::string& requires, std::string* error);
 
 }  // namespace tgfx

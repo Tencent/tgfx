@@ -33,8 +33,17 @@ void AppendU64(std::string* out, uint64_t value) {
   AppendU32(out, static_cast<uint32_t>(value >> 32));
 }
 
-void AppendLibraryEntry(LibrarySection* section, const std::string& name, const std::string& source,
-                        const std::string& requires) {
+bool AppendLibraryEntry(LibrarySection* section, const std::string& name, const std::string& source,
+                        const std::string& requires, std::string* error) {
+  if (section == nullptr || error == nullptr) {
+    return false;
+  }
+  const size_t appended = name.size() + source.size() + requires.size() + 3;
+  if (section->entries.size() >= UINT32_MAX || section->pool.size() > UINT32_MAX ||
+      appended > UINT32_MAX - section->pool.size()) {
+    *error = "the shader library section does not fit the bundle format's 32-bit offsets";
+    return false;
+  }
   LibrarySectionEntry entry = {};
   entry.name = static_cast<uint32_t>(section->pool.size());
   section->pool += name;
@@ -47,6 +56,7 @@ void AppendLibraryEntry(LibrarySection* section, const std::string& name, const 
   section->pool += requires;
   section->pool.push_back('\0');
   section->entries.push_back(entry);
+  return true;
 }
 
 }  // namespace tgfx

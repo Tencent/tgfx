@@ -49,7 +49,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
     return left->name < right->name;
   });
 
-  if (!CollectOperatorSignatures(shaderDir, signatures, error)) {
+  if (!CollectOperatorSignatures(entries, signatures, error)) {
     return false;
   }
 
@@ -57,7 +57,9 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   glsl.language = ShaderLibraryLanguage::GLSL;
   glsl.entries.reserve(sorted.size());
   for (const CatalogEntry* entry : sorted) {
-    AppendLibraryEntry(&glsl, entry->name, entry->source, RequiresOf(*entry));
+    if (!AppendLibraryEntry(&glsl, entry->name, entry->source, RequiresOf(*entry), error)) {
+      return false;
+    }
   }
 
   LibrarySection msl = {};
@@ -79,15 +81,21 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
         *error = "MSL section: '" + entry->name + "' was never translated";
         return false;
       }
-      AppendLibraryEntry(&msl, entry->name, found->second, RequiresOf(*entry));
+      if (!AppendLibraryEntry(&msl, entry->name, found->second, RequiresOf(*entry), error)) {
+        return false;
+      }
     }
     // The support types the translator emitted travel once, under a name no catalog function can
     // claim; the assembling shader appends them ahead of the functions.
     const auto samplerEntry = mslByName.find("__msl_samplers__");
     if (samplerEntry != mslByName.end() && !samplerEntry->second.empty()) {
-      AppendLibraryEntry(&msl, "__msl_samplers__", samplerEntry->second, "");
+      if (!AppendLibraryEntry(&msl, "__msl_samplers__", samplerEntry->second, "", error)) {
+        return false;
+      }
     }
-    AppendLibraryEntry(&msl, "__msl_support__", support, "");
+    if (!AppendLibraryEntry(&msl, "__msl_support__", support, "", error)) {
+      return false;
+    }
   }
 
   LibrarySection wgsl = {};
@@ -113,9 +121,13 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
         *error = "WGSL section: '" + entry->name + "' was never translated";
         return false;
       }
-      AppendLibraryEntry(&wgsl, entry->name, found->second, RequiresOf(*entry));
+      if (!AppendLibraryEntry(&wgsl, entry->name, found->second, RequiresOf(*entry), error)) {
+        return false;
+      }
     }
-    AppendLibraryEntry(&wgsl, "__wgsl_support__", support, "");
+    if (!AppendLibraryEntry(&wgsl, "__wgsl_support__", support, "", error)) {
+      return false;
+    }
   }
 
   LibrarySection spirv = {};
@@ -153,9 +165,13 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
         *error = "HLSL section: '" + entry->name + "' was never translated";
         return false;
       }
-      AppendLibraryEntry(&hlsl, entry->name, found->second, RequiresOf(*entry));
+      if (!AppendLibraryEntry(&hlsl, entry->name, found->second, RequiresOf(*entry), error)) {
+        return false;
+      }
     }
-    AppendLibraryEntry(&hlsl, "__hlsl_support__", hlslSupport, "");
+    if (!AppendLibraryEntry(&hlsl, "__hlsl_support__", hlslSupport, "", error)) {
+      return false;
+    }
   }
 
   sections->push_back(std::move(glsl));

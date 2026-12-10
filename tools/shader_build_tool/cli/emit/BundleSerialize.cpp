@@ -45,7 +45,44 @@ uint64_t HashBundle(const std::string& bundle) {
 
 }  // namespace
 
-void SerializeBundle(std::vector<LibrarySection>& sections, std::string* bundle) {
+bool SerializeBundle(std::vector<LibrarySection>& sections, std::string* bundle,
+                     std::string* error) {
+  if (bundle == nullptr || error == nullptr) {
+    return false;
+  }
+  if (sections.empty() || sections.size() > UINT32_MAX) {
+    *error = "the shader library bundle needs at least one section and fits 32-bit section counts";
+    return false;
+  }
+  uint32_t languageMask = 0;
+  uint64_t totalBytes = SHADER_LIBRARY_BUNDLE_HEADER_SIZE;
+  for (const auto& section : sections) {
+    const auto languageBit = ShaderLibraryLanguageMask(section.language);
+    if (languageBit == 0 || (languageMask & languageBit) != 0) {
+      *error = "the shader library bundle carries an invalid or repeated language section";
+      return false;
+    }
+    languageMask |= languageBit;
+    if (section.entries.size() > UINT32_MAX || section.pool.size() > UINT32_MAX) {
+      *error = "the shader library bundle does not fit the format's 32-bit section sizes";
+      return false;
+    }
+    const uint64_t padding =
+        (sizeof(uint32_t) - section.pool.size() % sizeof(uint32_t)) % sizeof(uint32_t);
+    if (padding > UINT32_MAX - section.pool.size()) {
+      *error = "the shader library bundle does not fit the format's 32-bit pool size";
+      return false;
+    }
+    totalBytes +=
+        static_cast<uint64_t>(section.entries.size()) * SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
+    totalBytes += section.pool.size() + padding;
+  }
+  totalBytes += static_cast<uint64_t>(sections.size()) * SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
+  if (totalBytes > UINT32_MAX) {
+    *error = "the shader library bundle does not fit the format's 32-bit offsets";
+    return false;
+  }
+
   const uint32_t sectionCount = static_cast<uint32_t>(sections.size());
   std::vector<uint32_t> entryOffsets(sectionCount);
   std::vector<uint32_t> poolOffsets(sectionCount);
@@ -57,24 +94,20 @@ void SerializeBundle(std::vector<LibrarySection>& sections, std::string* bundle)
       section.pool.push_back('\0');
     }
   }
-  uint32_t cursor =
+  uint64_t cursor =
       SHADER_LIBRARY_BUNDLE_HEADER_SIZE + sectionCount * SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
   for (size_t index = 0; index < sections.size(); ++index) {
-    entryOffsets[index] = cursor;
-    cursor +=
-        static_cast<uint32_t>(sections[index].entries.size() * SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE);
-    poolOffsets[index] = cursor;
-    cursor += static_cast<uint32_t>(sections[index].pool.size());
+    entryOffsets[index] = static_cast<uint32_t>(cursor);
+    cursor += sections[index].entries.size() * SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
+    poolOffsets[index] = static_cast<uint32_t>(cursor);
+    cursor += sections[index].pool.size();
   }
   std::string out = {};
+  out.reserve(static_cast<size_t>(totalBytes));
   out.append(SHADER_LIBRARY_BUNDLE_MAGIC, sizeof(SHADER_LIBRARY_BUNDLE_MAGIC) - 1);
   AppendU32(&out, SHADER_LIBRARY_BUNDLE_VERSION);
   AppendU32(&out, SHADER_LIBRARY_BUNDLE_HEADER_SIZE);
   AppendU32(&out, sectionCount);
-  uint32_t languageMask = 0;
-  for (const auto& section : sections) {
-    languageMask |= ShaderLibraryLanguageMask(section.language);
-  }
   AppendU32(&out, languageMask);
   // A placeholder: the digest covers the sections written below, so it is filled in afterwards.
   AppendU64(&out, 0);
@@ -105,6 +138,7 @@ void SerializeBundle(std::vector<LibrarySection>& sections, std::string* bundle)
         static_cast<char>((digest >> (index * 8)) & 0xFFull);
   }
   *bundle = std::move(out);
+  return true;
 }
 
 }  // namespace tgfx

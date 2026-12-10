@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
+#include "cli/catalog/CatalogScan.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -51,6 +52,12 @@ class OperatorCodegenTest : public testing::Test {
     file << text;
   }
 
+  bool CollectSignatures(std::vector<OperatorSignature>* signatures, std::string* error) {
+    std::vector<CatalogEntry> entries = {};
+    return CollectCatalogEntries(root.string(), &entries, error) &&
+           CollectOperatorSignatures(entries, signatures, error);
+  }
+
   std::filesystem::path root = {};
 };
 
@@ -62,7 +69,7 @@ TEST_F(OperatorCodegenTest, ParsesEveryParameterAsAPlainArgument) {
            "{ return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
   const auto& signature = signatures[0];
   EXPECT_EQ(signature.opName, "AllKinds");
@@ -86,7 +93,7 @@ TEST_F(OperatorCodegenTest, DropsAStrayRoleAnnotation) {
            "vec4 pmStray(vec4 color /*@in*/, float scale) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
   ASSERT_EQ(signatures[0].params.size(), 2u);
   EXPECT_EQ(signatures[0].params[0].type, "vec4");
@@ -102,7 +109,7 @@ TEST_F(OperatorCodegenTest, ReadsTheStageLineAndSkipsUnannotatedFunctions) {
   WriteInc("helper.inc", "//@function pmHelper\nfloat pmHelper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
   EXPECT_EQ(signatures[0].stage, "vertex");
   EXPECT_EQ(signatures[0].functionName, "pmVertOp");
@@ -115,7 +122,7 @@ TEST_F(OperatorCodegenTest, DefaultsAnOperatorWithoutAStageLineToFragment) {
            "vec4 pmDefaulted(vec4 color) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
   EXPECT_EQ(signatures[0].stage, "fragment");
   EXPECT_EQ(signatures[0].functionName, "pmDefaulted");
@@ -130,7 +137,7 @@ TEST_F(OperatorCodegenTest, TheOptionalFunctionAnnotationCrossChecksTheSignature
            "vec4 pmChecked(float v) { return vec4(v); }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
   EXPECT_EQ(signatures[0].functionName, "pmChecked");
 
@@ -142,7 +149,7 @@ TEST_F(OperatorCodegenTest, TheOptionalFunctionAnnotationCrossChecksTheSignature
            "//@op Mismatch\n"
            "//@frag\n"
            "vec4 pmMismatch(float v) { return vec4(v); }\n");
-  EXPECT_FALSE(CollectOperatorSignatures(root.string(), &signatures, &error));
+  EXPECT_FALSE(CollectSignatures(&signatures, &error));
   EXPECT_NE(error.find("does not match the signature"), std::string::npos) << error;
 }
 
@@ -163,8 +170,7 @@ TEST_F(OperatorCodegenTest, RejectsTheAmbiguousForms) {
     WriteInc("case.inc", text);
     std::vector<OperatorSignature> signatures = {};
     std::string error;
-    EXPECT_FALSE(CollectOperatorSignatures(root.string(), &signatures, &error))
-        << "expected a rejection for: " << text;
+    EXPECT_FALSE(CollectSignatures(&signatures, &error)) << "expected a rejection for: " << text;
     EXPECT_FALSE(error.empty());
   }
 }
@@ -174,7 +180,7 @@ TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
            "//@op Twice\n//@op Twice\n//@frag\nfloat pmTwice(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  EXPECT_FALSE(CollectOperatorSignatures(root.string(), &signatures, &error));
+  EXPECT_FALSE(CollectSignatures(&signatures, &error));
   EXPECT_FALSE(error.empty());
 }
 
@@ -190,7 +196,7 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
            "{ return constColor; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 2u);
 
   const auto sourcePath = root / "GeneratedOperatorManifest.cpp";
@@ -222,7 +228,7 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
            "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
 
   const auto sourcePath = root / "GeneratedOperatorManifest.cpp";
@@ -246,7 +252,7 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
            "vec4 pmGlue(vec4 color, int mode, sampler2D tex) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
 
   const auto opsPath = root / "GeneratedOps.gen.h";
@@ -278,17 +284,29 @@ TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {
            "vec4 pmUntagged(ivec2 index) { return vec4(0.0); }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   const auto opsPath = root / "GeneratedOps.gen.h";
   EXPECT_FALSE(WriteGeneratedOpsHeader(signatures, opsPath.string(), &error));
   EXPECT_NE(error.find("no typed tag"), std::string::npos) << error;
+}
+
+TEST_F(OperatorCodegenTest, RejectsAnUnexpandedIncludeDirective) {
+  WriteInc("op_include.inc",
+           "//@op Included\n"
+           "//@frag\n"
+           "#include \"../outside.inc\"\n"
+           "vec4 pmIncluded(vec4 color) { return color; }\n");
+  std::vector<OperatorSignature> signatures = {};
+  std::string error;
+  EXPECT_FALSE(CollectSignatures(&signatures, &error));
+  EXPECT_NE(error.find("do not support #include"), std::string::npos) << error;
 }
 
 TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   WriteInc("helper.inc", "//@function pmHelper\nfloat pmHelper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
-  ASSERT_TRUE(CollectOperatorSignatures(root.string(), &signatures, &error)) << error;
+  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   EXPECT_TRUE(signatures.empty());
 
   const auto sourcePath = root / "GeneratedOperatorManifest.cpp";

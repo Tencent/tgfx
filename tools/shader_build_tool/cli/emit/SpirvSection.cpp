@@ -125,17 +125,30 @@ bool AppendSpirvSection(const std::string& shaderDir, StageCompiler* compiler,
                DescribeAbi(reflected) + "; manifest: " + DescribeAbi(params) + ")";
       return false;
     }
+    if (words.size() > UINT32_MAX / sizeof(uint32_t)) {
+      *error = "SPIR-V section: '" + signature.functionName +
+               "' is larger than the bundle format's 32-bit source size";
+      return false;
+    }
+    const size_t moduleSize = words.size() * sizeof(uint32_t);
+    const size_t nameEnd = section->pool.size() + signature.functionName.size() + 1;
+    const size_t padding = (sizeof(uint32_t) - nameEnd % sizeof(uint32_t)) % sizeof(uint32_t);
+    const size_t appended = signature.functionName.size() + 1 + padding + moduleSize + 1;
+    if (section->entries.size() >= UINT32_MAX || section->pool.size() > UINT32_MAX ||
+        appended > UINT32_MAX - section->pool.size()) {
+      *error = "SPIR-V section: '" + signature.functionName +
+               "' does not fit the bundle format's 32-bit offsets";
+      return false;
+    }
     LibrarySectionEntry entry = {};
     entry.name = static_cast<uint32_t>(section->pool.size());
     section->pool += signature.functionName;
     section->pool.push_back('\0');
-    while (section->pool.size() % sizeof(uint32_t) != 0) {
-      section->pool.push_back('\0');
-    }
+    section->pool.append(padding, '\0');
     entry.source = static_cast<uint32_t>(section->pool.size());
-    entry.sourceSize = static_cast<uint32_t>(words.size() * sizeof(uint32_t));
+    entry.sourceSize = static_cast<uint32_t>(moduleSize);
     const auto* bytes = reinterpret_cast<const char*>(words.data());
-    section->pool.append(bytes, entry.sourceSize);
+    section->pool.append(bytes, moduleSize);
     entry.requires = static_cast<uint32_t>(section->pool.size());
     section->pool.push_back('\0');
     section->entries.push_back(entry);
