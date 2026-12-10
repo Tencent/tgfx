@@ -877,7 +877,7 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
   auto source = MakeLargePatternImage(sourceWidth, sourceHeight);
   ASSERT_TRUE(source != nullptr);
 
-  auto countVisible = [&](bool preserveInputAlpha) {
+  auto countMissingInteriorPixels = [&](bool preserveInputAlpha) {
     auto params = MakeTextureGrainParams(16.0f, 16.0f, 1.0f,
                                          Point::Make(static_cast<float>(sourceWidth) * 0.5f,
                                                      static_cast<float>(sourceHeight) * 0.5f),
@@ -910,15 +910,28 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
     if (!surface->readPixels(info, result.pixels.data())) {
       return -3;
     }
-    int visiblePixels = 0;
-    for (size_t pixelOffset = 3; pixelOffset < result.pixels.size(); pixelOffset += 4) {
-      visiblePixels += result.pixels[pixelOffset] > 0;
+    // The source is opaque and the interior is farther than the maximum displacement from its
+    // edges, so every interior pixel must retain full alpha.
+    auto inset =
+        static_cast<int>(std::ceil(TextureGrainMaximumDisplacement(params) * drawScale)) + 1;
+    if (result.width <= 2 * inset || result.height <= 2 * inset) {
+      return -4;
     }
-    return visiblePixels;
+    int missingPixels = 0;
+    for (int y = inset; y < result.height - inset; ++y) {
+      for (int x = inset; x < result.width - inset; ++x) {
+        auto alphaOffset =
+            (static_cast<size_t>(y) * static_cast<size_t>(result.width) + static_cast<size_t>(x)) *
+                4 +
+            3;
+        missingPixels += result.pixels[alphaOffset] != 255;
+      }
+    }
+    return missingPixels;
   };
 
-  EXPECT_GT(countVisible(false), 0);
-  EXPECT_GT(countVisible(true), 0);
+  EXPECT_EQ(countMissingInteriorPixels(false), 0);
+  EXPECT_EQ(countMissingInteriorPixels(true), 0);
 }
 
 TGFX_TEST(TextureImageFilterTest, AnisotropicCropUsesLinearSampling) {
