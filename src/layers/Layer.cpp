@@ -874,7 +874,7 @@ Matrix3D Layer::getRelativeMatrix3D(const Layer* target) const {
 std::pair<Matrix3D, Matrix> Layer::get3DContextTransforms(const Layer* target) const {
   Matrix3D localToContextMatrix = Matrix3D::I();
   Matrix contextToTargetMatrix = Matrix::I();
-  if (target == nullptr || target == this) {
+  if (target == nullptr) {
     return {localToContextMatrix, contextToTargetMatrix};
   }
 
