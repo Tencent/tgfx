@@ -1162,7 +1162,7 @@ Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
   for (size_t index = _filters.size(); index > 0; --index) {
     const auto& filter = _filters[index - 1];
     DEBUG_ASSERT(filter != nullptr);
-    bounds = filter->onFilterInputBounds(bounds, contentScale, index > 1);
+    bounds = filter->filterBounds(bounds, contentScale, MapDirection::Reverse);
   }
   return bounds;
 }

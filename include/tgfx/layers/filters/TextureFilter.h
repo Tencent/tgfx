@@ -118,9 +118,6 @@ class TextureFilter : public LayerFilter {
     return Type::TextureFilter;
   }
 
-  Rect onFilterInputBounds(const Rect& outputBounds, float contentScale,
-                           bool inputIsRasterized) override;
-
   std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float scale,
                                        const Rect& contentBounds, Point* offset) override;
 

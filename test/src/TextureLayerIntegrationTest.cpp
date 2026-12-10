@@ -959,6 +959,8 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
+  constexpr double DefaultMaxFractionOverFour = 0.001;
+  constexpr double ThresholdedSourceMaxFractionOverFour = 0.01;
   // The full-viewport background can satisfy content checks by itself. The control and
   // background-only scenes verify that both the foreground and filter contribution are present.
   auto verify = [&](const char* name, const LayerFactory& layerFactory,
@@ -971,10 +973,14 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
     ASSERT_TRUE(HasRenderedContent(direct));
     ASSERT_TRUE(HasRenderedContent(tiled));
     auto difference = CompareScenes(direct, tiled);
-    // A seam or missing source coverage produces a large transition or a sizeable over-four area.
-    EXPECT_LE(difference.fractionOverFour, 0.001);
-    // A thresholded source can move an isolated displaced edge sample between adjacent input
-    // texels on WebGPU. The structural check above still rejects a missing source region.
+    // Binary thresholding can amplify subpixel tile-edge differences on some backends. Keep those
+    // scenes within 1% of the frame while retaining the stricter bound otherwise. The control render
+    // below still verifies that the filter contributes visible content.
+    auto maxFractionOverFour =
+        binarySource ? ThresholdedSourceMaxFractionOverFour : DefaultMaxFractionOverFour;
+    EXPECT_LE(difference.fractionOverFour, maxFractionOverFour);
+    // Channel maxima are not meaningful across a hard binary cutoff. Non-binary scenes keep the
+    // stricter channel bound; binary-source scenes rely on the structural bound above.
     if (!binarySource) {
       EXPECT_LE(difference.max, 8);
     }

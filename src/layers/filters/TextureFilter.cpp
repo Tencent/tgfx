@@ -20,7 +20,6 @@
 #include <cmath>
 #include "core/filters/TextureImageFilter.h"
 #include "core/images/FilterImage.h"
-#include "core/utils/TextureGrainNoise.h"
 
 namespace tgfx {
 
@@ -104,15 +103,6 @@ Rect TextureFilter::filterBounds(const Rect& srcRect, float contentScale, MapDir
                                        _preserveInputAlpha);
   TextureImageFilter filter(params);
   return filter.filterBounds(srcRect, direction);
-}
-
-Rect TextureFilter::onFilterInputBounds(const Rect& outputBounds, float contentScale,
-                                        bool inputIsRasterized) {
-  auto bounds = filterBounds(outputBounds, contentScale, MapDirection::Reverse);
-  if (inputIsRasterized) {
-    bounds.outset(TextureGrainSamplingPadding, TextureGrainSamplingPadding);
-  }
-  return bounds;
 }
 
 std::shared_ptr<Image> TextureFilter::onFilterImage(std::shared_ptr<Image> input, float scale,
