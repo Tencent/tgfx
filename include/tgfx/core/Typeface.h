@@ -69,20 +69,36 @@ class Typeface {
 
   /**
    * Creates a new typeface for the given file path and ttc index. Returns nullptr if the typeface
-   * can't be created.
+   * can't be created, or if the file has no face at ttcIndex. On Apple platforms font collections
+   * are read through CoreText, so collections that CoreGraphics refuses to open, such as the system
+   * protected PingFangUI.ttc, are supported here.
+   * @param fontPath The path of the font file.
+   * @param ttcIndex The index of the face to read from a font collection. A single face file only
+   * has the face at index 0.
    */
   static std::shared_ptr<Typeface> MakeFromPath(const std::string& fontPath, int ttcIndex = 0);
 
   /**
    * Creates a new typeface for the given file bytes and ttc index. Returns nullptr if the typeface
-   * can't be created.
+   * can't be created, or if the data has no face at ttcIndex. On Apple platforms font collections
+   * that CoreText only exposes through a file URL, such as the system protected PingFangUI.ttc,
+   * can't be read from memory; use MakeFromPath() for those.
+   * @param bytes The font file bytes.
+   * @param length The length of the font file bytes.
+   * @param ttcIndex The index of the face to read from a font collection. A single face file only
+   * has the face at index 0.
    */
   static std::shared_ptr<Typeface> MakeFromBytes(const void* bytes, size_t length,
                                                  int ttcIndex = 0);
 
   /**
    * Creates a new typeface for the given file data and ttc index. Returns nullptr if the typeface
-   * can't be created.
+   * can't be created, or if the data has no face at ttcIndex. On Apple platforms font collections
+   * that CoreText only exposes through a file URL, such as the system protected PingFangUI.ttc,
+   * can't be read from memory; use MakeFromPath() for those.
+   * @param data The font file data.
+   * @param ttcIndex The index of the face to read from a font collection. A single face file only
+   * has the face at index 0.
    */
   static std::shared_ptr<Typeface> MakeFromData(std::shared_ptr<Data> data, int ttcIndex = 0);
 

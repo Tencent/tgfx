@@ -147,22 +147,41 @@ std::shared_ptr<Typeface> Typeface::MakeFromName(const std::string& fontFamily,
   return typeface;
 }
 
-std::shared_ptr<Typeface> Typeface::MakeFromPath(const std::string& fontPath, int) {
-  CGDataProviderRef cgDataProvider = CGDataProviderCreateWithFilename(fontPath.c_str());
-  if (cgDataProvider == nullptr) {
+// Font collections are read through CoreText descriptors instead of CGFontCreateWithDataProvider:
+// the descriptors expose every face of a collection by index, and they also resolve collections
+// that CoreGraphics refuses to open, such as the system protected PingFangUI.ttc.
+static std::shared_ptr<CGTypeface> MakeFromFontDescriptors(CFArrayRef descriptors, int ttcIndex,
+                                                           std::shared_ptr<Data> data) {
+  if (descriptors == nullptr) {
     return nullptr;
   }
-  std::shared_ptr<CGTypeface> typeface;
-  auto cgFont = CGFontCreateWithDataProvider(cgDataProvider);
-  if (cgFont) {
-    auto ctFont = CTFontCreateWithGraphicsFont(cgFont, 0, nullptr, nullptr);
-    if (ctFont) {
-      typeface = CGTypeface::Make(ctFont);
-      CFRelease(ctFont);
-    }
-    CFRelease(cgFont);
+  auto count = CFArrayGetCount(descriptors);
+  if (ttcIndex < 0 || ttcIndex >= count) {
+    return nullptr;
   }
-  CGDataProviderRelease(cgDataProvider);
+  auto descriptor = static_cast<CTFontDescriptorRef>(CFArrayGetValueAtIndex(descriptors, ttcIndex));
+  auto ctFont = CTFontCreateWithFontDescriptor(descriptor, 0, nullptr);
+  if (ctFont == nullptr) {
+    return nullptr;
+  }
+  auto typeface = CGTypeface::Make(ctFont, std::move(data));
+  CFRelease(ctFont);
+  return typeface;
+}
+
+std::shared_ptr<Typeface> Typeface::MakeFromPath(const std::string& fontPath, int ttcIndex) {
+  auto url = CFURLCreateFromFileSystemRepresentation(
+      kCFAllocatorDefault, reinterpret_cast<const UInt8*>(fontPath.c_str()),
+      static_cast<CFIndex>(fontPath.size()), false);
+  if (url == nullptr) {
+    return nullptr;
+  }
+  auto descriptors = CTFontManagerCreateFontDescriptorsFromURL(url);
+  CFRelease(url);
+  auto typeface = MakeFromFontDescriptors(descriptors, ttcIndex, nullptr);
+  if (descriptors != nullptr) {
+    CFRelease(descriptors);
+  }
   return typeface;
 }
 
@@ -171,7 +190,7 @@ std::shared_ptr<Typeface> Typeface::MakeFromBytes(const void* bytes, size_t leng
   return MakeFromData(std::move(data), ttcIndex);
 }
 
-std::shared_ptr<Typeface> Typeface::MakeFromData(std::shared_ptr<Data> data, int) {
+std::shared_ptr<Typeface> Typeface::MakeFromData(std::shared_ptr<Data> data, int ttcIndex) {
   if (data == nullptr || data->empty()) {
     return nullptr;
   }
@@ -181,17 +200,12 @@ std::shared_ptr<Typeface> Typeface::MakeFromData(std::shared_ptr<Data> data, int
   if (cfData == nullptr) {
     return nullptr;
   }
-  std::shared_ptr<CGTypeface> typeface;
-  auto cfDesc = CTFontManagerCreateFontDescriptorFromData(cfData);
-  if (cfDesc) {
-    auto ctFont = CTFontCreateWithFontDescriptor(cfDesc, 0, nullptr);
-    if (ctFont) {
-      typeface = CGTypeface::Make(ctFont, std::move(data));
-      CFRelease(ctFont);
-    }
-    CFRelease(cfDesc);
-  }
+  auto descriptors = CTFontManagerCreateFontDescriptorsFromData(cfData);
   CFRelease(cfData);
+  auto typeface = MakeFromFontDescriptors(descriptors, ttcIndex, std::move(data));
+  if (descriptors != nullptr) {
+    CFRelease(descriptors);
+  }
   return typeface;
 }
 
