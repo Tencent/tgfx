@@ -224,10 +224,11 @@ class TilePerformanceLog {
    * @param erased the number of fallback tiles dropped from the slot pool, per level from
    * baseLevel.
    * @param stale the number of dropped tiles whose scale is neither the current one nor a level.
+   * @param covered the number of fallback tiles skipped because finer content covers them.
    */
   static void LogInvalidate(float zoomScale, bool cameraMoved, int dirtyRects, float dirtyWidth,
                             float dirtyHeight, bool currentCovers, int baseLevel, int levelCount,
-                            const int* patched, const int* erased, int stale);
+                            const int* patched, const int* erased, int stale, int covered);
 
   /**
    * Appends a [TileDirty] line for every region a layer adds to the frame's dirty list, so the

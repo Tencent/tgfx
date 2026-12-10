@@ -540,6 +540,28 @@ static bool CoversRect(const TilePool& tilePool, const BlankTileSet& blankTiles,
   return true;
 }
 
+// Returns true when the screen shows finer content than the given tile everywhere the tile covers,
+// so refreshing the tile would re-record pixels nobody sees while the finer tiles keep their own
+// stale copies. The finest grid and every fallback level above baseLevel count as finer content.
+static bool IsCoveredByFiner(const TilePool& tilePool, const BlankTileSet& blankTiles,
+                             float rasterScale, int tileSize, const Rect& tileRect, float zoomScale,
+                             int baseLevel, int level) {
+  auto gridRect = tileRect;
+  gridRect.scale(zoomScale / rasterScale, zoomScale / rasterScale);
+  if (CoversRect(tilePool, blankTiles, zoomScale, tileSize, gridRect)) {
+    return true;
+  }
+  for (auto finer = baseLevel; finer < level; ++finer) {
+    auto finerScale = GetTileRasterScale(finer);
+    auto finerRect = tileRect;
+    finerRect.scale(finerScale / rasterScale, finerScale / rasterScale);
+    if (CoversRect(tilePool, blankTiles, finerScale, tileSize, finerRect)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Returns the cell rect of a rasterization grid, clipped to the viewport.
 static Rect GetClippedGridRect(const std::pair<int, int>& grid, int tileSize,
                                const Rect& clipRect) {
@@ -1458,6 +1480,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   int patchedByLevel[MAX_TREE_LEVEL_COUNT] = {};
   int erasedByLevel[MAX_TREE_LEVEL_COUNT] = {};
   int staleErased = 0;
+  int coveredSkipped = 0;
   for (auto& key : tilePool->keys()) {
     if (key.rasterScale == zoomScale) {
       continue;
@@ -1478,15 +1501,23 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     }
     auto isShown =
         !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
+    int level = 0;
+    const auto isLevel = IsTileLevelScale(key.rasterScale, &level);
     if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
-      int level = 0;
-      auto index = IsTileLevelScale(key.rasterScale, &level) ? level - baseLevel : -1;
+      auto index = isLevel ? level - baseLevel : -1;
       if (index >= 0 && index < fallbackLevelCount && index < MAX_TREE_LEVEL_COUNT) {
         ++erasedByLevel[index];
       } else {
         ++staleErased;
       }
+      continue;
+    }
+    // A tile the screen shows nothing of stays as it is: refreshing it costs a full capture of its
+    // content for pixels hidden under finer tiles.
+    if (isLevel && IsCoveredByFiner(*tilePool, *blankTiles, key.rasterScale, _tileSize, tileRect,
+                                    zoomScale, baseLevel, level)) {
+      ++coveredSkipped;
       continue;
     }
     auto tile = tilePool->find(key);
@@ -1500,8 +1531,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       }
     }
     if (patched) {
-      int level = 0;
-      auto index = IsTileLevelScale(key.rasterScale, &level) ? level - baseLevel : -1;
+      auto index = isLevel ? level - baseLevel : -1;
       if (index >= 0 && index < fallbackLevelCount && index < MAX_TREE_LEVEL_COUNT) {
         ++patchedByLevel[index];
       }
@@ -1520,7 +1550,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     TilePerformanceLog::LogInvalidate(zoomScale, cameraMoved, static_cast<int>(dirtyRegions.size()),
                                       dirtyUnion.width(), dirtyUnion.height(),
                                       currentCoversViewport, baseLevel, fallbackLevelCount,
-                                      patchedByLevel, erasedByLevel, staleErased);
+                                      patchedByLevel, erasedByLevel, staleErased, coveredSkipped);
   }
 }
 

@@ -203,7 +203,7 @@ void TilePerformanceLog::CountFresh(int count) {
 void TilePerformanceLog::LogInvalidate(float zoomScale, bool cameraMoved, int dirtyRects,
                                        float dirtyWidth, float dirtyHeight, bool currentCovers,
                                        int baseLevel, int levelCount, const int* patched,
-                                       const int* erased, int stale) {
+                                       const int* erased, int stale, int covered) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -219,12 +219,12 @@ void TilePerformanceLog::LogInvalidate(float zoomScale, bool cameraMoved, int di
   }
   LOGI(
       "[TileInvalidate] f=%llu zoom=%.4f cam=%d rects=%d dirty=%.0fx%.0f covers=%d base=%d "
-      "levels=%d | patch=%d/%d/%d/%d erase=%d/%d/%d/%d stale=%d",
+      "levels=%d | patch=%d/%d/%d/%d erase=%d/%d/%d/%d stale=%d covered=%d",
       static_cast<unsigned long long>(frame.index), static_cast<double>(zoomScale),
       cameraMoved ? 1 : 0, dirtyRects, static_cast<double>(dirtyWidth),
       static_cast<double>(dirtyHeight), currentCovers ? 1 : 0, baseLevel, levelCount,
       patchedCounts[0], patchedCounts[1], patchedCounts[2], patchedCounts[3], erasedCounts[0],
-      erasedCounts[1], erasedCounts[2], erasedCounts[3], stale);
+      erasedCounts[1], erasedCounts[2], erasedCounts[3], stale, covered);
 }
 
 void TilePerformanceLog::LogDirty(const char* name, int depth, const char* reason, float x, float y,
