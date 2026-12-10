@@ -1056,7 +1056,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       for (auto taskIndex : group.taskIndices) {
         const auto& task = tileTasks[taskIndex];
         for (const auto& tile : task.getTiles()) {
-          deferTilePatch(tile);
+          deferTilePatch(tile, task.rasterScale(), true);
         }
       }
     }
@@ -1076,7 +1076,7 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
       // A patch keeps its tiles: they already hold content, so the cell shows it until the patch is
       // drawn.
       for (const auto& tile : task.getTiles()) {
-        deferTilePatch(tile);
+        deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
       }
       continue;
     }
@@ -1090,59 +1090,50 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
   }
 }
 
-void DisplayList::deferTilePatch(const std::shared_ptr<Tile>& tile) {
-  for (const auto& patch : deferredPatches) {
-    if (patch == tile) {
+void DisplayList::deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale,
+                                 bool requiresExactCaches) {
+  for (auto& patch : deferredPatches) {
+    if (patch.tile == tile) {
+      patch.requiresExactCaches = patch.requiresExactCaches || requiresExactCaches;
       return;
     }
   }
-  deferredPatches.push_back(tile);
+  deferredPatches.push_back({tile, rasterScale, requiresExactCaches});
 }
 
 void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
   auto patches = std::move(deferredPatches);
   deferredPatches.clear();
-  if (patches.empty()) {
-    return;
-  }
-  // A patch is drawn at the scale the pool lists its tile under. A tile recycled since then, for a
-  // zoom change or an eviction, is no longer listed and has no outdated content left.
-  std::unordered_map<const Tile*, TileKey> keys = {};
-  for (const auto& key : tilePool->keys()) {
-    if (auto tile = tilePool->find(key)) {
-      keys[tile.get()] = key;
-    }
-  }
-  for (auto& tile : patches) {
-    auto found = keys.find(tile.get());
-    if (found == keys.end()) {
+  for (auto& patch : patches) {
+    // A tile recycled since then, for a zoom change or an eviction, has no outdated content left.
+    if (tilePool->find({patch.tile->tileX, patch.tile->tileY, patch.rasterScale}) != patch.tile) {
       continue;
     }
     // A task that redraws the whole tile replaces its content, so the patch would only redraw it a
-    // second time.
+    // second time. The redraw still has to meet the exact-cache requirement of the patch.
     auto redrawn = false;
     for (auto& task : *tileTasks) {
       if (!task.coversTiles()) {
         continue;
       }
-      for (const auto& taskTile : task.getTiles()) {
-        if (taskTile == tile) {
+      for (const auto& tile : task.getTiles()) {
+        if (tile == patch.tile) {
           redrawn = true;
           break;
         }
       }
       if (redrawn) {
-        task.setRequiresExactCaches(true);
+        if (patch.requiresExactCaches) {
+          task.setRequiresExactCaches(true);
+        }
         break;
       }
     }
     if (redrawn) {
       continue;
     }
-    tileTasks->emplace_back(tile, _tileSize, found->second.rasterScale);
-    // A patch is rasterized exactly: the budget already expired once for it, and a tile drawn with
-    // borrowed caches would borrow again on every following frame.
-    tileTasks->back().setRequiresExactCaches(true);
+    tileTasks->emplace_back(patch.tile, _tileSize, patch.rasterScale);
+    tileTasks->back().setRequiresExactCaches(patch.requiresExactCaches);
     // The task now owns a tile the pool lists, so a full redraw of it replaces the stale content.
     tileTasks->back().getTiles().front()->rasterized = true;
   }
