@@ -59,6 +59,17 @@ class LayerFilter : public LayerProperty {
   virtual Rect filterBounds(const Rect& srcRect, float contentScale,
                             MapDirection direction = MapDirection::Forward);
 
+  /**
+   * Returns true for procedural noise filters. Consecutive noise filters are rasterized between
+   * steps because their lazy fragment-processor chain can exceed the GPU limit; a following blur
+   * must still be allowed to sample a lazy noise result at its reduced target scale.
+   */
+  bool isNoiseFilter() const {
+    auto filterType = type();
+    return filterType == Type::MonoNoiseFilter || filterType == Type::DuoNoiseFilter ||
+           filterType == Type::MultiNoiseFilter;
+  }
+
  protected:
   enum class Type {
     LayerFilter,

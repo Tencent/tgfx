@@ -377,6 +377,7 @@ class DisplayList {
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;
   bool hasZoomBlurTiles = false;
+  bool forceContinuousGrid = false;
   int64_t lastZoomScaleInt = 1000;
   Point lastContentOffset = {};
   Point mousePosition = {};

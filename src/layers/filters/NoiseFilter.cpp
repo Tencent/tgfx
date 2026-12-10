@@ -169,14 +169,8 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   }
   auto result =
       FilterImage::MakeFrom(std::move(input), std::move(compositeFilter), offset, nullptr);
-  // Rasterize the filter result so that chained noise filters do not accumulate deeply nested
-  // fragment processor trees that exceed GPU sampler limits.
-  if (result != nullptr) {
-    auto rasterized = result->makeRasterized();
-    if (rasterized != nullptr) {
-      return rasterized;
-    }
-  }
+  // The result stays lazy so a following blur can sample it at its reduced target scale. Layer
+  // applyFilters() rasterizes only the boundary between consecutive noise filters.
   return result;
 }
 

@@ -1135,7 +1135,8 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
   // before being passed to the next filter, otherwise geometry-anchored filters would sample in a
   // stale coordinate system.
   Rect currentContentBounds = contentBounds;
-  for (const auto& layerFilter : _filters) {
+  for (size_t index = 0; index < _filters.size(); ++index) {
+    const auto& layerFilter = _filters[index];
     DEBUG_ASSERT(layerFilter != nullptr);
     Point filterOffset = {};
     image = layerFilter->filterImage(std::move(image), contentScale, currentContentBounds,
@@ -1147,6 +1148,15 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
       offset->offset(filterOffset.x, filterOffset.y);
     }
     currentContentBounds.offset(-filterOffset.x, -filterOffset.y);
+    // Keep a noise result lazy so a following blur can sample it at its reduced target scale;
+    // rasterize only between consecutive noise filters, where the lazy chain would nest too deeply.
+    if (index + 1 < _filters.size() && layerFilter->isNoiseFilter() &&
+        _filters[index + 1]->isNoiseFilter()) {
+      image = image->makeRasterized();
+      if (!image) {
+        return nullptr;
+      }
+    }
   }
   return image;
 }

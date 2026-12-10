@@ -968,33 +968,81 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
                                         std::vector<DrawTask>* tileTasks) {
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
   auto dirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(zoomScale), true);
+  forceContinuousGrid = false;
+  const auto viewportChanged =
+      lastContentOffset != _contentOffset || lastZoomScaleInt != _zoomScaleInt;
   for (auto& dirtyRect : dirtyRects) {
-    bool continuous = false;
-    auto tiles = GetTilesUnderRect(tilePool.get(), zoomScale, _tileSize, dirtyRect, &continuous);
-    if (continuous && viewportRect.contains(dirtyRect)) {
-      // A patch that covers whole tiles can be judged blank like a full rasterization, though the
-      // task itself decides that from the area it covers.
-      DrawTask task(std::move(tiles), _tileSize, zoomScale, dirtyRect);
-      tileTasks->push_back(std::move(task));
+    if (!viewportChanged && dirtyRect.contains(viewportRect)) {
+      // A full viewport dirty region normally means every cached grid tile must be redrawn. If the
+      // visible grid is not contiguous in the atlas (common after a zoom), drop it and let the
+      // collector rebuild the whole grid in one pass instead of re-rasterizing tile by tile.
+      bool continuous = false;
+      auto visibleTiles =
+          GetTilesUnderRect(tilePool.get(), zoomScale, _tileSize, viewportRect, &continuous);
+      auto tileBounds = Rect::MakeEmpty();
+      for (auto& tile : visibleTiles) {
+        tileBounds.join(tile->getTileRect(_tileSize));
+      }
+      if (!continuous || visibleTiles.empty() || !dirtyRect.contains(tileBounds)) {
+        for (auto& tile : visibleTiles) {
+          if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, zoomScale})) {
+            emptyTiles.push_back(std::move(recycled));
+          }
+        }
+        forceContinuousGrid = true;
+      }
+    }
+    auto clippedRect = dirtyRect;
+    if (!clippedRect.intersect(viewportRect)) {
       continue;
     }
-    for (auto& tile : tiles) {
-      auto tileRect = tile->getTileRect(_tileSize);
-      if (!Rect::Intersects(tileRect, viewportRect)) {
-        // Dirty content outside the viewport only invalidates the tile: rasterizing it now would
-        // touch pixels nobody sees, while keeping it would leave stale content behind for the next
-        // time it scrolls back into view.
-        if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, zoomScale})) {
-          emptyTiles.push_back(std::move(recycled));
+    bool continuous = false;
+    auto tiles = GetTilesUnderRect(tilePool.get(), zoomScale, _tileSize, clippedRect, &continuous);
+    bool handledContinuous = false;
+    if (continuous && !tiles.empty()) {
+      auto tileBounds = tiles.front()->getTileRect(_tileSize);
+      for (auto& tile : tiles) {
+        tileBounds.join(tile->getTileRect(_tileSize));
+      }
+      if (dirtyRect.contains(tileBounds)) {
+        // A dirty region that spans the whole visible tile block is cheaper to rasterize in one
+        // continuous pass than once per tile: a large layer is drawn again for every tile it reaches.
+        DrawTask task(std::move(tiles), _tileSize, zoomScale, tileBounds);
+        tileTasks->push_back(std::move(task));
+        handledContinuous = true;
+      }
+    }
+    if (!handledContinuous) {
+      for (auto& tile : tiles) {
+        auto tileRect = tile->getTileRect(_tileSize);
+        auto drawRect = tileRect;
+        // The unclipped dirty rect is used here so that a tile straddling the viewport edge does not
+        // keep stale pixels in the part outside the viewport.
+        if (drawRect.intersect(dirtyRect)) {
+          DrawTask task(tile, _tileSize, zoomScale, drawRect);
+          tileTasks->push_back(std::move(task));
         }
+      }
+    }
+    auto extendsOutsideViewport =
+        dirtyRect.left < viewportRect.left || dirtyRect.top < viewportRect.top ||
+        dirtyRect.right > viewportRect.right || dirtyRect.bottom > viewportRect.bottom;
+    if (!extendsOutsideViewport) {
+      continue;
+    }
+    bool outsideContinuous = false;
+    auto dirtyTiles =
+        GetTilesUnderRect(tilePool.get(), zoomScale, _tileSize, dirtyRect, &outsideContinuous);
+    for (auto& tile : dirtyTiles) {
+      auto tileRect = tile->getTileRect(_tileSize);
+      if (Rect::Intersects(tileRect, viewportRect)) {
         continue;
       }
-      auto drawRect = tileRect;
-      // The unclipped dirty rect is used here so that a tile straddling the viewport edge does not
-      // keep stale pixels in the part outside the viewport.
-      if (drawRect.intersect(dirtyRect)) {
-        DrawTask task(tile, _tileSize, zoomScale, drawRect);
-        tileTasks->push_back(std::move(task));
+      // Dirty content outside the viewport only invalidates the tile: rasterizing it now would
+      // touch pixels nobody sees, while keeping it would leave stale content behind for the next
+      // time it scrolls back into view.
+      if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, zoomScale})) {
+        emptyTiles.push_back(std::move(recycled));
       }
     }
   }
@@ -1120,6 +1168,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   std::vector<DrawTask> screenTasks = {};
   auto tileCount = static_cast<size_t>(endX - startX) * static_cast<size_t>(endY - startY);
   screenTasks.reserve(tileCount);
+  const bool forceContinuous = forceContinuousGrid;
+  forceContinuousGrid = false;
   // Every tile this frame needs is looked up, touched and held before the frame asks the pool for a
   // free slot. The pool evicts neither held tiles nor, as long as the capacity covers the demand,
   // the recently touched ones, which is what keeps the viewport safe without per-role quotas. A new
@@ -1150,7 +1200,10 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   std::vector<std::pair<int, int>> dirtyGrids = {};
   bool continuous = false;
   // A frame without any atlas has nothing to fall back on, so it goes straight to full resolution.
-  if (missingGrids.size() == tileCount && (!useFallback || surfaceCaches.empty())) {
+  // The same full-grid rebuild is used when a full viewport dirty region invalidated the cached
+  // grid tiles: their atlas allocation is not guaranteed to be contiguous.
+  if ((forceContinuous && screenTasks.empty()) ||
+      (missingGrids.size() == tileCount && (!useFallback || surfaceCaches.empty()))) {
     freeTiles = createContinuousTiles(surface, endX - startX, endY - startY);
     continuous = !freeTiles.empty();
   }
