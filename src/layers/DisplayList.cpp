@@ -1130,8 +1130,6 @@ void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
     }
     tileTasks->emplace_back(patch.tile, _tileSize, patch.rasterScale);
     tileTasks->back().setRequiresExactCaches(patch.requiresExactCaches);
-    // The task now owns a tile the pool lists, so a full redraw of it replaces the stale content.
-    tileTasks->back().getTiles().front()->rasterized = true;
   }
 }
 
@@ -1686,14 +1684,10 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     // If we have continuous tiles, we can draw a single rectangle for the entire area.
     auto drawRect = Rect::MakeXYWH(startX * _tileSize, startY * _tileSize,
                                    (endX - startX) * _tileSize, (endY - startY) * _tileSize);
-    for (auto& tile : freeTiles) {
-      tile->rasterized = true;
-    }
     DrawTask task(std::move(freeTiles), _tileSize, zoomScale, drawRect);
     tileTasks->push_back(std::move(task));
   } else {
     for (auto& tile : taskTiles) {
-      tile->rasterized = true;
       DrawTask task(tile, _tileSize, zoomScale);
       tileTasks->push_back(std::move(task));
     }
@@ -1715,7 +1709,6 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
     tile->tileY = cells[i].second;
     tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
     coverage->tileAt(tile->tileX, tile->tileY) = tile;
-    tile->rasterized = true;
     DrawTask task(tile, _tileSize, coverage->rasterScale);
     tileTasks->push_back(std::move(task));
   }
@@ -1739,9 +1732,6 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
     auto evicted = tilePool->evict(tileCount - tiles.size(),
                                    ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
-  }
-  for (auto& tile : tiles) {
-    tile->rasterized = false;
   }
   return tiles;
 }
@@ -1966,15 +1956,6 @@ void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector
   for (auto& task : screenTasks) {
     auto surfaceCache = surfaceCaches[task.sourceIndex()];
     DEBUG_ASSERT(surfaceCache != nullptr);
-    for (auto& tile : task.getTiles()) {
-      if (!tile->rasterized) {
-        LOGE(
-            "DisplayList::drawScreenTasks() Tile (%d, %d) at scale %g of atlas %zu was never "
-            "rasterized.",
-            tile->tileX, tile->tileY, task.rasterScale(), tile->sourceIndex);
-        DEBUG_ASSERT(false);
-      }
-    }
     auto image = surfaceCache->makeImageSnapshot();
     if (image == nullptr) {
       LOGE(
