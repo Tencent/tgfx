@@ -191,6 +191,8 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
   functions->getStringi = reinterpret_cast<GLGetStringi*>(getter->getProcAddress("glGetStringi"));
   functions->getAttribLocation =
       reinterpret_cast<GLGetAttribLocation*>(getter->getProcAddress("glGetAttribLocation"));
+  functions->bindAttribLocation =
+      reinterpret_cast<GLBindAttribLocation*>(getter->getProcAddress("glBindAttribLocation"));
   functions->getUniformLocation =
       reinterpret_cast<GLGetUniformLocation*>(getter->getProcAddress("glGetUniformLocation"));
   functions->getUniformBlockIndex =

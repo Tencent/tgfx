@@ -104,6 +104,11 @@ uint32_t D3D12RenderPipeline::getSamplerRootParameterIndex(unsigned binding) con
   return it != samplerRootParameterIndex.end() ? it->second : UINT32_MAX;
 }
 
+uint32_t D3D12RenderPipeline::getTextureVisibility(unsigned binding) const {
+  auto it = textureVisibility.find(binding);
+  return it != textureVisibility.end() ? it->second : 0;
+}
+
 bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
                                               const RenderPipelineDescriptor& descriptor) {
   // Resolve the public logical uniform-block bindings into per-stage CBV registers. The shared
@@ -150,6 +155,7 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
     uint32_t samplerParamIndex = paramCursor++;
     textureRootParameterIndex[entry.binding] = srvParamIndex;
     samplerRootParameterIndex[entry.binding] = samplerParamIndex;
+    textureVisibility[entry.binding] = entry.visibility;
     // Encode each sampler binding's D3D12-mapped visibility into the shape key. Without this
     // two pipelines that differ only in vertex/fragment-only sampler visibility would collide
     // on the cached root signature once the SRV/Sampler root parameters below honour

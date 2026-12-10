@@ -50,6 +50,10 @@ VulkanDevice::~VulkanDevice() {
   static_cast<VulkanGPU*>(_gpu)->releaseAll(true);
 }
 
+bool VulkanDevice::canFlushLostCleanupWithoutContext() const {
+  return true;
+}
+
 bool VulkanDevice::onLockContext() {
   // A lost VkDevice fails every submission; surface the loss once so the cached programs (whose
   // pipelines can never run again) are dropped and lockContext() keeps returning nullptr.

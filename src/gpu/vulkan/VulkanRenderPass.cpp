@@ -394,19 +394,20 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   if (lastBound.textureBindings.size() < declaredCount) {
     lastBound.textureBindings.resize(declaredCount);
   }
+  bool undeclaredBinding = false;
   for (auto& [binding, pending] : lastBound.pendingTextures) {
-    // The generic layer numbers the samplers sequentially (0..N-1) and the pipeline's
-    // declaration order assigns unit i to the i-th declared binding, so the sequence number
-    // is the unit directly. A number past the declaration is a bug to report, not a slot to
-    // guess at: the old undeclared-binding fallback silently masked numbering mismatches.
-    if (binding >= declaredCount) {
-      LOGE("VulkanRenderPass: texture binding %u exceeds the %zu samplers the pipeline declared",
-           binding, declaredCount);
+    // BindingEntry::binding is logical; the descriptor set is laid out in declaration order. The
+    // pipeline owns that translation, so a sparse or reordered public binding cannot be mistaken
+    // for a physical array index here.
+    const auto unit = lastBound.pipeline->getTextureUnit(binding);
+    if (unit == UINT32_MAX || unit >= declaredCount) {
+      LOGE("VulkanRenderPass: texture binding %u is not declared by the pipeline", binding);
+      undeclaredBinding = true;
       continue;
     }
     auto view = pending.texture->vulkanImageView();
     auto samp = pending.sampler->vulkanSampler();
-    auto& tb = lastBound.textureBindings[binding];
+    auto& tb = lastBound.textureBindings[unit];
     if (tb.imageView == view && tb.sampler == samp) {
       continue;
     }
@@ -415,6 +416,9 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     tb = {view, samp};
   }
   lastBound.pendingTextures.clear();
+  if (undeclaredBinding) {
+    return false;
+  }
 
   auto device = vulkanGPU->device();
   auto vertexUboLayout = lastBound.pipeline->vulkanVertexUboSetLayout();
@@ -489,14 +493,16 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
       samp = tb.sampler;
     }
     if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
-      // A declared binding without a texture is a caller bug: drawing anyway would sample some
-      // other image (the old fallback reused the first bound texture) and hide the mistake in the
-      // output. Skip the draw instead, and report it once per pass so repeated draws stay quiet.
-      if (!lastBound.missingTextureReported) {
-        LOGE("VulkanRenderPass: sampler binding %zu has no texture; skipping the draw", unit);
-        lastBound.missingTextureReported = true;
+      // BindingLayout::textureSamplers allows a declared sampler to stay unset when this draw cannot
+      // sample it. Complete the descriptor set with the device-wide transparent placeholder instead
+      // of dropping the whole draw; an unexpected read stays deterministic.
+      const auto placeholder = vulkanGPU->placeholderBindings();
+      view = placeholder.first;
+      samp = placeholder.second;
+      if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
+        LOGE("VulkanRenderPass: sampler binding %zu has no texture and no placeholder", unit);
+        return false;
       }
-      return false;
     }
     // All sampled textures use GENERAL layout, consistent with the layout set by writeTexture().
     imageInfos.push_back({samp, view, VK_IMAGE_LAYOUT_GENERAL});

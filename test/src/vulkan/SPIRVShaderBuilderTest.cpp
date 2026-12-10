@@ -20,6 +20,7 @@
 #include <fstream>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/spirv/SPIRVInterfaceLayout.h"
 #include "gpu/spirv/SPIRVProgramBuilder.h"
 #include "gpu/spirv/SPIRVShaderBuilder.h"
 #include "gtest/gtest.h"
@@ -680,6 +681,128 @@ std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* e
   return gpu->createShaderModule(descriptor);
 }
 
+std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, unsigned logicalBinding,
+                                                    std::string* error) {
+  auto vertexModule = MakeAttributeVertexModule(gpu, error);
+  if (vertexModule == nullptr) {
+    return nullptr;
+  }
+  ProgramIRBuilder fragmentProgram = {};
+  fragmentProgram.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
+  const auto sampler =
+      fragmentProgram.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
+  const auto zero = fragmentProgram.CreateConstant(0.0f);
+  const auto coord = fragmentProgram.CreateConstruct(SLType::Float2, {zero, zero});
+  const auto sample = fragmentProgram.CreateTextureSample(sampler, coord, "textureColor");
+  const auto output = fragmentProgram.CreateValue(SLType::Float4, Precision::High,
+                                                  IRValueKind::Local, "outputColor");
+  fragmentProgram.MarkStageRole(output, IRStageRole::FragmentOutput);
+  fragmentProgram.StoreOutput(output, sample);
+
+  SPIRVFragmentShaderBuilder fragmentBuilder;
+  if (!fragmentBuilder.Begin(error) ||
+      !fragmentBuilder.DeclareLocals(fragmentProgram.IR(), error)) {
+    return nullptr;
+  }
+  if (!EmitFragmentStatements(&fragmentBuilder, fragmentProgram.IR(), error)) {
+    return nullptr;
+  }
+  const auto fragmentWords = fragmentBuilder.Finish(error);
+  if (fragmentWords.empty()) {
+    return nullptr;
+  }
+  ShaderModuleDescriptor fragmentDescriptor = {};
+  fragmentDescriptor.format = ShaderCodeFormat::SPIRV;
+  fragmentDescriptor.stage = ShaderStage::Fragment;
+  fragmentDescriptor.binaryData = WordsToBytes(fragmentWords);
+  auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
+  if (fragmentModule == nullptr) {
+    return nullptr;
+  }
+
+  SPIRVInterfaceLayout interface = {};
+  if (!interface.Build(fragmentProgram.IR().interface, error)) {
+    return nullptr;
+  }
+  BindingLayout bindingLayout = {};
+  if (!interface.BuildBindingLayout(&bindingLayout, error) ||
+      bindingLayout.textureSamplers.size() != 1) {
+    return nullptr;
+  }
+  bindingLayout.textureSamplers[0].binding = logicalBinding;
+
+  RenderPipelineDescriptor pipelineDescriptor = {};
+  Attribute positionAttribute = {"aPosition", VertexFormat::Float2};
+  pipelineDescriptor.vertex.bufferLayouts = {VertexBufferLayout({positionAttribute})};
+  pipelineDescriptor.vertex.module = vertexModule;
+  pipelineDescriptor.fragment.module = fragmentModule;
+  pipelineDescriptor.fragment.colorAttachments.push_back({});
+  pipelineDescriptor.layout = bindingLayout;
+  return gpu->createRenderPipeline(pipelineDescriptor);
+}
+
+bool DrawSamplerPipeline(GPU* gpu, Context* context,
+                         const std::shared_ptr<RenderPipeline>& pipeline,
+                         const std::shared_ptr<Texture>& texture,
+                         const std::shared_ptr<Sampler>& sampler, unsigned logicalBinding,
+                         PMColor clearColor, uint32_t* centerPixel) {
+  struct Vertex {
+    float x;
+    float y;
+  };
+  const Vertex vertices[] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 1.0f}, {1.0f, 1.0f}};
+  auto vertexBuffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  if (vertexBuffer == nullptr) {
+    return false;
+  }
+  auto* mapped = static_cast<Vertex*>(vertexBuffer->map());
+  if (mapped == nullptr) {
+    return false;
+  }
+  std::memcpy(mapped, vertices, sizeof(vertices));
+  vertexBuffer->unmap();
+
+  constexpr int SIZE = 8;
+  TextureDescriptor renderTextureDescriptor(
+      SIZE, SIZE, PixelFormat::RGBA_8888, false, 1,
+      TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto renderTexture = gpu->createTexture(renderTextureDescriptor);
+  if (renderTexture == nullptr) {
+    return false;
+  }
+  auto encoder = gpu->createCommandEncoder();
+  if (encoder == nullptr) {
+    return false;
+  }
+  RenderPassDescriptor renderPassDescriptor(renderTexture, LoadAction::Clear, StoreAction::Store,
+                                            clearColor);
+  auto renderPass = encoder->beginRenderPass(renderPassDescriptor);
+  if (renderPass == nullptr) {
+    return false;
+  }
+  renderPass->setPipeline(pipeline);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  if (texture != nullptr && sampler != nullptr) {
+    renderPass->setTexture(logicalBinding, texture, sampler);
+  }
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->end();
+  auto commandBuffer = encoder->finish();
+  if (commandBuffer == nullptr) {
+    return false;
+  }
+  gpu->queue()->submit(commandBuffer);
+  gpu->queue()->waitUntilCompleted();
+
+  auto surface =
+      Surface::MakeFrom(context, renderTexture->getBackendTexture(), ImageOrigin::TopLeft);
+  if (surface == nullptr) {
+    return false;
+  }
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  return surface->readPixels(info, centerPixel, SIZE / 2, SIZE / 2);
+}
+
 }  // namespace
 
 TEST(SPIRVShaderBuilderTest, VulkanAcceptsGeneratedModules) {
@@ -823,6 +946,57 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   pipelineDesc.layout = bindingLayout;
   auto pipeline = gpu->createRenderPipeline(pipelineDesc);
   ASSERT_TRUE(pipeline != nullptr) << "the generated layout did not match the SPIR-V";
+}
+
+TEST(SPIRVShaderBuilderTest, VulkanMapsALogicalTextureBindingToItsPhysicalUnit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  if (context->backend() != Backend::Vulkan) {
+    GTEST_SKIP() << "the Vulkan backend is not active";
+  }
+  auto* gpu = context->gpu();
+  ASSERT_TRUE(gpu != nullptr);
+
+  std::string error = {};
+  auto pipeline = MakeSamplerPipeline(gpu, 7, &error);
+  ASSERT_TRUE(pipeline != nullptr) << error;
+  TextureDescriptor textureDescriptor(1, 1, PixelFormat::RGBA_8888);
+  auto texture = gpu->createTexture(textureDescriptor);
+  ASSERT_TRUE(texture != nullptr);
+  const uint8_t green[4] = {0, 255, 0, 255};
+  gpu->queue()->writeTexture(texture, Rect::MakeWH(1, 1), green, sizeof(green));
+  auto sampler = gpu->createSampler(SamplerDescriptor(AddressMode::ClampToEdge,
+                                                      AddressMode::ClampToEdge, FilterMode::Nearest,
+                                                      FilterMode::Nearest, MipmapMode::None));
+  ASSERT_TRUE(sampler != nullptr);
+
+  uint32_t centerPixel = 0;
+  ASSERT_TRUE(DrawSamplerPipeline(gpu, context, pipeline, texture, sampler, 7,
+                                  PMColor::Transparent(), &centerPixel));
+  EXPECT_EQ(centerPixel, 0xFF00FF00u)
+      << "logical binding 7 must resolve to the first declared physical descriptor unit";
+}
+
+TEST(SPIRVShaderBuilderTest, VulkanCompletesAnUnboundSamplerWithThePlaceholder) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  if (context->backend() != Backend::Vulkan) {
+    GTEST_SKIP() << "the Vulkan backend is not active";
+  }
+  auto* gpu = context->gpu();
+  ASSERT_TRUE(gpu != nullptr);
+
+  std::string error = {};
+  auto pipeline = MakeSamplerPipeline(gpu, 0, &error);
+  ASSERT_TRUE(pipeline != nullptr) << error;
+
+  uint32_t centerPixel = 0;
+  ASSERT_TRUE(DrawSamplerPipeline(gpu, context, pipeline, nullptr, nullptr, 0, PMColor::Red(),
+                                  &centerPixel));
+  EXPECT_EQ(centerPixel, 0u)
+      << "the draw must survive an unbound declared sampler and read the transparent placeholder";
 }
 
 TEST(SPIRVShaderBuilderTest, VulkanDrawsGeneratedTriangle) {

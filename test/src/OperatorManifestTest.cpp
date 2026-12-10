@@ -107,6 +107,13 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
             SLType::Texture2DRectSampler);
   EXPECT_EQ(FindOperator(OperatorID::TiledRepeatBlendExternalUniform)->params[0].type,
             SLType::TextureExternalSampler);
+
+  const auto* uniformTent = FindOperator(OperatorID::GlassUDFTentBlurUniform);
+  ASSERT_NE(uniformTent, nullptr);
+  EXPECT_EQ(uniformTent->returnType, SLType::Float4);
+  ASSERT_EQ(uniformTent->params.size(), 16u);
+  EXPECT_EQ(uniformTent->params[0].type, SLType::Texture2DSampler);
+  EXPECT_EQ(uniformTent->params[4].type, SLType::Int);
 }
 
 TEST(OperatorManifestTest, RejectsUnknownOperators) {

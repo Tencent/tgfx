@@ -31,6 +31,16 @@ namespace tgfx {
 DrawingManager::DrawingManager(Context* context) : context(context) {
 }
 
+void DrawingManager::releaseAll() {
+  // The task map points into the buffers' allocators, so it must be cleared before the buffers.
+  atlasTaskMap.clear();
+  compositors.clear();
+  windowTargets.clear();
+  pendingWindows.clear();
+  currentBuffer = nullptr;
+  bufferPool.clear();
+}
+
 DrawingBuffer* DrawingManager::createDrawingBuffer() {
   for (auto it = bufferPool.begin(); it != bufferPool.end(); ++it) {
     if (it->use_count() == 1) {

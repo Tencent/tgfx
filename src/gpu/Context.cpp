@@ -170,10 +170,14 @@ bool Context::flushAndSubmit(bool syncCpu) {
 }
 
 void Context::onDeviceLost() {
-  // The programs own pipelines on the device that is gone; the resource cache owns textures and
-  // the pending drawing buffers hold ops that reference both. Dropping only the programs would
-  // leave GPU objects alive on a device that will never execute again.
+  // The programs own pipelines on the device that is gone; the drawing batches, proxy uploads,
+  // atlases and resource cache own the rest. Drop the owners that reference GPU objects before the
+  // resource cache so nothing keeps a lost-device object alive.
   _globalCache->onDeviceLost();
+  _drawingManager->releaseAll();
+  _proxyProvider->releaseAll();
+  _atlasManager->releaseAll();
+  _atlasStrikeCache->releaseAll();
   _resourceCache->releaseAll();
   pendingDrawingBuffers.clear();
 }

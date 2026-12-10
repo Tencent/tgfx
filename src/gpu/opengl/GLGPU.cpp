@@ -266,6 +266,19 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     LOGE("GLGPU::createRenderPipeline() invalid shader module!");
     return nullptr;
   }
+  auto gl = interface->functions();
+  bool explicitLocations = descriptor.vertex.bindAttributesByLocation;
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty() &&
+        layout.shaderLocations.size() != layout.attributes.size()) {
+      LOGE(
+          "GLGPU::createRenderPipeline() shaderLocations (%zu) and attributes (%zu) disagree; the "
+          "layout contract requires equal counts when the slot list is set.",
+          layout.shaderLocations.size(), layout.attributes.size());
+      return nullptr;
+    }
+    explicitLocations = explicitLocations || !layout.shaderLocations.empty();
+  }
   if (descriptor.vertex.bufferLayouts.empty()) {
     LOGE("GLGPU::createRenderPipeline() invalid vertex attributes, no buffer layouts set!");
     return nullptr;
@@ -284,10 +297,25 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
         "OpenGL!");
     return nullptr;
   }
-  auto gl = interface->functions();
   auto programID = gl->createProgram();
   gl->attachShader(programID, vertexModule->shader());
   gl->attachShader(programID, fragmentModule->shader());
+  if (explicitLocations) {
+    if (gl->bindAttribLocation == nullptr) {
+      LOGE("GLGPU::createRenderPipeline() cannot bind explicit attribute locations");
+      gl->deleteProgram(programID);
+      return nullptr;
+    }
+    uint32_t flattenedLocation = 0;
+    for (const auto& layout : descriptor.vertex.bufferLayouts) {
+      for (size_t index = 0; index < layout.attributes.size(); ++index) {
+        const auto location =
+            layout.shaderLocations.empty() ? flattenedLocation : layout.shaderLocations[index];
+        gl->bindAttribLocation(programID, location, layout.attributes[index].name().c_str());
+        ++flattenedLocation;
+      }
+    }
+  }
   gl->linkProgram(programID);
 #if defined(DEBUG) || !defined(TGFX_BUILD_FOR_WEB)
   int success;

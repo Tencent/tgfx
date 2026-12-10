@@ -24,6 +24,7 @@
 #include <list>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "core/utils/ReturnQueue.h"
 #include "gpu/vulkan/VulkanAPI.h"
@@ -106,6 +107,10 @@ class VulkanGPU : public GPU {
   std::shared_ptr<GPUBuffer> createBuffer(size_t size, uint32_t usage) override;
   std::shared_ptr<Texture> createTexture(const TextureDescriptor& descriptor) override;
   std::shared_ptr<Sampler> createSampler(const SamplerDescriptor& descriptor) override;
+
+  /// The device-wide 1x1 transparent image view and default sampler used to complete a descriptor
+  /// set whose declared sampler is intentionally unbound for this draw.
+  std::pair<VkImageView, VkSampler> placeholderBindings();
   std::shared_ptr<ShaderModule> createShaderModule(
       const ShaderModuleDescriptor& descriptor) override;
   std::shared_ptr<RenderPipeline> createRenderPipeline(
@@ -255,6 +260,8 @@ class VulkanGPU : public GPU {
   std::list<VulkanResource*> resources = {};
   std::shared_ptr<ReturnQueue> returnQueue = ReturnQueue::Make();
   std::unordered_map<uint32_t, std::shared_ptr<Sampler>> samplerCache = {};
+  std::shared_ptr<Texture> placeholderTexture = nullptr;
+  std::shared_ptr<Sampler> placeholderSampler = nullptr;
   std::vector<VkDescriptorPool> descriptorPoolCache = {};
 
   // Submission state (fence pool and inflight queue)

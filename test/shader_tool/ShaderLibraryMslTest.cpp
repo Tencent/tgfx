@@ -121,6 +121,14 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   ASSERT_FALSE(perlin.empty());
   EXPECT_NE(perlin.find("octave < 255"), std::string::npos)
       << "the constant bound must cover the public 1-255 octave range";
+  const auto uniformTent = SourceOf(data, sections[0], "tgxxGlassUDFTentBlurUniform");
+  ASSERT_FALSE(uniformTent.empty());
+  EXPECT_EQ(uniformTent.find("break"), std::string::npos)
+      << "the uniform-control-flow kernel must use its constant positive-tap bound";
+  const auto uniformSeam = SourceOf(data, sections[0], "tiledSeamBlendUniform");
+  ASSERT_FALSE(uniformSeam.empty());
+  EXPECT_LT(uniformSeam.find("tgfxTextureSample"), uniformSeam.find("bool repeatX"))
+      << "every seam tap must be read before the per-pixel repeat branches";
 
   const std::string source = SourceOf(data, sections[1], "transferTF");
   ASSERT_FALSE(source.empty());

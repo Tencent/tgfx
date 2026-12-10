@@ -56,6 +56,8 @@ TEST(SPIRVInterfaceLayoutTest, MapsUniformsAndSamplersToDescriptorSets) {
   EXPECT_EQ(pipelineLayout.uniformBlocks[0].name, VertexUniformBlockName);
   EXPECT_EQ(pipelineLayout.uniformBlocks[1].name, FragmentUniformBlockName);
   EXPECT_EQ(pipelineLayout.textureSamplers[0].name, "TextureSampler_0");
+  EXPECT_EQ(pipelineLayout.textureSamplers[0].binding, 0u)
+      << "samplers use their own dense logical binding space";
 }
 
 TEST(SPIRVInterfaceLayoutTest, RejectsDuplicateBindings) {

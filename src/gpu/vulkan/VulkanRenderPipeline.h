@@ -89,6 +89,10 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
     return textureBindingOrder;
   }
 
+  /// The physical descriptor unit a public logical sampler binding occupies, or UINT32_MAX when the
+  /// pipeline does not declare it.
+  uint32_t getTextureUnit(unsigned binding) const;
+
  protected:
   void onRelease(VulkanGPU* gpu) override;
 
@@ -110,6 +114,7 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
   std::map<unsigned, UniformSlotMapping> uniformSlots = {};
   std::unordered_set<unsigned> textureBindingSet = {};
   std::vector<unsigned> textureBindingOrder = {};
+  std::unordered_map<unsigned, uint32_t> textureUnits = {};
 
   friend class VulkanGPU;
 };

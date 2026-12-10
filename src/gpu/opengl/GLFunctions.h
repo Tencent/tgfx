@@ -120,6 +120,8 @@ using GLGetShaderPrecisionFormat = void GL_FUNCTION_TYPE(unsigned shadertype,
 using GLGetString = const unsigned char* GL_FUNCTION_TYPE(unsigned name);
 using GLGetStringi = const unsigned char* GL_FUNCTION_TYPE(unsigned name, unsigned index);
 using GLGetAttribLocation = int GL_FUNCTION_TYPE(unsigned program, const char* name);
+using GLBindAttribLocation = void GL_FUNCTION_TYPE(unsigned program, unsigned index,
+                                                   const char* name);
 using GLGetUniformLocation = int GL_FUNCTION_TYPE(unsigned program, const char* name);
 using GLGetUniformBlockIndex = unsigned GL_FUNCTION_TYPE(unsigned program,
                                                          const char* uniformBlockName);
@@ -255,6 +257,7 @@ class GLFunctions {
   GLGetString* getString = nullptr;
   GLGetStringi* getStringi = nullptr;
   GLGetAttribLocation* getAttribLocation = nullptr;
+  GLBindAttribLocation* bindAttribLocation = nullptr;
   GLGetUniformLocation* getUniformLocation = nullptr;
   GLGetUniformBlockIndex* getUniformBlockIndex = nullptr;
   GLUniformBlockBinding* uniformBlockBinding = nullptr;

@@ -62,17 +62,25 @@ class Device {
   std::mutex locker = {};
   GPU* _gpu = nullptr;
   Context* context = nullptr;
+  /// The device-loss lifecycle. One atomic state replaces the former lost/pending pair, so a loss
+  /// and its deferred cleanup are published as one transition and cannot be observed half-applied.
+  enum class LostState : uint8_t {
+    Active,
+    CleanupPending,
+    Cleaned,
+  };
+  std::atomic<LostState> _lostState{LostState::Active};
+
+  /// Whether the GPU context has been irreversibly lost.
+  bool isContextLost() const {
+    return _lostState.load(std::memory_order_acquire) != LostState::Active;
+  }
+
   /**
-   * A permanent one-way flag indicating the GPU context has been irreversibly lost (e.g., due to a
-   * GPU reset). Once set to true, lockContext() will always return nullptr.
+   * Whether the backend can release cached GPU objects without first making its context current.
+   * OpenGL needs a current context; Vulkan, D3D12, Metal and WebGPU do not.
    */
-  std::atomic<bool> _contextLost{false};
-  /**
-   * A one-way flag indicating a device-lost cleanup is still pending: markContextLost() may run on
-   * any thread, so the cleanup itself runs at the next point that already holds the device lock
-   * (lockContext() or unlock()).
-   */
-  std::atomic<bool> _lostCleanupPending{false};
+  virtual bool canFlushLostCleanupWithoutContext() const;
 
   explicit Device(std::unique_ptr<GPU> gpu);
   virtual bool onLockContext();

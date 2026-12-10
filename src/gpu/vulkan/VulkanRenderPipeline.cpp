@@ -148,10 +148,18 @@ std::shared_ptr<VulkanRenderPipeline> VulkanRenderPipeline::Make(
 
 VulkanRenderPipeline::VulkanRenderPipeline(VulkanGPU* gpu,
                                            const RenderPipelineDescriptor& descriptor) {
-  // The declaration order is the physical order: the draw binds its samplers by sequence number
-  // (ProgramInfo::setUniformsAndSamplers numbers them 0..N-1), and the descriptor set lays the
-  // samplers out in this same order, so the two cannot drift apart.
+  // Declaration order is the physical descriptor order, while BindingEntry::binding is a public
+  // logical id that may be sparse or out of order. Keep the explicit translation so a custom
+  // pipeline can bind by its declared ids without the render pass treating them as array indices.
   for (auto& entry : descriptor.layout.textureSamplers) {
+    const auto unit = static_cast<uint32_t>(textureBindingOrder.size());
+    if (!textureUnits.emplace(entry.binding, unit).second) {
+      LOGE("VulkanRenderPipeline: texture binding %u is declared twice.", entry.binding);
+      textureBindingSet.clear();
+      textureBindingOrder.clear();
+      textureUnits.clear();
+      return;
+    }
     textureBindingSet.insert(entry.binding);
     textureBindingOrder.push_back(entry.binding);
   }
@@ -206,6 +214,11 @@ void VulkanRenderPipeline::onRelease(VulkanGPU* gpu) {
 const UniformSlotMapping* VulkanRenderPipeline::getUniformSlots(unsigned binding) const {
   auto result = uniformSlots.find(binding);
   return result != uniformSlots.end() ? &result->second : nullptr;
+}
+
+uint32_t VulkanRenderPipeline::getTextureUnit(unsigned binding) const {
+  auto result = textureUnits.find(binding);
+  return result != textureUnits.end() ? result->second : UINT32_MAX;
 }
 
 bool VulkanRenderPipeline::createDescriptorSetLayouts(VulkanGPU* gpu,

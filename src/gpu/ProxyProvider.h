@@ -187,6 +187,9 @@ class ProxyProvider {
    */
   void purgeExpiredProxies();
 
+  /// Drops the proxy index and shared upload buffers that may own objects from a lost GPU device.
+  void releaseAll();
+
   /**
    * Flushes the pending shared vertex buffer to upload the vertices to the GPU.
    */

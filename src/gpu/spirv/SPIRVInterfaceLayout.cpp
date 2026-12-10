@@ -80,11 +80,12 @@ bool SPIRVInterfaceLayout::BuildBindingLayout(BindingLayout* layout, std::string
   }
   layout->uniformBlocks.clear();
   layout->textureSamplers.clear();
-  // The logical bindings are assigned in declaration order, so the order carries the contract:
-  // the two uniform blocks come first and land on the fixed per-stage binding points the draw
-  // side writes to (ShaderBindingContract.h), and the samplers follow. A layout that breaks either
-  // half would still build, and every draw would then bind its uniforms to the wrong slot.
+  // The uniform blocks keep the fixed program-wide logical bindings the draw side writes to
+  // (ShaderBindingContract.h). Samplers form their own logical binding space: ProgramInfo numbers
+  // the processor tree's samplers densely from zero, so continuing after the two blocks would make
+  // a runtime pipeline declare bindings its own setTexture() calls never issue.
   unsigned logicalBinding = 0;
+  unsigned samplerBinding = 0;
   bool samplerSeen = false;
   for (const auto& binding : descriptorBindings) {
     const uint32_t visibility = binding.stage == ShaderStage::Vertex ? ShaderVisibility::Vertex
@@ -110,7 +111,7 @@ bool SPIRVInterfaceLayout::BuildBindingLayout(BindingLayout* layout, std::string
       layout->uniformBlocks.emplace_back(binding.name, logicalBinding++, visibility);
     } else {
       samplerSeen = true;
-      layout->textureSamplers.emplace_back(binding.name, logicalBinding++,
+      layout->textureSamplers.emplace_back(binding.name, samplerBinding++,
                                            ShaderVisibility::Fragment);
     }
   }

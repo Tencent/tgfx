@@ -83,6 +83,7 @@
   M(glGetString)                      \
   M(glGetStringi)                     \
   M(glGetAttribLocation)              \
+  M(glBindAttribLocation)             \
   M(glGetUniformLocation)             \
   M(glGetUniformBlockIndex)           \
   M(glUniformBlockBinding)            \

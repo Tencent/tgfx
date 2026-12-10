@@ -92,6 +92,10 @@ class D3D12RenderPipeline : public RenderPipeline, public D3D12Resource {
    */
   uint32_t getSamplerRootParameterIndex(unsigned binding) const;
 
+  /// The ShaderVisibility bitmask the pipeline declared for one texture binding, or 0 when the
+  /// binding is absent.
+  uint32_t getTextureVisibility(unsigned binding) const;
+
   /**
    * Returns the byte stride for the vertex buffer slot at the given index, as declared by the
    * pipeline's VertexBufferLayout. Returns 0 for slots that the pipeline does not consume.
@@ -116,6 +120,7 @@ class D3D12RenderPipeline : public RenderPipeline, public D3D12Resource {
   std::unordered_map<unsigned, std::vector<uint32_t>> uniformRootParameterIndices = {};
   std::unordered_map<unsigned, uint32_t> textureRootParameterIndex = {};
   std::unordered_map<unsigned, uint32_t> samplerRootParameterIndex = {};
+  std::unordered_map<unsigned, uint32_t> textureVisibility = {};
   std::vector<uint32_t> vertexStrides = {};
 
   friend class D3D12GPU;

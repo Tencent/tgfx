@@ -340,6 +340,113 @@ TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
   EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 
+TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  ASSERT_NE(gpu, nullptr);
+
+  ShaderModuleDescriptor vertexDescriptor = {};
+  vertexDescriptor.stage = ShaderStage::Vertex;
+  vertexDescriptor.code =
+      "#version 410\n"
+      "layout(location = 3) in vec2 shaderPosition;\n"
+      "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n";
+  auto vertexModule = gpu->createShaderModule(vertexDescriptor);
+  ASSERT_NE(vertexModule, nullptr);
+
+  ShaderModuleDescriptor fragmentDescriptor = {};
+  fragmentDescriptor.stage = ShaderStage::Fragment;
+  fragmentDescriptor.code =
+      "#version 410\n"
+      "out vec4 fragmentColor;\n"
+      "void main() { fragmentColor = vec4(0.0, 1.0, 0.0, 1.0); }\n";
+  auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
+  ASSERT_NE(fragmentModule, nullptr);
+
+  RenderPipelineDescriptor pipelineDescriptor = {};
+  VertexBufferLayout vertexLayout({{"cpuPosition", VertexFormat::Float2}});
+  vertexLayout.shaderLocations = {3};
+  pipelineDescriptor.vertex.bufferLayouts = {vertexLayout};
+  pipelineDescriptor.vertex.bindAttributesByLocation = true;
+  pipelineDescriptor.vertex.module = vertexModule;
+  pipelineDescriptor.fragment.module = fragmentModule;
+  pipelineDescriptor.fragment.colorAttachments.push_back({});
+  auto pipeline = gpu->createRenderPipeline(pipelineDescriptor);
+  ASSERT_NE(pipeline, nullptr);
+
+  const float vertices[] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
+  auto vertexBuffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  ASSERT_NE(vertexBuffer, nullptr);
+  auto* mapped = static_cast<float*>(vertexBuffer->map());
+  ASSERT_NE(mapped, nullptr);
+  std::memcpy(mapped, vertices, sizeof(vertices));
+  vertexBuffer->unmap();
+
+  TextureDescriptor targetDescriptor(
+      4, 4, PixelFormat::RGBA_8888, false, 1,
+      TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto target = gpu->createTexture(targetDescriptor);
+  ASSERT_NE(target, nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  RenderPassDescriptor passDescriptor(target, LoadAction::Clear, StoreAction::Store,
+                                      PMColor::Transparent());
+  auto renderPass = encoder->beginRenderPass(passDescriptor);
+  ASSERT_NE(renderPass, nullptr);
+  renderPass->setPipeline(pipeline);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->end();
+  auto commandBuffer = encoder->finish();
+  ASSERT_NE(commandBuffer, nullptr);
+  gpu->queue()->submit(commandBuffer);
+  gpu->queue()->waitUntilCompleted();
+
+  auto surface = Surface::MakeFrom(context, target->getBackendTexture(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  uint32_t pixel = 0;
+  ASSERT_TRUE(surface->readPixels(info, &pixel, 2, 2));
+  EXPECT_EQ(pixel, 0xFF00FF00u) << "the CPU attribute name differs from the shader input, so only "
+                                   "the declared slot can bind it";
+}
+
+TGFX_TEST(GLRenderTest, RejectsAnAttributeLocationCountMismatch) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  ASSERT_NE(gpu, nullptr);
+
+  ShaderModuleDescriptor vertexDescriptor = {};
+  vertexDescriptor.stage = ShaderStage::Vertex;
+  vertexDescriptor.code =
+      "#version 150\n"
+      "in vec2 position;\n"
+      "void main() { gl_Position = vec4(position, 0.0, 1.0); }\n";
+  auto vertexModule = gpu->createShaderModule(vertexDescriptor);
+  ASSERT_NE(vertexModule, nullptr);
+  ShaderModuleDescriptor fragmentDescriptor = {};
+  fragmentDescriptor.stage = ShaderStage::Fragment;
+  fragmentDescriptor.code =
+      "#version 150\n"
+      "out vec4 fragmentColor;\n"
+      "void main() { fragmentColor = vec4(1.0); }\n";
+  auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
+  ASSERT_NE(fragmentModule, nullptr);
+
+  RenderPipelineDescriptor pipelineDescriptor = {};
+  VertexBufferLayout vertexLayout({{"position", VertexFormat::Float2}});
+  vertexLayout.shaderLocations = {0, 1};
+  pipelineDescriptor.vertex.bufferLayouts = {vertexLayout};
+  pipelineDescriptor.vertex.module = vertexModule;
+  pipelineDescriptor.fragment.module = fragmentModule;
+  pipelineDescriptor.fragment.colorAttachments.push_back({});
+  EXPECT_EQ(gpu->createRenderPipeline(pipelineDescriptor), nullptr);
+}
+
 TGFX_TEST(GLRenderTest, TileModeFallback) {
   ContextScope scope;
   auto context = scope.getContext();
