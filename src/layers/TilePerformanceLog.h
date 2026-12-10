@@ -28,7 +28,7 @@ namespace tgfx {
  * caller can copy out of the console and process afterwards. Set it back to false once the
  * performance experiment ends.
  */
-static constexpr bool TILE_PERF_LOG_ENABLED = false;
+static constexpr bool TILE_PERF_LOG_ENABLED = true;
 
 /**
  * One tiled frame reported to the performance log. Counters of the tiles the frame drew or dropped
@@ -45,6 +45,8 @@ struct TilePerfFrameInfo {
   int surfaceWidth = 0;
   int surfaceHeight = 0;
   int tileSize = 0;
+  int poolSize = 0;
+  int poolCapacity = 0;
   double captureMs = 0.0;
   double tilesMs = 0.0;
 };
@@ -73,8 +75,9 @@ class TilePerformanceLog {
 
   /**
    * Counts a required coarsest-level base tile.
+   * @param treeLevel the tree level of the tile.
    */
-  static void CountRequiredBase();
+  static void CountRequiredBase(int treeLevel);
 
   /**
    * Counts a required tile rasterized at the current zoom scale, which is a grid patch or a
@@ -84,16 +87,31 @@ class TilePerformanceLog {
 
   /**
    * Counts a required tile rasterized at a tree level scale, which is a fallback patch.
+   * @param treeLevel the tree level of the tile.
    */
-  static void CountRequiredTree();
+  static void CountRequiredTree(int treeLevel);
 
   /**
    * Counts an optional tile and whether the budget let it draw.
    * @param grid true for a grid tile, false for a tree tile.
    * @param base true for a coarsest-level tree tile.
    * @param drawn true when the tile was drawn, false when it was dropped.
+   * @param treeLevel the tree level of the tile, or -1 for a grid tile.
    */
-  static void CountOptional(bool grid, bool base, bool drawn);
+  static void CountOptional(bool grid, bool base, bool drawn, int treeLevel);
+
+  /**
+   * Counts the tiles the pool evicted to make room for the current frame.
+   * @param count the number of tiles handed out by the eviction.
+   */
+  static void CountEvicted(int count);
+
+  /**
+   * Counts the tiles the frame took from atlas slots created for it, so a slow tile can be told
+   * apart from one that reused a slot of an earlier frame.
+   * @param count the number of slots created for the frame.
+   */
+  static void CountFresh(int count);
 
   /**
    * Counts a tile that read its backdrop from its own pixels instead of a capture.
@@ -114,10 +132,11 @@ class TilePerformanceLog {
    * @param readTileBackdrop true when the tile read its backdrops from its own pixels.
    * @param draws the draw calls the tile recorded.
    * @param atlasIndex the index of the tile atlas surface the tile was drawn into.
+   * @param origin how the slot was obtained: 0 recycled, 1 evicted, 2 created for this frame.
    */
   static void LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
                       uint32_t rtSwitches, double captureMs, bool base, bool readTileBackdrop,
-                      uint64_t draws, int atlasIndex);
+                      uint64_t draws, int atlasIndex, int origin);
 
   /**
    * Appends a [TileAtlas] line whenever the tiled renderer allocates a new tile atlas surface, so a
