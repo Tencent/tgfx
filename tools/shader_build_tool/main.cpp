@@ -67,6 +67,20 @@ bool HasLanguage(const std::vector<std::string>& languages, const char* name) {
   return std::find(languages.begin(), languages.end(), name) != languages.end();
 }
 
+bool ParseLibraryCompression(const std::string& text, tgfx::ShaderLibraryCompression* compression,
+                             std::string* error) {
+  if (text == "none") {
+    *compression = tgfx::ShaderLibraryCompression::None;
+    return true;
+  }
+  if (text == "zlib") {
+    *compression = tgfx::ShaderLibraryCompression::Zlib;
+    return true;
+  }
+  *error = "unknown library compression '" + text + "' in --library-compression";
+  return false;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -88,6 +102,13 @@ int main(int argc, char** argv) {
     tgfx::PrintUsage();
     return 2;
   }
+  tgfx::ShaderLibraryCompression compression = tgfx::ShaderLibraryCompression::None;
+  std::string compressionError = {};
+  if (!ParseLibraryCompression(options.libraryCompression, &compression, &compressionError)) {
+    std::cerr << "ERROR: " << compressionError << "\n";
+    tgfx::PrintUsage();
+    return 2;
+  }
   std::string bundleError;
   const bool withGLSL = HasLanguage(languages, "glsl");
   const bool withMSL = HasLanguage(languages, "msl");
@@ -98,7 +119,7 @@ int main(int argc, char** argv) {
   if (!tgfx::WriteShaderLibraryBundle(
           options.shaderDir, options.libraryBundlePath,
           (withMSL || withWgsl || withHlsl || withSpirv) ? &stageCompiler : nullptr, withGLSL,
-          withMSL, withWgsl, withHlsl, withSpirv, &bundleError)) {
+          withMSL, withWgsl, withHlsl, withSpirv, compression, &bundleError)) {
     std::cerr << "ERROR: " << bundleError << "\n";
     return 1;
   }

@@ -64,6 +64,13 @@ class ShaderLibraryBundle {
     /// A SPIR-V module does not start on a four-byte boundary. The Vulkan route reads those bytes
     /// as uint32_t words in place, so such a bundle cannot be served.
     BadAlignment,
+    /// The outer container requests zlib, but this build does not link zlib.
+    CompressionUnsupported,
+    /// The zlib payload is truncated, corrupt, carries trailing bytes, or does not inflate to the
+    /// size the container declares.
+    CompressionFailed,
+    /// The container declares an uncompressed size beyond the format's hard ceiling.
+    UncompressedSizeTooLarge,
   };
 
   bool valid() const {
@@ -130,7 +137,9 @@ class ShaderLibraryBundle {
     std::unordered_map<std::string_view, uint32_t> byName = {};
   };
 
-  ShaderLibraryBundle(const uint8_t* data, size_t size);
+  /// Parses one v3 bundle, or the outer container the embedded build carries. `requireContainer`
+  /// keeps the embedded path strict: a production build must not accept a bare v3 payload.
+  ShaderLibraryBundle(const uint8_t* data, size_t size, bool requireContainer = false);
 
   static ShaderLibraryBundle CreateEmbedded();
 
@@ -140,6 +149,9 @@ class ShaderLibraryBundle {
                        std::string* out) const;
 
   std::vector<Section> _sections = {};
+  /// The decompressed v3 payload. Section strings and SPIR-V modules point into it, so it lives as
+  /// long as the bundle. Raw containers leave it empty and point into the embedded bytes instead.
+  std::vector<uint32_t> _ownedData = {};
   Status _status = Status::Missing;
 };
 

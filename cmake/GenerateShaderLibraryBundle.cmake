@@ -4,11 +4,12 @@
 #
 # Usage:
 #   cmake -DTOOL=<tool> -DSHADER_DIR=<dir> -DBUNDLE=<bundle> -DLANGUAGES=<list>
-#         -DSTAMP=<stamp> -DEXPECTED_OUTPUTS=<a|b|c> -P GenerateShaderLibraryBundle.cmake
+#         -DCOMPRESSION=<none|zlib> -DSTAMP=<stamp> -DEXPECTED_OUTPUTS=<a|b|c>
+#         -P GenerateShaderLibraryBundle.cmake
 
 cmake_minimum_required(VERSION 3.12)
 
-foreach(REQUIRED_VARIABLE TOOL SHADER_DIR BUNDLE LANGUAGES STAMP EXPECTED_OUTPUTS)
+foreach(REQUIRED_VARIABLE TOOL SHADER_DIR BUNDLE LANGUAGES COMPRESSION STAMP EXPECTED_OUTPUTS)
     if(NOT DEFINED ${REQUIRED_VARIABLE} OR "${${REQUIRED_VARIABLE}}" STREQUAL "")
         message(FATAL_ERROR "GenerateShaderLibraryBundle.cmake requires -D${REQUIRED_VARIABLE}=...")
     endif()
@@ -21,6 +22,7 @@ execute_process(
                 --shader-dir "${SHADER_DIR}"
                 --library-bundle "${BUNDLE}"
                 --library-languages "${LANGUAGES}"
+                --library-compression "${COMPRESSION}"
         RESULT_VARIABLE TOOL_RESULT
         OUTPUT_VARIABLE TOOL_STDOUT
         ERROR_VARIABLE TOOL_STDERR)
@@ -54,4 +56,5 @@ endif()
 
 file(TOUCH "${STAMP}")
 message(STATUS
-        "Shader library bundle generation completed (${LANGUAGES}, ${BUNDLE_SIZE} bytes).")
+        "Shader library bundle generation completed (${LANGUAGES}, ${COMPRESSION}, "
+        "${BUNDLE_SIZE} bytes).")

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -82,7 +83,22 @@ std::string SourceOf(const std::vector<uint8_t>& data, const SectionView& sectio
 
 std::vector<uint8_t> ReadBundle(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
-  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
+                            std::istreambuf_iterator<char>());
+  if (data.size() < SHADER_LIBRARY_CONTAINER_HEADER_SIZE ||
+      std::memcmp(data.data(), SHADER_LIBRARY_CONTAINER_MAGIC,
+                  sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1) != 0) {
+    return data;
+  }
+  // These writer tests use the default raw container, so the payload is the unchanged v3 bundle.
+  if (ReadU32(data, 12) != static_cast<uint32_t>(ShaderLibraryCompression::None)) {
+    return {};
+  }
+  const auto storedSize = ReadU32(data, 16);
+  if (storedSize != data.size() - SHADER_LIBRARY_CONTAINER_HEADER_SIZE) {
+    return {};
+  }
+  return {data.begin() + SHADER_LIBRARY_CONTAINER_HEADER_SIZE, data.end()};
 }
 
 TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
@@ -94,10 +110,8 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
                                        false, false, &error))
       << error;
 
-  std::ifstream file(bundlePath, std::ios::binary);
-  ASSERT_TRUE(file.is_open());
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
-                            std::istreambuf_iterator<char>());
+  const auto data = ReadBundle(bundlePath);
+  ASSERT_FALSE(data.empty());
   ASSERT_GE(data.size(), SHADER_LIBRARY_BUNDLE_HEADER_SIZE);
 
   const auto sections = SectionsOf(data);
@@ -182,10 +196,8 @@ TEST(ShaderLibraryMslTest, WritesTheUniformRepeatVariantToWgsl) {
     FAIL() << error;
   }
 
-  std::ifstream file(bundlePath, std::ios::binary);
-  ASSERT_TRUE(file.is_open());
-  const std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
-                                  std::istreambuf_iterator<char>());
+  const auto data = ReadBundle(bundlePath);
+  ASSERT_FALSE(data.empty());
   const auto sections = SectionsOf(data);
   ASSERT_EQ(sections.size(), 2u);
   EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::GLSL));
@@ -208,10 +220,8 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
                                        false, false, &error))
       << error;
 
-  std::ifstream file(bundlePath, std::ios::binary);
-  ASSERT_TRUE(file.is_open());
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
-                            std::istreambuf_iterator<char>());
+  const auto data = ReadBundle(bundlePath);
+  ASSERT_FALSE(data.empty());
   const auto sections = SectionsOf(data);
   ASSERT_EQ(sections.size(), 2u);
   const std::string support = SourceOf(data, sections[1], "__msl_support__");
@@ -231,10 +241,8 @@ TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
                                        false, false, &error))
       << error;
 
-  std::ifstream file(bundlePath, std::ios::binary);
-  ASSERT_TRUE(file.is_open());
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
-                            std::istreambuf_iterator<char>());
+  const auto data = ReadBundle(bundlePath);
+  ASSERT_FALSE(data.empty());
   const auto sections = SectionsOf(data);
   ASSERT_EQ(sections.size(), 2u);
   const std::string support = SourceOf(data, sections[1], "__msl_support__");

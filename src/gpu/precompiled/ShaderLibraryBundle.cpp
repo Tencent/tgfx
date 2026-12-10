@@ -21,6 +21,10 @@
 #include <cstring>
 #include "core/utils/Log.h"
 
+#ifdef TGFX_USE_ZLIB
+#include "zlib.h"
+#endif
+
 namespace tgfx {
 extern const uint8_t* GetEmbeddedShaderLibraryBundle(size_t* size);
 
@@ -90,13 +94,87 @@ const char* FindString(const uint8_t* data, size_t poolBegin, size_t poolSize, u
 ShaderLibraryBundle ShaderLibraryBundle::CreateEmbedded() {
   size_t size = 0;
   const uint8_t* data = GetEmbeddedShaderLibraryBundle(&size);
-  return ShaderLibraryBundle(data, size);
+  return ShaderLibraryBundle(data, size, true);
 }
 
-ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size) {
+ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool requireContainer) {
   if (data == nullptr || size == 0) {
     _status = Status::Missing;
     return;
+  }
+  const bool hasContainer = size >= sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1 &&
+                            std::memcmp(data, SHADER_LIBRARY_CONTAINER_MAGIC,
+                                        sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1) == 0;
+  if (!hasContainer && requireContainer) {
+    _status =
+        size < sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1 ? Status::Truncated : Status::BadMagic;
+    return;
+  }
+  if (hasContainer) {
+    if (size < SHADER_LIBRARY_CONTAINER_HEADER_SIZE) {
+      _status = Status::Truncated;
+      return;
+    }
+    bool containerOK = true;
+    const uint32_t version = ReadU32(data, size, 8, &containerOK);
+    const uint32_t compressionValue = ReadU32(data, size, 12, &containerOK);
+    const uint32_t storedSize = ReadU32(data, size, 16, &containerOK);
+    const uint32_t uncompressedSize = ReadU32(data, size, 20, &containerOK);
+    if (!containerOK || storedSize != size - SHADER_LIBRARY_CONTAINER_HEADER_SIZE ||
+        uncompressedSize == 0) {
+      _status = Status::Truncated;
+      return;
+    }
+    if (version != SHADER_LIBRARY_CONTAINER_VERSION) {
+      _status = Status::VersionMismatch;
+      return;
+    }
+    if (uncompressedSize > SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE) {
+      _status = Status::UncompressedSizeTooLarge;
+      return;
+    }
+    const uint8_t* payload = data + SHADER_LIBRARY_CONTAINER_HEADER_SIZE;
+    if (compressionValue == static_cast<uint32_t>(ShaderLibraryCompression::None)) {
+      if (storedSize != uncompressedSize) {
+        _status = Status::Truncated;
+        return;
+      }
+      data = payload;
+      size = uncompressedSize;
+    } else if (compressionValue == static_cast<uint32_t>(ShaderLibraryCompression::Zlib)) {
+#ifndef TGFX_USE_ZLIB
+      _status = Status::CompressionUnsupported;
+      return;
+#else
+      _ownedData.resize((static_cast<size_t>(uncompressedSize) + sizeof(uint32_t) - 1) /
+                        sizeof(uint32_t));
+      auto* output = reinterpret_cast<Bytef*>(_ownedData.data());
+      z_stream stream = {};
+      if (inflateInit(&stream) != Z_OK) {
+        _ownedData.clear();
+        _status = Status::CompressionFailed;
+        return;
+      }
+      stream.next_in = const_cast<Bytef*>(payload);
+      stream.avail_in = storedSize;
+      stream.next_out = output;
+      stream.avail_out = uncompressedSize;
+      const auto result = inflate(&stream, Z_FINISH);
+      const bool complete =
+          result == Z_STREAM_END && stream.avail_in == 0 && stream.total_out == uncompressedSize;
+      inflateEnd(&stream);
+      if (!complete) {
+        _ownedData.clear();
+        _status = Status::CompressionFailed;
+        return;
+      }
+      data = reinterpret_cast<const uint8_t*>(_ownedData.data());
+      size = uncompressedSize;
+#endif
+    } else {
+      _status = Status::CompressionUnsupported;
+      return;
+    }
   }
   // The SPIR-V section is read as uint32_t words in place. The generated array is declared
   // alignas(4), so a base that is not word aligned means the generator lost that guarantee.
@@ -294,8 +372,20 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
       case ShaderLibraryBundle::Status::DigestMismatch:
         reason = "does not match its own content digest, so it is stale or was edited by hand";
         break;
+      case ShaderLibraryBundle::Status::LanguageMaskMismatch:
+        reason = "carries a language mask that disagrees with its section table";
+        break;
       case ShaderLibraryBundle::Status::BadAlignment:
         reason = "carries a SPIR-V module that does not start on a word boundary";
+        break;
+      case ShaderLibraryBundle::Status::CompressionUnsupported:
+        reason = "requests a compression this build cannot decode";
+        break;
+      case ShaderLibraryBundle::Status::CompressionFailed:
+        reason = "carries a corrupt or incomplete compressed payload";
+        break;
+      case ShaderLibraryBundle::Status::UncompressedSizeTooLarge:
+        reason = "declares an uncompressed payload beyond the format's size ceiling";
         break;
       default:
         break;

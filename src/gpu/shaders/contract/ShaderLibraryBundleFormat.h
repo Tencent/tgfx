@@ -45,6 +45,21 @@ constexpr uint32_t SHADER_LIBRARY_BUNDLE_DIGEST_SIZE = 8;
 constexpr uint64_t SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS = 1469598103934665603ull;
 constexpr uint64_t SHADER_LIBRARY_BUNDLE_DIGEST_PRIME = 1099511628211ull;
 
+/// The outer container every embedded bundle carries. The v3 bundle above stays byte-for-byte
+/// unchanged inside it; the container only says whether the payload is stored raw or as one zlib
+/// stream. Keeping the two formats separate lets the loader unwrap once and reuse every v3 check.
+constexpr char SHADER_LIBRARY_CONTAINER_MAGIC[] = "TGFXSLBZ";
+constexpr uint32_t SHADER_LIBRARY_CONTAINER_VERSION = 1;
+constexpr uint32_t SHADER_LIBRARY_CONTAINER_HEADER_SIZE = 24;
+/// A hard ceiling for the declared decompressed size. Current bundles are below 1 MB; the limit
+/// keeps a crafted container from turning a small embedded payload into a huge allocation.
+constexpr uint32_t SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE = 256u * 1024u * 1024u;
+
+enum class ShaderLibraryCompression : uint32_t {
+  None = 0,
+  Zlib = 1,
+};
+
 /// The output language of one section. The values are part of the file format, so new languages
 /// append instead of renumbering.
 enum class ShaderLibraryLanguage : uint32_t {

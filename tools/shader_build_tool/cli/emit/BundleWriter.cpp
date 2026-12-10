@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
+#include "cli/emit/BundleContainer.h"
 #include "cli/emit/BundleSections.h"
 #include "cli/emit/BundleSerialize.h"
 #include "cli/emit/LibrarySection.h"
@@ -30,6 +31,14 @@ namespace tgfx {
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
                               StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
                               bool withHlsl, bool withSpirv, std::string* error) {
+  return WriteShaderLibraryBundle(shaderDir, outPath, compiler, withGLSL, withMSL, withWgsl,
+                                  withHlsl, withSpirv, ShaderLibraryCompression::None, error);
+}
+
+bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
+                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
+                              bool withHlsl, bool withSpirv, ShaderLibraryCompression compression,
+                              std::string* error) {
   if (error == nullptr) {
     return false;
   }
@@ -41,6 +50,10 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
   }
   std::string bundle = {};
   if (!SerializeBundle(sections, &bundle, error)) {
+    return false;
+  }
+  std::string container = {};
+  if (!PackBundleContainer(bundle, compression, &container, error)) {
     return false;
   }
   const std::filesystem::path outputPath(outPath);
@@ -58,7 +71,7 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
       !WriteGeneratedOpsHeader(signatures, opsHeader.string(), error)) {
     return false;
   }
-  return WriteIfChanged(outPath, bundle, error);
+  return WriteIfChanged(outPath, container, error);
 }
 
 }  // namespace tgfx

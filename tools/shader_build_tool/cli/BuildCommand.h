@@ -23,6 +23,7 @@
 #include <vector>
 #include "cli/catalog/OperatorSignature.h"
 #include "gpu/SLType.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 
 namespace tgfx {
 
@@ -38,6 +39,9 @@ struct BuildOptions {
   /// adds exactly its section; the GLSL catalog stays the translation input even when "glsl" is
   /// absent.
   std::string libraryLanguages = "glsl";
+  /// The outer container payload (--library-compression): "none" stores the bundle raw and "zlib"
+  /// stores one zlib stream around the unchanged v3 bundle.
+  std::string libraryCompression = "none";
 };
 
 /// Generates the typed C++ glue from the collected signatures: the operator id enum sorted by
@@ -79,5 +83,11 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options);
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
                               StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
                               bool withHlsl, bool withSpirv, std::string* error);
+
+/// The same build with an explicit outer-container compression.
+bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
+                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
+                              bool withHlsl, bool withSpirv, ShaderLibraryCompression compression,
+                              std::string* error);
 
 }  // namespace tgfx

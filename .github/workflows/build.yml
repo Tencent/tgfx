@@ -759,6 +759,7 @@ jobs:
           cmake -G Ninja -S tools/shader_build_tool -B clean-build/shader-tool \
             -DCMAKE_BUILD_TYPE=Release \
             -DTGFX_SHADER_LIBRARY_LANGUAGES=glsl,msl,hlsl,wgsl,spirv \
+            -DTGFX_SHADER_BUNDLE_COMPRESSION=zlib \
             -DTGFX_OFFLINE=ON
           cmake --build clean-build/shader-tool --target shader_build_tool
         shell: bash
@@ -808,6 +809,7 @@ jobs:
             -DSHADER_DIR=src/gpu/shaders/glsl \
             -DBUNDLE=clean-build/failure/shader_library.bundle \
             -DLANGUAGES=bogus \
+            -DCOMPRESSION=none \
             -DSTAMP=clean-build/failure/shader_library.bundle.stamp \
             '-DEXPECTED_OUTPUTS=clean-build/failure/shader_library.bundle|clean-build/failure/GeneratedOperatorIDs.h' \
             -P cmake/GenerateShaderLibraryBundle.cmake \

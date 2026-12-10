@@ -368,6 +368,7 @@ if (TGFX_BUILD_SVG OR TGFX_BUILD_PDF OR ANDROID)
 endif ()
 
 if (TGFX_USE_ZLIB)
+    list(APPEND TGFX_DEFINES TGFX_USE_ZLIB)
     if (ZLIB_LIB AND ZLIB_INCLUDE)
         # Prebuilt zlib static library and headers provided externally.
         # ZLIB_LIB: path to libz.a
@@ -896,6 +897,21 @@ if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR AND
           "mac, win and linux hosts only, and the tool runs on the build host alone. Build from "
           "one of those hosts, or keep TGFX_SHADER_LIBRARY_LANGUAGES at \"glsl\".")
 endif ()
+# The outer bundle container follows the target's existing zlib contract: a build that already
+# links zlib stores one compressed payload, while a minimal build keeps the v3 bundle raw instead
+# of acquiring a new runtime dependency.
+if (NOT DEFINED TGFX_SHADER_BUNDLE_COMPRESSION)
+  if (TGFX_USE_ZLIB)
+    set(TGFX_SHADER_BUNDLE_COMPRESSION "zlib")
+  else ()
+    set(TGFX_SHADER_BUNDLE_COMPRESSION "none")
+  endif ()
+endif ()
+if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib" AND NOT TGFX_USE_ZLIB)
+  message(FATAL_ERROR
+          "TGFX_SHADER_BUNDLE_COMPRESSION=zlib requires this target to link zlib. Enable a zlib "
+          "consumer or set TGFX_SHADER_BUNDLE_COMPRESSION=none.")
+endif ()
 if (NOT CMAKE_CROSSCOMPILING)
   # The tool's targets live in tools/shader_build_tool/CMakeLists.txt, which is also configured
   # standalone by the host sub-build below. ShaderBuildToolTest links shader_build_tool_core the
@@ -950,6 +966,7 @@ endif ()
           set(TGFX_HOST_CMAKE_ARGS
                   -DCMAKE_BUILD_TYPE=Release
                   -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
+                  -DTGFX_SHADER_BUNDLE_COMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}
                   -DTGFX_OFFLINE=${TGFX_OFFLINE}
                   # A multi-config host generator appends its configuration to the runtime output
                   # directory. Pin every configuration to one directory the bundle rule can name.
@@ -1037,6 +1054,7 @@ endif ()
                   -DSHADER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   -DBUNDLE=${TGFX_SHADER_LIBRARY_BUNDLE}
                   -DLANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
+                  -DCOMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}
                   -DSTAMP=${TGFX_SHADER_BUNDLE_STAMP}
                   -DEXPECTED_OUTPUTS=${TGFX_SHADER_BUNDLE_OUTPUT_LIST}
                   -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
@@ -1201,6 +1219,13 @@ if (TGFX_BUILD_TESTS)
     # Bundle objects reside in tgfx itself; tests use the same registration chain as consumers,
     # without explicit bundle linking or whole-archive options.
     list(APPEND TGFX_TEST_INCLUDES src test/src hello2d/include third_party/json/include)
+    if (TGFX_USE_ZLIB)
+        if (ZLIB_INCLUDE)
+            list(APPEND TGFX_TEST_INCLUDES ${ZLIB_INCLUDE})
+        else ()
+            list(APPEND TGFX_TEST_INCLUDES third_party/out/zlib/${INCLUDE_ENTRY})
+        endif ()
+    endif ()
 
     add_vendor_target(test-vendor STATIC_VENDORS googletest
             CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})

@@ -22,6 +22,9 @@
 #include <set>
 #include <string>
 #include <vector>
+#ifdef TGFX_USE_ZLIB
+#include "zlib.h"
+#endif
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
@@ -193,7 +196,146 @@ ShaderLibraryBundle MakeFromWords(const std::vector<uint32_t>& words) {
                              words.size() * sizeof(uint32_t));
 }
 
+std::vector<uint8_t> BytesOf(const std::vector<uint32_t>& words) {
+  std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
+  std::memcpy(bytes.data(), words.data(), bytes.size());
+  return bytes;
+}
+
+void PutU32Bytes(std::vector<uint8_t>* bytes, size_t offset, uint32_t value) {
+  for (size_t index = 0; index < sizeof(uint32_t); ++index) {
+    (*bytes)[offset + index] = static_cast<uint8_t>((value >> (index * 8)) & 0xFFu);
+  }
+}
+
+std::vector<uint8_t> MakeContainer(const std::vector<uint8_t>& payload, uint32_t compression,
+                                   size_t uncompressedSize,
+                                   uint32_t version = SHADER_LIBRARY_CONTAINER_VERSION) {
+  std::vector<uint8_t> container(SHADER_LIBRARY_CONTAINER_HEADER_SIZE + payload.size());
+  std::memcpy(container.data(), SHADER_LIBRARY_CONTAINER_MAGIC,
+              sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1);
+  PutU32Bytes(&container, 8, version);
+  PutU32Bytes(&container, 12, compression);
+  PutU32Bytes(&container, 16, static_cast<uint32_t>(payload.size()));
+  PutU32Bytes(&container, 20, static_cast<uint32_t>(uncompressedSize));
+  std::memcpy(container.data() + SHADER_LIBRARY_CONTAINER_HEADER_SIZE, payload.data(),
+              payload.size());
+  return container;
+}
+
+ShaderLibraryBundle MakeFromContainer(const std::vector<uint8_t>& container) {
+  return ShaderLibraryBundle(container.data(), container.size(), true);
+}
+
+#ifdef TGFX_USE_ZLIB
+std::vector<uint8_t> MakeZlibContainer(const std::vector<uint8_t>& inner) {
+  uLongf compressedSize = compressBound(static_cast<uLong>(inner.size()));
+  std::vector<uint8_t> payload(static_cast<size_t>(compressedSize));
+  EXPECT_EQ(compress2(payload.data(), &compressedSize, inner.data(),
+                      static_cast<uLong>(inner.size()), Z_BEST_COMPRESSION),
+            Z_OK);
+  payload.resize(static_cast<size_t>(compressedSize));
+  return MakeContainer(payload, static_cast<uint32_t>(ShaderLibraryCompression::Zlib),
+                       static_cast<uint32_t>(inner.size()));
+}
+#endif
+
 }  // namespace
+
+TEST(ShaderLibraryBundleTest, RequiresTheOuterContainerForEmbeddedData) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = ShaderLibraryBundle(inner.data(), inner.size(), true);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::BadMagic);
+}
+
+TEST(ShaderLibraryBundleTest, AcceptsARawContainer) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(
+      MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size()));
+  ASSERT_EQ(bundle.status(), ShaderLibraryBundle::Status::Valid)
+      << static_cast<int>(bundle.status());
+  EXPECT_TRUE(bundle.hasLanguage(ShaderLibraryLanguage::GLSL));
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAContainerVersionThisBuildCannotRead) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(
+      MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size(), 7));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::VersionMismatch);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsATruncatedContainerHeader) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  auto container =
+      MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size());
+  container.resize(SHADER_LIBRARY_CONTAINER_HEADER_SIZE - 1);
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::Truncated);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAnUnknownContainerCompression) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(MakeContainer(inner, 7, inner.size()));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionUnsupported);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAnOversizedUncompressedPayload) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle =
+      MakeFromContainer(MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None),
+                                      SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE + 1));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::UncompressedSizeTooLarge);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsARawContainerWhoseSizesDisagree) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(MakeContainer(
+      inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size() + 4));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::Truncated);
+}
+
+#ifdef TGFX_USE_ZLIB
+TEST(ShaderLibraryBundleTest, AcceptsAZlibContainer) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(MakeZlibContainer(inner));
+  ASSERT_EQ(bundle.status(), ShaderLibraryBundle::Status::Valid)
+      << static_cast<int>(bundle.status());
+  EXPECT_TRUE(bundle.hasLanguage(ShaderLibraryLanguage::GLSL));
+}
+
+TEST(ShaderLibraryBundleTest, RejectsACorruptZlibPayload) {
+  auto container = MakeZlibContainer(BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4)));
+  container.back() ^= 0xFFu;
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionFailed);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsTrailingBytesAfterTheZlibStream) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  auto container = MakeZlibContainer(inner);
+  container.push_back(0);
+  PutU32Bytes(&container, 16,
+              static_cast<uint32_t>(container.size() - SHADER_LIBRARY_CONTAINER_HEADER_SIZE));
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionFailed);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAZlibPayloadThatInflatesToAnotherSize) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  auto container = MakeZlibContainer(inner);
+  PutU32Bytes(&container, 20, static_cast<uint32_t>(inner.size() + 4));
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionFailed);
+}
+#else
+TEST(ShaderLibraryBundleTest, RejectsZlibWhenThisBuildCannotDecodeIt) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const std::vector<uint8_t> payload = {0x78, 0x9c};
+  const auto bundle = MakeFromContainer(
+      MakeContainer(payload, static_cast<uint32_t>(ShaderLibraryCompression::Zlib), inner.size()));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionUnsupported);
+}
+#endif
 
 TEST(ShaderLibraryBundleTest, RejectsABadMagic) {
   const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, "NOTTGFXS");

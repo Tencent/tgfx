@@ -100,6 +100,7 @@ TEST(CliTest, TheBuildOptionsAreDocumented) {
   EXPECT_NE(usage.find("--shader-dir"), std::string::npos);
   EXPECT_NE(usage.find("--library-bundle"), std::string::npos);
   EXPECT_NE(usage.find("--library-languages"), std::string::npos);
+  EXPECT_NE(usage.find("--library-compression"), std::string::npos);
 }
 
 }  // namespace tgfx

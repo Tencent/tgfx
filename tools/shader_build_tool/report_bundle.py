@@ -12,6 +12,10 @@ import sys
 import zlib
 from pathlib import Path
 
+CONTAINER_MAGIC = b"TGFXSLBZ"
+CONTAINER_VERSION = 1
+CONTAINER_HEADER_SIZE = 24
+CONTAINER_MAX_UNCOMPRESSED_SIZE = 256 * 1024 * 1024
 MAGIC = b"TGFXSLIB"
 VERSION = 3
 HEADER_SIZE = 32
@@ -52,8 +56,7 @@ def find_string(pool: bytes, offset: int) -> str:
     return pool[offset : pool.index(b"\0", offset)].decode("utf-8")
 
 
-def inspect(path: Path) -> dict:
-    data = path.read_bytes()
+def inspect_inner(data: bytes, path: Path) -> dict:
     if len(data) < HEADER_SIZE:
         raise BundleError("the bundle is shorter than its header")
     if data[: len(MAGIC)] != MAGIC:
@@ -141,6 +144,53 @@ def inspect(path: Path) -> dict:
     }
 
 
+def inspect(path: Path) -> dict:
+    data = path.read_bytes()
+    if len(data) < CONTAINER_HEADER_SIZE:
+        raise BundleError("the container is shorter than its header")
+    if data[: len(CONTAINER_MAGIC)] != CONTAINER_MAGIC:
+        raise BundleError("the container magic does not match")
+    version = read_u32(data, 8)
+    compression = read_u32(data, 12)
+    stored_size = read_u32(data, 16)
+    uncompressed_size = read_u32(data, 20)
+    if version != CONTAINER_VERSION:
+        raise BundleError(f"unsupported container version {version}")
+    if stored_size != len(data) - CONTAINER_HEADER_SIZE:
+        raise BundleError("the container payload size does not match the file")
+    if uncompressed_size == 0 or uncompressed_size > CONTAINER_MAX_UNCOMPRESSED_SIZE:
+        raise BundleError("the container uncompressed size is empty or beyond the format ceiling")
+    payload = data[CONTAINER_HEADER_SIZE:]
+    if compression == 0:
+        if stored_size != uncompressed_size:
+            raise BundleError("the raw container sizes disagree")
+        inner = payload
+    elif compression == 1:
+        try:
+            decoder = zlib.decompressobj()
+            inner = decoder.decompress(payload, uncompressed_size)
+            inner += decoder.flush()
+        except zlib.error as error:
+            raise BundleError(f"the zlib container payload is corrupt: {error}") from error
+        if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            raise BundleError("the zlib container payload is incomplete or carries trailing bytes")
+    else:
+        raise BundleError(f"the container carries unknown compression {compression}")
+    if len(inner) != uncompressed_size:
+        raise BundleError("the container payload does not inflate to its declared size")
+    report = inspect_inner(inner, path)
+    report.update(
+        {
+            "containerBytes": len(data),
+            "containerCompression": "none" if compression == 0 else "zlib",
+            "containerStoredBytes": stored_size,
+            "containerUncompressedBytes": uncompressed_size,
+        }
+    )
+    report["bytes"] = len(inner)
+    return report
+
+
 def expected_languages(value: str) -> set:
     languages = {item.strip().lower() for item in value.split(",") if item.strip()}
     unknown = languages - set(LANGUAGES.values())
@@ -171,7 +221,11 @@ def main() -> int:
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
-    print(f"{report['path']}: {report['bytes']} bytes, version {report['version']}")
+    print(
+        f"{report['path']}: container={report['containerBytes']} bytes "
+        f"({report['containerCompression']}), inner={report['bytes']} bytes, "
+        f"version {report['version']}"
+    )
     for section in report["sections"]:
         ratio = section["poolBytes"] / max(1, section["zlibPoolBytes"])
         print(

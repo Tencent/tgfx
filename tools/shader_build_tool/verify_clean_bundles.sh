@@ -1,6 +1,6 @@
 #!/bin/bash
 # Generates every supported bundle shape twice from one freshly built shader tool, proves the bytes
-# are deterministic, and validates each bundle independently of the runtime loader.
+# are deterministic, and validates each container independently of the runtime loader.
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -29,23 +29,28 @@ SPECS=(
   "glsl,msl,hlsl,wgsl,spirv"
 )
 
-for LANGUAGES in "${SPECS[@]}"; do
-  NAME="${LANGUAGES//,/-}"
-  for RUN in first second; do
-    RUN_DIR="${OUTPUT_DIR}/${NAME}/${RUN}"
-    mkdir -p "${RUN_DIR}"
-    "${TOOL}" \
-      --shader-dir "${SHADER_DIR}" \
-      --library-bundle "${RUN_DIR}/shader_library.bundle" \
-      --library-languages "${LANGUAGES}"
+for COMPRESSION in none zlib; do
+  for LANGUAGES in "${SPECS[@]}"; do
+    NAME="${LANGUAGES//,/-}"
+    for RUN in first second; do
+      RUN_DIR="${OUTPUT_DIR}/${COMPRESSION}/${NAME}/${RUN}"
+      mkdir -p "${RUN_DIR}"
+      "${TOOL}" \
+        --shader-dir "${SHADER_DIR}" \
+        --library-bundle "${RUN_DIR}/shader_library.bundle" \
+        --library-languages "${LANGUAGES}" \
+        --library-compression "${COMPRESSION}"
+    done
+    for OUTPUT in \
+      shader_library.bundle \
+      GeneratedOperatorIDs.h \
+      GeneratedOperatorManifest.h \
+      GeneratedOperatorManifest.cpp \
+      GeneratedOps.gen.h; do
+      cmp "${OUTPUT_DIR}/${COMPRESSION}/${NAME}/first/${OUTPUT}" \
+        "${OUTPUT_DIR}/${COMPRESSION}/${NAME}/second/${OUTPUT}"
+    done
+    python3 "${REPORT}" "${OUTPUT_DIR}/${COMPRESSION}/${NAME}/first/shader_library.bundle" \
+      --expect "${LANGUAGES}"
   done
-  for OUTPUT in \
-    shader_library.bundle \
-    GeneratedOperatorIDs.h \
-    GeneratedOperatorManifest.h \
-    GeneratedOperatorManifest.cpp \
-    GeneratedOps.gen.h; do
-    cmp "${OUTPUT_DIR}/${NAME}/first/${OUTPUT}" "${OUTPUT_DIR}/${NAME}/second/${OUTPUT}"
-  done
-  python3 "${REPORT}" "${OUTPUT_DIR}/${NAME}/first/shader_library.bundle" --expect "${LANGUAGES}"
 done

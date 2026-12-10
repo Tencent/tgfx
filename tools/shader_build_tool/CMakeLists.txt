@@ -7,8 +7,8 @@
 #     (Android, iOS, OHOS, Web), which must not compile the tool with the target toolchain.
 #   * add_subdirectory from the tgfx root: a native build, where ShaderBuildToolTest links the
 #     library the same way the executable does.
-# The root passes TGFX_SOURCE_DIR, TGFX_SHADER_LIBRARY_LANGUAGES and TGFX_SHADER_TOOL_NEEDS_TRANSLATOR
-# in; a standalone configure derives what it needs itself.
+# The root passes TGFX_SOURCE_DIR, TGFX_SHADER_LIBRARY_LANGUAGES, TGFX_SHADER_BUNDLE_COMPRESSION and
+# TGFX_SHADER_TOOL_NEEDS_TRANSLATOR in; a standalone configure derives what it needs itself.
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.10)
     project(tgfx_shader_build_tool CXX)
@@ -20,6 +20,9 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             "Skip the configure-time shaderc dependency sync -- an offline build runs the sync itself first" OFF)
     if (NOT DEFINED TGFX_SHADER_LIBRARY_LANGUAGES)
         set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
+    endif ()
+    if (NOT DEFINED TGFX_SHADER_BUNDLE_COMPRESSION)
+        set(TGFX_SHADER_BUNDLE_COMPRESSION "none")
     endif ()
     # shaderc and SPIRV-Cross are the translation layer: a bundle that packs the GLSL section alone
     # is raw text and needs neither.
@@ -74,17 +77,36 @@ if (WIN32)
     target_compile_definitions(shader_build_tool_core PUBLIC NOMINMAX _USE_MATH_DEFINES)
 endif ()
 
-# Keep build-time compiler dependencies isolated from the runtime tgfx archive. No zlib here: the
-# tool has no zlib caller left.
+# Keep build-time compiler dependencies isolated from the runtime tgfx archive. The translator and
+# the optional bundle compressor are independent: a raw GLSL bundle needs neither, while a zlib
+# container may be built without any translator.
+set(SHADER_TOOL_STATIC_VENDORS)
 if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
-    add_vendor_target(shader-tool-vendor STATIC_VENDORS shaderc SPIRV-Cross
+    list(APPEND SHADER_TOOL_STATIC_VENDORS shaderc SPIRV-Cross)
+endif ()
+if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
+    list(APPEND SHADER_TOOL_STATIC_VENDORS zlib)
+elseif (NOT TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "none")
+    message(FATAL_ERROR
+            "TGFX_SHADER_BUNDLE_COMPRESSION must be 'none' or 'zlib', got "
+            "'${TGFX_SHADER_BUNDLE_COMPRESSION}'.")
+endif ()
+if (SHADER_TOOL_STATIC_VENDORS)
+    add_vendor_target(shader-tool-vendor STATIC_VENDORS ${SHADER_TOOL_STATIC_VENDORS}
             CONFIG_DIR "${TGFX_SOURCE_DIR}")
     add_dependencies(shader_build_tool_core shader-tool-vendor)
     find_vendor_libraries(shader-tool-vendor STATIC SHADER_TOOL_VENDOR_LIBS)
     target_link_libraries(shader_build_tool_core PUBLIC ${SHADER_TOOL_VENDOR_LIBS})
+endif ()
+if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
     # Defined exactly when the translation layer is linked; the tool's ShaderCompiler turns the
     # translation entry points into loud failures otherwise.
     target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)
+endif ()
+if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
+    target_include_directories(shader_build_tool_core SYSTEM PRIVATE
+            "${TGFX_SOURCE_DIR}/third_party/out/zlib/${INCLUDE_ENTRY}")
+    target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_ZLIB=1)
 endif ()
 
 add_executable(shader_build_tool "${CMAKE_CURRENT_LIST_DIR}/main.cpp")

@@ -32,7 +32,9 @@ std::string UsageText() {
          "  --library-languages <list>\n"
          "                        Comma-separated sections the library bundle carries (glsl,\n"
          "                        msl, hlsl, wgsl, spirv); the MSL and HLSL sections translate\n"
-         "                        every function to that language\n";
+         "                        every function to that language\n"
+         "  --library-compression <none|zlib>\n"
+         "                        Store the unchanged bundle raw or as one zlib stream\n";
 }
 
 void PrintUsage() {
@@ -45,6 +47,8 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
       options->libraryBundlePath = argv[++i];
     } else if (std::strcmp(argv[i], "--library-languages") == 0 && i + 1 < argc) {
       options->libraryLanguages = argv[++i];
+    } else if (std::strcmp(argv[i], "--library-compression") == 0 && i + 1 < argc) {
+      options->libraryCompression = argv[++i];
     } else if (std::strcmp(argv[i], "--shader-dir") == 0 && i + 1 < argc) {
       options->shaderDir = argv[++i];
     } else {
