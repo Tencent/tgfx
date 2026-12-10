@@ -76,8 +76,7 @@ struct ExtremeEffects {
   bool grain = false;
 };
 
-void RunExtremeCase(const ExtremeEffects& effects, RenderMode mode, int frames,
-                    double* averageMs) {
+void RunExtremeCase(const ExtremeEffects& effects, RenderMode mode, int frames, double* averageMs) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -134,8 +133,8 @@ void RunExtremeCase(const ExtremeEffects& effects, RenderMode mode, int frames,
     styles.push_back(BackgroundBlurStyle::Make(10.0f, 10.0f));
   }
   layer->setLayerStyles(styles);
-  layer->setMatrix(Matrix::MakeTrans(800.0f - ExtremeLayerSize * 0.5f,
-                                     500.0f - ExtremeLayerSize * 0.5f));
+  layer->setMatrix(
+      Matrix::MakeTrans(800.0f - ExtremeLayerSize * 0.5f, 500.0f - ExtremeLayerSize * 0.5f));
   displayList.root()->addChild(background);
   displayList.root()->addChild(layer);
 
@@ -172,10 +171,10 @@ void RunExtremeCase(const ExtremeEffects& effects, RenderMode mode, int frames,
   std::cout << "ISSUE4544 mode=" << (mode == RenderMode::Tiled ? "tiled" : "direct")
             << " case=" << effects.label << " zoom=25600% frames=" << frames
             << " fps=" << (1000.0 / average) << " avgMs=" << average
-            << " p50Ms=" << sorted[sorted.size() / 2]
-            << " p95Ms=" << sorted[static_cast<size_t>(0.95 * static_cast<double>(sorted.size() - 1))]
-            << " maxMs=" << sorted.back() << " rssStartMB=" << rssStart
-            << " rssEndMB=" << rssEnd << " rssDeltaMB=" << (rssEnd - rssStart) << std::endl;
+            << " p50Ms=" << sorted[sorted.size() / 2] << " p95Ms="
+            << sorted[static_cast<size_t>(0.95 * static_cast<double>(sorted.size() - 1))]
+            << " maxMs=" << sorted.back() << " rssStartMB=" << rssStart << " rssEndMB=" << rssEnd
+            << " rssDeltaMB=" << (rssEnd - rssStart) << std::endl;
 }
 
 }  // namespace
@@ -184,8 +183,8 @@ void RunExtremeCase(const ExtremeEffects& effects, RenderMode mode, int frames,
 // effect combinations used by the editor. Direct is the interaction path; Tiled is measured for the
 // all-effects case. Each Direct case must stay under a catastrophic-frame bound.
 TGFX_TEST(Issue4544ExtremeTest, EffectMatrixAt25600Percent) {
-  const char* effectNames[8] = {"noise", "blur", "glass", "drop", "inner", "texture",
-                                "background_blur", "grain"};
+  const char* effectNames[8] = {"noise", "blur",    "glass",           "drop",
+                                "inner", "texture", "background_blur", "grain"};
   int combinationCount = 0;
   double slowest = 0;
   std::string slowestLabel;
@@ -227,10 +226,9 @@ TGFX_TEST(Issue4544ExtremeTest, EffectMatrixAt25600Percent) {
     EXPECT_LT(average, 200.0) << effects.label << " at 25600% must not take a catastrophic frame";
   }
   EXPECT_EQ(combinationCount, 219);
-  std::cout << "ISSUE4544 MATRIX combinations=" << combinationCount
-            << " slowestMs=" << slowest << " slowestCase=" << slowestLabel << std::endl;
+  std::cout << "ISSUE4544 MATRIX combinations=" << combinationCount << " slowestMs=" << slowest
+            << " slowestCase=" << slowestLabel << std::endl;
 }
-
 
 namespace {
 
@@ -257,8 +255,8 @@ void RunZoomCase(RenderMode mode) {
   path.addRRect(RRect::MakeRectXY(Rect::MakeWH(ExtremeLayerSize, ExtremeLayerSize), 36.0f, 36.0f));
   layer->setPath(path);
   layer->setFillStyle(ShapeStyle::Make(Color::FromRGBA(80, 160, 220, 255)));
-  layer->setFilters({BlurFilter::Make(10.0f, 10.0f),
-                     NoiseFilter::MakeMono(0.5f, 1.0f, Color::Black(), 0.0f)});
+  layer->setFilters(
+      {BlurFilter::Make(10.0f, 10.0f), NoiseFilter::MakeMono(0.5f, 1.0f, Color::Black(), 0.0f)});
   layer->setLayerStyles({GlassStyle::Make(80.0f, 50.0f, 30.0f, 50.0f, 0.0f, 135.0f, 50.0f),
                          NoiseStyle::MakeMulti(0.5f, 0.3f, 0.5f, 0.0f)});
   layer->setMatrix(Matrix::MakeTrans(710.0f, 410.0f));
@@ -297,6 +295,5 @@ TGFX_TEST(Issue4544ExtremeTest, ZoomAnimationAt25600Percent) {
   RunZoomCase(RenderMode::Direct);
   RunZoomCase(RenderMode::Tiled);
 }
-
 
 }  // namespace tgfx
