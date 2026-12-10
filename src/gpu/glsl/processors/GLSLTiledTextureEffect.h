@@ -39,6 +39,10 @@ class GLSLTiledTextureEffect : public TiledTextureEffect {
 
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 
+  bool onSupportsCoordDisplacement() const override {
+    return true;
+  }
+
   static bool ShaderModeRequiresUnormCoord(TiledTextureEffect::ShaderMode m);
 
   static bool ShaderModeUsesSubset(TiledTextureEffect::ShaderMode m);

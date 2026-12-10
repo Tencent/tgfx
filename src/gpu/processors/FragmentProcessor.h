@@ -205,16 +205,18 @@ class FragmentProcessor : public Processor {
       BuilderInputProvider<ShaderVar, &FragmentProcessor::numCoordTransforms>;
   using TextureSamplers =
       BuilderInputProvider<SamplerHandle, &FragmentProcessor::numTextureSamplers>;
+  using CoordFunc = std::function<std::string(std::string_view)>;
 
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
              std::string outputColor, std::string inputColor, std::string inputSubset,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
-             std::function<std::string(std::string_view)> coordFunc = {})
+             std::string displacement = {}, CoordFunc coordFunc = {})
         : fragBuilder(fragBuilder), uniformHandler(uniformHandler),
           outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
           transformedCoords(transformedCoords), textureSamplers(textureSamplers),
-          coordFunc(std::move(coordFunc)), inputSubset(std::move(inputSubset)) {
+          displacement(std::move(displacement)), coordFunc(std::move(coordFunc)),
+          inputSubset(std::move(inputSubset)) {
     }
 
     /**
@@ -240,7 +242,17 @@ class FragmentProcessor : public Processor {
      * emit texture reads in the generated code.
      */
     const TextureSamplers* textureSamplers;
-    const std::function<std::string(std::string_view)> coordFunc;
+    /**
+     * A GLSL vec2 expression in the source image's device pixel space. When non-empty, every
+     * coordinate-sampling child must offset its sampling coordinate by this displacement, which
+     * each leaf maps into its own coordinate space.
+     */
+    const std::string displacement;
+    /**
+     * Optional per-child coordinate rewrite in the child's own coordinate space, used by
+     * multi-sample processors such as Gaussian blur.
+     */
+    const CoordFunc coordFunc;
     const std::string inputSubset;
   };
 
@@ -253,10 +265,40 @@ class FragmentProcessor : public Processor {
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;
 
   /**
+   * Returns true when every coordinate-sampling processor in this subtree can apply a device-space
+   * displacement supplied by a parent. Composite processors forward the displacement to their
+   * children, so they are displaceable exactly when all of their children are.
+   */
+  bool supportsCoordDisplacement() const;
+
+  /**
+   * Returns true for leaves that sample a finite texture with their transformed coordinate.
+   */
+  virtual bool isTextureSampler() const {
+    return false;
+  }
+
+  /**
    * Emit the child with the default input color (solid white)
    */
+  void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs) const {
+    emitChild(childIndex, "", outputColor, parentArgs, std::string_view(parentArgs.displacement));
+  }
+
+  /**
+   * Emit the child with the default input color and an explicit device-space displacement
+   * expression that replaces the parent's displacement for this child.
+   */
   void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs,
-                 std::function<std::string(std::string_view)> coordFunc = {}) const {
+                 std::string_view displacement) const {
+    emitChild(childIndex, "", outputColor, parentArgs, displacement);
+  }
+
+  /**
+   * Emit the child with the default input color and an explicit coordinate rewrite.
+   */
+  void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs,
+                 CoordFunc coordFunc) const {
     emitChild(childIndex, "", outputColor, parentArgs, std::move(coordFunc));
   }
 
@@ -270,8 +312,16 @@ class FragmentProcessor : public Processor {
    * without an input color.
    */
   void emitChild(size_t childIndex, const std::string& inputColor, std::string* outputColor,
-                 EmitArgs& parentArgs,
-                 std::function<std::string(std::string_view)> coordFunc = {}) const;
+                 EmitArgs& parentArgs) const {
+    emitChild(childIndex, inputColor, outputColor, parentArgs,
+              std::string_view(parentArgs.displacement));
+  }
+
+  void emitChild(size_t childIndex, const std::string& inputColor, std::string* outputColor,
+                 EmitArgs& parentArgs, std::string_view displacement) const;
+
+  void emitChild(size_t childIndex, const std::string& inputColor, std::string* outputColor,
+                 EmitArgs& parentArgs, CoordFunc coordFunc) const;
 
   /**
    * Variation that uses the parent's output color variable to hold the child's output.
@@ -280,6 +330,26 @@ class FragmentProcessor : public Processor {
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
+
+  /**
+   * Applies the emit context's displacement to the given coordinate expression. Leaves call this
+   * after emitting their transformed coordinate and before sampling.
+   */
+  std::string applyCoordDisplacement(const EmitArgs& args, const std::string& coord) const;
+
+  /**
+   * Uploads the linear basis that maps the device-space displacement into this leaf's coordinate
+   * space. Leaves that sample by coordinate must call this from onSetData().
+   */
+  void setCoordDisplacementData(UniformData* fragmentUniformData) const;
+
+  /**
+   * Leaf processors that sample by coordinate return true when they honor a parent-supplied
+   * device-space displacement.
+   */
+  virtual bool onSupportsCoordDisplacement() const {
+    return false;
+  }
 
   explicit FragmentProcessor(uint32_t classID) : Processor(classID) {
   }
@@ -332,7 +402,7 @@ class FragmentProcessor : public Processor {
   }
 
   void internalEmitChild(size_t, const std::string&, const std::string&, EmitArgs&,
-                         std::function<std::string(std::string_view)> = {}) const;
+                         std::string_view = {}, CoordFunc = {}) const;
 
   std::vector<const CoordTransform*> coordTransforms;
 };

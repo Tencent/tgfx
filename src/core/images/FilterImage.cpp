@@ -21,6 +21,7 @@
 #include "core/images/ScaledImage.h"
 #include "core/images/SubsetImage.h"
 #include "core/utils/AddressOf.h"
+#include "core/utils/Types.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -62,6 +63,19 @@ std::shared_ptr<Image> FilterImage::Wrap(std::shared_ptr<Image> source, const Re
 FilterImage::FilterImage(std::shared_ptr<Image> source, const Rect& bounds,
                          std::shared_ptr<ImageFilter> filter)
     : SubsetImage(std::move(source), bounds), filter(std::move(filter)) {
+}
+
+bool FilterImage::hasTextureBackedInput() const {
+  if (source == nullptr) {
+    return false;
+  }
+  if (source->isTextureBacked()) {
+    return true;
+  }
+  if (Types::Get(source.get()) == Types::ImageType::Filter) {
+    return static_cast<const FilterImage*>(source.get())->hasTextureBackedInput();
+  }
+  return false;
 }
 
 std::shared_ptr<Image> FilterImage::onCloneWith(std::shared_ptr<Image> newSource) const {

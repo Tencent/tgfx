@@ -19,6 +19,7 @@
 #include "core/filters/TextureImageFilter.h"
 #include <cmath>
 #include "core/filters/ComposeImageFilter.h"
+#include "core/images/FilterImage.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/TextureGrainNoise.h"
@@ -93,6 +94,29 @@ std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Imag
     return nullptr;
   }
   return renderTarget->asTextureProxy();
+}
+
+bool CoversSamplingRect(const FragmentProcessor* processor, const Rect& sourceRect,
+                        const Matrix* sourceToDraw) {
+  if (processor->isTextureSampler()) {
+    if (processor->numCoordTransforms() != 1) {
+      return false;
+    }
+    auto drawRect = sourceRect;
+    if (sourceToDraw != nullptr) {
+      drawRect = sourceToDraw->mapRect(drawRect);
+    }
+    auto uvRect = processor->coordTransform(0)->getTotalMatrix().mapRect(drawRect);
+    constexpr float Epsilon = 1.0f / 1024.0f;
+    return uvRect.left >= -Epsilon && uvRect.top >= -Epsilon && uvRect.right <= 1.0f + Epsilon &&
+           uvRect.bottom <= 1.0f + Epsilon;
+  }
+  for (size_t i = 0; i < processor->numChildProcessors(); ++i) {
+    if (!CoversSamplingRect(processor->childProcessor(i), sourceRect, sourceToDraw)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace
@@ -251,7 +275,25 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     return TiledTextureEffect::Make(args.context->drawingAllocator(), croppedSourceProxy,
                                     samplingArgs, &cropMatrix, source->isAlphaOnly());
   };
+  Matrix sourceToDraw = {};
+  auto hasSourceToDraw = uvMatrix != nullptr && uvMatrix->invert(&sourceToDraw);
+  auto hasTextureBackedInput =
+      source->isTextureBacked() ||
+      (Types::Get(source.get()) == Types::ImageType::Filter &&
+       static_cast<const FilterImage*>(source.get())->hasTextureBackedInput());
   auto makeSourceFragment = [&]() -> PlacementPtr<FragmentProcessor> {
+    // Inline sampling is only equivalent when the input is already texture-backed and every image
+    // leaf's texture covers the reverse sampling rect; otherwise the displaced sample would clamp
+    // at that leaf's edge or the source would be rasterized again per build.
+    if (hasTextureBackedInput) {
+      auto inlineFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+      if (inlineFragment != nullptr && inlineFragment->supportsCoordDisplacement() &&
+          (uvMatrix == nullptr || hasSourceToDraw) &&
+          CoversSamplingRect(inlineFragment.get(), crop,
+                             hasSourceToDraw ? &sourceToDraw : nullptr)) {
+        return inlineFragment;
+      }
+    }
     if (materializeSource) {
       return makeCroppedSourceFragment();
     }

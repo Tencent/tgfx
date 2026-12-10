@@ -33,6 +33,9 @@ class GLSLTextureEffect : public TextureEffect {
  private:
   void emitDefaultTextureCode(EmitArgs& args) const;
   void emitYUVTextureCode(EmitArgs& args) const;
+  bool onSupportsCoordDisplacement() const override {
+    return true;
+  }
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
   void appendClamp(FragmentShaderBuilder* fragBuilder, const std::string& vertexColor,
                    const std::string& finalCoordName, const std::string& subsetName,

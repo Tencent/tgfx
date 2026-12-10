@@ -173,6 +173,10 @@ void GLSLTextureGrainNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   AppendNoiseFunctions(fragBuilder, gradientSampler, gradientName, noiseName, fbmName);
 
   auto sourcePoint = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  if (args.coordFunc) {
+    sourcePoint = args.coordFunc(sourcePoint);
+  }
+  sourcePoint = applyCoordDisplacement(args, sourcePoint);
   fragBuilder->codeAppendf("highp vec2 textureGrainNoiseLocalPoint = %s / %s;", sourcePoint.c_str(),
                            pixelsPerLocalUnit.c_str());
   fragBuilder->codeAppendf(
@@ -201,6 +205,7 @@ void GLSLTextureGrainNoiseFragmentProcessor::onSetData(UniformData*,
   fragmentUniformData->setData("TextureGrainNoiseOffsets01", offsetData01);
   float offsetData2[4] = {offset2.x, offset2.y, 0.0f, 0.0f};
   fragmentUniformData->setData("TextureGrainNoiseOffsets2", offsetData2);
+  setCoordDisplacementData(fragmentUniformData);
 }
 
 }  // namespace tgfx

@@ -147,12 +147,22 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
 
 void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputColor,
                                   std::string* outputColor, EmitArgs& args,
-                                  std::function<std::string(std::string_view)> coordFunc) const {
+                                  std::string_view displacement) const {
   auto fragBuilder = args.fragBuilder;
   auto programInfo = fragBuilder->getProgramInfo();
   outputColor->append(programInfo->getMangledSuffix(this));
   fragBuilder->codeAppendf("vec4 %s;", outputColor->c_str());
-  internalEmitChild(childIndex, inputColor, *outputColor, args, std::move(coordFunc));
+  internalEmitChild(childIndex, inputColor, *outputColor, args, displacement, {});
+}
+
+void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputColor,
+                                  std::string* outputColor, EmitArgs& args,
+                                  CoordFunc coordFunc) const {
+  auto fragBuilder = args.fragBuilder;
+  auto programInfo = fragBuilder->getProgramInfo();
+  outputColor->append(programInfo->getMangledSuffix(this));
+  fragBuilder->codeAppendf("vec4 %s;", outputColor->c_str());
+  internalEmitChild(childIndex, inputColor, *outputColor, args, {}, std::move(coordFunc));
 }
 
 void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputColor,
@@ -160,9 +170,10 @@ void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputCol
   internalEmitChild(childIndex, inputColor, parentArgs.outputColor, parentArgs);
 }
 
-void FragmentProcessor::internalEmitChild(
-    size_t childIndex, const std::string& inputColor, const std::string& outputColor,
-    EmitArgs& args, std::function<std::string(std::string_view)> coordFunc) const {
+void FragmentProcessor::internalEmitChild(size_t childIndex, const std::string& inputColor,
+                                          const std::string& outputColor, EmitArgs& args,
+                                          std::string_view displacement,
+                                          CoordFunc coordFunc) const {
   auto fragBuilder = args.fragBuilder;
   const auto childProc = childProcessor(childIndex);
   fragBuilder->onBeforeChildProcEmitCode(childProc);  // call first so mangleString is updated
@@ -185,14 +196,63 @@ void FragmentProcessor::internalEmitChild(
                            childProc->name().c_str());
   TransformedCoordVars coordVars = args.transformedCoords->childInputs(childIndex);
   TextureSamplers textureSamplers = args.textureSamplers->childInputs(childIndex);
+  // Explicit child attributes replace the parent's; empty ones are inherited so composite
+  // processors forward a displacement or coordinate rewrite without extra plumbing.
+  auto childDisplacement = displacement.empty() ? args.displacement : std::string(displacement);
+  auto childCoordFunc = coordFunc ? std::move(coordFunc) : args.coordFunc;
 
   EmitArgs childArgs(fragBuilder, args.uniformHandler, outputColor,
                      inputName.empty() ? "vec4(1.0)" : inputName, args.inputSubset, &coordVars,
-                     &textureSamplers, std::move(coordFunc));
+                     &textureSamplers, std::move(childDisplacement), std::move(childCoordFunc));
   childProcessor(childIndex)->emitCode(childArgs);
   fragBuilder->codeAppend("}\n");
 
   fragBuilder->onAfterChildProcEmitCode();
+}
+
+bool FragmentProcessor::supportsCoordDisplacement() const {
+  if (numCoordTransforms() > 1) {
+    return false;
+  }
+  if (numCoordTransforms() == 1) {
+    // A perspective coordinate divides by w in the fragment shader, so a linear displacement
+    // basis cannot describe the displaced sample.
+    return !coordTransform(0)->getTotalMatrix().hasPerspective() && onSupportsCoordDisplacement();
+  }
+  for (const auto& child : childProcessors) {
+    if (!child->supportsCoordDisplacement()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string FragmentProcessor::applyCoordDisplacement(const EmitArgs& args,
+                                                      const std::string& coord) const {
+  if (args.displacement.empty()) {
+    return coord;
+  }
+  DEBUG_ASSERT(numCoordTransforms() == 1);
+  auto basis = args.uniformHandler->addUniform("CoordDisplacementBasis", UniformFormat::Float4,
+                                               ShaderStage::Fragment);
+  std::string result = "(" + coord + " + vec2(" + basis + ".x * " + args.displacement + ".x + " +
+                       basis + ".z * " + args.displacement + ".y, " + basis + ".y * " +
+                       args.displacement + ".x + " + basis + ".w * " + args.displacement + ".y))";
+  return result;
+}
+
+void FragmentProcessor::setCoordDisplacementData(UniformData* fragmentUniformData) const {
+  if (fragmentUniformData == nullptr ||
+      !fragmentUniformData->hasUniform("CoordDisplacementBasis")) {
+    return;
+  }
+  DEBUG_ASSERT(numCoordTransforms() == 1);
+  auto matrix = coordTransform(0)->getTotalMatrix();
+  Point points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
+  matrix.mapPoints(points, 3);
+  float basis[4] = {points[1].x - points[0].x, points[1].y - points[0].y, points[2].x - points[0].x,
+                    points[2].y - points[0].y};
+  fragmentUniformData->setData("CoordDisplacementBasis", basis);
 }
 
 template <typename T, size_t (FragmentProcessor::*COUNT)() const>

@@ -45,6 +45,12 @@ class FilterImage : public SubsetImage {
 
   std::shared_ptr<ImageFilter> filter = nullptr;
 
+  /**
+   * Returns true when the input chain is already texture-backed, so sampling it inline does not
+   * rasterize the source again per build.
+   */
+  bool hasTextureBackedInput() const;
+
   const std::shared_ptr<ColorSpace>& colorSpace() const override {
     return source->colorSpace();
   }

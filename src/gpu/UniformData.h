@@ -92,6 +92,13 @@ class UniformData {
   }
 
   /**
+   * Returns true when a uniform with the given name is present in this data block.
+   */
+  bool hasUniform(const std::string& name) const {
+    return findField(name + nameSuffix) != nullptr;
+  }
+
+  /**
    * Sets an external memory buffer for writing uniform data.
    * On platforms with UBO support, the buffer points to memory mapped from a GPU UBO object.
    * On platforms without UBO support, the buffer points to CPU memory.

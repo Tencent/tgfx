@@ -25,6 +25,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
 #include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
@@ -612,15 +613,20 @@ TGFX_TEST(TextureLayerIntegrationTest, PublicFilterContract) {
   EXPECT_EQ(filter->radius(), 16.0f);
   auto bounds = filter->filterBounds(srcRect, 1.0f);
   auto expandedBounds = filter->filterBounds(srcRect, 2.0f);
-  EXPECT_EQ(filter->filterBounds(srcRect, 2.0f, MapDirection::Reverse), expandedBounds);
+  auto samplingOutset =
+      16.0f * 2.0f * TextureGrainSamplingDisplacementScale + TextureGrainSamplingPadding;
+  auto samplingBounds = srcRect.makeOutset(samplingOutset, samplingOutset);
+  EXPECT_EQ(filter->filterBounds(srcRect, 2.0f, MapDirection::Reverse), samplingBounds);
   EXPECT_GT(expandedBounds.width(), srcRect.width());
   EXPECT_GT(expandedBounds.height(), srcRect.height());
   EXPECT_GT(expandedBounds.width(), bounds.width());
   EXPECT_GT(expandedBounds.height(), bounds.height());
+  EXPECT_LT(samplingBounds.width(), expandedBounds.width());
+  EXPECT_LT(samplingBounds.height(), expandedBounds.height());
 
   filter->setPreserveInputAlpha(true);
   EXPECT_EQ(filter->filterBounds(srcRect, 2.0f), srcRect);
-  EXPECT_EQ(filter->filterBounds(srcRect, 2.0f, MapDirection::Reverse), expandedBounds);
+  EXPECT_EQ(filter->filterBounds(srcRect, 2.0f, MapDirection::Reverse), samplingBounds);
   auto extreme = TextureFilter::Make(25.0f, 25.0f, 1.0e30f);
   ASSERT_TRUE(extreme != nullptr);
   EXPECT_EQ(extreme->filterBounds(srcRect, 1.0f), srcRect);

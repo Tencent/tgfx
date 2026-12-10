@@ -69,6 +69,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   if (args.coordFunc) {
     texCoordName = args.coordFunc(texCoordName);
   }
+  texCoordName = applyCoordDisplacement(args, texCoordName);
   std::string subsetName = "";
   if (needSubset()) {
     subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
@@ -104,7 +105,11 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto uniformHandler = args.uniformHandler;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  const auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  if (args.coordFunc) {
+    texCoordName = args.coordFunc(texCoordName);
+  }
+  texCoordName = applyCoordDisplacement(args, texCoordName);
   std::string subsetName = "";
   if (needSubset()) {
     subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
@@ -205,6 +210,7 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     }
     fragmentUniformData->setData("Subset", rect);
   }
+  setCoordDisplacementData(fragmentUniformData);
 }
 
 void GLSLTextureEffect::appendClamp(FragmentShaderBuilder* fragBuilder,

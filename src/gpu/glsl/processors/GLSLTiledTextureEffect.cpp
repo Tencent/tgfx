@@ -229,6 +229,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   if (args.coordFunc) {
     texCoordName = args.coordFunc(texCoordName);
   }
+  texCoordName = applyCoordDisplacement(args, texCoordName);
   Sampling sampling(textureView, samplerState, subset);
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
@@ -476,5 +477,6 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (ShaderModeUsesClamp(sampling.shaderModeX) || ShaderModeUsesClamp(sampling.shaderModeY)) {
     pushRect(sampling.shaderClamp, "Clamp");
   }
+  setCoordDisplacementData(fragmentUniformData);
 }
 }  // namespace tgfx

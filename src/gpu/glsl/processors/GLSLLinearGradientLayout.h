@@ -26,5 +26,12 @@ class GLSLLinearGradientLayout : public LinearGradientLayout {
   explicit GLSLLinearGradientLayout(Matrix matrix);
 
   void emitCode(EmitArgs& args) const override;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  bool onSupportsCoordDisplacement() const override {
+    return true;
+  }
 };
 }  // namespace tgfx

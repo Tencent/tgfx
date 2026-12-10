@@ -26,5 +26,12 @@ class GLSLDiamondGradientLayout : public DiamondGradientLayout {
   explicit GLSLDiamondGradientLayout(Matrix matrix);
 
   void emitCode(EmitArgs& args) const override;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  bool onSupportsCoordDisplacement() const override {
+    return true;
+  }
 };
 }  // namespace tgfx

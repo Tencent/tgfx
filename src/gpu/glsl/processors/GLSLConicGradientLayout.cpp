@@ -34,7 +34,11 @@ void GLSLConicGradientLayout::emitCode(EmitArgs& args) const {
   auto uniformHandler = args.uniformHandler;
   auto biasName = uniformHandler->addUniform("Bias", UniformFormat::Float, ShaderStage::Fragment);
   auto scaleName = uniformHandler->addUniform("Scale", UniformFormat::Float, ShaderStage::Fragment);
-  const auto coordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto coordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  if (args.coordFunc) {
+    coordName = args.coordFunc(coordName);
+  }
+  coordName = applyCoordDisplacement(args, coordName);
   fragBuilder->codeAppendf("highp float angle = atan(-%s.y, -%s.x);", coordName.c_str(),
                            coordName.c_str());
   fragBuilder->codeAppendf("highp float t = ((angle * 0.15915494309180001 + 0.5) + %s) * %s;",
@@ -46,5 +50,6 @@ void GLSLConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,
                                         UniformData* fragmentUniformData) const {
   fragmentUniformData->setData("Bias", bias);
   fragmentUniformData->setData("Scale", scale);
+  setCoordDisplacementData(fragmentUniformData);
 }
 }  // namespace tgfx

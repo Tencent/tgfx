@@ -37,9 +37,11 @@
 #include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageCodec.h"
+#include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
+#include "tgfx/core/Shader.h"
 #include "tgfx/core/Surface.h"
 #include "utils/TestUtils.h"
 
@@ -683,6 +685,71 @@ TGFX_TEST(TextureImageFilterTest, TextureBackedPreserveAlphaSkipsCrop) {
   auto displaced = grain->childProcessor(0);
   ASSERT_GT(displaced->numTextureSamplers(), 0u);
   EXPECT_EQ(displaced->textureAt(0), sourceTexture);
+}
+
+TGFX_TEST(TextureImageFilterTest, TextureBackedFilterChainSamplesInline) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 128, 96);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  Paint paint = {};
+  paint.setColor(Color::Red());
+  canvas->drawRect(Rect::MakeWH(128.0f, 96.0f), paint);
+  context->flushAndSubmit(true);
+  auto textureImage = surface->makeImageSnapshot();
+  ASSERT_TRUE(textureImage != nullptr);
+  ASSERT_TRUE(textureImage->isTextureBacked());
+  auto blend = ImageFilter::Blend(BlendMode::SrcOver,
+                                  Shader::MakeColorShader(Color::FromRGBA(0, 0, 255, 128)));
+  auto sourceImage = textureImage->makeWithFilter(blend);
+  ASSERT_TRUE(sourceImage != nullptr);
+
+  auto params =
+      MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(64.0f, 48.0f), 0, 1.0f, true);
+  auto filter = std::make_shared<TextureImageFilter>(params);
+  FPArgs fpArgs(context, 0, Rect::MakeXYWH(32.0f, 24.0f, 64.0f, 48.0f));
+  auto fp = filter->asFragmentProcessor(sourceImage, fpArgs,
+                                        SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                                        SrcRectConstraint::Fast, nullptr);
+  ASSERT_TRUE(fp != nullptr);
+  ASSERT_EQ(fp->name(), "TextureGrainFragmentProcessor");
+  auto grain = static_cast<const TextureGrainFragmentProcessor*>(fp.get());
+  auto displaced = grain->childProcessor(0);
+  EXPECT_GT(displaced->numChildProcessors(), 0u);
+  EXPECT_NE(displaced->name(), "TiledTextureEffect");
+  EXPECT_TRUE(displaced->supportsCoordDisplacement());
+}
+
+TGFX_TEST(TextureImageFilterTest, PictureBackedFilterChainKeepsCrop) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  Paint paint = {};
+  paint.setColor(Color::Red());
+  canvas->drawRect(Rect::MakeWH(128.0f, 96.0f), paint);
+  auto pictureImage = Image::MakeFrom(recorder.finishRecordingAsPicture(), 128, 96);
+  ASSERT_TRUE(pictureImage != nullptr);
+  auto blend = ImageFilter::Blend(BlendMode::SrcOver,
+                                  Shader::MakeColorShader(Color::FromRGBA(0, 0, 255, 128)));
+  auto sourceImage = pictureImage->makeWithFilter(blend);
+  ASSERT_TRUE(sourceImage != nullptr);
+
+  auto params =
+      MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(64.0f, 48.0f), 0, 1.0f, true);
+  auto filter = std::make_shared<TextureImageFilter>(params);
+  FPArgs fpArgs(context, 0, Rect::MakeXYWH(32.0f, 24.0f, 64.0f, 48.0f));
+  auto fp = filter->asFragmentProcessor(sourceImage, fpArgs,
+                                        SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                                        SrcRectConstraint::Fast, nullptr);
+  ASSERT_TRUE(fp != nullptr);
+  ASSERT_EQ(fp->name(), "TextureGrainFragmentProcessor");
+  auto grain = static_cast<const TextureGrainFragmentProcessor*>(fp.get());
+  auto displaced = grain->childProcessor(0);
+  EXPECT_EQ(displaced->name(), "TiledTextureEffect");
 }
 
 TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {

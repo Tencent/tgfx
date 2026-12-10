@@ -32,5 +32,9 @@ class GLSLPerlinNoiseFragmentProcessor : public PerlinNoiseFragmentProcessor {
 
  private:
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  bool onSupportsCoordDisplacement() const override {
+    return true;
+  }
 };
 }  // namespace tgfx

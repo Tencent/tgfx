@@ -30,10 +30,18 @@ GLSLDiamondGradientLayout::GLSLDiamondGradientLayout(Matrix matrix)
 
 void GLSLDiamondGradientLayout::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  const auto coordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  auto coordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  if (args.coordFunc) {
+    coordName = args.coordFunc(coordName);
+  }
+  coordName = applyCoordDisplacement(args, coordName);
   fragBuilder->codeAppendf("highp vec2 rotated = %s;", coordName.c_str());
   fragBuilder->codeAppendf("highp float t = max(abs(rotated.x), abs(rotated.y));");
   fragBuilder->codeAppendf("%s = vec4(t, 1.0, 0.0, 0.0);", args.outputColor.c_str());
+}
+
+void GLSLDiamondGradientLayout::onSetData(UniformData*, UniformData* fragmentUniformData) const {
+  setCoordDisplacementData(fragmentUniformData);
 }
 
 }  // namespace tgfx
