@@ -47,7 +47,8 @@ class CommandQueue {
      */
     Submitted,
     /**
-     * The command buffer was submitted, but a requested signal could not be encoded.
+     * The command buffer was submitted, but at least one requested signal could not be encoded.
+     * Other requested signals may still have been encoded.
      */
     SubmittedWithoutSignal,
     /**
@@ -87,9 +88,12 @@ class CommandQueue {
   virtual SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
 
   /**
-   * Inserts a Semaphore into the command queue. This allows other synchronization points to be
-   * notified when all previous GPU commands have finished executing. Returns nullptr if the
-   * Semaphore cannot be inserted due to lack of support (for example, on WebGPU).
+   * Inserts a Semaphore into the command queue. Metal, Vulkan, and D3D12 enqueue signals for all
+   * pending semaphores after the commands of the next submit() call. Discarding that submission
+   * drops its pending signals. A signal that could not be enqueued or executed must not be waited
+   * on. OpenGL instead inserts a fence immediately, covering only commands issued before this
+   * call. Multiple semaphores may be inserted without replacing earlier ones.
+   * @return The new semaphore, or nullptr if it could not be created or is unsupported.
    */
   virtual std::shared_ptr<Semaphore> insertSemaphore() = 0;
 
@@ -121,6 +125,10 @@ class CommandQueue {
   std::chrono::steady_clock::time_point _frameTime = {};
 
  private:
+  virtual bool signalSucceeded(const Semaphore*) const {
+    return false;
+  }
+
   virtual bool supportsRecordingCompletion() const {
     return false;
   }

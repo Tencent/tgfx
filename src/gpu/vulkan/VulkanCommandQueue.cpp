@@ -269,7 +269,7 @@ VkCommandBuffer VulkanCommandQueue::recordUploads(VkCommandPool pool) {
 }
 
 CommandQueue::SubmitResult VulkanCommandQueue::discardSubmission(FrameSession session) {
-  pendingSignalSemaphore = nullptr;
+  pendingSignalSemaphores.clear();
   gpu->abandonPresents(pendingPresents);
   gpu->reclaimAbandonedSession(std::move(session));
   return SubmitResult::Failed;
@@ -357,8 +357,8 @@ CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
     request.commandBuffers.push_back(presentCmd);
   }
 
-  auto semaphore = request.completionSemaphore;
-  request.signalSemaphore = std::move(pendingSignalSemaphore);
+  auto completionSemaphore = request.completionSemaphore;
+  request.signalSemaphores.swap(pendingSignalSemaphores);
   request.presents.swap(pendingPresents);
   auto result = submitRequest(std::move(request));
   if (!completion || result == SubmitResult::Failed) {
@@ -371,9 +371,10 @@ CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
     completion(std::move(error));
     return result;
   }
-  completionWatcher.enqueue(WaitForVulkanCompletion{gpu->device(), waitForTimelineSemaphores,
-                                                    &completionWatcher, std::move(semaphore)},
-                            std::move(completion));
+  completionWatcher.enqueue(
+      WaitForVulkanCompletion{gpu->device(), waitForTimelineSemaphores, &completionWatcher,
+                              std::move(completionSemaphore)},
+      std::move(completion));
   return result;
 }
 
@@ -401,7 +402,7 @@ std::shared_ptr<Semaphore> VulkanCommandQueue::insertSemaphore() {
   if (semaphore == nullptr) {
     return nullptr;
   }
-  pendingSignalSemaphore = semaphore;
+  pendingSignalSemaphores.push_back(semaphore);
   return semaphore;
 }
 

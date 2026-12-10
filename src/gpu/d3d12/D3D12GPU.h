@@ -76,6 +76,11 @@ class D3D12GPU : public GPU {
   void failNextFrameFenceSignalForTesting() {
     failNextFrameFenceSignal = true;
   }
+
+  /** Forces the next external semaphore signal to fail without removing the device. */
+  void failNextExternalSemaphoreSignalForTesting() {
+    failNextExternalSemaphoreSignal = true;
+  }
 #endif
 
   const GPUInfo* info() const override {
@@ -155,7 +160,8 @@ class D3D12GPU : public GPU {
   struct SubmitRequest {
     D3D12FrameSession session;
     std::vector<PendingUpload> uploads;
-    std::shared_ptr<D3D12Semaphore> signalSemaphore;
+    // Every inserted signal semaphore belongs to this submission; an empty vector means no signal.
+    std::vector<std::shared_ptr<D3D12Semaphore>> signalSemaphores;
     std::vector<std::shared_ptr<D3D12Semaphore>> waitSemaphores;
     // Timestamp captured by D3D12CommandQueue::submit at the moment it hands the request to
     // executeSubmission(). The GPU stamps the matching InflightSubmission with this value and,
@@ -166,7 +172,7 @@ class D3D12GPU : public GPU {
 
   /**
    * Executes a complete submission: optional cross-queue waitSemaphore, ExecuteCommandLists for
-   * the recorded command list, optional signalSemaphore, then the internal frame fence. Moves
+   * the recorded command list, every optional signal semaphore, then the internal frame fence. Moves
    * session/uploads into the inflight queue. Polls completed submissions before submitting and
    * applies backpressure if more than MAX_FRAMES_IN_FLIGHT submissions are outstanding.
    */
@@ -428,6 +434,7 @@ class D3D12GPU : public GPU {
   CommandQueue::SubmitResult trackSubmission(SubmitRequest& request, bool externalSignalFailed);
   void reclaimSubmission(InflightSubmission& submission);
   void pollCompletedSubmissions();
+  HRESULT signalExternalSemaphore(ID3D12Fence* fence, uint64_t value);
   HRESULT signalFrameFence();
   HRESULT retryCompletionSignal();
   bool waitForFrameFence(uint64_t fenceValue);
@@ -468,6 +475,7 @@ class D3D12GPU : public GPU {
   bool completionSignalMissing = false;
 #ifdef TGFX_D3D12_TEST_HOOKS
   bool failNextFrameFenceSignal = false;
+  bool failNextExternalSemaphoreSignal = false;
 #endif
   std::atomic<HMODULE> retirementModule{nullptr};
   ULONGLONG retirementWarningTime = 0;

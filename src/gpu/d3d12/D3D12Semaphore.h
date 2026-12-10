@@ -55,6 +55,11 @@ class D3D12Semaphore : public Semaphore, public D3D12Resource {
 
   void commitSignalValue() {
     ++_value;
+    _signalSubmitted = true;
+  }
+
+  bool isSignalSubmitted() const {
+    return _signalSubmitted;
   }
 
   BackendSemaphore getBackendSemaphore() const override;
@@ -81,6 +86,7 @@ class D3D12Semaphore : public Semaphore, public D3D12Resource {
   ComPtr<ID3D12Fence> _fence = nullptr;
   uint64_t _value = 0;
   bool _adopted = false;
+  bool _signalSubmitted = false;
 
   friend class D3D12GPU;
 };

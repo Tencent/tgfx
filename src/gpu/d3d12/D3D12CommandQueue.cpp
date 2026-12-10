@@ -281,13 +281,13 @@ CommandQueue::SubmitResult D3D12CommandQueue::submit(std::shared_ptr<CommandBuff
 CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
     std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
   if (!commandBuffer) {
-    pendingSignalSemaphore = nullptr;
+    pendingSignalSemaphores.clear();
     return SubmitResult::Failed;
   }
   auto d3d12Cmd = std::static_pointer_cast<D3D12CommandBuffer>(commandBuffer);
   auto session = std::move(d3d12Cmd->frameSession());
   if (session.commandList == nullptr) {
-    pendingSignalSemaphore = nullptr;
+    pendingSignalSemaphores.clear();
     return SubmitResult::Failed;
   }
 
@@ -327,7 +327,7 @@ CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
   D3D12GPU::SubmitRequest request = {};
   request.session = std::move(session);
   request.uploads = std::move(pendingUploads);
-  request.signalSemaphore = std::move(pendingSignalSemaphore);
+  request.signalSemaphores.swap(pendingSignalSemaphores);
   pendingUploads.clear();
   pendingFootprints.clear();
   auto result = submitRequest(std::move(request));
@@ -391,12 +391,19 @@ CommandQueue::SubmitResult D3D12CommandQueue::submitRequest(D3D12GPU::SubmitRequ
   return result;
 }
 
+bool D3D12CommandQueue::signalSucceeded(const Semaphore* semaphore) const {
+  if (semaphore == nullptr) {
+    return false;
+  }
+  return static_cast<const D3D12Semaphore*>(semaphore)->isSignalSubmitted();
+}
+
 std::shared_ptr<Semaphore> D3D12CommandQueue::insertSemaphore() {
   auto semaphore = D3D12Semaphore::Make(gpu);
   if (semaphore == nullptr) {
     return nullptr;
   }
-  pendingSignalSemaphore = semaphore;
+  pendingSignalSemaphores.push_back(semaphore);
   return semaphore;
 }
 
