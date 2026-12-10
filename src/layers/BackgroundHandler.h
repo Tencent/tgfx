@@ -307,9 +307,9 @@ class BackgroundConsumer : public BackgroundHandler {
   int missingCount = 0;
 
   // Lets this consumer store the layer style sources it records in the map it draws with, so every
-  // other pass sharing that map reuses them. Only layers drawn straight into `surface` qualify.
-  void setStyleSourceSurface(Surface* surface) {
-    styleSourceSurface = surface;
+  // other pass sharing that map reuses them.
+  void setStoreStyleSources(bool store) {
+    storeStyleSources = store;
   }
 
   // A pass that stores its layer style sources in the map of its group lets the other passes of the
@@ -324,7 +324,7 @@ class BackgroundConsumer : public BackgroundHandler {
  private:
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
-  Surface* styleSourceSurface = nullptr;
+  bool storeStyleSources = false;
   // Per-consumer read cursors: each (Layer, LayerStyle) entry list is consumed in dispatch order
   // through this map, so a shared snapshot map can be consumed by multiple consumers (e.g. one
   // per tile in tiled rendering) without cursors interfering.
