@@ -8,7 +8,12 @@ if (APPLE)
 endif ()
 
 #set(CMAKE_VERBOSE_MAKEFILE ON)
+# The source root the shared cmake modules and the shader tool project resolve their paths against.
+set(TGFX_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 include(./third_party/vendor_tools/vendor.cmake)
+include(cmake/TgfxCompileOptions.cmake)
+include(cmake/TgfxShaderc.cmake)
+include(cmake/TgfxTint.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,10 +53,6 @@ option(TGFX_USE_ANGLE "Enable building with the ANGLE library" OFF)
 option(TGFX_USE_VULKAN "Use Vulkan as the GPU backend" OFF)
 option(TGFX_USE_TEXT_GAMMA_CORRECTION "Enable gamma correction when rendering text" OFF)
 option(TGFX_BUILD_WEBGPU_BUNDLE "Generate the WebGPU shader bundle in native builds" OFF)
-# The host sub-build that produces shader_build_tool configures this tree only to build that tool.
-# The tool links no GPU backend, so the sub-build turns every backend off and needs this switch to
-# pass the "at least one backend" requirement below.
-option(TGFX_HOST_SHADER_TOOL_ONLY "Configure this tree only to build the build-time shader tool" OFF)
 
 # EMSCRIPTEN_PTHREADS can be set by vendor tools for building the wasm-mt architecture.
 if (NOT WEB OR EMSCRIPTEN_PTHREADS)
@@ -187,9 +188,7 @@ else ()
 endif ()
 
 if (NOT TGFX_USE_METAL AND NOT TGFX_USE_OPENGL AND NOT TGFX_USE_VULKAN AND NOT TGFX_USE_D3D12 AND NOT TGFX_USE_WEBGPU)
-    if (NOT TGFX_HOST_SHADER_TOOL_ONLY)
-        message(FATAL_ERROR "At least one GPU backend (TGFX_USE_METAL, TGFX_USE_OPENGL, TGFX_USE_VULKAN, TGFX_USE_D3D12, or TGFX_USE_WEBGPU) must be enabled.")
-    endif ()
+    message(FATAL_ERROR "At least one GPU backend (TGFX_USE_METAL, TGFX_USE_OPENGL, TGFX_USE_VULKAN, TGFX_USE_D3D12, or TGFX_USE_WEBGPU) must be enabled.")
 endif ()
 
 message("TGFX_VERSION: ${TGFX_VERSION}")
@@ -271,19 +270,11 @@ if (TGFX_BUILD_PDF)
     list(APPEND TGFX_FILES ${PDF_FILES})
 endif ()
 
-if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    list(APPEND TGFX_COMPILE_OPTIONS -Werror -Wall -Wextra -Weffc++ -Wconversion -pedantic -Werror=return-type -Wno-unused-command-line-argument)
-endif ()
+tgfx_append_warning_options()
 
 if (WIN32)
     list(APPEND TGFX_DEFINES NOMINMAX _USE_MATH_DEFINES)
 endif ()
-
-if (MSVC)
-    list(APPEND TGFX_COMPILE_OPTIONS "/utf-8")
-    list(APPEND TGFX_COMPILE_OPTIONS /w44251 /w44275)
-    list(APPEND TGFX_COMPILE_OPTIONS /W4)
-endif (MSVC)
 
 # Sets flags
 if (CMAKE_BUILD_TYPE MATCHES "Debug")
@@ -430,31 +421,9 @@ if (TGFX_USE_TEXT_GAMMA_CORRECTION)
     list(APPEND TGFX_DEFINES TGFX_USE_TEXT_GAMMA_CORRECTION)
 endif ()
 
-# Tint: SPIR-V to WGSL shader conversion for WebGPU. Shared by the WebGPU runtime backend and
-# the shader_build_tool WebGPU bundle generation; kept in one function so the two consumers
-# cannot drift apart. SPIRV-Tools/Headers come from the shaderc checkout, so shaderc
-# sub-dependencies must be synced (./sync_deps.sh) before calling this.
-function(tgfx_setup_tint)
-    if (TARGET libtint)
-        return()
-    endif ()
-    set(TINT_BUILD_CMD_TOOLS OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_AS_OTHER_OS ON CACHE BOOL "" FORCE)
-    set(TINT_BUILD_SPV_READER ON CACHE BOOL "" FORCE)
-    set(TINT_BUILD_WGSL_WRITER ON CACHE BOOL "" FORCE)
-    set(TINT_BUILD_WGSL_READER OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_SPV_WRITER OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_MSL_WRITER OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_HLSL_WRITER OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_GLSL_WRITER OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_GLSL_VALIDATOR OFF CACHE BOOL "" FORCE)
-    set(TINT_BUILD_IR ON CACHE BOOL "" FORCE)
-    set(TINT_SPIRV_TOOLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools" CACHE STRING "" FORCE)
-    set(TINT_SPIRV_HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/shaderc/third_party/spirv-headers" CACHE STRING "" FORCE)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/third_party/tint ${CMAKE_CURRENT_BINARY_DIR}/tint EXCLUDE_FROM_ALL)
-endfunction()
+# Tint: SPIR-V to WGSL shader conversion for WebGPU. Shared by the WebGPU runtime backend and the
+# shader_build_tool WebGPU bundle generation; the function lives in cmake/TgfxTint.cmake so the two
+# consumers cannot drift apart.
 
 if (TGFX_USE_VULKAN)
     file(GLOB_RECURSE GFX_PLATFORM_FILES src/gpu/vulkan/*.*)
@@ -509,26 +478,9 @@ if (TGFX_USE_D3D12)
     endif ()
 endif ()
 
-# Auto-sync shaderc sub-dependencies (glslang, SPIRV-Tools, etc.) if any backend needs shaderc.
-# This runs at configure time; for offline builds, run manually before cmake:
-#   python third_party/shaderc/utils/git-sync-deps
-if (NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/shaderc/third_party/glslang AND
-        NOT TGFX_OFFLINE)
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if (Python3_FOUND)
-        message(STATUS "Syncing shaderc sub-dependencies...")
-        execute_process(
-                COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/third_party/shaderc/utils/git-sync-deps
-                WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/shaderc
-                RESULT_VARIABLE SYNC_RESULT)
-        if (NOT SYNC_RESULT EQUAL 0)
-            message(FATAL_ERROR "Failed to sync shaderc sub-dependencies. For offline builds, run: python third_party/shaderc/utils/git-sync-deps")
-        endif ()
-    else ()
-        message(FATAL_ERROR "shaderc sub-dependencies missing and Python3 not found. Run manually: python third_party/shaderc/utils/git-sync-deps")
-    endif ()
-endif ()
+# Auto-sync shaderc sub-dependencies (glslang, SPIRV-Tools, etc.) if any backend needs shaderc. The
+# function lives in cmake/TgfxShaderc.cmake; the shader tool project calls it too.
+tgfx_sync_shaderc_deps()
 
 file(GLOB_RECURSE EGL_PLATFORM_FILES src/gpu/opengl/egl/*.*)
 
@@ -950,55 +902,11 @@ if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR AND
           "one of those hosts, or keep TGFX_SHADER_LIBRARY_LANGUAGES at \"glsl\".")
 endif ()
 if (NOT CMAKE_CROSSCOMPILING)
-  # The include root exposed to the tool is `src` — every shared header spells its path as
-  # gpu/... or core/utils/..., and an include path is a directory root, so the per-header
-  # boundary (contract layer plus declaration layer only) is what ShaderBuildToolTest's
-  # LayeringTest enforces, not this list. The runtime's public API root (`include`, the tgfx/...
-  # headers) is deliberately not exposed: the tool has no business with it.
-  #
-  # The tool is two targets so its parts can be unit tested without running a process:
-  #   shader_build_tool_core  every source of the tool except main.cpp, as a static library
-  #   shader_build_tool       main.cpp only: the command line that drives the library
-  # ShaderBuildToolTest (test/shader_tool) links the library the same way the executable does.
-  # The sources live in sublayer directories (core/, compile/, ... as the refactoring lands),
-  # so the glob is recursive and a moved file needs no CMake change.
-  file(GLOB_RECURSE SHADER_TOOL_FILES CONFIGURE_DEPENDS tools/shader_build_tool/*.cpp)
-  list(REMOVE_ITEM SHADER_TOOL_FILES
-          ${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_build_tool/main.cpp)
-  add_library(shader_build_tool_core STATIC ${SHADER_TOOL_FILES})
-  target_include_directories(shader_build_tool_core PUBLIC src tools/shader_build_tool)
-  target_include_directories(shader_build_tool_core SYSTEM PUBLIC
-          third_party/shaderc/libshaderc/include
-          third_party/SPIRV-Cross)
-  target_compile_options(shader_build_tool_core PRIVATE ${TGFX_COMPILE_OPTIONS})
-  # Keep build-time compiler dependencies isolated from the runtime tgfx archive. No zlib here:
-  # the tool has no zlib caller left.
-  if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
-    add_vendor_target(shader-tool-vendor STATIC_VENDORS shaderc SPIRV-Cross
-            CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
-    add_dependencies(shader_build_tool_core shader-tool-vendor)
-    find_vendor_libraries(shader-tool-vendor STATIC SHADER_TOOL_VENDOR_LIBS)
-    target_link_libraries(shader_build_tool_core PUBLIC ${SHADER_TOOL_VENDOR_LIBS})
-    # Defined exactly when the translation layer is linked; the tool's ShaderCompiler turns the
-    # translation entry points into loud failures otherwise.
-    target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)
-  endif ()
-
-  add_executable(shader_build_tool tools/shader_build_tool/main.cpp)
-  target_link_libraries(shader_build_tool PRIVATE shader_build_tool_core)
-  target_compile_options(shader_build_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
+  # The tool's targets live in tools/shader_build_tool/CMakeLists.txt, which is also configured
+  # standalone by the host sub-build below. ShaderBuildToolTest links shader_build_tool_core the
+  # same way the executable does.
+  add_subdirectory(tools/shader_build_tool)
 endif ()
-
-  if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "wgsl" AND NOT CMAKE_CROSSCOMPILING)
-      tgfx_setup_tint()
-      # Tint is used by the shader tool's compile layer, never by the runtime archive.
-      target_include_directories(shader_build_tool_core SYSTEM PRIVATE
-              third_party/tint third_party/tint/include)
-      target_link_libraries(shader_build_tool_core PUBLIC libtint)
-      # Defined exactly when the bundle packs WGSL, so a build without it never reaches the WebGPU
-      # translation path.
-      target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TINT=1)
-  endif ()
 
   # CMAKE_CFG_INTDIR is "$(Configuration)" for multi-config generators and "." otherwise, so two
   # configurations never rewrite the same bundle while the single-config path stays unchanged.
@@ -1024,12 +932,13 @@ endif ()
   list(APPEND TGFX_SHADER_SOURCES
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ir/OperatorManifest.h")
   if (TGFX_SHADER_TOOL_FROM_HOST)
-          # Configures this same source tree for the machine running the build, with no
-          # toolchain file, and builds only shader_build_tool there. It builds the tool's
-          # dependencies (shaderc, SPIRV-Cross, zlib, tint) for the host, which replaces building
-          # them for the target as a cross build used to do. Every build runs the sub-build,
-          # which does nothing when the tool is current; a relinked tool changes the file below,
-          # and that reruns the bundle generation that depends on it.
+          # Configures tools/shader_build_tool for the machine running the build, with no toolchain
+          # file, and builds only shader_build_tool there. The sub-build configures the tool's own
+          # project, so it needs neither a tgfx backend nor any GPU library; it builds the tool's
+          # dependencies (shaderc, SPIRV-Cross, tint) for the host, which replaces building them for
+          # the target as a cross build used to do. Every build runs the sub-build, which does
+          # nothing when the tool is current; a relinked tool changes the file below, and that
+          # reruns the bundle generation that depends on it.
           include(ExternalProject)
           set(TGFX_HOST_TOOL_DIR "${CMAKE_BINARY_DIR}/host_shader_tool")
           set(TGFX_SHADER_TOOL_COMMAND
@@ -1037,19 +946,7 @@ endif ()
           set(TGFX_HOST_GENERATOR "${CMAKE_GENERATOR}")
           set(TGFX_HOST_CMAKE_ARGS
                   -DCMAKE_BUILD_TYPE=Release
-                  -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
-                  -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
-                  # The sub-build exists only to build shader_build_tool, and the tool links no GPU
-                  # backend: every backend stays off so the host needs no EGL/GLESv2, Vulkan, Metal
-                  # or D3D12 libraries. QT/SwiftShader/ANGLE are off as well because any of them
-                  # switches OpenGL back on. The tool's own dependencies (shaderc, SPIRV-Cross,
-                  # tint) still build for the host.
-                  -DTGFX_HOST_SHADER_TOOL_ONLY=ON
-                  -DTGFX_USE_OPENGL=OFF -DTGFX_USE_METAL=OFF -DTGFX_USE_VULKAN=OFF
-                  -DTGFX_USE_D3D12=OFF -DTGFX_USE_WEBGPU=OFF
-                  -DTGFX_USE_QT=OFF -DTGFX_USE_SWIFTSHADER=OFF -DTGFX_USE_ANGLE=OFF
-                  -DTGFX_BUILD_TESTS=OFF -DTGFX_BUILD_LAYERS=OFF
-                  -DTGFX_BUILD_SVG=OFF -DTGFX_BUILD_PDF=OFF)
+                  -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES})
           if (TGFX_HOST_GENERATOR MATCHES "Xcode")
               # An Xcode project would build for the target SDK; the tool needs the host's.
               set(TGFX_HOST_GENERATOR "Unix Makefiles")
@@ -1058,8 +955,31 @@ endif ()
               # find its own: handing xcodebuild to a Makefiles build fails the compiler check.
               list(APPEND TGFX_HOST_CMAKE_ARGS -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
           endif ()
+          if (APPLE)
+              # An Xcode script phase exports the target's SDKROOT and deployment target, and CMake
+              # seeds CMAKE_OSX_SYSROOT from SDKROOT. Left alone, the host tool is built against the
+              # iPhoneOS SDK: it links fine, and macOS kills it the moment the bundle rule runs it.
+              # Pin the host's SDK, version and architecture so the tool is a macOS binary.
+              execute_process(COMMAND xcrun --show-sdk-path
+                      OUTPUT_VARIABLE TGFX_HOST_SDK_PATH OUTPUT_STRIP_TRAILING_WHITESPACE
+                      ERROR_QUIET)
+              if (TGFX_HOST_SDK_PATH)
+                  list(APPEND TGFX_HOST_CMAKE_ARGS -DCMAKE_OSX_SYSROOT=${TGFX_HOST_SDK_PATH})
+              endif ()
+              # CMAKE_HOST_SYSTEM_VERSION reports the Darwin version on macOS (24.6.0 for macOS 15.7),
+              # which is not a valid -mmacosx-version-min value; sw_vers reports the macOS one.
+              execute_process(COMMAND sw_vers -productVersion
+                      OUTPUT_VARIABLE TGFX_HOST_MACOS_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+                      ERROR_QUIET)
+              if (TGFX_HOST_MACOS_VERSION)
+                  list(APPEND TGFX_HOST_CMAKE_ARGS
+                          -DCMAKE_OSX_DEPLOYMENT_TARGET=${TGFX_HOST_MACOS_VERSION})
+              endif ()
+              list(APPEND TGFX_HOST_CMAKE_ARGS
+                      -DCMAKE_OSX_ARCHITECTURES=${CMAKE_HOST_SYSTEM_PROCESSOR})
+          endif ()
           ExternalProject_Add(tgfx_host_shader_tool
-                  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
+                  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_build_tool"
                   BINARY_DIR "${TGFX_HOST_TOOL_DIR}"
                   CMAKE_GENERATOR "${TGFX_HOST_GENERATOR}"
                   CMAKE_ARGS ${TGFX_HOST_CMAKE_ARGS}
