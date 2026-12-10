@@ -17,13 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/ImageFilter.h"
-#include "gpu/DrawingManager.h"
-#include "gpu/RenderContext.h"
+#include "gpu/RasterizationUtils.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
-#include "gpu/proxies/RenderTargetProxy.h"
 
 namespace tgfx {
 Rect ImageFilter::filterBounds(const Rect& rect, MapDirection mapDirection) const {
@@ -39,33 +37,15 @@ Rect ImageFilter::onFilterBounds(const Rect& rect, MapDirection) const {
 std::shared_ptr<TextureProxy> ImageFilter::lockTextureProxy(std::shared_ptr<Image> source,
                                                             const Rect& renderBounds,
                                                             const TPArgs& args) const {
-
-  auto scaledBounds = renderBounds;
-  if (args.drawScale < 1.0f) {
-    scaledBounds.scale(args.drawScale, args.drawScale);
-  }
-  scaledBounds.roundOut();
-
-  auto textureScaleX = scaledBounds.width() / renderBounds.width();
-  auto textureScaleY = scaledBounds.height() / renderBounds.height();
-  auto renderTarget = RenderTargetProxy::Make(
-      args.context, static_cast<int>(scaledBounds.width()), static_cast<int>(scaledBounds.height()),
-      source->isAlphaOnly(), 1, args.mipmapped, ImageOrigin::TopLeft, args.backingFit);
-  if (renderTarget == nullptr) {
+  if (source == nullptr) {
     return nullptr;
   }
-  FPArgs fpArgs(args.context, args.renderFlags,
-                Rect::MakeWH(renderTarget->width(), renderTarget->height()),
-                std::max(textureScaleX, textureScaleY));
-  Matrix matrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
-  matrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
-  auto processor =
-      asFragmentProcessor(std::move(source), fpArgs, {}, SrcRectConstraint::Fast, &matrix);
-  auto drawingManager = args.context->drawingManager();
-  if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
-    return nullptr;
-  }
-  return renderTarget->asTextureProxy();
+  return RasterizeFragmentProcessor(
+      args, renderBounds, source->isAlphaOnly(),
+      [this, source = std::move(source)](const FPArgs& fpArgs, const Matrix& sourceMatrix, float,
+                                         float) {
+        return asFragmentProcessor(source, fpArgs, {}, SrcRectConstraint::Fast, &sourceMatrix);
+      });
 }
 
 bool ImageFilter::applyCropRect(const Rect& srcRect, Rect* dstRect, const Rect* clipBounds) const {

@@ -603,14 +603,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
    */
   virtual std::optional<StyledShape> onGetContentShape();
 
-  /**
-   * Returns an optional logical size used to anchor procedural filters. Subclasses can override this
-   * when their layout size differs from the rendered content bounds. The renderer maps the origin of
-   * this logical rectangle into the current input image coordinate system. The default returns
-   * std::nullopt, which uses the rendered content bounds.
-   */
-  virtual std::optional<Size> onGetFilterContentSize() const;
-
  private:
   /**
    * Marks the layer as needing to be redrawn. Unlike invalidateContent(), this method only marks

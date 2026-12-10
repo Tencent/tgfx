@@ -23,6 +23,8 @@
 #include "tgfx/core/SamplingOptions.h"
 
 namespace tgfx {
+class Context;
+
 /**
  * Arguments passed to create a TextureProxy.
  */

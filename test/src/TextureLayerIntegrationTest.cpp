@@ -22,6 +22,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -71,24 +72,6 @@ struct DiffMetrics {
   double mean = 0.0;
   int max = 0;
   double fractionOverFour = 0.0;
-};
-
-class LogicalSizeSolidLayer : public SolidLayer {
- public:
-  static std::shared_ptr<SolidLayer> Make(const Size& logicalSize) {
-    return std::shared_ptr<SolidLayer>(new LogicalSizeSolidLayer(logicalSize));
-  }
-
- protected:
-  std::optional<Size> onGetFilterContentSize() const override {
-    return _logicalSize;
-  }
-
- private:
-  explicit LogicalSizeSolidLayer(const Size& logicalSize) : _logicalSize(logicalSize) {
-  }
-
-  Size _logicalSize = {};
 };
 
 class RecordingLayerFilter : public LayerFilter {
@@ -216,8 +199,9 @@ bool HasVisiblePixels(const RenderedScene& scene) {
     return false;
   }
   for (size_t offset = 0; offset < scene.pixels.size(); offset += 4) {
-    if (scene.pixels[offset] != 255 || scene.pixels[offset + 1] != 255 ||
-        scene.pixels[offset + 2] != 255) {
+    if (scene.pixels[offset + 3] != 0 &&
+        (scene.pixels[offset] != 255 || scene.pixels[offset + 1] != 255 ||
+         scene.pixels[offset + 2] != 255)) {
       return true;
     }
   }
@@ -328,11 +312,12 @@ RenderedScene ReadScene(const std::shared_ptr<Surface>& surface) {
   return result;
 }
 
-std::shared_ptr<Layer> MakeTilePhaseTextureLayer(bool filtered, bool preserveInputAlpha) {
+std::shared_ptr<Layer> MakeTilePhaseImageLayer(const std::shared_ptr<Image>& image,
+                                               std::optional<bool> preserveInputAlpha) {
   auto layer = ImageLayer::Make();
-  layer->setImage(MakeTilePhasePatternImage(900, 760));
-  if (filtered) {
-    layer->setFilters({TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, preserveInputAlpha)});
+  layer->setImage(image);
+  if (preserveInputAlpha) {
+    layer->setFilters({TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, *preserveInputAlpha)});
   }
   return layer;
 }
@@ -348,40 +333,36 @@ std::shared_ptr<Layer> MakeTilePhaseNoiseLayer(bool filtered) {
   return layer;
 }
 
-std::shared_ptr<Layer> MakeTilePhaseShapeLayer(bool noise, bool preserveInputAlpha,
-                                               bool texture = true) {
+std::shared_ptr<Layer> MakeTilePhaseShapeLayer(const std::shared_ptr<Image>& repeatImage,
+                                               bool noise,
+                                               std::optional<bool> texturePreserveInputAlpha) {
   auto layer = ShapeLayer::Make();
   Path path = {};
   path.addOval(Rect::MakeXYWH(20.0f, 10.0f, 760.0f, 700.0f));
   layer->setPath(path);
-  layer->setFillStyle(ShapeStyle::Make(Shader::MakeImageShader(
-      MakeTilePhasePatternImage(64, 64), TileMode::Repeat, TileMode::Repeat)));
+  layer->setFillStyle(
+      ShapeStyle::Make(Shader::MakeImageShader(repeatImage, TileMode::Repeat, TileMode::Repeat)));
   auto filters = std::vector<std::shared_ptr<LayerFilter>>();
   if (noise) {
     filters.push_back(
         NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 255, 255, 180), 42.0f));
   }
-  if (texture) {
-    filters.push_back(TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, preserveInputAlpha));
+  if (texturePreserveInputAlpha) {
+    filters.push_back(TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, *texturePreserveInputAlpha));
   }
   layer->setFilters(filters);
   return layer;
 }
 
-std::shared_ptr<Layer> MakeTilePhaseStyledShapeLayer(bool backgroundBlur, bool preserveInputAlpha,
-                                                     bool texture = true) {
-  auto layer = MakeTilePhaseShapeLayer(false, preserveInputAlpha, texture);
+std::shared_ptr<Layer> MakeTilePhaseStyledShapeLayer(
+    const std::shared_ptr<Image>& repeatImage, bool backgroundBlur,
+    std::optional<bool> texturePreserveInputAlpha) {
+  auto layer = MakeTilePhaseShapeLayer(repeatImage, false, texturePreserveInputAlpha);
   if (backgroundBlur) {
     layer->setLayerStyles({BackgroundBlurStyle::Make(8.0f, 8.0f)});
   } else {
     layer->setLayerStyles({GlassStyle::Make(70.0f, 50.0f, 20.0f, 25.0f, 20.0f, 135.0f, 60.0f)});
   }
-  return layer;
-}
-
-std::shared_ptr<Layer> MakeTilePhaseBackgroundLayer() {
-  auto layer = ImageLayer::Make();
-  layer->setImage(MakeTilePhasePatternImage(900, 760));
   return layer;
 }
 
@@ -434,33 +415,48 @@ std::shared_ptr<TextureFilter> MakeTexture(bool preserveInputAlpha) {
   return TextureFilter::Make(25.0f, 25.0f, 20.0f, 3491, preserveInputAlpha);
 }
 
-std::shared_ptr<Surface> ComposeScenePair(Context* context, const RenderedScene& first,
-                                          const RenderedScene& second) {
-  if (first.width <= 0 || first.height <= 0 || second.width <= 0 || second.height <= 0 ||
-      first.pixels.empty() || second.pixels.empty()) {
+std::shared_ptr<Surface> ComposeSceneGrid(Context* context,
+                                          const std::vector<RenderedScene>& scenes, int columns) {
+  if (context == nullptr || scenes.empty() || columns <= 0) {
     return nullptr;
   }
-  constexpr int gap = CompositionGap;
-  auto width = first.width + second.width + gap;
-  auto height = std::max(first.height, second.height);
+  int cellWidth = 0;
+  int cellHeight = 0;
+  for (const auto& scene : scenes) {
+    if (scene.width <= 0 || scene.height <= 0 ||
+        scene.pixels.size() !=
+            static_cast<size_t>(scene.width) * static_cast<size_t>(scene.height) * 4) {
+      return nullptr;
+    }
+    cellWidth = std::max(cellWidth, scene.width);
+    cellHeight = std::max(cellHeight, scene.height);
+  }
+  auto rows = (static_cast<int>(scenes.size()) + columns - 1) / columns;
+  auto width = columns * cellWidth + (columns - 1) * CompositionGap;
+  auto height = rows * cellHeight + (rows - 1) * CompositionGap;
   auto composition = Surface::Make(context, width, height);
   if (composition == nullptr) {
     return nullptr;
   }
-  auto drawScene = [&](const RenderedScene& scene, int left) {
+  auto canvas = composition->getCanvas();
+  canvas->clear(Color::White());
+  for (size_t index = 0; index < scenes.size(); ++index) {
+    const auto& scene = scenes[index];
     auto info =
         ImageInfo::Make(scene.width, scene.height, ColorType::RGBA_8888, AlphaType::Premultiplied);
     auto data = Data::MakeWithCopy(scene.pixels.data(), scene.pixels.size());
     auto image = Image::MakeFrom(info, std::move(data));
     if (image == nullptr) {
-      return false;
+      return nullptr;
     }
-    composition->getCanvas()->drawImage(std::move(image), static_cast<float>(left), 0.0f,
-                                        SamplingOptions(FilterMode::Nearest, MipmapMode::None));
-    return true;
-  };
-  composition->getCanvas()->clear(Color::White());
-  return drawScene(first, 0) && drawScene(second, first.width + gap) ? composition : nullptr;
+    auto column = static_cast<int>(index) % columns;
+    auto row = static_cast<int>(index) / columns;
+    auto left = static_cast<float>(column * (cellWidth + CompositionGap));
+    auto top = static_cast<float>(row * (cellHeight + CompositionGap));
+    canvas->drawImage(std::move(image), left, top,
+                      SamplingOptions(FilterMode::Nearest, MipmapMode::None));
+  }
+  return composition;
 }
 
 std::shared_ptr<Surface> ComposeScenes(Context* context,
@@ -700,43 +696,6 @@ TGFX_TEST(TextureLayerIntegrationTest, PublicFilterContract) {
   EXPECT_TRUE(TextureFilter::Make(10.0f, std::numeric_limits<float>::infinity(), 4.0f) == nullptr);
   EXPECT_TRUE(TextureFilter::Make(10.0f, 10.0f, std::numeric_limits<float>::quiet_NaN()) ==
               nullptr);
-}
-
-TGFX_TEST(TextureLayerIntegrationTest, CustomFilterContentSizeDrivesSampling) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  auto render = [&](RenderMode mode, const Size& logicalSize) {
-    auto surface = Surface::Make(context, 320, 240);
-    if (surface == nullptr) {
-      return RenderedScene{};
-    }
-    DisplayList displayList;
-    displayList.setRenderMode(mode);
-    displayList.setBackgroundColor(Color::White());
-    if (mode == RenderMode::Tiled) {
-      displayList.setTileSize(128);
-    }
-    auto layer = LogicalSizeSolidLayer::Make(logicalSize);
-    layer->setWidth(90.0f);
-    layer->setHeight(70.0f);
-    layer->setColor(Color::FromRGBA(40, 120, 210));
-    layer->setMatrix(Matrix::MakeTrans(80.0f, 60.0f));
-    layer->setFilters({TextureFilter::Make(16.0f, 12.0f, 8.0f, 3491, false)});
-    displayList.root()->addChild(layer);
-    displayList.render(surface.get());
-    return ReadScene(surface);
-  };
-
-  for (auto mode : {RenderMode::Direct, RenderMode::Partial, RenderMode::Tiled}) {
-    SCOPED_TRACE(static_cast<int>(mode));
-    auto compact = render(mode, Size::Make(120.0f, 80.0f));
-    auto wide = render(mode, Size::Make(240.0f, 80.0f));
-    ASSERT_TRUE(HasRenderedContent(compact));
-    ASSERT_TRUE(HasRenderedContent(wide));
-    EXPECT_GT(CompareScenes(compact, wide).mean, 0.001);
-  }
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, CustomFilterKeepsStableContentBounds) {
@@ -1061,95 +1020,125 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
+  auto image = MakeTilePhasePatternImage(900, 760);
+  ASSERT_TRUE(image != nullptr);
 
-  auto verify = [&](const char* name, const char* baselineKey, const LayerFactory& filteredFactory,
-                    const LayerFactory& unfilteredFactory) {
+  auto verify = [&](const char* name, const char* baselineKey,
+                    const std::vector<LayerFactory>& filteredFactories,
+                    const LayerFactory& controlFactory) {
     SCOPED_TRACE(name);
-    auto direct = RenderTilePhaseScene(context, filteredFactory, RenderMode::Direct);
-    auto tiled = RenderTilePhaseScene(context, filteredFactory, RenderMode::Tiled);
-    auto unfiltered = RenderTilePhaseScene(context, unfilteredFactory, RenderMode::Direct);
-    ASSERT_TRUE(HasRenderedContent(direct));
-    ASSERT_TRUE(HasRenderedContent(tiled));
-    ASSERT_TRUE(HasVisiblePixels(unfiltered));
-    EXPECT_GT(CompareScenes(direct, unfiltered).mean, 0.005);
-    EXPECT_TRUE(Baseline::Compare(ComposeScenePair(context, direct, tiled),
+    auto control = RenderTilePhaseScene(context, controlFactory, RenderMode::Direct);
+    ASSERT_TRUE(HasVisiblePixels(control));
+    auto scenes = std::vector<RenderedScene>();
+    scenes.reserve(filteredFactories.size() * 2);
+    for (size_t index = 0; index < filteredFactories.size(); ++index) {
+      SCOPED_TRACE(index);
+      auto direct = RenderTilePhaseScene(context, filteredFactories[index], RenderMode::Direct);
+      auto tiled = RenderTilePhaseScene(context, filteredFactories[index], RenderMode::Tiled);
+      ASSERT_TRUE(HasRenderedContent(direct));
+      ASSERT_TRUE(HasRenderedContent(tiled));
+      EXPECT_GT(CompareScenes(direct, control).mean, 0.005);
+      // Each clip mode occupies one row: Direct followed by Tiled.
+      scenes.push_back(std::move(direct));
+      scenes.push_back(std::move(tiled));
+    }
+    EXPECT_TRUE(Baseline::Compare(ComposeSceneGrid(context, scenes, 2),
                                   std::string("TextureLayerIntegrationTest/") + baselineKey));
   };
 
-  verify(
-      "texture clip off", "TiledPanTextureClipOff",
-      [] { return MakeTilePhaseTextureLayer(true, false); },
-      [] { return MakeTilePhaseTextureLayer(false, false); });
-  verify(
-      "texture clip on", "TiledPanTextureClipOn",
-      [] { return MakeTilePhaseTextureLayer(true, true); },
-      [] { return MakeTilePhaseTextureLayer(false, true); });
-  verify(
-      "noise", "TiledPanNoise", [] { return MakeTilePhaseNoiseLayer(true); },
-      [] { return MakeTilePhaseNoiseLayer(false); });
+  verify("texture", "TiledPanTexture",
+         std::vector<LayerFactory>{
+             [image] { return MakeTilePhaseImageLayer(image, false); },
+             [image] { return MakeTilePhaseImageLayer(image, true); },
+         },
+         [image] { return MakeTilePhaseImageLayer(image, std::nullopt); });
+  verify("noise", "TiledPanNoise",
+         std::vector<LayerFactory>{[] { return MakeTilePhaseNoiseLayer(true); }},
+         [] { return MakeTilePhaseNoiseLayer(false); });
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
+  auto backgroundImage = MakeTilePhasePatternImage(900, 760);
+  auto repeatImage = MakeTilePhasePatternImage(64, 64);
+  ASSERT_TRUE(backgroundImage != nullptr);
+  ASSERT_TRUE(repeatImage != nullptr);
 
   // The full-viewport background can satisfy content checks by itself. The control and
   // background-only scenes verify that both the foreground and filter contribution are present.
-  auto verify = [&](const char* name, const char* baselineKey, const LayerFactory& layerFactory,
-                    const LayerFactory& controlFactory,
+  using ClipLayerFactory = std::function<std::shared_ptr<Layer>(bool)>;
+  auto verify = [&](const char* name, const char* baselineKey,
+                    const ClipLayerFactory& filteredFactory, const ClipLayerFactory& controlFactory,
                     const LayerFactory& backgroundFactory = {}) {
     SCOPED_TRACE(name);
-    auto direct =
-        RenderTilePhaseScene(context, layerFactory, RenderMode::Direct, backgroundFactory);
-    auto tiled = RenderTilePhaseScene(context, layerFactory, RenderMode::Tiled, backgroundFactory);
-    ASSERT_TRUE(HasRenderedContent(direct));
-    ASSERT_TRUE(HasRenderedContent(tiled));
-    EXPECT_TRUE(Baseline::Compare(ComposeScenePair(context, direct, tiled),
-                                  std::string("TextureLayerIntegrationTest/") + baselineKey));
-    auto control =
-        RenderTilePhaseScene(context, controlFactory, RenderMode::Direct, backgroundFactory);
-    ASSERT_TRUE(HasRenderedContent(control));
-    EXPECT_GT(CompareScenes(direct, control).max, 0);
+    auto control = RenderTilePhaseScene(
+        context, [&] { return controlFactory(false); }, RenderMode::Direct, backgroundFactory);
+    ASSERT_TRUE(HasVisiblePixels(control));
+    auto backgroundOnly = RenderedScene{};
     if (backgroundFactory) {
-      auto backgroundOnly = RenderTilePhaseScene(
+      backgroundOnly = RenderTilePhaseScene(
           context, [] { return Layer::Make(); }, RenderMode::Direct, backgroundFactory);
       ASSERT_TRUE(HasRenderedContent(backgroundOnly));
-      EXPECT_GT(CompareScenes(direct, backgroundOnly).fractionOverFour, 0.01);
       EXPECT_GT(CompareScenes(control, backgroundOnly).fractionOverFour, 0.01);
     }
+
+    auto scenes = std::vector<RenderedScene>();
+    scenes.reserve(4);
+    for (auto preserveInputAlpha : {false, true}) {
+      SCOPED_TRACE(preserveInputAlpha);
+      auto layerFactory = [filteredFactory, preserveInputAlpha] {
+        return filteredFactory(preserveInputAlpha);
+      };
+      auto direct =
+          RenderTilePhaseScene(context, layerFactory, RenderMode::Direct, backgroundFactory);
+      auto tiled =
+          RenderTilePhaseScene(context, layerFactory, RenderMode::Tiled, backgroundFactory);
+      ASSERT_TRUE(HasRenderedContent(direct));
+      ASSERT_TRUE(HasRenderedContent(tiled));
+      EXPECT_GT(CompareScenes(direct, control).max, 0);
+      if (backgroundFactory) {
+        EXPECT_GT(CompareScenes(direct, backgroundOnly).fractionOverFour, 0.01);
+      }
+      // Each clip mode occupies one row: Direct followed by Tiled.
+      scenes.push_back(std::move(direct));
+      scenes.push_back(std::move(tiled));
+    }
+    EXPECT_TRUE(Baseline::Compare(ComposeSceneGrid(context, scenes, 2),
+                                  std::string("TextureLayerIntegrationTest/") + baselineKey));
   };
 
-  for (auto preserveInputAlpha : {false, true}) {
-    SCOPED_TRACE(preserveInputAlpha);
-    verify(
-        "shape texture",
-        preserveInputAlpha ? "TiledTextureShapeTextureClipOn" : "TiledTextureShapeTextureClipOff",
-        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(false, preserveInputAlpha); },
-        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(false, preserveInputAlpha, false); });
-    verify(
-        "shape noise then texture",
-        preserveInputAlpha ? "TiledTextureNoiseTextureClipOn" : "TiledTextureNoiseTextureClipOff",
-        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha); },
-        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha, false); });
-    verify(
-        "texture and glass",
-        preserveInputAlpha ? "TiledTextureGlassClipOn" : "TiledTextureGlassClipOff",
-        [preserveInputAlpha] { return MakeTilePhaseStyledShapeLayer(false, preserveInputAlpha); },
-        [preserveInputAlpha] {
-          return MakeTilePhaseStyledShapeLayer(false, preserveInputAlpha, false);
-        },
-        [] { return MakeTilePhaseBackgroundLayer(); });
-    verify(
-        "texture and background blur",
-        preserveInputAlpha ? "TiledTextureBackgroundBlurClipOn"
-                           : "TiledTextureBackgroundBlurClipOff",
-        [preserveInputAlpha] { return MakeTilePhaseStyledShapeLayer(true, preserveInputAlpha); },
-        [preserveInputAlpha] {
-          return MakeTilePhaseStyledShapeLayer(true, preserveInputAlpha, false);
-        },
-        [] { return MakeTilePhaseBackgroundLayer(); });
-  }
+  verify(
+      "shape texture", "TiledTextureShapeTexture",
+      [repeatImage](bool preserveInputAlpha) {
+        return MakeTilePhaseShapeLayer(repeatImage, false, preserveInputAlpha);
+      },
+      [repeatImage](bool) { return MakeTilePhaseShapeLayer(repeatImage, false, std::nullopt); });
+  verify(
+      "shape noise then texture", "TiledTextureNoiseTexture",
+      [repeatImage](bool preserveInputAlpha) {
+        return MakeTilePhaseShapeLayer(repeatImage, true, preserveInputAlpha);
+      },
+      [repeatImage](bool) { return MakeTilePhaseShapeLayer(repeatImage, true, std::nullopt); });
+  verify(
+      "texture and glass", "TiledTextureGlass",
+      [repeatImage](bool preserveInputAlpha) {
+        return MakeTilePhaseStyledShapeLayer(repeatImage, false, preserveInputAlpha);
+      },
+      [repeatImage](bool) {
+        return MakeTilePhaseStyledShapeLayer(repeatImage, false, std::nullopt);
+      },
+      [backgroundImage] { return MakeTilePhaseImageLayer(backgroundImage, std::nullopt); });
+  verify(
+      "texture and background blur", "TiledTextureBackgroundBlur",
+      [repeatImage](bool preserveInputAlpha) {
+        return MakeTilePhaseStyledShapeLayer(repeatImage, true, preserveInputAlpha);
+      },
+      [repeatImage](bool) {
+        return MakeTilePhaseStyledShapeLayer(repeatImage, true, std::nullopt);
+      },
+      [backgroundImage] { return MakeTilePhaseImageLayer(backgroundImage, std::nullopt); });
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {
@@ -1157,7 +1146,7 @@ TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto render = [&](RenderMode mode, float zoom, bool filtered) {
+  auto render = [&](RenderMode mode, float zoom, bool filtered, bool preserveInputAlpha) {
     auto surface = Surface::Make(context, 128, 128);
     if (surface == nullptr) {
       return RenderedScene{};
@@ -1178,16 +1167,14 @@ TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {
     auto layer = ImageLayer::Make();
     layer->setImage(std::move(image));
     if (filtered) {
-      layer->setFilters({TextureFilter::Make(10.0f, 10.0f, 10.0f, 3491, false)});
+      layer->setFilters({TextureFilter::Make(10.0f, 10.0f, 10.0f, 3491, preserveInputAlpha)});
     }
     displayList.root()->addChild(layer);
     displayList.render(surface.get());
     return ReadScene(surface);
   };
 
-  // The filter intentionally does not downscale an oversized crop, so the highest zoom tier must
-  // remain within each backend's intermediate texture budget. 512 source pixels per local unit
-  // covers 25600% on a Retina display and requires the larger texture limit.
+  // Exercise both ordinary crops and crops whose reverse-expanded source exceeds the 4K budget.
   std::vector<float> zooms = {1.0f, 8.0f, 64.0f};
   auto textureLimit = context->gpu()->limits()->maxTextureDimension2D;
   if (textureLimit >= 8192) {
@@ -1196,16 +1183,23 @@ TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {
   if (textureLimit >= 16384) {
     zooms.push_back(512.0f);
   }
-  for (auto zoom : zooms) {
-    SCOPED_TRACE(zoom);
-    auto direct = render(RenderMode::Direct, zoom, true);
-    auto unfiltered = render(RenderMode::Direct, zoom, false);
-    EXPECT_TRUE(HasRenderedContent(direct));
-    EXPECT_GT(CompareScenes(direct, unfiltered).mean, 0.01);
-    for (auto mode : {RenderMode::Partial, RenderMode::Tiled}) {
-      auto filtered = render(mode, zoom, true);
-      EXPECT_TRUE(HasRenderedContent(filtered));
-      EXPECT_LE(CompareScenes(direct, filtered).max, 1);
+  zooms.push_back(1000.0f);
+  for (auto preserveInputAlpha : {false, true}) {
+    for (auto zoom : zooms) {
+      SCOPED_TRACE(zoom);
+      SCOPED_TRACE(preserveInputAlpha);
+      auto direct = render(RenderMode::Direct, zoom, true, preserveInputAlpha);
+      auto unfiltered = render(RenderMode::Direct, zoom, false, preserveInputAlpha);
+      EXPECT_TRUE(HasRenderedContent(unfiltered));
+      EXPECT_TRUE(HasRenderedContent(direct));
+      if (!preserveInputAlpha) {
+        EXPECT_GT(CompareScenes(direct, unfiltered).mean, 0.01);
+      }
+      for (auto mode : {RenderMode::Partial, RenderMode::Tiled}) {
+        auto filtered = render(mode, zoom, true, preserveInputAlpha);
+        EXPECT_TRUE(HasRenderedContent(filtered));
+        EXPECT_LE(CompareScenes(direct, filtered).max, 1);
+      }
     }
   }
 }

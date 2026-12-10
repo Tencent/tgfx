@@ -137,7 +137,7 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (input == nullptr) {
     return nullptr;
   }
-  // contentBounds stays in layer space; only the anchor is mapped into the raster image.
+  // Map the stable layer anchor into the current source image.
   auto shift = Point::Make(contentBounds.centerX(), contentBounds.centerY());
   shift.offset(-inputOrigin.x, -inputOrigin.y);
   if (_density == 0.0f) {

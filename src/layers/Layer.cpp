@@ -1051,10 +1051,6 @@ std::optional<StyledShape> Layer::onGetContentShape() {
   return std::nullopt;
 }
 
-std::optional<Size> Layer::onGetFilterContentSize() const {
-  return std::nullopt;
-}
-
 void Layer::onAttachToRoot(RootLayer* rootLayer) {
   _root = rootLayer;
   for (auto& child : _children) {
@@ -1135,9 +1131,8 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
   if (!image || _filters.empty()) {
     return image;
   }
-  // Keep contentBounds in layer space for existing filters. Built-in procedural filters receive the
-  // separate input origin and map the stable anchor only where it is needed. After each offset,
-  // contentBounds is translated to remain in the current image's coordinate basis.
+  // Translate contentBounds after each image offset and keep inputOrigin fixed at the chain's first
+  // raster origin. Together they map the same layer anchor into every filter's input image.
   Rect currentContentBounds = contentBounds;
   for (const auto& layerFilter : _filters) {
     DEBUG_ASSERT(layerFilter != nullptr);
@@ -1156,10 +1151,6 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 }
 
 Rect Layer::getScaledContentBounds(float scale) {
-  auto contentSize = onGetFilterContentSize();
-  if (contentSize) {
-    return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
-  }
   auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
   layerBounds.scale(scale, scale);
   return layerBounds;

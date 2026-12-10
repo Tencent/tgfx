@@ -111,7 +111,7 @@ std::shared_ptr<Image> TextureFilter::onFilterImage(std::shared_ptr<Image> input
   if (input == nullptr || !std::isfinite(scale) || scale <= 0.0f) {
     return input;
   }
-  // contentBounds stays in layer space; only the anchor is mapped into the raster image.
+  // Map the stable layer anchor into the current source image.
   auto center = Point::Make((contentBounds.centerX() - inputOrigin.x) / scale,
                             (contentBounds.centerY() - inputOrigin.y) / scale);
   auto params =

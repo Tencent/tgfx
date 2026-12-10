@@ -17,16 +17,16 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/filters/TextureImageFilter.h"
+#include <algorithm>
 #include <cmath>
 #include "core/filters/ComposeImageFilter.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
-#include "gpu/DrawingManager.h"
+#include "gpu/RasterizationUtils.h"
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
-#include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/proxies/TextureProxy.h"
 
 namespace tgfx {
@@ -35,6 +35,9 @@ namespace {
 
 constexpr float QuantizedGradientMagnitudeBound = 1.008f;
 constexpr float FractionDiagonalMagnitudeBound = 1.41421356f;
+// Limit materialized source crops to 4096 texels on their long edge. The crop still covers the
+// reverse-expanded sampling range; only its raster density is reduced at extreme zoom.
+constexpr int TextureFilterMaxSourceRasterDimension = 4096;
 static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
                   TextureGrainWeightSum() <
               TextureGrainDisplacementScale);
@@ -55,47 +58,39 @@ bool HasRepresentableGrainCoordinates(const TextureGrainParams& params, const Re
          checkAxis(localTop, localBottom, params.nodeCenter.y, params.frequencyY);
 }
 
+float ComputeTextureSourceRasterScale(const Rect& crop, const Rect& drawRect,
+                                      float requestedScale) {
+  auto cropLongEdge = std::max(crop.width(), crop.height());
+  if (!(cropLongEdge > 0.0f) ||
+      cropLongEdge * requestedScale <= static_cast<float>(TextureFilterMaxSourceRasterDimension)) {
+    return requestedScale;
+  }
+  auto outputLongEdge = std::max(drawRect.width(), drawRect.height()) * requestedScale;
+  auto targetLongEdge =
+      std::isfinite(outputLongEdge) && outputLongEdge > 0.0f
+          ? std::min(outputLongEdge, static_cast<float>(TextureFilterMaxSourceRasterDimension))
+          : static_cast<float>(TextureFilterMaxSourceRasterDimension);
+  targetLongEdge = std::max(targetLongEdge, 1.0f);
+  return std::min(requestedScale, targetLongEdge / cropLongEdge);
+}
+
 std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Image>& source,
-                                                      const FPArgs& args, const Rect& crop) {
-  // Downscale source crops to the final draw density, but never upscale above source density.
-  auto textureScale =
-      std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
-  textureScale = std::min(textureScale, 1.0f);
-  auto scaledBounds = crop;
-  scaledBounds.scale(textureScale, textureScale);
-  scaledBounds.roundOut();
-  auto textureWidth = std::max(1, static_cast<int>(scaledBounds.width()));
-  auto textureHeight = std::max(1, static_cast<int>(scaledBounds.height()));
-  auto textureScaleX = static_cast<float>(textureWidth) / crop.width();
-  auto textureScaleY = static_cast<float>(textureHeight) / crop.height();
-  auto actualTextureScale = std::max(textureScaleX, textureScaleY);
-  // Preserve exact texels only when both axes stay 1:1; use linear filtering if either axis
-  // downsamples the source.
-  auto copyFilterMode =
-      FloatNearlyEqual(textureScaleX, 1.0f) && FloatNearlyEqual(textureScaleY, 1.0f)
-          ? FilterMode::Nearest
-          : FilterMode::Linear;
-  auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
-  auto renderTarget =
-      RenderTargetProxy::Make(args.context, textureWidth, textureHeight, source->isAlphaOnly(), 1,
-                              false, ImageOrigin::TopLeft, BackingFit::Exact);
-  if (renderTarget == nullptr) {
-    return nullptr;
-  }
-  FPArgs sourceArgs(args.context, args.renderFlags,
-                    Rect::MakeWH(renderTarget->width(), renderTarget->height()),
-                    actualTextureScale);
-  Matrix sourceMatrix = Matrix::MakeTrans(crop.left, crop.top);
-  sourceMatrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
-  // The copy target covers exactly this crop. Clamp supports YUV texture views, while the Decal
-  // specialization cannot sample buffers exposed as separate Y/U/V textures.
-  auto sourceFP = FragmentProcessor::Make(source, sourceArgs, TileMode::Clamp, TileMode::Clamp,
-                                          copySampling, SrcRectConstraint::Fast, &sourceMatrix);
-  if (!args.context->drawingManager()->fillRTWithFP(renderTarget, std::move(sourceFP),
-                                                    args.renderFlags)) {
-    return nullptr;
-  }
-  return renderTarget->asTextureProxy();
+                                                      const FPArgs& args, const Rect& crop,
+                                                      float rasterScale) {
+  TPArgs tpArgs(args.context, args.renderFlags, false, rasterScale, BackingFit::Exact);
+  return RasterizeFragmentProcessor(
+      tpArgs, crop, source->isAlphaOnly(),
+      [source](const FPArgs& sourceArgs, const Matrix& sourceMatrix, float scaleX, float scaleY) {
+        // Preserve exact texels at 1:1; use linear filtering when either axis downsamples.
+        auto copyFilterMode = FloatNearlyEqual(scaleX, 1.0f) && FloatNearlyEqual(scaleY, 1.0f)
+                                  ? FilterMode::Nearest
+                                  : FilterMode::Linear;
+        auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
+        // Clamp supports YUV texture views, while the Decal specialization cannot sample buffers
+        // exposed as separate Y/U/V textures.
+        return FragmentProcessor::Make(source, sourceArgs, TileMode::Clamp, TileMode::Clamp,
+                                       copySampling, SrcRectConstraint::Fast, &sourceMatrix);
+      });
 }
 
 }  // namespace
@@ -208,9 +203,13 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto grainParams = params;
   SamplingArgs samplingArgs(TileMode::Decal, TileMode::Decal, sampling, constraint);
   auto sourceArgs = args;
-  // Clip-enabled output needs independent original and displaced samples. Materializing one crop
-  // gives both samples the same source edges and limits source work to one pass.
-  auto materializeSource = params.preserveInputAlpha;
+  auto requestedScale =
+      std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
+  auto sourceRasterScale = ComputeTextureSourceRasterScale(crop, mappedDrawRect, requestedScale);
+  sourceArgs.drawScale = sourceRasterScale;
+  // Materialize one shared crop when clip-enabled output needs two source samples, or when source
+  // LOD must use the bounded raster basis. Reusing the proxy avoids duplicating source work.
+  auto materializeSource = params.preserveInputAlpha || sourceRasterScale < requestedScale;
   if (!materializeSource) {
     // Lazy images only rasterize args.drawRect. Request the full reverse-expanded source crop so
     // displaced samples remain available across clipping and tile boundaries.
@@ -228,7 +227,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   std::shared_ptr<TextureProxy> croppedSourceProxy = nullptr;
   auto makeCroppedSourceFragment = [&]() -> PlacementPtr<FragmentProcessor> {
     if (croppedSourceProxy == nullptr) {
-      croppedSourceProxy = MakeCroppedTextureProxy(source, args, crop);
+      croppedSourceProxy = MakeCroppedTextureProxy(source, args, crop, sourceRasterScale);
       if (croppedSourceProxy == nullptr) {
         return nullptr;
       }
