@@ -1005,7 +1005,9 @@ endif ()
                   BUILD_BYPRODUCTS "${TGFX_SHADER_TOOL_COMMAND}")
           set(TGFX_SHADER_TOOL_DEPENDS tgfx_host_shader_tool "${TGFX_SHADER_TOOL_COMMAND}")
       else ()
-          set(TGFX_SHADER_TOOL_COMMAND shader_build_tool)
+          # The wrapper runs the tool through execute_process(), so it needs the resolved executable
+          # path rather than the target name CMake would expand in a direct COMMAND position.
+          set(TGFX_SHADER_TOOL_COMMAND "$<TARGET_FILE:shader_build_tool>")
           # The stamp rule needs the tool's binary FILE as a dependency, not just the target
           # name: a target-level dependency only orders the build, it does not re-stamp when the
           # tool relinks, so a tool change would keep serving the previous bundle until the
@@ -1017,24 +1019,36 @@ endif ()
   # links. Packaging may keep only the sections its platform needs; every stage the runtime
   # builds is assembled from this file.
   set(TGFX_SHADER_LIBRARY_BUNDLE "${TGFX_SHADER_BUNDLE_DIR}/shader_library.bundle")
+  set(TGFX_SHADER_BUNDLE_STAMP "${TGFX_SHADER_LIBRARY_BUNDLE}.stamp")
   set(TGFX_SHADER_BUNDLE_OUTPUTS
           ${TGFX_SHADER_LIBRARY_BUNDLE}
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
+  string(REPLACE ";" "|" TGFX_SHADER_BUNDLE_OUTPUT_LIST "${TGFX_SHADER_BUNDLE_OUTPUTS}")
   add_custom_command(
-          OUTPUT ${TGFX_SHADER_BUNDLE_OUTPUTS}
-          # The tool commits each file through a temporary rename and writes the bundle last. A failed
-          # or killed run leaves the previous outputs in place, and their older timestamp makes the
-          # next build retry instead of trusting a bundle paired with stale headers.
-          COMMAND ${TGFX_SHADER_TOOL_COMMAND}
-                  --shader-dir ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
-                  --library-bundle ${TGFX_SHADER_LIBRARY_BUNDLE}
-                  --library-languages ${TGFX_SHADER_LIBRARY_LANGUAGES}
+          # The stamp is the rule's only primary output. It is touched after shader_build_tool exits
+          # successfully and every generated file exists, so a failed or killed run can never leave a
+          # fresh stamp paired with a partial publication.
+          OUTPUT ${TGFX_SHADER_BUNDLE_STAMP}
+          BYPRODUCTS ${TGFX_SHADER_BUNDLE_OUTPUTS}
+          COMMAND ${CMAKE_COMMAND}
+                  -DTOOL=${TGFX_SHADER_TOOL_COMMAND}
+                  -DSHADER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
+                  -DBUNDLE=${TGFX_SHADER_LIBRARY_BUNDLE}
+                  -DLANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
+                  -DSTAMP=${TGFX_SHADER_BUNDLE_STAMP}
+                  -DEXPECTED_OUTPUTS=${TGFX_SHADER_BUNDLE_OUTPUT_LIST}
+                  -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
           DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES}
-          COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})")
-  add_custom_target(shader_library_bundle DEPENDS ${TGFX_SHADER_LIBRARY_BUNDLE})
+                  ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
+          COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})"
+          VERBATIM)
+  # Depending on the byproducts as well makes a manually deleted generated file dirty even when the
+  # stamp itself is fresh.
+  add_custom_target(shader_library_bundle
+          DEPENDS ${TGFX_SHADER_BUNDLE_STAMP} ${TGFX_SHADER_BUNDLE_OUTPUTS})
   add_dependencies(tgfx shader_library_bundle)
   # The generated operator ids are included by the archive's own sources alone (OperatorManifest.h
   # and the processor glue); nothing under include/ reaches them, so the directory stays a private
@@ -1059,8 +1073,8 @@ endif ()
   # rebuild the rule from scratch. A normal build never needs it — the dependency list above covers
   # the tool, the shader sources and the conversion script.
   add_custom_target(shader_library_bundle_force
-          COMMAND ${CMAKE_COMMAND} -E remove -f ${TGFX_SHADER_BUNDLE_OUTPUTS}
-                  ${TGFX_SHADER_LIBRARY_DATA}
+          COMMAND ${CMAKE_COMMAND} -E remove -f ${TGFX_SHADER_BUNDLE_STAMP}
+                  ${TGFX_SHADER_BUNDLE_OUTPUTS} ${TGFX_SHADER_LIBRARY_DATA}
           COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
                   --target shader_library_bundle
           COMMENT "Regenerating the shader library bundle from scratch"

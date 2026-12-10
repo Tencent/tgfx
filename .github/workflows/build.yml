@@ -725,3 +725,96 @@ jobs:
         with:
           name: ohos_vulkan_build
           path: ohos/out
+
+  # This gate deliberately restores and saves no cache. The other jobs may reuse dependency and
+  # compiler caches for speed; this job proves that a fresh checkout, a fresh dependency sync and
+  # fresh build directories produce complete, deterministic bundles for every backend language.
+  shader-bundle-clean:
+    name: shader bundle (clean)
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Check Out Repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Prove No Dependency Cache Exists
+        run: test ! -e third_party
+        shell: bash
+
+      - uses: tecolicom/actions-use-homebrew-tools@v1
+        with:
+          tools: ninja yasm
+
+      - name: Run depsync
+        run: |
+          npm install depsync -g
+          depsync
+        shell: bash
+
+      - name: Build All-Language Host Tool
+        run: |
+          cmake -G Ninja -S tools/shader_build_tool -B clean-build/shader-tool \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTGFX_SHADER_LIBRARY_LANGUAGES=glsl,msl,hlsl,wgsl,spirv \
+            -DTGFX_OFFLINE=ON
+          cmake --build clean-build/shader-tool --target shader_build_tool
+        shell: bash
+
+      - name: Verify Deterministic Bundle Matrix
+        run: |
+          tools/shader_build_tool/verify_clean_bundles.sh \
+            clean-build/shader-tool/shader_build_tool \
+            src/gpu/shaders/glsl \
+            clean-build/bundles
+        shell: bash
+
+      - name: Build Clean Backend Bundles
+        run: |
+          cmake -G Ninja -S . -B clean-build/opengl \
+            -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
+            -DTGFX_USE_OPENGL=ON -DTGFX_OFFLINE=ON
+          cmake --build clean-build/opengl --target shader_library_bundle
+          python3 tools/shader_build_tool/report_bundle.py \
+            clean-build/opengl/generated/shaders/shader_library.bundle --expect glsl
+
+          cmake -G Ninja -S . -B clean-build/metal \
+            -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
+            -DTGFX_USE_METAL=ON -DTGFX_OFFLINE=ON
+          cmake --build clean-build/metal --target shader_library_bundle
+          python3 tools/shader_build_tool/report_bundle.py \
+            clean-build/metal/generated/shaders/shader_library.bundle --expect glsl,msl
+
+          cmake -G Ninja -S . -B clean-build/vulkan \
+            -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
+            -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_OFFLINE=ON
+          cmake --build clean-build/vulkan --target shader_library_bundle
+          python3 tools/shader_build_tool/report_bundle.py \
+            clean-build/vulkan/generated/shaders/shader_library.bundle --expect glsl,spirv
+
+          test -f clean-build/opengl/generated/shaders/shader_library.bundle.stamp
+          test -f clean-build/metal/generated/shaders/shader_library.bundle.stamp
+          test -f clean-build/vulkan/generated/shaders/shader_library.bundle.stamp
+        shell: bash
+
+      - name: Verify Failure Stops Without Publishing
+        run: |
+          mkdir -p clean-build/failure
+          set +e
+          cmake \
+            -DTOOL=clean-build/shader-tool/shader_build_tool \
+            -DSHADER_DIR=src/gpu/shaders/glsl \
+            -DBUNDLE=clean-build/failure/shader_library.bundle \
+            -DLANGUAGES=bogus \
+            -DSTAMP=clean-build/failure/shader_library.bundle.stamp \
+            '-DEXPECTED_OUTPUTS=clean-build/failure/shader_library.bundle|clean-build/failure/GeneratedOperatorIDs.h' \
+            -P cmake/GenerateShaderLibraryBundle.cmake \
+            > clean-build/failure.log 2>&1
+          RESULT=$?
+          set -e
+          test "${RESULT}" -ne 0
+          test ! -e clean-build/failure/shader_library.bundle.stamp
+          grep -q "no completion stamp was published" clean-build/failure.log
+        shell: bash

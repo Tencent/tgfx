@@ -1,0 +1,57 @@
+# Runs shader_build_tool as one build step and publishes a completion stamp only after every
+# generated output exists. A failed or killed tool run therefore leaves the previous stamp older
+# than its inputs, so the next build retries instead of accepting a partial publication.
+#
+# Usage:
+#   cmake -DTOOL=<tool> -DSHADER_DIR=<dir> -DBUNDLE=<bundle> -DLANGUAGES=<list>
+#         -DSTAMP=<stamp> -DEXPECTED_OUTPUTS=<a|b|c> -P GenerateShaderLibraryBundle.cmake
+
+cmake_minimum_required(VERSION 3.12)
+
+foreach(REQUIRED_VARIABLE TOOL SHADER_DIR BUNDLE LANGUAGES STAMP EXPECTED_OUTPUTS)
+    if(NOT DEFINED ${REQUIRED_VARIABLE} OR "${${REQUIRED_VARIABLE}}" STREQUAL "")
+        message(FATAL_ERROR "GenerateShaderLibraryBundle.cmake requires -D${REQUIRED_VARIABLE}=...")
+    endif()
+endforeach()
+
+string(REPLACE "|" ";" EXPECTED_OUTPUT_LIST "${EXPECTED_OUTPUTS}")
+
+execute_process(
+        COMMAND "${TOOL}"
+                --shader-dir "${SHADER_DIR}"
+                --library-bundle "${BUNDLE}"
+                --library-languages "${LANGUAGES}"
+        RESULT_VARIABLE TOOL_RESULT
+        OUTPUT_VARIABLE TOOL_STDOUT
+        ERROR_VARIABLE TOOL_STDERR)
+
+if(NOT "${TOOL_RESULT}" STREQUAL "0")
+    if(NOT "${TOOL_STDOUT}" STREQUAL "")
+        message(STATUS "${TOOL_STDOUT}")
+    endif()
+    if(NOT "${TOOL_STDERR}" STREQUAL "")
+        message(STATUS "${TOOL_STDERR}")
+    endif()
+    message(FATAL_ERROR
+            "Shader library bundle generation failed (shader_build_tool exit '${TOOL_RESULT}'). "
+            "The build is stopped and no completion stamp was published.")
+endif()
+
+foreach(EXPECTED_OUTPUT IN LISTS EXPECTED_OUTPUT_LIST)
+    if(NOT EXISTS "${EXPECTED_OUTPUT}")
+        message(FATAL_ERROR
+                "Shader library bundle generation reported success but did not write "
+                "'${EXPECTED_OUTPUT}'. The build is stopped and no completion stamp was published.")
+    endif()
+endforeach()
+
+file(SIZE "${BUNDLE}" BUNDLE_SIZE)
+if(BUNDLE_SIZE EQUAL 0)
+    message(FATAL_ERROR
+            "Shader library bundle generation wrote an empty bundle. The build is stopped and no "
+            "completion stamp was published.")
+endif()
+
+file(TOUCH "${STAMP}")
+message(STATUS
+        "Shader library bundle generation completed (${LANGUAGES}, ${BUNDLE_SIZE} bytes).")
