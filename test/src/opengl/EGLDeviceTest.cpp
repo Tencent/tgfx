@@ -19,6 +19,7 @@
 #include "base/TGFXTest.h"
 
 #if defined(TGFX_USE_EGL)
+#include "gpu/opengl/GLDefines.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ImageInfo.h"
@@ -164,6 +165,19 @@ TGFX_TEST(EGLDeviceTest, MakeSharedFallsBackToPbuffer) {
   if (context != nullptr) {
     device->unlock();
   }
+}
+
+// A GPU reset found after eglMakeCurrent() succeeded must not leave the lost context and its
+// surface bound to the calling thread. Device::lockContext() does not call onUnlockContext() when
+// onLockContext() fails, so the binding has to be restored before the lock is refused.
+TGFX_TEST(EGLDeviceTest, GraphicsResetRestoresBinding) {
+  auto device = EGLDevice::MakeShared();
+  ASSERT_NE(device, nullptr);
+  device->graphicsResetStatus = GL_GUILTY_CONTEXT_RESET;
+  EXPECT_EQ(device->lockContext(), nullptr);
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+  EXPECT_EQ(eglGetCurrentSurface(EGL_DRAW), EGL_NO_SURFACE);
+  device->graphicsResetStatus = GL_NO_ERROR;
 }
 
 }  // namespace tgfx

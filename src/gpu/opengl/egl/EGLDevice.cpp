@@ -360,6 +360,10 @@ bool EGLDevice::onLockContext() {
     return false;
   }
   if (checkGraphicsResetStatus()) {
+    // The context is already current and Device::lockContext() does not call onUnlockContext() when
+    // onLockContext() fails, so the previous binding has to be restored here. Otherwise the lost
+    // context and its surface stay on the rendering thread.
+    onUnlockContext();
     return false;
   }
   return true;
