@@ -95,7 +95,7 @@ class EGLWindow : public Window {
   void onPresent(Context* context) override;
 
  private:
-  EGLNativeWindowType nativeWindow;
+  EGLNativeWindowType nativeWindow = nullptr;
   // The surface this window created from a shared device. It is null when the window owns its
   // device and renders into the device's surface, which getEGLSurface() returns instead.
   EGLSurface eglSurface = nullptr;

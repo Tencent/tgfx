@@ -27,6 +27,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include "gpu/opengl/GLDefines.h"
 #include "gpu/opengl/GLInterface.h"
 #include "gpu/opengl/egl/EGLGPU.h"
 #include "tgfx/core/Canvas.h"
@@ -786,6 +787,53 @@ TGFX_TEST(EGLWindowTest, NestedDeviceLockUsesItsOwnSurface) {
   window = nullptr;
   device = nullptr;
   nestedDevice = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
+}
+
+// The surface of a shared window must not stay bound to the calling thread when the lock is
+// refused because a GPU reset was found after eglMakeCurrent() succeeded.
+TGFX_TEST(EGLWindowTest, GraphicsResetRestoresBinding) {
+  if (MakeTestNativeWindow(1, 1) == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto device = EGLDevice::MakeShared();
+  ASSERT_NE(device, nullptr);
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  auto window = EGLWindow::MakeFrom(nativeWindow, device);
+  ASSERT_NE(window, nullptr);
+  device->graphicsResetStatus = GL_GUILTY_CONTEXT_RESET;
+  EXPECT_EQ(window->lockContext(), nullptr);
+  EXPECT_EQ(eglGetCurrentContext(), EGL_NO_CONTEXT);
+  EXPECT_EQ(GetCurrentDrawSurface(), nullptr);
+  device->graphicsResetStatus = GL_NO_ERROR;
+  window = nullptr;
+  device = nullptr;
+  ReleaseTestNativeWindow(nativeWindow);
+}
+
+// EGLWindow::Current() builds a window that has no native window, so the member must start as
+// nullptr instead of whatever the allocator returned.
+TGFX_TEST(EGLWindowTest, CurrentWindowHasNoNativeWindow) {
+  auto nativeWindow = MakeTestNativeWindow(32, 32);
+  if (nativeWindow == nullptr) {
+    GTEST_SKIP() << "No native window is available on this platform.";
+  }
+  auto window = EGLWindow::MakeFrom(nativeWindow, nullptr);
+  ASSERT_NE(window, nullptr);
+  auto device = std::static_pointer_cast<EGLDevice>(window->getDevice());
+  auto context = device->lockContext();
+  EXPECT_NE(context, nullptr);
+  if (context != nullptr) {
+    auto current = EGLWindow::Current();
+    EXPECT_NE(current, nullptr);
+    if (current != nullptr) {
+      EXPECT_EQ(current->nativeWindow, nullptr);
+    }
+    current = nullptr;
+    device->unlock();
+  }
+  window = nullptr;
+  device = nullptr;
   ReleaseTestNativeWindow(nativeWindow);
 }
 
