@@ -99,6 +99,8 @@ class BackgroundBlurStyle : public LayerStyle {
  private:
   BackgroundBlurStyle(float blurrinessX, float blurrinessY, TileMode tileMode);
 
+  void invalidateBackgroundFilter();
+
   std::shared_ptr<ImageFilter> getBackgroundFilter(float contentScale);
 
   float _blurrinessX = 0;

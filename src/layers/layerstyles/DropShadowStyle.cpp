@@ -40,7 +40,6 @@ void DropShadowStyle::setOffsetX(float offsetX) {
     return;
   }
   _offsetX = offsetX;
-  invalidateSubtree();
   invalidateFilter();
 }
 
@@ -49,7 +48,6 @@ void DropShadowStyle::setOffsetY(float offsetY) {
     return;
   }
   _offsetY = offsetY;
-  invalidateSubtree();
   invalidateFilter();
 }
 
@@ -58,7 +56,6 @@ void DropShadowStyle::setBlurrinessX(float blurrinessX) {
     return;
   }
   _blurrinessX = blurrinessX;
-  invalidateSubtree();
   invalidateFilter();
 }
 
@@ -67,7 +64,6 @@ void DropShadowStyle::setBlurrinessY(float blurrinessY) {
     return;
   }
   _blurrinessY = blurrinessY;
-  invalidateSubtree();
   invalidateFilter();
 }
 
@@ -84,7 +80,7 @@ void DropShadowStyle::setShowBehindLayer(bool showBehindLayer) {
     return;
   }
   _showBehindLayer = showBehindLayer;
-  invalidateTransform();
+  invalidateStyle();
 }
 
 void DropShadowStyle::setSpread(float spread) {
@@ -92,8 +88,7 @@ void DropShadowStyle::setSpread(float spread) {
     return;
   }
   _spread = spread;
-  invalidateSubtree();
-  invalidateTransform();
+  invalidateStyle();
 }
 
 DropShadowStyle::DropShadowStyle(float offsetX, float offsetY, float blurrinessX, float blurrinessY,
@@ -248,7 +243,7 @@ std::shared_ptr<ImageFilter> DropShadowStyle::getShadowFilter(float scale) {
 
 void DropShadowStyle::invalidateFilter() {
   shadowFilter = nullptr;
-  invalidateTransform();
+  invalidateStyle();
 }
 
 }  // namespace tgfx

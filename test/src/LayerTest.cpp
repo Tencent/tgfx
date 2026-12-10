@@ -10199,4 +10199,52 @@ TGFX_TEST(LayerTest, DropShadowOffsetAndSpreadUpdateIsolatedLayerBounds) {
   }
 }
 
+TGFX_TEST(LayerTest, BackgroundBlurMutationAtSameScale) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  constexpr int size = 96;
+  auto region = Rect::MakeWH(size, size);
+  auto render = [&](Surface* surface, const auto& change, bool replaceStyle) {
+    DisplayList list;
+    list.setRenderMode(RenderMode::Direct);
+    auto background = SolidLayer::Make();
+    background->setWidth(size / 2);
+    background->setHeight(size / 2);
+    background->setColor(Color::Red());
+    list.root()->addChild(background);
+    auto foreground = SolidLayer::Make();
+    foreground->setWidth(size);
+    foreground->setHeight(size);
+    foreground->setColor(Color::FromRGBA(255, 255, 255, 64));
+    auto style = BackgroundBlurStyle::Make(2, 2);
+    foreground->setLayerStyles({style});
+    list.root()->addChild(foreground);
+    list.render(surface);
+    auto next = replaceStyle ? BackgroundBlurStyle::Make(2, 2) : style;
+    change(*next);
+    if (replaceStyle) {
+      foreground->setLayerStyles({next});
+    }
+    list.render(surface);
+    return next->filterBackground(region, 1);
+  };
+  auto initial = Surface::Make(context, size, size);
+  ASSERT_TRUE(initial != nullptr);
+  render(initial.get(), [](auto&) {}, false);
+  auto check = [&](const char* property, const auto& change) {
+    SCOPED_TRACE(property);
+    auto actual = Surface::Make(context, size, size);
+    auto expected = Surface::Make(context, size, size);
+    ASSERT_TRUE(actual != nullptr && expected != nullptr);
+    auto actualBounds = render(actual.get(), change, false);
+    auto expectedBounds = render(expected.get(), change, true);
+    EXPECT_EQ(actualBounds, expectedBounds);
+    EXPECT_GT(CountDifferingPixels(initial.get(), expected.get(), region, 0), 0);
+    EXPECT_EQ(CountDifferingPixels(actual.get(), expected.get(), region, 0), 0);
+  };
+  check("blur X", [](auto& s) { s.setBlurrinessX(12); });
+  check("blur Y", [](auto& s) { s.setBlurrinessY(12); });
+  check("tile mode", [](auto& s) { s.setTileMode(TileMode::Decal); });
+}
+
 }  // namespace tgfx
