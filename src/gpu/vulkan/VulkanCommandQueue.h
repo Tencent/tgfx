@@ -39,7 +39,8 @@ class VulkanTexture;
  *   - pendingUploads: staging buffers from writeTexture(), consumed by submit().
  *   - pendingPresents: one swapchain frame per window from schedulePresent(), consumed by
  *     submit() and aggregated into a single vkQueueSubmit + vkQueuePresentKHR batch.
- *   - pendingSignal/WaitSemaphore: from insertSemaphore()/waitSemaphore(), consumed by submit().
+ *   - pendingSignalSemaphores/pendingWaitSemaphores: from insertSemaphore()/waitSemaphore(),
+ *     consumed by submit(). All pending signal semaphores are encoded into the next submission.
  *
  * On submit(), this class assembles the upload/render/present command buffers and the SubmitRequest
  * struct, then delegates everything to VulkanGPU::executeSubmission() which handles fence
@@ -105,7 +106,7 @@ class VulkanCommandQueue : public CommandQueue {
   std::unordered_set<VkImage> pendingUploadImages;
 
   // Produced by insertSemaphore()/waitSemaphore(), consumed by submit().
-  std::shared_ptr<VulkanSemaphore> pendingSignalSemaphore;
+  std::vector<std::shared_ptr<VulkanSemaphore>> pendingSignalSemaphores;
   std::vector<std::shared_ptr<VulkanSemaphore>> pendingWaitSemaphores;
 
   // Produced by scheduleAcquireWait() and schedulePresent(), consumed by submit().

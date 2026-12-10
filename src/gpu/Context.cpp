@@ -153,22 +153,20 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
       auto encoder = drawingBuffer->prepareEncoding();
       if (encoder == nullptr) {
         LOGE("Context::submit() Failed to create a command encoder; dropping the drawing batch.");
-        // Frames acquired for this batch were never submitted, so their proxies must release
-        // them (for example a Metal drawable or an acquired Vulkan swapchain image).
+        // Frames acquired for this batch were never submitted, so their proxies must release them.
         drawingBuffer->deliverFrames(this, false);
+        // OpenGL inserts fences immediately, and a null submission would flush its command stream.
+        if (backend() != Backend::OpenGL) {
+          queue->submit(nullptr);
+        }
         drawingBuffer->reset();
         _resourceCache->purgeAsNeeded();
       } else {
         auto commandBuffer = drawingBuffer->encode(std::move(encoder));
         _resourceCache->recordFrameAndPurge();
-        std::shared_ptr<Semaphore> targetSemaphore = nullptr;
-        std::shared_ptr<Semaphore> fenceSemaphore = nullptr;
-        if (commandBuffer != nullptr) {
-          if (isLast && signalSemaphore != nullptr) {
-            targetSemaphore = queue->insertSemaphore();
-          } else if (!isLast) {
-            fenceSemaphore = queue->insertSemaphore();
-          }
+        std::shared_ptr<Semaphore> batchSemaphore = nullptr;
+        if (commandBuffer != nullptr && (!isLast || signalSemaphore != nullptr)) {
+          batchSemaphore = queue->insertSemaphore();
         }
         // Some backends need the frame usage and null submission to reclaim resources if
         // encoding started but could not finish (for example, Vulkan acquired images).
@@ -188,13 +186,18 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
         bool canDeliver = submitResult == CommandQueue::SubmitResult::Submitted ||
                           submitResult == CommandQueue::SubmitResult::SubmittedWithoutSignal;
         drawingBuffer->completeSubmission(canDeliver);
+        auto batchSignalReady =
+            batchSemaphore != nullptr &&
+            (submitResult == CommandQueue::SubmitResult::Submitted ||
+             (submitResult == CommandQueue::SubmitResult::SubmittedWithoutSignal &&
+              queue->signalSucceeded(batchSemaphore.get())));
         if (isLast) {
           targetSubmitted = submitResult != CommandQueue::SubmitResult::Failed;
-          if (submitResult == CommandQueue::SubmitResult::Submitted && targetSemaphore != nullptr) {
-            *signalSemaphore = gpu()->stealBackendSemaphore(std::move(targetSemaphore));
+          if (batchSignalReady) {
+            *signalSemaphore = gpu()->stealBackendSemaphore(std::move(batchSemaphore));
           }
-        } else if (submitResult == CommandQueue::SubmitResult::Submitted) {
-          pendingFence = std::move(fenceSemaphore);
+        } else if (batchSignalReady) {
+          pendingFence = std::move(batchSemaphore);
         }
         drawingBuffer->deliverFrames(this, canDeliver);
       }

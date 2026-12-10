@@ -935,8 +935,8 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   waitSemaphores.reserve(waitCount);
   waitStages.reserve(waitCount);
   waitValues.reserve(waitCount);
-  signalSemaphores.reserve(presentationPlan.signalCount + 1);
-  signalValues.reserve(presentationPlan.signalCount + 1);
+  signalSemaphores.reserve(presentationPlan.signalCount + 1 + request.signalSemaphores.size());
+  signalValues.reserve(presentationPlan.signalCount + 1 + request.signalSemaphores.size());
 
   // (a) Timeline semaphore wait/signal for cross-Surface dependency.
   for (const auto& wait : request.waitSemaphores) {
@@ -944,9 +944,9 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     waitValues.push_back(wait->signalValue());
   }
-  if (request.signalSemaphore) {
-    signalSemaphores.push_back(request.signalSemaphore->vulkanSemaphore());
-    signalValues.push_back(request.signalSemaphore->nextSignalValue());
+  for (const auto& signalSemaphore : request.signalSemaphores) {
+    signalSemaphores.push_back(signalSemaphore->vulkanSemaphore());
+    signalValues.push_back(signalSemaphore->nextSignalValue());
   }
   if (request.completionSemaphore) {
     signalSemaphores.push_back(request.completionSemaphore->vulkanSemaphore());
@@ -983,7 +983,8 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
 
   VkTimelineSemaphoreSubmitInfo timelineInfo = {};
   timelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-  if (!request.waitSemaphores.empty() || request.signalSemaphore || request.completionSemaphore) {
+  if (!request.waitSemaphores.empty() || !request.signalSemaphores.empty() ||
+      request.completionSemaphore) {
     timelineInfo.waitSemaphoreValueCount = static_cast<uint32_t>(waitValues.size());
     timelineInfo.pWaitSemaphoreValues = waitValues.data();
     timelineInfo.signalSemaphoreValueCount = static_cast<uint32_t>(signalValues.size());
@@ -1049,11 +1050,11 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   for (auto& wait : request.waitSemaphores) {
     submission.session.retainedResources.push_back(std::move(wait));
   }
-  if (request.signalSemaphore) {
+  for (auto& signalSemaphore : request.signalSemaphores) {
     // Advance the timeline value only after a successful submit. If submit had failed, the value
     // stays unchanged so future waits on the uncommitted value don't deadlock.
-    request.signalSemaphore->commitSignalValue();
-    submission.session.retainedResources.push_back(std::move(request.signalSemaphore));
+    signalSemaphore->commitSignalValue();
+    submission.session.retainedResources.push_back(std::move(signalSemaphore));
   }
   if (request.completionSemaphore) {
     request.completionSemaphore->commitSignalValue();

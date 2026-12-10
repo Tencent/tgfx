@@ -190,11 +190,12 @@ class VulkanGPU : public GPU {
 
   // All parameters for a single vkQueueSubmit + optional vkQueuePresentKHR. After consumption,
   // move-only fields (session, uploads, semaphores) are transferred into InflightSubmission.
+  // Every inserted signal semaphore belongs to this submission; an empty vector means no signal.
   struct SubmitRequest {
     FrameSession session;
     std::vector<PendingUpload> uploads;
     std::vector<VkCommandBuffer> commandBuffers;
-    std::shared_ptr<VulkanSemaphore> signalSemaphore;
+    std::vector<std::shared_ptr<VulkanSemaphore>> signalSemaphores;
     std::shared_ptr<VulkanSemaphore> completionSemaphore;
     std::vector<std::shared_ptr<VulkanSemaphore>> waitSemaphores;
     std::chrono::steady_clock::time_point frameTime = {};
