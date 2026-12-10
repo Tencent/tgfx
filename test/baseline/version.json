@@ -695,7 +695,18 @@
     },
     "TextureLayerIntegrationTest": {
         "ClipComposition": "7a693a34d",
-        "EffectComposition": "7a693a34d"
+        "EffectComposition": "7a693a34d",
+        "TiledPanNoise": "7a693a34d",
+        "TiledPanTextureClipOff": "7a693a34d",
+        "TiledPanTextureClipOn": "7a693a34d",
+        "TiledTextureBackgroundBlurClipOff": "7a693a34d",
+        "TiledTextureBackgroundBlurClipOn": "7a693a34d",
+        "TiledTextureGlassClipOff": "7a693a34d",
+        "TiledTextureGlassClipOn": "7a693a34d",
+        "TiledTextureNoiseTextureClipOff": "7a693a34d",
+        "TiledTextureNoiseTextureClipOn": "7a693a34d",
+        "TiledTextureShapeTextureClipOff": "7a693a34d",
+        "TiledTextureShapeTextureClipOn": "7a693a34d"
     },
     "TypefaceTest": {
         "CustomImageTypeface": "5a810d0b",

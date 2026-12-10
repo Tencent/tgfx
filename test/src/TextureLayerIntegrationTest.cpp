@@ -73,6 +73,47 @@ struct DiffMetrics {
   double fractionOverFour = 0.0;
 };
 
+class LogicalSizeSolidLayer : public SolidLayer {
+ public:
+  static std::shared_ptr<SolidLayer> Make(const Size& logicalSize) {
+    return std::shared_ptr<SolidLayer>(new LogicalSizeSolidLayer(logicalSize));
+  }
+
+ protected:
+  std::optional<Size> onGetFilterContentSize() const override {
+    return _logicalSize;
+  }
+
+ private:
+  explicit LogicalSizeSolidLayer(const Size& logicalSize) : _logicalSize(logicalSize) {
+  }
+
+  Size _logicalSize = {};
+};
+
+class RecordingLayerFilter : public LayerFilter {
+ public:
+  static std::shared_ptr<RecordingLayerFilter> Make() {
+    return std::shared_ptr<RecordingLayerFilter>(new RecordingLayerFilter());
+  }
+
+  const std::vector<Rect>& contentBounds() const {
+    return _contentBounds;
+  }
+
+ protected:
+  std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float,
+                                       const Rect& contentBounds, const Point&, Point*) override {
+    _contentBounds.push_back(contentBounds);
+    return input;
+  }
+
+ private:
+  RecordingLayerFilter() = default;
+
+  std::vector<Rect> _contentBounds = {};
+};
+
 DiffMetrics CompareScenes(const RenderedScene& first, const RenderedScene& second) {
   DiffMetrics result = {};
   if (first.width != second.width || first.height != second.height ||
@@ -393,6 +434,35 @@ std::shared_ptr<TextureFilter> MakeTexture(bool preserveInputAlpha) {
   return TextureFilter::Make(25.0f, 25.0f, 20.0f, 3491, preserveInputAlpha);
 }
 
+std::shared_ptr<Surface> ComposeScenePair(Context* context, const RenderedScene& first,
+                                          const RenderedScene& second) {
+  if (first.width <= 0 || first.height <= 0 || second.width <= 0 || second.height <= 0 ||
+      first.pixels.empty() || second.pixels.empty()) {
+    return nullptr;
+  }
+  constexpr int gap = CompositionGap;
+  auto width = first.width + second.width + gap;
+  auto height = std::max(first.height, second.height);
+  auto composition = Surface::Make(context, width, height);
+  if (composition == nullptr) {
+    return nullptr;
+  }
+  auto drawScene = [&](const RenderedScene& scene, int left) {
+    auto info =
+        ImageInfo::Make(scene.width, scene.height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    auto data = Data::MakeWithCopy(scene.pixels.data(), scene.pixels.size());
+    auto image = Image::MakeFrom(info, std::move(data));
+    if (image == nullptr) {
+      return false;
+    }
+    composition->getCanvas()->drawImage(std::move(image), static_cast<float>(left), 0.0f,
+                                        SamplingOptions(FilterMode::Nearest, MipmapMode::None));
+    return true;
+  };
+  composition->getCanvas()->clear(Color::White());
+  return drawScene(first, 0) && drawScene(second, first.width + gap) ? composition : nullptr;
+}
+
 std::shared_ptr<Surface> ComposeScenes(Context* context,
                                        const std::shared_ptr<Surface> (&scenes)[4]) {
   auto composition = Surface::Make(context, CompositionSize, CompositionSize);
@@ -630,6 +700,75 @@ TGFX_TEST(TextureLayerIntegrationTest, PublicFilterContract) {
   EXPECT_TRUE(TextureFilter::Make(10.0f, std::numeric_limits<float>::infinity(), 4.0f) == nullptr);
   EXPECT_TRUE(TextureFilter::Make(10.0f, 10.0f, std::numeric_limits<float>::quiet_NaN()) ==
               nullptr);
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, CustomFilterContentSizeDrivesSampling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto render = [&](RenderMode mode, const Size& logicalSize) {
+    auto surface = Surface::Make(context, 320, 240);
+    if (surface == nullptr) {
+      return RenderedScene{};
+    }
+    DisplayList displayList;
+    displayList.setRenderMode(mode);
+    displayList.setBackgroundColor(Color::White());
+    if (mode == RenderMode::Tiled) {
+      displayList.setTileSize(128);
+    }
+    auto layer = LogicalSizeSolidLayer::Make(logicalSize);
+    layer->setWidth(90.0f);
+    layer->setHeight(70.0f);
+    layer->setColor(Color::FromRGBA(40, 120, 210));
+    layer->setMatrix(Matrix::MakeTrans(80.0f, 60.0f));
+    layer->setFilters({TextureFilter::Make(16.0f, 12.0f, 8.0f, 3491, false)});
+    displayList.root()->addChild(layer);
+    displayList.render(surface.get());
+    return ReadScene(surface);
+  };
+
+  for (auto mode : {RenderMode::Direct, RenderMode::Partial, RenderMode::Tiled}) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    auto compact = render(mode, Size::Make(120.0f, 80.0f));
+    auto wide = render(mode, Size::Make(240.0f, 80.0f));
+    ASSERT_TRUE(HasRenderedContent(compact));
+    ASSERT_TRUE(HasRenderedContent(wide));
+    EXPECT_GT(CompareScenes(compact, wide).mean, 0.001);
+  }
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, CustomFilterKeepsStableContentBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  const auto expectedBounds = Rect::MakeWH(90.0f, 70.0f);
+  for (auto mode : {RenderMode::Direct, RenderMode::Partial, RenderMode::Tiled}) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    auto surface = Surface::Make(context, 320, 240);
+    ASSERT_TRUE(surface != nullptr);
+    DisplayList displayList;
+    displayList.setRenderMode(mode);
+    if (mode == RenderMode::Tiled) {
+      displayList.setTileSize(128);
+    }
+    auto filter = RecordingLayerFilter::Make();
+    auto layer = SolidLayer::Make();
+    layer->setWidth(90.0f);
+    layer->setHeight(70.0f);
+    layer->setColor(Color::FromRGBA(40, 120, 210));
+    layer->setMatrix(Matrix::MakeTrans(80.0f, 60.0f));
+    layer->setFilters({filter});
+    displayList.root()->addChild(layer);
+    displayList.render(surface.get());
+
+    ASSERT_FALSE(filter->contentBounds().empty());
+    for (const auto& bounds : filter->contentBounds()) {
+      EXPECT_EQ(bounds, expectedBounds);
+    }
+  }
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, LayerTypeCompatibility) {
@@ -923,8 +1062,8 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto verify = [&](const char* name, const LayerFactory& filteredFactory,
-                    const LayerFactory& unfilteredFactory, bool binaryNoise = false) {
+  auto verify = [&](const char* name, const char* baselineKey, const LayerFactory& filteredFactory,
+                    const LayerFactory& unfilteredFactory) {
     SCOPED_TRACE(name);
     auto direct = RenderTilePhaseScene(context, filteredFactory, RenderMode::Direct);
     auto tiled = RenderTilePhaseScene(context, filteredFactory, RenderMode::Tiled);
@@ -933,25 +1072,21 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
     ASSERT_TRUE(HasRenderedContent(tiled));
     ASSERT_TRUE(HasVisiblePixels(unfiltered));
     EXPECT_GT(CompareScenes(direct, unfiltered).mean, 0.005);
-    auto difference = CompareScenes(direct, tiled);
-    // Density-banded noise has binary color output. Subpixel coordinate differences can legitimately
-    // flip an isolated pixel across that threshold, so channel maximum is not a phase metric. A
-    // reset or seam still changes a sizeable area and fails the structural assertion below.
-    EXPECT_LE(difference.fractionOverFour, 0.001);
-    if (!binaryNoise) {
-      EXPECT_LE(difference.max, 8);
-    }
+    EXPECT_TRUE(Baseline::Compare(ComposeScenePair(context, direct, tiled),
+                                  std::string("TextureLayerIntegrationTest/") + baselineKey));
   };
 
   verify(
-      "texture clip off", [] { return MakeTilePhaseTextureLayer(true, false); },
+      "texture clip off", "TiledPanTextureClipOff",
+      [] { return MakeTilePhaseTextureLayer(true, false); },
       [] { return MakeTilePhaseTextureLayer(false, false); });
   verify(
-      "texture clip on", [] { return MakeTilePhaseTextureLayer(true, true); },
+      "texture clip on", "TiledPanTextureClipOn",
+      [] { return MakeTilePhaseTextureLayer(true, true); },
       [] { return MakeTilePhaseTextureLayer(false, true); });
   verify(
-      "noise", [] { return MakeTilePhaseNoiseLayer(true); },
-      [] { return MakeTilePhaseNoiseLayer(false); }, true);
+      "noise", "TiledPanNoise", [] { return MakeTilePhaseNoiseLayer(true); },
+      [] { return MakeTilePhaseNoiseLayer(false); });
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage) {
@@ -959,31 +1094,19 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  constexpr double DefaultMaxFractionOverFour = 0.001;
-  constexpr double ThresholdedSourceMaxFractionOverFour = 0.01;
   // The full-viewport background can satisfy content checks by itself. The control and
   // background-only scenes verify that both the foreground and filter contribution are present.
-  auto verify = [&](const char* name, const LayerFactory& layerFactory,
-                    const LayerFactory& controlFactory, const LayerFactory& backgroundFactory = {},
-                    bool binarySource = false) {
+  auto verify = [&](const char* name, const char* baselineKey, const LayerFactory& layerFactory,
+                    const LayerFactory& controlFactory,
+                    const LayerFactory& backgroundFactory = {}) {
     SCOPED_TRACE(name);
     auto direct =
         RenderTilePhaseScene(context, layerFactory, RenderMode::Direct, backgroundFactory);
     auto tiled = RenderTilePhaseScene(context, layerFactory, RenderMode::Tiled, backgroundFactory);
     ASSERT_TRUE(HasRenderedContent(direct));
     ASSERT_TRUE(HasRenderedContent(tiled));
-    auto difference = CompareScenes(direct, tiled);
-    // Binary thresholding can amplify subpixel tile-edge differences on some backends. Keep those
-    // scenes within 1% of the frame while retaining the stricter bound otherwise. The control render
-    // below still verifies that the filter contributes visible content.
-    auto maxFractionOverFour =
-        binarySource ? ThresholdedSourceMaxFractionOverFour : DefaultMaxFractionOverFour;
-    EXPECT_LE(difference.fractionOverFour, maxFractionOverFour);
-    // Channel maxima are not meaningful across a hard binary cutoff. Non-binary scenes keep the
-    // stricter channel bound; binary-source scenes rely on the structural bound above.
-    if (!binarySource) {
-      EXPECT_LE(difference.max, 8);
-    }
+    EXPECT_TRUE(Baseline::Compare(ComposeScenePair(context, direct, tiled),
+                                  std::string("TextureLayerIntegrationTest/") + baselineKey));
     auto control =
         RenderTilePhaseScene(context, controlFactory, RenderMode::Direct, backgroundFactory);
     ASSERT_TRUE(HasRenderedContent(control));
@@ -1001,15 +1124,17 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
     SCOPED_TRACE(preserveInputAlpha);
     verify(
         "shape texture",
+        preserveInputAlpha ? "TiledTextureShapeTextureClipOn" : "TiledTextureShapeTextureClipOff",
         [preserveInputAlpha] { return MakeTilePhaseShapeLayer(false, preserveInputAlpha); },
         [preserveInputAlpha] { return MakeTilePhaseShapeLayer(false, preserveInputAlpha, false); });
     verify(
         "shape noise then texture",
+        preserveInputAlpha ? "TiledTextureNoiseTextureClipOn" : "TiledTextureNoiseTextureClipOff",
         [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha); },
-        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha, false); },
-        {}, true);
+        [preserveInputAlpha] { return MakeTilePhaseShapeLayer(true, preserveInputAlpha, false); });
     verify(
         "texture and glass",
+        preserveInputAlpha ? "TiledTextureGlassClipOn" : "TiledTextureGlassClipOff",
         [preserveInputAlpha] { return MakeTilePhaseStyledShapeLayer(false, preserveInputAlpha); },
         [preserveInputAlpha] {
           return MakeTilePhaseStyledShapeLayer(false, preserveInputAlpha, false);
@@ -1017,6 +1142,8 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
         [] { return MakeTilePhaseBackgroundLayer(); });
     verify(
         "texture and background blur",
+        preserveInputAlpha ? "TiledTextureBackgroundBlurClipOn"
+                           : "TiledTextureBackgroundBlurClipOff",
         [preserveInputAlpha] { return MakeTilePhaseStyledShapeLayer(true, preserveInputAlpha); },
         [preserveInputAlpha] {
           return MakeTilePhaseStyledShapeLayer(true, preserveInputAlpha, false);

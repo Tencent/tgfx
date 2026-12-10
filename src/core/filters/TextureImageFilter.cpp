@@ -57,8 +57,7 @@ bool HasRepresentableGrainCoordinates(const TextureGrainParams& params, const Re
 
 std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Image>& source,
                                                       const FPArgs& args, const Rect& crop) {
-  // Rasterize at the final draw density so scaled-down content does not allocate a source-sized
-  // intermediate image.
+  // Downscale source crops to the final draw density, but never upscale above source density.
   auto textureScale =
       std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
   textureScale = std::min(textureScale, 1.0f);
@@ -70,8 +69,12 @@ std::shared_ptr<TextureProxy> MakeCroppedTextureProxy(const std::shared_ptr<Imag
   auto textureScaleX = static_cast<float>(textureWidth) / crop.width();
   auto textureScaleY = static_cast<float>(textureHeight) / crop.height();
   auto actualTextureScale = std::max(textureScaleX, textureScaleY);
-  // Preserve exact texels at 1:1; use linear filtering when this pass also downsamples the source.
-  auto copyFilterMode = actualTextureScale == 1.0f ? FilterMode::Nearest : FilterMode::Linear;
+  // Preserve exact texels only when both axes stay 1:1; use linear filtering if either axis
+  // downsamples the source.
+  auto copyFilterMode =
+      FloatNearlyEqual(textureScaleX, 1.0f) && FloatNearlyEqual(textureScaleY, 1.0f)
+          ? FilterMode::Nearest
+          : FilterMode::Linear;
   auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
   auto renderTarget =
       RenderTargetProxy::Make(args.context, textureWidth, textureHeight, source->isAlphaOnly(), 1,

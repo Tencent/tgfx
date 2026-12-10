@@ -70,8 +70,8 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
   auto imageClip = density.mapRect(*inputBounds);
   imageClip.roundOut();
 
-  // Compute the scaled content bounds used by geometry-anchored filters. The renderer maps them into
-  // the actual input image coordinate system so clipping and tiling cannot reset the phase.
+  // Compute stable scaled content bounds. Filters that anchor to this geometry receive the actual
+  // input raster origin separately, so clipping and tiling cannot reset the phase.
   auto contentBounds = layer->getScaledContentBounds(density.getMaxScale());
 
   OffscreenResult result;
@@ -96,10 +96,9 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
     return result;
   }
   auto imageOrigin = GetScaledImageOrigin(result.imageMatrix, density.getMaxScale());
-  contentBounds.offset(-imageOrigin.x, -imageOrigin.y);
   Point filterOffset = {};
   result.image = layer->applyFilters(std::move(result.image), density.getMaxScale(), contentBounds,
-                                     &filterOffset);
+                                     imageOrigin, &filterOffset);
   if (result.image == nullptr) {
     return {};
   }

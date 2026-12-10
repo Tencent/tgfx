@@ -132,16 +132,17 @@ std::shared_ptr<Shader> NoiseFilter::buildAtShift(float scale, const Point& shif
 }
 
 std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, float scale,
-                                                  const Rect& contentBounds, Point* offset) {
+                                                  const Rect& contentBounds,
+                                                  const Point& inputOrigin, Point* offset) {
   if (input == nullptr) {
     return nullptr;
   }
+  // contentBounds stays in layer space; only the anchor is mapped into the raster image.
+  auto shift = Point::Make(contentBounds.centerX(), contentBounds.centerY());
+  shift.offset(-inputOrigin.x, -inputOrigin.y);
   if (_density == 0.0f) {
     return input;
   }
-  // The renderer maps the stable logical content anchor into the current input image coordinates,
-  // so clipping and tiling do not reset the noise phase.
-  Point shift = {contentBounds.centerX(), contentBounds.centerY()};
   auto noiseShader = buildAtShift(scale, shift);
   if (noiseShader == nullptr) {
     return input;

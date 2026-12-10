@@ -119,7 +119,8 @@ class TextureFilter : public LayerFilter {
   }
 
   std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float scale,
-                                       const Rect& contentBounds, Point* offset) override;
+                                       const Rect& contentBounds, const Point& inputOrigin,
+                                       Point* offset) override;
 
  private:
   TextureFilter(float sizeX, float sizeY, float radius, uint32_t seed, bool preserveInputAlpha);

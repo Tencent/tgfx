@@ -70,6 +70,10 @@ class CountingImage : public Image {
     return _lastDrawScale;
   }
 
+  FilterMode lastFilterMode() const {
+    return _lastFilterMode;
+  }
+
   int width() const override {
     return source->width();
   }
@@ -100,6 +104,7 @@ class CountingImage : public Image {
                                                       const Matrix* uvMatrix) const override {
     count++;
     _lastDrawScale = args.drawScale;
+    _lastFilterMode = samplingArgs.sampling.magFilterMode;
     return FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
   }
 
@@ -114,6 +119,7 @@ class CountingImage : public Image {
   std::shared_ptr<Image> source = nullptr;
   mutable int count = 0;
   mutable float _lastDrawScale = 1.0f;
+  mutable FilterMode _lastFilterMode = FilterMode::Nearest;
 };
 
 uint64_t StableHash(const std::vector<uint8_t>& bytes) {
@@ -913,6 +919,35 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
 
   EXPECT_GT(countVisible(false), 0);
   EXPECT_GT(countVisible(true), 0);
+}
+
+TGFX_TEST(TextureImageFilterTest, AnisotropicCropUsesLinearSampling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  TestImage sourcePixels = {1, 100, {}};
+  sourcePixels.pixels.resize(static_cast<size_t>(sourcePixels.width) *
+                             static_cast<size_t>(sourcePixels.height) * 4);
+  for (int y = 0; y < sourcePixels.height; ++y) {
+    SetPremultipliedPixel(&sourcePixels, 0, y, 255, 255, 255, (y & 1) ? 0 : 255);
+  }
+  auto source = CountingImage::Make(MakeImage(sourcePixels));
+  ASSERT_TRUE(source != nullptr);
+  auto params =
+      MakeTextureGrainParams(16.0f, 16.0f, 0.001f, Point::Make(0.5f, 50.0f), 3491, 1.0f, true);
+  auto filtered = source->makeWithFilter(std::make_shared<TextureImageFilter>(params));
+  ASSERT_TRUE(filtered != nullptr);
+
+  auto surface = Surface::Make(context, 1, 50);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->scale(0.5f, 0.5f);
+  canvas->drawImage(filtered);
+  context->flush();
+
+  EXPECT_GT(source->asFragmentProcessorCount(), 0);
+  EXPECT_EQ(source->lastFilterMode(), FilterMode::Linear);
 }
 
 TGFX_TEST(TextureImageFilterTest, ScaledDrawUsesUnscaledSourceCrop) {
