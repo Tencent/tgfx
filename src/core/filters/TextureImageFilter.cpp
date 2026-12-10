@@ -117,6 +117,11 @@ float TextureGrainMaximumDisplacement(const TextureGrainParams& params) {
   return std::abs(params.radius) * params.pixelsPerLocalUnit * TextureGrainDisplacementScale;
 }
 
+float TextureGrainSamplingDisplacement(const TextureGrainParams& params) {
+  return std::abs(params.radius) * params.pixelsPerLocalUnit *
+         TextureGrainSamplingDisplacementScale;
+}
+
 bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& sourceBounds) {
   auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
   // Both forward output and reverse sampling bounds must fit Image's integer dimensions.
@@ -165,9 +170,12 @@ Rect TextureImageFilter::onFilterBounds(const Rect& rect, MapDirection direction
     return rect;
   }
   // Reverse is the source-sampling direction. It must account for displaced reads outside the
-  // requested output, even when Forward output bounds intentionally stay clipped. The padding
-  // covers linear filtering and filtered source sampling at the crop boundary.
-  auto outset = TextureGrainMaximumDisplacement(params) + TextureGrainSamplingPadding;
+  // requested output, even when Forward output bounds intentionally stay clipped. The sampling
+  // bound is the derived FBM supremum; Forward keeps the conservative public output bound. The
+  // padding covers linear filtering and filtered source sampling at the crop boundary.
+  auto displacement = direction == MapDirection::Reverse ? TextureGrainSamplingDisplacement(params)
+                                                         : TextureGrainMaximumDisplacement(params);
+  auto outset = displacement + TextureGrainSamplingPadding;
   return rect.makeOutset(outset, outset);
 }
 

@@ -659,6 +659,107 @@ TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {
   EXPECT_NE(TextureGrainSeed(0xF1234567U), TextureGrainSeed(0x71234567U));
 }
 
+namespace {
+
+struct GrainGradientSample {
+  double x = 0.0;
+  double y = 0.0;
+};
+
+GrainGradientSample DecodeGrainGradient(int x, int y, int channel) {
+  const auto& table = TextureGrainGradientTable();
+  auto wrappedX = static_cast<size_t>(((x % TextureGrainTableSize) + TextureGrainTableSize) %
+                                      TextureGrainTableSize);
+  auto wrappedY = static_cast<size_t>(((y % TextureGrainTableSize) + TextureGrainTableSize) %
+                                      TextureGrainTableSize);
+  auto offset =
+      (wrappedY * TextureGrainTableSize + wrappedX) * 4 + static_cast<size_t>(channel) * 2;
+  auto decode = [](uint8_t value) { return static_cast<double>(value) / 255.0 * 2.0 - 1.0; };
+  return {decode(table[offset]), decode(table[offset + 1])};
+}
+
+double GrainOctaveComponent(const GrainGradientSample corners[4], double fx, double fy) {
+  auto smoothX = fx * fx * (3.0 - 2.0 * fx);
+  auto smoothY = fy * fy * (3.0 - 2.0 * fy);
+  auto bottomLeft = corners[0].x * fx + corners[0].y * fy;
+  auto bottomRight = corners[1].x * (fx - 1.0) + corners[1].y * fy;
+  auto topLeft = corners[2].x * fx + corners[2].y * (fy - 1.0);
+  auto topRight = corners[3].x * (fx - 1.0) + corners[3].y * (fy - 1.0);
+  auto bottom = bottomLeft + (bottomRight - bottomLeft) * smoothX;
+  auto top = topLeft + (topRight - topLeft) * smoothX;
+  return bottom + (top - bottom) * smoothY;
+}
+
+double GrainOctaveComponentSupremum() {
+  constexpr int CoarseSteps = 33;
+  constexpr int RefineSteps = 161;
+  double best = 0.0;
+  int bestX = 0;
+  int bestY = 0;
+  int bestChannel = 0;
+  double bestFx = 0.0;
+  double bestFy = 0.0;
+  for (int channel = 0; channel < 2; ++channel) {
+    for (int y = 0; y < TextureGrainTableSize; ++y) {
+      for (int x = 0; x < TextureGrainTableSize; ++x) {
+        GrainGradientSample corners[4] = {
+            DecodeGrainGradient(x, y, channel), DecodeGrainGradient(x + 1, y, channel),
+            DecodeGrainGradient(x, y + 1, channel), DecodeGrainGradient(x + 1, y + 1, channel)};
+        for (int iy = 0; iy < CoarseSteps; ++iy) {
+          auto fy = static_cast<double>(iy) / (CoarseSteps - 1);
+          for (int ix = 0; ix < CoarseSteps; ++ix) {
+            auto fx = static_cast<double>(ix) / (CoarseSteps - 1);
+            auto value = GrainOctaveComponent(corners, fx, fy);
+            if (value > best) {
+              best = value;
+              bestX = x;
+              bestY = y;
+              bestChannel = channel;
+              bestFx = fx;
+              bestFy = fy;
+            }
+          }
+        }
+      }
+    }
+  }
+  GrainGradientSample corners[4] = {DecodeGrainGradient(bestX, bestY, bestChannel),
+                                    DecodeGrainGradient(bestX + 1, bestY, bestChannel),
+                                    DecodeGrainGradient(bestX, bestY + 1, bestChannel),
+                                    DecodeGrainGradient(bestX + 1, bestY + 1, bestChannel)};
+  auto lowX = std::max(0.0, bestFx - 1.0 / (CoarseSteps - 1));
+  auto highX = std::min(1.0, bestFx + 1.0 / (CoarseSteps - 1));
+  auto lowY = std::max(0.0, bestFy - 1.0 / (CoarseSteps - 1));
+  auto highY = std::min(1.0, bestFy + 1.0 / (CoarseSteps - 1));
+  for (int iy = 0; iy < RefineSteps; ++iy) {
+    auto fy = lowY + (highY - lowY) * static_cast<double>(iy) / (RefineSteps - 1);
+    for (int ix = 0; ix < RefineSteps; ++ix) {
+      auto fx = lowX + (highX - lowX) * static_cast<double>(ix) / (RefineSteps - 1);
+      best = std::max(best, GrainOctaveComponent(corners, fx, fy));
+    }
+  }
+  return best;
+}
+
+}  // namespace
+
+TGFX_TEST(TextureImageFilterTest, GrainDisplacementFitsSamplingBound) {
+  auto supremum = GrainOctaveComponentSupremum() * static_cast<double>(TextureGrainWeightSum());
+  EXPECT_LE(supremum, static_cast<double>(TextureGrainSamplingDisplacementScale));
+  EXPECT_LT(TextureGrainSamplingDisplacementScale, TextureGrainDisplacementScale);
+
+  auto params = MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Zero(), 0, 256.0f, false);
+  auto filter = TextureImageFilter(params);
+  auto sourceRect = Rect::MakeWH(100.0f, 100.0f);
+  auto reverse = filter.filterBounds(sourceRect, MapDirection::Reverse);
+  auto reverseOutset =
+      8.0f * 256.0f * TextureGrainSamplingDisplacementScale + TextureGrainSamplingPadding;
+  EXPECT_FLOAT_EQ(reverse.width(), 100.0f + 2.0f * reverseOutset);
+  auto forward = filter.filterBounds(sourceRect, MapDirection::Forward);
+  auto forwardOutset = 8.0f * 256.0f * TextureGrainDisplacementScale + TextureGrainSamplingPadding;
+  EXPECT_FLOAT_EQ(forward.width(), 100.0f + 2.0f * forwardOutset);
+}
+
 TGFX_TEST(TextureImageFilterTest, VisualCalibrationAndClip) {
   ContextScope scope;
   auto context = scope.getContext();

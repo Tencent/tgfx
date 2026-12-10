@@ -30,6 +30,11 @@ static constexpr int TextureGrainTableSize = 256;
 constexpr int TextureGrainOctaveCount = 3;
 constexpr float TextureGrainPersistence = 0.5f;
 constexpr float TextureGrainOctaveScale = 2.0f;
+// Upper bound of the displaced sample offset per axis, in units of radius * pixelsPerLocalUnit.
+// The shader's interpolated FBM component supremum is 0.704 per octave, so the three weighted
+// octaves stay below 0.704 * 1.75 = 1.232. The sampling bound keeps a small float margin; the
+// larger 2.5 value remains the public output-bounds bound for compatibility.
+constexpr float TextureGrainSamplingDisplacementScale = 1.25f;
 constexpr float TextureGrainDisplacementScale = 2.5f;
 constexpr float TextureGrainSamplingPadding = 3.0f;
 

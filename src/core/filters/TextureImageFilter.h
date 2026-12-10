@@ -44,6 +44,8 @@ TextureGrainParams MakeTextureGrainParams(float sizeX, float sizeY, float radius
 
 float TextureGrainMaximumDisplacement(const TextureGrainParams& params);
 
+float TextureGrainSamplingDisplacement(const TextureGrainParams& params);
+
 bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& sourceBounds);
 
 bool ContainsTextureImageFilter(const std::shared_ptr<ImageFilter>& filter);
