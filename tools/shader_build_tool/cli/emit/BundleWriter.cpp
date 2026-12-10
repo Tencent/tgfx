@@ -28,15 +28,15 @@
 namespace tgfx {
 
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withMSL, bool withWgsl, bool withHlsl,
-                              bool withSpirv, std::string* error) {
+                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
+                              bool withHlsl, bool withSpirv, std::string* error) {
   if (error == nullptr) {
     return false;
   }
   std::vector<LibrarySection> sections = {};
   std::vector<OperatorSignature> signatures = {};
-  if (!BuildLibrarySections(shaderDir, compiler, withMSL, withWgsl, withHlsl, withSpirv, &sections,
-                            &signatures, error)) {
+  if (!BuildLibrarySections(shaderDir, compiler, withGLSL, withMSL, withWgsl, withHlsl, withSpirv,
+                            &sections, &signatures, error)) {
     return false;
   }
   std::string bundle = {};

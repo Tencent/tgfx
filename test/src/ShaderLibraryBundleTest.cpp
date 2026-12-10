@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <set>
@@ -27,23 +28,78 @@
 #include "gtest/gtest.h"
 
 namespace tgfx {
+namespace {
 
-TEST(ShaderLibraryBundleTest, EmbeddedBundleCarriesGLSLFunctions) {
+#ifndef TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES
+#define TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES "glsl"
+#endif
+
+ShaderLibraryLanguage LanguageFromName(const std::string& name) {
+  if (name == "glsl") {
+    return ShaderLibraryLanguage::GLSL;
+  }
+  if (name == "msl") {
+    return ShaderLibraryLanguage::MSL;
+  }
+  if (name == "hlsl") {
+    return ShaderLibraryLanguage::HLSL;
+  }
+  if (name == "wgsl") {
+    return ShaderLibraryLanguage::WGSL;
+  }
+  return ShaderLibraryLanguage::SPIRV;
+}
+
+std::vector<ShaderLibraryLanguage> ExpectedBundleLanguages() {
+  std::vector<ShaderLibraryLanguage> languages = {};
+  std::string names = TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES;
+  size_t start = 0;
+  while (start <= names.size()) {
+    const auto comma = names.find(',', start);
+    const auto end = comma == std::string::npos ? names.size() : comma;
+    languages.push_back(LanguageFromName(names.substr(start, end - start)));
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  return languages;
+}
+
+}  // namespace
+
+TEST(ShaderLibraryBundleTest, EmbeddedBundleCarriesExactlyTheRequestedSections) {
   const auto& bundle = ShaderLibraryBundle::Get();
   ASSERT_TRUE(bundle.valid());
-  EXPECT_TRUE(bundle.hasLanguage(ShaderLibraryLanguage::GLSL));
-  EXPECT_GT(bundle.functionCount(ShaderLibraryLanguage::GLSL), 0u);
-  // A Metal build carries the translated section beside the GLSL one; a GL-only build does not.
-  if (bundle.hasLanguage(ShaderLibraryLanguage::MSL)) {
-    EXPECT_GT(bundle.functionCount(ShaderLibraryLanguage::MSL), 0u);
+  const auto expected = ExpectedBundleLanguages();
+  ASSERT_FALSE(expected.empty());
+  const ShaderLibraryLanguage allLanguages[] = {
+      ShaderLibraryLanguage::GLSL, ShaderLibraryLanguage::MSL, ShaderLibraryLanguage::HLSL,
+      ShaderLibraryLanguage::WGSL, ShaderLibraryLanguage::SPIRV};
+  for (const auto language : allLanguages) {
+    const bool requested = std::find(expected.begin(), expected.end(), language) != expected.end();
+    EXPECT_EQ(bundle.hasLanguage(language), requested)
+        << "language: " << static_cast<int>(language);
+    if (requested) {
+      EXPECT_GT(bundle.functionCount(language), 0u);
+    }
   }
 }
 
 TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
+  const auto expected = ExpectedBundleLanguages();
+  ASSERT_FALSE(expected.empty());
+  const auto language = expected.front();
+  if (language == ShaderLibraryLanguage::SPIRV) {
+    const auto module = ShaderLibraryBundle::Get().findOperatorModule(OperatorID::Luma);
+    ASSERT_NE(module.data, nullptr);
+    EXPECT_GT(module.size, 0u);
+    EXPECT_EQ(module.size % sizeof(uint32_t), 0u);
+    return;
+  }
   std::set<std::string> emitted = {};
   std::string text = {};
-  ASSERT_TRUE(ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::GLSL, "pmApplyLuma",
-                                                        &emitted, &text));
+  ASSERT_TRUE(ShaderLibraryBundle::Get().appendFunction(language, "pmApplyLuma", &emitted, &text));
   EXPECT_FALSE(text.empty());
   EXPECT_NE(text.find("pmApplyLuma"), std::string::npos);
 }
@@ -66,10 +122,12 @@ TEST(ShaderLibraryBundleTest, MSLSamplerNamesCarryNoWhitespace) {
 }
 
 TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {
+  const auto expected = ExpectedBundleLanguages();
+  ASSERT_FALSE(expected.empty());
   std::set<std::string> emitted = {};
   std::string text = {};
   EXPECT_FALSE(ShaderLibraryBundle::Get().appendFunction(
-      ShaderLibraryLanguage::GLSL, "thisFunctionDoesNotExist", &emitted, &text));
+      expected.front(), "thisFunctionDoesNotExist", &emitted, &text));
 }
 
 #ifdef TGFX_TEST_ACCESS_PRIVATE

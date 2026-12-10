@@ -33,10 +33,14 @@
 
 namespace tgfx {
 
-bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withMSL,
-                          bool withWgsl, bool withHlsl, bool withSpirv,
+bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withGLSL,
+                          bool withMSL, bool withWgsl, bool withHlsl, bool withSpirv,
                           std::vector<LibrarySection>* sections,
                           std::vector<OperatorSignature>* signatures, std::string* error) {
+  if (!withGLSL && !withMSL && !withWgsl && !withHlsl && !withSpirv) {
+    *error = "the shader library bundle requests no language section";
+    return false;
+  }
   std::vector<CatalogEntry> entries = {};
   if (!CollectCatalogEntries(shaderDir, &entries, error)) {
     return false;
@@ -54,11 +58,13 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   }
 
   LibrarySection glsl = {};
-  glsl.language = ShaderLibraryLanguage::GLSL;
-  glsl.entries.reserve(sorted.size());
-  for (const CatalogEntry* entry : sorted) {
-    if (!AppendLibraryEntry(&glsl, entry->name, entry->source, RequiresOf(*entry), error)) {
-      return false;
+  if (withGLSL) {
+    glsl.language = ShaderLibraryLanguage::GLSL;
+    glsl.entries.reserve(sorted.size());
+    for (const CatalogEntry* entry : sorted) {
+      if (!AppendLibraryEntry(&glsl, entry->name, entry->source, RequiresOf(*entry), error)) {
+        return false;
+      }
     }
   }
 
@@ -174,7 +180,9 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
     }
   }
 
-  sections->push_back(std::move(glsl));
+  if (withGLSL) {
+    sections->push_back(std::move(glsl));
+  }
   if (withMSL) {
     sections->push_back(std::move(msl));
   }

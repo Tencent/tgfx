@@ -18,6 +18,10 @@ mkdir -p "${OUTPUT_DIR}"
 
 SPECS=(
   "glsl"
+  "msl"
+  "hlsl"
+  "wgsl"
+  "spirv"
   "glsl,msl"
   "glsl,hlsl"
   "glsl,wgsl"

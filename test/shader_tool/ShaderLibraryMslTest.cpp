@@ -80,13 +80,18 @@ std::string SourceOf(const std::vector<uint8_t>& data, const SectionView& sectio
   return "";
 }
 
+std::vector<uint8_t> ReadBundle(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
 TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   ScratchDir scratch("library_msl");
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
-                                       false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
+                                       false, false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
@@ -138,13 +143,39 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   EXPECT_EQ(source.find("#include"), std::string::npos);
 }
 
+TEST(ShaderLibraryMslTest, WritesOnlyTheRequestedMslSection) {
+  ScratchDir scratch("library_msl_only");
+  const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
+  StageCompiler compiler;
+  std::string error;
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, true, false,
+                                       false, false, &error))
+      << error;
+
+  const auto data = ReadBundle(bundlePath);
+  ASSERT_FALSE(data.empty());
+  const auto sections = SectionsOf(data);
+  ASSERT_EQ(sections.size(), 1u);
+  EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::MSL));
+  EXPECT_FALSE(SourceOf(data, sections[0], "__msl_support__").empty());
+}
+
+TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
+  ScratchDir scratch("library_no_section");
+  StageCompiler compiler;
+  std::string error;
+  EXPECT_FALSE(WriteShaderLibraryBundle(RealShaderDir, scratch.dir() + "/shader_library.bundle",
+                                        &compiler, false, false, false, false, false, &error));
+  EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
+}
+
 TEST(ShaderLibraryMslTest, WritesTheUniformRepeatVariantToWgsl) {
   ScratchDir scratch("library_wgsl");
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  if (!WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, true, false, false,
-                                &error)) {
+  if (!WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, true, false,
+                                false, &error)) {
     if (error.find("WebGPU translation is unavailable") != std::string::npos) {
       GTEST_SKIP() << error;
     }
@@ -173,8 +204,8 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
-                                       false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
+                                       false, false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
@@ -196,8 +227,8 @@ TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
-                                       false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
+                                       false, false, &error))
       << error;
 
   std::ifstream file(bundlePath, std::ios::binary);
@@ -212,11 +243,6 @@ TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
   const auto first = support.find(preludeHead);
   ASSERT_NE(first, std::string::npos);
   EXPECT_EQ(support.find(preludeHead, first + 1), std::string::npos);
-}
-
-std::vector<uint8_t> ReadBundle(const std::string& path) {
-  std::ifstream file(path, std::ios::binary);
-  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
 std::vector<std::string> NamesOf(const std::vector<uint8_t>& data, const SectionView& section) {
@@ -239,11 +265,11 @@ TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
   std::string error;
   const std::string firstPath = scratch.dir() + "/first.bundle";
   const std::string secondPath = scratch.dir() + "/second.bundle";
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler, true, false, false,
-                                       true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler, true, true, false,
+                                       false, true, &error))
       << error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler, true, false, false,
-                                       true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler, true, true, false,
+                                       false, true, &error))
       << error;
   const auto first = ReadBundle(firstPath);
   const auto second = ReadBundle(secondPath);
@@ -272,8 +298,8 @@ TEST(ShaderLibraryMslTest, PadsEveryPoolOntoAWordBoundary) {
   StageCompiler compiler;
   std::string error;
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, false,
-                                       true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
+                                       false, true, &error))
       << error;
   const auto data = ReadBundle(bundlePath);
   ASSERT_FALSE(data.empty());

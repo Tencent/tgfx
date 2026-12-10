@@ -785,14 +785,14 @@ jobs:
             -DTGFX_USE_METAL=ON -DTGFX_OFFLINE=ON
           cmake --build clean-build/metal --target shader_library_bundle
           python3 tools/shader_build_tool/report_bundle.py \
-            clean-build/metal/generated/shaders/shader_library.bundle --expect glsl,msl
+            clean-build/metal/generated/shaders/shader_library.bundle --expect msl
 
           cmake -G Ninja -S . -B clean-build/vulkan \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_OFFLINE=ON
           cmake --build clean-build/vulkan --target shader_library_bundle
           python3 tools/shader_build_tool/report_bundle.py \
-            clean-build/vulkan/generated/shaders/shader_library.bundle --expect glsl,spirv
+            clean-build/vulkan/generated/shaders/shader_library.bundle --expect spirv
 
           test -f clean-build/opengl/generated/shaders/shader_library.bundle.stamp
           test -f clean-build/metal/generated/shaders/shader_library.bundle.stamp

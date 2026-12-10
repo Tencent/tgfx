@@ -855,24 +855,23 @@ if (CMAKE_CROSSCOMPILING)
 endif ()
 # The sections the bundle packs, and therefore the languages the tool must produce. A cross build
 # passes the target's set to the host sub-build: that sub-build's own backend options describe
-# the host rather than the target, so a defined value is authoritative there.
+# the host rather than the target, so a defined value is authoritative there. The GLSL catalog is
+# always the tool's translation input, but only the OpenGL backend needs its source packed.
 if (NOT DEFINED TGFX_SHADER_LIBRARY_LANGUAGES)
-  set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
   if (TGFX_USE_METAL)
-    # The Metal backend assembles its shaders from the MSL section the tool translates.
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_SHADER_LIBRARY_LANGUAGES},msl")
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "msl")
+  elseif (TGFX_USE_WEBGPU)
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "wgsl")
+  elseif (TGFX_USE_D3D12)
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "hlsl")
+  elseif (TGFX_USE_VULKAN)
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "spirv")
+  else ()
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
   endif ()
-  if (TGFX_USE_WEBGPU OR TGFX_BUILD_WEBGPU_BUNDLE OR WEB)
-    # Web builds always pack WGSL; a native build can request it explicitly.
+  if (TGFX_BUILD_WEBGPU_BUNDLE AND NOT TGFX_USE_WEBGPU)
+    # A native build can request the WGSL section explicitly, beside its own backend section.
     set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_SHADER_LIBRARY_LANGUAGES},wgsl")
-  endif ()
-  if (TGFX_USE_D3D12)
-    # The Direct3D backend resolves every operator call through the HLSL section's block.
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_SHADER_LIBRARY_LANGUAGES},hlsl")
-  endif ()
-  if (TGFX_USE_VULKAN)
-    # The Vulkan route links the main it prints against one precompiled module per operator.
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_SHADER_LIBRARY_LANGUAGES},spirv")
   endif ()
 endif ()
 # shaderc and SPIRV-Cross are the translation layer: a bundle that packs the GLSL section alone is

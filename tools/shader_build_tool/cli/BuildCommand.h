@@ -34,8 +34,9 @@ struct BuildOptions {
   /// The library bundle the tool writes (--library-bundle). The tool has no other product: the
   /// variant bundles retired with the ahead-of-time route.
   std::string libraryBundlePath;
-  /// The languages the library bundle carries (--library-languages, comma separated). "glsl" is
-  /// always written; "msl" adds the Metal section, which needs the compiler to translate.
+  /// The languages the library bundle carries (--library-languages, comma separated). Each name
+  /// adds exactly its section; the GLSL catalog stays the translation input even when "glsl" is
+  /// absent.
   std::string libraryLanguages = "glsl";
 };
 
@@ -71,13 +72,12 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options);
 /**
  * Scans <shader-dir>/fn for annotated functions (`//@function name [opPrefix]`), builds the call
  * graph from the function bodies (duplicate names, dangling requirements, cycles) and writes the
- * single shader library bundle. The GLSL section is always written; withMSL translates every
- * function to MSL and appends the MSL section, so a Metal build assembles its shaders from the
- * same per-function pieces. withSpirv appends the SPIR-V section: one linkable
- * module per operator, the payload the Vulkan stitching route links against its printed main.
+ * single shader library bundle. Each requested language adds exactly one section: withGLSL packs
+ * the catalog source, while MSL/WGSL/HLSL/SPIR-V translate or compile that same catalog. The GLSL
+ * catalog is always read as the translation input, so a backend-only bundle does not carry it.
  */
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withMSL, bool withWgsl, bool withHlsl,
-                              bool withSpirv, std::string* error);
+                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
+                              bool withHlsl, bool withSpirv, std::string* error);
 
 }  // namespace tgfx

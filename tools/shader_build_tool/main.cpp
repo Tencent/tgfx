@@ -89,6 +89,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::string bundleError;
+  const bool withGLSL = HasLanguage(languages, "glsl");
   const bool withMSL = HasLanguage(languages, "msl");
   const bool withWgsl = HasLanguage(languages, "wgsl");
   const bool withHlsl = HasLanguage(languages, "hlsl");
@@ -96,8 +97,8 @@ int main(int argc, char** argv) {
   tgfx::StageCompiler stageCompiler;
   if (!tgfx::WriteShaderLibraryBundle(
           options.shaderDir, options.libraryBundlePath,
-          (withMSL || withWgsl || withHlsl || withSpirv) ? &stageCompiler : nullptr, withMSL,
-          withWgsl, withHlsl, withSpirv, &bundleError)) {
+          (withMSL || withWgsl || withHlsl || withSpirv) ? &stageCompiler : nullptr, withGLSL,
+          withMSL, withWgsl, withHlsl, withSpirv, &bundleError)) {
     std::cerr << "ERROR: " << bundleError << "\n";
     return 1;
   }

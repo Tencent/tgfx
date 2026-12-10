@@ -28,10 +28,11 @@ namespace tgfx {
 class StageCompiler;
 
 /// Collects the catalog and builds one section per requested language, in the order the runtime
-/// reads them (GLSL, MSL, WGSL, HLSL, SPIR-V). Every entry must carry text: an empty one would let
-/// the runtime assemble a call the driver can never resolve.
-bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withMSL,
-                          bool withWgsl, bool withHlsl, bool withSpirv,
+/// reads them (GLSL, MSL, WGSL, HLSL, SPIR-V). The GLSL catalog remains the translation input even
+/// when its section is not requested. Every entry must carry text: an empty one would let the
+/// runtime assemble a call the driver can never resolve.
+bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withGLSL,
+                          bool withMSL, bool withWgsl, bool withHlsl, bool withSpirv,
                           std::vector<LibrarySection>* sections,
                           std::vector<OperatorSignature>* signatures, std::string* error);
 
