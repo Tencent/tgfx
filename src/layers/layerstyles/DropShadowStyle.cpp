@@ -40,6 +40,7 @@ void DropShadowStyle::setOffsetX(float offsetX) {
     return;
   }
   _offsetX = offsetX;
+  invalidateSubtree();
   invalidateFilter();
 }
 
@@ -48,6 +49,7 @@ void DropShadowStyle::setOffsetY(float offsetY) {
     return;
   }
   _offsetY = offsetY;
+  invalidateSubtree();
   invalidateFilter();
 }
 
@@ -90,8 +92,7 @@ void DropShadowStyle::setSpread(float spread) {
     return;
   }
   _spread = spread;
-  // Spread does not affect the cached ImageFilter. Only trigger a redraw to regenerate the
-  // spread shape image.
+  invalidateSubtree();
   invalidateTransform();
 }
 

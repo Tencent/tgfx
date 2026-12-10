@@ -10146,4 +10146,57 @@ TGFX_TEST(LayerTest, DropShadowBlurUpdatesIsolatedLayerBounds) {
   checkFrame(20.0f, 20.0f);
 }
 
+TGFX_TEST(LayerTest, DropShadowOffsetAndSpreadUpdateIsolatedLayerBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto region = Rect::MakeWH(DropShadowBlurSurfaceSize, DropShadowBlurSurfaceSize);
+
+  struct Change {
+    const char* name;
+    void (DropShadowStyle::*setter)(float);
+    float value;
+  };
+  const Change changes[] = {
+      {"offsetX", &DropShadowStyle::setOffsetX, 20.0f},
+      {"offsetX", &DropShadowStyle::setOffsetX, -20.0f},
+      {"offsetY", &DropShadowStyle::setOffsetY, 20.0f},
+      {"offsetY", &DropShadowStyle::setOffsetY, -20.0f},
+      {"spread", &DropShadowStyle::setSpread, 12.0f},
+      {"spread", &DropShadowStyle::setSpread, -12.0f},
+  };
+  for (int cacheSize : {0, 2048}) {
+    for (const auto& change : changes) {
+      SCOPED_TRACE(::testing::Message()
+                   << change.name << "=" << change.value << ", subtreeCacheMaxSize=" << cacheSize);
+      auto renderChange = [&](Surface* surface, bool replaceStyle) {
+        DisplayList list;
+        list.setSubtreeCacheMaxSize(cacheSize);
+        auto makeShadow = [] { return DropShadowStyle::Make(0, 0, 2, 2, Color::Black()); };
+        auto shadow = makeShadow();
+        auto group = MakeIsolatedDropShadowLayer(shadow);
+        list.root()->addChild(group);
+        // Let both scenes build the same bounds and subtree caches before changing the style.
+        list.render(surface);
+        list.render(surface);
+        auto next = replaceStyle ? makeShadow() : shadow;
+        (next.get()->*change.setter)(change.value);
+        if (replaceStyle) {
+          group->setLayerStyles({next});
+        }
+        list.render(surface);
+        return group->getBounds();
+      };
+      auto actual = Surface::Make(context, DropShadowBlurSurfaceSize, DropShadowBlurSurfaceSize);
+      auto reference = Surface::Make(context, DropShadowBlurSurfaceSize, DropShadowBlurSurfaceSize);
+      ASSERT_NE(actual, nullptr);
+      ASSERT_NE(reference, nullptr);
+      auto actualBounds = renderChange(actual.get(), false);
+      auto referenceBounds = renderChange(reference.get(), true);
+      EXPECT_EQ(actualBounds, referenceBounds);
+      EXPECT_EQ(CountDifferingPixels(actual.get(), reference.get(), region, 0), 0);
+    }
+  }
+}
+
 }  // namespace tgfx
