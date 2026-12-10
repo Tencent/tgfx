@@ -961,6 +961,8 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
   drawn->assign(tileTasks.size(), false);
   size_t drawnCount = 0;
   TileBudget budget = {};
+  bool borrowedCache = false;
+  borrowedSubtreeCache = &borrowedCache;
   budget.deadline = std::chrono::steady_clock::now() +
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                         std::chrono::duration<double>(budgetSeconds));
@@ -1050,10 +1052,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       (*drawn)[taskIndex] = true;
       ++drawnCount;
     }
-    if (budget.borrowedCache) {
+    if (borrowedCache) {
       // Layers of this group drew subtree caches of other sizes, so its tiles show that instead of
       // what their own scale needs. They are drawn again in a later frame.
-      budget.borrowedCache = false;
+      borrowedCache = false;
       for (auto taskIndex : group.taskIndices) {
         const auto& task = tileTasks[taskIndex];
         for (const auto& tile : task.getTiles()) {
@@ -1063,6 +1065,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     }
   }
   tileBudget = nullptr;
+  borrowedSubtreeCache = nullptr;
   return dirtyRects;
 }
 
@@ -2084,6 +2087,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
   args.tileBudget = tileBudget;
+  args.borrowedSubtreeCache = borrowedSubtreeCache;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);
@@ -2444,6 +2448,8 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
   args.tileBudget = tileBudget;
+  args.borrowedSubtreeCache = borrowedSubtreeCache;
+  args.fragmentSequences = &capture.fragmentSequences;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
   if (bgSource == nullptr) {
