@@ -208,6 +208,16 @@ class TilePerformanceLog {
                               float height);
 
   /**
+   * Appends a [DirtySrc] line when a layer's content is invalidated, so the dirty regions a steady
+   * state still produces can be traced to the call that invalidated the content.
+   * @param name the layer's name.
+   * @param reason the call that invalidated the content.
+   * @param firstDraw true when the layer's content bounds were never computed, so no tile can hold
+   * its pixels yet and the dirty region only costs the tiles under it.
+   */
+  static void LogDirtySrc(const char* name, const char* reason, bool firstDraw);
+
+  /**
    * Appends the [TilePerf] line of the current frame and resets its counters. Does nothing when no
    * frame is active.
    * @param info the environment of the frame.

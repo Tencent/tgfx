@@ -21,9 +21,9 @@
 
 namespace tgfx {
 
-void LayerProperty::invalidateContent() {
+void LayerProperty::invalidateContent(const char* reason) {
   for (const auto& owner : owners) {
-    owner->invalidateContent();
+    owner->invalidateContent(reason);
   }
 }
 

@@ -45,6 +45,7 @@
 #include "layers/RegionTransformer.h"
 #include "layers/RootLayer.h"
 #include "layers/SubtreeCache.h"
+#include "layers/TilePerformanceLog.h"
 #include "layers/contents/LayerContent.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -474,7 +475,7 @@ void Layer::setLayerStyles(const std::vector<std::shared_ptr<LayerStyle>>& value
   if (hadGeometryStyle != hasGeometryStyle()) {
     // The geometry joins the layer bounds only while a style declares it, and neither
     // invalidateSubtree() nor invalidateTransform() drops contentBounds, so rebuild it here.
-    invalidateContent();
+    invalidateContent("layerStyles");
   }
   invalidateSubtree();
   invalidateTransform();
@@ -994,10 +995,11 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode) {
   }
 }
 
-void Layer::invalidateContent() {
+void Layer::invalidateContent(const char* reason) {
   if (bitFields.dirtyContent) {
     return;
   }
+  TilePerformanceLog::LogDirtySrc(name().c_str(), reason, contentBounds == nullptr);
   bitFields.dirtyContent = true;
   bitFields.dirtyContentBounds = true;
   invalidateDescendents();

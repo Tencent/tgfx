@@ -63,7 +63,7 @@ void VectorLayer::setContents(std::vector<std::shared_ptr<VectorElement>> value)
     attachProperty(element.get());
     _contents.push_back(std::move(element));
   }
-  invalidateContent();
+  invalidateContent("vectorContents");
 }
 
 void VectorLayer::onUpdateContent(LayerRecorder* recorder) {

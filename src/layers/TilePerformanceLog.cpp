@@ -306,6 +306,14 @@ void TilePerformanceLog::LogBackdropMask(const char* name, int maskType, bool re
        readable ? 1 : 0, static_cast<double>(width), static_cast<double>(height));
 }
 
+void TilePerformanceLog::LogDirtySrc(const char* name, const char* reason, bool firstDraw) {
+  if (!TILE_PERF_LOG_ENABLED) {
+    return;
+  }
+  LOGI("[DirtySrc] name=%s reason=%s first=%d", name == nullptr ? "" : name,
+       reason == nullptr ? "" : reason, firstDraw ? 1 : 0);
+}
+
 void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;

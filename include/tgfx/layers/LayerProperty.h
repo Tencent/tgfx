@@ -45,7 +45,7 @@ class LayerProperty {
    *  Called when the property is invalidated. This method will notify the layer that the content
    *  of the layer should be invalidated.
    */
-  void invalidateContent();
+  void invalidateContent(const char* reason = "property");
 
   /**
    *  Called when the property is invalidated. This method will notify the layer that the

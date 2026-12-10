@@ -53,7 +53,7 @@ void ShapeLayer::setPath(Path path) {
     return;
   }
   _shape = Shape::MakeFrom(std::move(path));
-  invalidateContent();
+  invalidateContent("shapePath");
 }
 
 void ShapeLayer::setShape(std::shared_ptr<Shape> value) {
@@ -61,7 +61,7 @@ void ShapeLayer::setShape(std::shared_ptr<Shape> value) {
     return;
   }
   _shape = std::move(value);
-  invalidateContent();
+  invalidateContent("shape");
 }
 
 void ShapeLayer::setFillStyles(std::vector<std::shared_ptr<ShapeStyle>> fills) {
@@ -70,7 +70,7 @@ void ShapeLayer::setFillStyles(std::vector<std::shared_ptr<ShapeStyle>> fills) {
     return;
   }
   _fillStyles = std::move(fills);
-  invalidateContent();
+  invalidateContent("shapeFills");
 }
 
 void ShapeLayer::removeFillStyles() {
@@ -103,7 +103,7 @@ void ShapeLayer::setStrokeStyles(std::vector<std::shared_ptr<ShapeStyle>> stroke
     return;
   }
   _strokeStyles = std::move(strokes);
-  invalidateContent();
+  invalidateContent("shapeStrokes");
 }
 
 void ShapeLayer::removeStrokeStyles() {

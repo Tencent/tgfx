@@ -28,7 +28,7 @@ void ImageLayer::setSampling(const SamplingOptions& value) {
     return;
   }
   _sampling = value;
-  invalidateContent();
+  invalidateContent("imageSampling");
 }
 
 void ImageLayer::setImage(std::shared_ptr<Image> value) {
@@ -36,7 +36,7 @@ void ImageLayer::setImage(std::shared_ptr<Image> value) {
     return;
   }
   _image = std::move(value);
-  invalidateContent();
+  invalidateContent("image");
 }
 
 void ImageLayer::onUpdateContent(LayerRecorder* recorder) {

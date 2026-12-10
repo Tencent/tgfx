@@ -41,7 +41,7 @@ void ImagePattern::setMatrix(const Matrix& matrix) {
     return;
   }
   _matrix = matrix;
-  invalidateContent();
+  invalidateContent("patternMatrix");
 }
 
 void ImagePattern::setImage(std::shared_ptr<Image> image) {
@@ -49,7 +49,7 @@ void ImagePattern::setImage(std::shared_ptr<Image> image) {
     return;
   }
   _image = std::move(image);
-  invalidateContent();
+  invalidateContent("patternImage");
 }
 
 void ImagePattern::setTileModeX(TileMode tileModeX) {
@@ -73,7 +73,7 @@ void ImagePattern::setSamplingOptions(const SamplingOptions& sampling) {
     return;
   }
   _sampling = sampling;
-  invalidateContent();
+  invalidateContent("patternSampling");
 }
 
 void ImagePattern::setScaleMode(ScaleMode mode) {
@@ -81,7 +81,7 @@ void ImagePattern::setScaleMode(ScaleMode mode) {
     return;
   }
   _scaleMode = mode;
-  invalidateContent();
+  invalidateContent("patternScaleMode");
 }
 
 std::shared_ptr<Shader> ImagePattern::getShader() const {

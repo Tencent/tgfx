@@ -575,7 +575,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
    * Marks the layer's contents as changed and in need of an update. This will trigger a call to
    * onUpdateContent() to update the layer's contents.
    */
-  void invalidateContent();
+  void invalidateContent(const char* reason = "other");
 
   /**
    * Called when the layer’s contents needs to be updated. Subclasses should override this method to

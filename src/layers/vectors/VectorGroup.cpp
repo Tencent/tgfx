@@ -63,7 +63,7 @@ void VectorGroup::setElements(std::vector<std::shared_ptr<VectorElement>> value)
     }
     _elements.push_back(std::move(element));
   }
-  invalidateContent();
+  invalidateContent("vectorGroup");
 }
 
 void VectorGroup::attachToLayer(Layer* layer) {
