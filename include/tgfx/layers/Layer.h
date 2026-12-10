@@ -24,6 +24,7 @@
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/Size.h"
 #include "tgfx/layers/LayerMaskType.h"
 #include "tgfx/layers/LayerRecorder.h"
 #include "tgfx/layers/LayerType.h"
@@ -602,6 +603,13 @@ class Layer : public std::enable_shared_from_this<Layer> {
    */
   virtual std::optional<StyledShape> onGetContentShape();
 
+  /**
+   * Returns the logical content size used to anchor procedural filters. Subclasses can override
+   * this when their layout size differs from the rendered content bounds. The base class returns
+   * std::nullopt, which selects the rendered content bounds.
+   */
+  virtual std::optional<Size> onGetFilterContentSize() const;
+
  private:
   /**
    * Marks the layer as needing to be redrawn. Unlike invalidateContent(), this method only marks
@@ -635,7 +643,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   LayerContent* getContent();
 
-  Rect mapContentBoundsToImage(float scale, const Rect& imageBounds);
+  Rect getScaledContentBounds(float scale);
 
   Rect mapOutputBoundsToInput(const Rect& srcRect, float contentScale);
 
@@ -710,6 +718,10 @@ class Layer : public std::enable_shared_from_this<Layer> {
   std::shared_ptr<GeometryInputSource> getGeometrySource(const DrawArgs& args, float contentScale);
 
   bool hasValidMask() const;
+
+  bool canCullByRenderBounds() const;
+
+  void clearRenderBounds();
 
   // `alpha` is the alpha that reaches this layer from its ancestors. It keeps accumulating through
   // an offscreen boundary on purpose: the subtree drawn offscreen composites with the group alpha

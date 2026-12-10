@@ -973,7 +973,7 @@ TGFX_TEST(PathTest, AccumulatedUnionKeepsDisjointPathsConcatenating) {
   Path path = {};
   for (int i = 0; i < 4; i++) {
     Path rect = {};
-    rect.addRect(Rect::MakeXYWH(i * 100.0f, 0.0f, 10.0f, 10.0f));
+    rect.addRect(Rect::MakeXYWH(static_cast<float>(i) * 100.0f, 0.0f, 10.0f, 10.0f));
     ASSERT_TRUE(PathRef::AccumulateUnion(path, rect));
   }
   EXPECT_EQ(path.getFillType(), PathFillType::Winding);
@@ -1030,7 +1030,7 @@ TGFX_TEST(PathTest, AccumulatedUnionSkipsZeroAreaSources) {
         EXPECT_EQ(PathRef::GetUniqueKey(path), key);
         EXPECT_EQ(path.getFillType(), PathFillType::Winding);
         EXPECT_EQ(CountMoveVerbs(path), index + 1);
-        EXPECT_TRUE(path.contains(index * 100 + 5, 5));
+        EXPECT_TRUE(path.contains(static_cast<float>(index * 100 + 5), 5.0f));
       }
       EXPECT_TRUE(source.isSame(sourceBefore));
       EXPECT_EQ(source, sourceBefore);
@@ -1075,7 +1075,7 @@ TGFX_TEST(PathTest, AccumulatedUnionReplacesZeroAreaDestinations) {
           ASSERT_TRUE(PathRef::AccumulateUnion(path, rect));
           EXPECT_EQ(path.getFillType(), sourceFillType);
           EXPECT_EQ(CountMoveVerbs(path), index + 1);
-          EXPECT_TRUE(path.contains(index * 100 + 5, 5));
+          EXPECT_TRUE(path.contains(static_cast<float>(index * 100 + 5), 5.0f));
         }
         EXPECT_TRUE(source.isSame(sourceBefore));
         EXPECT_EQ(source, sourceBefore);

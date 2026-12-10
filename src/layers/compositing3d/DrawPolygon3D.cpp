@@ -60,9 +60,8 @@ static void CollectSplitPoints(const std::vector<Vec3>& points, const Vec3& star
 }
 
 DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                             int depth, int sequenceIndex, float alpha, bool antiAlias)
-    : _depth(depth), _sequenceIndex(sequenceIndex), _alpha(alpha), _antiAlias(antiAlias),
-      _layer(layer), _localBounds(localBounds), _matrix(matrix) {
+                             int depth, int sequenceIndex)
+    : _depth(depth), _sequenceIndex(sequenceIndex), _layer(layer), _localBounds(localBounds) {
   Vec3 corners[4] = {
       Vec3(localBounds.left, localBounds.top, 0.0f),
       Vec3(localBounds.right, localBounds.top, 0.0f),
@@ -76,15 +75,33 @@ DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix
     _points.push_back(matrix.mapPoint(corner));
   }
 
+  updateScreenBounds();
   constructNormal();
 }
 
-DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                             std::vector<Vec3> points, const Vec3& normal, int depth,
-                             int sequenceIndex, float alpha, bool antiAlias)
+DrawPolygon3D::DrawPolygon3D(Layer* layer, const Rect& localBounds, std::vector<Vec3> points,
+                             const Vec3& normal, int depth, int sequenceIndex)
     : _points(std::move(points)), _normal(normal), _depth(depth), _sequenceIndex(sequenceIndex),
-      _isSplit(true), _alpha(alpha), _antiAlias(antiAlias), _layer(layer),
-      _localBounds(localBounds), _matrix(matrix) {
+      _isSplit(true), _layer(layer), _localBounds(localBounds) {
+  updateScreenBounds();
+}
+
+void DrawPolygon3D::updateScreenBounds() {
+  if (_points.empty()) {
+    _screenBounds.setEmpty();
+    return;
+  }
+  auto left = _points.front().x;
+  auto top = _points.front().y;
+  auto right = left;
+  auto bottom = top;
+  for (const auto& point : _points) {
+    left = std::min(left, point.x);
+    top = std::min(top, point.y);
+    right = std::max(right, point.x);
+    bottom = std::max(bottom, point.y);
+  }
+  _screenBounds = Rect::MakeLTRB(left, top, right, bottom);
 }
 
 // Computes the normal by averaging cross products of opposite vertex pairs from the first vertex.
@@ -198,13 +215,11 @@ void DrawPolygon3D::splitAnother(std::unique_ptr<DrawPolygon3D> polygon,
                      frontBegin, &backPoints);
 
   *front = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
-                        std::move(frontPoints), polygon->_normal, polygon->_depth,
-                        polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, std::move(frontPoints),
+                        polygon->_normal, polygon->_depth, polygon->_sequenceIndex));
   *back = std::unique_ptr<DrawPolygon3D>(
-      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, polygon->_matrix,
-                        std::move(backPoints), polygon->_normal, polygon->_depth,
-                        polygon->_sequenceIndex, polygon->_alpha, polygon->_antiAlias));
+      new DrawPolygon3D(polygon->_layer, polygon->_localBounds, std::move(backPoints),
+                        polygon->_normal, polygon->_depth, polygon->_sequenceIndex));
 
   DEBUG_ASSERT((*front)->_points.size() >= 3);
   DEBUG_ASSERT((*back)->_points.size() >= 3);
@@ -214,15 +229,16 @@ bool DrawPolygon3D::isFacingPositiveZ() const {
   return _normal.z > 0.0f;
 }
 
-std::vector<Quad> DrawPolygon3D::toQuads() const {
+std::vector<Quad> DrawPolygon3D::toQuads(const std::vector<Vec3>& points,
+                                         const Matrix3D& matrix) const {
   std::vector<Quad> quads;
-  size_t n = _points.size();
+  size_t n = points.size();
   if (n < 3) {
     DEBUG_ASSERT(false);
     return quads;
   }
   Matrix3D inverseMatrix;
-  if (!_matrix.invert(&inverseMatrix)) {
+  if (!matrix.invert(&inverseMatrix)) {
     DEBUG_ASSERT(false);
     return quads;
   }
@@ -230,7 +246,7 @@ std::vector<Quad> DrawPolygon3D::toQuads() const {
   // Project all 3D points to 2D local space
   std::vector<Point> localPoints;
   localPoints.reserve(n);
-  for (const auto& point : _points) {
+  for (const auto& point : points) {
     localPoints.push_back(ProjectPoint(inverseMatrix, point));
   }
 
@@ -256,14 +272,6 @@ std::vector<Quad> DrawPolygon3D::toQuads() const {
                                      localPoints[n - 1]));
   }
   return quads;
-}
-
-float DrawPolygon3D::rasterAlpha() const {
-  return (_layer != nullptr && _layer->allowsGroupOpacity()) ? 1.0f : _alpha;
-}
-
-float DrawPolygon3D::compositeAlpha() const {
-  return (_layer != nullptr && _layer->allowsGroupOpacity()) ? _alpha : 1.0f;
 }
 
 }  // namespace tgfx
