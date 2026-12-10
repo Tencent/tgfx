@@ -1553,7 +1553,9 @@ SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr
     // Building a cache would overrun the budget further; another size draws the subtree blurrier
     // or sharper for now, and the tile is rasterized again in a later frame.
     if (auto nearest = subtreeCache->findNearest(args.context, longEdge)) {
-      args.tileBudget->borrowedCache = true;
+      if (args.borrowedSubtreeCache != nullptr) {
+        *args.borrowedSubtreeCache = true;
+      }
       *longEdgePtr = nearest;
       return subtreeCache.get();
     }

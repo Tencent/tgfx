@@ -424,6 +424,8 @@ class DisplayList {
   std::vector<DeferredPatch> deferredPatches = {};
   // The budget of the tiles being rasterized this frame; null when the frame draws none.
   mutable TileBudget* tileBudget = nullptr;
+  // Points at the flag the layers of the frame report a borrowed subtree cache through.
+  bool* borrowedSubtreeCache = nullptr;
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
   std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
