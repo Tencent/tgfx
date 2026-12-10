@@ -1623,8 +1623,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleOutputOversizeFallsBack){TGFX_PRIVATE
       displayList.getViewMatrix());
   ASSERT_TRUE(snapshots != nullptr);
   displayList.drawRootLayer(surface.get(), Rect::MakeWH(static_cast<float>(TargetWidth), height),
-                            displayList.getViewMatrix(), true, snapshots.get(), false, true,
-                            nullptr);
+                            displayList.getViewMatrix(), true, snapshots.get(), false);
 
   // Submitting flushes the render tasks this frame queued, so they do not leak into the next test
   // through the shared drawing buffer.

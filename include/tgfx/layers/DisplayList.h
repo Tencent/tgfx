@@ -302,22 +302,6 @@ class DisplayList {
   }
 
   /**
-   * Returns whether a background style reads its backdrop from the tile it is drawn into. When
-   * false, every background style is captured, which is the behavior without tile backdrop reads.
-   * The default value is true.
-   */
-  bool readTileBackdrop() const {
-    return _readTileBackdrop;
-  }
-
-  /**
-   * Sets whether a background style reads its backdrop from the tile it is drawn into.
-   */
-  void setReadTileBackdrop(bool value) {
-    _readTileBackdrop = value;
-  }
-
-  /**
    * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
    * Zero means no limit. The default value is 0.
    */
@@ -413,7 +397,6 @@ class DisplayList {
   float _tileTimeBudget = 0.0f;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
-  bool _readTileBackdrop = true;
   bool _hasContentChanged = false;
   bool hasZoomBlurTiles = false;
   int64_t lastZoomScaleInt = 1000;
@@ -441,10 +424,6 @@ class DisplayList {
   // The budget of the tiles being rasterized this frame; null when the frame draws none.
   mutable TileBudget* tileBudget = nullptr;
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
-  // Tiles whose background styles could not read their backdrop from the tile although the pre-pass
-  // predicted they could, keyed by raster scale and cell. They are captured again on the next frame.
-  std::vector<std::tuple<float, int, int>> forceCaptureTiles = {};
-  int64_t forceCaptureZoomScaleInt = 0;
 
   std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
 
@@ -487,19 +466,18 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots, bool snapshotsCover,
+  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
                     int* missingBackdrops = nullptr) const;
 
   /**
-   * Captures the backdrops the given tasks cannot read from their own tiles. A capture serves every
-   * tile of one raster scale, so the tasks must share rasterScale, which is also the scale they are
-   * captured with. Marks in taskSnapshotCover the tasks the capture covers. Returns a map holding
-   * only the rects the layer style sources are recorded against when no task needs a capture.
+   * Captures the backdrops the given tasks draw their background styles from. A capture serves
+   * every tile of one raster scale, so the tasks must share rasterScale, which is also the scale
+   * they are captured with. Returns a map holding only the rects the layer style sources are
+   * recorded against when no task has a background style.
    */
   std::unique_ptr<BackgroundSnapshotMap> captureTaskBackgrounds(
       Surface* surface, const std::vector<DrawTask>& tileTasks,
-      const std::vector<size_t>& taskIndices, float rasterScale,
-      std::vector<bool>* taskSnapshotCover) const;
+      const std::vector<size_t>& taskIndices, float rasterScale) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks, Surface* surface,
                                   float zoomScale, double budgetSeconds, std::vector<bool>* drawn);
@@ -541,8 +519,8 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, BackgroundSnapshotMap* snapshots, bool readTileBackdrop,
-                     bool snapshotsCover, int* missingBackdrops) const;
+                     bool autoClear, BackgroundSnapshotMap* snapshots, bool tilePass,
+                     int* missingBackdrops = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
@@ -575,19 +553,13 @@ class DisplayList {
       const std::vector<Rect>& styleSourceRects = {}) const;
 
   /**
-   * Returns true if any background style of the tile cannot read its backdrop from the tile, and
-   * collects the areas those styles sample in the tile's raster grid.
+   * Collects the areas the background styles of the tile sample, in the tile's raster grid. A
+   * capture covers only those instead of the whole tile.
    */
-  bool collectMissingBackdrops(const DrawTask& task, std::vector<Rect>* missingRects) const;
+  bool collectBackdropRects(const DrawTask& task, std::vector<Rect>* styleRects) const;
 
-  void collectMissingBackdrops(Layer* layer, const Rect& globalRect, float parentAlpha, float scale,
-                               bool offscreen, std::vector<Rect>* drawnBounds,
-                               std::vector<Rect>* missingRects,
-                               std::vector<Rect>* styleRects) const;
-
-  bool isForceCaptured(const DrawTask& task) const;
-
-  void updateForceCapture(const DrawTask& task, bool skippedStyles);
+  void collectBackdropRects(Layer* layer, const Rect& globalRect, float parentAlpha, float scale,
+                            bool offscreen, std::vector<Rect>* styleRects) const;
 
   std::vector<Rect> makeStyleSourceRects(const std::vector<Rect>& renderRects,
                                          const Matrix& viewMatrix) const;
