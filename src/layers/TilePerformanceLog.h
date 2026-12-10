@@ -119,10 +119,11 @@ class TilePerformanceLog {
    * @param readTileBackdrop true when the tile read its backdrops from its own pixels.
    * @param draws the draw calls the tile recorded.
    * @param atlasIndex the index of the tile atlas surface the tile was drawn into.
+   * @param origin how the slot was obtained: 0 recycled, 1 evicted, 2 created for this frame.
    */
   static void LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
                       uint32_t rtSwitches, double captureMs, bool base, bool readTileBackdrop,
-                      uint64_t draws, int atlasIndex);
+                      uint64_t draws, int atlasIndex, int origin);
 
   /**
    * Appends a [TileAtlas] line whenever the tiled renderer allocates a new tile atlas surface, so a
@@ -199,6 +200,13 @@ class TilePerformanceLog {
    * @param count the number of tiles handed out by the eviction.
    */
   static void CountEvicted(int count);
+
+  /**
+   * Counts the tiles the frame took from atlas slots created for it, so a slow tile can be told
+   * apart from one that reused a slot of an earlier frame.
+   * @param count the number of slots created for the frame.
+   */
+  static void CountFresh(int count);
 
   /**
    * Appends a [TileInvalidate] line when the dirty regions of the frame reached the tile pool, so

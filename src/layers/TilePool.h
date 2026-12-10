@@ -59,6 +59,11 @@ class Tile {
    * driver had in it.
    */
   bool rasterized = false;
+  /**
+   * Temporary probe: how the slot of this tile was obtained for the frame that rasterizes it, 0 for
+   * a slot recycled from an earlier frame, 1 for an evicted tile and 2 for a slot created now.
+   */
+  int debugOrigin = 0;
 
   /**
    * Returns the source rectangle of the tile in the atlas.

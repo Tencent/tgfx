@@ -54,6 +54,7 @@ struct FrameCounters {
   int dropped = 0;
   int readTiles = 0;
   int evicted = 0;
+  int fresh = 0;
   int drawnByLevel[MAX_LEVEL_SLOTS] = {};
 };
 
@@ -188,6 +189,17 @@ void TilePerformanceLog::CountEvicted(int count) {
   frame.evicted += count;
 }
 
+void TilePerformanceLog::CountFresh(int count) {
+  if (!TILE_PERF_LOG_ENABLED || count <= 0) {
+    return;
+  }
+  auto& frame = CurrentFrame();
+  if (!frame.active) {
+    return;
+  }
+  frame.fresh += count;
+}
+
 void TilePerformanceLog::LogInvalidate(float zoomScale, bool cameraMoved, int dirtyRects,
                                        float dirtyWidth, float dirtyHeight, bool currentCovers,
                                        int baseLevel, int levelCount, const int* patched,
@@ -256,7 +268,8 @@ void TilePerformanceLog::LogImageUpdate(const char* name, int oldWidth, int oldH
 
 void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, int tileY, double ms,
                                  uint32_t rtSwitches, double captureMs, bool base,
-                                 bool readTileBackdrop, uint64_t draws, int atlasIndex) {
+                                 bool readTileBackdrop, uint64_t draws, int atlasIndex,
+                                 int origin) {
   if (!TILE_PERF_LOG_ENABLED) {
     return;
   }
@@ -267,10 +280,10 @@ void TilePerformanceLog::LogTask(int treeLevel, float rasterScale, int tileX, in
   LOGI(
       "[TilePerfTile] f=%llu lvl=%d scale=%.4f tile=%d,%d ms=%.2f rt=%u draw=%llu atlas=%d "
       "cap=%.2f "
-      "base=%d read=%d",
+      "base=%d read=%d origin=%d",
       static_cast<unsigned long long>(frame.index), treeLevel, static_cast<double>(rasterScale),
       tileX, tileY, ms, rtSwitches, static_cast<unsigned long long>(draws), atlasIndex, captureMs,
-      base ? 1 : 0, readTileBackdrop ? 1 : 0);
+      base ? 1 : 0, readTileBackdrop ? 1 : 0, origin);
 }
 
 void TilePerformanceLog::LogAtlas(int index, int width, int height, int tiles) {
@@ -390,15 +403,16 @@ void TilePerformanceLog::EndFrame(const TilePerfFrameInfo& info) {
   LOGI(
       "[TilePerf] f=%llu t=%lld zoom=%.4f mode=%d surf=%dx%d tile=%d budget=%d lim=%.4f/%d "
       "rt=%u/%d starve=%d | tasks=%d req=%d reqB=%d reqG=%d reqT=%d grid=%d/%d base=%d/%d "
-      "tree=%d/%d drop=%d read=%d pool=%d/%d evict=%d lvl=%s | ms cap=%.2f tiles=%.2f total=%.2f",
+      "tree=%d/%d drop=%d read=%d pool=%d/%d evict=%d new=%d lvl=%s | ms cap=%.2f tiles=%.2f "
+      "total=%.2f",
       static_cast<unsigned long long>(frame.index), static_cast<long long>(timestamp),
       static_cast<double>(info.zoomScale), info.updateMode, info.surfaceWidth, info.surfaceHeight,
       info.tileSize, info.budgetEnabled ? 1 : 0, static_cast<double>(info.budgetTimeMs),
       info.budgetRTSwitches, info.rtSwitches, info.budgetRTSwitches, info.starveFrames, tasks,
       frame.required, frame.reqBase, frame.reqGrid, frame.reqTree, frame.gridDrawn,
       frame.gridPicked, frame.baseDrawn, frame.basePicked, frame.treeDrawn, frame.treePicked,
-      frame.dropped, frame.readTiles, info.poolSize, info.poolCapacity, frame.evicted, levels,
-      info.captureMs, info.tilesMs, totalMs);
+      frame.dropped, frame.readTiles, info.poolSize, info.poolCapacity, frame.evicted, frame.fresh,
+      levels, info.captureMs, info.tilesMs, totalMs);
   frame.active = false;
 }
 
