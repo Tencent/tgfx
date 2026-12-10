@@ -500,6 +500,13 @@ class DisplayList {
   void deferTileTasks(const std::vector<DrawTask>& tileTasks, const std::vector<bool>& drawn);
 
   /**
+   * Queues a patch for the given tile, unless one is queued already. A tile is queued at most once
+   * per frame: taking it back then yields one task, so a tile the budget keeps missing cannot pile
+   * up duplicate tasks.
+   */
+  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale);
+
+  /**
    * Appends the patches deferred earlier to tileTasks, dropping the ones whose tiles the pool no
    * longer holds.
    */
