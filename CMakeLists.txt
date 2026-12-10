@@ -48,6 +48,10 @@ option(TGFX_USE_ANGLE "Enable building with the ANGLE library" OFF)
 option(TGFX_USE_VULKAN "Use Vulkan as the GPU backend" OFF)
 option(TGFX_USE_TEXT_GAMMA_CORRECTION "Enable gamma correction when rendering text" OFF)
 option(TGFX_BUILD_WEBGPU_BUNDLE "Generate the WebGPU shader bundle in native builds" OFF)
+# The host sub-build that produces shader_build_tool configures this tree only to build that tool.
+# The tool links no GPU backend, so the sub-build turns every backend off and needs this switch to
+# pass the "at least one backend" requirement below.
+option(TGFX_HOST_SHADER_TOOL_ONLY "Configure this tree only to build the build-time shader tool" OFF)
 
 # EMSCRIPTEN_PTHREADS can be set by vendor tools for building the wasm-mt architecture.
 if (NOT WEB OR EMSCRIPTEN_PTHREADS)
@@ -183,7 +187,9 @@ else ()
 endif ()
 
 if (NOT TGFX_USE_METAL AND NOT TGFX_USE_OPENGL AND NOT TGFX_USE_VULKAN AND NOT TGFX_USE_D3D12 AND NOT TGFX_USE_WEBGPU)
-    message(FATAL_ERROR "At least one GPU backend (TGFX_USE_METAL, TGFX_USE_OPENGL, TGFX_USE_VULKAN, TGFX_USE_D3D12, or TGFX_USE_WEBGPU) must be enabled.")
+    if (NOT TGFX_HOST_SHADER_TOOL_ONLY)
+        message(FATAL_ERROR "At least one GPU backend (TGFX_USE_METAL, TGFX_USE_OPENGL, TGFX_USE_VULKAN, TGFX_USE_D3D12, or TGFX_USE_WEBGPU) must be enabled.")
+    endif ()
 endif ()
 
 message("TGFX_VERSION: ${TGFX_VERSION}")
@@ -1029,18 +1035,34 @@ endif ()
           set(TGFX_SHADER_TOOL_COMMAND
                   "${TGFX_HOST_TOOL_DIR}/shader_build_tool${CMAKE_HOST_EXECUTABLE_SUFFIX}")
           set(TGFX_HOST_GENERATOR "${CMAKE_GENERATOR}")
+          set(TGFX_HOST_CMAKE_ARGS
+                  -DCMAKE_BUILD_TYPE=Release
+                  -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+                  -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
+                  # The sub-build exists only to build shader_build_tool, and the tool links no GPU
+                  # backend: every backend stays off so the host needs no EGL/GLESv2, Vulkan, Metal
+                  # or D3D12 libraries. QT/SwiftShader/ANGLE are off as well because any of them
+                  # switches OpenGL back on. The tool's own dependencies (shaderc, SPIRV-Cross,
+                  # tint) still build for the host.
+                  -DTGFX_HOST_SHADER_TOOL_ONLY=ON
+                  -DTGFX_USE_OPENGL=OFF -DTGFX_USE_METAL=OFF -DTGFX_USE_VULKAN=OFF
+                  -DTGFX_USE_D3D12=OFF -DTGFX_USE_WEBGPU=OFF
+                  -DTGFX_USE_QT=OFF -DTGFX_USE_SWIFTSHADER=OFF -DTGFX_USE_ANGLE=OFF
+                  -DTGFX_BUILD_TESTS=OFF -DTGFX_BUILD_LAYERS=OFF
+                  -DTGFX_BUILD_SVG=OFF -DTGFX_BUILD_PDF=OFF)
           if (TGFX_HOST_GENERATOR MATCHES "Xcode")
               # An Xcode project would build for the target SDK; the tool needs the host's.
               set(TGFX_HOST_GENERATOR "Unix Makefiles")
+          else ()
+              # The outer make program belongs to the outer generator. A replaced generator has to
+              # find its own: handing xcodebuild to a Makefiles build fails the compiler check.
+              list(APPEND TGFX_HOST_CMAKE_ARGS -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
           endif ()
           ExternalProject_Add(tgfx_host_shader_tool
                   SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
                   BINARY_DIR "${TGFX_HOST_TOOL_DIR}"
                   CMAKE_GENERATOR "${TGFX_HOST_GENERATOR}"
-                  CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
-                          -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-                          -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
-                          -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
+                  CMAKE_ARGS ${TGFX_HOST_CMAKE_ARGS}
                   BUILD_COMMAND ${CMAKE_COMMAND} --build "${TGFX_HOST_TOOL_DIR}"
                           --target shader_build_tool --config Release
                   INSTALL_COMMAND ""
