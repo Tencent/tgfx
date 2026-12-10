@@ -38,7 +38,8 @@ class D3D12Semaphore;
  *
  * Pending state held here:
  *   - pendingUploads: staging UPLOAD buffers from writeTexture(), consumed by submit().
- *   - pendingSignal/WaitSemaphore: from insertSemaphore()/waitSemaphore(), consumed by submit().
+ *   - pendingSignalSemaphores/pendingWaitSemaphores: from insertSemaphore()/waitSemaphore(),
+ *     consumed by submit(). All pending signal semaphores are encoded into the next submission.
  */
 class D3D12CommandQueue : public CommandQueue {
  public:
@@ -72,6 +73,8 @@ class D3D12CommandQueue : public CommandQueue {
   std::chrono::steady_clock::time_point completedFrameTime() const override;
 
  private:
+  bool signalSucceeded(const Semaphore* semaphore) const override;
+
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
                                     std::function<void()> callback) override;
 
@@ -105,7 +108,7 @@ class D3D12CommandQueue : public CommandQueue {
   };
   std::vector<UploadFootprint> pendingFootprints;
 
-  std::shared_ptr<D3D12Semaphore> pendingSignalSemaphore;
+  std::vector<std::shared_ptr<D3D12Semaphore>> pendingSignalSemaphores;
   std::vector<std::shared_ptr<D3D12Semaphore>> pendingWaitSemaphores;
 
   // Waits on the GPU frame fence without blocking the context thread.

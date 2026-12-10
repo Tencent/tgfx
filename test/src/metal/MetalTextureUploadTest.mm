@@ -508,7 +508,8 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, EncoderAndSemaphoreFlushUploads) {
   auto observedSignal = MetalSemaphore::MakeFrom(gpu, signalEvent, 0);
   [signalEvent release];
   ASSERT_TRUE(observedSignal != nullptr);
-  queue->pendingSignalSemaphore = observedSignal;
+  queue->pendingSignalSemaphores.clear();
+  queue->pendingSignalSemaphores.push_back(observedSignal);
 
   auto buffer = gpu->createBuffer(256, GPUBufferUsage::READBACK);
   auto encoder = gpu->createCommandEncoder();
@@ -518,7 +519,7 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, EncoderAndSemaphoreFlushUploads) {
   encoder->copyTextureToBuffer(texture, Rect::MakeWH(1, 1), buffer, 0, 256);
   queue->submit(encoder->finish());
   EXPECT_TRUE(queue->pendingUploadCommandBuffer == nil);
-  EXPECT_TRUE(queue->pendingSignalSemaphore == nullptr);
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
 
   auto submitted = queue->lastSubmittedCommandBuffer;
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -532,6 +533,67 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, EncoderAndSemaphoreFlushUploads) {
   EXPECT_GT(signalEvent.signaledValue, 0u);
   EXPECT_EQ(signalEvent.signaledValue, observedSignal->signalValue());
   EXPECT_TRUE(BufferPixelMatches(buffer, pixel));
+}
+
+TGFX_TEST(MetalTextureUploadTest, MultiplePendingSignalsAreAllSignaled) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  queue->waitUntilCompleted();
+  auto first = std::static_pointer_cast<MetalSemaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<MetalSemaphore>(queue->insertSemaphore());
+  ASSERT_TRUE(first != nullptr);
+  ASSERT_TRUE(second != nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(encoder != nullptr);
+  auto commands = encoder->finish();
+  ASSERT_TRUE(commands != nullptr);
+  EXPECT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  EXPECT_EQ(first->signalValue(), 1u);
+  EXPECT_EQ(second->signalValue(), 1u);
+}
+
+TGFX_TEST(MetalTextureUploadTest, PendingSignalEventsReachGPU) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  queue->waitUntilCompleted();
+  TextureUploadGate gate(queue);
+  ASSERT_TRUE(gate.isValid());
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  @autoreleasepool {
+    auto firstEvent = [[gpu->device() newSharedEvent] autorelease];
+    auto secondEvent = [[gpu->device() newSharedEvent] autorelease];
+    ASSERT_NE(firstEvent, nil);
+    ASSERT_NE(secondEvent, nil);
+    auto first = MetalSemaphore::MakeFrom(gpu, firstEvent, 0);
+    auto second = MetalSemaphore::MakeFrom(gpu, secondEvent, 0);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    std::weak_ptr<MetalSemaphore> firstReference = first;
+    std::weak_ptr<MetalSemaphore> secondReference = second;
+    queue->pendingSignalSemaphores.push_back(std::move(first));
+    queue->pendingSignalSemaphores.push_back(std::move(second));
+    EXPECT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+    EXPECT_TRUE(gate.isClosed());
+    EXPECT_FALSE(firstReference.expired());
+    EXPECT_FALSE(secondReference.expired());
+    EXPECT_EQ(firstEvent.signaledValue, 0u);
+    EXPECT_EQ(secondEvent.signaledValue, 0u);
+
+    gate.release();
+    queue->waitUntilCompleted();
+    EXPECT_EQ(firstEvent.signaledValue, 1u);
+    EXPECT_EQ(secondEvent.signaledValue, 1u);
+  }
 }
 
 TGFX_TEST_PRIVATE(MetalTextureUploadTest, LateSemaphoreWaitPrecedesRecordedCommands) {
@@ -820,7 +882,7 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, RecordingsPreserveUploadOrder) {
   context->submit(std::move(secondRecording));
   EXPECT_TRUE(gate.isClosed());
   EXPECT_TRUE(queue->pendingWaitSemaphores.empty());
-  EXPECT_TRUE(queue->pendingSignalSemaphore == nullptr);
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
   ASSERT_EQ(queue->uploadSubmissions.size(), 2u);
   gate.release();
   context->submit(std::move(firstRecording), true);

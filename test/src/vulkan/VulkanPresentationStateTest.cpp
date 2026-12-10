@@ -280,6 +280,70 @@ TGFX_TEST(VulkanPresentationStateTest, RejectedSubmissionNotifiesCallbackOnce) {
   EXPECT_EQ(calls->load(), 1);
 }
 
+TGFX_TEST(VulkanPresentationStateTest, PendingSignalsAreDiscardedOnFailedSubmission) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = static_cast<VulkanCommandQueue*>(gpu->queue());
+  if (!gpu->extensions().timelineSemaphore || vkGetSemaphoreCounterValueKHR == nullptr) {
+    GTEST_SKIP() << "Timeline semaphore queries not available";
+  }
+  queue->waitUntilCompleted();
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  auto first = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  if (first == nullptr || second == nullptr) {
+    queue->submit(nullptr);
+    FAIL() << "Could not insert two timeline semaphores";
+  }
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  auto queueSubmit = vkQueueSubmit;
+  vkQueueSubmit = RejectSubmit;
+  auto result =
+      queue->submitWithCompletion(std::move(commands), CountVulkanRecordingCallbacks{calls});
+  vkQueueSubmit = queueSubmit;
+  EXPECT_EQ(result, CommandQueue::SubmitResult::Failed);
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
+  EXPECT_EQ(calls->load(), 1);
+  EXPECT_EQ(first->signalValue(), 0u);
+  EXPECT_EQ(second->signalValue(), 0u);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, MultiplePendingSignalsAreAllSubmitted) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = gpu->queue();
+  if (!gpu->extensions().timelineSemaphore || vkGetSemaphoreCounterValueKHR == nullptr) {
+    GTEST_SKIP() << "Timeline semaphore queries not available";
+  }
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  auto first = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  if (first == nullptr || second == nullptr) {
+    queue->submit(nullptr);
+    FAIL() << "Could not insert two timeline semaphores";
+  }
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  uint64_t firstValue = 0;
+  uint64_t secondValue = 0;
+  ASSERT_EQ(vkGetSemaphoreCounterValueKHR(gpu->device(), first->vulkanSemaphore(), &firstValue),
+            VK_SUCCESS);
+  ASSERT_EQ(vkGetSemaphoreCounterValueKHR(gpu->device(), second->vulkanSemaphore(), &secondValue),
+            VK_SUCCESS);
+  EXPECT_EQ(firstValue, 1u);
+  EXPECT_EQ(secondValue, 1u);
+}
+
 namespace {
 struct VulkanShutdownHooks {
   VulkanShutdownHooks(VulkanGPU* gpu, const std::atomic<int>& calls)
