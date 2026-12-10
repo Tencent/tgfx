@@ -941,7 +941,9 @@ TGFX_TEST(PathTest, SmoothRRect) {
   EXPECT_FLOAT_EQ(rRect.smoothness(), 0.5f);
   Path path = {};
   path.addRRect(rRect);
-  EXPECT_FALSE(path.isRRect(nullptr));
+  RRect identifiedRRect = {};
+  ASSERT_TRUE(path.isRRect(&identifiedRRect));
+  EXPECT_EQ(identifiedRRect, rRect);
   EXPECT_FALSE(path.isOval());
   const std::vector<ExpectedSegment> expected = {
       {PathVerb::Move, {{30, 0}}},
@@ -989,6 +991,9 @@ TGFX_TEST(PathTest, SmoothRRect) {
   };
   EXPECT_EQ(fullPath.countVerbs(), static_cast<int>(fullExpected.size()));
   ExpectLeadingSegments(fullPath, fullExpected);
+  RRect identifiedFullRRect = {};
+  ASSERT_TRUE(fullPath.isRRect(&identifiedFullRRect));
+  EXPECT_EQ(identifiedFullRRect, fullRRect);
 
   // Case 3: A forward contour from an odd startIndex.
   Path forwardPath = {};
@@ -998,6 +1003,9 @@ TGFX_TEST(PathTest, SmoothRRect) {
       {PathVerb::Cubic, {{200, 89.659f}, {200, 91.989f}, {198.478f, 93.827f}}},
   };
   ExpectLeadingSegments(forwardPath, forwardExpected);
+  RRect identifiedForwardRRect = {};
+  ASSERT_TRUE(forwardPath.isRRect(&identifiedForwardRRect));
+  EXPECT_EQ(identifiedForwardRRect, rRect);
 
   // Case 4: A reversed contour from an even startIndex.
   Path reversedPath = {};
@@ -1007,6 +1015,44 @@ TGFX_TEST(PathTest, SmoothRRect) {
       {PathVerb::Cubic, {{200, 31.022f}, {200, 24.033f}, {197.716f, 18.519f}}},
   };
   ExpectLeadingSegments(reversedPath, reversedExpected);
+  RRect identifiedReversedRRect = {};
+  ASSERT_TRUE(reversedPath.isRRect(&identifiedReversedRRect));
+  EXPECT_EQ(identifiedReversedRRect, rRect);
+
+  // Case 5: An axis-aligned transform preserves the smoothed RRect.
+  auto transformedPath = path;
+  transformedPath.transform(Matrix::MakeScale(2.0f, 3.0f));
+  auto expectedRRect = rRect;
+  expectedRRect.scale(2.0f, 3.0f);
+  RRect transformedRRect = {};
+  ASSERT_TRUE(transformedPath.isRRect(&transformedRRect));
+  EXPECT_EQ(transformedRRect, expectedRRect);
+
+  // Case 6: A non-axis-aligned transform clears the smoothed RRect metadata.
+  auto rotatedPath = path;
+  rotatedPath.transform(Matrix::MakeRotate(45.0f));
+  EXPECT_FALSE(rotatedPath.isRRect(nullptr));
+
+  // Case 7: Editing a copy clears its metadata without affecting the source path.
+  auto editedPath = path;
+  editedPath.moveTo(0, 0);
+  EXPECT_FALSE(editedPath.isRRect(nullptr));
+  ASSERT_TRUE(path.isRRect(&identifiedRRect));
+  EXPECT_EQ(identifiedRRect, rRect);
+
+  // Case 8: Appending to an empty path preserves the RRect type and smoothness.
+  Path appendedPath = {};
+  EXPECT_TRUE(appendedPath.addPath(path));
+  RRect appendedRRect = {};
+  ASSERT_TRUE(appendedPath.isRRect(&appendedRRect));
+  EXPECT_EQ(appendedRRect, rRect);
+
+  // Case 9: Changing the fill type preserves the geometric identity.
+  auto fillTypePath = path;
+  fillTypePath.setFillType(PathFillType::EvenOdd);
+  RRect fillTypeRRect = {};
+  ASSERT_TRUE(fillTypePath.isRRect(&fillTypeRRect));
+  EXPECT_EQ(fillTypeRRect, rRect);
 }
 
 }  // namespace tgfx

@@ -200,15 +200,29 @@ returnType + circleCornerFunc + R"((highp vec2 q, highp float radius, highp vec4
     )";
     // clang-format on
   } else {
-    // An antialiased fill only needs accurate distances within the antialiasing ramp. The Sampson
-    // distance is cheaper and approaches the true distance near the ellipse, so it stays accurate
-    // enough there.
-    const auto& arcFunc =
-        nonAAFill ? baseFunctions.ellipseImplicit() : baseFunctions.ellipseSampsonDist();
+    // S2 may contain interior points outside the ellipse, where the Sampson distance and implicit
+    // value have the wrong sign.
     // clang-format off
-    ellipseArcCode = R"(
-    return )" + arcFunc + R"((q - radii, radii);
+    if (!antiAlias) {
+      ellipseArcCode = R"(
+    if (q.x <= rx && q.y <= ry) {
+      return )" + baseFunctions.ellipseImplicit() + R"((q - radii, radii);
+    }
+    return -1.0;
     )";
+    } else {
+      // An antialiased fill only needs accurate distances within the antialiasing ramp. The Sampson
+      // distance is cheaper and approaches the true distance near the ellipse, so it stays accurate
+      // enough there.
+      ellipseArcCode = R"(
+    if (q.x <= rx && q.y <= ry) {
+      return )" + baseFunctions.ellipseSampsonDist() + R"((q - radii, radii);
+    }
+    highp vec2 arcCtrl1 = ps + arcCoeffs.z * vec2(-turnCos, turnSin) * radii;
+    highp vec2 arcCtrl2 = pe - arcCoeffs.z * vec2(-turnSin, turnCos) * radii;
+    return )" + baseFunctions.bezierDist() + R"((q, ps, arcCtrl1, arcCtrl2, pe);
+    )";
+    }
     // clang-format on
   }
 

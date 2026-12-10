@@ -105,7 +105,7 @@ struct GlassShapeInfo {
   bool hasPath = false;
 };
 
-// Detects whether the layer's fill surface is a regular shape (RoundedRect or Ellipse) that can
+// Detects whether the layer's fill surface is a regular shape (General RoundedRect or Ellipse) that can
 // use the analytical SDF path. Only fill-only shapes take the analytical path; any stroked
 // content (FillStroke, Stroke) falls back to AlphaMask, which reads the sampled recording's
 // alpha: the layer's geometry painted as a hard mask. Only image shaders keep transparent holes
@@ -129,7 +129,7 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
   info.hasPath = true;
   RRect rRect = {};
   Rect rect = {};
-  if (path.isRRect(&rRect)) {
+  if (path.isRRect(&rRect) && rRect.smoothness() == 0.0f) {
     info.shapeRRect = rRect;
     if (rRect.isOval()) {
       info.type = GlassShapeType::Ellipse;

@@ -64,7 +64,7 @@ RRect SpreadUtils::MakeSpreadRRect(const RRect& rRect, Point distance) {
     }
   }
   RRect result = {};
-  result.setRectRadii(bounds, radii);
+  result.setRectRadii(bounds, radii, rRect.smoothness());
   return result;
 }
 

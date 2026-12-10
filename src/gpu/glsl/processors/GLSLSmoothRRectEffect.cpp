@@ -65,7 +65,7 @@ namespace tgfx {
 static std::pair<std::string, std::string> EmitCornerFunctions(ShaderBuilder* builder) {
   // Antialiased coverage only reads distances within the antialiasing ramp, where this iteration
   // count keeps the measured error subpixel.
-  const auto transitionDistFunc = EmitCubicBezierDistFunction(builder, 2, false);
+  const auto bezierDistFunc = EmitCubicBezierDistFunction(builder, 2, false);
   const auto transitionImplicitFunc = EmitTransitionImplicitFunction(builder);
 
   // Computes the signed distance to the smoothed circular corner, negative inside.
@@ -106,7 +106,7 @@ highp float )" + circleCornerFunc + R"((highp vec2 q, highp float radius, highp 
   highp vec2 b1 = c1 ? vec2(transitionStart - 2.0 * step, 0.0) : vec2(0.0, b2x);
   highp vec2 b2 = c1 ? vec2(b2x, 0.0) : vec2(0.0, transitionStart - 2.0 * step);
   highp vec2 b3 = c1 ? ps : vec2(0.0, transitionStart);
-  return )" + transitionDistFunc + R"((q, b0, b1, b2, b3);
+  return )" + bezierDistFunc + R"((q, b0, b1, b2, b3);
 }
 )");
   // clang-format on
@@ -131,7 +131,7 @@ highp float )" + circleCornerFunc + R"((highp vec2 q, highp float radius, highp 
   // clang-format off
   builder->addFunction(R"(
 highp float )" + ellipseCornerFunc + R"((highp vec2 q, highp vec2 radii, highp vec4 coeffs,
-                                         highp vec2 arcCoeffs, bool antiAlias) {
+                                         highp vec3 arcCoeffs, bool antiAlias) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float rx = radii.x;
@@ -148,6 +148,16 @@ highp float )" + ellipseCornerFunc + R"((highp vec2 q, highp vec2 radii, highp v
   highp float normalIntersectX =
       rx + (rySq - rxSq) * turnSin * turnCos / ((turnSin + turnCos) * rx);
   if (fs <= 0.0 && fe > 0.0 && q.x <= normalIntersectX) {
+    // Both arcDistFunc and arcImplicitFunc can give the wrong sign for interior points outside
+    // the ellipse.
+    if (q.x > rx || q.y > ry) {
+      if (antiAlias) {
+        highp vec2 arcCtrl1 = ps + arcCoeffs.z * vec2(-turnCos, turnSin) * radii;
+        highp vec2 arcCtrl2 = pe - arcCoeffs.z * vec2(-turnSin, turnCos) * radii;
+        return )" + bezierDistFunc + R"((q, ps, arcCtrl1, arcCtrl2, pe);
+      }
+      return -1.0;
+    }
     return antiAlias ? )" + arcDistFunc + R"((q - radii, radii)
                      : )" + arcImplicitFunc + R"((q - radii, radii);
   }
@@ -163,7 +173,7 @@ highp float )" + ellipseCornerFunc + R"((highp vec2 q, highp vec2 radii, highp v
   highp vec2 b1 = c1 ? vec2(transitionStart.x - 2.0 * step.x, 0.0) : vec2(0.0, b2xy.y);
   highp vec2 b2 = c1 ? vec2(b2xy.x, 0.0) : vec2(0.0, transitionStart.y - 2.0 * step.y);
   highp vec2 b3 = c1 ? ps : vec2(0.0, transitionStart.y);
-  return )" + transitionDistFunc + R"((q, b0, b1, b2, b3);
+  return )" + bezierDistFunc + R"((q, b0, b1, b2, b3);
 }
 )");
   // clang-format on
@@ -241,7 +251,7 @@ void GLSLSmoothRRectEffect::emitCode(EmitArgs& args) const {
   const auto curveCoeffsName =
       uniformHandler->addUniform("CurveCoeffs", UniformFormat::Float4, ShaderStage::Fragment);
   const auto arcCoeffsName =
-      uniformHandler->addUniform("ArcCoeffs", UniformFormat::Float2, ShaderStage::Fragment);
+      uniformHandler->addUniform("ArcCoeffs", UniformFormat::Float3, ShaderStage::Fragment);
 
   // Local coordinate
   if (needTransform()) {
@@ -260,7 +270,7 @@ void GLSLSmoothRRectEffect::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppendf("highp vec4 xRadii = %s;", radiiXName.c_str());
   fragBuilder->codeAppendf("highp vec4 yRadii = %s;", radiiYName.c_str());
   fragBuilder->codeAppendf("highp vec4 coeffs = %s;", curveCoeffsName.c_str());
-  fragBuilder->codeAppendf("highp vec2 arcCoeffs = %s;", arcCoeffsName.c_str());
+  fragBuilder->codeAppendf("highp vec3 arcCoeffs = %s;", arcCoeffsName.c_str());
   fragBuilder->codeAppendf("bool antiAlias = %s > 0.5;", antiAliasName.c_str());
 
   // Compute the fragment position in each corner frame, with the vertex at the origin and the x/y
@@ -296,7 +306,7 @@ void GLSLSmoothRRectEffect::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppend("highp vec2 q = vec2(dot(inCorner, dx), dot(inCorner, dy));");
   fragBuilder->codeAppend("bool isCircle = abs(rx - ry) <= 1.0 / 4096.0;");
   fragBuilder->codeAppendf(
-      "dist = isCircle ? %s(q, rx, coeffs, arcCoeffs, antiAlias) : "
+      "dist = isCircle ? %s(q, rx, coeffs, arcCoeffs.xy, antiAlias) : "
       "%s(q, vec2(rx, ry), coeffs, arcCoeffs, antiAlias);",
       circleCornerFunc.c_str(), ellipseCornerFunc.c_str());
   fragBuilder->codeAppend("} else {");
@@ -327,7 +337,8 @@ void GLSLSmoothRRectEffect::onSetData(UniformData*, UniformData* fragmentUniform
   fragmentUniformData->setData("CurveCoeffs", coeffsValues);
   // Angle the tangent turns through along C1.
   const auto turnAngle = M_PI_F * 0.25f * smoothness;
-  const std::array<float, 2> arcCoeffsValues = {sinf(turnAngle), cosf(turnAngle)};
+  const std::array<float, 3> arcCoeffsValues = {sinf(turnAngle), cosf(turnAngle),
+                                                coeffs.arcHandle};
   fragmentUniformData->setData("ArcCoeffs", arcCoeffsValues);
   if (needTransform()) {
     fragmentUniformData->setData("DeviceToLocal", deviceToLocal());

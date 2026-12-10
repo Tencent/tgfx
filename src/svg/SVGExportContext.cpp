@@ -911,7 +911,7 @@ std::string SVGExportContext::defineClipPath(const Path& clipPath) {
     if (clipPath.isRect(&rect)) {
       element = std::make_unique<ElementWriter>("rect", xmlWriter);
       element->addRectAttributes(rect);
-    } else if (clipPath.isRRect(&rrect) && !rrect.isComplex()) {
+    } else if (clipPath.isRRect(&rrect) && rrect.smoothness() == 0.0f && !rrect.isComplex()) {
       element = std::make_unique<ElementWriter>("rect", xmlWriter);
       element->addRoundRectAttributes(rrect);
     } else if (clipPath.isOval(&ovalBound)) {

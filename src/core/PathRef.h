@@ -32,9 +32,11 @@ struct Rect;
 
 class PathRef {
  public:
+  enum class Type { General, RRect };
+
   static const pk::SkPath& ReadAccess(const Path& path);
 
-  static pk::SkPath& WriteAccess(Path& path);
+  static pk::SkPath& WriteAccess(Path& path, bool resetToGeneral = true);
 
   static UniqueKey GetUniqueKey(const Path& path);
 
@@ -43,14 +45,23 @@ class PathRef {
   explicit PathRef(const pk::SkPath& path) : path(path) {
   }
 
+  PathRef(const pk::SkPath& path, Type type, float smoothness)
+      : path(path), type(type), smoothness(smoothness) {
+  }
+
   ~PathRef();
 
   Rect getBounds();
 
  private:
+  void setShapeInfo(Type newType, float newSmoothness = 0.0f);
+
   LazyUniqueKey uniqueKey = {};
   std::atomic<Rect*> bounds = {nullptr};
   pk::SkPath path = {};
+  Type type = Type::General;
+  // Valid only when type is RRect.
+  float smoothness = 0.0f;
 
   friend bool operator==(const Path& a, const Path& b);
   friend bool operator!=(const Path& a, const Path& b);

@@ -979,7 +979,7 @@ TGFX_TEST(ClipTest, Overview) {
   constexpr int margin = 50;
   constexpr int cellSize = 200;
   constexpr int columns = 5;
-  constexpr int rows = 4;
+  constexpr int rows = 5;
   constexpr int surfaceWidth = margin * 2 + cellSize * columns;
   constexpr int surfaceHeight = margin * 2 + cellSize * rows;
   auto surface = Surface::Make(context, surfaceWidth, surfaceHeight);
@@ -1296,6 +1296,48 @@ TGFX_TEST(ClipTest, Overview) {
       auto* fp = FlushAndGetLastCoverageFP(surface);
       ASSERT_NE(fp, nullptr);
       EXPECT_NE(fp->classID(), SmoothRRectEffect::ClassID());
+    });
+  }
+
+  // Case 20: NonAA clip with S2 fragments beyond the ellipse's horizontal or vertical centerline.
+  // SmoothRRectEffect identity variant.
+  {
+    const auto rect = Rect::MakeXYWH(0, 50, 200, 100);
+    const std::array<Point, 4> radii = {{{100, 10}, {0, 0}, {0, 0}, {0, 0}}};
+    canvas->save();
+    canvas->translate(margin + 4 * cellSize, margin + 3 * cellSize);
+    canvas->save();
+    canvas->clipRRect(RRect::MakeRectRadii(rect, radii), false);
+    canvas->drawRect(cell, generalPaint);
+    canvas->restore();
+    canvas->clipRRect(RRect::MakeRectRadii(rect, radii, 0.5f), false);
+    canvas->drawRect(cell, smoothPaint);
+    canvas->restore();
+    TGFX_PRIVATE_ACCESS({
+      auto* fp = FlushAndGetLastCoverageFP(surface);
+      ASSERT_NE(fp, nullptr);
+      EXPECT_EQ(fp->classID(), SmoothRRectEffect::ClassID());
+    });
+  }
+
+  // Case 21: AA clip with S2 fragments beyond the ellipse's horizontal or vertical centerline.
+  // SmoothRRectEffect identity variant.
+  {
+    const auto rect = Rect::MakeXYWH(50, 50, 100, 100);
+    const std::array<Point, 4> radii = {{{10, 40}, {0, 0}, {0, 0}, {0, 0}}};
+    canvas->save();
+    canvas->translate(margin, margin + 4 * cellSize);
+    canvas->save();
+    canvas->clipRRect(RRect::MakeRectRadii(rect, radii), true);
+    canvas->drawRect(cell, generalPaint);
+    canvas->restore();
+    canvas->clipRRect(RRect::MakeRectRadii(rect, radii, 0.75f), true);
+    canvas->drawRect(cell, smoothPaint);
+    canvas->restore();
+    TGFX_PRIVATE_ACCESS({
+      auto* fp = FlushAndGetLastCoverageFP(surface);
+      ASSERT_NE(fp, nullptr);
+      EXPECT_EQ(fp->classID(), SmoothRRectEffect::ClassID());
     });
   }
 

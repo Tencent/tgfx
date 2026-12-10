@@ -30,6 +30,7 @@
 #include "core/PathRef.h"
 #include "core/RRectUtils.h"
 #include "core/utils/AtomicCache.h"
+#include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 
 namespace tgfx {
@@ -117,7 +118,7 @@ void Path::setFillType(PathFillType fillType) {
       type = SkPathFillType::kWinding;
       break;
   }
-  writableRef()->path.setFillType(type);
+  writableRef(false)->path.setFillType(type);
 }
 
 bool Path::isInverseFillType() const {
@@ -126,7 +127,7 @@ bool Path::isInverseFillType() const {
 }
 
 void Path::toggleInverseFillType() {
-  auto& path = writableRef()->path;
+  auto& path = writableRef(false)->path;
   switch (path.getFillType()) {
     case SkPathFillType::kWinding:
       path.setFillType(SkPathFillType::kInverseWinding);
@@ -177,22 +178,83 @@ bool Path::isOval(Rect* bounds) const {
   return true;
 }
 
+static RRect DeduceSmoothRRect(const Path& path, float smoothness) {
+  const auto bounds = path.getBounds();
+  const auto radiusScale = 1.0f + smoothness;
+  DEBUG_ASSERT(radiusScale > 0.0f);
+  std::array<Point, 4> radii = {};
+  Point arcStart = {};
+  Point arcEnd = {};
+  bool isInCorner = false;
+  bool startOnHorizontal = false;
+  for (const auto& segment : path) {
+    if (segment.verb == PathVerb::Cubic) {
+      if (!isInCorner) {
+        arcStart = segment.points[0];
+        startOnHorizontal = segment.points[0].y == segment.points[1].y;
+        isInCorner = true;
+      }
+      arcEnd = segment.points[3];
+      continue;
+    }
+    // Reconstruct the corner after its consecutive cubic sequence ends.
+    if (!isInCorner) {
+      continue;
+    }
+    isInCorner = false;
+
+    Point vertex = arcStart;
+    if (!(arcStart == arcEnd)) {
+      vertex = startOnHorizontal ? Point{arcEnd.x, arcStart.y}
+                                 : Point{arcStart.x, arcEnd.y};
+    }
+    DEBUG_ASSERT((vertex.x == bounds.left || vertex.x == bounds.right) &&
+                 (vertex.y == bounds.top || vertex.y == bounds.bottom));
+    size_t index = 0;
+    if (vertex.x == bounds.right) {
+      index = vertex.y == bounds.top ? 1 : 2;
+    } else if (vertex.y == bounds.bottom) {
+      index = 3;
+    }
+    // The endpoint differences are (1 + smoothness) times the corner radii.
+    radii[index] = {std::abs(arcEnd.x - arcStart.x) / radiusScale,
+                    std::abs(arcEnd.y - arcStart.y) / radiusScale};
+  }
+  return RRect::MakeRectRadii(bounds, radii, smoothness);
+}
+
 bool Path::isRRect(RRect* rRect) const {
-  SkRRect skRRect = {};
-  if (!pathRef->path.isRRect(&skRRect) || skRRect.isEmpty() || skRRect.isRect() ||
-      skRRect.isOval()) {
+  if (pathRef->type != PathRef::Type::RRect) {
     return false;
   }
-  if (rRect) {
-    const auto& skRect = skRRect.rect();
-    const auto rect = Rect::MakeLTRB(skRect.fLeft, skRect.fTop, skRect.fRight, skRect.fBottom);
-    std::array<Point, 4> cornerRadii = {};
-    for (size_t i = 0; i < 4; ++i) {
-      const auto r = skRRect.radii(static_cast<SkRRect::Corner>(i));
-      cornerRadii[i] = {r.fX, r.fY};
+  DEBUG_ASSERT(pathRef->smoothness >= 0.0f);
+  if (pathRef->smoothness < 0.0f) {
+    return false;
+  }
+
+  if (pathRef->smoothness == 0.0f) {
+    SkRRect skRRect = {};
+    const auto valid = pathRef->path.isRRect(&skRRect) && !skRRect.isEmpty() &&
+                       !skRRect.isRect() && !skRRect.isOval();
+    if (!valid) {
+      DEBUG_ASSERT(false);
+      return false;
     }
-    // Re-normalize to stay within RRect's invariants.
-    rRect->setRectRadii(rect, cornerRadii);
+    if (rRect) {
+      const auto& skRect = skRRect.rect();
+      const auto rect = Rect::MakeLTRB(skRect.fLeft, skRect.fTop, skRect.fRight, skRect.fBottom);
+      std::array<Point, 4> cornerRadii = {};
+      for (size_t i = 0; i < 4; ++i) {
+        const auto r = skRRect.radii(static_cast<SkRRect::Corner>(i));
+        cornerRadii[i] = {r.fX, r.fY};
+      }
+      // Re-normalize to stay within RRect's invariants.
+      rRect->setRectRadii(rect, cornerRadii);
+    }
+    return true;
+  }
+  if (rRect) {
+    *rRect = DeduceSmoothRRect(*this, pathRef->smoothness);
   }
   return true;
 }
@@ -403,6 +465,9 @@ void Path::arcTo(float rx, float ry, float xAxisRotate, PathArcSize largeArc, bo
 }
 
 void Path::close() {
+  if (isLastContourClosed()) {
+    return;
+  }
   writableRef()->path.close();
 }
 
@@ -510,15 +575,23 @@ void Path::addArc(const Rect& oval, float startAngle, float sweepAngle) {
 
 void Path::addRoundRect(const Rect& rect, float radiusX, float radiusY, bool reversed,
                         unsigned startIndex) {
-  writableRef()->path.addRRect(SkRRect::MakeRectXY(ToSkRect(rect), radiusX, radiusY),
-                               ToSkDirection(reversed), startIndex);
+  const auto oldEmpty = isEmpty();
+  auto& path = writableRef(false)->path;
+  path.addRRect(SkRRect::MakeRectXY(ToSkRect(rect), radiusX, radiusY), ToSkDirection(reversed),
+                startIndex);
+  pathRef->setShapeInfo(oldEmpty && path.isRRect(nullptr) ? PathRef::Type::RRect
+                                                          : PathRef::Type::General);
 }
 
 void Path::addRoundRect(const Rect& rect, const std::array<Point, 4>& radii, bool reversed,
                         unsigned startIndex) {
   SkRRect skRRect;
   skRRect.setRectRadii(ToSkRect(rect), reinterpret_cast<const SkPoint*>(radii.data()));
-  writableRef()->path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  const auto oldEmpty = isEmpty();
+  auto& path = writableRef(false)->path;
+  path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  pathRef->setShapeInfo(oldEmpty && path.isRRect(nullptr) ? PathRef::Type::RRect
+                                                          : PathRef::Type::General);
 }
 
 /**
@@ -695,25 +768,37 @@ static void AddSmoothRRect(SkPath& path, const RRect& rRect, bool reversed, unsi
 }
 
 void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) {
+  const auto resultIsRRect = isEmpty() && !rRect.isRect() && !rRect.isOval();
+  auto& path = writableRef()->path;
   if (rRect.smoothness() > 0.0f) {
-    AddSmoothRRect(writableRef()->path, rRect, reversed, startIndex);
+    AddSmoothRRect(path, rRect, reversed, startIndex);
+    if (resultIsRRect) {
+      pathRef->setShapeInfo(PathRef::Type::RRect, rRect.smoothness());
+    }
     return;
   }
   SkRRect skRRect;
   skRRect.setRectRadii(ToSkRect(rRect.rect()),
                        reinterpret_cast<const SkPoint*>(rRect.radii().data()));
-  writableRef()->path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  if (resultIsRRect) {
+    pathRef->setShapeInfo(PathRef::Type::RRect);
+  }
 }
 
 bool Path::addPath(const Path& src, PathOp op) {
-  auto& path = writableRef()->path;
+  auto& path = writableRef(false)->path;
   const auto& newPath = src.pathRef->path;
   if (op == PathOp::Append || op == PathOp::Extend) {
     if (path.isEmpty()) {
+      const auto type = src.pathRef->type;
+      const auto smoothness = src.pathRef->smoothness;
       path = newPath;
+      pathRef->setShapeInfo(type, smoothness);
     } else {
       auto mode = op == PathOp::Extend ? SkPath::kExtend_AddPathMode : SkPath::kAppend_AddPathMode;
       path.addPath(newPath, mode);
+      pathRef->setShapeInfo(PathRef::Type::General);
     }
     return true;
   }
@@ -732,6 +817,7 @@ bool Path::addPath(const Path& src, PathOp op) {
       pathOp = SkPathOp::kUnion_SkPathOp;
       break;
   }
+  pathRef->setShapeInfo(PathRef::Type::General);
   return Op(path, newPath, pathOp, &path);
 }
 
@@ -856,7 +942,7 @@ std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
     // contours that cancel under winding are exactly why the union came back even-odd, and those
     // runs have to keep the boolean result. Reading the candidate alone is what makes the check
     // fail there, which is the answer those runs need.
-    PathRef::WriteAccess(candidate).setFillType(pk::SkPathFillType::kWinding);
+    PathRef::WriteAccess(candidate, false).setFillType(pk::SkPathFillType::kWinding);
     pk::SkPath difference;
     if (pk::Op(PathRef::ReadAccess(candidate), result, pk::SkPathOp::kXOR_SkPathOp, &difference) &&
         difference.isEmpty()) {
@@ -879,27 +965,20 @@ void Path::transform(const Matrix& matrix) {
   matrix.get9(values);
   SkMatrix skMatrix = {};
   skMatrix.set9(values);
-  writableRef()->path.transform(skMatrix);
+  auto& path = writableRef(!matrix.rectStaysRect())->path;
+  path.transform(skMatrix);
+  const auto bounds = path.getBounds();
+  if (!bounds.isFinite() || bounds.isEmpty()) {
+    pathRef->setShapeInfo(PathRef::Type::General);
+  }
 }
 
 void Path::transform3D(const Matrix3D& matrix) {
-  if (matrix.isIdentity()) {
-    return;
-  }
-  float values[16] = {};
-  matrix.getColumnMajor(values);
-  SkMatrix skMatrix = {};
-  // All vertices inside the Path have an initial z-coordinate of 0, so the third column of the 4x4
-  // matrix does not affect the final transformation result and can be ignored. Additionally, since
-  // we do not care about the final projected z-axis coordinate, the third row can also be ignored.
-  // Therefore, the 4x4 matrix can be simplified to a 3x3 matrix.
-  skMatrix.setAll(values[0], values[4], values[12], values[1], values[5], values[13], values[3],
-                  values[7], values[15]);
-  writableRef()->path.transform(skMatrix);
+  transform(matrix.asMatrix());
 }
 
 void Path::reverse() {
-  auto& path = writableRef()->path;
+  auto& path = writableRef(false)->path;
   auto fillType = path.getFillType();
   SkPath tempPath;
   tempPath.reverseAddPath(path);
@@ -907,13 +986,16 @@ void Path::reverse() {
   path = tempPath;
 }
 
-PathRef* Path::writableRef() {
+PathRef* Path::writableRef(bool resetToGeneral) {
   if (pathRef.use_count() != 1) {
-    pathRef = std::make_shared<PathRef>(pathRef->path);
+    pathRef = std::make_shared<PathRef>(pathRef->path, pathRef->type, pathRef->smoothness);
   } else {
     // There only one reference to this PathRef, so we can safely reset the uniqueKey and bounds.
     pathRef->uniqueKey.reset();
     AtomicCacheReset(pathRef->bounds);
+  }
+  if (resetToGeneral) {
+    pathRef->setShapeInfo(PathRef::Type::General);
   }
   return pathRef.get();
 }

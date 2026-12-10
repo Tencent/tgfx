@@ -1418,6 +1418,27 @@ TGFX_TEST(CanvasTest, NonAARRectOp) {
     EXPECT_TRUE(op->isSmooth);
   });
 
+  // Case 15: NonAA fill with S2 fragments beyond the ellipse's horizontal or vertical centerline.
+  const auto radii15 = std::array<Point, 4>{{{10, 100}, {0, 0}, {0, 0}, {0, 0}}};
+  auto rRect15 = RRect::MakeRectRadii(Rect::MakeWH(100, 200), radii15, 0.5f);
+  EXPECT_FLOAT_EQ(rRect15.smoothness(), 0.5f);
+  canvas->save();
+  canvas->translate(margin + 2 * (cellWidth + gap) + cellWidth / 2,
+                    margin + 3 * (cellHeight + gap) + cellHeight / 2);
+  canvas->scale(0.5f, 0.5f);
+  canvas->translate(-50, -100);
+  paint.setColor(Color::Red());
+  canvas->drawRRect(RRect::MakeRectRadii(Rect::MakeWH(100, 200), radii15), paint);
+  paint.setColor(Color::White());
+  canvas->drawRRect(rRect15, paint);
+  canvas->restore();
+  TGFX_PRIVATE_ACCESS({
+    auto* task = FlushAndGetLastRenderTask(surface);
+    auto* op = static_cast<RRectDrawOp*>(task->drawOps.back().get());
+    EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
+    EXPECT_TRUE(op->isSmooth);
+  });
+
   context->flushAndSubmit();
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/NonAARRectOp"));
 }
@@ -2388,6 +2409,26 @@ TGFX_TEST(CanvasTest, AARRectOp) {
     TGFX_PRIVATE_ACCESS({
       auto* task = FlushAndGetLastRenderTask(surface);
       EXPECT_EQ(task->drawOps.back()->type(), DrawOp::Type::ShapeDrawOp);
+    });
+  }
+
+  // Case 28: AA fill with S2 fragments beyond the ellipse's horizontal or vertical centerline.
+  const auto radii28 = std::array<Point, 4>{{{10, 40}, {0, 0}, {0, 0}, {0, 0}}};
+  auto rRect28 = RRect::MakeRectRadii(rect, radii28, 0.75f);
+  EXPECT_FLOAT_EQ(rRect28.smoothness(), 0.75f);
+  canvas->save();
+  canvas->translate(margin + 3 * (cellWidth + gap), margin + 4 * (cellHeight + gap));
+  fillPaint.setColor(Color::Red());
+  canvas->drawRRect(RRect::MakeRectRadii(rect, radii28), fillPaint);
+  fillPaint.setColor(Color::White());
+  canvas->drawRRect(rRect28, fillPaint);
+  canvas->restore();
+  {
+    TGFX_PRIVATE_ACCESS({
+      auto* task = FlushAndGetLastRenderTask(surface);
+      auto* op = static_cast<RRectDrawOp*>(task->drawOps.back().get());
+      EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
+      EXPECT_TRUE(op->isSmooth);
     });
   }
 

@@ -39,6 +39,9 @@ static inline std::optional<RRect> AsAnalyticRRect(const Path& path) {
   }
   RRect rRect = {};
   if (path.isRRect(&rRect)) {
+    if (rRect.smoothness() > 0.0f) {
+      return std::nullopt;
+    }
     // The closed form assumes all four corners share the same radii. Supporting per-corner
     // radii would require a piecewise row-span formula in the shader, whose benefit has not
     // been validated.
