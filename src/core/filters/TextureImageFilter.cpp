@@ -214,9 +214,10 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto grainParams = params;
   SamplingArgs samplingArgs(TileMode::Decal, TileMode::Decal, sampling, constraint);
   auto sourceArgs = args;
-  // Clip-enabled output needs independent original and displaced samples. Materializing one crop
-  // gives both samples the same source edges and limits source work to one pass.
-  auto materializeSource = params.preserveInputAlpha;
+  // Clip-enabled output needs independent original and displaced samples. A texture-backed source
+  // already covers the displaced sampling domain, so both samples can read it directly; only a
+  // lazy source needs one shared materialized crop.
+  auto materializeSource = params.preserveInputAlpha && !source->isTextureBacked();
   if (!materializeSource) {
     // Lazy images only rasterize args.drawRect. Request the full reverse-expanded source crop so
     // displaced samples remain available across clipping and tile boundaries.

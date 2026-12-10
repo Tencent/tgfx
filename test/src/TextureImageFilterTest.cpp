@@ -26,8 +26,13 @@
 #include <utility>
 #include <vector>
 #include "core/filters/TextureImageFilter.h"
+#include "core/images/TextureImage.h"
 #include "core/utils/TextureGrainNoise.h"
+#include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/TextureGrainFragmentProcessor.h"
+#include "gpu/proxies/TextureProxy.h"
+#include "gpu/resources/TextureView.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
@@ -643,6 +648,41 @@ TGFX_TEST(TextureImageFilterTest, PreserveAlphaSharesSourceMaterialization) {
   // The displaced and original samples are independent child processors, but they share the same
   // full source crop so the source is materialized once.
   EXPECT_EQ(sourceImage->asFragmentProcessorCount(), 1);
+}
+
+TGFX_TEST(TextureImageFilterTest, TextureBackedPreserveAlphaSkipsCrop) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 128, 96);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  Paint paint = {};
+  paint.setColor(Color::Red());
+  canvas->drawRect(Rect::MakeWH(128.0f, 96.0f), paint);
+  context->flushAndSubmit(true);
+  auto sourceImage = surface->makeImageSnapshot();
+  ASSERT_TRUE(sourceImage != nullptr);
+  ASSERT_TRUE(sourceImage->isTextureBacked());
+  ASSERT_EQ(Types::Get(sourceImage.get()), Types::ImageType::Texture);
+  auto textureImage = std::static_pointer_cast<TextureImage>(sourceImage);
+  auto sourceTexture = textureImage->getTextureProxy()->getTextureView()->getTexture();
+  ASSERT_TRUE(sourceTexture != nullptr);
+
+  auto params =
+      MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(64.0f, 48.0f), 0, 1.0f, true);
+  auto filter = std::make_shared<TextureImageFilter>(params);
+  FPArgs fpArgs(context, 0, Rect::MakeWH(128.0f, 96.0f));
+  auto fp = filter->asFragmentProcessor(sourceImage, fpArgs,
+                                        SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                                        SrcRectConstraint::Fast, nullptr);
+  ASSERT_TRUE(fp != nullptr);
+  ASSERT_EQ(fp->name(), "TextureGrainFragmentProcessor");
+  auto grain = static_cast<const TextureGrainFragmentProcessor*>(fp.get());
+  ASSERT_GT(grain->numChildProcessors(), 1u);
+  auto displaced = grain->childProcessor(0);
+  ASSERT_GT(displaced->numTextureSamplers(), 0u);
+  EXPECT_EQ(displaced->textureAt(0), sourceTexture);
 }
 
 TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {
