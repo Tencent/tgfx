@@ -134,6 +134,10 @@ struct BackgroundSnapshotMap {
   // World-space rects the cached layer style sources are recorded against: every pass drawing with
   // this map reuses them, so they span all of those passes, widened by maxBackgroundOutset.
   std::vector<Rect> styleSourceRects = {};
+  // The density the layer style sources of this map were recorded at, taken from the first source
+  // stored. A pass may only add its own sources at the same density, since a consumer draws them
+  // back without resampling.
+  float styleSourceScale = 0.0f;
 };
 
 }  // namespace tgfx

@@ -2186,7 +2186,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
   if (storeStyleSources) {
-    consumer.setStyleSourceSurface(surface);
+    consumer.setStoreStyleSources(true);
   }
   args.backgroundHandler = snapshots != nullptr ? &consumer : BackgroundHandler::NoOp();
   // The clear and the background color above must not count as content.

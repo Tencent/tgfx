@@ -499,6 +499,9 @@ const LayerStyleSource* BackgroundHandler::CacheLayerStyleSource(
     group->geometry = rasterizedGeometry;
   }
   auto* raw = source.get();
+  if (snapshots->styleSourceScale == 0.0f) {
+    snapshots->styleSourceScale = raw->contentScale;
+  }
   snapshots->layerStyleSources.emplace(layer, std::move(source));
   return raw;
 }
@@ -515,7 +518,13 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
 }
 
 bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const {
-  if (styleSourceRects() == nullptr || canvas->getSurface() != styleSourceSurface) {
+  if (styleSourceRects() == nullptr) {
+    return false;
+  }
+  // The sources of the map are drawn back without resampling, so a pass may only add its own at
+  // the density the map already holds.
+  if (snapshots->styleSourceScale != 0.0f &&
+      !FloatNearlyEqual(canvas->getMatrix().getMaxScale(), snapshots->styleSourceScale)) {
     return false;
   }
   // A layer under a perspective matrix is projected after its source is drawn, and a rasterized
@@ -534,7 +543,7 @@ const LayerStyleSource* BackgroundConsumer::cacheLayerStyleSource(
 }
 
 const std::vector<Rect>* BackgroundConsumer::styleSourceRects() const {
-  if (styleSourceSurface == nullptr || snapshots == nullptr || snapshots->styleSourceRects.empty()) {
+  if (!storeStyleSources || snapshots == nullptr || snapshots->styleSourceRects.empty()) {
     return nullptr;
   }
   return &snapshots->styleSourceRects;
