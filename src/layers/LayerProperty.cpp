@@ -17,32 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/LayerProperty.h"
-#include "layers/TilePerformanceLog.h"
 #include "tgfx/layers/Layer.h"
 
 namespace tgfx {
 
-void LogPropertyChange(const std::vector<Layer*>& owners, const char* reason) {
-  if (!TilePerformanceLog::Enabled()) {
-    return;
-  }
-  if (owners.empty()) {
-    TilePerformanceLog::LogDirtyCause("", -1, reason);
-    return;
-  }
-  for (const auto& owner : owners) {
-    if (owner == nullptr) {
-      continue;
-    }
-    TilePerformanceLog::LogDirtyCause(owner->name().c_str(), static_cast<int>(owner->type()),
-                                      reason);
-  }
-}
-
 void LayerProperty::invalidateContent() {
   for (const auto& owner : owners) {
-    TilePerformanceLog::LogDirtyCause(owner->name().c_str(), static_cast<int>(owner->type()),
-                                      "property");
     owner->invalidateContent();
   }
 }

@@ -24,15 +24,6 @@ namespace tgfx {
 class Layer;
 
 /**
- * Appends a [TileDirtyCause] line for every owner of a property that just changed, so the source of
- * a dirty region can be traced back to the setter that invalidated the content. Only the temporary
- * tile performance log reads it.
- * @param owners the layers the changed property drives.
- * @param reason the setter that ran, such as patternImage, shapePathPath or textBlob.
- */
-void LogPropertyChange(const std::vector<Layer*>& owners, const char* reason);
-
-/**
  * A property of a layer that may change the content of the layer.
  */
 class LayerProperty {

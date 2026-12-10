@@ -45,7 +45,6 @@ void Text::setPosition(const Point& value) {
     return;
   }
   _position = value;
-  LogPropertyChange(owners, "textPosition");
   invalidateContent();
 }
 
@@ -64,7 +63,6 @@ void Text::setTextBlob(std::shared_ptr<TextBlob> textBlob, std::vector<Point> an
   }
   _textBlob = std::move(textBlob);
   _anchors = std::move(anchors);
-  LogPropertyChange(owners, "textBlob");
   invalidateContent();
 }
 

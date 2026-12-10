@@ -47,7 +47,6 @@ void MergePath::setMode(MergePathOp value) {
     return;
   }
   _mode = value;
-  LogPropertyChange(owners, "mergePathMode");
   invalidateContent();
 }
 

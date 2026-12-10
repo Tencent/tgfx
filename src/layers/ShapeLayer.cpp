@@ -19,7 +19,6 @@
 #include "tgfx/layers/ShapeLayer.h"
 #include "core/utils/MathExtra.h"
 #include "layers/DashEffect.h"
-#include "layers/TilePerformanceLog.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/layers/LayerPaint.h"
@@ -49,14 +48,11 @@ Path ShapeLayer::path() const {
 }
 
 void ShapeLayer::setPath(Path path) {
+  Path oldPath = {};
   if (_shape && _shape->isSimplePath() && _shape->getPath() == path) {
     return;
   }
-  auto bounds = path.getBounds();
-  TilePerformanceLog::LogShapePath(name().c_str(), static_cast<int>(type()), path.countVerbs(),
-                                   path.countPoints(), bounds.width(), bounds.height());
   _shape = Shape::MakeFrom(std::move(path));
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "path");
   invalidateContent();
 }
 
@@ -64,17 +60,7 @@ void ShapeLayer::setShape(std::shared_ptr<Shape> value) {
   if (_shape == value) {
     return;
   }
-  if (value != nullptr && value->isSimplePath()) {
-    auto shapePath = value->getPath();
-    auto bounds = shapePath.getBounds();
-    TilePerformanceLog::LogShapePath(name().c_str(), static_cast<int>(type()),
-                                     shapePath.countVerbs(), shapePath.countPoints(),
-                                     bounds.width(), bounds.height());
-  } else {
-    TilePerformanceLog::LogShapePath(name().c_str(), static_cast<int>(type()), -1, -1, 0.0f, 0.0f);
-  }
   _shape = std::move(value);
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "shape");
   invalidateContent();
 }
 
@@ -84,7 +70,6 @@ void ShapeLayer::setFillStyles(std::vector<std::shared_ptr<ShapeStyle>> fills) {
     return;
   }
   _fillStyles = std::move(fills);
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "fills");
   invalidateContent();
 }
 
@@ -93,7 +78,6 @@ void ShapeLayer::removeFillStyles() {
     return;
   }
   _fillStyles = {};
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "fillStyles");
   invalidateContent();
 }
 
@@ -110,7 +94,6 @@ void ShapeLayer::addFillStyle(std::shared_ptr<ShapeStyle> fillStyle) {
     return;
   }
   _fillStyles.push_back(std::move(fillStyle));
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "fillStyle");
   invalidateContent();
 }
 
@@ -120,7 +103,6 @@ void ShapeLayer::setStrokeStyles(std::vector<std::shared_ptr<ShapeStyle>> stroke
     return;
   }
   _strokeStyles = std::move(strokes);
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "strokeStyles");
   invalidateContent();
 }
 
@@ -129,7 +111,6 @@ void ShapeLayer::removeStrokeStyles() {
     return;
   }
   _strokeStyles = {};
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "strokeStyles");
   invalidateContent();
 }
 
@@ -146,7 +127,6 @@ void ShapeLayer::addStrokeStyle(std::shared_ptr<ShapeStyle> strokeStyle) {
     return;
   }
   _strokeStyles.push_back(std::move(strokeStyle));
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "strokeStyle");
   invalidateContent();
 }
 
@@ -155,7 +135,6 @@ void ShapeLayer::setLineCap(LineCap cap) {
     return;
   }
   stroke.cap = cap;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "lineCap");
   invalidateContent();
 }
 
@@ -164,7 +143,6 @@ void ShapeLayer::setLineJoin(LineJoin join) {
     return;
   }
   stroke.join = join;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "lineJoin");
   invalidateContent();
 }
 
@@ -173,7 +151,6 @@ void ShapeLayer::setMiterLimit(float limit) {
     return;
   }
   stroke.miterLimit = limit;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "miterLimit");
   invalidateContent();
 }
 
@@ -182,7 +159,6 @@ void ShapeLayer::setLineWidth(float width) {
     return;
   }
   stroke.width = width;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "lineWidth");
   invalidateContent();
 }
 
@@ -192,7 +168,6 @@ void ShapeLayer::setLineDashPattern(const std::vector<float>& pattern) {
     return;
   }
   _lineDashPattern = pattern;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "lineDashPattern");
   invalidateContent();
 }
 
@@ -201,7 +176,6 @@ void ShapeLayer::setLineDashPhase(float phase) {
     return;
   }
   _lineDashPhase = phase;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "lineDashPhase");
   invalidateContent();
 }
 
@@ -210,7 +184,6 @@ void ShapeLayer::setLineDashAdaptive(bool adaptive) {
     return;
   }
   shapeBitFields.lineDashAdaptive = adaptive;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "lineDashAdaptive");
   invalidateContent();
 }
 
@@ -220,7 +193,6 @@ void ShapeLayer::setStrokeAlign(StrokeAlign align) {
     return;
   }
   shapeBitFields.strokeAlign = alignment;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "strokeAlign");
   invalidateContent();
 }
 
@@ -229,7 +201,6 @@ void ShapeLayer::setStrokeOnTop(bool value) {
     return;
   }
   shapeBitFields.strokeOnTop = value;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "strokeOnTop");
   invalidateContent();
 }
 

@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/SolidLayer.h"
-#include "layers/TilePerformanceLog.h"
 
 namespace tgfx {
 std::shared_ptr<SolidLayer> SolidLayer::Make() {
@@ -32,7 +31,6 @@ void SolidLayer::setWidth(float width) {
     return;
   }
   _width = width;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "width");
   invalidateContent();
 }
 
@@ -44,7 +42,6 @@ void SolidLayer::setHeight(float height) {
     return;
   }
   _height = height;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "height");
   invalidateContent();
 }
 
@@ -53,7 +50,6 @@ void SolidLayer::setRadiusX(float radiusX) {
     return;
   }
   _radiusX = radiusX;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "radiusX");
   invalidateContent();
 }
 
@@ -62,7 +58,6 @@ void SolidLayer::setRadiusY(float radiusY) {
     return;
   }
   _radiusY = radiusY;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "radiusY");
   invalidateContent();
 }
 
@@ -71,7 +66,6 @@ void SolidLayer::setColor(const Color& color) {
     return;
   }
   _color = color;
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "color");
   invalidateContent();
 }
 

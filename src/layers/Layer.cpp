@@ -45,7 +45,6 @@
 #include "layers/RegionTransformer.h"
 #include "layers/RootLayer.h"
 #include "layers/SubtreeCache.h"
-#include "layers/TilePerformanceLog.h"
 #include "layers/contents/LayerContent.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -65,29 +64,6 @@ static bool NeedsBackgroundSource(uint32_t sourceFlags) {
 
 static bool NeedsContourSource(uint32_t sourceFlags) {
   return HasExtraSource(sourceFlags, LayerStyleExtraSourceType::Contour);
-}
-
-// Temporary probe: reports the region a layer dirties, so a dirty region the tile log sees can be
-// traced back to the layer that produced it.
-static void LogDirtyRegion(const Layer* layer, const Rect& rect, const char* reason) {
-  if (!TilePerformanceLog::Enabled() || rect.isEmpty()) {
-    return;
-  }
-  int depth = 0;
-  for (auto* parent = layer->parent(); parent != nullptr; parent = parent->parent()) {
-    ++depth;
-  }
-  const char* rootName = "";
-  int rootChildren = 0;
-  auto* root = layer->root();
-  if (root != nullptr) {
-    rootChildren = static_cast<int>(root->children().size());
-    if (!root->children().empty()) {
-      rootName = root->children().front()->name().c_str();
-    }
-  }
-  TilePerformanceLog::LogDirty(layer->name().c_str(), depth, reason, rect.left, rect.top,
-                               rect.width(), rect.height(), rootName, rootChildren);
 }
 
 static bool IsInvertedMaskType(LayerMaskType type) {
@@ -498,7 +474,6 @@ void Layer::setLayerStyles(const std::vector<std::shared_ptr<LayerStyle>>& value
   if (hadGeometryStyle != hasGeometryStyle()) {
     // The geometry joins the layer bounds only while a style declares it, and neither
     // invalidateSubtree() nor invalidateTransform() drops contentBounds, so rebuild it here.
-    TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "layerStyles");
     invalidateContent();
   }
   invalidateSubtree();
@@ -583,7 +558,6 @@ std::shared_ptr<Layer> Layer::removeChildAt(int index) {
   _children.erase(_children.begin() + index);
   if (_root) {
     _root->invalidateRect(child->renderBounds);
-    LogDirtyRegion(child.get(), child->renderBounds, "childRemove");
     child->clearRenderBounds();
   }
   invalidateDescendents();
@@ -624,7 +598,6 @@ bool Layer::setChildIndex(std::shared_ptr<Layer> child, int index) {
     // Immediately invalidate the old render bounds, as this may affect the background of the above
     // layer styles.
     _root->invalidateRect(child->renderBounds);
-    LogDirtyRegion(child.get(), child->renderBounds, "childReorder");
     child->clearRenderBounds();
   }
   child->invalidateTransform();
@@ -676,7 +649,6 @@ void Layer::setChildren(const std::vector<std::shared_ptr<Layer>>& children) {
       ptr->onDetachFromRoot();
       if (_root) {
         _root->invalidateRect(ptr->renderBounds);
-        LogDirtyRegion(ptr, ptr->renderBounds, "childRemove");
         ptr->clearRenderBounds();
       }
     } else {
@@ -2282,7 +2254,6 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
   if (bitFields.dirtyContentBounds || (forceDirty && (content != nullptr || hasGeometry))) {
     if (contentBounds) {
       _root->invalidateRect(*contentBounds);
-      LogDirtyRegion(this, *contentBounds, "contentOld");
     } else {
       contentBounds = new Rect();
     }
@@ -2301,7 +2272,6 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
       transformer->transform(contentBounds);
     }
     _root->invalidateRect(*contentBounds);
-    LogDirtyRegion(this, *contentBounds, "contentNew");
     bitFields.dirtyContentBounds = false;
   }
   if (contentBounds) {
@@ -2313,7 +2283,6 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
     if (!child->bitFields.visible || child->_alpha <= 0) {
       if (child->bitFields.dirtyTransform) {
         _root->invalidateRect(child->renderBounds);
-        LogDirtyRegion(child.get(), child->renderBounds, "transform");
         child->clearRenderBounds();
       }
       child->bitFields.dirtyTransform = false;
@@ -2339,7 +2308,6 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
         if (!clipRect->intersect(maskBounds)) {
           if (child->bitFields.dirtyTransform) {
             _root->invalidateRect(child->renderBounds);
-            LogDirtyRegion(child.get(), child->renderBounds, "transform");
             child->clearRenderBounds();
           }
           child->bitFields.dirtyTransform = false;

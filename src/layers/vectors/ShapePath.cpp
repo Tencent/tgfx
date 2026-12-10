@@ -31,7 +31,6 @@ void ShapePath::setPosition(const Point& value) {
     return;
   }
   _position = value;
-  LogPropertyChange(owners, "shapePathPosition");
   invalidateContent();
 }
 
@@ -41,7 +40,6 @@ void ShapePath::setPath(Path value) {
   }
   _path = std::move(value);
   _cachedShape = nullptr;
-  LogPropertyChange(owners, "shapePathPath");
   invalidateContent();
 }
 
@@ -51,7 +49,6 @@ void ShapePath::setReversed(bool value) {
   }
   _reversed = value;
   _cachedShape = nullptr;
-  LogPropertyChange(owners, "shapePathReversed");
   invalidateContent();
 }
 

@@ -21,7 +21,6 @@
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
-#include "layers/TilePerformanceLog.h"
 #include "tgfx/layers/LayerRecorder.h"
 #include "tgfx/layers/layerstyles/StyledShape.h"
 #include "tgfx/layers/vectors/SolidColor.h"
@@ -64,7 +63,6 @@ void VectorLayer::setContents(std::vector<std::shared_ptr<VectorElement>> value)
     attachProperty(element.get());
     _contents.push_back(std::move(element));
   }
-  TilePerformanceLog::LogDirtyCause(name().c_str(), static_cast<int>(type()), "vectorContents");
   invalidateContent();
 }
 

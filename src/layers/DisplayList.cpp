@@ -1007,8 +1007,6 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     info.surfaceWidth = surface->width();
     info.surfaceHeight = surface->height();
     info.tileSize = _tileSize;
-    info.poolSize = static_cast<int>(tilePool->size());
-    info.poolCapacity = totalTileCount;
     info.captureMs = captureMs;
     info.tilesMs = tilesMs;
     TilePerformanceLog::EndFrame(info);
@@ -1255,7 +1253,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       }
       if (drop) {
         droppedTasks->push_back(task);
-        TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), false, task.treeLevel());
+        TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), false);
         continue;
       }
       if (!task.isBase()) {
@@ -1264,13 +1262,13 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       if (!isTreeTask) {
         gridDrawn++;
       }
-      TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), true, task.treeLevel());
+      TilePerformanceLog::CountOptional(!isTreeTask, task.isBase(), true);
     } else if (task.isBase()) {
-      TilePerformanceLog::CountRequiredBase(task.treeLevel());
+      TilePerformanceLog::CountRequiredBase();
     } else if (rasterScale == zoomScale) {
       TilePerformanceLog::CountRequiredGrid();
     } else {
-      TilePerformanceLog::CountRequiredTree(task.treeLevel());
+      TilePerformanceLog::CountRequiredTree();
     }
     const auto startMs = task.isBase() || logEnabled ? budget.elapsedMs() : 0.0;
     const auto startSwitches =
@@ -1326,7 +1324,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       auto draws = budget.manager != nullptr ? budget.manager->drawMark() - drawMark : 0;
       TilePerformanceLog::LogTask(task.treeLevel(), rasterScale, tile.tileX, tile.tileY, taskMs,
                                   rtSwitches, taskCaptureMs, task.isBase(), readTileBackdrop, draws,
-                                  static_cast<int>(tile.sourceIndex), tile.debugOrigin);
+                                  static_cast<int>(tile.sourceIndex));
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
@@ -1419,7 +1417,6 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
                                         const Rect& viewportRect,
                                         std::vector<DrawTask>* tileTasks) {
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  const auto cameraMoved = _zoomScaleInt != lastZoomScaleInt || _contentOffset != lastContentOffset;
   auto dirtyRects = MapDirtyRegions(dirtyRegions, Matrix::MakeScale(zoomScale), true);
   for (auto& dirtyRect : dirtyRects) {
     bool continuous = false;
@@ -1477,10 +1474,6 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   };
   std::unordered_map<float, ScaleDirtyRects> rectsByScale = {};
   std::vector<TileKey> dirtyKeys = {};
-  int patchedByLevel[MAX_TREE_LEVEL_COUNT] = {};
-  int erasedByLevel[MAX_TREE_LEVEL_COUNT] = {};
-  int staleErased = 0;
-  int coveredSkipped = 0;
   for (auto& key : tilePool->keys()) {
     if (key.rasterScale == zoomScale) {
       continue;
@@ -1501,39 +1494,24 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     }
     auto isShown =
         !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
-    int level = 0;
-    const auto isLevel = IsTileLevelScale(key.rasterScale, &level);
     if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
-      auto index = isLevel ? level - baseLevel : -1;
-      if (index >= 0 && index < fallbackLevelCount && index < MAX_TREE_LEVEL_COUNT) {
-        ++erasedByLevel[index];
-      } else {
-        ++staleErased;
-      }
       continue;
     }
     // A tile the screen shows nothing of stays as it is: refreshing it costs a full capture of its
     // content for pixels hidden under finer tiles.
-    if (isLevel && IsCoveredByFiner(*tilePool, *blankTiles, key.rasterScale, _tileSize, tileRect,
-                                    zoomScale, baseLevel, level)) {
-      ++coveredSkipped;
+    int level = 0;
+    if (IsTileLevelScale(key.rasterScale, &level) &&
+        IsCoveredByFiner(*tilePool, *blankTiles, key.rasterScale, _tileSize, tileRect, zoomScale,
+                         baseLevel, level)) {
       continue;
     }
     auto tile = tilePool->find(key);
-    auto patched = false;
     for (auto& dirtyRect : rects.dirtyRects) {
       auto drawRect = tileRect;
       if (drawRect.intersect(dirtyRect)) {
         DrawTask task(tile, _tileSize, key.rasterScale, drawRect);
         tileTasks->push_back(std::move(task));
-        patched = true;
-      }
-    }
-    if (patched) {
-      auto index = isLevel ? level - baseLevel : -1;
-      if (index >= 0 && index < fallbackLevelCount && index < MAX_TREE_LEVEL_COUNT) {
-        ++patchedByLevel[index];
       }
     }
   }
@@ -1541,16 +1519,6 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     if (auto recycled = tilePool->erase(key)) {
       emptyTiles.push_back(std::move(recycled));
     }
-  }
-  if (!dirtyRegions.empty()) {
-    Rect dirtyUnion = Rect::MakeEmpty();
-    for (const auto& rect : dirtyRegions) {
-      dirtyUnion.join(rect);
-    }
-    TilePerformanceLog::LogInvalidate(zoomScale, cameraMoved, static_cast<int>(dirtyRegions.size()),
-                                      dirtyUnion.width(), dirtyUnion.height(),
-                                      currentCoversViewport, baseLevel, fallbackLevelCount,
-                                      patchedByLevel, erasedByLevel, staleErased, coveredSkipped);
   }
 }
 
@@ -1979,23 +1947,12 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
   tiles.insert(tiles.end(), emptyTiles.end() - static_cast<std::ptrdiff_t>(emptyCount),
                emptyTiles.end());
   emptyTiles.resize(emptyTiles.size() - emptyCount);
-  int freshCount = 0;
-  for (auto& tile : tiles) {
-    if (tile->debugOrigin == 2) {
-      ++freshCount;
-    }
-  }
-  TilePerformanceLog::CountFresh(freshCount);
   if (tiles.size() < tileCount) {
     // The pool only evicts once no free slot is left and the capacity is reached, so the tiles of
     // an earlier zoom scale stay as long as there is room for them. The tiles this frame needs are
     // held by its tasks and coverages, so they are never handed out here.
     auto evicted = tilePool->evict(tileCount - tiles.size(),
                                    ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
-    TilePerformanceLog::CountEvicted(static_cast<int>(evicted.size()));
-    for (auto& tile : evicted) {
-      tile->debugOrigin = 1;
-    }
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
   }
   for (auto& tile : tiles) {
@@ -2048,7 +2005,6 @@ std::vector<std::shared_ptr<Tile>> DisplayList::createContinuousTiles(const Surf
   for (int y = 0; y < countY; ++y) {
     for (int x = 0; x < countX; ++x) {
       auto tile = std::make_shared<Tile>();
-      tile->debugOrigin = 2;
       tile->sourceIndex = surfaceIndex;
       tile->sourceX = x;
       tile->sourceY = y;

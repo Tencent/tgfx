@@ -21,7 +21,6 @@
 #include "core/utils/Log.h"
 
 namespace tgfx {
-
 std::shared_ptr<ImagePattern> ImagePattern::Make(std::shared_ptr<Image> image, TileMode tileModeX,
                                                  TileMode tileModeY,
                                                  const SamplingOptions& sampling) {
@@ -42,7 +41,6 @@ void ImagePattern::setMatrix(const Matrix& matrix) {
     return;
   }
   _matrix = matrix;
-  LogPropertyChange(owners, "patternMatrix");
   invalidateContent();
 }
 
@@ -51,7 +49,6 @@ void ImagePattern::setImage(std::shared_ptr<Image> image) {
     return;
   }
   _image = std::move(image);
-  LogPropertyChange(owners, "patternImage");
   invalidateContent();
 }
 
@@ -60,7 +57,6 @@ void ImagePattern::setTileModeX(TileMode tileModeX) {
     return;
   }
   _tileModeX = tileModeX;
-  LogPropertyChange(owners, "patternTileModeX");
   invalidateContent();
 }
 
@@ -69,7 +65,6 @@ void ImagePattern::setTileModeY(TileMode tileModeY) {
     return;
   }
   _tileModeY = tileModeY;
-  LogPropertyChange(owners, "patternTileModeY");
   invalidateContent();
 }
 
@@ -78,7 +73,6 @@ void ImagePattern::setSamplingOptions(const SamplingOptions& sampling) {
     return;
   }
   _sampling = sampling;
-  LogPropertyChange(owners, "patternSampling");
   invalidateContent();
 }
 
@@ -87,7 +81,6 @@ void ImagePattern::setScaleMode(ScaleMode mode) {
     return;
   }
   _scaleMode = mode;
-  LogPropertyChange(owners, "patternScaleMode");
   invalidateContent();
 }
 
