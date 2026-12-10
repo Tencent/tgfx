@@ -137,9 +137,11 @@ class VectorContext {
   /** Returns glyph-mode geometry pointers, expanding text under the prepared budget. */
   std::vector<Geometry*> getGlyphGeometries();
 
-  /** Adds kind's author and runtime identities to prepared metadata; recording skips them. */
+  /** Adds kind's author identity, runtime identity, and applied flag to prepared metadata;
+   * recording skips them.
+   */
   bool addDependency(Geometry* geometry, VectorGeometryDependency::Kind kind, const void* sourceTag,
-                     const void* runtimeEndpoint);
+                     const void* runtimeEndpoint, bool applied = true);
 
   std::shared_ptr<VectorPrepareBudget> budget = nullptr;
   std::vector<std::unique_ptr<Geometry>> geometries = {};

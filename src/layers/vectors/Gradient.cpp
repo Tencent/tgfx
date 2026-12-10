@@ -54,10 +54,16 @@ void Gradient::setColors(std::vector<Color> colors) {
     return;
   }
   _colors = std::move(colors);
+  if (!_colorSpaces.empty() && _colorSpaces.size() != _colors.size()) {
+    _colorSpaces.clear();
+  }
   invalidateContent();
 }
 
 void Gradient::setColorSpaces(std::vector<VectorColorSpace> colorSpaces) {
+  if (!colorSpaces.empty() && colorSpaces.size() != _colors.size()) {
+    colorSpaces.resize(_colors.size(), colorSpace());
+  }
   if (_colorSpaces == colorSpaces) {
     return;
   }

@@ -58,7 +58,8 @@ void MergePath::apply(VectorContext* context) {
   auto geometries = context->getShapeGeometries();
 
   auto pathOp = ToPathOp(_mode);
-  std::shared_ptr<Shape> mergedShape = nullptr;
+  std::vector<std::shared_ptr<Shape>> operands = {};
+  operands.reserve(geometries.size());
   std::vector<VectorGeometryOrigin> origins = {};
   std::vector<VectorGeometryDependency> dependencies = {};
   size_t pointCount = 0;
@@ -81,17 +82,30 @@ void MergePath::apply(VectorContext* context) {
     }
     pointCount += geometry->pointCount;
     auto shapeWithMatrix = Shape::ApplyMatrix(geometry->shape, geometry->matrix);
-    mergedShape = Shape::Merge(mergedShape, shapeWithMatrix, pathOp);
-    if (shapeWithMatrix != nullptr) {
-      origins.insert(origins.end(), geometry->sourceProvenance.begin(),
-                     geometry->sourceProvenance.end());
-      dependencies.insert(dependencies.end(), geometry->dependencies.begin(),
-                          geometry->dependencies.end());
+    if (shapeWithMatrix == nullptr) {
+      continue;
     }
+    operands.push_back(std::move(shapeWithMatrix));
+    origins.insert(origins.end(), geometry->sourceProvenance.begin(),
+                   geometry->sourceProvenance.end());
+    dependencies.insert(dependencies.end(), geometry->dependencies.begin(),
+                        geometry->dependencies.end());
   }
 
   context->geometries.clear();
   context->painters.clear();
+
+  std::shared_ptr<Shape> mergedShape = nullptr;
+  if (pathOp == PathOp::Append) {
+    // The vector overload flattens nested Append shapes in one pass, so the accumulated operands
+    // are copied once instead of once per pairwise merge.
+    mergedShape = Shape::Merge(operands);
+  } else {
+    // Boolean operations take two operands, so they fold in document order.
+    for (const auto& operand : operands) {
+      mergedShape = Shape::Merge(std::move(mergedShape), operand, pathOp);
+    }
+  }
 
   if (mergedShape) {
     context->addShape(std::move(mergedShape), sourceTag());

@@ -92,6 +92,9 @@ class Painter {
   BlendMode blendMode = BlendMode::SrcOver;
   float alpha = 1.0f;
   std::vector<VectorAlphaFactor> alphaFactors = {};
+  /** Stroke dash pattern and offset copied into prepared snapshots; unused by fill painters. */
+  std::vector<float> dashes = {};
+  float dashOffset = 0.0f;
   class VectorPrepareBudget* budget = nullptr;
   LayerPlacement placement = LayerPlacement::Background;
   std::vector<Geometry*> geometries = {};

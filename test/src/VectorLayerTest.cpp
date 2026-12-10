@@ -7282,4 +7282,88 @@ TGFX_TEST(VectorLayerTest, PreparedShaderSolidFoldSnapshots) {
   EXPECT_EQ(equalStopSink.shapes[0].paintSnapshots[0].shaderSolidColor, Color::Transparent());
 }
 
+TGFX_TEST(VectorLayerTest, PreparedDashSnapshotMatchesAuthored) {
+  auto stroke = MakeStrokeStyle(Color::Black(), 6.0f);
+  stroke->setDashes({4.0f, 2.0f});
+  stroke->setDashOffset(1.0f);
+  auto strokeLayer = VectorLayer::Make();
+  strokeLayer->setContents({MakeRoundedRectangle(), stroke});
+  CollectingVectorDrawSink strokeSink = {};
+  ASSERT_TRUE(strokeLayer->prepareDraws(&strokeSink, VectorPrepareLimits{}));
+  ASSERT_EQ(strokeSink.shapes.size(), 1u);
+  ASSERT_EQ(strokeSink.shapes[0].paintSnapshots.size(), 1u);
+  const auto& strokeSnapshot = strokeSink.shapes[0].paintSnapshots[0];
+  EXPECT_EQ(strokeSnapshot.dashArray, (std::vector<float>{4.0f, 2.0f}));
+  EXPECT_FLOAT_EQ(strokeSnapshot.dashOffset, 1.0f);
+
+  auto fillLayer = VectorLayer::Make();
+  fillLayer->setContents({MakeRoundedRectangle(), MakeFillStyle(Color::Red())});
+  CollectingVectorDrawSink fillSink = {};
+  ASSERT_TRUE(fillLayer->prepareDraws(&fillSink, VectorPrepareLimits{}));
+  ASSERT_EQ(fillSink.shapes.size(), 1u);
+  ASSERT_EQ(fillSink.shapes[0].paintSnapshots.size(), 1u);
+  EXPECT_TRUE(fillSink.shapes[0].paintSnapshots[0].dashArray.empty());
+}
+
+TGFX_TEST(VectorLayerTest, GradientColorSpacesFollowStopCount) {
+  auto gradient =
+      Gradient::MakeLinear({0, 0}, {1, 0}, {Color::Red(), Color::Green(), Color::Blue()});
+  gradient->setColorSpaces({VectorColorSpace::SRGB, VectorColorSpace::DisplayP3});
+  // A short per-stop list is padded with the source-level color space.
+  ASSERT_EQ(gradient->colorSpaces().size(), 3u);
+  EXPECT_EQ(gradient->colorSpaces()[0], VectorColorSpace::SRGB);
+  EXPECT_EQ(gradient->colorSpaces()[1], VectorColorSpace::DisplayP3);
+  EXPECT_EQ(gradient->colorSpaces()[2], VectorColorSpace::SRGB);
+
+  gradient->setColorSpaces({VectorColorSpace::DisplayP3, VectorColorSpace::DisplayP3,
+                            VectorColorSpace::DisplayP3, VectorColorSpace::SRGB});
+  // A long per-stop list is truncated to the stop count.
+  EXPECT_EQ(gradient->colorSpaces().size(), 3u);
+
+  gradient->setColors({Color::Red(), Color::Blue()});
+  // A stop-count change drops stale per-stop spaces.
+  EXPECT_TRUE(gradient->colorSpaces().empty());
+}
+
+TGFX_TEST(VectorLayerTest, PreparedNegativeRepeaterMarksDependencyNotApplied) {
+  auto repeater = Repeater::Make();
+  repeater->setCopies(-1);
+  auto layer = VectorLayer::Make();
+  layer->setContents({MakeRoundedRectangle(), MakeFillStyle(Color::Red()), repeater});
+  CollectingVectorDrawSink sink = {};
+  ASSERT_TRUE(layer->prepareDraws(&sink, VectorPrepareLimits{}));
+  ASSERT_EQ(sink.shapes.size(), 1u);
+  bool foundRepeater = false;
+  for (const auto& dependency : sink.shapes[0].dependencies) {
+    if (dependency.kind == VectorGeometryDependency::Kind::Repeater) {
+      foundRepeater = true;
+      EXPECT_FALSE(dependency.applied);
+    }
+  }
+  EXPECT_TRUE(foundRepeater);
+}
+
+TGFX_TEST(VectorLayerTest, PreparedAppendMergeKeepsEveryOperand) {
+  auto second = MakeRoundedRectangle();
+  second->setPosition({250, 100});
+  auto merge = MergePath::Make();
+  merge->setMode(MergePathOp::Append);
+  auto layer = VectorLayer::Make();
+  layer->setContents({MakeRoundedRectangle(), second, merge, MakeFillStyle(Color::Red())});
+  CollectingVectorDrawSink sink = {};
+  ASSERT_TRUE(layer->prepareDraws(&sink, VectorPrepareLimits{}));
+  ASSERT_EQ(sink.shapes.size(), 1u);
+  const auto& op = sink.shapes[0];
+  ASSERT_TRUE(op.shape != nullptr);
+  EXPECT_FALSE(op.shape->getPath().isEmpty());
+  ASSERT_EQ(op.paintSnapshots.size(), 1u);
+  bool foundMerge = false;
+  for (const auto& dependency : op.dependencies) {
+    if (dependency.kind == VectorGeometryDependency::Kind::Merge) {
+      foundMerge = true;
+    }
+  }
+  EXPECT_TRUE(foundMerge);
+}
+
 }  // namespace tgfx

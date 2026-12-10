@@ -122,8 +122,9 @@ void Repeater::apply(VectorContext* context) {
   }
   if (_copies < 0.0f) {
     for (auto& geometry : context->geometries) {
+      // Negative copies render nothing, so the dependency exists but is not applied this frame.
       if (!context->addDependency(geometry.get(), VectorGeometryDependency::Kind::Repeater,
-                                  sourceTag() != nullptr ? sourceTag() : this, this)) {
+                                  sourceTag() != nullptr ? sourceTag() : this, this, false)) {
         return;
       }
     }
@@ -155,6 +156,19 @@ void Repeater::apply(VectorContext* context) {
     context->budget->reject(VectorPrepareUsage::Limit::Draws);
     return;
   }
+  // Drop a copy as a whole when any final matrix is non-finite instead of failing the layer.
+  std::vector<bool> skipCopy(static_cast<size_t>(maxCount), false);
+  for (int i = 0; i < maxCount; ++i) {
+    auto repeatMatrix = getMatrix(static_cast<float>(i) + _offset);
+    for (const auto& geometry : context->geometries) {
+      auto finalMatrix = geometry->matrix;
+      finalMatrix.postConcat(repeatMatrix);
+      if (!finalMatrix.isFinite()) {
+        skipCopy[static_cast<size_t>(i)] = true;
+        break;
+      }
+    }
+  }
   std::vector<std::unique_ptr<Geometry>> originalGeometries = std::move(context->geometries);
   std::vector<std::unique_ptr<Painter>> originalPainters = std::move(context->painters);
   context->geometries.clear();
@@ -167,6 +181,9 @@ void Repeater::apply(VectorContext* context) {
   auto step = _order == RepeaterOrder::BelowOriginal ? -1 : 1;
 
   for (int i = startIndex; i != endIndex; i += step) {
+    if (skipCopy[static_cast<size_t>(i)]) {
+      continue;
+    }
     auto progress = static_cast<float>(i) + _offset;
     auto repeatMatrix = getMatrix(progress);
     if (!repeatMatrix.isFinite()) {
@@ -209,6 +226,7 @@ void Repeater::apply(VectorContext* context) {
         }
       }
       cloned->matrix.postConcat(repeatMatrix);
+      DEBUG_ASSERT(cloned->matrix.isFinite());
       geometryMap[geometry.get()] = cloned.get();
       context->geometries.push_back(std::move(cloned));
     }

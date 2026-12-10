@@ -262,7 +262,7 @@ bool Painter::canClone() const {
   return budget == nullptr ||
          (budget->consumePainters(1) && budget->consumeCaptures(geometries.size()) &&
           budget->consumeMetadata(innerMatrices.size()) &&
-          budget->consumeMetadata(alphaFactors.size()) &&
+          budget->consumeMetadata(alphaFactors.size()) && budget->consumeMetadata(dashes.size()) &&
           budget->consumePoints(colorSnapshot.colors.size()) &&
           budget->consumePoints(colorSnapshot.positions.size()));
 }
@@ -280,13 +280,16 @@ VectorPaintSnapshot Painter::makeBaseSnapshot(const Rect& bounds, float glyphAlp
   if (budget != nullptr &&
       (!budget->consumePoints(colorSnapshot.colors.size()) ||
        !budget->consumePoints(colorSnapshot.positions.size()) ||
-       !budget->consumeMetadata(alphaFactors.size()) || !budget->consumeMetadata(1))) {
+       !budget->consumeMetadata(alphaFactors.size()) || !budget->consumeMetadata(dashes.size()) ||
+       !budget->consumeMetadata(1))) {
     return snapshot;
   }
   snapshot.colorSource = colorSnapshot;
   snapshot.alphaFactors = alphaFactors;
   snapshot.scopePainterAlpha = alpha;
   snapshot.glyphAlpha = glyphAlpha;
+  snapshot.dashArray = dashes;
+  snapshot.dashOffset = dashOffset;
   snapshot.fitBounds = bounds;
   if (colorSnapshot.fitsToGeometry) {
     snapshot.fitMatrix = computeFitMatrix(bounds);
@@ -298,7 +301,8 @@ VectorPaintSnapshot Painter::makeOverlaySnapshot(const Rect& bounds, const Color
                                                  float glyphAlpha) const {
   VectorPaintSnapshot snapshot = {};
   if (budget != nullptr &&
-      (!budget->consumeMetadata(alphaFactors.size()) || !budget->consumeMetadata(1))) {
+      (!budget->consumeMetadata(alphaFactors.size()) || !budget->consumeMetadata(dashes.size()) ||
+       !budget->consumeMetadata(1))) {
     return snapshot;
   }
   snapshot.alphaFactors = alphaFactors;
@@ -307,6 +311,8 @@ VectorPaintSnapshot Painter::makeOverlaySnapshot(const Rect& bounds, const Color
   snapshot.scopePainterAlpha = alpha;
   snapshot.glyphAlpha = glyphAlpha;
   snapshot.overrideWeight = color.alpha;
+  snapshot.dashArray = dashes;
+  snapshot.dashOffset = dashOffset;
   snapshot.fitBounds = bounds;
   return snapshot;
 }

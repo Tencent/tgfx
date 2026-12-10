@@ -174,7 +174,8 @@ bool VectorPrepareBudget::consumeDrawOp(const VectorDrawOp& op) {
   for (const auto& snapshot : op.paintSnapshots) {
     if (!consumePoints(snapshot.colorSource.colors.size()) ||
         !consumePoints(snapshot.colorSource.positions.size()) ||
-        !consumeMetadata(snapshot.alphaFactors.size())) {
+        !consumeMetadata(snapshot.alphaFactors.size()) ||
+        !consumeMetadata(snapshot.dashArray.size())) {
       return false;
     }
   }
@@ -487,14 +488,15 @@ std::vector<Geometry*> VectorContext::getGlyphGeometries() {
 }
 
 bool VectorContext::addDependency(Geometry* geometry, VectorGeometryDependency::Kind kind,
-                                  const void* sourceTag, const void* runtimeEndpoint) {
+                                  const void* sourceTag, const void* runtimeEndpoint,
+                                  bool applied) {
   if (budget->isRecording()) {
     return true;
   }
   if (!budget->consumeMetadata(1)) {
     return false;
   }
-  geometry->dependencies.push_back({kind, sourceTag, runtimeEndpoint});
+  geometry->dependencies.push_back({kind, sourceTag, runtimeEndpoint, applied});
   return true;
 }
 

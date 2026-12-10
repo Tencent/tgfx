@@ -102,6 +102,8 @@ struct VectorGeometryDependency {
   const void* sourceTag = nullptr;
   /** Current-frame runtime modifier/group/selector identity, only for binding-object comparison. */
   const void* runtimeEndpoint = nullptr;
+  /** False when the endpoint exists but did not affect this frame's geometry. */
+  bool applied = true;
 };
 
 /** Owned color-source parameters captured before any prepared draw is delivered. */
@@ -166,6 +168,10 @@ struct VectorPaintSnapshot {
   Rect fitBounds = Rect::MakeEmpty();
   /** Actual fit matrix, or identity when fitting is disabled or this paint is an overlay. */
   Matrix fitMatrix = Matrix::I();
+  /** Stroke dash intervals; empty for solid strokes and fill paints. */
+  std::vector<float> dashArray = {};
+  /** Stroke dash offset applied to dashArray. */
+  float dashOffset = 0;
 };
 
 /** One step in the owned provenance of a repeated geometry. */

@@ -266,6 +266,7 @@ void StrokeStyle::apply(VectorContext* context) {
     return;
   }
   if (!context->budget->consumePainters(1) || !context->budget->consumeMetadata(1) ||
+      !context->budget->consumeMetadata(_dashes.size()) ||
       !context->budget->consumeColorSource(_colorSource.get()) ||
       (_cachedDashEffect == nullptr && !context->budget->consumeDashPattern(_dashes.size()))) {
     return;
@@ -291,6 +292,8 @@ void StrokeStyle::apply(VectorContext* context) {
   }
   painter->placement = _placement;
   painter->stroke = _stroke;
+  painter->dashes = _dashes;
+  painter->dashOffset = _dashOffset;
   painter->strokeAlign = _strokeAlign;
   if (_cachedDashEffect == nullptr && !_dashes.empty()) {
     _cachedDashEffect = CreateDashPathEffect(_dashes, _dashOffset, _dashAdaptive, _stroke);
