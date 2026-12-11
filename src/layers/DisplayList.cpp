@@ -405,6 +405,7 @@ static bool AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool*
             if (tile == nullptr) {
               continue;
             }
+            tilePool->touch({x, y, scale});
             auto drawRect = tile->getTileRect(tileSize);
             if (drawRect.intersect(zoomedRect)) {
               tasks->emplace_back(std::move(tile), tileSize, drawRect, 1.0f / scaleRatio);
@@ -1719,8 +1720,7 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
     // The pool only evicts once no free slot is left and the capacity is reached, so the tiles of
     // an earlier zoom scale stay as long as there is room for them. The tiles this frame needs are
     // held by its tasks and coverages, so they are never handed out here.
-    auto evicted = tilePool->evict(tileCount - tiles.size(),
-                                   ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
+    auto evicted = tilePool->evict(tileCount - tiles.size());
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
   }
   for (auto& tile : tiles) {

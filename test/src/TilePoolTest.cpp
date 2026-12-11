@@ -109,31 +109,22 @@ TGFX_TEST(TilePoolTest, KeysKeepScalesApart) {
   EXPECT_EQ(pool.size(), 3u);
 }
 
-TGFX_TEST(TilePoolTest, EvictsLeftoverScalesBeforeTheLeastRecentlyUsed) {
+TGFX_TEST(TilePoolTest, EvictsLeastRecentlyUsedFirst) {
   TilePool pool = {};
   pool.insert(Key(0, 0.5f), std::make_shared<Tile>());
   pool.insert(Key(1, 0.9f), std::make_shared<Tile>());
   pool.insert(Key(2, 0.7f), std::make_shared<Tile>());
   pool.insert(Key(3, 0.5f), std::make_shared<Tile>());
   pool.touch(Key(0, 0.5f));
-  // From the least recently used: 1 at the current scale, 2 left over from an earlier zoom, then the
-  // level tiles 3 and 0. The leftover goes first although it is more recent.
-  auto evicted = pool.evict(1, 0.9f);
-  EXPECT_EQ(evicted.size(), 1u);
-  EXPECT_EQ(pool.find(Key(2, 0.7f)), nullptr);
-  // Everything else follows the LRU order, whatever role the tile plays.
-  pool.evict(1, 0.9f);
+  // From the least recently used: 1, then 2, then 3. The touched 0 stays, whatever scale it is at.
+  pool.evict(1);
   EXPECT_EQ(pool.find(Key(1, 0.9f)), nullptr);
-  pool.evict(1, 0.9f);
+  pool.evict(1);
+  EXPECT_EQ(pool.find(Key(2, 0.7f)), nullptr);
+  pool.evict(1);
   EXPECT_EQ(pool.find(Key(3, 0.5f)), nullptr);
   EXPECT_NE(pool.find(Key(0, 0.5f)), nullptr);
   EXPECT_EQ(pool.size(), 1u);
-
-  // The same scale is not a leftover while it is the current one.
-  pool.insert(Key(4, 0.7f), std::make_shared<Tile>());
-  pool.evict(1, 0.7f);
-  EXPECT_EQ(pool.find(Key(0, 0.5f)), nullptr);
-  EXPECT_NE(pool.find(Key(4, 0.7f)), nullptr);
 }
 
 TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
@@ -143,7 +134,7 @@ TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
   pool.insert(Key(0), inUse);
   pool.insert(Key(1), std::make_shared<Tile>());
   pool.insert(Key(2, 0.7f), leftoverInUse);
-  auto evicted = pool.evict(3, 1.0f);
+  auto evicted = pool.evict(3);
   EXPECT_EQ(evicted.size(), 1u);
   EXPECT_EQ(pool.find(Key(0)), inUse);
   EXPECT_EQ(pool.find(Key(1)), nullptr);
