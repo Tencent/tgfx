@@ -23,11 +23,13 @@
 #pragma clang diagnostic ignored "-Wfloat-conversion"
 #pragma clang diagnostic ignored "-Wimplicit-int-conversion"
 #include <include/core/SkPath.h>
+#include "src/core/SkPathPriv.h"
 #pragma clang diagnostic pop
 #include <include/core/SkPathTypes.h>
 #include <include/core/SkRect.h>
 #include <include/pathops/SkPathOps.h>
 #include "core/PathRef.h"
+#include "core/RRectUtils.h"
 #include "core/utils/AtomicCache.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -37,6 +39,10 @@ using namespace pk;
 
 static SkPathDirection ToSkDirection(bool reversed) {
   return reversed ? SkPathDirection::kCCW : SkPathDirection::kCW;
+}
+
+static SkPoint ToSkPoint(const Point& point) {
+  return {point.x, point.y};
 }
 
 #define DistanceToControlPoint(radStep) (4 * tanf((radStep)*0.25f) / 3)
@@ -113,7 +119,7 @@ void Path::setFillType(PathFillType fillType) {
       type = SkPathFillType::kWinding;
       break;
   }
-  writableRef()->path.setFillType(type);
+  writableRef(false)->path.setFillType(type);
 }
 
 bool Path::isInverseFillType() const {
@@ -122,7 +128,7 @@ bool Path::isInverseFillType() const {
 }
 
 void Path::toggleInverseFillType() {
-  auto& path = writableRef()->path;
+  auto& path = writableRef(false)->path;
   switch (path.getFillType()) {
     case SkPathFillType::kWinding:
       path.setFillType(SkPathFillType::kInverseWinding);
@@ -173,22 +179,82 @@ bool Path::isOval(Rect* bounds) const {
   return true;
 }
 
+static RRect DeduceSmoothRRect(const Path& path, float smoothness) {
+  const auto bounds = path.getBounds();
+  const auto radiusScale = 1.0f + smoothness;
+  DEBUG_ASSERT(radiusScale > 0.0f);
+  std::array<Point, 4> radii = {};
+  Point arcStart = {};
+  Point arcEnd = {};
+  bool isInCorner = false;
+  bool startOnHorizontal = false;
+  for (const auto& segment : path) {
+    if (segment.verb == PathVerb::Cubic) {
+      if (!isInCorner) {
+        arcStart = segment.points[0];
+        startOnHorizontal = segment.points[0].y == segment.points[1].y;
+        isInCorner = true;
+      }
+      arcEnd = segment.points[3];
+      continue;
+    }
+    // Reconstruct the corner after its consecutive cubic sequence ends.
+    if (!isInCorner) {
+      continue;
+    }
+    isInCorner = false;
+
+    Point vertex = arcStart;
+    if (!(arcStart == arcEnd)) {
+      vertex = startOnHorizontal ? Point{arcEnd.x, arcStart.y} : Point{arcStart.x, arcEnd.y};
+    }
+    DEBUG_ASSERT((vertex.x == bounds.left || vertex.x == bounds.right) &&
+                 (vertex.y == bounds.top || vertex.y == bounds.bottom));
+    size_t index = 0;
+    if (vertex.x == bounds.right) {
+      index = vertex.y == bounds.top ? 1 : 2;
+    } else if (vertex.y == bounds.bottom) {
+      index = 3;
+    }
+    // The endpoint differences are (1 + smoothness) times the corner radii.
+    radii[index] = {std::abs(arcEnd.x - arcStart.x) / radiusScale,
+                    std::abs(arcEnd.y - arcStart.y) / radiusScale};
+  }
+  return RRect::MakeRectRadii(bounds, radii, smoothness);
+}
+
 bool Path::isRRect(RRect* rRect) const {
-  SkRRect skRRect = {};
-  if (!pathRef->path.isRRect(&skRRect) || skRRect.isEmpty() || skRRect.isRect() ||
-      skRRect.isOval()) {
+  if (pathRef->type != PathRef::Type::RRect) {
     return false;
   }
-  if (rRect) {
-    const auto& skRect = skRRect.rect();
-    const auto rect = Rect::MakeLTRB(skRect.fLeft, skRect.fTop, skRect.fRight, skRect.fBottom);
-    std::array<Point, 4> cornerRadii = {};
-    for (size_t i = 0; i < 4; ++i) {
-      const auto r = skRRect.radii(static_cast<SkRRect::Corner>(i));
-      cornerRadii[i] = {r.fX, r.fY};
+  DEBUG_ASSERT(pathRef->smoothness >= 0.0f);
+  if (pathRef->smoothness < 0.0f) {
+    return false;
+  }
+
+  if (pathRef->smoothness == 0.0f) {
+    SkRRect skRRect = {};
+    const auto valid = pathRef->path.isRRect(&skRRect) && !skRRect.isEmpty() && !skRRect.isRect() &&
+                       !skRRect.isOval();
+    if (!valid) {
+      DEBUG_ASSERT(false);
+      return false;
     }
-    // Re-normalize to stay within RRect's invariants.
-    rRect->setRectRadii(rect, cornerRadii);
+    if (rRect) {
+      const auto& skRect = skRRect.rect();
+      const auto rect = Rect::MakeLTRB(skRect.fLeft, skRect.fTop, skRect.fRight, skRect.fBottom);
+      std::array<Point, 4> cornerRadii = {};
+      for (size_t i = 0; i < 4; ++i) {
+        const auto r = skRRect.radii(static_cast<SkRRect::Corner>(i));
+        cornerRadii[i] = {r.fX, r.fY};
+      }
+      // Re-normalize to stay within RRect's invariants.
+      rRect->setRectRadii(rect, cornerRadii);
+    }
+    return true;
+  }
+  if (rRect) {
+    *rRect = DeduceSmoothRRect(*this, pathRef->smoothness);
   }
   return true;
 }
@@ -399,6 +465,9 @@ void Path::arcTo(float rx, float ry, float xAxisRotate, PathArcSize largeArc, bo
 }
 
 void Path::close() {
+  if (isLastContourClosed()) {
+    return;
+  }
   writableRef()->path.close();
 }
 
@@ -506,22 +575,223 @@ void Path::addArc(const Rect& oval, float startAngle, float sweepAngle) {
 
 void Path::addRoundRect(const Rect& rect, float radiusX, float radiusY, bool reversed,
                         unsigned startIndex) {
-  writableRef()->path.addRRect(SkRRect::MakeRectXY(ToSkRect(rect), radiusX, radiusY),
-                               ToSkDirection(reversed), startIndex);
+  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
+  // points when appending the RRect contour.
+  const auto wasEmpty = isEmpty();
+  auto& path = writableRef()->path;
+  path.addRRect(SkRRect::MakeRectXY(ToSkRect(rect), radiusX, radiusY), ToSkDirection(reversed),
+                startIndex);
+  if (wasEmpty && path.isRRect(nullptr)) {
+    pathRef->setShapeInfo(PathRef::Type::RRect);
+  }
 }
 
 void Path::addRoundRect(const Rect& rect, const std::array<Point, 4>& radii, bool reversed,
                         unsigned startIndex) {
   SkRRect skRRect;
   skRRect.setRectRadii(ToSkRect(rect), reinterpret_cast<const SkPoint*>(radii.data()));
-  writableRef()->path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
+  // points when appending the RRect contour.
+  const auto wasEmpty = isEmpty();
+  auto& path = writableRef()->path;
+  path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  if (wasEmpty && path.isRRect(nullptr)) {
+    pathRef->setShapeInfo(PathRef::Type::RRect);
+  }
+}
+
+/**
+ * Bezier points of one smoothed corner of a rounded rectangle, in clockwise order.
+ * The corner contour C consists of the incoming transition curve C1, the retained arc C2 and the
+ * outgoing transition curve C3. PS is the start of C2, where C1 ends, and PE is the end of C2,
+ * where C3 starts.
+ */
+struct SmoothCornerPoints {
+  // C1.
+  Point entry = {};
+  Point entryCtrl1 = {};
+  Point entryCtrl2 = {};
+  // C2, starting at PS.
+  Point arcStart = {};
+  Point arcCtrl1 = {};
+  Point arcCtrl2 = {};
+  // C3, starting at PE.
+  Point arcEnd = {};
+  Point exitCtrl1 = {};
+  Point exitCtrl2 = {};
+  Point exit = {};
+};
+
+static void ScalePointY(Point& point, float originY, float scale) {
+  point.y = originY + (point.y - originY) * scale;
+}
+
+/**
+ * Scales the corner points vertically about the line y = originY.
+ * @param corner the corner points, scaled in place
+ * @param originY the y coordinate that stays fixed under the scale
+ * @param scale the vertical scale factor
+ */
+static void ScaleSmoothCornerY(SmoothCornerPoints& corner, float originY, float scale) {
+  ScalePointY(corner.entry, originY, scale);
+  ScalePointY(corner.entryCtrl1, originY, scale);
+  ScalePointY(corner.entryCtrl2, originY, scale);
+  ScalePointY(corner.arcStart, originY, scale);
+  ScalePointY(corner.arcCtrl1, originY, scale);
+  ScalePointY(corner.arcCtrl2, originY, scale);
+  ScalePointY(corner.arcEnd, originY, scale);
+  ScalePointY(corner.exitCtrl1, originY, scale);
+  ScalePointY(corner.exitCtrl2, originY, scale);
+  ScalePointY(corner.exit, originY, scale);
+}
+
+/**
+ * Builds the points of one smoothed corner.
+ * @param vertex the corner vertex
+ * @param entryDir the unit tangent at the entry point, along the incoming edge toward the vertex
+ * @param entryNormal the unit normal at the entry point, pointing into the shape
+ * @param exitDir the unit tangent at the exit point, along the outgoing edge away from the vertex
+ * @param exitNormal the unit normal at the exit point, pointing into the shape
+ * @param radii the corner radii on the x and y axes
+ * @param coeffs the coefficients of the smoothed corner with unit radius
+ * @return the points of the corner contour
+ */
+static SmoothCornerPoints BuildSmoothCorner(const Point& vertex, const Point& entryDir,
+                                            const Point& entryNormal, const Point& exitDir,
+                                            const Point& exitNormal, const Point& radii,
+                                            const UnitSmoothCornerCoeffs& coeffs) {
+  const auto radius = radii.x;
+  const auto start = coeffs.start * radius;
+  const auto step = coeffs.step * radius;
+  const auto arcOffsetAlong = coeffs.arcOffsetAlong * radius;
+  const auto arcOffsetCross = coeffs.arcOffsetCross * radius;
+  SmoothCornerPoints corner = {};
+  corner.entry = vertex - entryDir * start;
+  corner.entryCtrl1 = corner.entry + entryDir * (2.0f * step);
+  corner.entryCtrl2 = corner.entry + entryDir * (3.0f * step);
+  corner.arcStart = corner.entryCtrl2 + entryDir * arcOffsetAlong + entryNormal * arcOffsetCross;
+  corner.exit = vertex + exitDir * start;
+  corner.exitCtrl2 = corner.exit - exitDir * (2.0f * step);
+  corner.exitCtrl1 = corner.exit - exitDir * (3.0f * step);
+  corner.arcEnd = corner.exitCtrl1 - exitDir * arcOffsetAlong + exitNormal * arcOffsetCross;
+  const auto center = vertex + (entryNormal + exitNormal) * radius;
+  // Middle point of C2.
+  const auto mid = center - (entryNormal + exitNormal) * (radius / FLOAT_SQRT2);
+  // The tangent vectors below keep the length of the radius so that multiplying by arcHandle (a
+  // ratio of the radius) yields the actual handle length.
+  auto tangentStart = Point{center.y - corner.arcStart.y, corner.arcStart.x - center.x};
+  // Orient the tangent at PS along the direction of travel, toward mid.
+  if (tangentStart.x * (mid.x - corner.arcStart.x) + tangentStart.y * (mid.y - corner.arcStart.y) <
+      0.0f) {
+    tangentStart = {-tangentStart.x, -tangentStart.y};
+  }
+  corner.arcCtrl1 = corner.arcStart + tangentStart * coeffs.arcHandle;
+  auto tangentEnd = Point{center.y - corner.arcEnd.y, corner.arcEnd.x - center.x};
+  // Orient the tangent at PE along the direction of travel, away from mid.
+  if (tangentEnd.x * (corner.arcEnd.x - mid.x) + tangentEnd.y * (corner.arcEnd.y - mid.y) < 0.0f) {
+    tangentEnd = {-tangentEnd.x, -tangentEnd.y};
+  }
+  corner.arcCtrl2 = corner.arcEnd - tangentEnd * coeffs.arcHandle;
+  if (radii.x > 0.0f && radii.y != radii.x) {
+    ScaleSmoothCornerY(corner, vertex.y, radii.y / radii.x);
+  }
+  return corner;
+}
+
+static void AppendSmoothCorner(SkPath& path, const SmoothCornerPoints& corner, bool hasArc,
+                               bool reversed) {
+  Point points[10] = {corner.entry,     corner.entryCtrl1, corner.entryCtrl2, corner.arcStart,
+                      corner.arcCtrl1,  corner.arcCtrl2,   corner.arcEnd,     corner.exitCtrl1,
+                      corner.exitCtrl2, corner.exit};
+  if (reversed) {
+    std::reverse(points, points + 10);
+  }
+  path.cubicTo(ToSkPoint(points[1]), ToSkPoint(points[2]), ToSkPoint(points[3]));
+  if (hasArc) {
+    path.cubicTo(ToSkPoint(points[4]), ToSkPoint(points[5]), ToSkPoint(points[6]));
+  }
+  path.cubicTo(ToSkPoint(points[7]), ToSkPoint(points[8]), ToSkPoint(points[9]));
+}
+
+/**
+ * Appends a smoothed rounded rectangle to the path as a new closed contour.
+ * @param path the path that receives the contour
+ * @param rRect the smoothed rounded rectangle
+ * @param reversed whether the contour runs in the reverse direction
+ * @param startIndex the boundary point where the contour starts, numbered as for a general rounded
+ *        rectangle and taken modulo 8
+ */
+static void AddSmoothRRect(SkPath& path, const RRect& rRect, bool reversed, unsigned startIndex) {
+  const auto coeffs = RRectUtils::ComputeUnitSmoothCornerCoeffs(rRect.smoothness());
+  // Per-corner edge vectors in clockwise order (top-left, top-right, bottom-right, bottom-left):
+  // entryDir, entryNormal, exitDir, exitNormal.
+  static constexpr Point CORNER_EDGE_VECTORS[4][4] = {
+      {{0, -1}, {1, 0}, {1, 0}, {0, 1}},
+      {{1, 0}, {0, 1}, {0, 1}, {-1, 0}},
+      {{0, 1}, {-1, 0}, {-1, 0}, {0, -1}},
+      {{-1, 0}, {0, -1}, {0, -1}, {1, 0}},
+  };
+  const auto& rect = rRect.rect();
+  const Point vertices[4] = {{rect.left, rect.top},
+                             {rect.right, rect.top},
+                             {rect.right, rect.bottom},
+                             {rect.left, rect.bottom}};
+  SmoothCornerPoints corners[4] = {};
+  for (size_t i = 0; i < 4; ++i) {
+    const auto& vectors = CORNER_EDGE_VECTORS[i];
+    corners[i] = BuildSmoothCorner(vertices[i], vectors[0], vectors[1], vectors[2], vectors[3],
+                                   rRect.radii()[i], coeffs);
+  }
+  // Boundary points between corners, indexed as startIndex: even indices end a corner, odd indices
+  // start one.
+  const Point boundary[8] = {
+      corners[0].exit, corners[1].entry, corners[1].exit, corners[2].entry,
+      corners[2].exit, corners[3].entry, corners[3].exit, corners[0].entry,
+  };
+  const auto hasArc = rRect.smoothness() < 1.0f;
+  auto index = startIndex % 8;
+  path.moveTo(ToSkPoint(boundary[index]));
+  for (unsigned i = 0; i < 8; ++i) {
+    if (reversed) {
+      const auto next = (index + 7) % 8;
+      if (index % 2 == 0) {
+        AppendSmoothCorner(path, corners[index / 2], hasArc, true);
+      } else {
+        path.lineTo(ToSkPoint(boundary[next]));
+      }
+      index = next;
+    } else {
+      const auto next = (index + 1) % 8;
+      if (index % 2 == 1) {
+        AppendSmoothCorner(path, corners[(index + 1) / 2 % 4], hasArc, false);
+      } else {
+        path.lineTo(ToSkPoint(boundary[next]));
+      }
+      index = next;
+    }
+  }
+  path.close();
 }
 
 void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) {
+  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
+  // points when appending the RRect contour.
+  const auto wasEmpty = isEmpty();
+  auto& path = writableRef()->path;
+  if (rRect.smoothness() > 0.0f) {
+    AddSmoothRRect(path, rRect, reversed, startIndex);
+    if (wasEmpty && !rRect.isRect() && !rRect.isOval()) {
+      pathRef->setShapeInfo(PathRef::Type::RRect, rRect.smoothness());
+    }
+    return;
+  }
   SkRRect skRRect;
   skRRect.setRectRadii(ToSkRect(rRect.rect()),
                        reinterpret_cast<const SkPoint*>(rRect.radii().data()));
-  writableRef()->path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
+  if (wasEmpty && path.isRRect(nullptr)) {
+    pathRef->setShapeInfo(PathRef::Type::RRect);
+  }
 }
 
 bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firstBounds,
@@ -585,15 +855,22 @@ bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
 
 bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool concatenate) {
   if (op == PathOp::Append || op == PathOp::Extend) {
-    auto& path = WriteAccess(destination);
     const auto& newPath = ReadAccess(source);
+    if (newPath.isEmpty() && !newPath.isInverseFillType()) {
+      return true;
+    }
+    auto& path = WriteAccess(destination, false);
     // An empty inverse path fills the whole plane, so it is not a no-op operand: overwriting it with
     // the next one would drop the plane. Only a path with neither contours nor an inverse rule is.
     if (path.isEmpty() && !path.isInverseFillType()) {
+      const auto type = source.pathRef->type;
+      const auto smoothness = source.pathRef->smoothness;
       path = newPath;
+      destination.pathRef->setShapeInfo(type, smoothness);
     } else {
       auto mode = op == PathOp::Extend ? SkPath::kExtend_AddPathMode : SkPath::kAppend_AddPathMode;
       path.addPath(newPath, mode);
+      destination.pathRef->setShapeInfo(PathRef::Type::General);
     }
     return true;
   }
@@ -754,7 +1031,7 @@ std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
     // contours that cancel under winding are exactly why the union came back even-odd, and those
     // runs have to keep the boolean result. Reading the candidate alone is what makes the check
     // fail there, which is the answer those runs need.
-    PathRef::WriteAccess(candidate).setFillType(pk::SkPathFillType::kWinding);
+    PathRef::WriteAccess(candidate, false).setFillType(pk::SkPathFillType::kWinding);
     pk::SkPath difference;
     if (pk::Op(PathRef::ReadAccess(candidate), result, pk::SkPathOp::kXOR_SkPathOp, &difference) &&
         difference.isEmpty()) {
@@ -777,41 +1054,53 @@ void Path::transform(const Matrix& matrix) {
   matrix.get9(values);
   SkMatrix skMatrix = {};
   skMatrix.set9(values);
-  writableRef()->path.transform(skMatrix);
+  auto& path = writableRef(!matrix.rectStaysRect())->path;
+  path.transform(skMatrix);
+  const auto bounds = path.getBounds();
+  if (!bounds.isFinite() || bounds.isEmpty()) {
+    pathRef->setShapeInfo(PathRef::Type::General);
+  }
 }
 
 void Path::transform3D(const Matrix3D& matrix) {
-  if (matrix.isIdentity()) {
-    return;
-  }
-  float values[16] = {};
-  matrix.getColumnMajor(values);
-  SkMatrix skMatrix = {};
-  // All vertices inside the Path have an initial z-coordinate of 0, so the third column of the 4x4
-  // matrix does not affect the final transformation result and can be ignored. Additionally, since
-  // we do not care about the final projected z-axis coordinate, the third row can also be ignored.
-  // Therefore, the 4x4 matrix can be simplified to a 3x3 matrix.
-  skMatrix.setAll(values[0], values[4], values[12], values[1], values[5], values[13], values[3],
-                  values[7], values[15]);
-  writableRef()->path.transform(skMatrix);
+  transform(matrix.asMatrix());
 }
 
 void Path::reverse() {
-  auto& path = writableRef()->path;
+  auto& path = writableRef(false)->path;
   auto fillType = path.getFillType();
   SkPath tempPath;
+  if (pathRef->type == PathRef::Type::RRect && pathRef->smoothness == 0.0f) {
+    SkRRect rRect;
+    SkPathDirection direction = SkPathDirection::kCW;
+    unsigned startIndex = 0;
+    if (SkPathPriv::IsRRect(path, &rRect, &direction, &startIndex)) {
+      // Reversing a contour segment by segment drops its RRect identity, so rebuild it instead.
+      const auto reversedDirection =
+          direction == SkPathDirection::kCW ? SkPathDirection::kCCW : SkPathDirection::kCW;
+      const auto reversedStartIndex =
+          direction == SkPathDirection::kCW ? (startIndex + 7) % 8 : (startIndex + 1) % 8;
+      tempPath.addRRect(rRect, reversedDirection, reversedStartIndex);
+      tempPath.setFillType(fillType);
+      path = tempPath;
+      return;
+    }
+  }
   tempPath.reverseAddPath(path);
   tempPath.setFillType(fillType);
   path = tempPath;
 }
 
-PathRef* Path::writableRef() {
+PathRef* Path::writableRef(bool resetToGeneral) {
   if (pathRef.use_count() != 1) {
-    pathRef = std::make_shared<PathRef>(pathRef->path);
+    pathRef = std::make_shared<PathRef>(pathRef->path, pathRef->type, pathRef->smoothness);
   } else {
     // There only one reference to this PathRef, so we can safely reset the uniqueKey and bounds.
     pathRef->uniqueKey.reset();
     AtomicCacheReset(pathRef->bounds);
+  }
+  if (resetToGeneral) {
+    pathRef->setShapeInfo(PathRef::Type::General);
   }
   return pathRef.get();
 }
