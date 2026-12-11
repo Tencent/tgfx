@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <vector>
 #include "layers/compositing3d/Layer3DContext.h"
@@ -28,6 +29,25 @@ namespace tgfx {
 class BackgroundHandler;
 class FragmentSequenceCache;
 class OpaqueContext;
+
+/**
+ * The time budget shared by the tiles rasterized in one frame of tiled rendering.
+ */
+struct RenderBudget {
+  // The default never passes, so a budget that was never given a deadline draws the whole frame.
+  std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
+  // Set once a layer drew a subtree cache of another size because the deadline had passed, which
+  // leaves the tile to be rasterized again.
+  bool borrowedCache = false;
+  // Whether the deadline has passed, read from the clock once per task instead of once per layer:
+  // every layer of a task sees the same answer, and a passed deadline stays passed for the rest of
+  // the frame.
+  bool expiredNow = false;
+
+  bool expired() const {
+    return expiredNow;
+  }
+};
 
 /**
  * DrawArgs represents the arguments passed to the draw method of a Layer.
@@ -74,6 +94,11 @@ class DrawArgs {
   // BackgroundHandler::NoOp() on intermediate-artifact paths (mask prep, contour, subtree cache,
   // layer style source, 3D entry). nullptr falls back to NoOp in DispatchOrSkip.
   BackgroundHandler* backgroundHandler = nullptr;
+
+  // The time budget of the tiles being rasterized. Once it has expired, a layer without a subtree
+  // cache of the size it needs draws one of another size instead of building it. nullptr means no
+  // budget.
+  RenderBudget* renderBudget = nullptr;
 
   // Set while rasterizing one BSP fragment of a 3D subtree. When a render-level sequence cache is
   // present, its fragment index stays stable across passes, so a tile can skip fragments outside

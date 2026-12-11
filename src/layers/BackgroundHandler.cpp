@@ -18,6 +18,7 @@
 
 #include "BackgroundHandler.h"
 #include <algorithm>
+#include <chrono>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -25,6 +26,7 @@
 #include "layers/BackgroundSource.h"
 #include "layers/DrawArgs.h"
 #include "layers/LayerStyleSource.h"
+#include "layers/contents/LayerContent.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
@@ -437,7 +439,7 @@ const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
-bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/) const {
+bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*canvas*/) const {
   // When the bg source was down-sampled (extreme blur outset), capture and consume run at
   // different densities, so a cached source built in capture cannot be reused in consume.
   return snapshots != nullptr && (bgSource == nullptr || bgSource->surfaceScale() == 1.0f);
@@ -445,8 +447,12 @@ bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/) const {
 
 const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     Layer* layer, std::unique_ptr<LayerStyleSource> source) {
-  DEBUG_ASSERT(canCacheLayerStyleSource(layer));
-  if (source == nullptr) {
+  return CacheLayerStyleSource(snapshots, layer, std::move(source));
+}
+
+const LayerStyleSource* BackgroundHandler::CacheLayerStyleSource(
+    BackgroundSnapshotMap* snapshots, Layer* layer, std::unique_ptr<LayerStyleSource> source) {
+  if (snapshots == nullptr || source == nullptr) {
     return nullptr;
   }
   // Rasterize so the first draw uploads a GPU texture and the second reuses it. Wrapping an image
@@ -487,6 +493,9 @@ const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     group->geometry = rasterizedGeometry;
   }
   auto* raw = source.get();
+  if (snapshots->styleSourceScale == 0.0f) {
+    snapshots->styleSourceScale = raw->contentScale;
+  }
   snapshots->layerStyleSources.emplace(layer, std::move(source));
   return raw;
 }
@@ -500,6 +509,38 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
     return nullptr;
   }
   return it->second.get();
+}
+
+bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const {
+  if (styleSourceRects() == nullptr) {
+    return false;
+  }
+  // The sources of the map are drawn back without resampling, so a pass may only add its own at
+  // the density the map already holds.
+  if (snapshots->styleSourceScale != 0.0f &&
+      !FloatNearlyEqual(canvas->getMatrix().getMaxScale(), snapshots->styleSourceScale)) {
+    return false;
+  }
+  // A layer under a perspective matrix is projected after its source is drawn, and a rasterized
+  // source samples differently under that projection. The capture pass leaves those uncached too.
+  for (auto* current = layer; current != nullptr; current = current->_parent) {
+    if (!current->bitFields.matrix3DIsAffine) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const LayerStyleSource* BackgroundConsumer::cacheLayerStyleSource(
+    Layer* layer, std::unique_ptr<LayerStyleSource> source) {
+  return CacheLayerStyleSource(snapshots, layer, std::move(source));
+}
+
+const std::vector<Rect>* BackgroundConsumer::styleSourceRects() const {
+  if (!storeStyleSources || snapshots == nullptr || snapshots->styleSourceRects.empty()) {
+    return nullptr;
+  }
+  return &snapshots->styleSourceRects;
 }
 
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
@@ -527,14 +568,20 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   const auto contentOffset = contentSource->imageOffset();
   const auto contentWidth = static_cast<float>(contentSource->image()->width());
   const auto contentHeight = static_cast<float>(contentSource->image()->height());
+  auto contentScaleToLocal = 1.0f / source->contentScale;
+  auto contentBounds =
+      Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
+                     contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
   if (snapshots != nullptr) {
     BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
     auto it = snapshots->snapshots.find(key);
     if (it == snapshots->snapshots.end()) {
-      // Surface path: the map is authoritative, so a miss is a capture-side coverage bug.
-      // Silently skip rather than masking the bug with on-the-fly synthesis.
+      // The map is authoritative, so a miss is a capture-side coverage bug. Synthesizing here would
+      // replay the ancestors for every such style and can stall a frame for seconds, so skip the
+      // style and let the caller redraw the tile with a capture of its own.
+      ++missingCount;
       return;
     }
     auto& cursor = readCursors[key];
@@ -544,7 +591,7 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     }
     auto& entry = it->second[cursor++];
     if (entry.image == nullptr) {
-      // The capture produced no backdrop for this dispatch, so the style draws nothing here.
+      // The capture found the style outside its surface, so it draws nothing here.
       return;
     }
     bgImage = entry.image;
@@ -566,10 +613,6 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the
     // backdrop on the fly by walking ancestors and prior siblings via PictureRecorder.
-    auto contentScaleToLocal = 1.0f / source->contentScale;
-    auto contentBounds =
-        Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
-                       contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
     bgImage =
         layer->synthesizeBackgroundImage(args, source->contentScale, contentBounds, &bgOffset);
     if (bgImage == nullptr) {

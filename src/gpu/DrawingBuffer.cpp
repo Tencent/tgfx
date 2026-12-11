@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DrawingBuffer.h"
+#include <chrono>
 #include "core/utils/UniqueID.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/proxies/RenderTargetProxy.h"

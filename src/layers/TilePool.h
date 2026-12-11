@@ -176,12 +176,12 @@ class TilePool {
   std::shared_ptr<Tile> erase(const TileKey& key);
 
   /**
-   * Removes up to count tiles and returns them. Tiles at a scale that is neither currentScale nor a
-   * tree level's raster scale go first, because only a return to that exact zoom scale can show
-   * them again; the rest follow in least recently used order. Tiles that are referenced outside
-   * the pool are in use by the current frame and stay in the pool.
+   * Removes up to count tiles and returns them, least recently used first. A tile of any scale can
+   * fill a cell no exact tile covers, so the order is the only thing that says which ones the frame
+   * still needs: the tiles it looks up and displays are the recently used ones. Tiles that are
+   * referenced outside the pool are in use by the current frame and stay in the pool.
    */
-  std::vector<std::shared_ptr<Tile>> evict(size_t count, float currentScale);
+  std::vector<std::shared_ptr<Tile>> evict(size_t count);
 
   /**
    * Removes every tile and returns them.
@@ -208,8 +208,7 @@ class TilePool {
   std::unordered_map<TileKey, Entry, TileKeyHash> entries = {};
   std::list<TileKey> lru = {};
 
-  void evictFromTail(size_t count, float currentScale, bool staleOnly,
-                     std::vector<std::shared_ptr<Tile>>* tiles);
+  void evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* tiles);
 };
 
 /**

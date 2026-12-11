@@ -18,8 +18,10 @@
 
 #include "tgfx/layers/DisplayList.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include "core/utils/DecomposeRects.h"
@@ -27,6 +29,7 @@
 #include "core/utils/MathExtra.h"
 #include "core/utils/TileSortCompareFunc.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/tasks/RenderTask.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/BackgroundSource.h"
@@ -39,11 +42,46 @@
 
 namespace tgfx {
 static constexpr size_t MAX_DIRTY_REGION_FRAMES = 5;
+
 static constexpr float DIRTY_REGION_ANTIALIAS_MARGIN = 0.5f;
 static constexpr int MIN_TILE_SIZE = 16;
 static constexpr int MAX_TILE_SIZE = 2048;
 static constexpr int MAX_ATLAS_SIZE = 4096;
 static constexpr size_t BLANK_MARKS_PER_TILE = 4;
+// The size of the cells a tile is split into when it is filled from the tiles of another scale.
+static constexpr int FALLBACK_GRID_SIZE = 64;
+
+// TEMP: counters for the fallback measurement. Remove with the probes.
+struct FallbackProbe {
+  size_t exactCells = 0;
+  size_t blankCells = 0;
+  size_t treeCells = 0;
+  size_t scaleCells = 0;
+  size_t scaleSubCells = 0;
+  size_t backgroundSubCells = 0;
+  size_t candidateScales = 0;
+  size_t evicted = 0;
+  // Cells of the viewport without an exact tile, and the ones this frame created a rasterization
+  // task for.
+  size_t missingCells = 0;
+  size_t createdTiles = 0;
+  // New tiles the budget left, erased back to the free list by deferTileTasks.
+  size_t erasedTiles = 0;
+  // Tiles the budget left that already held content, queued as patches.
+  size_t deferredPatches = 0;
+  // Whether the frame was cut short and the screen collected again from the pool.
+  bool deferred = false;
+  // Screen tasks built from the tiles of other scales, and the pool lookups the fallback spent.
+  size_t fallbackTasks = 0;
+  size_t fallbackLookups = 0;
+  // Frame phases, in milliseconds.
+  double collectMs = 0.0;
+  double tilesMs = 0.0;
+  double displayMs = 0.0;
+  double screenMs = 0.0;
+  double fallbackMs = 0.0;
+};
+static thread_local FallbackProbe fallbackProbe = {};
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
 
@@ -131,6 +169,18 @@ class DrawTask {
     return _coversTiles;
   }
 
+  /**
+   * Returns true when the tiles must be rasterized with subtree caches of their own scale, so the
+   * frame may not borrow caches of other sizes for them.
+   */
+  bool requiresExactCaches() const {
+    return _requiresExactCaches;
+  }
+
+  void setRequiresExactCaches(bool requiresExactCaches) {
+    _requiresExactCaches = requiresExactCaches;
+  }
+
  private:
   // Hold strong references to tiles to ensure the pool doesn't evict them.
   std::vector<std::shared_ptr<Tile>> tiles = {};
@@ -139,6 +189,7 @@ class DrawTask {
   Rect _strictRect = {};
   bool _identityScale = true;
   bool _coversTiles = false;
+  bool _requiresExactCaches = false;
   float _rasterScale = 0.0f;
 
   bool ComputeCoversTiles(int tileSize, const Rect& drawRect) const {
@@ -333,6 +384,105 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
     coverages.push_back(std::move(coverage));
   }
   return coverages;
+}
+
+// The scales the pool holds tiles at besides the current one, ordered from the one closest to it.
+// At the same distance a scale finer than the current one comes first, so the sharper tile shows.
+static std::vector<float> CollectFallbackScales(const TilePool* tilePool, float zoomScale) {
+  std::vector<float> scales = {};
+  for (const auto& key : tilePool->keys()) {
+    if (key.rasterScale == zoomScale) {
+      continue;
+    }
+    if (std::find(scales.begin(), scales.end(), key.rasterScale) == scales.end()) {
+      scales.push_back(key.rasterScale);
+    }
+  }
+  std::stable_sort(scales.begin(), scales.end(), [zoomScale](float a, float b) {
+    auto distanceA = std::abs(std::log2(a / zoomScale));
+    auto distanceB = std::abs(std::log2(b / zoomScale));
+    if (distanceA != distanceB) {
+      return distanceA < distanceB;
+    }
+    return a > b;
+  });
+  return scales;
+}
+
+// Fills one cell of the zoom grid with the tiles of the first fallback scale that holds any under
+// it, one sub-cell at a time so each can come from a different scale. A sub-cell no scale covers
+// goes to the background, the rest of the cell still shows what it has.
+static void AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool* tilePool,
+                                     float zoomScale, int tileX, int tileY, int tileSize,
+                                     const Rect& renderRect, std::vector<DrawTask>* tasks,
+                                     std::vector<Rect>* backgroundRects) {
+  const auto fallbackStart = std::chrono::steady_clock::now();
+  struct FallbackScope {
+    std::chrono::steady_clock::time_point start;
+    size_t taskCount;
+    ~FallbackScope() {
+      fallbackProbe.fallbackMs +=
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      fallbackProbe.fallbackTasks += taskCount;
+    }
+  } scope = {fallbackStart, 0};
+  auto originX = static_cast<float>(tileX * tileSize);
+  auto originY = static_cast<float>(tileY * tileSize);
+  // No other scale holds a tile, so the whole cell goes to the background as one rect. Splitting it
+  // into sub-cells here would only hand the same area to the background gridCount * gridCount times.
+  if (scales.empty()) {
+    auto cellRect = Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize),
+                                   static_cast<float>(tileSize));
+    if (cellRect.intersect(renderRect)) {
+      backgroundRects->push_back(cellRect);
+    }
+    return;
+  }
+  auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
+  auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
+  for (int gridY = 0; gridY < gridCount; gridY++) {
+    for (int gridX = 0; gridX < gridCount; gridX++) {
+      auto cellRect = Rect::MakeXYWH(originX + static_cast<float>(gridX) * gridSize,
+                                     originY + static_cast<float>(gridY) * gridSize, gridSize,
+                                     gridSize);
+      if (!cellRect.intersect(renderRect)) {
+        continue;
+      }
+      auto found = false;
+      for (auto scale : scales) {
+        auto scaleRatio = scale / zoomScale;
+        auto zoomedRect = cellRect;
+        zoomedRect.scale(scaleRatio, scaleRatio);
+        auto range = GetTileRange(zoomedRect, tileSize);
+        auto firstTask = tasks->size();
+        for (int y = range.startY; y < range.startY + range.countY; y++) {
+          for (int x = range.startX; x < range.startX + range.countX; x++) {
+            ++fallbackProbe.fallbackLookups;
+            auto tile = tilePool->find({x, y, scale});
+            if (tile == nullptr) {
+              continue;
+            }
+            tilePool->touch({x, y, scale});
+            auto drawRect = tile->getTileRect(tileSize);
+            if (drawRect.intersect(zoomedRect)) {
+              tasks->emplace_back(std::move(tile), tileSize, drawRect, 1.0f / scaleRatio);
+              ++scope.taskCount;
+            }
+          }
+        }
+        if (tasks->size() == firstTask) {
+          continue;
+        }
+        found = true;
+        break;
+      }
+      ++fallbackProbe.scaleSubCells;
+      if (!found) {
+        ++fallbackProbe.backgroundSubCells;
+        backgroundRects->push_back(cellRect);
+      }
+    }
+  }
 }
 
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,
@@ -686,7 +836,7 @@ std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) co
   if (_root->hasBackgroundStyle(1.0f)) {
     crossPassCache = captureBackgrounds(surface, {surfaceRect}, getViewMatrix());
   }
-  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get());
+  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get(), false);
   return {Rect::MakeEmpty()};
 }
 
@@ -772,7 +922,7 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
   }
   auto canvas = surface->getCanvas();
   for (auto& drawRect : renderRects) {
-    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, crossPassCache.get());
+    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, crossPassCache.get(), false);
   }
   AutoCanvasRestore restore(canvas);
   canvas->resetMatrix();
@@ -788,6 +938,8 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                            const std::vector<Rect>& dirtyRegions) {
+  const auto frameStart = std::chrono::steady_clock::now();
+  fallbackProbe = {};
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
@@ -798,90 +950,356 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     blankTiles->dropStaleScales(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
   }
   auto tileTasks = invalidateTiles(dirtyRegions, GetViewportRect(surface, _contentOffset));
+  takeDeferredPatches(&tileTasks);
+  const auto collectStart = std::chrono::steady_clock::now();
   std::vector<Rect> skippedRects = {};
   auto screenTasks = collectScreenTasks(surface, &tileTasks, &skippedRects);
+  fallbackProbe.collectMs +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collectStart)
+          .count();
   // Skipped rects must keep the tiled path; only fall back when both are empty.
   if (screenTasks.empty() && skippedRects.empty()) {
     recycleCurrentTileTasks(tileTasks);
     return renderDirect(surface, autoClear);
   }
+
   auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
-  auto crossPassCache = captureBackgroundsByScale(surface, tileTasks);
-  auto dirtyRects = drawTileTasks(tileTasks, crossPassCache.get(), surface, zoomScale);
+  // A non-positive budget means no limit, so an overrun keeps the smallest positive one instead.
+  double budgetSeconds = 0.0;
+  if (_tileTimeBudget > 0.0f) {
+    const auto elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - frameStart).count();
+    budgetSeconds = std::max(static_cast<double>(_tileTimeBudget) - elapsed, 1e-9);
+  }
+  std::vector<bool> drawn = {};
+  const auto tilesStart = std::chrono::steady_clock::now();
+  auto dirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetSeconds, &drawn);
+  fallbackProbe.tilesMs +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tilesStart)
+          .count();
+  const auto drawnCount = static_cast<size_t>(std::count(drawn.begin(), drawn.end(), true));
+  if (drawnCount < tileTasks.size()) {
+    // The cells the budget left keep showing whatever coarser level is still in the pool.
+    fallbackProbe.deferred = true;
+    deferTileTasks(tileTasks, drawn);
+    skippedRects.clear();
+    const auto displayStart = std::chrono::steady_clock::now();
+    screenTasks = collectDisplayTasks(surface, &skippedRects);
+    fallbackProbe.displayMs +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - displayStart)
+            .count();
+  }
+  if (drawnCount < tileTasks.size() || !deferredPatches.empty()) {
+    hasZoomBlurTiles = true;
+  }
+  const auto screenStart = std::chrono::steady_clock::now();
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
+  fallbackProbe.screenMs +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - screenStart)
+          .count();
+  const auto frameMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart)
+          .count();
+  LOGI(
+      "[FALLBACK] zoom=%.4f exact=%zu blank=%zu tree=%zu scaleCells=%zu subCells=%zu bgSubCells=%zu "
+      "scales=%zu evicted=%zu pool=%zu missing=%zu created=%zu erased=%zu patches=%zu deferred=%d "
+      "tasks=%zu drawn=%zu fbTasks=%zu fbLookups=%zu levels=%d total=%.2f collect=%.2f tiles=%.2f "
+      "display=%.2f screen=%.2f fb=%.2f",
+      zoomScale, fallbackProbe.exactCells, fallbackProbe.blankCells, fallbackProbe.treeCells,
+      fallbackProbe.scaleCells, fallbackProbe.scaleSubCells, fallbackProbe.backgroundSubCells,
+      fallbackProbe.candidateScales, fallbackProbe.evicted, tilePool->size(),
+      fallbackProbe.missingCells, fallbackProbe.createdTiles, fallbackProbe.erasedTiles,
+      fallbackProbe.deferredPatches, fallbackProbe.deferred ? 1 : 0, tileTasks.size(), drawnCount,
+      fallbackProbe.fallbackTasks, fallbackProbe.fallbackLookups, fallbackLevelCount(), frameMs,
+      fallbackProbe.collectMs, fallbackProbe.tilesMs, fallbackProbe.displayMs,
+      fallbackProbe.screenMs, fallbackProbe.fallbackMs);
   return dirtyRects;
 }
 
-std::unique_ptr<CrossPassCache> DisplayList::captureBackgroundsByScale(
-    Surface* surface, const std::vector<DrawTask>& tileTasks) const {
-  // Each capture serves all tiles of one raster scale, so a tile is captured with the density it
-  // is drawn with.
-  if (!_root->hasBackgroundStyle(1.0f)) {
+std::unique_ptr<CrossPassCache> DisplayList::captureTaskBackgrounds(
+    Surface* surface, const std::vector<DrawTask>& tileTasks,
+    const std::vector<size_t>& taskIndices, float rasterScale) const {
+  if (FloatNearlyZero(rasterScale)) {
     return nullptr;
   }
-  auto crossPassCache = std::make_unique<CrossPassCache>();
-  // Group by scale first: one capture transform cannot serve two raster scales.
-  std::vector<std::pair<float, std::vector<size_t>>> groups = {};
+  // A capture serves tiles of one raster scale, so a tile is captured with the density it is drawn
+  // with.
+  auto viewMatrix = Matrix::MakeScale(rasterScale);
+  // The styles are captured over their own area within each task rather than the whole tile.
+  std::vector<Rect> captureRects = {};
+  std::vector<Rect> taskRects = {};
+  taskRects.reserve(taskIndices.size());
+  for (auto index : taskIndices) {
+    const auto& task = tileTasks[index];
+    taskRects.push_back(task.tileRect());
+    std::vector<Rect> styleRects = {};
+    if (!collectBackdropRects(task, &styleRects)) {
+      continue;
+    }
+    // One rect per task: capture culls layers per rect, so a rect per style would multiply the
+    // cost of walking the tree by the number of styles.
+    auto styleUnion = Rect::MakeEmpty();
+    for (const auto& rect : styleRects) {
+      styleUnion.join(rect);
+    }
+    auto captureRect = viewMatrix.mapRect(styleUnion);
+    captureRect.roundOut();
+    captureRects.push_back(captureRect);
+  }
+  auto cache = std::make_unique<CrossPassCache>();
+  if (!captureRects.empty()) {
+    // Every task of this scale draws with the cache, so the layer style sources it holds are
+    // recorded against all task rects rather than the narrowed capture rects.
+    captureBackgroundsInto(surface, captureRects, viewMatrix, cache.get(), taskRects);
+  } else {
+    // No task has a background style, but the layer style sources are still shared: the first task
+    // records each one and the others reuse it.
+    CrossPassCache::ScaleCapture capture = {};
+    capture.rasterScale = rasterScale;
+    capture.snapshots = std::make_unique<BackgroundSnapshotMap>();
+    capture.snapshots->styleSourceRects = makeStyleSourceRects(taskRects, viewMatrix);
+    cache->appendCapture(std::move(capture));
+  }
+  return cache;
+}
+
+std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTasks,
+                                             Surface* surface, float zoomScale,
+                                             double budgetSeconds, std::vector<bool>* drawn) {
+  std::vector<Rect> dirtyRects = {};
+  auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
+  const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
+  drawn->assign(tileTasks.size(), false);
+  size_t drawnCount = 0;
+  RenderBudget budget = {};
+  budget.deadline = std::chrono::steady_clock::now() +
+                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                        std::chrono::duration<double>(budgetSeconds));
+  // A frame with nothing drawn is never cut short, or the same first block would never finish.
+  auto refreshExpired = [&]() {
+    budget.expiredNow = budgetSeconds > 0.0 && drawnCount > 0 &&
+                        std::chrono::steady_clock::now() >= budget.deadline;
+  };
+  // One capture transform cannot serve two raster scales, so a group holds the tasks of one scale.
+  // While a budget is running, the tasks of one 2x2 block of cells form a group of their own, so the
+  // frame can stop between blocks. Without one, every task of a scale shares a capture, which is what
+  // lets the passes of that capture share their style outputs. Groups keep the order in which their
+  // first task appears.
+  const bool splitBlocks = budgetSeconds > 0.0;
+  struct TaskGroup {
+    float rasterScale = 1.0f;
+    int blockX = 0;
+    int blockY = 0;
+    std::vector<size_t> taskIndices = {};
+  };
+  std::vector<TaskGroup> groups = {};
   for (size_t i = 0; i < tileTasks.size(); ++i) {
+    const auto& tiles = tileTasks[i].getTiles();
+    auto blockX = 0;
+    auto blockY = 0;
+    if (splitBlocks && !tiles.empty()) {
+      blockX = FloatFloorToInt(static_cast<float>(tiles.front()->tileX) / 2.0f);
+      blockY = FloatFloorToInt(static_cast<float>(tiles.front()->tileY) / 2.0f);
+    }
     auto rasterScale = tileTasks[i].rasterScale();
     auto found = false;
     for (auto& group : groups) {
-      if (group.first == rasterScale) {
-        group.second.push_back(i);
+      if (group.rasterScale == rasterScale && group.blockX == blockX && group.blockY == blockY) {
+        group.taskIndices.push_back(i);
         found = true;
         break;
       }
     }
     if (!found) {
-      groups.push_back({rasterScale, {i}});
+      groups.push_back({rasterScale, blockX, blockY, {i}});
     }
   }
   for (const auto& group : groups) {
-    auto rasterScale = group.first;
-    if (FloatNearlyZero(rasterScale)) {
-      continue;
+    refreshExpired();
+    if (budget.expired()) {
+      break;
     }
-    std::vector<Rect> groupRects = {};
-    groupRects.reserve(group.second.size());
-    for (auto index : group.second) {
-      groupRects.push_back(tileTasks[index].tileRect());
+    // A tile drawn with borrowed caches has to be rasterized exactly this time, or it would borrow
+    // again on every following frame and never show what its own scale needs.
+    const bool mayBorrow =
+        budgetSeconds > 0.0 && std::none_of(group.taskIndices.begin(), group.taskIndices.end(),
+                                            [&](size_t index) {
+                                              return tileTasks[index].requiresExactCaches();
+                                            });
+    renderBudget = mayBorrow ? &budget : nullptr;
+    std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
+    if (hasBackgroundStyle) {
+      crossPassCache =
+          captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale);
     }
-    // One capture serves every tile of this scale: the capturer culls the layers no background
-    // style samples inside the rects it covers, so a capture spanning more than the tiles that
-    // need it costs the surface, not the drawing.
-    captureBackgroundsInto(surface, groupRects, Matrix::MakeScale(rasterScale),
-                           crossPassCache.get());
+    for (auto taskIndex : group.taskIndices) {
+      refreshExpired();
+      const auto& task = tileTasks[taskIndex];
+      int missingBackdrops = 0;
+      auto hasContent = drawTileTask(task, crossPassCache.get(), &missingBackdrops);
+      if (missingBackdrops > 0) {
+        // The capture of the group did not cover a style this task draws, so redraw the task with a
+        // capture of its own rather than leave that style out of the tile.
+        auto taskCache =
+            captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(task.rasterScale()));
+        hasContent = drawTileTask(task, taskCache.get());
+      }
+      if (!hasContent && task.coversTiles()) {
+        recycleBlankTiles(task);
+      }
+      // A task reports its tileRect in the raster grid of its own scale. Scale it to the zoom grid
+      // first, then shift it by the content offset to reach surface pixels, which is where this frame
+      // reports its dirty rects.
+      auto dirtyRect = task.tileRect();
+      auto displayScale = zoomScale / task.rasterScale();
+      if (displayScale != 1.0f) {
+        dirtyRect.scale(displayScale, displayScale);
+      }
+      dirtyRect.offset(_contentOffset.x, _contentOffset.y);
+      if (dirtyRect.intersect(surfaceRect)) {
+        dirtyRects.emplace_back(dirtyRect);
+      }
+      (*drawn)[taskIndex] = true;
+      ++drawnCount;
+    }
+    if (budget.borrowedCache) {
+      // Layers of this group drew subtree caches of other sizes, so its tiles show that instead of
+      // what their own scale needs. They are drawn again in a later frame.
+      budget.borrowedCache = false;
+      for (auto taskIndex : group.taskIndices) {
+        const auto& task = tileTasks[taskIndex];
+        for (const auto& tile : task.getTiles()) {
+          deferTilePatch(tile, task.rasterScale(), true);
+        }
+      }
+    }
   }
-  if (crossPassCache->captures.empty()) {
-    return nullptr;
-  }
-  return crossPassCache;
+  renderBudget = nullptr;
+  return dirtyRects;
 }
 
-std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTasks,
-                                             CrossPassCache* crossPassCache, Surface* surface,
-                                             float zoomScale) {
-  std::vector<Rect> dirtyRects = {};
-  auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
-  for (auto& task : tileTasks) {
-    auto hasContent = drawTileTask(task, crossPassCache);
-    if (!hasContent && task.coversTiles()) {
-      recycleBlankTiles(task);
+void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
+                                 const std::vector<bool>& drawn) {
+  for (size_t i = 0; i < tileTasks.size(); ++i) {
+    if (drawn[i]) {
+      continue;
     }
-    // A task reports its tileRect in the raster grid of its own scale. Scale it to the zoom grid
-    // first, then shift it by the content offset to reach surface pixels, which is where this frame
-    // reports its dirty rects.
-    auto dirtyRect = task.tileRect();
-    auto displayScale = zoomScale / task.rasterScale();
-    if (displayScale != 1.0f) {
-      dirtyRect.scale(displayScale, displayScale);
+    const auto& task = tileTasks[i];
+    if (!task.coversTiles()) {
+      // A patch keeps its tiles: they already hold content, so the cell shows it until the patch is
+      // drawn.
+      for (const auto& tile : task.getTiles()) {
+        deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
+        ++fallbackProbe.deferredPatches;
+      }
+      continue;
     }
-    dirtyRect.offset(_contentOffset.x, _contentOffset.y);
-    if (dirtyRect.intersect(surfaceRect)) {
-      dirtyRects.emplace_back(dirtyRect);
+    // A new tile holds nothing to show yet, so it goes back to the free list and its cell falls
+    // back to whatever coarser level is still cached.
+    for (auto& tile : task.getTiles()) {
+      if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, task.rasterScale()})) {
+        emptyTiles.push_back(std::move(recycled));
+        ++fallbackProbe.erasedTiles;
+      }
     }
   }
-  return dirtyRects;
+}
+
+void DisplayList::deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale,
+                                 bool requiresExactCaches) {
+  for (auto& patch : deferredPatches) {
+    if (patch.tile == tile) {
+      patch.requiresExactCaches = patch.requiresExactCaches || requiresExactCaches;
+      return;
+    }
+  }
+  deferredPatches.push_back({tile, rasterScale, requiresExactCaches});
+}
+
+void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
+  auto patches = std::move(deferredPatches);
+  deferredPatches.clear();
+  for (auto& patch : patches) {
+    // A tile recycled since then, for a zoom change or an eviction, has no outdated content left.
+    if (tilePool->find({patch.tile->tileX, patch.tile->tileY, patch.rasterScale}) != patch.tile) {
+      continue;
+    }
+    // A task that redraws the whole tile replaces its content, so the patch would only redraw it a
+    // second time. The redraw still has to meet the exact-cache requirement of the patch.
+    auto redrawn = false;
+    for (auto& task : *tileTasks) {
+      if (!task.coversTiles()) {
+        continue;
+      }
+      for (const auto& tile : task.getTiles()) {
+        if (tile == patch.tile) {
+          redrawn = true;
+          break;
+        }
+      }
+      if (redrawn) {
+        if (patch.requiresExactCaches) {
+          task.setRequiresExactCaches(true);
+        }
+        break;
+      }
+    }
+    if (redrawn) {
+      continue;
+    }
+    tileTasks->emplace_back(patch.tile, _tileSize, patch.rasterScale);
+    tileTasks->back().setRequiresExactCaches(patch.requiresExactCaches);
+    // The task now owns a tile the pool lists, so a full redraw of it replaces the stale content.
+    tileTasks->back().getTiles().front()->rasterized = true;
+  }
+}
+
+std::vector<DrawTask> DisplayList::collectDisplayTasks(const Surface* surface,
+                                                       std::vector<Rect>* skippedRects) {
+  auto renderRect = GetViewportRect(surface, _contentOffset);
+  auto zoomScale = ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision);
+  renderRect = GetVisibleContentRect(renderRect, _root->renderBounds, zoomScale);
+  if (renderRect.isEmpty()) {
+    return {};
+  }
+  const auto tileSizeFloat = static_cast<float>(_tileSize);
+  const auto startX = FloatFloorToInt(renderRect.left / tileSizeFloat);
+  const auto startY = FloatFloorToInt(renderRect.top / tileSizeFloat);
+  const auto endX = FloatCeilToInt(renderRect.right / tileSizeFloat);
+  const auto endY = FloatCeilToInt(renderRect.bottom / tileSizeFloat);
+  if (startX >= endX || startY >= endY) {
+    return {};
+  }
+  std::vector<TreeLevelCoverage> coverages = {};
+  if (_tileUpdateMode != TileUpdateMode::Immediate && fallbackLevelCount() > 0) {
+    coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
+                                     _tileSize, fallbackLevelCount());
+  }
+  auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale);
+  fallbackProbe.candidateScales += fallbackScales.size();
+  std::vector<DrawTask> screenTasks = {};
+  for (auto tileY = startY; tileY < endY; ++tileY) {
+    for (auto tileX = startX; tileX < endX; ++tileX) {
+      TileKey key = {tileX, tileY, zoomScale};
+      auto gridRect = GetClippedGridRect({tileX, tileY}, _tileSize, renderRect);
+      if (auto tile = tilePool->find(key)) {
+        ++fallbackProbe.exactCells;
+        tilePool->touch(key);
+        screenTasks.emplace_back(tile, _tileSize, tile->getTileRect(_tileSize, &renderRect));
+      } else if (blankTiles->contains(key)) {
+        ++fallbackProbe.blankCells;
+        skippedRects->push_back(gridRect);
+      } else if (auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize)) {
+        ++fallbackProbe.treeCells;
+        AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
+      } else {
+        ++fallbackProbe.scaleCells;
+        AppendScaleFallbackTasks(fallbackScales, tilePool.get(), zoomScale, tileX, tileY, _tileSize,
+                                 renderRect, &screenTasks, skippedRects);
+      }
+    }
+  }
+  return screenTasks;
 }
 
 void DisplayList::checkTileCount(Surface* renderSurface) {
@@ -989,14 +1407,15 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   if (tilePool->size() == 0) {
     return;
   }
-  // A scale other than the current one is a fallback level or a leftover of an earlier zoom. It is
-  // invisible while the current scale covers every cell of the viewport, so a dirty region can drop
-  // it there: the finer levels are rebuilt by the chain top-up, and a leftover waits for the zoom to
-  // return to its scale. While the current scale still has holes, the uncovered cells show a level
-  // inside the fallback window, which can be finer than the coarsest one when that one only covers
-  // part of the viewport or has not been rasterized, so every level of the window that reaches the
-  // viewport is patched in place instead. A leftover is still never displayed, whichever scale it
-  // has.
+  // A scale other than the current one is a fallback level or a kept scale of an earlier zoom. It
+  // is invisible while the current scale covers every cell of the viewport, so a dirty region can
+  // drop it there: the finer levels are rebuilt by the chain top-up, and a kept scale waits for a
+  // zoom to show it again. While the current scale still has holes, the uncovered cells show a
+  // level inside the fallback window, which can be finer than the coarsest one when that one only
+  // covers part of the viewport or has not been rasterized, so every level of the window that
+  // reaches the viewport is patched in place instead. A tile of a kept scale is dropped whatever
+  // the frame shows: rasterizing it again costs a tile at nearly the current scale, and the cell
+  // shows the background only until its exact tile fills in.
   auto currentCoversViewport =
       CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize,
                  GetVisibleContentRect(viewportRect, _root->renderBounds, zoomScale));
@@ -1026,7 +1445,7 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       continue;
     }
     auto isShown =
-        !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, treeLevelCount);
+        !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount());
     if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
       continue;
@@ -1077,7 +1496,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   auto refineBudget = std::max(_maxTilesRefinedPerFrame, 0);
   // Without any fallback level the pool cannot hold, a missing cell has nothing to show, so the
   // frame rasterizes it right away instead of leaving the background exposed.
-  const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && treeLevelCount > 0;
+  const auto useFallback = _tileUpdateMode != TileUpdateMode::Immediate && fallbackLevelCount() > 0;
   // Grid tiles drawn while the viewport moves are often stale by the next frame, so a moving
   // viewport spends the budget on tree tiles, which stay valid across zoom scales.
   const auto viewportChanged =
@@ -1115,8 +1534,9 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   std::vector<TreeLevelCoverage> coverages = {};
   if (useFallback) {
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
-                                     _tileSize, treeLevelCount);
+                                     _tileSize, fallbackLevelCount());
   }
+  auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale);
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
   auto sortedTiles = GetSortedTiles(startX, endX, startY, endY, _tileSize, mousePosition);
@@ -1134,6 +1554,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     }
   }
 
+  fallbackProbe.missingCells += missingGrids.size();
   std::vector<std::shared_ptr<Tile>> freeTiles = {};
   std::vector<std::pair<int, int>> dirtyGrids = {};
   bool continuous = false;
@@ -1173,6 +1594,9 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       if (_maxTilesRefinedPerFrame > 0) {
         hasZoomBlurTiles = true;
       }
+      // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
+      // keeps what covers them under the ones it skips: the tile of an earlier scale, or the
+      // background where there is none.
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
@@ -1185,7 +1609,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // its area, and a large layer is drawn again for every tile it reaches. Smooth rasterizes all
       // of them regardless of the budget, or the cells would show the background. Fast spends the
       // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
-      // keeps the background under the ones it skips.
+      // leaves the ones it skips with the tile of an earlier scale, or with the background where
+      // there is none.
       if (!uncoveredRects.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
@@ -1238,14 +1663,18 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         }
       }
       // The passes above may have added tiles, so the coverage is queried again: the finest
-      // complete level is displayed, and cells nothing covers fall back to the background.
+      // complete level is displayed, cells it misses show a tile of an earlier scale, and the rest
+      // fall back to the background.
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
         auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
+          ++fallbackProbe.treeCells;
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
-          skippedRects->push_back(gridRect);
+          ++fallbackProbe.scaleCells;
+          AppendScaleFallbackTasks(fallbackScales, tilePool.get(), zoomScale, grid.first,
+                                   grid.second, _tileSize, renderRect, &screenTasks, skippedRects);
         }
       }
     }
@@ -1255,7 +1684,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     // other tile work only reports what is left, so the loop keeps running until the levels are
     // full.
     if (useFallback) {
-      DEBUG_ASSERT(coverages.size() == static_cast<size_t>(treeLevelCount));
+      DEBUG_ASSERT(coverages.size() == static_cast<size_t>(fallbackLevelCount()));
       const bool mayRefine = tileTasks->empty();
       const bool gridComplete = missingGrids.empty();
       // Once the grid is complete, the budget tops up the retained levels from the second coarsest
@@ -1265,7 +1694,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       size_t chainRefined = 0;
       if (mayRefine) {
         // coverages[0] is L and the last entry is the coarsest retained level.
-        for (int index = treeLevelCount - 2; index >= 0 && chainBudget > 0; --index) {
+        for (int index = static_cast<int>(coverages.size()) - 2; index >= 0 && chainBudget > 0;
+             --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           auto cells = CollectMissingTreeTiles(coverage, {renderRect}, _tileSize);
           if (cells.empty()) {
@@ -1284,7 +1714,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // loop alive, so only a complete one needs the scan.
       bool chainPending = false;
       if (gridComplete) {
-        for (int index = treeLevelCount - 2; index >= 0; --index) {
+        for (int index = static_cast<int>(coverages.size()) - 2; index >= 0; --index) {
           auto& coverage = coverages[static_cast<size_t>(index)];
           if (!CollectMissingTreeTiles(coverage, {renderRect}, _tileSize).empty()) {
             chainPending = true;
@@ -1319,14 +1749,19 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         auto gridRect = GetClippedGridRect(dirtyGrids[i], _tileSize, renderRect);
         auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
+          ++fallbackProbe.treeCells;
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
-          skippedRects->push_back(gridRect);
+          ++fallbackProbe.scaleCells;
+          AppendScaleFallbackTasks(fallbackScales, tilePool.get(), zoomScale, dirtyGrids[i].first,
+                                   dirtyGrids[i].second, _tileSize, renderRect, &screenTasks,
+                                   skippedRects);
         }
       }
       dirtyGrids.resize(freeTiles.size());
     }
   }
+  fallbackProbe.createdTiles += dirtyGrids.size();
   size_t tileIndex = 0;
   std::vector<std::shared_ptr<Tile>> taskTiles = {};
   taskTiles.reserve(dirtyGrids.size());
@@ -1356,6 +1791,23 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     }
   }
   return screenTasks;
+}
+
+int DisplayList::maxTreeLevel() const {
+  if (_minFallbackScale <= 0.0f) {
+    return std::numeric_limits<int>::max();
+  }
+  // The coarsest level whose raster scale 2^-level is not below minFallbackScale().
+  return std::ilogb(1.0f / _minFallbackScale);
+}
+
+int DisplayList::fallbackLevelCount() const {
+  auto baseLevel = GetTileLevel(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
+  auto maxLevel = maxTreeLevel();
+  if (maxLevel >= baseLevel + treeLevelCount) {
+    return treeLevelCount;
+  }
+  return std::max(maxLevel - baseLevel + 1, 0);
 }
 
 size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
@@ -1393,8 +1845,8 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
     // The pool only evicts once no free slot is left and the capacity is reached, so the tiles of
     // an earlier zoom scale stay as long as there is room for them. The tiles this frame needs are
     // held by its tasks and coverages, so they are never handed out here.
-    auto evicted = tilePool->evict(tileCount - tiles.size(),
-                                   ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
+    auto evicted = tilePool->evict(tileCount - tiles.size());
+    fallbackProbe.evicted += evicted.size();
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
   }
   for (auto& tile : tiles) {
@@ -1509,22 +1961,100 @@ int DisplayList::getMaxTileCountPerAtlas(Context* context) const {
   return (maxTextureSize / _tileSize) * (maxTextureSize / _tileSize);
 }
 
-bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const {
-  auto surface = surfaceCaches[task.sourceIndex()].get();
-  DEBUG_ASSERT(surface != nullptr);
-  auto canvas = surface->getCanvas();
-  AutoCanvasRestore autoRestore(canvas);
+// Fills the matrix and clip rect a task's tile is drawn with, and returns its raster scale.
+static float GetTileDrawGeometry(const DrawTask& task, Matrix* viewMatrix, Rect* clipRect) {
   auto rasterScale = task.rasterScale();
   DEBUG_ASSERT(rasterScale != 0.0f);
-  auto viewMatrix = Matrix::MakeScale(rasterScale);
+  *viewMatrix = Matrix::MakeScale(rasterScale);
   auto& tileRect = task.tileRect();
   auto& sourceRect = task.sourceRect();
   auto offsetX = sourceRect.left - tileRect.left;
   auto offsetY = sourceRect.top - tileRect.top;
-  viewMatrix.postTranslate(offsetX, offsetY);
-  auto clipRect = tileRect;
-  clipRect.offset(offsetX, offsetY);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache);
+  viewMatrix->postTranslate(offsetX, offsetY);
+  *clipRect = tileRect;
+  clipRect->offset(offsetX, offsetY);
+  return rasterScale;
+}
+
+// The global rect a draw covers, matching the cull rect drawRootLayer hands to the layer tree.
+static Rect GlobalRenderRect(const Rect& drawRect, const Matrix& viewMatrix) {
+  Matrix inverse = Matrix::I();
+  viewMatrix.invert(&inverse);
+  auto renderRect = inverse.mapRect(drawRect);
+  renderRect.roundOut();
+  return renderRect;
+}
+
+bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
+                               int* missingBackdrops) const {
+  auto surface = surfaceCaches[task.sourceIndex()].get();
+  DEBUG_ASSERT(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  AutoCanvasRestore autoRestore(canvas);
+  Matrix viewMatrix = Matrix::I();
+  Rect clipRect = {};
+  GetTileDrawGeometry(task, &viewMatrix, &clipRect);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache, true,
+                       missingBackdrops);
+}
+
+bool DisplayList::collectBackdropRects(const DrawTask& task,
+                                       std::vector<Rect>* styleRects) const {
+  Matrix viewMatrix = Matrix::I();
+  Rect clipRect = {};
+  auto rasterScale = GetTileDrawGeometry(task, &viewMatrix, &clipRect);
+  collectBackdropRects(_root.get(), GlobalRenderRect(clipRect, viewMatrix), 1.0f, rasterScale, false,
+                       styleRects);
+  return !styleRects->empty();
+}
+
+// Mirrors the order Layer::drawLayer paints a tile in: a layer's Below styles before its
+// children, children in order. Any condition that sends drawing to an offscreen canvas makes the
+// styles below it sample the backdrop the composite was seeded with, which spans more than the
+// style's own bounds.
+void DisplayList::collectBackdropRects(Layer* layer, const Rect& globalRect, float parentAlpha,
+                                       float scale, bool offscreen,
+                                       std::vector<Rect>* styleRects) const {
+  // The root is drawn without its own visibility, alpha or matrix, so only its children apply them.
+  const bool isRoot = layer == _root.get();
+  if (!isRoot && (!layer->bitFields.visible || layer->_alpha <= 0 || layer->maskOwner != nullptr)) {
+    return;
+  }
+  if (!Rect::Intersects(layer->renderBounds, globalRect)) {
+    return;
+  }
+  const float alpha = isRoot ? 1.0f : parentAlpha * layer->_alpha;
+  const auto layerScale =
+      isRoot ? scale : scale * layer->getMatrixWithScrollRect().asMatrix().getMaxScale();
+  const auto blendMode =
+      isRoot ? BlendMode::SrcOver : static_cast<BlendMode>(layer->bitFields.blendMode);
+  // A subtree with blend modes may be drawn through a pass-through offscreen seeded with the tile,
+  // and a perspective matrix projects an offscreen image of the subtree.
+  offscreen = offscreen || (!isRoot && !layer->bitFields.matrix3DIsAffine) ||
+              layer->canPreserve3D() || blendMode != BlendMode::SrcOver ||
+              layer->bitFields.hasBlendMode || !layer->bitFields.passThroughBackground ||
+              (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) || !layer->_filters.empty() ||
+              layer->hasValidMask();
+  for (const auto& style : layer->_layerStyles) {
+    // The same gates the draw path applies before dispatching the style to the consumer.
+    if (!layer->needsBackgroundStyleOutput(style.get(), alpha) ||
+        BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), layerScale)) {
+      continue;
+    }
+    // A style drawn into an offscreen composite (a 3D context, a pass-through group) samples the
+    // backdrop the composite was seeded with, which spans more than the style's own bounds.
+    auto styleRect = offscreen ? globalRect : layer->renderBounds;
+    if (styleRect.intersect(globalRect)) {
+      styleRects->push_back(styleRect);
+    }
+  }
+  for (const auto& child : layer->_children) {
+    // A subtree without any background dependency holds no style that needs a capture. One this
+    // misses is caught at draw time, which redraws the tile with a capture of its own.
+    if (child->maxBackgroundOutset > 0) {
+      collectBackdropRects(child.get(), globalRect, alpha, layerScale, offscreen, styleRects);
+    }
+  }
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -1631,7 +2161,8 @@ void DisplayList::resetCaches() {
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, CrossPassCache* crossPassCache) const {
+                                bool autoClear, CrossPassCache* crossPassCache,
+                                bool storeStyleSources, int* missingBackdrops) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -1655,6 +2186,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   args.renderRects = &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
+  args.renderBudget = renderBudget;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);
@@ -1676,11 +2208,17 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   // a surface path with no snapshots so styles are skipped rather than synthesized.
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
-  args.backgroundHandler = snapshots ? &consumer : BackgroundHandler::NoOp();
+  if (storeStyleSources) {
+    consumer.setStoreStyleSources(true);
+  }
+  args.backgroundHandler = snapshots != nullptr ? &consumer : BackgroundHandler::NoOp();
   // The clear and the background color above must not count as content.
   auto drawingManager = context->drawingManager();
   auto drawMark = drawingManager->drawMark();
   _root->drawLayer(args, surface->getCanvas(), 1.0f, BlendMode::SrcOver);
+  if (missingBackdrops != nullptr) {
+    *missingBackdrops = consumer.missingCount;
+  }
   return drawingManager->hasDrawnSince(drawMark);
 }
 
@@ -1919,17 +2457,40 @@ bool DisplayList::HasVisibleBackgroundStyle(const Layer* layer, const Rect& unio
   return false;
 }
 
+std::vector<Rect> DisplayList::makeStyleSourceRects(const std::vector<Rect>& renderRects,
+                                                    const Matrix& viewMatrix) const {
+  Matrix inverse = Matrix::I();
+  if (!viewMatrix.invert(&inverse)) {
+    return {};
+  }
+  std::vector<Rect> worldRects = {};
+  worldRects.reserve(renderRects.size());
+  for (const auto& rect : renderRects) {
+    if (rect.isEmpty()) {
+      continue;
+    }
+    auto worldRect = inverse.mapRect(rect);
+    worldRect.roundOut();
+    worldRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
+    worldRects.push_back(worldRect);
+  }
+  return worldRects;
+}
+
 std::unique_ptr<CrossPassCache> DisplayList::captureBackgrounds(
-    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
+    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
+    const std::vector<Rect>& styleSourceRects) const {
   auto crossPassCache = std::make_unique<CrossPassCache>();
-  if (!captureBackgroundsInto(surface, renderRects, viewMatrix, crossPassCache.get())) {
+  if (!captureBackgroundsInto(surface, renderRects, viewMatrix, crossPassCache.get(),
+                              styleSourceRects)) {
     return nullptr;
   }
   return crossPassCache;
 }
 
 bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rect>& renderRects,
-                                         const Matrix& viewMatrix, CrossPassCache* cache) const {
+                                         const Matrix& viewMatrix, CrossPassCache* cache,
+                                         const std::vector<Rect>& styleSourceRects) const {
   DEBUG_ASSERT(surface != nullptr);
   DEBUG_ASSERT(cache != nullptr);
   if (!_root->hasBackgroundStyle(1.0f)) {
@@ -1987,6 +2548,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
+  args.renderBudget = renderBudget;
   args.fragmentSequences = &capture.fragmentSequences;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
@@ -2026,8 +2588,12 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   if (_backgroundColor != Color::Transparent()) {
     bgSource->getCanvas()->drawColor(_backgroundColor, BlendMode::SrcOver);
   }
+  // The cached layer style sources are reused by every pass drawing with this map, so they follow
+  // styleSourceRects when the caller passes a wider area than the captured one.
+  snapshotMap->styleSourceRects =
+      styleSourceRects.empty() ? worldRects : makeStyleSourceRects(styleSourceRects, viewMatrix);
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
-                          worldRects, 1.0f);
+                          snapshotMap->styleSourceRects, 1.0f);
   capture.snapshots = std::move(snapshotMap);
   cache->appendCapture(std::move(capture));
   return true;

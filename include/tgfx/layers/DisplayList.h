@@ -19,6 +19,7 @@
 #pragma once
 
 #include <deque>
+#include <tuple>
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/Layer.h"
 
@@ -28,7 +29,9 @@ class Tile;
 class TilePool;
 class BlankTileSet;
 class DrawTask;
+struct BackgroundSnapshotMap;
 struct CrossPassCache;
+struct RenderBudget;
 struct TreeLevelCoverage;
 
 /**
@@ -68,9 +71,10 @@ enum class RenderMode {
 /**
  * TileUpdateMode defines how missing tiles are produced in tiled rendering mode when the
  * zoomScale changes or when the viewport scrolls into uncached regions. A missing tile either
- * shows a fallback, which is a coarser rendering of the same content prepared ahead of time and
- * therefore still usable after the zoom changes, or is rasterized at the current zoomScale. A
- * frame with nothing left to rasterize prepares fallbacks for later zoom instead.
+ * shows a fallback, which is a coarser rendering of the same content prepared ahead of time or the
+ * tile of an earlier zoom scale, and is therefore still usable after the zoom changes, or is
+ * rasterized at the current zoomScale. A frame with nothing left to rasterize prepares fallbacks
+ * for later zoom instead.
  *
  * TileUpdateMode::Smooth and TileUpdateMode::Fast trade memory for zoom smoothness by keeping up to
  * four fallback levels above the current zoom scale; see setTileSize() for how much memory that
@@ -98,9 +102,9 @@ enum class TileUpdateMode {
   /**
    * Same as Smooth, except that rasterizing an area no fallback covers yet comes out of the same
    * setMaxTilesRefinedPerFrame() budget as the refinement, so a zoom that uncovers more cells than
-   * the budget allows keeps the background color under the cells it skips. This keeps the frame
-   * rate stable during heavy zoom or pan at the cost of longer-lasting blur or background-colored
-   * regions.
+   * the budget allows leaves those cells with what covers them, an earlier zoom scale's tiles or
+   * the background color. This keeps the frame rate stable during heavy zoom or pan at the cost of
+   * longer-lasting blur or background-colored regions.
    */
   Fast
 };
@@ -299,6 +303,44 @@ class DisplayList {
   }
 
   /**
+   * Returns the smallest scale fallback tiles are rasterized at in tiled rendering mode. Zero means
+   * no limit. The default value is 0.
+   */
+  float minFallbackScale() const {
+    return _minFallbackScale;
+  }
+
+  /**
+   * Sets the smallest scale fallback tiles are rasterized at in tiled rendering mode. This drops the
+   * fallback levels rasterized below the given scale: a coarse tile covers a large area of the layer
+   * tree, so rasterizing it costs nearly as much as the whole tree. Below this scale, missing tiles
+   * are rasterized at the zoom scale without any fallback, as in TileUpdateMode::Immediate. Zero or
+   * a negative value removes the limit.
+   */
+  void setMinFallbackScale(float scale) {
+    _minFallbackScale = scale > 0.0f ? scale : 0.0f;
+  }
+
+  /**
+   * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
+   * Zero means no limit. The default value is 0.
+   */
+  float tileTimeBudget() const {
+    return _tileTimeBudget;
+  }
+
+  /**
+   * Sets the time budget for rasterizing tiles in one frame of tiled rendering. Once it expires, the
+   * frame stops after the block of tiles it is drawing, leaves the rest to a later frame, and keeps
+   * showing the coarser levels already cached. Inside a tile, a subtree cache that would have to be
+   * rebuilt is replaced by the cached size nearest to it, which leaves that tile to be rasterized
+   * again later. A zero budget disables both behaviors.
+   */
+  void setTileTimeBudget(float seconds) {
+    _tileTimeBudget = seconds > 0.0f ? seconds : 0.0f;
+  }
+
+  /**
    * Returns the background color of the display list. The background is an infinite rectangle that
    * covers the entire display area and is drawn using the SrcOver blend mode during rendering.
    * It is only drawn in the DisplayList::render() path, not when calling Layer::draw() directly.
@@ -372,6 +414,8 @@ class DisplayList {
   int _maxTileCount = 0;
   TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
   int _maxTilesRefinedPerFrame = 5;
+  float _tileTimeBudget = 0.0f;
+  float _minFallbackScale = 0.0f;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;
@@ -387,6 +431,17 @@ class DisplayList {
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
+  // A tile the time budget left from an earlier frame, with the raster scale it was drawn at.
+  struct DeferredPatch {
+    std::shared_ptr<Tile> tile = nullptr;
+    float rasterScale = 0.0f;
+    // Set when the tile was drawn with subtree caches of other sizes: the redraw has to rasterize
+    // it exactly, or the same tile would borrow again on every following frame.
+    bool requiresExactCaches = false;
+  };
+  std::vector<DeferredPatch> deferredPatches = {};
+  // The budget of the tiles being rasterized this frame; null when the frame draws none.
+  RenderBudget* renderBudget = nullptr;
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
   std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
@@ -396,6 +451,17 @@ class DisplayList {
 
   std::vector<Rect> renderTiled(Surface* surface, bool autoClear,
                                 const std::vector<Rect>& dirtyRegions);
+
+  /**
+   * Returns the coarsest tree level fallback tiles may use, following minFallbackScale().
+   */
+  int maxTreeLevel() const;
+
+  /**
+   * Returns how many of the pool's fallback levels minFallbackScale() leaves for the current zoom
+   * scale, from the viewport's level up.
+   */
+  int fallbackLevelCount() const;
 
   void checkTileCount(Surface* renderSurface);
 
@@ -428,14 +494,48 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const;
+  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
+                    int* missingBackdrops = nullptr) const;
 
-  std::unique_ptr<CrossPassCache> captureBackgroundsByScale(
-      Surface* surface, const std::vector<DrawTask>& tileTasks) const;
+  /**
+   * Captures the backdrops the given tasks draw their background styles from. A capture serves
+   * every tile of one raster scale, so the tasks must share rasterScale, which is also the scale
+   * they are captured with. Returns a cache holding only the rects the layer style sources are
+   * recorded against when no task has a background style.
+   */
+  std::unique_ptr<CrossPassCache> captureTaskBackgrounds(
+      Surface* surface, const std::vector<DrawTask>& tileTasks,
+      const std::vector<size_t>& taskIndices, float rasterScale) const;
 
-  std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks,
-                                  CrossPassCache* crossPassCache, Surface* surface,
-                                  float zoomScale);
+  std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks, Surface* surface,
+                                  float zoomScale, double budgetSeconds, std::vector<bool>* drawn);
+
+  /**
+   * Leaves the tasks the budget did not reach to a later frame: a patch is kept in deferredPatches,
+   * and a task filling new tiles gives them back to the pool so a later frame draws the cells again.
+   */
+  void deferTileTasks(const std::vector<DrawTask>& tileTasks, const std::vector<bool>& drawn);
+
+  /**
+   * Queues a patch for the given tile, unless one is queued already. A tile is queued at most once
+   * per frame: taking it back then yields one task, so a tile the budget keeps missing cannot pile
+   * up duplicate tasks. A patch already queued keeps the stronger of the two exact-cache
+   * requirements.
+   */
+  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale, bool requiresExactCaches);
+
+  /**
+   * Appends the patches deferred earlier to tileTasks, dropping the ones whose tiles the pool no
+   * longer holds.
+   */
+  void takeDeferredPatches(std::vector<DrawTask>* tileTasks);
+
+  /**
+   * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
+   * or the finest coarser level still cached. Used after the budget deferred part of the frame.
+   */
+  std::vector<DrawTask> collectDisplayTasks(const Surface* surface,
+                                            std::vector<Rect>* skippedRects);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
@@ -447,7 +547,8 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, CrossPassCache* crossPassCache) const;
+                     bool autoClear, CrossPassCache* crossPassCache,
+                     bool storeStyleSources = false, int* missingBackdrops = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
@@ -469,18 +570,33 @@ class DisplayList {
                                         const std::vector<Rect>& rects, float scale);
 
   bool captureBackgroundsInto(Surface* surface, const std::vector<Rect>& renderRects,
-                              const Matrix& viewMatrix, CrossPassCache* cache) const;
+                              const Matrix& viewMatrix, CrossPassCache* cache,
+                              const std::vector<Rect>& styleSourceRects = {}) const;
 
   /**
    * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
    * `viewMatrix`, which maps the layer space to those pixels; a tile passes its own raster scale so
    * the snapshot density matches the tile it is drawn into. The layers drawn are culled to the
-   * footprints those styles sample inside it. The returned cache carries the snapshots and 3D
-   * fragment sequences for this raster-scale capture; consume passes at the same scale reuse both.
+   * footprints those styles sample inside it. `styleSourceRects` widens the area the cached layer
+   * style sources are recorded against, for a capture whose cache is reused outside `renderRects`.
+   * The returned cache carries the snapshots and 3D fragment sequences for this raster-scale
+   * capture; consume passes at the same scale reuse both.
    */
-  std::unique_ptr<CrossPassCache> captureBackgrounds(Surface* surface,
-                                                     const std::vector<Rect>& renderRects,
-                                                     const Matrix& viewMatrix) const;
+  std::unique_ptr<CrossPassCache> captureBackgrounds(
+      Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
+      const std::vector<Rect>& styleSourceRects = {}) const;
+
+  /**
+   * Collects the areas the background styles of the tile sample, in the tile's raster grid. A
+   * capture covers only those instead of the whole tile.
+   */
+  bool collectBackdropRects(const DrawTask& task, std::vector<Rect>* styleRects) const;
+
+  void collectBackdropRects(Layer* layer, const Rect& globalRect, float parentAlpha, float scale,
+                            bool offscreen, std::vector<Rect>* styleRects) const;
+
+  std::vector<Rect> makeStyleSourceRects(const std::vector<Rect>& renderRects,
+                                         const Matrix& viewMatrix) const;
 
   void updateMousePosition();
 };

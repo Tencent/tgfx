@@ -148,16 +148,21 @@ class BackgroundHandler {
 
   // Whether this handler will cache a LayerStyleSource for `layer`. Used by Layer::drawDirectly
   // to decide if `cacheLayerStyleSource` should be called.
-  virtual bool canCacheLayerStyleSource(Layer* /*layer*/) const {
+  virtual bool canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*canvas*/) const {
     return false;
   }
 
   // Takes ownership of `source` and caches it under `layer`, returning the raw pointer to the
-  // cached entry. Precondition: canCacheLayerStyleSource(layer) returned true.
+  // cached entry. Precondition: canCacheLayerStyleSource(layer, canvas) returned true.
   virtual const LayerStyleSource* cacheLayerStyleSource(
       Layer* /*layer*/, std::unique_ptr<LayerStyleSource> /*source*/) {
     return nullptr;
   }
+
+  // Rasterizes source and stores it in snapshots under layer, returning the stored entry.
+  static const LayerStyleSource* CacheLayerStyleSource(BackgroundSnapshotMap* snapshots,
+                                                       Layer* layer,
+                                                       std::unique_ptr<LayerStyleSource> source);
 
   // During the capture pass, a subtree that sits before a later bg-style sibling must draw all
   // descendants so their content appears on the bg source surface. drawChildren wraps each such
@@ -204,7 +209,7 @@ class BackgroundCapturer : public BackgroundHandler {
 
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
-  bool canCacheLayerStyleSource(Layer* layer) const override;
+  bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
 
   const LayerStyleSource* cacheLayerStyleSource(Layer* layer,
                                                 std::unique_ptr<LayerStyleSource> source) override;
@@ -287,11 +292,33 @@ class BackgroundConsumer : public BackgroundHandler {
 
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
+  // Background-sourced styles skipped because no snapshot covered them. The caller redraws the
+  // tile with a capture of its own.
+  int missingCount = 0;
+
+  // Lets this consumer store the layer style sources it records in the map it draws with, so every
+  // other pass sharing that map reuses them.
+  void setStoreStyleSources(bool store) {
+    storeStyleSources = store;
+  }
+
+  // A pass that stores its layer style sources in the map of its group lets the other passes of the
+  // group reuse them as they would reuse the ones recorded by a capture.
+  bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
+
+  const LayerStyleSource* cacheLayerStyleSource(Layer* layer,
+                                                std::unique_ptr<LayerStyleSource> source) override;
+
+  const std::vector<Rect>* styleSourceRects() const override;
+
  private:
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
+  bool storeStyleSources = false;
   // Per-consumer read cursors. The key includes the 3D fragment index, so skipping a fragment
-  // outside a tile does not advance another fragment's cursor.
+  // outside a tile does not advance another fragment's cursor, and each consumer keeps its own
+  // cursors so a shared snapshot map can be consumed by several of them (e.g. one per tile in
+  // tiled rendering) without them interfering.
   std::unordered_map<BackgroundSnapshotKey, std::size_t, BackgroundSnapshotKeyHash> readCursors;
 };
 

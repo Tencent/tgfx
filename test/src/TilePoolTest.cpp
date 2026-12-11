@@ -109,31 +109,22 @@ TGFX_TEST(TilePoolTest, KeysKeepScalesApart) {
   EXPECT_EQ(pool.size(), 3u);
 }
 
-TGFX_TEST(TilePoolTest, EvictsLeftoverScalesBeforeTheLeastRecentlyUsed) {
+TGFX_TEST(TilePoolTest, EvictsLeastRecentlyUsedFirst) {
   TilePool pool = {};
   pool.insert(Key(0, 0.5f), std::make_shared<Tile>());
   pool.insert(Key(1, 0.9f), std::make_shared<Tile>());
   pool.insert(Key(2, 0.7f), std::make_shared<Tile>());
   pool.insert(Key(3, 0.5f), std::make_shared<Tile>());
   pool.touch(Key(0, 0.5f));
-  // From the least recently used: 1 at the current scale, 2 left over from an earlier zoom, then the
-  // level tiles 3 and 0. The leftover goes first although it is more recent.
-  auto evicted = pool.evict(1, 0.9f);
-  EXPECT_EQ(evicted.size(), 1u);
-  EXPECT_EQ(pool.find(Key(2, 0.7f)), nullptr);
-  // Everything else follows the LRU order, whatever role the tile plays.
-  pool.evict(1, 0.9f);
+  // From the least recently used: 1, then 2, then 3. The touched 0 stays, whatever scale it is at.
+  pool.evict(1);
   EXPECT_EQ(pool.find(Key(1, 0.9f)), nullptr);
-  pool.evict(1, 0.9f);
+  pool.evict(1);
+  EXPECT_EQ(pool.find(Key(2, 0.7f)), nullptr);
+  pool.evict(1);
   EXPECT_EQ(pool.find(Key(3, 0.5f)), nullptr);
   EXPECT_NE(pool.find(Key(0, 0.5f)), nullptr);
   EXPECT_EQ(pool.size(), 1u);
-
-  // The same scale is not a leftover while it is the current one.
-  pool.insert(Key(4, 0.7f), std::make_shared<Tile>());
-  pool.evict(1, 0.7f);
-  EXPECT_EQ(pool.find(Key(0, 0.5f)), nullptr);
-  EXPECT_NE(pool.find(Key(4, 0.7f)), nullptr);
 }
 
 TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
@@ -143,7 +134,7 @@ TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
   pool.insert(Key(0), inUse);
   pool.insert(Key(1), std::make_shared<Tile>());
   pool.insert(Key(2, 0.7f), leftoverInUse);
-  auto evicted = pool.evict(3, 1.0f);
+  auto evicted = pool.evict(3);
   EXPECT_EQ(evicted.size(), 1u);
   EXPECT_EQ(pool.find(Key(0)), inUse);
   EXPECT_EQ(pool.find(Key(1)), nullptr);
@@ -246,12 +237,14 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   displayList->setMaxTilesRefinedPerFrame(0);
   displayList->setBackgroundColor(Color::White());
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind cannot serve as
-  // a fallback.
+  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind serve as a
+  // fallback only where they still cover a cell.
   displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
 
   displayList->setZoomScale(0.7f);
+  // Away from the area the first frame drew, the tiles of 0.6 cover no cell either.
+  displayList->setContentOffset(-1500, -1500);
   displayList->render(surface.get());
   // A zero budget leaves every cell without a tile, and Fast spends that budget on the coarsest
   // level, so it rasterizes none of them and they show the background instead. The Smooth mode
@@ -261,11 +254,43 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   // Fast leaves those cells to the background and the zero budget leaves the grid empty, so no
   // frame would ever change them and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
-  // The tiles of 0.6 stay in the pool while it has room, in case the zoom returns to it.
+  // The tiles of 0.6 stay in the pool while it has room for a zoom back to them.
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 0u);
                       EXPECT_EQ(CountLevelTiles(pool, displayList->zoomScale()), 0u);
                       EXPECT_EQ(pool->size(), 4u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, ZoomShowsGridTilesOfThePreviousScale) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(0);
+  displayList->setBackgroundColor(Color::White());
+  auto layer = MakeSolid(4096, 4096, Color::Red());
+  displayList->root()->addChild(layer);
+  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind are no fallback
+  // level of their own.
+  displayList->setZoomScale(0.9f);
+  displayList->render(surface.get());
+
+  // Fast mode with no budget rasterizes nothing for the new zoom scale, so the grid tiles of the
+  // previous one fill the cells they still cover, scaled to the new zoom.
+  displayList->setZoomScale(1.5f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_RED);
+
+  // Content that changed under them drops the stale tiles, which would show it outdated.
+  layer->setColor(Color::Blue());
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_WHITE);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 0u));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
