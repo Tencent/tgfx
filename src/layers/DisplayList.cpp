@@ -384,11 +384,13 @@ static bool AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool*
                                      const Rect& renderRect, std::vector<DrawTask>* tasks) {
   auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
   auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
+  auto originX = static_cast<float>(tileX * tileSize);
+  auto originY = static_cast<float>(tileY * tileSize);
   for (int gridY = 0; gridY < gridCount; gridY++) {
     for (int gridX = 0; gridX < gridCount; gridX++) {
-      auto cellRect = Rect::MakeXYWH(static_cast<float>(tileX * tileSize) + gridX * gridSize,
-                                     static_cast<float>(tileY * tileSize) + gridY * gridSize,
-                                     gridSize, gridSize);
+      auto cellRect = Rect::MakeXYWH(originX + static_cast<float>(gridX) * gridSize,
+                                     originY + static_cast<float>(gridY) * gridSize, gridSize,
+                                     gridSize);
       if (!cellRect.intersect(renderRect)) {
         continue;
       }
