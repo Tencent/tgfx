@@ -1,24 +1,18 @@
-// Non-AA rounded-rect (uniform radii) edge coverage, shared by the RRect family's fill and
-// stroke variants. A rounded-rect SDF per pixel, a hard step for the
-// outer edge, and for strokes the inner edge SDF subtracted from it. The strokeEnabled uniform
-// selects the form at runtime, so fill draws skip the inner-edge math without a second variant.
-#ifndef TGSL_RRECT_COVERAGE_INCLUDED
-#define TGSL_RRECT_COVERAGE_INCLUDED
+// Non-AA rounded-rect (uniform radii) edge coverage for strokes: the outer rounded-rect SDF step
+// with the inner edge SDF subtracted from it.
+#ifndef TGSL_RRECT_COVERAGE_STROKE_INCLUDED
+#define TGSL_RRECT_COVERAGE_STROKE_INCLUDED
 
-//@op NonAARRectCoverage
+//@op NonAARRectCoverageStroke
 
-float tgfxNonAARRectCoverage(vec2 localCoord, vec4 rectBounds, vec2 radii,
-                         vec2 strokeWidth, int strokeEnabled) {
+float tgfxNonAARRectCoverageStroke(vec2 localCoord, vec4 rectBounds, vec2 radii,
+                                   vec2 strokeWidth) {
   highp vec2 center = (rectBounds.xy + rectBounds.zw) * 0.5;
   highp vec2 halfSize = (rectBounds.zw - rectBounds.xy) * 0.5;
   highp vec2 q = abs(localCoord - center) - halfSize + radii;
   highp float d = min(max(q.x / radii.x, q.y / radii.y), 0.0) +
                   length(max(q / radii, vec2(0.0))) - 1.0;
   highp float outerCoverage = step(d, 0.0);
-
-  if (strokeEnabled == 0) {
-    return outerCoverage;
-  }
 
   // Inner round rect SDF for stroke
   highp vec2 innerHalfSize = halfSize - 2.0 * strokeWidth;
@@ -35,4 +29,4 @@ float tgfxNonAARRectCoverage(vec2 localCoord, vec4 rectBounds, vec2 radii,
 }
 
 
-#endif  // TGSL_RRECT_COVERAGE_INCLUDED
+#endif  // TGSL_RRECT_COVERAGE_STROKE_INCLUDED

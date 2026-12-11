@@ -1,17 +1,16 @@
-// The Perlin noise kernel: the octave loop, the permutation and lattice reads, and the
-// per-channel corner interpolation. The per-octave math is the runtime emission's, moved here
-// whole so the IR route can name it as one call. The loop bound stays a constant (GLSL ES 1.0's
-// constant-loop constraint) and the runtime octave count exits through the break; the channel
-// corners are spelled out per channel because the ES index rules keep vector subscripts constant.
-//@op PerlinNoiseKernel
-vec4 tgfxPerlinNoise(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
-                     vec2 baseFrequency, vec2 stitchData, int numOctaves,
-                     int noiseType, int stitchTiles) {
+// The Perlin noise kernel for turbulence without tile stitching: each octave contributes the
+// absolute value of its noise, and the result skips the fractal form's remap to half coverage. The
+// text route appends the abs() only for the turbulence form, so this variant carries it
+// unconditionally.
+#ifndef TGSL_PERLIN_NOISE_TURBULENCE_INCLUDED
+#define TGSL_PERLIN_NOISE_TURBULENCE_INCLUDED
+
+//@op PerlinNoiseTurbulence
+vec4 tgfxPerlinNoiseTurbulence(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
+                               vec2 baseFrequency, int numOctaves) {
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);
   vec4 color = vec4(0.0);
   float ratio = 1.0;
-  // PerlinNoiseShader::MAX_OCTAVES is 255. The dynamic break still exits at numOctaves, so this
-  // keeps the constant bound GLSL ES needs without truncating every request above eight octaves.
   for (int octave = 0; octave < 255; ++octave) {
     if (octave >= numOctaves) {
       break;
@@ -21,9 +20,6 @@ vec4 tgfxPerlinNoise(sampler2D permSampler, sampler2D noiseSampler, highp vec2 t
     floorVal.zw = floorVal.xy + vec2(1.0);
     highp vec2 fractVal = fract(noiseVec);
     vec2 noiseSmooth = smoothstep(0.0, 1.0, fractVal);
-    if (stitchTiles != 0) {
-      floorVal -= step(stitchData.xyxy, floorVal) * stitchData.xyxy;
-    }
     floorVal = mod(floorVal, 256.0);
     highp float permX = texture(permSampler, vec2((floorVal.x + 0.5) / 256.0, 0.5)).r;
     highp float permZ = texture(permSampler, vec2((floorVal.z + 0.5) / 256.0, 0.5)).r;
@@ -88,19 +84,11 @@ vec4 tgfxPerlinNoise(sampler2D permSampler, sampler2D noiseSampler, highp vec2 t
       noiseResult.w = mix(a, b, noiseSmooth.y);
     }
 
-    if (noiseType == 0) {
-      color += noiseResult * ratio;
-    } else {
-      color += abs(noiseResult) * ratio;
-    }
+    color += abs(noiseResult) * ratio;
     noiseVec *= 2.0;
     ratio *= 0.5;
-    if (stitchTiles != 0) {
-      stitchData *= 2.0;
-    }
-  }
-  if (noiseType == 0) {
-    color = color * 0.5 + 0.5;
   }
   return tgfxNoisePremul(color);
 }
+
+#endif  // TGSL_PERLIN_NOISE_TURBULENCE_INCLUDED

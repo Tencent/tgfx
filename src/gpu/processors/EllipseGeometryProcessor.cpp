@@ -60,8 +60,10 @@ GeometryProcessor::Result EllipseGeometryProcessor::emitCode(EmitArgs& args) con
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
   result.color = color;
+  // The text route emits the inner-curve math only for strokes, so each form is its own operator.
   result.coverage = args.ctx.splatCoverage(
-      EllipseCoverageOp::Emit(ctx, ellipseOffsets, ellipseRadii, stroke ? 1 : 0));
+      stroke ? EllipseCoverageStrokeOp::Emit(ctx, ellipseOffsets, ellipseRadii)
+             : EllipseCoverageFillOp::Emit(ctx, ellipseOffsets, ellipseRadii));
 
   return result;
 }

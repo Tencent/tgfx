@@ -68,10 +68,11 @@ GeometryProcessor::Result NonAARRectGeometryProcessor::emitCode(EmitArgs& args) 
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
   result.color = color;
-  // The stroked width always rides a varying; a fill passes the zero width the operator reads.
-  const auto width = stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f));
+  // The text route emits the inner-edge math only for strokes, so each form is its own operator
+  // and a fill never reads the width.
   result.coverage = args.ctx.splatCoverage(
-      NonAARRectCoverageOp::Emit(ctx, localCoord, bounds, radii, width, stroke ? 1 : 0));
+      stroke ? NonAARRectCoverageStrokeOp::Emit(ctx, localCoord, bounds, radii, strokeWidth)
+             : NonAARRectCoverageFillOp::Emit(ctx, localCoord, bounds, radii));
 
   return result;
 }

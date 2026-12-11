@@ -112,9 +112,23 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
 
 Value<Float4> PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  return PerlinNoiseKernelOp::Emit(
-      ctx, ctx.sampler<Texture2D>(kPermSlot), ctx.sampler<Texture2D>(kNoiseSlot), ctx.perspCoord(0),
-      p.baseFrequency, p.stitchData, numOctaves, static_cast<int>(noiseType), stitchTiles);
+  const auto permSampler = ctx.sampler<Texture2D>(kPermSlot);
+  const auto noiseSampler = ctx.sampler<Texture2D>(kNoiseSlot);
+  const auto coord = ctx.perspCoord(0);
+  // The text route appends the stitch math and the turbulence abs() only for the forms that need
+  // them, so each combination is its own operator and an unstitched form never reads the stitch
+  // data.
+  const bool fractal = noiseType == PerlinNoiseType::FractalNoise;
+  if (stitchTiles) {
+    return fractal ? PerlinNoiseFractalStitchOp::Emit(ctx, permSampler, noiseSampler, coord,
+                                                      p.baseFrequency, p.stitchData, numOctaves)
+                   : PerlinNoiseTurbulenceStitchOp::Emit(ctx, permSampler, noiseSampler, coord,
+                                                         p.baseFrequency, p.stitchData, numOctaves);
+  }
+  return fractal ? PerlinNoiseFractalOp::Emit(ctx, permSampler, noiseSampler, coord,
+                                              p.baseFrequency, numOctaves)
+                 : PerlinNoiseTurbulenceOp::Emit(ctx, permSampler, noiseSampler, coord,
+                                                 p.baseFrequency, numOctaves);
 }
 
 void PerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

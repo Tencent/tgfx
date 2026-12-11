@@ -1,17 +1,12 @@
-// Complex non-AA rounded-rect (per-corner radii) edge coverage, shared by
-// the ComplexRRect family's fill and stroke variants. The corner quadrant selects
-// one arc center through the prefix-sum trick, the normalized-space inside-ellipse test is the outer
-// coverage, and for strokes the inner arc and inner rect tests are subtracted from it. The
-// strokeEnabled uniform selects the form at runtime, so fill draws skip the inner-edge math without
-// a second variant.
-#ifndef TGSL_COMPLEX_RRECT_COVERAGE_INCLUDED
-#define TGSL_COMPLEX_RRECT_COVERAGE_INCLUDED
+// Complex non-AA rounded-rect (per-corner radii) edge coverage for strokes: the outer coverage from
+// the prefix-sum corner dispatch, with the inner arc and inner rect tests subtracted from it.
+#ifndef TGSL_COMPLEX_RRECT_COVERAGE_STROKE_INCLUDED
+#define TGSL_COMPLEX_RRECT_COVERAGE_STROKE_INCLUDED
 
-//@op ComplexRRectCoverage
+//@op ComplexRRectCoverageStroke
 
-float tgfxComplexRRectCoverage(vec2 localCoord, vec4 rectBounds, vec4 xRadii,
-                           vec4 yRadii, vec2 strokeWidth,
-                           int strokeEnabled) {
+float tgfxComplexRRectCoverageStroke(vec2 localCoord, vec4 rectBounds, vec4 xRadii, vec4 yRadii,
+                                     vec2 strokeWidth) {
   // Per-corner radii: xR/yR order is [TL, TR, BR, BL]
   highp vec4 cornersX = vec4(rectBounds.x, rectBounds.z, rectBounds.z, rectBounds.x);
   highp vec4 cornersY = vec4(rectBounds.y, rectBounds.y, rectBounds.w, rectBounds.w);
@@ -33,10 +28,6 @@ float tgfxComplexRRectCoverage(vec2 localCoord, vec4 rectBounds, vec4 xRadii,
   highp float insideEllipse = step(dot(ellipseOffset, ellipseOffset), 1.0);
   highp float outerCoverage = mix(1.0, insideEllipse, inAnyCorner);
 
-  if (strokeEnabled == 0) {
-    return outerCoverage;
-  }
-
   highp vec2 sw = strokeWidth;
   highp vec2 innerRadii = max(radii - 2.0 * sw, vec2(1e-6));
   highp vec2 innerEllipseOffset = (localCoord - arcCenter) / innerRadii;
@@ -52,4 +43,4 @@ float tgfxComplexRRectCoverage(vec2 localCoord, vec4 rectBounds, vec4 xRadii,
 }
 
 
-#endif  // TGSL_COMPLEX_RRECT_COVERAGE_INCLUDED
+#endif  // TGSL_COMPLEX_RRECT_COVERAGE_STROKE_INCLUDED

@@ -181,9 +181,18 @@ struct YUVPlaneReader {
 Value<Float4> EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha,
                            Value<Float3x3> matrix, const YUVTextureView* yuvTexture,
                            bool hasAlpha) {
-  const int limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 1 : 0;
-  const auto alphaValue = hasAlpha ? yuvAlpha : ctx.constant(1.0f);
-  auto output = YUVToRGBOp::Emit(ctx, yuv, matrix, limitedRange, hasAlpha ? 1 : 0, alphaValue);
+  const bool limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace());
+  // The text route appends the range bias only for a limited-range source and takes the alpha
+  // branch only when the texture carries alpha, so each combination is its own operator and an
+  // opaque source never reads the raw alpha.
+  Value<Float4> output = {};
+  if (hasAlpha) {
+    output = limitedRange ? YUVToRGBLimitedAlphaOp::Emit(ctx, yuv, matrix, yuvAlpha)
+                          : YUVToRGBFullAlphaOp::Emit(ctx, yuv, matrix, yuvAlpha);
+  } else {
+    output = limitedRange ? YUVToRGBLimitedOpaqueOp::Emit(ctx, yuv, matrix)
+                          : YUVToRGBFullOpaqueOp::Emit(ctx, yuv, matrix);
+  }
   // The paint's input modulation applies once, after the conversion has produced its color.
   if (ctx.hasInput()) {
     output = MulAlphaOp::Emit(ctx, output, ctx.input());

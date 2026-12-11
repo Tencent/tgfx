@@ -68,11 +68,12 @@ GeometryProcessor::Result ComplexEllipseGeometryProcessor::emitCode(EmitArgs& ar
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
   result.color = color;
-  // The stroked width always rides a varying; a fill passes the zero the operator needs, created
-  // in the fragment stage the coverage call reads it from.
-  result.coverage = args.ctx.splatCoverage(ComplexEllipseCoverageOp::Emit(
-      ctx, ellipseOffsets, ellipseRadii, edgeDist,
-      stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f)), stroke ? 1 : 0));
+  // The text route declares the stroke-width varying and emits the inner-curve math only for
+  // strokes, so each form is its own operator and a fill never reads the width.
+  result.coverage = args.ctx.splatCoverage(
+      stroke ? ComplexEllipseCoverageStrokeOp::Emit(ctx, ellipseOffsets, ellipseRadii, edgeDist,
+                                                    strokeWidth)
+             : ComplexEllipseCoverageFillOp::Emit(ctx, ellipseOffsets, ellipseRadii, edgeDist));
 
   return result;
 }

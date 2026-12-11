@@ -58,8 +58,12 @@ GeometryProcessor::Result HairlineLineGeometryProcessor::emitCode(EmitArgs& args
   ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
   ctx.toFragment();
   result.color = fragmentParams.Color;
-  result.coverage = args.ctx.splatCoverage(HairlineLineCoverageOp::Emit(
-      ctx, edge, fragmentParams.coverageScale, aaType == AAType::Coverage ? 1 : 0));
+  // The text route appends the threshold only for the non-coverage form, so each form is its own
+  // operator.
+  result.coverage = args.ctx.splatCoverage(
+      aaType == AAType::Coverage
+          ? HairlineLineCoverageAAOp::Emit(ctx, edge, fragmentParams.coverageScale)
+          : HairlineLineCoverageNonAAOp::Emit(ctx, edge, fragmentParams.coverageScale));
 
   return result;
 }

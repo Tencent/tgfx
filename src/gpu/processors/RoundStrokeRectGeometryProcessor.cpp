@@ -74,11 +74,11 @@ GeometryProcessor::Result RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& a
   ctx.toFragment();
   result.color = color;
   // The fill path passes the zero radii and the full coverage the operator reads.
-  const auto coverageRadii =
-      aaType == AAType::Coverage ? radii : ctx.splat<Float2>(ctx.constant(0.0f));
-  const auto coverageValue = aaType == AAType::Coverage ? coverage : ctx.constant(1.0f);
-  result.coverage = args.ctx.splatCoverage(RoundStrokeRectCoverageOp::Emit(
-      ctx, offsets, coverageRadii, coverageValue, aaType == AAType::Coverage ? 1 : 0));
+  // The text route emits the ramp math only for the coverage form, so each form is its own
+  // operator and the non-AA step reads neither the radii nor the per-vertex coverage.
+  result.coverage = args.ctx.splatCoverage(
+      aaType == AAType::Coverage ? RoundStrokeRectCoverageAAOp::Emit(ctx, offsets, radii, coverage)
+                                 : RoundStrokeRectCoverageNonAAOp::Emit(ctx, offsets));
 
   return result;
 }

@@ -70,10 +70,12 @@ GeometryProcessor::Result ComplexNonAARRectGeometryProcessor::emitCode(EmitArgs&
   emitPositionIR(args, ShaderVar(inPosition));
   ctx.toFragment();
   result.color = color;
-  // The stroked width always rides a varying; a fill passes the zero width the operator reads.
-  const auto width = stroke ? strokeWidth : ctx.splat<Float2>(ctx.constant(0.0f));
+  // The text route emits the inner arc and inner rect tests only for strokes, so each form is its
+  // own operator and a fill never reads the width.
   result.coverage = args.ctx.splatCoverage(
-      ComplexRRectCoverageOp::Emit(ctx, localCoord, bounds, xRadii, yRadii, width, stroke ? 1 : 0));
+      stroke
+          ? ComplexRRectCoverageStrokeOp::Emit(ctx, localCoord, bounds, xRadii, yRadii, strokeWidth)
+          : ComplexRRectCoverageFillOp::Emit(ctx, localCoord, bounds, xRadii, yRadii));
 
   return result;
 }
