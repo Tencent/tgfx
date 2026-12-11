@@ -1276,9 +1276,9 @@ TGFX_TEST(PathTest, SuccessfulBooleanUnionUpdatesSharedDestination) {
 }
 
 TGFX_TEST(PathTest, UnionOfDisjointPathsStillConcatenates) {
-  // Empty operands are the only union inputs that must not take the concatenation shortcut: two
-  // non-empty outlines with disjoint bounds are still concatenated, which keeps the sources' rule
-  // instead of the even-odd result a boolean pass writes.
+  // Bounds separated by a strict gap on at least one axis are still concatenated, which keeps the
+  // sources' rule instead of the even-odd result a boolean pass writes. Empty operands and bounds
+  // that merely touch still need the boolean pass.
   Path path = {};
   path.addRect(Rect::MakeLTRB(0.0f, 0.0f, 10.0f, 10.0f));
   Path far = {};
@@ -1288,6 +1288,22 @@ TGFX_TEST(PathTest, UnionOfDisjointPathsStillConcatenates) {
   EXPECT_EQ(path.getFillType(), PathFillType::Winding) << "a boolean pass would report EvenOdd";
   EXPECT_EQ(path.getBounds(), Rect::MakeLTRB(0.0f, 0.0f, 110.0f, 10.0f));
   EXPECT_EQ(CountMoveVerbs(path), 2) << "both disjoint outlines must survive";
+}
+
+TGFX_TEST(PathTest, UnionOfEdgeTouchingPathsMergesIntoOneContour) {
+  // Bounds that merely touch still describe areas that meet along an edge. Appending them would
+  // keep that shared edge as an internal contour, which a centered stroke then turns into a
+  // visible seam, so the boolean pass has to merge them.
+  Path path = {};
+  path.addRect(Rect::MakeLTRB(0.0f, 0.0f, 100.0f, 100.0f));
+  Path below = {};
+  below.addRect(Rect::MakeLTRB(0.0f, 100.0f, 100.0f, 200.0f));
+  ASSERT_EQ(path.getFillType(), PathFillType::Winding);
+  ASSERT_EQ(below.getFillType(), PathFillType::Winding);
+
+  ASSERT_TRUE(path.addPath(below, PathOp::Union));
+  EXPECT_EQ(path.getBounds(), Rect::MakeLTRB(0.0f, 0.0f, 100.0f, 200.0f));
+  EXPECT_EQ(CountMoveVerbs(path), 1) << "edge-touching outlines must be merged into one";
 }
 
 }  // namespace tgfx

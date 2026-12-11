@@ -40,7 +40,8 @@ class PathRef {
   static UniqueKey GetUniqueKey(const Path& path);
 
   /**
-   * Returns whether matching non-inverse rules and disjoint bounds allow a union by concatenation.
+   * Returns whether matching non-inverse rules and bounds separated by a strict gap on at least one
+   * axis allow a union by concatenation.
    */
   static bool UnionsByConcatenation(PathFillType firstFillType, const Rect& firstBounds,
                                     PathFillType secondFillType, const Rect& secondBounds);
@@ -54,7 +55,7 @@ class PathRef {
   /**
    * Unions source into destination for callers that only need the combined filled area. Non-inverse
    * sources with empty bounds are skipped, and a non-inverse destination with empty bounds takes
-   * the source outline and fill rule as is, so later operands with disjoint bounds can concatenate.
+   * the source outline and fill rule as is, so later operands separated by a gap can concatenate.
    * Returns false on failure without changing destination.
    */
   static bool AccumulateUnion(Path& destination, const Path& source);

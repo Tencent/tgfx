@@ -529,7 +529,7 @@ bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firs
   if (firstFillType != secondFillType) {
     return false;
   }
-  // Inverse fills extend outside their bounds, so disjoint bounds do not prove disjoint areas.
+  // Inverse fills extend outside their bounds, so separated bounds do not prove disjoint areas.
   if (firstFillType == PathFillType::InverseWinding ||
       firstFillType == PathFillType::InverseEvenOdd) {
     return false;
@@ -540,7 +540,12 @@ bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firs
   if (firstBounds.isEmpty() || secondBounds.isEmpty()) {
     return false;
   }
-  return !Rect::Intersects(firstBounds, secondBounds);
+  // Rect::Intersects() only reports a positive-area overlap, so bounds that merely share an edge
+  // or a corner would still take this fast path and leave the contact as an internal contour,
+  // which a centered stroke then draws as a visible seam. Concatenate only when one axis has a
+  // strict gap; touching bounds go through the boolean pass.
+  return firstBounds.right < secondBounds.left || secondBounds.right < firstBounds.left ||
+         firstBounds.bottom < secondBounds.top || secondBounds.bottom < firstBounds.top;
 }
 
 bool Path::addPath(const Path& src, PathOp op) {
