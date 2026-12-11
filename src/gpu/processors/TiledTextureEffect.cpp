@@ -633,10 +633,14 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
                                        Component(subset, "z"), sampling.shaderModeX);
       const auto axisY = EmitAxisCoord(ctx, inCoord.y(), Component(subset, "y"),
                                        Component(subset, "w"), sampling.shaderModeY);
-      auto clampedX = TiledAxisClampOp::Emit(ctx, axisX.x(), Component(clamp, "x"),
-                                             Component(clamp, "z"), useClamp[0] ? 1 : 0);
-      auto clampedY = TiledAxisClampOp::Emit(ctx, axisY.x(), Component(clamp, "y"),
-                                             Component(clamp, "w"), useClamp[1] ? 1 : 0);
+      // The text route emits the clamp only for the modes that use one, so an axis that passes
+      // through keeps its coordinate and never reaches the operator.
+      auto clampedX = useClamp[0] ? TiledAxisClampOp::Emit(ctx, axisX.x(), Component(clamp, "x"),
+                                                           Component(clamp, "z"))
+                                  : axisX.x();
+      auto clampedY = useClamp[1] ? TiledAxisClampOp::Emit(ctx, axisY.x(), Component(clamp, "y"),
+                                                           Component(clamp, "w"))
+                                  : axisY.x();
       auto clamped = ctx.construct<Float2>(clampedX, clampedY);
       if (strictSubset.valid()) {
         clamped = ClampSubsetOp::Emit(ctx, clamped, strictSubset);
@@ -645,14 +649,12 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       // The mipmap seam (axis mode 2) reads a second tap at the seam center, clamped like the
       // primary one.
       auto extraX = axisX.y();
-      if (modeX == kAxisModeMipmapSeam) {
-        extraX = TiledAxisClampOp::Emit(ctx, extraX, Component(clamp, "x"), Component(clamp, "z"),
-                                        useClamp[0] ? 1 : 0);
+      if (modeX == kAxisModeMipmapSeam && useClamp[0]) {
+        extraX = TiledAxisClampOp::Emit(ctx, extraX, Component(clamp, "x"), Component(clamp, "z"));
       }
       auto extraY = axisY.y();
-      if (modeY == kAxisModeMipmapSeam) {
-        extraY = TiledAxisClampOp::Emit(ctx, extraY, Component(clamp, "y"), Component(clamp, "w"),
-                                        useClamp[1] ? 1 : 0);
+      if (modeY == kAxisModeMipmapSeam && useClamp[1]) {
+        extraY = TiledAxisClampOp::Emit(ctx, extraY, Component(clamp, "y"), Component(clamp, "w"));
       }
       const auto weightX = axisX.z();
       const auto weightY = axisY.z();
@@ -697,36 +699,62 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
                 : zero;
         const auto repeatCoord = ScaledByDimensions(
             ctx.construct<Float2>(repeatCoordX, repeatCoordY), dimensions, hasDimensions);
-        const auto repeatOnX = repeatX ? 1 : 0;
-        const auto repeatOnY = repeatY ? 1 : 0;
         // The seam blend is the one tiled step that keeps its sampler, so it is also the one
         // step that picks a body per sampler type. Every other step is type-neutral and the taps
         // above went through the IR sample node. The sampler tag follows the runtime type, so
-        // this one place still wraps the raw sampler id. The uniform-control-flow branch lives in
-        // the operator source, and the build resolves it per language.
+        // this one place still wraps the raw sampler id. The text route decides the two axes with
+        // independent C++ ifs, so each combination is its own operator and no flag reaches the
+        // shader; the uniform-control-flow branch lives in the operator source and the build
+        // resolves it per language.
         switch (ctx.samplerKind(sampler)) {
-          case ShaderCtx::SamplerKind::TextureRect:
-            color = TiledRepeatBlendRectOp::Emit(ctx, ctx.sampler<Texture2DRect>(0), color, scaled,
-                                                 repeatCoord, errX, errY, repeatOnX, repeatOnY);
+          case ShaderCtx::SamplerKind::TextureRect: {
+            const auto rectSampler = ctx.sampler<Texture2DRect>(0);
+            color = repeatX
+                        ? (repeatY ? TiledRepeatBlendRectBothOp::Emit(
+                                         ctx, rectSampler, color, scaled, repeatCoord, errX, errY)
+                                   : TiledRepeatBlendRectXOp::Emit(ctx, rectSampler, color, scaled,
+                                                                   repeatCoord, errX))
+                        : TiledRepeatBlendRectYOp::Emit(ctx, rectSampler, color, scaled,
+                                                        repeatCoord, errY);
             break;
-          case ShaderCtx::SamplerKind::TextureExternal:
-            color = TiledRepeatBlendExternalOp::Emit(ctx, ctx.sampler<TextureExternal>(0), color,
-                                                     scaled, repeatCoord, errX, errY, repeatOnX,
-                                                     repeatOnY);
+          }
+          case ShaderCtx::SamplerKind::TextureExternal: {
+            const auto externalSampler = ctx.sampler<TextureExternal>(0);
+            color =
+                repeatX
+                    ? (repeatY ? TiledRepeatBlendExternalBothOp::Emit(
+                                     ctx, externalSampler, color, scaled, repeatCoord, errX, errY)
+                               : TiledRepeatBlendExternalXOp::Emit(ctx, externalSampler, color,
+                                                                   scaled, repeatCoord, errX))
+                    : TiledRepeatBlendExternalYOp::Emit(ctx, externalSampler, color, scaled,
+                                                        repeatCoord, errY);
             break;
-          default:
-            color = TiledRepeatBlendOp::Emit(ctx, ctx.sampler<Texture2D>(0), color, scaled,
-                                             repeatCoord, errX, errY, repeatOnX, repeatOnY);
+          }
+          default: {
+            const auto sampler2D = ctx.sampler<Texture2D>(0);
+            color = repeatX ? (repeatY ? TiledRepeatBlendBothOp::Emit(ctx, sampler2D, color, scaled,
+                                                                      repeatCoord, errX, errY)
+                                       : TiledRepeatBlendXOp::Emit(ctx, sampler2D, color, scaled,
+                                                                   repeatCoord, errX))
+                            : TiledRepeatBlendYOp::Emit(ctx, sampler2D, color, scaled, repeatCoord,
+                                                        errY);
             break;
+          }
         }
       }
-      if (borderLinearX || borderLinearY) {
-        color = TiledBorderLinearOp::Emit(ctx, color, errX, errY, borderLinearX ? 1 : 0,
-                                          borderLinearY ? 1 : 0);
+      if (borderLinearX && borderLinearY) {
+        color = TiledBorderLinearBothOp::Emit(ctx, color, errX, errY);
+      } else if (borderLinearX) {
+        color = TiledBorderLinearXOp::Emit(ctx, color, errX);
+      } else if (borderLinearY) {
+        color = TiledBorderLinearYOp::Emit(ctx, color, errY);
       }
-      if (borderNearestX || borderNearestY) {
-        color = TiledBorderNearestOp::Emit(ctx, color, inCoord, subset, borderNearestX ? 1 : 0,
-                                           borderNearestY ? 1 : 0);
+      if (borderNearestX && borderNearestY) {
+        color = TiledBorderNearestBothOp::Emit(ctx, color, inCoord, subset);
+      } else if (borderNearestX) {
+        color = TiledBorderNearestXOp::Emit(ctx, color, inCoord, subset);
+      } else if (borderNearestY) {
+        color = TiledBorderNearestYOp::Emit(ctx, color, inCoord, subset);
       }
       // The channel selection is applied once, over the finished color: the taps above read raw
       // texels, so moving the selection onto a single tap would change which channels the seam

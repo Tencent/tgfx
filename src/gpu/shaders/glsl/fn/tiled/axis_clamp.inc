@@ -1,9 +1,6 @@
-// One axis of the draw-level clamp. The flag is the call site's literal.
+// One axis of the draw-level clamp. The text route emits the clamp only for the modes that use one,
+// so the caller skips this step entirely when the axis passes through.
 //@op TiledAxisClamp
-float tgfxTiledAxisClamp(highp float coord, highp float lo, highp float hi,
-                         int on) {
-  if (on != 0) {
-    return clamp(coord, lo, hi);
-  }
-  return coord;
+float tgfxTiledAxisClamp(highp float coord, highp float lo, highp float hi) {
+  return clamp(coord, lo, hi);
 }

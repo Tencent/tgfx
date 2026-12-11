@@ -81,8 +81,10 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
     EXPECT_EQ(desc->params[0].type, SLType::Float);
   }
   for (const auto op :
-       {OperatorID::TiledAxisClamp, OperatorID::TiledRepeatCoord, OperatorID::TiledBorderLinear,
-        OperatorID::TiledBorderNearest, OperatorID::TiledBlend2, OperatorID::TiledBlend4}) {
+       {OperatorID::TiledAxisClamp, OperatorID::TiledRepeatCoord, OperatorID::TiledBorderLinearX,
+        OperatorID::TiledBorderLinearY, OperatorID::TiledBorderLinearBoth,
+        OperatorID::TiledBorderNearestX, OperatorID::TiledBorderNearestY,
+        OperatorID::TiledBorderNearestBoth, OperatorID::TiledBlend2, OperatorID::TiledBlend4}) {
     const auto* desc = FindOperator(op);
     ASSERT_NE(desc, nullptr);
     for (const auto& param : desc->params) {
@@ -91,23 +93,32 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
       EXPECT_NE(param.type, SLType::TextureExternalSampler);
     }
   }
-  const auto* blend = FindOperator(OperatorID::TiledRepeatBlend);
-  ASSERT_NE(blend, nullptr);
-  EXPECT_EQ(blend->returnType, SLType::Float4);
-  ASSERT_EQ(blend->params.size(), 8u);
-  EXPECT_EQ(blend->params[0].type, SLType::Texture2DSampler);
-  EXPECT_EQ(blend->params[1].type, SLType::Float4);
-  EXPECT_EQ(blend->params[7].type, SLType::Int);
+  // The seam blend is one operator per axis combination: both axes take the two errors, a single
+  // axis takes only its own.
+  const auto* blendBoth = FindOperator(OperatorID::TiledRepeatBlendBoth);
+  ASSERT_NE(blendBoth, nullptr);
+  EXPECT_EQ(blendBoth->returnType, SLType::Float4);
+  ASSERT_EQ(blendBoth->params.size(), 6u);
+  EXPECT_EQ(blendBoth->params[0].type, SLType::Texture2DSampler);
+  EXPECT_EQ(blendBoth->params[1].type, SLType::Float4);
+  const auto* blendX = FindOperator(OperatorID::TiledRepeatBlendX);
+  ASSERT_NE(blendX, nullptr);
+  ASSERT_EQ(blendX->params.size(), 5u);
+  EXPECT_EQ(blendX->params[0].type, SLType::Texture2DSampler);
+  const auto* blendY = FindOperator(OperatorID::TiledRepeatBlendY);
+  ASSERT_NE(blendY, nullptr);
+  ASSERT_EQ(blendY->params.size(), 5u);
+  EXPECT_EQ(blendY->params[0].type, SLType::Texture2DSampler);
   // The seam blend is the one tiled step with a body per sampler type: OpenGL ES reads an
   // external (camera or video) texture through its own variant.
-  const auto* external = FindOperator(OperatorID::TiledRepeatBlendExternal);
+  const auto* external = FindOperator(OperatorID::TiledRepeatBlendExternalBoth);
   ASSERT_NE(external, nullptr);
-  ASSERT_EQ(external->params.size(), 8u);
+  ASSERT_EQ(external->params.size(), 6u);
   EXPECT_EQ(external->params[0].type, SLType::TextureExternalSampler);
   EXPECT_EQ(external->returnType, SLType::Float4);
-  const auto* rect = FindOperator(OperatorID::TiledRepeatBlendRect);
+  const auto* rect = FindOperator(OperatorID::TiledRepeatBlendRectBoth);
   ASSERT_NE(rect, nullptr);
-  ASSERT_EQ(rect->params.size(), 8u);
+  ASSERT_EQ(rect->params.size(), 6u);
   EXPECT_EQ(rect->params[0].type, SLType::Texture2DRectSampler);
   EXPECT_EQ(rect->returnType, SLType::Float4);
 }
