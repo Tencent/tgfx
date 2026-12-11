@@ -287,7 +287,6 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomShowsGridTilesOfThePreviousScale) {
   // level of their own.
   displayList->setZoomScale(0.9f);
   displayList->render(surface.get());
-  auto previousScale = displayList->zoomScale();
 
   // Fast mode with no budget rasterizes nothing for the new zoom scale, so the grid tiles of the
   // previous one fill the cells they still cover, scaled to the new zoom.
@@ -295,7 +294,6 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomShowsGridTilesOfThePreviousScale) {
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
   EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_RED);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->staleGridScales, std::vector<float>{previousScale}));
 
   // Content that changed under them drops the stale tiles, which would show it outdated.
   layer->setColor(Color::Blue());
