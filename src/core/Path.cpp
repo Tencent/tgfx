@@ -696,23 +696,19 @@ static MergeMode GetMergeMode(const std::vector<Path>& paths) {
       if (BoundsHaveStrictGap(entry.bounds, previous->bounds)) {
         continue;
       }
-      // An area comparison cannot detect a shared edge left in the concatenated outline.
-      if (!Rect::Intersects(entry.bounds, previous->bounds)) {
+      if (fillType != PathFillType::Winding || !Rect::Intersects(entry.bounds, previous->bounds)) {
         return MergeMode::BooleanUnion;
       }
-      if (mode == MergeMode::Concatenate) {
-        pk::SkPath intersection;
-        if (!pk::Op(PathRef::ReadAccess(paths[entry.index]),
-                    PathRef::ReadAccess(paths[previous->index]), pk::SkPathOp::kIntersect_SkPathOp,
-                    &intersection) ||
-            !intersection.isEmpty()) {
-          if (fillType != PathFillType::Winding) {
-            return MergeMode::BooleanUnion;
-          }
-          // Keep checking bounds for touching pairs before allowing the winding candidate.
-          mode = MergeMode::CheckWindingCandidate;
-        }
+      // Overlapping bounds can enclose paths that only share an edge. Their concatenation can
+      // match the union's filled area while retaining that edge in its outline.
+      pk::SkPath intersection;
+      if (!pk::Op(PathRef::ReadAccess(paths[entry.index]),
+                  PathRef::ReadAccess(paths[previous->index]), pk::SkPathOp::kIntersect_SkPathOp,
+                  &intersection) ||
+          intersection.isEmpty()) {
+        return MergeMode::BooleanUnion;
       }
+      mode = MergeMode::CheckWindingCandidate;
     }
     active.resize(retained);
     active.push_back(&entry);

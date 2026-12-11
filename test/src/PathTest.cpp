@@ -1354,6 +1354,41 @@ TGFX_TEST(PathTest, MergeOfOverlappingAndTouchingBoundsUsesUnionOutline) {
   EXPECT_EQ(CountMoveVerbs(*corner), 2);
 }
 
+TGFX_TEST(PathTest, MergeOfTrianglesWithSharedDiagonalHasSquareStroke) {
+  Path first;
+  first.moveTo(0, 0);
+  first.lineTo(100, 0);
+  first.lineTo(0, 100);
+  first.close();
+  Path second;
+  second.moveTo(100, 100);
+  second.lineTo(0, 100);
+  second.lineTo(100, 0);
+  second.close();
+
+  const Stroke stroke(4);
+  auto squareStroke = MakeMergeRect(0, 0);
+  ASSERT_TRUE(stroke.applyToPath(&squareStroke));
+  for (auto fillType : {PathFillType::Winding, PathFillType::EvenOdd}) {
+    SCOPED_TRACE(static_cast<int>(fillType));
+    first.setFillType(fillType);
+    second.setFillType(fillType);
+    auto inside = MakeMergeRect(0, 0, 10, 10);
+    inside.setFillType(fillType);
+    for (const auto& paths : {std::vector<Path>{first, second}, {first, inside, second}}) {
+      SCOPED_TRACE(paths.size());
+      auto merged = Path::Merge(paths);
+      ASSERT_TRUE(merged.has_value());
+      EXPECT_EQ(CountMoveVerbs(*merged), 1);
+      auto outlineStroke = *merged;
+      ASSERT_TRUE(stroke.applyToPath(&outlineStroke));
+      EXPECT_FALSE(outlineStroke.contains(50, 50));
+      ASSERT_TRUE(outlineStroke.addPath(squareStroke, PathOp::XOR));
+      EXPECT_TRUE(outlineStroke.isEmpty());
+    }
+  }
+}
+
 TGFX_TEST(PathTest, MergePreservesSourceContoursWhenAllowed) {
   auto first = MakeMergeRect(0, 0);
   for (auto offset : {50.0f, 101.0f}) {
