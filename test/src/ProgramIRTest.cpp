@@ -1261,10 +1261,11 @@ TEST(ProgramIRTest, StagesARepeatedCallIntoOneLocal) {
 
   const auto body = PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec4 v0 = pmApplyLuma(inputColor, kr, kg, kb);\n"), std::string::npos);
+  EXPECT_NE(body.find("highp vec4 v0 = tgfxApplyLuma(inputColor, kr, kg, kb);\n"),
+            std::string::npos);
   EXPECT_NE(body.find("highp vec4 first = v0;\n"), std::string::npos);
   EXPECT_NE(body.find("highp vec4 second = v0;\n"), std::string::npos);
-  EXPECT_EQ(body.find("pmApplyLuma("), body.rfind("pmApplyLuma("));
+  EXPECT_EQ(body.find("tgfxApplyLuma("), body.rfind("tgfxApplyLuma("));
 }
 
 TEST(ProgramIRTest, StagesAShortExpressionWhenReadTwice) {
@@ -1389,11 +1390,11 @@ TEST(ProgramIRTest, StagesALoopExpressionInsideTheLoop) {
   const auto body = PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
   EXPECT_NE(body.find("for (int index = 0; index <= 2; ++index) {\n"
-                      "  highp vec4 v0 = pmApplyLuma(inputColor, kr, kg, kb);\n"),
+                      "  highp vec4 v0 = tgfxApplyLuma(inputColor, kr, kg, kb);\n"),
             std::string::npos);
   EXPECT_NE(body.find("highp vec4 first = v0;\n"), std::string::npos);
   EXPECT_NE(body.find("highp vec4 second = v0;\n"), std::string::npos);
-  EXPECT_EQ(body.find("pmApplyLuma("), body.rfind("pmApplyLuma("));
+  EXPECT_EQ(body.find("tgfxApplyLuma("), body.rfind("tgfxApplyLuma("));
 }
 
 // The validator is the last line between a malformed emission and a shader that draws wrong or not

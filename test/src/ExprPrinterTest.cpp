@@ -53,7 +53,7 @@ TEST(ExprPrinterTest, EmitsLumaCall) {
   std::string expression = {};
   std::string error = {};
   ASSERT_TRUE(AppendAnchoredExpression(builder, result, &expression, &error)) << error;
-  EXPECT_EQ(expression, "pmApplyLuma(inputColor, kr, kg, kb)");
+  EXPECT_EQ(expression, "tgfxApplyLuma(inputColor, kr, kg, kb)");
 }
 
 TEST(ExprPrinterTest, FormatsFloatConstants) {
@@ -66,7 +66,7 @@ TEST(ExprPrinterTest, FormatsFloatConstants) {
   std::string expression = {};
   std::string error = {};
   ASSERT_TRUE(AppendAnchoredExpression(builder, result, &expression, &error)) << error;
-  EXPECT_EQ(expression, "pmApplyAlphaThreshold(inputColor, 0.0)");
+  EXPECT_EQ(expression, "tgfxApplyAlphaThreshold(inputColor, 0.0)");
 }
 
 TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {

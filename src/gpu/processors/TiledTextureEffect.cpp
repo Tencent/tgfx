@@ -344,6 +344,34 @@ Value<Float2> ScaledByDimensions(Value<Float2> coord, Value<Float2> dimensions,
 Value<Float4> TiledTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2> coord) {
   return ctx.sample(sampler, coord);
 }
+
+// The coordinate transform for one axis, one operator per ShaderMode. The mode is a call-site
+// constant, so the shader carries only the transform it runs, and the retired text route's switch
+// maps one to one onto this one.
+Value<Float4> EmitAxisCoord(ShaderCtx& ctx, Value<Float1> coord, Value<Float1> lo, Value<Float1> hi,
+                            TiledTextureEffect::ShaderMode mode) {
+  switch (mode) {
+    case TiledTextureEffect::ShaderMode::None:
+      return TiledAxisCoordNoneOp::Emit(ctx, coord);
+    case TiledTextureEffect::ShaderMode::Clamp:
+      return TiledAxisCoordClampOp::Emit(ctx, coord);
+    case TiledTextureEffect::ShaderMode::ClampToBorderNearest:
+      return TiledAxisCoordClampToBorderNearestOp::Emit(ctx, coord);
+    case TiledTextureEffect::ShaderMode::ClampToBorderLinear:
+      return TiledAxisCoordClampToBorderLinearOp::Emit(ctx, coord);
+    case TiledTextureEffect::ShaderMode::RepeatNearestNone:
+      return TiledAxisCoordRepeatNearestNoneOp::Emit(ctx, coord, lo, hi);
+    case TiledTextureEffect::ShaderMode::RepeatLinearNone:
+      return TiledAxisCoordRepeatLinearNoneOp::Emit(ctx, coord, lo, hi);
+    case TiledTextureEffect::ShaderMode::RepeatNearestMipmap:
+      return TiledAxisCoordRepeatNearestMipmapOp::Emit(ctx, coord, lo, hi);
+    case TiledTextureEffect::ShaderMode::RepeatLinearMipmap:
+      return TiledAxisCoordRepeatLinearMipmapOp::Emit(ctx, coord, lo, hi);
+    case TiledTextureEffect::ShaderMode::MirrorRepeat:
+      return TiledAxisCoordMirrorRepeatOp::Emit(ctx, coord, lo, hi);
+  }
+  return {};
+}
 }  // namespace
 
 PlacementPtr<FragmentProcessor> TiledTextureEffect::Make(BlockAllocator* allocator,
@@ -601,10 +629,10 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       if (hasDimensions) {
         inCoord = texCoord / dimensions;
       }
-      const auto axisX = TiledAxisCoordOp::Emit(ctx, inCoord.x(), Component(subset, "x"),
-                                                Component(subset, "z"), modeX);
-      const auto axisY = TiledAxisCoordOp::Emit(ctx, inCoord.y(), Component(subset, "y"),
-                                                Component(subset, "w"), modeY);
+      const auto axisX = EmitAxisCoord(ctx, inCoord.x(), Component(subset, "x"),
+                                       Component(subset, "z"), sampling.shaderModeX);
+      const auto axisY = EmitAxisCoord(ctx, inCoord.y(), Component(subset, "y"),
+                                       Component(subset, "w"), sampling.shaderModeY);
       auto clampedX = TiledAxisClampOp::Emit(ctx, axisX.x(), Component(clamp, "x"),
                                              Component(clamp, "z"), useClamp[0] ? 1 : 0);
       auto clampedY = TiledAxisClampOp::Emit(ctx, axisY.x(), Component(clamp, "y"),

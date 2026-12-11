@@ -8,7 +8,7 @@
 
 //@op RoundStrokeRectCoverage
 
-float roundStrokeRectCoverage(vec2 offsets, vec2 ellipseRadii, float vertexCoverage, int aa) {
+float tgfxRoundStrokeRectCoverage(vec2 offsets, vec2 ellipseRadii, float vertexCoverage, int aa) {
   highp vec2 offset = offsets;
   if (aa == 0) {
     highp float test = dot(offset, offset);

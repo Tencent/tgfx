@@ -9,7 +9,7 @@
 
 //@op ComplexRRectCoverage
 
-float complexRRectCoverage(vec2 localCoord, vec4 rectBounds, vec4 xRadii,
+float tgfxComplexRRectCoverage(vec2 localCoord, vec4 rectBounds, vec4 xRadii,
                            vec4 yRadii, vec2 strokeWidth,
                            int strokeEnabled) {
   // Per-corner radii: xR/yR order is [TL, TR, BR, BL]

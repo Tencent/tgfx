@@ -25,7 +25,7 @@ TEST(OperatorManifestTest, ExposesLumaSignature) {
   const auto* desc = FindOperator(OperatorID::Luma);
   ASSERT_NE(desc, nullptr);
   EXPECT_STREQ(desc->debugName, "Luma");
-  EXPECT_STREQ(desc->glslSymbol, "pmApplyLuma");
+  EXPECT_STREQ(desc->glslSymbol, "tgfxApplyLuma");
   EXPECT_EQ(desc->returnType, SLType::Float4);
   ASSERT_EQ(desc->params.size(), 4u);
   EXPECT_EQ(desc->params[0].type, SLType::Float4);
@@ -59,12 +59,27 @@ TEST(OperatorManifestTest, ExposesKernelWeightSignature) {
 TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
   // The tiled read is a chain of small operators: the coordinate steps carry no sampler, so one
   // body serves every sampler type, and the seam blend is the only step that takes one.
-  const auto* coord = FindOperator(OperatorID::TiledAxisCoord);
-  ASSERT_NE(coord, nullptr);
-  EXPECT_EQ(coord->returnType, SLType::Float4);
-  ASSERT_EQ(coord->params.size(), 4u);
-  EXPECT_EQ(coord->params[0].type, SLType::Float);
-  EXPECT_EQ(coord->params[3].type, SLType::Int);
+  // The axis transform is one operator per ShaderMode: the four pass-through modes take the
+  // coordinate alone, the five wrapping modes also take the subset bounds.
+  for (const auto op : {OperatorID::TiledAxisCoordNone, OperatorID::TiledAxisCoordClamp,
+                        OperatorID::TiledAxisCoordClampToBorderNearest,
+                        OperatorID::TiledAxisCoordClampToBorderLinear}) {
+    const auto* desc = FindOperator(op);
+    ASSERT_NE(desc, nullptr);
+    EXPECT_EQ(desc->returnType, SLType::Float4);
+    ASSERT_EQ(desc->params.size(), 1u);
+    EXPECT_EQ(desc->params[0].type, SLType::Float);
+  }
+  for (const auto op :
+       {OperatorID::TiledAxisCoordRepeatNearestNone, OperatorID::TiledAxisCoordRepeatLinearNone,
+        OperatorID::TiledAxisCoordRepeatNearestMipmap, OperatorID::TiledAxisCoordRepeatLinearMipmap,
+        OperatorID::TiledAxisCoordMirrorRepeat}) {
+    const auto* desc = FindOperator(op);
+    ASSERT_NE(desc, nullptr);
+    EXPECT_EQ(desc->returnType, SLType::Float4);
+    ASSERT_EQ(desc->params.size(), 3u);
+    EXPECT_EQ(desc->params[0].type, SLType::Float);
+  }
   for (const auto op :
        {OperatorID::TiledAxisClamp, OperatorID::TiledRepeatCoord, OperatorID::TiledBorderLinear,
         OperatorID::TiledBorderNearest, OperatorID::TiledBlend2, OperatorID::TiledBlend4}) {

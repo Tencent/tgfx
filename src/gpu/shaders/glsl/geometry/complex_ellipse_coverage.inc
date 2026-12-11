@@ -9,7 +9,7 @@
 
 //@op ComplexEllipseCoverage
 
-float complexEllipseEdgeCoverage(vec2 ellipseOffsets, vec4 ellipseRadii,
+float tgfxComplexEllipseEdgeCoverage(vec2 ellipseOffsets, vec4 ellipseRadii,
                                  vec2 edgeDist, vec2 strokeWidth,
                                  int strokeEnabled) {
   highp vec2 offset = ellipseOffsets;

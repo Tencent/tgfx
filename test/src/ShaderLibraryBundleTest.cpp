@@ -102,9 +102,10 @@ TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
   }
   std::set<std::string> emitted = {};
   std::string text = {};
-  ASSERT_TRUE(ShaderLibraryBundle::Get().appendFunction(language, "pmApplyLuma", &emitted, &text));
+  ASSERT_TRUE(
+      ShaderLibraryBundle::Get().appendFunction(language, "tgfxApplyLuma", &emitted, &text));
   EXPECT_FALSE(text.empty());
-  EXPECT_NE(text.find("pmApplyLuma"), std::string::npos);
+  EXPECT_NE(text.find("tgfxApplyLuma"), std::string::npos);
 }
 
 // The bundle stores every function body with a trailing newline, and the sampler-name list is one

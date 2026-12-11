@@ -207,7 +207,7 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
     blended = ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
   } else {
     // The separable modes call their XpBlend operator: the text route's inline generators
-    // (Darken's min, HardLight's component branches, ...) now live in fn/xp/xpBlend_*.inc, one
+    // (Darken's min, HardLight's component branches, ...) now live in fn/blend/*.inc, one
     // function per mode, and the coverage mix below finishes the tail.
     const auto sepSrcAlpha = src.a();
     const auto sepDstAlpha = dst.a();
