@@ -35,9 +35,9 @@ vec4 tgxxGlassUDFTentBlurUniform(sampler2D sourceSampler, highp vec2 texCoord, f
                                        tiledSubset, tiledClamp, tiledDimension);
       tempColor = texture(sourceSampler, tiled.mapped);
       if (seamBlend != 0) {
-        tempColor = tiledSeamBlendUniform(sourceSampler, tempColor, tiledModeX, tiledModeY,
-                                          tiledClamp, tiledDimension, tiled.inCoord,
-                                          tiled.subsetCoord, tiled.clampedCoord);
+        tempColor = tiledSeamBlend(sourceSampler, tempColor, tiledModeX, tiledModeY, tiledClamp,
+                                   tiledDimension, tiled.inCoord, tiled.subsetCoord,
+                                   tiled.clampedCoord);
       }
       if (borderPass != 0) {
         tempColor = tiledApplyBorder(tempColor, tiledModeX, tiledModeY, tiledSubset, tiled.inCoord,

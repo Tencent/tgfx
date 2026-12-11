@@ -106,6 +106,39 @@ std::string StripIncludeGuard(const std::string& text) {
   return out;
 }
 
+std::string ExpandWebGPUConditionals(const std::string& text) {
+  std::string out = {};
+  out.reserve(text.size());
+  size_t lineStart = 0;
+  bool inBlock = false;
+  bool skipping = false;
+  while (lineStart <= text.size()) {
+    size_t lineEnd = text.find('\n', lineStart);
+    if (lineEnd == std::string::npos) {
+      lineEnd = text.size();
+    }
+    const std::string line = text.substr(lineStart, lineEnd - lineStart);
+    const std::string directive = line.substr(LeadingSpace(line));
+    if (directive == "#ifdef WEBGPU") {
+      inBlock = true;
+      skipping = true;
+    } else if (inBlock && directive == "#else") {
+      skipping = !skipping;
+    } else if (inBlock && directive == "#endif") {
+      inBlock = false;
+      skipping = false;
+    } else if (!skipping && line.find_first_not_of(" \t\r") != std::string::npos) {
+      out += line;
+      out.push_back('\n');
+    }
+    if (lineEnd == text.size()) {
+      break;
+    }
+    lineStart = lineEnd + 1;
+  }
+  return out;
+}
+
 std::string CompactFunctionSource(const std::string& text) {
   std::string out = {};
   out.reserve(text.size());

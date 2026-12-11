@@ -90,23 +90,11 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
   ASSERT_EQ(external->params.size(), 8u);
   EXPECT_EQ(external->params[0].type, SLType::TextureExternalSampler);
   EXPECT_EQ(external->returnType, SLType::Float4);
-
-  // The uniform-control-flow variants carry the same signature as the branch-local forms; only the
-  // body moves a single-axis read ahead of its per-pixel branch.
-  for (const auto op :
-       {OperatorID::TiledRepeatBlendUniform, OperatorID::TiledRepeatBlendRectUniform,
-        OperatorID::TiledRepeatBlendExternalUniform}) {
-    const auto* desc = FindOperator(op);
-    ASSERT_NE(desc, nullptr);
-    EXPECT_EQ(desc->returnType, SLType::Float4);
-    ASSERT_EQ(desc->params.size(), 8u);
-  }
-  EXPECT_EQ(FindOperator(OperatorID::TiledRepeatBlendUniform)->params[0].type,
-            SLType::Texture2DSampler);
-  EXPECT_EQ(FindOperator(OperatorID::TiledRepeatBlendRectUniform)->params[0].type,
-            SLType::Texture2DRectSampler);
-  EXPECT_EQ(FindOperator(OperatorID::TiledRepeatBlendExternalUniform)->params[0].type,
-            SLType::TextureExternalSampler);
+  const auto* rect = FindOperator(OperatorID::TiledRepeatBlendRect);
+  ASSERT_NE(rect, nullptr);
+  ASSERT_EQ(rect->params.size(), 8u);
+  EXPECT_EQ(rect->params[0].type, SLType::Texture2DRectSampler);
+  EXPECT_EQ(rect->returnType, SLType::Float4);
 
   const auto* uniformTent = FindOperator(OperatorID::GlassUDFTentBlurUniform);
   ASSERT_NE(uniformTent, nullptr);

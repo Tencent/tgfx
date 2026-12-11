@@ -92,7 +92,7 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     if (!CollectDependencyOrder(entries, entry, &done, &ordered, error)) {
       return false;
     }
-    const std::string glsl = BuildFunctionModuleGLSL(entry, ordered, error);
+    const std::string glsl = BuildFunctionModuleGLSL(entry, ordered, "", error);
     if (glsl.empty()) {
       return false;
     }

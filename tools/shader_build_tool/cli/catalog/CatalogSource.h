@@ -34,4 +34,11 @@ std::string StripIncludeGuard(const std::string& text);
 /// annotation the signature parser reads.
 std::string CompactFunctionSource(const std::string& text);
 
+/// Resolves the `#ifdef WEBGPU` blocks a catalog source carries, keeping the `#else` branch: the
+/// GLSL section serves the backends that need no uniform control flow, so the bundle ships the
+/// finished function body. Only the flat form the catalog uses is understood: one level, no
+/// nesting and no `#elif`, so an unterminated block drops the text it opened and the caller's
+/// compile reports it.
+std::string ExpandWebGPUConditionals(const std::string& text);
+
 }  // namespace tgfx

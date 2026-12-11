@@ -50,7 +50,9 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     if (!CollectDependencyOrder(entries, entry, &done, &ordered, error)) {
       return false;
     }
-    const std::string glsl = BuildFunctionModuleGLSL(entry, ordered, error);
+    // WGSL requires implicit-lod reads in uniform control flow, so the WebGPU section selects the
+    // uniform branch every conditional catalog source carries.
+    const std::string glsl = BuildFunctionModuleGLSL(entry, ordered, "#define WEBGPU\n", error);
     if (glsl.empty()) {
       return false;
     }

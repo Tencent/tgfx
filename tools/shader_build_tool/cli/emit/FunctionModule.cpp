@@ -25,7 +25,7 @@ namespace tgfx {
 
 std::string BuildFunctionModuleGLSL(const CatalogEntry& entry,
                                     const std::vector<const CatalogEntry*>& ordered,
-                                    std::string* error) {
+                                    const std::string& defines, std::string* error) {
   ParsedSignature signature = {};
   if (!ParseSignature(entry.source, entry.name, &signature, error)) {
     return "";
@@ -44,6 +44,7 @@ std::string BuildFunctionModuleGLSL(const CatalogEntry& entry,
     arguments += argument;
   }
   std::string text = "#version 450\n";
+  text += defines;
   for (size_t index = 0; index < samplers.size(); ++index) {
     text += "layout(set = 2, binding = " + std::to_string(index) + ") uniform sampler2D " +
             samplers[index] + ";\n";
