@@ -643,6 +643,41 @@ class LooseBoundsProvider final : public PathProvider {
   Rect bounds = {};
 };
 
+TGFX_TEST(PathShapeTest, MergedUnionOfEdgeTouchingRectsHasNoSeam) {
+  // Three adjacent rectangles must have the same inner stroke as a single 300 x 100 rectangle.
+  Path leftPath = {};
+  leftPath.addRect(Rect::MakeLTRB(0.0f, 0.0f, 100.0f, 100.0f));
+  leftPath.setFillType(PathFillType::Winding);
+  Path rightPath = {};
+  rightPath.addRect(Rect::MakeLTRB(100.0f, 0.0f, 200.0f, 100.0f));
+  rightPath.setFillType(PathFillType::Winding);
+  auto left = Shape::MakeFrom(leftPath);
+  auto right = Shape::MakeFrom(rightPath);
+  ASSERT_TRUE(left != nullptr);
+  ASSERT_TRUE(right != nullptr);
+
+  auto merged = Shape::Merge(left, right, PathOp::Union);
+  ASSERT_TRUE(merged != nullptr);
+  Path lastPath = {};
+  lastPath.addRect(Rect::MakeLTRB(200.0f, 0.0f, 300.0f, 100.0f));
+  merged = Shape::Merge(merged, Shape::MakeFrom(lastPath), PathOp::Union);
+  ASSERT_TRUE(merged != nullptr);
+  Stroke stroke(4.0f);
+  auto stroked = Shape::ApplyStroke(merged, &stroke);
+  ASSERT_TRUE(stroked != nullptr);
+  auto innerStroke = Shape::Merge(stroked, merged, PathOp::Intersect);
+  ASSERT_TRUE(innerStroke != nullptr);
+
+  // A 4-wide centered stroke intersected with the merged fill leaves a 2-wide inner stroke.
+  auto path = innerStroke->getPath();
+  EXPECT_TRUE(path.contains(0.5f, 50.0f)) << "inner stroke must cover the outer edge";
+  EXPECT_FALSE(path.contains(99.5f, 50.0f)) << "the shared edge must not be stroked";
+  EXPECT_FALSE(path.contains(100.5f, 50.0f)) << "the shared edge must not be stroked";
+  EXPECT_FALSE(path.contains(199.5f, 50.0f));
+  EXPECT_FALSE(path.contains(200.5f, 50.0f));
+  EXPECT_TRUE(path.contains(299.5f, 50.0f));
+}
+
 TGFX_TEST(PathShapeTest, MergedUnionWithOverlappingBoundsIsResolved) {
   auto first = Shape::MakeFrom(std::make_shared<LooseBoundsProvider>(
       Rect::MakeXYWH(0, 0, 10, 10), Rect::MakeXYWH(-50, -50, 120, 120)));
