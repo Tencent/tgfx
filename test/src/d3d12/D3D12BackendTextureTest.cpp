@@ -24,6 +24,8 @@
 #include <utility>
 #include "gpu/d3d12/D3D12GPU.h"
 #include "gpu/d3d12/D3D12Semaphore.h"
+#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/Texture.h"
 #include "tgfx/gpu/d3d12/D3D12Device.h"
@@ -126,6 +128,82 @@ TGFX_TEST(D3D12BackendTextureTest, ReadbackWaitsForSubmittedCopy) {
   ASSERT_TRUE(pixels != nullptr);
   buffer->unmap();
 }
+
+TGFX_TEST(D3D12BackendTextureTest, MultiplePendingSignalsAreAllSubmitted) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  auto queue = gpu->queue();
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  auto first = std::static_pointer_cast<D3D12Semaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<D3D12Semaphore>(queue->insertSemaphore());
+  if (first == nullptr || second == nullptr) {
+    queue->submit(nullptr);
+    FAIL() << "Could not insert two D3D12 semaphores";
+  }
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  EXPECT_EQ(first->d3d12Fence()->GetCompletedValue(), 1u);
+  EXPECT_EQ(second->d3d12Fence()->GetCompletedValue(), 1u);
+  EXPECT_EQ(first->signalValue(), 1u);
+  EXPECT_EQ(second->signalValue(), 1u);
+}
+
+#ifdef TGFX_D3D12_TEST_HOOKS
+TGFX_TEST(D3D12BackendTextureTest, PartialSignalFailurePreservesTargetSignal) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Green());
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+  auto queue = gpu->queue();
+  auto failed = std::static_pointer_cast<D3D12Semaphore>(queue->insertSemaphore());
+  ASSERT_NE(failed, nullptr);
+
+  gpu->failNextExternalSemaphoreSignalForTesting();
+  BackendSemaphore targetSignal = {};
+  auto submitted = context->submit(std::move(recording), false, &targetSignal);
+  queue->waitUntilCompleted();
+  EXPECT_TRUE(submitted);
+  EXPECT_EQ(gpu->device()->GetDeviceRemovedReason(), S_OK);
+  EXPECT_EQ(failed->signalValue(), 0u);
+  EXPECT_EQ(failed->d3d12Fence()->GetCompletedValue(), 0u);
+  D3D12SyncInfo info = {};
+  ASSERT_TRUE(targetSignal.getD3D12Sync(&info));
+  ComPtr<ID3D12Fence> targetFence;
+  targetFence.Attach(const_cast<ID3D12Fence*>(static_cast<const ID3D12Fence*>(info.fence)));
+  EXPECT_EQ(info.value, 1u);
+  EXPECT_EQ(targetFence->GetCompletedValue(), 1u);
+}
+
+TGFX_TEST(D3D12BackendTextureTest, FailedTargetSignalIsNotExported) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Green());
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+
+  gpu->failNextExternalSemaphoreSignalForTesting();
+  BackendSemaphore targetSignal = {};
+  EXPECT_TRUE(context->submit(std::move(recording), true, &targetSignal));
+  EXPECT_EQ(gpu->device()->GetDeviceRemovedReason(), S_OK);
+  EXPECT_FALSE(targetSignal.isInitialized());
+}
+#endif
 
 static void DestroyD3D12Device(std::shared_ptr<D3D12Device> device) {
   device.reset();

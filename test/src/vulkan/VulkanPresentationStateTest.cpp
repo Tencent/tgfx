@@ -290,7 +290,9 @@ TGFX_TEST(VulkanPresentationStateTest, CompletionSemaphoreFailureDiscardsSubmiss
   auto commands = RecordClear(gpu, texture);
   ASSERT_NE(commands, nullptr);
   auto signal = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  auto secondSignal = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
   ASSERT_NE(signal, nullptr);
+  ASSERT_NE(secondSignal, nullptr);
   auto outOfDate = std::make_shared<bool>(false);
   queue->scheduleAcquireWait({}, outOfDate);
 
@@ -303,7 +305,7 @@ TGFX_TEST(VulkanPresentationStateTest, CompletionSemaphoreFailureDiscardsSubmiss
   EXPECT_EQ(result, CommandQueue::SubmitResult::Failed);
   EXPECT_TRUE(*outOfDate);
   EXPECT_TRUE(queue->pendingPresents.empty());
-  EXPECT_EQ(queue->pendingSignalSemaphore, nullptr);
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
   EXPECT_EQ(calls->load(), 0);
 
   auto next = RecordClear(gpu, texture);
@@ -311,7 +313,39 @@ TGFX_TEST(VulkanPresentationStateTest, CompletionSemaphoreFailureDiscardsSubmiss
   EXPECT_EQ(queue->submit(std::move(next)), CommandQueue::SubmitResult::Submitted);
   queue->waitUntilCompleted();
   EXPECT_EQ(signal->signalValue(), 0u);
+  EXPECT_EQ(secondSignal->signalValue(), 0u);
   EXPECT_EQ(calls->load(), 0);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, MultiplePendingSignalsAreAllSubmitted) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = gpu->queue();
+  if (!gpu->extensions().timelineSemaphore || vkGetSemaphoreCounterValueKHR == nullptr) {
+    GTEST_SKIP() << "Timeline semaphore queries not available";
+  }
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  auto first = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<VulkanSemaphore>(queue->insertSemaphore());
+  if (first == nullptr || second == nullptr) {
+    queue->submit(nullptr);
+    FAIL() << "Could not insert two timeline semaphores";
+  }
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  uint64_t firstValue = 0;
+  uint64_t secondValue = 0;
+  ASSERT_EQ(vkGetSemaphoreCounterValueKHR(gpu->device(), first->vulkanSemaphore(), &firstValue),
+            VK_SUCCESS);
+  ASSERT_EQ(vkGetSemaphoreCounterValueKHR(gpu->device(), second->vulkanSemaphore(), &secondValue),
+            VK_SUCCESS);
+  EXPECT_EQ(firstValue, 1u);
+  EXPECT_EQ(secondValue, 1u);
 }
 
 TGFX_TEST(VulkanPresentationStateTest, MissingTimelineWaitRejectsBeforeSubmittingEarlierBatches) {

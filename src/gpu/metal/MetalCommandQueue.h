@@ -108,7 +108,7 @@ class MetalCommandQueue : public CommandQueue {
   size_t pendingUploadCopies = 0;
   size_t inFlightUploadBytes = 0;
   std::deque<TextureUploadSubmission> uploadSubmissions = {};
-  std::shared_ptr<MetalSemaphore> pendingSignalSemaphore = nullptr;
+  std::vector<std::shared_ptr<MetalSemaphore>> pendingSignalSemaphores = {};
   std::vector<std::shared_ptr<MetalSemaphore>> pendingWaitSemaphores;
   std::vector<id<CAMetalDrawable>> pendingDrawables = {};
   std::atomic<int64_t> _completedFrameTime = {0};
