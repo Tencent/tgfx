@@ -10230,7 +10230,8 @@ TGFX_TEST(LayerTest, BackgroundBlurMutationAtSameScale) {
   };
   auto initial = Surface::Make(context, size, size);
   ASSERT_TRUE(initial != nullptr);
-  render(initial.get(), [](auto&) {}, false);
+  render(
+      initial.get(), [](auto&) {}, false);
   auto check = [&](const char* property, const auto& change) {
     SCOPED_TRACE(property);
     auto actual = Surface::Make(context, size, size);
