@@ -27,11 +27,53 @@
 #include "vk_mem_alloc.h"
 
 namespace tgfx {
+namespace {
+constexpr uint64_t COMPLETION_WAIT_TIMEOUT_NS = 100000000;
+
+struct WaitForVulkanCompletion {
+  bool operator()(RecordingCompletionResult& result) const {
+    auto native = semaphore->vulkanSemaphore();
+    auto value = semaphore->signalValue();
+    VkSemaphoreWaitInfoKHR info = {};
+    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO_KHR;
+    info.semaphoreCount = 1;
+    info.pSemaphores = &native;
+    info.pValues = &value;
+    while (!watcher->isStopping()) {
+      auto status = wait(device, &info, COMPLETION_WAIT_TIMEOUT_NS);
+      if (status == VK_TIMEOUT) {
+        continue;
+      }
+      if (status == VK_SUCCESS) {
+        result.status = RecordingCompletionStatus::Completed;
+      } else {
+        result.errorDomain = "Vulkan";
+        result.errorCode = status;
+        result.errorMessage = status == VK_ERROR_DEVICE_LOST ? "Vulkan device lost."
+                                                             : "Vulkan completion wait failed.";
+      }
+      return true;
+    }
+    return false;
+  }
+
+  VkDevice device = VK_NULL_HANDLE;
+  PFN_vkWaitSemaphoresKHR wait = nullptr;
+  const CompletionWatcher* watcher = nullptr;
+  std::shared_ptr<VulkanSemaphore> semaphore = nullptr;
+};
+}  // namespace
 
 VulkanCommandQueue::VulkanCommandQueue(VulkanGPU* gpu) : gpu(gpu) {
+  if (gpu->extensions().timelineSemaphore) {
+    // TGFX creates Vulkan 1.1 instances. The 1.2 core entry point is not guaranteed to exist.
+    waitForTimelineSemaphores = reinterpret_cast<PFN_vkWaitSemaphoresKHR>(
+        vkGetDeviceProcAddr(gpu->device(), "vkWaitSemaphoresKHR"));
+  }
 }
 
 VulkanCommandQueue::~VulkanCommandQueue() {
+  completionWatcher.stopAndJoin();
   cleanupPendingUploads();
   gpu->abandonPresents(pendingPresents);
 }
@@ -235,6 +277,11 @@ CommandQueue::SubmitResult VulkanCommandQueue::discardSubmission(FrameSession se
 
 CommandQueue::SubmitResult VulkanCommandQueue::submit(
     std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
   if (commandBuffer == nullptr) {
     return discardSubmission({});
   }
@@ -244,6 +291,16 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
   auto pool = request.session.commandPool;
   if (request.session.commandBuffer == VK_NULL_HANDLE || pool == VK_NULL_HANDLE) {
     return discardSubmission(std::move(request.session));
+  }
+  if (completion) {
+    if (!supportsRecordingCompletion()) {
+      return discardSubmission(std::move(request.session));
+    }
+    request.completionSemaphore = VulkanSemaphore::Make(gpu);
+    if (request.completionSemaphore == nullptr) {
+      LOGE("VulkanCommandQueue::submitWithCompletion: failed to create a completion semaphore.");
+      return discardSubmission(std::move(request.session));
+    }
   }
 
   for (const auto& layout : request.session.imageLayouts) {
@@ -300,9 +357,24 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
     request.commandBuffers.push_back(presentCmd);
   }
 
+  auto semaphore = request.completionSemaphore;
   request.signalSemaphore = std::move(pendingSignalSemaphore);
   request.presents.swap(pendingPresents);
-  return submitRequest(std::move(request));
+  auto result = submitRequest(std::move(request));
+  if (!completion || result == SubmitResult::Failed) {
+    return result;
+  }
+  if (result == SubmitResult::SubmittedWithoutOutputs) {
+    RecordingCompletionResult error = {};
+    error.errorDomain = "Vulkan";
+    error.errorMessage = "Vulkan submission outputs are unavailable.";
+    completion(std::move(error));
+    return result;
+  }
+  completionWatcher.enqueue(WaitForVulkanCompletion{gpu->device(), waitForTimelineSemaphores,
+                                                    &completionWatcher, std::move(semaphore)},
+                            std::move(completion));
+  return result;
 }
 
 CommandQueue::SubmitResult VulkanCommandQueue::submitRequest(VulkanGPU::SubmitRequest request) {

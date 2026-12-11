@@ -948,6 +948,10 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     signalSemaphores.push_back(request.signalSemaphore->vulkanSemaphore());
     signalValues.push_back(request.signalSemaphore->nextSignalValue());
   }
+  if (request.completionSemaphore) {
+    signalSemaphores.push_back(request.completionSemaphore->vulkanSemaphore());
+    signalValues.push_back(request.completionSemaphore->nextSignalValue());
+  }
 
   // (b) Acquire waits and present semaphore signals.
   for (auto& present : request.presents) {
@@ -979,7 +983,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
 
   VkTimelineSemaphoreSubmitInfo timelineInfo = {};
   timelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-  if (!request.waitSemaphores.empty() || request.signalSemaphore) {
+  if (!request.waitSemaphores.empty() || request.signalSemaphore || request.completionSemaphore) {
     timelineInfo.waitSemaphoreValueCount = static_cast<uint32_t>(waitValues.size());
     timelineInfo.pWaitSemaphoreValues = waitValues.data();
     timelineInfo.signalSemaphoreValueCount = static_cast<uint32_t>(signalValues.size());
@@ -1050,6 +1054,10 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     // stays unchanged so future waits on the uncommitted value don't deadlock.
     request.signalSemaphore->commitSignalValue();
     submission.session.retainedResources.push_back(std::move(request.signalSemaphore));
+  }
+  if (request.completionSemaphore) {
+    request.completionSemaphore->commitSignalValue();
+    submission.session.retainedResources.push_back(std::move(request.completionSemaphore));
   }
   for (auto& present : request.presents) {
     if (present.acquire.semaphore != VK_NULL_HANDLE) {

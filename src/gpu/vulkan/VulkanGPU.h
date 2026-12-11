@@ -195,6 +195,7 @@ class VulkanGPU : public GPU {
     std::vector<PendingUpload> uploads;
     std::vector<VkCommandBuffer> commandBuffers;
     std::shared_ptr<VulkanSemaphore> signalSemaphore;
+    std::shared_ptr<VulkanSemaphore> completionSemaphore;
     std::vector<std::shared_ptr<VulkanSemaphore>> waitSemaphores;
     std::chrono::steady_clock::time_point frameTime = {};
 
