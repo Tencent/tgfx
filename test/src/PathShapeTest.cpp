@@ -644,9 +644,7 @@ class LooseBoundsProvider final : public PathProvider {
 };
 
 TGFX_TEST(PathShapeTest, MergedUnionOfEdgeTouchingRectsHasNoSeam) {
-  // Two Winding rects that share the edge at x = 100 must union into one 200 x 100 outline. If the
-  // shared edge survives, stroking the union draws a band across the middle and the inner stroke
-  // covers the seam instead of only the outer edge.
+  // Three adjacent rectangles must have the same inner stroke as a single 300 x 100 rectangle.
   Path leftPath = {};
   leftPath.addRect(Rect::MakeLTRB(0.0f, 0.0f, 100.0f, 100.0f));
   leftPath.setFillType(PathFillType::Winding);
@@ -660,6 +658,10 @@ TGFX_TEST(PathShapeTest, MergedUnionOfEdgeTouchingRectsHasNoSeam) {
 
   auto merged = Shape::Merge(left, right, PathOp::Union);
   ASSERT_TRUE(merged != nullptr);
+  Path lastPath = {};
+  lastPath.addRect(Rect::MakeLTRB(200.0f, 0.0f, 300.0f, 100.0f));
+  merged = Shape::Merge(merged, Shape::MakeFrom(lastPath), PathOp::Union);
+  ASSERT_TRUE(merged != nullptr);
   Stroke stroke(4.0f);
   auto stroked = Shape::ApplyStroke(merged, &stroke);
   ASSERT_TRUE(stroked != nullptr);
@@ -671,6 +673,9 @@ TGFX_TEST(PathShapeTest, MergedUnionOfEdgeTouchingRectsHasNoSeam) {
   EXPECT_TRUE(path.contains(0.5f, 50.0f)) << "inner stroke must cover the outer edge";
   EXPECT_FALSE(path.contains(99.5f, 50.0f)) << "the shared edge must not be stroked";
   EXPECT_FALSE(path.contains(100.5f, 50.0f)) << "the shared edge must not be stroked";
+  EXPECT_FALSE(path.contains(199.5f, 50.0f));
+  EXPECT_FALSE(path.contains(200.5f, 50.0f));
+  EXPECT_TRUE(path.contains(299.5f, 50.0f));
 }
 
 TGFX_TEST(PathShapeTest, MergedUnionWithOverlappingBoundsIsResolved) {

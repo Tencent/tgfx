@@ -524,6 +524,10 @@ void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) 
   writableRef()->path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
 }
 
+static bool BoundsHaveStrictGap(const Rect& a, const Rect& b) {
+  return a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top;
+}
+
 bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firstBounds,
                                     PathFillType secondFillType, const Rect& secondBounds) {
   if (firstFillType != secondFillType) {
@@ -544,8 +548,7 @@ bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firs
   // or a corner would still take this fast path and leave the contact as an internal contour,
   // which a centered stroke then draws as a visible seam. Concatenate only when one axis has a
   // strict gap; touching bounds go through the boolean pass.
-  return firstBounds.right < secondBounds.left || secondBounds.right < firstBounds.left ||
-         firstBounds.bottom < secondBounds.top || secondBounds.bottom < firstBounds.top;
+  return BoundsHaveStrictGap(firstBounds, secondBounds);
 }
 
 bool Path::addPath(const Path& src, PathOp op) {
@@ -668,39 +671,53 @@ static std::vector<PathAreaBounds> SortPathAreaBounds(const std::vector<Path>& p
   return bounds;
 }
 
-static bool CanConcatenateAreas(const std::vector<Path>& paths) {
+enum class MergeMode { Concatenate, CheckWindingCandidate, BooleanUnion };
+
+static MergeMode GetMergeMode(const std::vector<Path>& paths) {
   if (paths.size() <= 1) {
-    return true;
+    return MergeMode::Concatenate;
   }
   auto fillType = paths.front().getFillType();
   for (const auto& path : paths) {
     if (path.isInverseFillType() || path.getFillType() != fillType) {
-      return false;
+      return MergeMode::BooleanUnion;
     }
   }
   auto sortedBounds = SortPathAreaBounds(paths);
+  auto mode = MergeMode::Concatenate;
   std::vector<const PathAreaBounds*> active = {};
   for (const auto& entry : sortedBounds) {
     size_t retained = 0;
     for (const auto* previous : active) {
-      if (previous->end <= entry.start) {
+      if (previous->end < entry.start) {
         continue;
       }
       active[retained++] = previous;
-      if (Rect::Intersects(entry.bounds, previous->bounds)) {
+      if (BoundsHaveStrictGap(entry.bounds, previous->bounds)) {
+        continue;
+      }
+      // An area comparison cannot detect a shared edge left in the concatenated outline.
+      if (!Rect::Intersects(entry.bounds, previous->bounds)) {
+        return MergeMode::BooleanUnion;
+      }
+      if (mode == MergeMode::Concatenate) {
         pk::SkPath intersection;
         if (!pk::Op(PathRef::ReadAccess(paths[entry.index]),
                     PathRef::ReadAccess(paths[previous->index]), pk::SkPathOp::kIntersect_SkPathOp,
                     &intersection) ||
             !intersection.isEmpty()) {
-          return false;
+          if (fillType != PathFillType::Winding) {
+            return MergeMode::BooleanUnion;
+          }
+          // Keep checking bounds for touching pairs before allowing the winding candidate.
+          mode = MergeMode::CheckWindingCandidate;
         }
       }
     }
     active.resize(retained);
     active.push_back(&entry);
   }
-  return true;
+  return mode;
 }
 
 std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
@@ -717,11 +734,8 @@ std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
   if (nonempty.empty()) {
     return merged;
   }
-  // Whether the sources can simply be concatenated decides what has to be computed. Measuring it
-  // first is what keeps the common case cheap: text that does not overlap never reaches the boolean
-  // pass, and overlapping text never pays for the check that the concatenation reproduces the union
-  // -- both are expensive, and only one of them is ever needed.
-  if (CanConcatenateAreas(nonempty)) {
+  auto mode = GetMergeMode(nonempty);
+  if (mode == MergeMode::Concatenate) {
     merged = nonempty.front();
     for (size_t i = 1; i < nonempty.size(); ++i) {
       merged.addPath(nonempty[i]);
@@ -739,11 +753,7 @@ std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
   if (!builder.resolve(&result)) {
     return std::nullopt;
   }
-  bool allWinding = true;
-  for (const auto& source : nonempty) {
-    allWinding = allWinding && source.getFillType() == PathFillType::Winding;
-  }
-  if (allWinding) {
+  if (mode == MergeMode::CheckWindingCandidate) {
     // Retain contour order only after checking the candidate against the actual union. This is not
     // a direction heuristic; rejection or a nonempty difference keeps the boolean result instead.
     // Overlapping sources can still agree on the area -- two rectangles that share a strip are one

@@ -39,6 +39,7 @@
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Path.h"
+#include "tgfx/core/Stroke.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/svg/SVGPathParser.h"
 #include "utils/Baseline.h"
@@ -1304,6 +1305,65 @@ TGFX_TEST(PathTest, UnionOfEdgeTouchingPathsMergesIntoOneContour) {
   ASSERT_TRUE(path.addPath(below, PathOp::Union));
   EXPECT_EQ(path.getBounds(), Rect::MakeLTRB(0.0f, 0.0f, 100.0f, 200.0f));
   EXPECT_EQ(CountMoveVerbs(path), 1) << "edge-touching outlines must be merged into one";
+}
+
+static Path MakeMergeRect(float x, float y, float width = 100, float height = 100) {
+  Path path;
+  path.addRect(Rect::MakeXYWH(x, y, width, height));
+  return path;
+}
+
+TGFX_TEST(PathTest, MergeOfAdjacentRectsHasOneInnerStroke) {
+  auto first = MakeMergeRect(0, 0);
+  auto middle = MakeMergeRect(100, 0);
+  auto last = MakeMergeRect(200, 0);
+  for (auto fillType : {PathFillType::Winding, PathFillType::EvenOdd}) {
+    first.setFillType(fillType);
+    middle.setFillType(fillType);
+    last.setFillType(fillType);
+    auto merged = Path::Merge({last, first, middle});
+    ASSERT_TRUE(merged.has_value());
+    EXPECT_EQ(CountMoveVerbs(*merged), 1);
+    const auto rect = MakeMergeRect(0, 0, 300, 100);
+    auto expected = rect;
+    auto actual = *merged;
+    Stroke stroke(4);
+    ASSERT_TRUE(stroke.applyToPath(&expected));
+    ASSERT_TRUE(stroke.applyToPath(&actual));
+    ASSERT_TRUE(expected.addPath(rect, PathOp::Intersect));
+    ASSERT_TRUE(actual.addPath(*merged, PathOp::Intersect));
+    ASSERT_TRUE(actual.addPath(expected, PathOp::XOR));
+    EXPECT_TRUE(actual.isEmpty());
+  }
+}
+
+TGFX_TEST(PathTest, MergeOfOverlappingAndTouchingBoundsUsesUnionOutline) {
+  // The first pair overlaps. The third rectangle shares an edge on the non-sweep axis.
+  auto merged =
+      Path::Merge({MakeMergeRect(0, 0), MakeMergeRect(20, 0), MakeMergeRect(40, 100, 400, 50)});
+  ASSERT_TRUE(merged.has_value());
+  EXPECT_EQ(CountMoveVerbs(*merged), 1);
+  EXPECT_TRUE(merged->contains(50, 50));
+  EXPECT_TRUE(merged->contains(400, 125));
+
+  auto corner = Path::Merge({MakeMergeRect(0, 0), MakeMergeRect(20, 0), MakeMergeRect(120, 100)});
+  ASSERT_TRUE(corner.has_value());
+  EXPECT_TRUE(corner->contains(50, 50));
+  EXPECT_TRUE(corner->contains(170, 150));
+  EXPECT_FALSE(corner->contains(170, 50));
+  EXPECT_EQ(CountMoveVerbs(*corner), 2);
+}
+
+TGFX_TEST(PathTest, MergePreservesSourceContoursWhenAllowed) {
+  auto first = MakeMergeRect(0, 0);
+  for (auto offset : {50.0f, 101.0f}) {
+    auto second = MakeMergeRect(offset, 0);
+    auto expected = second;
+    expected.addPath(first);
+    auto merged = Path::Merge({second, first});
+    ASSERT_TRUE(merged.has_value());
+    EXPECT_EQ(*merged, expected);
+  }
 }
 
 }  // namespace tgfx

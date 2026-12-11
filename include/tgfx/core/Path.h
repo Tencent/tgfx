@@ -393,8 +393,9 @@ class Path {
 
   /**
    * Merges the filled areas of the given paths into one. Each path is read under its own fill rule,
-   * so paths that declare different rules can be merged. When the outlines already describe the
-   * merged area, they are kept as they are.
+   * so paths that declare different rules can be merged. When two source bounds touch at an edge
+   * or corner, the boolean union supplies the outline. Otherwise, source outlines that already
+   * describe the merged area may be retained.
    * @param sources the paths to merge. Empty produces an empty path.
    * @return the merged path, or std::nullopt if the merge failed.
    */
