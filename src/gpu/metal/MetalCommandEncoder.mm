@@ -46,6 +46,7 @@ std::shared_ptr<MetalCommandEncoder> MetalCommandEncoder::Make(MetalGPU* gpu) {
   queue->flushTextureUploads();
   id<MTLCommandBuffer> commandBuffer = [queue->metalCommandQueue() commandBuffer];
   if (commandBuffer == nil) {
+    LOGE("MetalCommandEncoder::Make() Failed to create a Metal command buffer.");
     return nullptr;
   }
   auto encoder = gpu->makeResource<MetalCommandEncoder>(gpu, commandBuffer);

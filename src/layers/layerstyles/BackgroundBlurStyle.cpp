@@ -33,7 +33,7 @@ void BackgroundBlurStyle::setBlurrinessX(float blurriness) {
     return;
   }
   _blurrinessX = blurriness;
-  invalidateTransform();
+  invalidateBackgroundFilter();
 }
 
 void BackgroundBlurStyle::setBlurrinessY(float blurriness) {
@@ -41,7 +41,7 @@ void BackgroundBlurStyle::setBlurrinessY(float blurriness) {
     return;
   }
   _blurrinessY = blurriness;
-  invalidateTransform();
+  invalidateBackgroundFilter();
 }
 
 void BackgroundBlurStyle::setTileMode(TileMode tileMode) {
@@ -49,7 +49,7 @@ void BackgroundBlurStyle::setTileMode(TileMode tileMode) {
     return;
   }
   _tileMode = tileMode;
-  invalidateTransform();
+  invalidateBackgroundFilter();
 }
 
 Rect BackgroundBlurStyle::filterBackgroundSoft(const Rect& srcRect, float contentScale) {
@@ -125,6 +125,11 @@ void BackgroundBlurStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, f
 
 BackgroundBlurStyle::BackgroundBlurStyle(float blurrinessX, float blurrinessY, TileMode tileMode)
     : _blurrinessX(blurrinessX), _blurrinessY(blurrinessY), _tileMode(tileMode) {
+}
+
+void BackgroundBlurStyle::invalidateBackgroundFilter() {
+  backgroundFilter = nullptr;
+  invalidateStyle();
 }
 
 std::shared_ptr<ImageFilter> BackgroundBlurStyle::getBackgroundFilter(float contentScale) {

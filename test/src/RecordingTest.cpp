@@ -16,11 +16,18 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/DrawingManager.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/core/SurfaceReadback.h"
+#include "tgfx/gpu/CommandBuffer.h"
+#include "tgfx/gpu/CommandEncoder.h"
 #include "tgfx/gpu/Context.h"
+#include "tgfx/gpu/GPUBuffer.h"
+#include "tgfx/gpu/RenderPass.h"
+#include "tgfx/gpu/Texture.h"
 #include "tgfx/gpu/Window.h"
 #include "utils/DevicePool.h"
 #include "utils/TestUtils.h"
@@ -288,5 +295,74 @@ TGFX_TEST(RecordingTest, RetainsWindowAndCoalescesSharedPresentation) {
   EXPECT_EQ(presentedTargetCount, 1u);
   EXPECT_TRUE(destroyed);
 }
+
+namespace {
+class TestCommandEncoder final : public CommandEncoder {
+ public:
+  TestCommandEncoder(GPU* gpu, bool finishSucceeds) : gpu_(gpu), finishSucceeds(finishSucceeds) {
+  }
+
+  GPU* gpu() const override {
+    return gpu_;
+  }
+
+  void copyTextureToTexture(std::shared_ptr<Texture>, const Rect&, std::shared_ptr<Texture>,
+                            const Point&) override {
+  }
+
+  void copyTextureToBuffer(std::shared_ptr<Texture>, const Rect&, std::shared_ptr<GPUBuffer>,
+                           size_t, size_t) override {
+  }
+
+  void generateMipmapsForTexture(std::shared_ptr<Texture>) override {
+  }
+
+ protected:
+  std::shared_ptr<RenderPass> onBeginRenderPass(const RenderPassDescriptor&) override {
+    return nullptr;
+  }
+
+  std::shared_ptr<CommandBuffer> onFinish() override {
+    return finishSucceeds ? std::make_shared<CommandBuffer>() : nullptr;
+  }
+
+ private:
+  GPU* gpu_ = nullptr;
+  bool finishSucceeds = false;
+};
+}  // namespace
+
+// MSVC has no equivalent of clang's -fno-access-control. This test inspects the current drawing
+// buffer to inject encoding failures, so it only runs where the test target enables private access.
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(surface != nullptr);
+  auto readback = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(readback != nullptr);
+  auto drawingBuffer = context->drawingManager()->currentBuffer;
+  ASSERT_TRUE(drawingBuffer != nullptr);
+
+  auto failedCommandBuffer =
+      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), false));
+  EXPECT_EQ(failedCommandBuffer, nullptr);
+  drawingBuffer->reset();
+  EXPECT_EQ(readback->status(context), ReadbackStatus::Failed);
+  EXPECT_EQ(readback->getGPUBuffer(context), nullptr);
+
+  auto published = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(published != nullptr);
+  drawingBuffer = context->drawingManager()->currentBuffer;
+  ASSERT_TRUE(drawingBuffer != nullptr);
+  auto commandBuffer =
+      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
+  ASSERT_TRUE(commandBuffer != nullptr);
+  EXPECT_TRUE(published->getGPUBuffer(context) != nullptr);
+  drawingBuffer->reset();
+}
+#endif
 
 }  // namespace tgfx
