@@ -164,6 +164,7 @@ class GPU {
 
   /**
    * Creates a command encoder that can be used to encode commands to be issued to the GPU.
+   * Returns nullptr if the encoder could not be created.
    */
   virtual std::shared_ptr<CommandEncoder> createCommandEncoder() = 0;
 };

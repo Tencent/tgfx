@@ -164,6 +164,82 @@ TGFX_TEST(MetalWindowTest, ReadbackAfterFlushIsRejected) {
 }
 
 /**
+ * Verifies that command buffer creation failure drops recordings without scheduling their
+ * drawables or signaling a batch fence, and that a later recording can still render and read back.
+ */
+TGFX_TEST(MetalWindowTest, CommandEncoderCreationFailureDropsBatches) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  auto window =
+      MetalWindow::MakeFrom(MakeTestLayer(gpu->device(), 16, 16), nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  ASSERT_TRUE(surface != nullptr);
+  ASSERT_TRUE(SurfaceProxy(surface.get())->getRenderTarget() != nullptr);
+
+  surface->getCanvas()->clear(Color::Red());
+  auto readback = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(readback != nullptr);
+  auto first = context->flush();
+  ASSERT_TRUE(first != nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto second = context->flush();
+  ASSERT_TRUE(second != nullptr);
+  surface->getCanvas()->clear(Color::Green());
+  auto recoveryReadback = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(recoveryReadback != nullptr);
+  auto recovery = context->flush();
+  ASSERT_TRUE(recovery != nullptr);
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  context->submit(std::move(second), true);
+  queue->commandQueue = nativeQueue;
+
+  EXPECT_TRUE(queue->pendingDrawables.empty());
+  EXPECT_EQ(queue->pendingWaitSemaphore, nullptr);
+  EXPECT_EQ(queue->pendingSignalSemaphore, nullptr);
+  EXPECT_EQ(context->getDrawingBuffer(first.get()), nullptr);
+  EXPECT_EQ(readback->status(context), ReadbackStatus::Failed);
+  EXPECT_EQ(readback->getGPUBuffer(context), nullptr);
+
+  context->submit(std::move(recovery), true);
+  EXPECT_TRUE(ReadbackMatches(context, recoveryReadback.get(), Color::Green()));
+  EXPECT_TRUE(SurfaceProxy(surface.get())->getMetalDrawable() == nil);
+}
+
+/**
+ * Verifies that callers of flushAndSubmit() can detect a dropped batch and that the next
+ * successful batch is reported normally.
+ */
+TGFX_TEST(MetalWindowTest, FlushAndSubmitReportsEncoderCreationFailure) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto queue = static_cast<MetalCommandQueue*>(context->gpu()->queue());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->clear(Color::Red());
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  auto submitted = context->flushAndSubmit(true);
+  queue->commandQueue = nativeQueue;
+  EXPECT_FALSE(submitted);
+
+  surface->getCanvas()->clear(Color::Green());
+  EXPECT_TRUE(context->flushAndSubmit(true));
+  EXPECT_TRUE(ReadCenterPixel(surface.get(), Color::Green()));
+}
+
+/**
  * Verifies that frames rotate through the layer's drawable pool without stalling: every batch
  * presents its frame and returns the drawable right away, so rendering more frames than the pool
  * holds never blocks, and every frame reads back its own content.
