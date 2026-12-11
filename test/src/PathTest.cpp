@@ -1036,29 +1036,24 @@ TGFX_TEST(PathTest, SmoothRRect) {
   ASSERT_TRUE(path.isRRect(&identifiedRRect));
   EXPECT_EQ(identifiedRRect, rRect);
 
-  // Case 8: Leading move verbs preserve RRect metadata for each add method.
+  // Case 8: Leading move verbs prevent RRect metadata for each add method.
   Path leadingMovePath = {};
-  RRect leadingMoveRRect = {};
   leadingMovePath.moveTo(10, 10);
   leadingMovePath.addRoundRect(rect, 20, 10);
-  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
-  EXPECT_EQ(leadingMoveRRect, RRect::MakeRectXY(rect, 20, 10));
+  EXPECT_FALSE(leadingMovePath.isRRect(nullptr));
   leadingMovePath = {};
   leadingMovePath.moveTo(10, 10);
   leadingMovePath.addRoundRect(rect, radii);
-  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
-  EXPECT_EQ(leadingMoveRRect, RRect::MakeRectRadii(rect, radii));
+  EXPECT_FALSE(leadingMovePath.isRRect(nullptr));
   leadingMovePath = {};
   leadingMovePath.moveTo(10, 10);
   leadingMovePath.addRRect(rRect);
-  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
-  EXPECT_EQ(leadingMoveRRect, rRect);
+  EXPECT_FALSE(leadingMovePath.isRRect(nullptr));
   leadingMovePath = {};
   leadingMovePath.moveTo(10, 10);
   const auto leadingMoveGeneralRRect = RRect::MakeRectRadii(rect, radii);
   leadingMovePath.addRRect(leadingMoveGeneralRRect);
-  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
-  EXPECT_EQ(leadingMoveRRect, leadingMoveGeneralRRect);
+  EXPECT_FALSE(leadingMovePath.isRRect(nullptr));
 
   // Case 9: Appending to an empty path preserves the RRect type and smoothness.
   Path appendedPath = {};

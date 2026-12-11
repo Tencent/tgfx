@@ -553,6 +553,7 @@ static bool UseDrawPath(const RRect& rRect, const Stroke* stroke, const Matrix& 
                         bool antiAlias) {
   // Under perspective, a fixed-width AA ramp in device space maps back to a ramp of varying width
   // in local space, which the rrect shaders cannot express when evaluating the contour locally.
+  // NonAA rendering intentionally stays on the rrect path under perspective since it has no AA ramp.
   // A skew is accepted as a known visual flaw: it changes the width of the AA ramp measured along
   // the normals of the transformed edges.
   if (antiAlias && viewMatrix.hasPerspective()) {

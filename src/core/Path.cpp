@@ -41,15 +41,6 @@ static SkPathDirection ToSkDirection(bool reversed) {
   return reversed ? SkPathDirection::kCCW : SkPathDirection::kCW;
 }
 
-static bool IsEmptyOrMoveOnly(const Path& path) {
-  for (const auto& segment : path) {
-    if (segment.verb != PathVerb::Move) {
-      return false;
-    }
-  }
-  return true;
-}
-
 static SkPoint ToSkPoint(const Point& point) {
   return {point.x, point.y};
 }
@@ -584,11 +575,13 @@ void Path::addArc(const Rect& oval, float startAngle, float sweepAngle) {
 
 void Path::addRoundRect(const Rect& rect, float radiusX, float radiusY, bool reversed,
                         unsigned startIndex) {
-  const auto wasEmptyOrMoveOnly = IsEmptyOrMoveOnly(*this);
+  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
+  // points when appending the RRect contour.
+  const auto wasEmpty = isEmpty();
   auto& path = writableRef()->path;
   path.addRRect(SkRRect::MakeRectXY(ToSkRect(rect), radiusX, radiusY), ToSkDirection(reversed),
                 startIndex);
-  if (wasEmptyOrMoveOnly && path.isRRect(nullptr)) {
+  if (wasEmpty && path.isRRect(nullptr)) {
     pathRef->setShapeInfo(PathRef::Type::RRect);
   }
 }
@@ -597,10 +590,12 @@ void Path::addRoundRect(const Rect& rect, const std::array<Point, 4>& radii, boo
                         unsigned startIndex) {
   SkRRect skRRect;
   skRRect.setRectRadii(ToSkRect(rect), reinterpret_cast<const SkPoint*>(radii.data()));
-  const auto wasEmptyOrMoveOnly = IsEmptyOrMoveOnly(*this);
+  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
+  // points when appending the RRect contour.
+  const auto wasEmpty = isEmpty();
   auto& path = writableRef()->path;
   path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
-  if (wasEmptyOrMoveOnly && path.isRRect(nullptr)) {
+  if (wasEmpty && path.isRRect(nullptr)) {
     pathRef->setShapeInfo(PathRef::Type::RRect);
   }
 }
@@ -779,11 +774,13 @@ static void AddSmoothRRect(SkPath& path, const RRect& rRect, bool reversed, unsi
 }
 
 void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) {
-  const auto wasEmptyOrMoveOnly = IsEmptyOrMoveOnly(*this);
+  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
+  // points when appending the RRect contour.
+  const auto wasEmpty = isEmpty();
   auto& path = writableRef()->path;
   if (rRect.smoothness() > 0.0f) {
     AddSmoothRRect(path, rRect, reversed, startIndex);
-    if (wasEmptyOrMoveOnly && !rRect.isRect() && !rRect.isOval()) {
+    if (wasEmpty && !rRect.isRect() && !rRect.isOval()) {
       pathRef->setShapeInfo(PathRef::Type::RRect, rRect.smoothness());
     }
     return;
@@ -792,7 +789,7 @@ void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) 
   skRRect.setRectRadii(ToSkRect(rRect.rect()),
                        reinterpret_cast<const SkPoint*>(rRect.radii().data()));
   path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
-  if (wasEmptyOrMoveOnly && path.isRRect(nullptr)) {
+  if (wasEmpty && path.isRRect(nullptr)) {
     pathRef->setShapeInfo(PathRef::Type::RRect);
   }
 }
