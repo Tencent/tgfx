@@ -26,7 +26,6 @@
 #include "tgfx/layers/filters/DropShadowFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
-#include "tgfx/layers/layerstyles/GlassStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
 #include "utils/TestUtils.h"
@@ -444,9 +443,6 @@ TGFX_TEST_PRIVATE(LayerCacheTest, StyleMutationInvalidatesSubtreeCache) {
   checkMutation("inner spread", inner, [](auto& s) { s.setSpread(6); });
   auto blur = BackgroundBlurStyle::Make(2, 2);
   checkMutation("background blur", blur, [](auto& s) { s.setBlurrinessY(8); });
-  auto glass = GlassStyle::Make(0, 0, 0, 0, 0, 0, 0);
-  checkMutation("frost", glass, [](auto& s) { s.setFrost(30); });
-  checkMutation("refraction", glass, [](auto& s) { s.setRefraction(20); });
   auto noise = NoiseStyle::MakeMono(4, 0.5f, Color::Black(), 0);
   checkMutation("noise density", noise, [](auto& s) { s.setDensity(0.8f); });
 }
