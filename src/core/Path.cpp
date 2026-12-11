@@ -1067,25 +1067,10 @@ void Path::transform3D(const Matrix3D& matrix) {
 }
 
 void Path::reverse() {
-  auto& path = writableRef(false)->path;
+  // PathKit drops shape metadata during reverse to simplify the operation. Match that behavior here.
+  auto& path = writableRef(true)->path;
   auto fillType = path.getFillType();
   SkPath tempPath;
-  if (pathRef->type == PathRef::Type::RRect && pathRef->smoothness == 0.0f) {
-    SkRRect rRect;
-    SkPathDirection direction = SkPathDirection::kCW;
-    unsigned startIndex = 0;
-    if (SkPathPriv::IsRRect(path, &rRect, &direction, &startIndex)) {
-      // Reversing a contour segment by segment drops its RRect identity, so rebuild it instead.
-      const auto reversedDirection =
-          direction == SkPathDirection::kCW ? SkPathDirection::kCCW : SkPathDirection::kCW;
-      const auto reversedStartIndex =
-          direction == SkPathDirection::kCW ? (startIndex + 7) % 8 : (startIndex + 1) % 8;
-      tempPath.addRRect(rRect, reversedDirection, reversedStartIndex);
-      tempPath.setFillType(fillType);
-      path = tempPath;
-      return;
-    }
-  }
   tempPath.reverseAddPath(path);
   tempPath.setFillType(fillType);
   path = tempPath;

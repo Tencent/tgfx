@@ -1085,13 +1085,6 @@ TGFX_TEST(PathTest, SmoothRRect) {
   ASSERT_TRUE(fillTypePath.isRRect(&fillTypeRRect));
   EXPECT_EQ(fillTypeRRect, rRect);
 
-  // Case 12: Reversing a general RRect preserves its geometric identity.
-  Path reversedGeneralPath = {};
-  reversedGeneralPath.addRRect(generalRRect, true, 3);
-  reversedGeneralPath.reverse();
-  RRect reversedGeneralRRect = {};
-  ASSERT_TRUE(reversedGeneralPath.isRRect(&reversedGeneralRRect));
-  EXPECT_EQ(reversedGeneralRRect, generalRRect);
 }
 
 namespace {

@@ -205,7 +205,8 @@ PlacementPtr<SmoothRRectEffect> SmoothRRectEffect::Make(BlockAllocator* allocato
       return nullptr;
     }
     // Bake axisScales into the rrect so the shader's local-space distance comparison
-    // matches device-space half-pixel AA semantics.
+    // matches device-space half-pixel AA semantics. A skew is accepted as a known visual flaw: it
+    // changes the AA ramp width measured along the normals of the transformed edges.
     adjustedRRect.scale(scales.x, scales.y);
     Matrix adjustedMatrix = matrix;
     adjustedMatrix.preScale(1.0f / scales.x, 1.0f / scales.y);
