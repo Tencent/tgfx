@@ -1,10 +1,11 @@
-// The glass shape's refraction direction for the ellipse form: the normalized-distance SDF, the
-// edge band weight, the Figma-profile offset distance, and the ellipse gradient blended with the
-// center direction. The body is the text route's emission, translated line for line; the
-// compile-time shape choice picks this function (the rounded-rect form has its own).
+// The glass shape's refraction direction for the ellipse form with edge lighting on: the
+// normalized-distance SDF, the edge band weight, the Figma-profile offset distance, and the ellipse
+// gradient blended with the center direction. The body is the text route's emission, translated
+// line for line; the text route emits the light block only when the light is enabled, so this
+// variant carries it unconditionally.
 //@op GlassSFDEllipse
 vec4 tgfxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
-                         vec2 GlassLightDir, int edgeOn) {
+                         vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -44,19 +45,14 @@ vec4 tgfxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   // The edge light does not depend on the gradient direction, so it is evaluated outside the gate
   // above: degenerate gradient pixels keep a zero refraction (refractDir stays (0, 0)) but still
   // receive the analytical highlight.
-  // The edge light is the only consumer of the light direction, so a program drawn with the light
-  // off stops shading it; the enable arrives as an int constant so its branch folds in the driver.
-  float lightResponse = 0.0;
-  if (edgeOn != 0) {
-    vec2 ellipseNormal = vec2(px / (halfW * halfW), py / (halfH * halfH));
-    float ellipseLen = length(ellipseNormal);
-    float faceLight = 0.0;
-    if (ellipseLen > 0.000001) {
-      float nDotL = dot(ellipseNormal / ellipseLen, GlassLightDir);
-      faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
-    }
-    lightResponse =
-        edgeWeight * faceLight + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
+  vec2 ellipseNormal = vec2(px / (halfW * halfW), py / (halfH * halfH));
+  float ellipseLen = length(ellipseNormal);
+  float faceLight = 0.0;
+  if (ellipseLen > 0.000001) {
+    float nDotL = dot(ellipseNormal / ellipseLen, GlassLightDir);
+    faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
   }
+  float lightResponse =
+      edgeWeight * faceLight + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
   return vec4(refractDir, offsetDist, lightResponse);
 }

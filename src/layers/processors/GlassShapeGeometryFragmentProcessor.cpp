@@ -78,19 +78,24 @@ PlacementPtr<GlassSDFGeometryFragmentProcessor> GlassSDFGeometryFragmentProcesso
 
 Value<Float4> GlassSDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The IR route is the only route: the whole shape computation (SDF, edge band, offset
-  // distance, corner compensation, direction blend) lives in the two shared functions, and the
-  // compile-time shape choice picks the one this draw uses.
+  // distance, corner compensation, direction blend) lives in the shared functions, and the
+  // compile-time shape and light choices pick the one this draw uses.
   auto p = FParameters::declare(ctx);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
-  const auto& lightDir = p.GlassLightDir;
   const auto input = ctx.input();
-  const auto edgeOn = params.enableEdgeLighting ? 1 : 0;
+  // The text route emits the light block only when the light is enabled, so each shape carries a
+  // variant with and without it.
   if (shapeType == GlassShapeType::RoundedRect) {
-    return GlassSDFRoundedOp::Emit(ctx, input, shapeP0, shapeP1, lightDir, edgeOn);
-  } else {
-    return GlassSFDEllipseOp::Emit(ctx, input, shapeP0, shapeP1, lightDir, edgeOn);
+    if (params.enableEdgeLighting) {
+      return GlassSDFRoundedOp::Emit(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
+    }
+    return GlassSDFRoundedNoEdgeLightOp::Emit(ctx, input, shapeP0, shapeP1);
   }
+  if (params.enableEdgeLighting) {
+    return GlassSFDEllipseOp::Emit(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
+  }
+  return GlassSFDEllipseNoEdgeLightOp::Emit(ctx, input, shapeP0, shapeP1);
 }
 
 void GlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
@@ -122,23 +127,24 @@ Value<Float4> GlassUDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const auto maskHandle = ctx.samplerHandle(0);
   const auto maskSampler = ctx.samplerOf(maskHandle);
   const auto maskReadSwizzle = ctx.samplerReadSwizzleMode(maskHandle);
-  // The edge sampler rides the second slot when edge lighting is enabled; otherwise the mask
-  // sampler fills the parameter and the folded branch never reads it.
-  const auto edgeHandle = enableEdgeLighting ? ctx.samplerHandle(1) : maskHandle;
-  const auto edgeSampler = enableEdgeLighting ? ctx.samplerOf(edgeHandle) : maskSampler;
-  const auto edgeReadSwizzle =
-      enableEdgeLighting ? ctx.samplerReadSwizzleMode(edgeHandle) : maskReadSwizzle;
   auto p = FParameters::declare(ctx);
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
   const auto& fineMaskUV = p.GlassFineMaskUV;
-  const auto& edgeSpan = p.GlassEdgeSpan;
-  const auto& edgeMaskUV = p.GlassEdgeMaskUV;
   const auto& gradientRadius = p.GlassGradientRadius;
   const auto& lightDir = p.GlassLightDir;
-  return GlassUDFGeometryOp::Emit(ctx, maskSampler, edgeSampler, ctx.input(), shapeP0, shapeP1,
-                                  fineMaskUV, edgeSpan, edgeMaskUV, gradientRadius, lightDir,
-                                  enableEdgeLighting ? 1 : 0, maskReadSwizzle, edgeReadSwizzle);
+  // The text route emits the edge block only when the light is enabled, so the variant without it
+  // never reads the edge sampler or the edge uniforms.
+  if (!enableEdgeLighting) {
+    return GlassUDFGeometryNoEdgeLightOp::Emit(ctx, maskSampler, ctx.input(), shapeP0, shapeP1,
+                                               fineMaskUV, gradientRadius, lightDir,
+                                               maskReadSwizzle);
+  }
+  const auto edgeHandle = ctx.samplerHandle(1);
+  return GlassUDFGeometryOp::Emit(ctx, maskSampler, ctx.samplerOf(edgeHandle), ctx.input(), shapeP0,
+                                  shapeP1, fineMaskUV, p.GlassEdgeSpan, p.GlassEdgeMaskUV,
+                                  gradientRadius, lightDir, maskReadSwizzle,
+                                  ctx.samplerReadSwizzleMode(edgeHandle));
 }
 
 void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,

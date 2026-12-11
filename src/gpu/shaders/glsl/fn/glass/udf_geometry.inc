@@ -1,14 +1,13 @@
-// The UDF geometry kernel: the fine mask's packed height (24-bit RGB decode), the finite
-// gradient through two offset taps, the optional edge-light field (four-tap span gradient and
-// band falloff), and the refraction direction blend with the center pull. The body is the text
-// route's emission, translated line for line; the edge-light enable arrives as an int constant
-// so its branch folds in the driver.
+// The UDF geometry kernel with edge lighting on: the fine mask's packed height (24-bit RGB
+// decode), the finite gradient through two offset taps, the edge-light field (four-tap span
+// gradient and band falloff), and the refraction direction blend with the center pull. The body is
+// the text route's emission, translated line for line; the text route emits the edge block only
+// when the light is enabled, so this variant carries it unconditionally.
 //@op GlassUDFGeometry
 vec4 tgfxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
                           vec4 GlassShapeP0, vec4 GlassShapeP1, vec4 GlassFineMaskUV,
                           vec2 GlassEdgeSpan, vec4 GlassEdgeMaskUV, float GlassGradientRadius,
-                          vec2 GlassLightDir, int edgeOn, int maskReadSwizzle,
-                          int edgeReadSwizzle) {
+                          vec2 GlassLightDir, int maskReadSwizzle, int edgeReadSwizzle) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -35,32 +34,29 @@ vec4 tgfxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inp
   float gradientLength = length(gradient);
   float gradientSignal = max(abs(deltaRight), abs(deltaUp));
   float gradientWeight = smoothstep(0.001, 0.005, gradientSignal);
-  float edgeWeight = 0.0;
-  if (edgeOn != 0) {
-    vec2 edgeUV = maskUV * GlassEdgeMaskUV.xy + GlassEdgeMaskUV.zw;
-    float edgeHeight = tgfxReadSwizzle(texture(edgeSampler, edgeUV), edgeReadSwizzle).a;
-    // Sample half a span to each side so the center difference spans exactly the tent radius
-    // that produced the edge field; dividing the height difference by that same span makes the
-    // reconstructed distance independent of the radius.
-    vec2 edgeUVStep = GlassEdgeSpan * vec2(0.25 / max(halfW, 0.0001), 0.25 / max(halfH, 0.0001)) *
-                      GlassEdgeMaskUV.xy;
-    vec4 packedEdgeRight = tgfxReadSwizzle(
-        texture(edgeSampler, edgeUV + vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
-    vec4 packedEdgeLeft = tgfxReadSwizzle(
-        texture(edgeSampler, edgeUV - vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
-    vec4 packedEdgeUp = tgfxReadSwizzle(
-        texture(edgeSampler, edgeUV - vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
-    vec4 packedEdgeDown = tgfxReadSwizzle(
-        texture(edgeSampler, edgeUV + vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
-    vec2 edgeGradient = vec2((packedEdgeRight.a - packedEdgeLeft.a) / max(GlassEdgeSpan.x, 0.0001),
-                             (packedEdgeUp.a - packedEdgeDown.a) / max(GlassEdgeSpan.y, 0.0001));
-    float edgeGradientLength = max(length(edgeGradient), 0.0001);
-    float edgeDistance = max((edgeHeight - 0.5) / edgeGradientLength, 0.0);
-    // The distance is in layer pixels, so the band is widened by the caller when the layer renders
-    // at a reduced scale; without that the falloff collapses into a hard threshold.
-    float edgeBand = max(1.0, GlassShapeP1.w);
-    edgeWeight = smoothstep(-(edgeBand + 0.001), -0.2 * edgeBand, -edgeDistance);
-  }
+  vec2 edgeUV = maskUV * GlassEdgeMaskUV.xy + GlassEdgeMaskUV.zw;
+  float edgeHeight = tgfxReadSwizzle(texture(edgeSampler, edgeUV), edgeReadSwizzle).a;
+  // Sample half a span to each side so the center difference spans exactly the tent radius
+  // that produced the edge field; dividing the height difference by that same span makes the
+  // reconstructed distance independent of the radius.
+  vec2 edgeUVStep = GlassEdgeSpan * vec2(0.25 / max(halfW, 0.0001), 0.25 / max(halfH, 0.0001)) *
+                    GlassEdgeMaskUV.xy;
+  vec4 packedEdgeRight = tgfxReadSwizzle(
+      texture(edgeSampler, edgeUV + vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
+  vec4 packedEdgeLeft = tgfxReadSwizzle(
+      texture(edgeSampler, edgeUV - vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
+  vec4 packedEdgeUp = tgfxReadSwizzle(
+      texture(edgeSampler, edgeUV - vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
+  vec4 packedEdgeDown = tgfxReadSwizzle(
+      texture(edgeSampler, edgeUV + vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
+  vec2 edgeGradient = vec2((packedEdgeRight.a - packedEdgeLeft.a) / max(GlassEdgeSpan.x, 0.0001),
+                           (packedEdgeUp.a - packedEdgeDown.a) / max(GlassEdgeSpan.y, 0.0001));
+  float edgeGradientLength = max(length(edgeGradient), 0.0001);
+  float edgeDistance = max((edgeHeight - 0.5) / edgeGradientLength, 0.0);
+  // The distance is in layer pixels, so the band is widened by the caller when the layer renders
+  // at a reduced scale; without that the falloff collapses into a hard threshold.
+  float edgeBand = max(1.0, GlassShapeP1.w);
+  float edgeWeight = smoothstep(-(edgeBand + 0.001), -0.2 * edgeBand, -edgeDistance);
   vec4 outputColor = vec4(0.0);
   if (gradientLength > 0.000001 && gradientWeight > 0.000001) {
     vec2 gradientDir = gradient / gradientLength;

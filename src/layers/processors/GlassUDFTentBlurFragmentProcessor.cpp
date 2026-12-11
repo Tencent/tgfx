@@ -75,8 +75,10 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const auto radiusValue = p.Radius;
   const auto stepValue = p.Step;
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
-  const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
-  const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;
+  // The text route emits one contribution form and one pack form per field, so each field carries
+  // its own operator and no flag reaches the shader.
+  const bool packedSource = field == GlassUDFField::Refraction && inputIsPacked;
+  const bool edgeLightField = field == GlassUDFField::EdgeLight;
 
   // The source is emitted once per positive tent tap, so its own sampling, nested processors and
   // input semantics apply unchanged. The loop runs to maxRadius and leaves early once the tap
@@ -101,12 +103,16 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
     const auto tempColor = emitChildAt(0, ctx, sampleCoord);
     total.assign(total.read() + tapValue.x());
     sum.assign(sum.read() +
-               GlassUDFTentContributionOp::Emit(ctx, tempColor, tapValue.x(), refractionPacked));
+               (packedSource
+                    ? GlassUDFTentContributionPackedOp::Emit(ctx, tempColor, tapValue.x())
+                    : GlassUDFTentContributionAlphaOp::Emit(ctx, tempColor, tapValue.x())));
     const auto advanced = GlassUDFTentAdvanceOp::Emit(ctx, index, pairValue, sideValue);
     pairIndex.assign(advanced.x());
     side.assign(advanced.y());
   }
-  const auto result = GlassUDFTentPackOp::Emit(ctx, sum.read() / total.read(), edgeLight);
+  const auto result = edgeLightField
+                          ? GlassUDFTentPackEdgeLightOp::Emit(ctx, sum.read() / total.read())
+                          : GlassUDFTentPackFineOp::Emit(ctx, sum.read() / total.read());
   if (!result.valid()) {
     ctx.fail("the UDF tent blur result could not be packed");
   }
