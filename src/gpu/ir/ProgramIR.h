@@ -308,6 +308,8 @@ enum class IRStatementKind : uint8_t {
   Discard,
   /// DiscardWhen: src is one float; a value greater than zero kills the pixel.
   DiscardWhen,
+  /// BreakWhen: src is one float; a value greater than zero leaves the innermost open loop.
+  BreakWhen,
   StoreVarying,
   ForLoopBegin,
   ForLoopEnd,

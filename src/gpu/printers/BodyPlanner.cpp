@@ -86,6 +86,8 @@ BodyItemKind ItemKindOf(IRStatementKind kind) {
       return BodyItemKind::Discard;
     case IRStatementKind::DiscardWhen:
       return BodyItemKind::DiscardWhen;
+    case IRStatementKind::BreakWhen:
+      return BodyItemKind::BreakWhen;
     case IRStatementKind::ForLoopBegin:
       return BodyItemKind::LoopBegin;
     case IRStatementKind::ForLoopEnd:

@@ -89,6 +89,8 @@ const char* StatementKindName(IRStatementKind kind) {
       return "Discard";
     case IRStatementKind::DiscardWhen:
       return "DiscardWhen";
+    case IRStatementKind::BreakWhen:
+      return "BreakWhen";
     case IRStatementKind::StoreVarying:
       return "StoreVarying";
     case IRStatementKind::ForLoopBegin:
@@ -266,6 +268,7 @@ void AppendStatements(std::string* out, const std::vector<IRStatement>& statemen
         break;
       case IRStatementKind::Discard:
       case IRStatementKind::DiscardWhen:
+      case IRStatementKind::BreakWhen:
         *out += " src=" + ValueRef(statement.src);
         break;
       case IRStatementKind::ForLoopBegin:

@@ -109,6 +109,8 @@ struct TextDialect {
   bool flipPositionY = false;
   /// The statement a failed coverage test emits.
   const char* discardStatement = "discard;";
+  /// The statement that leaves the innermost loop.
+  const char* breakStatement = "break;";
   /// The declaration a loop counter takes: "int " in the C-style languages, "var " in WGSL.
   const char* loopCounterPrefix = "int ";
   /// Whether the loop increment is spelled after the counter (i++) rather than before (++i).

@@ -171,6 +171,10 @@ class ProgramIRBuilder {
   /// Kills the fragment when the scalar test reads greater than zero.
   void CreateDiscardWhen(ValueID condition);
 
+  /// Leaves the innermost open loop when the scalar test reads greater than zero. A break outside
+  /// every loop fails the build, since no loop can resume after it.
+  void CreateBreakWhen(ValueID condition);
+
   void StoreVarying(LValue dst, ValueID src);
 
   const ProgramIR& IR() const {

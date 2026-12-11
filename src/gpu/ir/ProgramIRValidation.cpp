@@ -250,6 +250,10 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
       *error = "a for loop end has no matching begin";
       return false;
     }
+    if (statement.kind == IRStatementKind::BreakWhen && openLoops.empty()) {
+      *error = "a break has no open loop to leave";
+      return false;
+    }
     if (statement.kind != IRStatementKind::ForLoopEnd) {
       continue;
     }

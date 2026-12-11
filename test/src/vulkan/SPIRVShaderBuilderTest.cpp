@@ -183,6 +183,11 @@ bool EmitFragmentStatements(SPIRVShaderBuilder* builder, const ProgramIR& progra
           return false;
         }
         break;
+      case IRStatementKind::BreakWhen:
+        if (!builder->EmitBreakWhen(program, statement.src, error)) {
+          return false;
+        }
+        break;
       case IRStatementKind::ForLoopBegin:
         if (!builder->BeginForLoop(program, statement, error)) {
           return false;
@@ -544,6 +549,36 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalDiscard) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpSelectionMerge));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpKill));
+}
+
+TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
+  ProgramIRBuilder program = {};
+  const auto zero = program.CreateConstant(0.0f);
+  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    program.CreateBreakWhen(zero);
+  }
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(output, IRStageRole::FragmentOutput);
+  program.StoreOutput(output, sum);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoopMerge));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdGreaterThan));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
 }
 
 // An import whose module the bundle never carried used to declare the function anyway, so the

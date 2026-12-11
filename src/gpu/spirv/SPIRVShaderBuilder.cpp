@@ -1036,6 +1036,37 @@ bool SPIRVShaderBuilder::EmitDiscardWhen(const ProgramIR& program, ValueID condi
   return true;
 }
 
+bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, ValueID condition,
+                                       std::string* error) {
+  if (!begun) {
+    return Fail(error, "the SPIR-V shader builder has not begun");
+  }
+  if (loopStack.empty()) {
+    return Fail(error, "a break has no open loop to leave");
+  }
+  if (condition == INVALID_VALUE_ID || condition >= program.values.size() ||
+      program.values[condition].type != SLType::Float) {
+    return Fail(error, "a conditional break test must be one float value");
+  }
+  const auto test = EmitValueAsValue(program, condition, error);
+  const auto boolType = BoolTypeId(error);
+  const auto zero = FloatConstantId(0.0f, error);
+  if (test == 0 || boolType == 0 || zero == 0) {
+    return false;
+  }
+  const auto& loop = loopStack.back();
+  writer.Sink(&writer.func);
+  const auto leave = writer.NewId();
+  writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, leave, test, zero});
+  // The loop header already named the exit as its merge block, so this branch needs no selection
+  // merge of its own. The false edge continues into a fresh block, because a block ends in exactly
+  // one terminator and the statements after the break still have to emit.
+  const auto nextLabel = writer.NewId();
+  writer.Inst(spirv::kOpBranchConditional, {leave, loop.exitLabel, nextLabel});
+  writer.Inst(spirv::kOpLabel, {nextLabel});
+  return true;
+}
+
 uint32_t SPIRVShaderBuilder::SplatScalar(uint32_t scalar, SLType type, std::string* error) {
   const auto vectorType = TypeId(type, error);
   if (vectorType == 0) {

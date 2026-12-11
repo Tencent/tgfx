@@ -81,6 +81,11 @@ class StageBodyWriter {
             return false;
           }
           break;
+        case BodyItemKind::BreakWhen:
+          if (!writeBreakWhen(item.statement)) {
+            return false;
+          }
+          break;
         case BodyItemKind::LoopBegin:
           if (!writeLoopBegin(item.statement)) {
             return false;
@@ -327,6 +332,24 @@ class StageBodyWriter {
     out->append(dialect.indent);
     out->append(dialect.indent);
     out->append(dialect.discardStatement);
+    out->append("\n");
+    out->append(dialect.indent);
+    out->append("}\n");
+    return true;
+  }
+
+  bool writeBreakWhen(const IRStatement& statement) {
+    // A scalar test reads its source once, so it expands in place and needs no pinned local. The
+    // retired text route left the tent loop once the tap weight reached zero.
+    out->append(dialect.indent);
+    out->append("if (");
+    if (!appendValue(statement.src)) {
+      return fail("the conditional break test");
+    }
+    out->append(" > 0.0) {\n");
+    out->append(dialect.indent);
+    out->append(dialect.indent);
+    out->append(dialect.breakStatement);
     out->append("\n");
     out->append(dialect.indent);
     out->append("}\n");

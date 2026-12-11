@@ -96,12 +96,12 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
   EXPECT_EQ(rect->params[0].type, SLType::Texture2DRectSampler);
   EXPECT_EQ(rect->returnType, SLType::Float4);
 
-  const auto* uniformTent = FindOperator(OperatorID::GlassUDFTentBlurUniform);
-  ASSERT_NE(uniformTent, nullptr);
-  EXPECT_EQ(uniformTent->returnType, SLType::Float4);
-  ASSERT_EQ(uniformTent->params.size(), 16u);
-  EXPECT_EQ(uniformTent->params[0].type, SLType::Texture2DSampler);
-  EXPECT_EQ(uniformTent->params[4].type, SLType::Int);
+  const auto* tent = FindOperator(OperatorID::GlassUDFTentBlur);
+  ASSERT_NE(tent, nullptr);
+  EXPECT_EQ(tent->returnType, SLType::Float4);
+  ASSERT_EQ(tent->params.size(), 16u);
+  EXPECT_EQ(tent->params[0].type, SLType::Texture2DSampler);
+  EXPECT_EQ(tent->params[4].type, SLType::Int);
 }
 
 TEST(OperatorManifestTest, RejectsUnknownOperators) {

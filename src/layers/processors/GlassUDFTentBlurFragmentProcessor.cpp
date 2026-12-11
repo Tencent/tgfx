@@ -17,8 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
-#include <algorithm>
-#include <cmath>
 #include "GeneratedOps.gen.h"
 #include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/TiledTextureEffect.h"
@@ -80,12 +78,6 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
   const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
   const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;
-  // The number of positive-weight merged taps is a processor constant. A backend that requires
-  // uniform control flow uses it as the loop bound, reproducing the text route's weight<=0 break
-  // without placing a texture read after a data-dependent exit.
-  const float radius = field == GlassUDFField::Refraction ? fineRadius : coarseRadius;
-  const int positiveTaps = 1 + 2 * std::max(0, static_cast<int>(std::ceil((radius - 1.0f) / 2.0f)));
-  const int lastTap = std::min(maxRadius, positiveTaps - 1);
 
   // A source the shared kernel can describe keeps the direct path: one sampler, no nested child, and
   // a plain or tiled read whose every pass the kernel carries. Its read swizzle travels as one mode
@@ -110,20 +102,11 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
       // and the border pass for the linear border modes only.
       const int32_t seamBlend = tiled.seamBlend ? 1 : 0;
       const int32_t borderPass = tiled.borderPass ? 1 : 0;
-      const auto result =
-          ctx.requiresUniformControlFlow()
-              ? GlassUDFTentBlurUniformOp::Emit(
-                    ctx, ctx.samplerOf(sampler), texCoord, radiusValue, stepValue, lastTap,
-                    refractionPacked, edgeLight, plainRead ? 0 : 1,
-                    static_cast<int32_t>(tiled.shaderModeX),
-                    static_cast<int32_t>(tiled.shaderModeY), subsetValue, clampValue,
-                    dimensionValue, seamBlend, borderPass, ctx.samplerReadSwizzleMode(sampler))
-              : GlassUDFTentBlurOp::Emit(ctx, ctx.samplerOf(sampler), texCoord, radiusValue,
-                                         stepValue, maxRadiusInt, refractionPacked, edgeLight,
-                                         plainRead ? 0 : 1, static_cast<int32_t>(tiled.shaderModeX),
-                                         static_cast<int32_t>(tiled.shaderModeY), subsetValue,
-                                         clampValue, dimensionValue, seamBlend, borderPass,
-                                         ctx.samplerReadSwizzleMode(sampler));
+      const auto result = GlassUDFTentBlurOp::Emit(
+          ctx, ctx.samplerOf(sampler), texCoord, radiusValue, stepValue, maxRadiusInt,
+          refractionPacked, edgeLight, plainRead ? 0 : 1, static_cast<int32_t>(tiled.shaderModeX),
+          static_cast<int32_t>(tiled.shaderModeY), subsetValue, clampValue, dimensionValue,
+          seamBlend, borderPass, ctx.samplerReadSwizzleMode(sampler));
       if (!result.valid()) {
         ctx.fail("the UDF tent blur call could not be recorded");
       }
@@ -132,9 +115,9 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   }
 
   // Every other source keeps the retired text route's contract: emit the child once per positive
-  // tent tap so its own sampling, nested processors and input semantics apply unchanged. The tap
-  // count computed above reproduces the text route's weight<=0 break without adding a control-flow
-  // statement to the IR.
+  // tent tap so its own sampling, nested processors and input semantics apply unchanged. The loop
+  // runs to maxRadius and leaves early once the tap weight reaches zero, the retired text route's
+  // weight<=0 break.
   const auto zero = ctx.constant(0.0f);
   const auto one = ctx.constant(1.0f);
   auto sum = ctx.namedLocal<Float1>("glassUDFTentSum", zero);
@@ -144,12 +127,13 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   auto pairIndex = ctx.namedLocal<Float1>("glassUDFTentPairIndex", one);
   auto side = ctx.namedLocal<Float1>("glassUDFTentSide", one);
   {
-    auto tap =
-        ctx.forRange(ctx.constant(0), ctx.constant(lastTap), ctx.constant(1), "glassUDFTentIndex");
+    auto tap = ctx.forRange(ctx.constant(0), ctx.constant(maxRadiusInt), ctx.constant(1),
+                            "glassUDFTentIndex");
     const auto index = ctx.toFloat(tap.counter());
     const auto pairValue = pairIndex.read();
     const auto sideValue = side.read();
     const auto tapValue = GlassUDFTentTapOp::Emit(ctx, radiusValue, pairValue, sideValue, index);
+    ctx.breakWhen(ctx.subtract(zero, tapValue.x()));
     const auto sampleCoord = texCoord + stepValue * tapValue.y();
     const auto tempColor = emitChildAt(0, ctx, sampleCoord);
     total.assign(total.read() + tapValue.x());
@@ -187,13 +171,8 @@ void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformDa
 
 void GlassUDFTentBlurFragmentProcessor::onComputeProcessorKey(BytesKey* key) const {
   key->write(maxRadius);
-  key->write(static_cast<uint32_t>(field));
   key->write(static_cast<uint32_t>(inputIsPacked));
-  // The generic per-tap fallback derives its constant loop bound from the radius, so two radii can
-  // no longer share one program the way the uniform-radius optimized kernel does.
-  key->write(fineRadius);
-  key->write(coarseRadius);
-  key->write(static_cast<uint32_t>(direction));
+  key->write(static_cast<uint32_t>(field));
 }
 
 }  // namespace tgfx

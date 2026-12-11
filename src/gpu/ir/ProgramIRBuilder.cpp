@@ -877,6 +877,27 @@ void ProgramIRBuilder::CreateDiscardWhen(ValueID condition) {
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
+void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
+  if (Failed()) {
+    return;
+  }
+  if (openLoops.empty()) {
+    MarkFailed("a break has no open loop to leave");
+    return;
+  }
+  if (!CheckVisible(condition, "conditional break test")) {
+    return;
+  }
+  if (ir.values[condition].type != SLType::Float) {
+    MarkFailed("a conditional break test must be one float value");
+    return;
+  }
+  IRStatement statement = {};
+  statement.kind = IRStatementKind::BreakWhen;
+  statement.src = condition;
+  ir.StatementsOf(currentStage).push_back(std::move(statement));
+}
+
 void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
   if (Failed()) {
     return;

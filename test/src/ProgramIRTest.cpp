@@ -620,6 +620,49 @@ TEST(ProgramIRTest, PrintsAStepOfOneAsTheShorthand) {
   EXPECT_EQ(body.find("index += 1"), std::string::npos);
 }
 
+TEST(ProgramIRTest, PrintsAConditionalBreakInsideALoop) {
+  ProgramIRBuilder builder = {};
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  builder.Assign({sum}, zero4);
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
+    builder.CreateBreakWhen(zero);
+  }
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, sum);
+
+  const auto body = PrintFragmentBody(builder.IR());
+  EXPECT_NE(body.find("break;"), std::string::npos);
+}
+
+TEST(ProgramIRTest, RejectsABreakOutsideEveryLoop) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  builder.CreateBreakWhen(zero);
+  EXPECT_TRUE(builder.Failed());
+}
+
+TEST(ProgramIRTest, RejectsANonScalarBreakTest) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
+    builder.CreateBreakWhen(zero4);
+  }
+  EXPECT_TRUE(builder.Failed());
+}
+
 TEST(ProgramIRTest, ReadsDestinationColorFollowsTheRole) {
   ProgramIRBuilder builder = {};
   const auto output =

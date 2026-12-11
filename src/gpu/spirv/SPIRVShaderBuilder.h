@@ -79,6 +79,10 @@ class SPIRVShaderBuilder {
   /// stencil pass needs.
   bool EmitDiscardWhen(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
 
+  /// Emits a scalar greater-than-zero test followed by the branch to the innermost open loop's
+  /// merge block.
+  bool EmitBreakWhen(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
+
   /// Imports a bundle function and returns its module-local id. The declaration is appended after
   /// the main function in Finish so a function is never declared inside another function.
   uint32_t ImportFunction(const OperatorDesc& desc, const OperatorArtifact& artifact,

@@ -59,6 +59,7 @@ enum class BodyItemKind {
   StoreVarying,
   Discard,
   DiscardWhen,
+  BreakWhen,
   LoopBegin,
   LoopEnd,
 };
