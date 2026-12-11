@@ -162,8 +162,9 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
     *error = "no fn directory under " + shaderDir;
     return false;
   }
-  // The geometry directory carries per-pixel edge-coverage formulas beside the vertex-side
-  // layouts the printers append as plain text; only the coverage files join the scan, by name.
+  // The geometry directory sits beside the fn tree rather than under it, so it gets its own pass.
+  // Every regular file joins the scan: a source without //@op is a dependency candidate, exactly as
+  // the helper files under fn are.
   std::vector<CatalogEntry> entries = {};
   auto files = fs::recursive_directory_iterator(root, fs::directory_options::none, scanError);
   for (; !scanError && files != fs::recursive_directory_iterator(); files.increment(scanError)) {
@@ -200,8 +201,7 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
         *error = "cannot inspect " + coverages->path().string() + ": " + kindError.message();
         return false;
       }
-      if (!regularFile ||
-          coverages->path().filename().string().rfind("_coverage.inc") == std::string::npos) {
+      if (!regularFile) {
         continue;
       }
       if (!AppendCatalogFile(coverages->path(), shaderDir, &entries, error)) {
