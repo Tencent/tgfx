@@ -70,8 +70,9 @@ class CommandEncoder {
    * @param dstRowBytes The number of bytes per row in the destination buffer. If zero, it defaults
    * to the width of the rectangle multiplied by the number of bytes per pixel for the texture's
    * format.
+   * @return True if the copy command was recorded, false if it could not be recorded.
    */
-  virtual void copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
+  virtual bool copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                                    std::shared_ptr<GPUBuffer> dstBuffer, size_t dstOffset = 0,
                                    size_t dstRowBytes = 0) = 0;
 
@@ -83,9 +84,9 @@ class CommandEncoder {
 
   /**
    * Finalizes command encoding and returns a CommandBuffer with all recorded commands. You can then
-   * submit the CommandBuffer to the GPU for execution using GPU::submit(). Returns nullptr if no
-   * commands were recorded or if encoding failed, for example, if an active render pass was not
-   * properly ended.
+   * submit the CommandBuffer to the GPU for execution using CommandQueue::submit(). Returns nullptr
+   * if no commands were recorded or if encoding failed, for example, if an active render pass was
+   * not properly ended.
    */
   std::shared_ptr<CommandBuffer> finish();
 

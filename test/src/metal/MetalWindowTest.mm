@@ -240,6 +240,45 @@ TGFX_TEST(MetalWindowTest, FlushAndSubmitReportsEncoderCreationFailure) {
 }
 
 /**
+ * Verifies that the signal semaphore is exported only for the submitted target recording and is
+ * not produced when the target batch is dropped.
+ */
+TGFX_TEST(MetalWindowTest, SignalSemaphoreFollowsTargetSubmission) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto queue = static_cast<MetalCommandQueue*>(context->gpu()->queue());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_TRUE(surface != nullptr);
+
+  surface->getCanvas()->clear(Color::Red());
+  auto first = context->flush();
+  ASSERT_TRUE(first != nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto second = context->flush();
+  ASSERT_TRUE(second != nullptr);
+
+  BackendSemaphore signal = {};
+  ASSERT_TRUE(context->submit(std::move(second), true, &signal));
+  MetalSyncInfo info = {};
+  ASSERT_TRUE(signal.getMetalSync(&info));
+  EXPECT_NE(info.event, nullptr);
+  CFRelease(info.event);
+
+  surface->getCanvas()->clear(Color::Green());
+  auto dropped = context->flush();
+  ASSERT_TRUE(dropped != nullptr);
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  BackendSemaphore droppedSignal = {};
+  EXPECT_FALSE(context->submit(std::move(dropped), true, &droppedSignal));
+  queue->commandQueue = nativeQueue;
+  EXPECT_FALSE(droppedSignal.isInitialized());
+}
+
+/**
  * Verifies that frames rotate through the layer's drawable pool without stalling: every batch
  * presents its frame and returns the drawable right away, so rendering more frames than the pool
  * holds never blocks, and every frame reads back its own content.

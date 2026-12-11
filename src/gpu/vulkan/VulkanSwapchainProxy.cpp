@@ -176,6 +176,11 @@ void VulkanSwapchainProxy::onPresentFrame(Context*) {
   releaseFrame();
 }
 
+void VulkanSwapchainProxy::onDiscardFrame(Context*) {
+  // The queue already abandoned the scheduled presentation; drop the frame handle as well.
+  releaseFrame();
+}
+
 bool VulkanSwapchainProxy::hasPendingFrame() const {
   return _renderTarget != nullptr;
 }

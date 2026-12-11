@@ -47,7 +47,7 @@ class D3D12CommandQueue : public CommandQueue {
     return commandQueue.Get();
   }
 
-  void submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
+  SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
 
   void writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset, const void* data,
                    size_t dataSize) override;

@@ -61,7 +61,7 @@ class VulkanCommandQueue : public CommandQueue {
   void writeTexture(std::shared_ptr<Texture> texture, const Rect& rect, const void* pixels,
                     size_t rowBytes) override;
 
-  void submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
+  SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
 
   std::shared_ptr<Semaphore> insertSemaphore() override;
 
@@ -81,7 +81,6 @@ class VulkanCommandQueue : public CommandQueue {
  private:
   void flushUploads(VkCommandBuffer commandBuffer, std::vector<VulkanGPU::PendingUpload>& uploads);
   void cleanupPendingUploads();
-  void abandonSubmit(FrameSession session, std::vector<VulkanGPU::PendingUpload> uploads);
 
   VulkanGPU* gpu = nullptr;
 

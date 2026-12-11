@@ -42,14 +42,17 @@ void TransferPixelsTask::execute(CommandEncoder* encoder) {
   auto buffer = readbackBuffer->gpuBuffer();
   // An abandoned readback may leave a recycled buffer mapped.
   buffer->unmap();
-  encoder->copyTextureToBuffer(renderTarget->getSampleTexture(), srcRect, std::move(buffer));
+  if (!encoder->copyTextureToBuffer(renderTarget->getSampleTexture(), srcRect, std::move(buffer))) {
+    LOGE("TransferPixelsTask::execute() Failed to record the readback copy!");
+    return;
+  }
   // Recording the copy is not proof that the batch will be submitted; publish it only after the
   // encoder finishes successfully so a failed batch cannot hand out an unwritten buffer.
   pendingBuffer = std::move(readbackBuffer);
 }
 
-void TransferPixelsTask::onEncodingFinished(bool succeeded) {
-  if (succeeded) {
+void TransferPixelsTask::onSubmitted(bool submitted) {
+  if (submitted) {
     dest->resource = std::move(pendingBuffer);
   } else {
     pendingBuffer = nullptr;

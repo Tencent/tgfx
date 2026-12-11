@@ -32,10 +32,10 @@ class RenderTask {
   virtual void execute(CommandEncoder* encoder) = 0;
 
   /**
-   * Called after the command encoder finishes. Tasks that prepared output resources should only
-   * expose them to other objects when the batch will actually be submitted.
+   * Called after the batch submission completes. Tasks that prepared output resources should only
+   * expose them to other objects when the batch was actually submitted.
    */
-  virtual void onEncodingFinished(bool) {
+  virtual void onSubmitted(bool) {
   }
 
  protected:
