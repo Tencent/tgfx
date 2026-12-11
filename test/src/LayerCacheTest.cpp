@@ -24,7 +24,10 @@
 #include "tgfx/layers/SolidLayer.h"
 #include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/filters/DropShadowFilter.h"
+#include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
+#include "tgfx/layers/layerstyles/InnerShadowStyle.h"
+#include "tgfx/layers/layerstyles/NoiseStyle.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -402,6 +405,46 @@ TGFX_TEST_PRIVATE(LayerCacheTest, FilterMutationInvalidatesSubtreeCache) {
   filter->setBlurrinessX(12.0f);
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->subtreeCache == nullptr);
                       EXPECT_FALSE(layer->bitFields.staticSubtree));
+}
+
+TGFX_TEST_PRIVATE(LayerCacheTest, StyleMutationInvalidatesSubtreeCache) {
+  ContextScope scope;
+  auto surface = Surface::Make(scope.getContext(), 120, 120);
+  ASSERT_TRUE(surface != nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  list.root()->setPassThroughBackground(false);
+  auto layer = SolidLayer::Make();
+  layer->setWidth(60);
+  layer->setHeight(60);
+  layer->setColor(Color::Red());
+  list.root()->addChild(layer);
+
+  auto checkMutation = [&](const char* property, const auto& style, auto mutate) {
+    SCOPED_TRACE(property);
+    layer->setLayerStyles({style});
+    list.render(surface.get());
+    list.render(surface.get());
+    layer->getBounds();
+    TGFX_PRIVATE_ACCESS(ASSERT_TRUE(layer->localBounds != nullptr));
+    mutate(*style);
+    TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->localBounds == nullptr);
+                        EXPECT_TRUE(layer->subtreeCache == nullptr);
+                        EXPECT_FALSE(layer->bitFields.staticSubtree));
+  };
+  auto shadow = DropShadowStyle::Make(0, 0, 2, 2, Color::Black());
+  checkMutation("color", shadow, [](auto& s) { s.setColor(Color::Blue()); });
+  checkMutation("showBehindLayer", shadow, [](auto& s) { s.setShowBehindLayer(false); });
+  checkMutation("blendMode", shadow, [](auto& s) { s.setBlendMode(BlendMode::Multiply); });
+  checkMutation("excludeChildEffects", shadow, [](auto& s) { s.setExcludeChildEffects(true); });
+  auto inner = InnerShadowStyle::Make(0, 0, 2, 2, Color::Black());
+  checkMutation("inner blur", inner, [](auto& s) { s.setBlurrinessX(8); });
+  checkMutation("inner spread", inner, [](auto& s) { s.setSpread(6); });
+  auto blur = BackgroundBlurStyle::Make(2, 2);
+  checkMutation("background blur", blur, [](auto& s) { s.setBlurrinessY(8); });
+  auto noise = NoiseStyle::MakeMono(4, 0.5f, Color::Black(), 0);
+  checkMutation("noise density", noise, [](auto& s) { s.setDensity(0.8f); });
 }
 
 /**
