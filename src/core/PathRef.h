@@ -63,9 +63,6 @@ class PathRef {
 
   PathRef() = default;
 
-  explicit PathRef(const pk::SkPath& path) : path(path) {
-  }
-
   PathRef(const pk::SkPath& path, Type type, float smoothness)
       : path(path), type(type), smoothness(smoothness) {
   }

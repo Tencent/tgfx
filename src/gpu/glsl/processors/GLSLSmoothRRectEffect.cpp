@@ -40,7 +40,7 @@ namespace tgfx {
  * segment.
  * The functions have the signatures:
  *   float circleName(vec2 q, float radius, vec4 coeffs, vec2 arcCoeffs, bool antiAlias);
- *   float ellipseName(vec2 q, vec2 radii, vec4 coeffs, vec2 arcCoeffs, bool antiAlias);
+ *   float ellipseName(vec2 q, vec2 radii, vec4 coeffs, vec3 arcCoeffs, bool antiAlias);
  *     q          the point in the corner frame, with the vertex at the origin and the x/y axes
  *                pointing into the shape along the edges
  *     radius     the radius of the circular corner
@@ -54,7 +54,8 @@ namespace tgfx {
  *                b2x = transitionStart - 3*step. C3 is C1 reflected across y = x. The elliptical
  *                corner scales both per axis by radii.
  *     arcCoeffs  the coefficients of C2: x and y are the sine and cosine of the angle the tangent
- *                turns through along C1
+ *                turns through along C1; for the elliptical C2, z is the control-handle length
+ *                coefficient of its cubic Bezier approximation
  *     antiAlias  whether coverage is antialiased
  * They return the signed distance from q to C, negative inside. Non-antialiased coverage only
  * needs the inside/outside sign, so when antiAlias is false they evaluate the implicit equations
@@ -337,8 +338,7 @@ void GLSLSmoothRRectEffect::onSetData(UniformData*, UniformData* fragmentUniform
   fragmentUniformData->setData("CurveCoeffs", coeffsValues);
   // Angle the tangent turns through along C1.
   const auto turnAngle = M_PI_F * 0.25f * smoothness;
-  const std::array<float, 3> arcCoeffsValues = {sinf(turnAngle), cosf(turnAngle),
-                                                coeffs.arcHandle};
+  const std::array<float, 3> arcCoeffsValues = {sinf(turnAngle), cosf(turnAngle), coeffs.arcHandle};
   fragmentUniformData->setData("ArcCoeffs", arcCoeffsValues);
   if (needTransform()) {
     fragmentUniformData->setData("DeviceToLocal", deviceToLocal());

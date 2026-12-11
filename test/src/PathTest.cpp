@@ -1036,19 +1036,67 @@ TGFX_TEST(PathTest, SmoothRRect) {
   ASSERT_TRUE(path.isRRect(&identifiedRRect));
   EXPECT_EQ(identifiedRRect, rRect);
 
-  // Case 8: Appending to an empty path preserves the RRect type and smoothness.
+  // Case 8: Leading move verbs preserve RRect metadata for each add method.
+  Path leadingMovePath = {};
+  RRect leadingMoveRRect = {};
+  leadingMovePath.moveTo(10, 10);
+  leadingMovePath.addRoundRect(rect, 20, 10);
+  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
+  EXPECT_EQ(leadingMoveRRect, RRect::MakeRectXY(rect, 20, 10));
+  leadingMovePath = {};
+  leadingMovePath.moveTo(10, 10);
+  leadingMovePath.addRoundRect(rect, radii);
+  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
+  EXPECT_EQ(leadingMoveRRect, RRect::MakeRectRadii(rect, radii));
+  leadingMovePath = {};
+  leadingMovePath.moveTo(10, 10);
+  leadingMovePath.addRRect(rRect);
+  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
+  EXPECT_EQ(leadingMoveRRect, rRect);
+  leadingMovePath = {};
+  leadingMovePath.moveTo(10, 10);
+  const auto leadingMoveGeneralRRect = RRect::MakeRectRadii(rect, radii);
+  leadingMovePath.addRRect(leadingMoveGeneralRRect);
+  ASSERT_TRUE(leadingMovePath.isRRect(&leadingMoveRRect));
+  EXPECT_EQ(leadingMoveRRect, leadingMoveGeneralRRect);
+
+  // Case 9: Appending to an empty path preserves the RRect type and smoothness.
   Path appendedPath = {};
   EXPECT_TRUE(appendedPath.addPath(path));
   RRect appendedRRect = {};
   ASSERT_TRUE(appendedPath.isRRect(&appendedRRect));
   EXPECT_EQ(appendedRRect, rRect);
 
-  // Case 9: Changing the fill type preserves the geometric identity.
+  // Case 10: Appending or extending an empty path preserves RRect metadata.
+  const auto generalRRect = RRect::MakeRectRadii(rect, radii);
+  Path generalPath = {};
+  generalPath.addRRect(generalRRect);
+  for (auto op : {PathOp::Append, PathOp::Extend}) {
+    auto generalResult = generalPath;
+    auto smoothResult = path;
+    ASSERT_TRUE(generalResult.addPath(Path{}, op));
+    ASSERT_TRUE(smoothResult.addPath(Path{}, op));
+    RRect result = {};
+    ASSERT_TRUE(generalResult.isRRect(&result));
+    EXPECT_EQ(result, generalRRect);
+    ASSERT_TRUE(smoothResult.isRRect(&result));
+    EXPECT_EQ(result, rRect);
+  }
+
+  // Case 11: Changing the fill type preserves the geometric identity.
   auto fillTypePath = path;
   fillTypePath.setFillType(PathFillType::EvenOdd);
   RRect fillTypeRRect = {};
   ASSERT_TRUE(fillTypePath.isRRect(&fillTypeRRect));
   EXPECT_EQ(fillTypeRRect, rRect);
+
+  // Case 12: Reversing a general RRect preserves its geometric identity.
+  Path reversedGeneralPath = {};
+  reversedGeneralPath.addRRect(generalRRect, true, 3);
+  reversedGeneralPath.reverse();
+  RRect reversedGeneralRRect = {};
+  ASSERT_TRUE(reversedGeneralPath.isRRect(&reversedGeneralRRect));
+  EXPECT_EQ(reversedGeneralRRect, generalRRect);
 }
 
 namespace {

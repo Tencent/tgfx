@@ -23,6 +23,7 @@
 #pragma clang diagnostic ignored "-Wfloat-conversion"
 #pragma clang diagnostic ignored "-Wimplicit-int-conversion"
 #include <include/core/SkPath.h>
+#include "src/core/SkPathPriv.h"
 #pragma clang diagnostic pop
 #include <include/core/SkPathTypes.h>
 #include <include/core/SkRect.h>
@@ -38,6 +39,15 @@ using namespace pk;
 
 static SkPathDirection ToSkDirection(bool reversed) {
   return reversed ? SkPathDirection::kCCW : SkPathDirection::kCW;
+}
+
+static bool IsEmptyOrMoveOnly(const Path& path) {
+  for (const auto& segment : path) {
+    if (segment.verb != PathVerb::Move) {
+      return false;
+    }
+  }
+  return true;
 }
 
 static SkPoint ToSkPoint(const Point& point) {
@@ -205,8 +215,7 @@ static RRect DeduceSmoothRRect(const Path& path, float smoothness) {
 
     Point vertex = arcStart;
     if (!(arcStart == arcEnd)) {
-      vertex = startOnHorizontal ? Point{arcEnd.x, arcStart.y}
-                                 : Point{arcStart.x, arcEnd.y};
+      vertex = startOnHorizontal ? Point{arcEnd.x, arcStart.y} : Point{arcStart.x, arcEnd.y};
     }
     DEBUG_ASSERT((vertex.x == bounds.left || vertex.x == bounds.right) &&
                  (vertex.y == bounds.top || vertex.y == bounds.bottom));
@@ -234,8 +243,8 @@ bool Path::isRRect(RRect* rRect) const {
 
   if (pathRef->smoothness == 0.0f) {
     SkRRect skRRect = {};
-    const auto valid = pathRef->path.isRRect(&skRRect) && !skRRect.isEmpty() &&
-                       !skRRect.isRect() && !skRRect.isOval();
+    const auto valid = pathRef->path.isRRect(&skRRect) && !skRRect.isEmpty() && !skRRect.isRect() &&
+                       !skRRect.isOval();
     if (!valid) {
       DEBUG_ASSERT(false);
       return false;
@@ -575,23 +584,25 @@ void Path::addArc(const Rect& oval, float startAngle, float sweepAngle) {
 
 void Path::addRoundRect(const Rect& rect, float radiusX, float radiusY, bool reversed,
                         unsigned startIndex) {
-  const auto oldEmpty = isEmpty();
-  auto& path = writableRef(false)->path;
+  const auto wasEmptyOrMoveOnly = IsEmptyOrMoveOnly(*this);
+  auto& path = writableRef()->path;
   path.addRRect(SkRRect::MakeRectXY(ToSkRect(rect), radiusX, radiusY), ToSkDirection(reversed),
                 startIndex);
-  pathRef->setShapeInfo(oldEmpty && path.isRRect(nullptr) ? PathRef::Type::RRect
-                                                          : PathRef::Type::General);
+  if (wasEmptyOrMoveOnly && path.isRRect(nullptr)) {
+    pathRef->setShapeInfo(PathRef::Type::RRect);
+  }
 }
 
 void Path::addRoundRect(const Rect& rect, const std::array<Point, 4>& radii, bool reversed,
                         unsigned startIndex) {
   SkRRect skRRect;
   skRRect.setRectRadii(ToSkRect(rect), reinterpret_cast<const SkPoint*>(radii.data()));
-  const auto oldEmpty = isEmpty();
-  auto& path = writableRef(false)->path;
+  const auto wasEmptyOrMoveOnly = IsEmptyOrMoveOnly(*this);
+  auto& path = writableRef()->path;
   path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
-  pathRef->setShapeInfo(oldEmpty && path.isRRect(nullptr) ? PathRef::Type::RRect
-                                                          : PathRef::Type::General);
+  if (wasEmptyOrMoveOnly && path.isRRect(nullptr)) {
+    pathRef->setShapeInfo(PathRef::Type::RRect);
+  }
 }
 
 /**
@@ -768,11 +779,11 @@ static void AddSmoothRRect(SkPath& path, const RRect& rRect, bool reversed, unsi
 }
 
 void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) {
-  const auto resultIsRRect = isEmpty() && !rRect.isRect() && !rRect.isOval();
+  const auto wasEmptyOrMoveOnly = IsEmptyOrMoveOnly(*this);
   auto& path = writableRef()->path;
   if (rRect.smoothness() > 0.0f) {
     AddSmoothRRect(path, rRect, reversed, startIndex);
-    if (resultIsRRect) {
+    if (wasEmptyOrMoveOnly && !rRect.isRect() && !rRect.isOval()) {
       pathRef->setShapeInfo(PathRef::Type::RRect, rRect.smoothness());
     }
     return;
@@ -781,7 +792,7 @@ void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) 
   skRRect.setRectRadii(ToSkRect(rRect.rect()),
                        reinterpret_cast<const SkPoint*>(rRect.radii().data()));
   path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
-  if (resultIsRRect) {
+  if (wasEmptyOrMoveOnly && path.isRRect(nullptr)) {
     pathRef->setShapeInfo(PathRef::Type::RRect);
   }
 }
@@ -847,8 +858,11 @@ bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
 
 bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool concatenate) {
   if (op == PathOp::Append || op == PathOp::Extend) {
-    auto& path = WriteAccess(destination, false);
     const auto& newPath = ReadAccess(source);
+    if (newPath.isEmpty() && !newPath.isInverseFillType()) {
+      return true;
+    }
+    auto& path = WriteAccess(destination, false);
     // An empty inverse path fills the whole plane, so it is not a no-op operand: overwriting it with
     // the next one would drop the plane. Only a path with neither contours nor an inverse rule is.
     if (path.isEmpty() && !path.isInverseFillType()) {
@@ -1059,6 +1073,22 @@ void Path::reverse() {
   auto& path = writableRef(false)->path;
   auto fillType = path.getFillType();
   SkPath tempPath;
+  if (pathRef->type == PathRef::Type::RRect && pathRef->smoothness == 0.0f) {
+    SkRRect rRect;
+    SkPathDirection direction = SkPathDirection::kCW;
+    unsigned startIndex = 0;
+    if (SkPathPriv::IsRRect(path, &rRect, &direction, &startIndex)) {
+      // Reversing a contour segment by segment drops its RRect identity, so rebuild it instead.
+      const auto reversedDirection =
+          direction == SkPathDirection::kCW ? SkPathDirection::kCCW : SkPathDirection::kCW;
+      const auto reversedStartIndex =
+          direction == SkPathDirection::kCW ? (startIndex + 7) % 8 : (startIndex + 1) % 8;
+      tempPath.addRRect(rRect, reversedDirection, reversedStartIndex);
+      tempPath.setFillType(fillType);
+      path = tempPath;
+      return;
+    }
+  }
   tempPath.reverseAddPath(path);
   tempPath.setFillType(fillType);
   path = tempPath;
