@@ -23,6 +23,18 @@
 #include "gpu/ProxyProvider.h"
 
 namespace tgfx {
+PlacementPtr<FragmentProcessor> TiledTextureEffect::makeTextureSampler(
+    BlockAllocator* allocator, const SamplingArgs& args) const {
+  auto newArgs = args;
+  auto fullBounds = Rect::MakeWH(textureProxy->width(), textureProxy->height());
+  if (subset != fullBounds) {
+    newArgs.sampleArea = subset;
+  } else {
+    newArgs.sampleArea.reset();
+  }
+  return TiledTextureEffect::Make(allocator, textureProxy, newArgs, &coordTransform.matrix);
+}
+
 TiledTextureEffect::ShaderMode TiledTextureEffect::GetShaderMode(TileMode tileMode,
                                                                  FilterMode filter,
                                                                  MipmapMode mipmapMode) {

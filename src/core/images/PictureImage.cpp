@@ -99,17 +99,23 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   auto scaleX = 1.0f;
   auto scaleY = 1.0f;
   auto clipRect = rect;
-  if (FloatNearlyEqual(args.drawScale, 1.0f)) {
+  // A one-pixel-thin target can leave one axis at unit scale while the other is reduced. Using only
+  // the maximum scale would then create a source raster far above the requested long edge.
+  auto needsPerAxisScale =
+      !FloatNearlyEqual(args.drawScaleX, args.drawScaleY) &&
+      (FloatNearlyEqual(args.drawScaleX, 1.0f) || FloatNearlyEqual(args.drawScaleY, 1.0f));
+  if (!needsPerAxisScale && FloatNearlyEqual(args.drawScale, 1.0f)) {
     // Use roundOut() to ensure pixel-aligned offscreen rendering with complete pixel coverage,
     // preventing blur artifacts caused by partial pixel rendering.
     rect.roundOut();
     clipRect = rect;
   } else {
-    rect.scale(args.drawScale, args.drawScale);
+    if (needsPerAxisScale) {
+      rect.scale(args.drawScaleX, args.drawScaleY);
+    } else {
+      rect.scale(args.drawScale, args.drawScale);
+    }
     rect.round();
-    // Align PictureImage behavior with BufferImage and CodecImage when processing args.drawScale,
-    // which may produce different scaleX and scaleY values to ensure pixel range stays within
-    // the PictureImage bounds.
     scaleX = rect.width() / clipRect.width();
     scaleY = rect.height() / clipRect.height();
   }

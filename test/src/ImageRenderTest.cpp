@@ -706,6 +706,22 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
                       EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
 }
 
+TGFX_TEST(ImageRenderTest, RasterizedImageCachedProxyQueryDoesNotCreate) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto image = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_TRUE(image != nullptr);
+  auto rasterized = image->makeRasterized();
+  ASSERT_TRUE(rasterized != nullptr);
+  auto rasterizedImage = static_cast<RasterizedImage*>(rasterized.get());
+  EXPECT_EQ(rasterizedImage->findCachedTextureProxy(context, 1.0f), nullptr);
+
+  auto textureImage = rasterized->makeTextureImage(context);
+  ASSERT_TRUE(textureImage != nullptr);
+  EXPECT_NE(rasterizedImage->findCachedTextureProxy(context, 1.0f), nullptr);
+}
+
 TGFX_TEST(ImageRenderTest, RasterizedTextureBackedMipmap) {
   ContextScope scope;
   auto context = scope.getContext();

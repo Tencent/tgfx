@@ -24,22 +24,29 @@
 
 namespace tgfx {
 
-// Procedural frequency, radius, and anchor coordinates use layer-local units.
+// Procedural frequency and radius use layer-local units. The center is expressed in source-image
+// pixels so all sampling paths share one explicit coordinate contract.
 struct TextureGrainParams {
   float frequencyX = 0.04f;
   float frequencyY = 0.04f;
   float radius = 8.0f;
   uint32_t seed = 0;
-  Point nodeCenter = Point::Zero();
-  // Source-image pixels per layer-local unit.
-  float pixelsPerLocalUnit = 1.0f;
+  Point centerInSourcePixels = Point::Zero();
+  float sourcePixelsPerLayerUnit = 1.0f;
   bool preserveInputAlpha = false;
 };
 
-// Non-finite or non-positive pixelsPerLocalUnit is normalized to 1 by TextureImageFilter.
+// Internal rasterization policy for the expanded source used by TextureImageFilter. A zero scale
+// selects fallback sizing derived from the complete source bounds.
+struct TextureSourceRasterPolicy {
+  // Reciprocal power-of-two source raster density. The grid origin is fixed at source (0, 0).
+  float scale = 0.0f;
+};
+
+// Non-finite or non-positive sourcePixelsPerLayerUnit is normalized to 1 by TextureImageFilter.
 TextureGrainParams MakeTextureGrainParams(float sizeX, float sizeY, float radius,
-                                          const Point& nodeCenter, uint32_t seed = 0,
-                                          float pixelsPerLocalUnit = 1.0f,
+                                          const Point& centerInSourcePixels, uint32_t seed = 0,
+                                          float sourcePixelsPerLayerUnit = 1.0f,
                                           bool preserveInputAlpha = false);
 
 float TextureGrainMaximumDisplacement(const TextureGrainParams& params);
@@ -48,9 +55,14 @@ bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& source
 
 bool ContainsTextureImageFilter(const std::shared_ptr<ImageFilter>& filter);
 
+// Returns a bounded reciprocal power-of-two raster scale for a source range already expressed in
+// display pixels.
+TextureSourceRasterPolicy MakeTextureSourceRasterPolicy(double sourceRange);
+
 class TextureImageFilter : public ImageFilter {
  public:
-  explicit TextureImageFilter(const TextureGrainParams& params);
+  explicit TextureImageFilter(const TextureGrainParams& params,
+                              const TextureSourceRasterPolicy& sourceRasterPolicy = {});
 
   const TextureGrainParams& getParams() const {
     return params;
@@ -71,6 +83,7 @@ class TextureImageFilter : public ImageFilter {
 
  private:
   TextureGrainParams params = {};
+  TextureSourceRasterPolicy sourceRasterPolicy = {};
 };
 
 }  // namespace tgfx

@@ -24,6 +24,7 @@
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
+
 std::shared_ptr<Image> FilterImage::MakeFrom(std::shared_ptr<Image> source,
                                              std::shared_ptr<ImageFilter> filter, Point* offset,
                                              const Rect* clipRect) {

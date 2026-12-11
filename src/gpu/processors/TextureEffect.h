@@ -43,6 +43,10 @@ class TextureEffect : public FragmentProcessor {
     return "TextureEffect";
   }
 
+  bool isTextureSampler() const override {
+    return true;
+  }
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
@@ -59,6 +63,9 @@ class TextureEffect : public FragmentProcessor {
   SamplerState onSamplerStateAt(size_t) const override {
     return samplerState;
   }
+
+  PlacementPtr<FragmentProcessor> makeTextureSampler(BlockAllocator* allocator,
+                                                     const SamplingArgs& args) const override;
 
   TextureView* getTextureView() const;
 

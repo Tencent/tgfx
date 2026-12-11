@@ -35,6 +35,10 @@ class TiledTextureEffect : public FragmentProcessor {
     return "TiledTextureEffect";
   }
 
+  bool isTextureSampler() const override {
+    return true;
+  }
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
@@ -71,6 +75,9 @@ class TiledTextureEffect : public FragmentProcessor {
   std::shared_ptr<Texture> onTextureAt(size_t) const override;
 
   SamplerState onSamplerStateAt(size_t) const override;
+
+  PlacementPtr<FragmentProcessor> makeTextureSampler(BlockAllocator* allocator,
+                                                     const SamplingArgs& args) const override;
 
   const TextureView* getTextureView() const;
 

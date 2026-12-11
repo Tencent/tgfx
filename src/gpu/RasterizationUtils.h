@@ -30,9 +30,10 @@ using RasterizedFragmentProcessorFactory = std::function<PlacementPtr<FragmentPr
 /**
  * Rasterizes the fragment processor returned by makeProcessor into a texture proxy.
  * renderBounds is expressed in source-image coordinates. Draw scales above 1 are treated as 1.
- * Targets larger than maxTextureDimension2D are proportionally reduced after rounding. The factory
- * receives FP args, the source matrix, and the actual horizontal and vertical scale factors. These
- * factors may differ from the requested draw scale after rounding or GPU-limit reduction.
+ * The target size comes from renderBounds and drawScale; callers that need a different sizing
+ * policy, such as an intermediate texture budget, must pre-scale their source bounds. Render target
+ * creation fails when the requested target exceeds backend limits. The factory receives FP args,
+ * the source matrix, and the actual horizontal and vertical scale factors after rounding.
  */
 std::shared_ptr<TextureProxy> RasterizeFragmentProcessor(
     const TPArgs& args, const Rect& renderBounds, bool alphaOnly,

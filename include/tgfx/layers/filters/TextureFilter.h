@@ -29,7 +29,8 @@ namespace tgfx {
  * Add with Layer::setFilters(). Sizes and radius are in layer-local units. Larger sizes produce
  * coarser grain. A zero size or zero radius makes the filter an identity operation. Numeric
  * combinations whose shader coordinates or sampling bounds cannot be represented are also rendered
- * as identity.
+ * as identity. Large source ranges are bounded by reducing raster density while preserving the
+ * physical sampling range.
  */
 class TextureFilter : public LayerFilter {
  public:
@@ -38,8 +39,8 @@ class TextureFilter : public LayerFilter {
    * @param sizeY Non-negative vertical size; zero disables the texture.
    * @param radius Non-negative displacement radius; zero disables the texture.
    * @param seed Texture pattern selector.
-   * @param preserveInputAlpha Preserve the input alpha. Transparent displaced samples reveal the
-   * undisplaced input content.
+   * @param preserveInputAlpha Preserve the input alpha. Transparent displaced samples smoothly
+   * converge to the undisplaced input color.
    * @return nullptr if any numeric parameter is negative, NaN, or infinite.
    */
   static std::shared_ptr<TextureFilter> Make(float sizeX, float sizeY, float radius,
@@ -99,14 +100,16 @@ class TextureFilter : public LayerFilter {
   void setSeed(uint32_t value);
 
   /**
-   * Returns whether the filter preserves the input image alpha and transparent regions.
+   * Returns whether the filter preserves the input image alpha and smoothly converges displaced
+   * colors in transparent regions to the original sample.
    */
   bool preserveInputAlpha() const {
     return _preserveInputAlpha;
   }
 
   /**
-   * Sets whether the filter preserves the input image alpha and transparent regions.
+   * Sets whether the filter preserves the input image alpha and smoothly converges displaced
+   * colors in transparent regions to the original sample.
    */
   void setPreserveInputAlpha(bool value);
 

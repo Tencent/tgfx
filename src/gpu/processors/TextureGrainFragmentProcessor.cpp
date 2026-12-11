@@ -17,19 +17,44 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
+#include <cmath>
 
 namespace tgfx {
 
 TextureGrainFragmentProcessor::TextureGrainFragmentProcessor(
     PlacementPtr<FragmentProcessor> displacedSource,
-    PlacementPtr<FragmentProcessor> unshiftedSource, PlacementPtr<FragmentProcessor> noise,
+    PlacementPtr<FragmentProcessor> unshiftedSource,
+    PlacementPtr<FragmentProcessor> attenuatedSource, PlacementPtr<FragmentProcessor> noise,
     const TextureGrainParams& params, bool sourceAlphaOnly)
     : FragmentProcessor(ClassID()), params(params), sourceAlphaOnly(sourceAlphaOnly) {
   registerChildProcessor(std::move(displacedSource));
   if (unshiftedSource != nullptr) {
     registerChildProcessor(std::move(unshiftedSource));
   }
+  if (attenuatedSource != nullptr) {
+    registerChildProcessor(std::move(attenuatedSource));
+  }
   registerChildProcessor(std::move(noise));
+}
+
+bool TextureGrainFragmentProcessor::ComputeOffsetBasis(const Matrix& sourceToTexture,
+                                                       const Matrix& surfaceToSource,
+                                                       TextureGrainOffsetBasis* offsetBasis) {
+  if (offsetBasis == nullptr) {
+    return false;
+  }
+  Matrix inverseSurfaceToSource = Matrix::I();
+  if (!surfaceToSource.invert(&inverseSurfaceToSource)) {
+    return false;
+  }
+  auto sourceFromTexture = sourceToTexture;
+  sourceFromTexture.preConcat(inverseSurfaceToSource);
+  Point points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
+  sourceFromTexture.mapPoints(points, 3);
+  offsetBasis->x = Point::Make(points[1].x - points[0].x, points[1].y - points[0].y);
+  offsetBasis->y = Point::Make(points[2].x - points[0].x, points[2].y - points[0].y);
+  return std::isfinite(offsetBasis->x.x) && std::isfinite(offsetBasis->x.y) &&
+         std::isfinite(offsetBasis->y.x) && std::isfinite(offsetBasis->y.y);
 }
 
 void TextureGrainFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {

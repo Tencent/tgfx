@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RasterizedImage.h"
+#include <cmath>
 #include "core/utils/Log.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
@@ -27,6 +28,15 @@
 namespace tgfx {
 RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source)
     : uniqueKey(std::move(uniqueKey)), source(std::move(source)) {
+}
+
+std::shared_ptr<TextureProxy> RasterizedImage::findCachedTextureProxy(Context* context,
+                                                                      float drawScale) const {
+  if (context == nullptr || !std::isfinite(drawScale) || drawScale <= 0.0f) {
+    return nullptr;
+  }
+  auto newScale = getCacheScale(drawScale);
+  return context->proxyProvider()->findOrWrapTextureProxy(getTextureKey(newScale));
 }
 
 std::shared_ptr<Image> RasterizedImage::makeRasterized() const {

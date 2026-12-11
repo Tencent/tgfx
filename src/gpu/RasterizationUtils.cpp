@@ -21,7 +21,6 @@
 #include <cmath>
 #include "gpu/DrawingManager.h"
 #include "gpu/proxies/RenderTargetProxy.h"
-#include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
 
@@ -44,15 +43,6 @@ std::shared_ptr<TextureProxy> RasterizeFragmentProcessor(
   if (width <= 0 || height <= 0) {
     return nullptr;
   }
-  auto textureLimit = args.context->gpu()->limits()->maxTextureDimension2D;
-  if (width > textureLimit || height > textureLimit) {
-    auto limitScale = std::min(static_cast<float>(textureLimit) / static_cast<float>(width),
-                               static_cast<float>(textureLimit) / static_cast<float>(height));
-    width = std::clamp(static_cast<int>(std::lround(static_cast<float>(width) * limitScale)), 1,
-                       textureLimit);
-    height = std::clamp(static_cast<int>(std::lround(static_cast<float>(height) * limitScale)), 1,
-                        textureLimit);
-  }
   auto scaleX = static_cast<float>(width) / renderBounds.width();
   auto scaleY = static_cast<float>(height) / renderBounds.height();
   auto renderTarget =
@@ -61,8 +51,7 @@ std::shared_ptr<TextureProxy> RasterizeFragmentProcessor(
   if (renderTarget == nullptr) {
     return nullptr;
   }
-  FPArgs fpArgs(args.context, args.renderFlags, Rect::MakeWH(width, height),
-                std::max(scaleX, scaleY));
+  FPArgs fpArgs(args.context, args.renderFlags, Rect::MakeWH(width, height), scaleX, scaleY);
   Matrix sourceMatrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   sourceMatrix.preScale(1.0f / scaleX, 1.0f / scaleY);
   auto processor = makeProcessor(fpArgs, sourceMatrix, scaleX, scaleY);
