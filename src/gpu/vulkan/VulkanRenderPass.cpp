@@ -18,6 +18,7 @@
 
 #include "VulkanRenderPass.h"
 #include <deque>
+#include <optional>
 #include "VulkanBuffer.h"
 #include "VulkanCommandEncoder.h"
 #include "VulkanGPU.h"
@@ -76,6 +77,12 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
   lastBound.textureBindings.resize(16);
   lastBound.vertexBindings.resize(4);
 
+  struct AttachmentTransition {
+    std::shared_ptr<VulkanTexture> texture;
+    std::optional<VkImageLayout> initialLayout;
+    VkImageAspectFlags aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  };
+  std::vector<AttachmentTransition> transitions;
   std::vector<VkAttachmentDescription> attachments;
   std::vector<VkAttachmentReference> colorRefs;
   std::vector<VkAttachmentReference> resolveRefs;
@@ -90,21 +97,16 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       continue;
     }
     auto vulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.texture);
-    encoder->retainTexture(vulkanTexture);
-
-    // Transition color attachment to GENERAL layout. For Clear/DontCare loadOp, using UNDEFINED as
-    // oldLayout avoids cross-submission layout tracking issues. For Load, we must preserve contents
-    // so we use the tracked layout (the previous submit that wrote this image will have completed
-    // on the same queue before this command buffer executes).
+    auto currentLayout = encoder->textureLayout(*vulkanTexture);
     auto loadAction = ca.loadAction;
-    if (loadAction == LoadAction::Load &&
-        vulkanTexture->currentLayout() == VK_IMAGE_LAYOUT_UNDEFINED) {
+    if (loadAction == LoadAction::Load && currentLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
       loadAction = LoadAction::DontCare;
     }
-    auto oldLayout = (loadAction == LoadAction::Load) ? vulkanTexture->currentLayout()
-                                                      : VK_IMAGE_LAYOUT_UNDEFINED;
-    TransitionImageLayout(commandBuffer, vulkanTexture->vulkanImage(), oldLayout,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
+    std::optional<VkImageLayout> initialLayout;
+    if (ca.loadAction == LoadAction::Load) {
+      initialLayout = currentLayout;
+    }
+    transitions.push_back({vulkanTexture, initialLayout, VK_IMAGE_ASPECT_COLOR_BIT});
 
     VkAttachmentDescription attachment = {};
     attachment.format = vulkanTexture->vulkanFormat();
@@ -113,8 +115,6 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     attachment.storeOp = ToVkStoreOp(ca.storeAction);
     attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     attachment.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-    vulkanTexture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
 
     colorRefs.push_back(
         {static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
@@ -135,11 +135,7 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       }
       hasResolve = true;
       auto resolveVulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.resolveTexture);
-      encoder->retainTexture(resolveVulkanTexture);
-
-      TransitionImageLayout(commandBuffer, resolveVulkanTexture->vulkanImage(),
-                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                            VK_IMAGE_ASPECT_COLOR_BIT);
+      transitions.push_back({resolveVulkanTexture, std::nullopt, VK_IMAGE_ASPECT_COLOR_BIT});
 
       VkAttachmentDescription resolveAttachment = {};
       resolveAttachment.format = resolveVulkanTexture->vulkanFormat();
@@ -148,8 +144,6 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       resolveAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
       resolveAttachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
       resolveAttachment.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-      resolveVulkanTexture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
 
       resolveRefs.push_back(
           {static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
@@ -169,11 +163,8 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
   if (hasDepth) {
     auto dsTexture =
         std::static_pointer_cast<VulkanTexture>(passDescriptor.depthStencilAttachment.texture);
-    encoder->retainTexture(dsTexture);
-
-    TransitionImageLayout(commandBuffer, dsTexture->vulkanImage(), dsTexture->currentLayout(),
-                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
+    transitions.push_back({dsTexture, encoder->textureLayout(*dsTexture),
+                           VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT});
 
     VkAttachmentDescription depthAttachment = {};
     depthAttachment.format = dsTexture->vulkanFormat();
@@ -185,7 +176,6 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     depthAttachment.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     depthAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-    dsTexture->setCurrentLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     depthRef = {static_cast<uint32_t>(attachments.size()),
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     attachments.push_back(depthAttachment);
@@ -255,6 +245,17 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     vkDestroyRenderPass(device, renderPass, nullptr);
     renderPass = VK_NULL_HANDLE;
     return;
+  }
+
+  for (size_t index = 0; index < transitions.size(); index++) {
+    const auto& transition = transitions[index];
+    const auto& attachment = attachments[index];
+    encoder->retainTexture(transition.texture);
+    TransitionImageLayout(commandBuffer, transition.texture->vulkanImage(),
+                          transition.initialLayout.value_or(VK_IMAGE_LAYOUT_UNDEFINED),
+                          attachment.initialLayout, transition.aspectMask);
+    encoder->setTextureLayout(*transition.texture, transition.initialLayout,
+                              attachment.finalLayout);
   }
 
   VkRenderPassBeginInfo beginInfo = {};

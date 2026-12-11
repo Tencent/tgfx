@@ -202,8 +202,9 @@ TGFX_TEST(MetalWindowTest, CommandEncoderCreationFailureDropsBatches) {
   queue->commandQueue = nativeQueue;
 
   EXPECT_TRUE(queue->pendingDrawables.empty());
-  EXPECT_EQ(queue->pendingWaitSemaphore, nullptr);
+  EXPECT_TRUE(queue->pendingWaitSemaphores.empty());
   EXPECT_EQ(queue->pendingSignalSemaphore, nullptr);
+  EXPECT_TRUE(SurfaceProxy(surface.get())->getMetalDrawable() == nil);
   EXPECT_EQ(context->getDrawingBuffer(first.get()), nullptr);
   EXPECT_EQ(readback->status(context), ReadbackStatus::Failed);
   EXPECT_EQ(readback->getGPUBuffer(context), nullptr);
@@ -211,6 +212,37 @@ TGFX_TEST(MetalWindowTest, CommandEncoderCreationFailureDropsBatches) {
   context->submit(std::move(recovery), true);
   EXPECT_TRUE(ReadbackMatches(context, recoveryReadback.get(), Color::Green()));
   EXPECT_TRUE(SurfaceProxy(surface.get())->getMetalDrawable() == nil);
+}
+
+TGFX_TEST(MetalWindowTest, FailedSnapshotOnlyBatchDiscardsDrawable) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  auto window =
+      MetalWindow::MakeFrom(MakeTestLayer(gpu->device(), 16, 16), nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  ASSERT_TRUE(surface != nullptr);
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  auto proxy = SurfaceProxy(surface.get());
+  ASSERT_TRUE(proxy->getRenderTarget() != nullptr);
+  auto snapshot = surface->makeImageSnapshot();
+  ASSERT_TRUE(snapshot != nullptr);
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
+  auto drawingBuffer = context->getDrawingBuffer(recording.get());
+  ASSERT_TRUE(drawingBuffer != nullptr);
+  EXPECT_TRUE(drawingBuffer->presentables.empty());
+  ASSERT_EQ(drawingBuffer->windowUsages.size(), 1u);
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  auto submitted = context->submit(std::move(recording));
+  queue->commandQueue = nativeQueue;
+  EXPECT_FALSE(submitted);
+  EXPECT_TRUE(proxy->getMetalDrawable() == nil);
 }
 
 /**

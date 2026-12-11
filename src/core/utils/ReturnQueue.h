@@ -45,6 +45,13 @@ class ReturnQueue {
   std::shared_ptr<ReturnNode> makeShared(ReturnNode* node);
 
   /**
+   * Takes ownership of an unreferenced node for later deletion.
+   */
+  void enqueue(ReturnNode* node) {
+    queue.enqueue(node);
+  }
+
+  /**
    * Attempts to dequeue a ReturnNode from the queue. Returns nullptr if the queue is empty.
    */
   ReturnNode* dequeue() {
