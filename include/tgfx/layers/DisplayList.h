@@ -407,8 +407,6 @@ class DisplayList {
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
   int treeLevelCount = 0;
-  // Raster scales of up to four earlier zoom scales whose grid tiles may be displayed as fallbacks.
-  std::vector<float> staleGridScales = {};
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
@@ -443,8 +441,6 @@ class DisplayList {
                              std::vector<DrawTask>* tileTasks);
 
   void invalidateBlankTiles(const std::vector<Rect>& dirtyRegions);
-
-  void trackStaleGridScales();
 
   void recycleCurrentTileTasks(const std::vector<DrawTask>& tileTasks);
 
