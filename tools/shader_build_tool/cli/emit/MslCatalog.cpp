@@ -31,9 +31,10 @@
 namespace tgfx {
 
 // The array wrapper MSLPrinter declares every array uniform with. The translator only emits it
-// beside a function that takes an array parameter, so the support entry must not depend on such a
-// function existing: the entry always starts with this text, and a translated copy of the same
-// block is skipped by the duplicate check.
+// beside a function that takes an array parameter, so the support text cannot depend on such a
+// function existing: it always carries this block, and a translated copy of the same block is
+// skipped by the duplicate check. The assembling printer pulls the entry only for a stage whose
+// uniform block declares an array, which is the one place the wrapper is referenced.
 const char* const SPV_UNSAFE_ARRAY_BLOCK = R"MSL(template<typename T, size_t Num>
 struct spvUnsafeArray
 {
@@ -70,17 +71,15 @@ struct spvUnsafeArray
 
 bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
                      std::map<std::string, std::string>* mslByName, std::set<std::string>* skipped,
-                     std::string* support, std::string* error) {
+                     std::string* arraySupport, std::string* helperSupport,
+                     std::set<std::string>* helperUsers, std::string* error) {
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
   }
-  std::set<std::string> supportSeen = {};
-  if (support->empty()) {
-    *support += SPV_UNSAFE_ARRAY_BLOCK;
-    *support += '\n';
-    supportSeen.insert(SPV_UNSAFE_ARRAY_BLOCK);
-  }
+  std::set<std::string> helperSeen = {SPV_UNSAFE_ARRAY_BLOCK};
+  *arraySupport += SPV_UNSAFE_ARRAY_BLOCK;
+  *arraySupport += '\n';
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
     if (TakesOpenGLOnlySampler(entry)) {
@@ -116,21 +115,38 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
       return false;
     }
     bool found = false;
+    bool needsHelpers = false;
     for (const auto& block : blocks) {
       const std::string name = BlockName(block);
       if (catalogNames.find(name) == catalogNames.end()) {
-        // A helper the translator emitted for this function alone: the support text carries it
-        // once, and the set compares whole blocks so one block cannot hide inside another.
-        if (supportSeen.insert(block).second) {
-          *support += block;
-          *support += '\n';
+        // A helper the translator emitted for this function alone: the helper support carries it
+        // once, and the set compares whole blocks so one block cannot hide inside another. The
+        // function that produced one cannot compile without it, so it joins helperUsers and the
+        // bundle records the dependency on the helper entry.
+        needsHelpers = true;
+        if (helperSeen.insert(block).second) {
+          *helperSupport += block;
+          *helperSupport += '\n';
         }
         continue;
+      }
+      if (block.find("spvUnsafeArray") != std::string::npos) {
+        // The wrapper has to precede the struct that declares it, while a requires edge lands
+        // behind that struct, so a function that references it cannot ride the printer's
+        // uniform-block test. No catalog function takes an array parameter today; one that starts
+        // to needs an entry of its own rather than this shared one.
+        *error = "MSL section, " + entry.name +
+                 ": the translation references the array wrapper, which the assembling printer "
+                 "pulls only for a uniform block that declares an array";
+        return false;
       }
       if (name == entry.name) {
         found = true;
       }
       mslByName->emplace(name, block);
+    }
+    if (needsHelpers) {
+      helperUsers->insert(entry.name);
     }
     if (!found) {
       *error = "MSL section, " + entry.name + ": the translated module lost the function";

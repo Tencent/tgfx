@@ -75,11 +75,14 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   if (withMSL) {
     std::map<std::string, std::string> mslByName = {};
     std::set<std::string> mslSkipped = {};
-    std::string support = {};
-    if (!BuildCatalogMsl(entries, compiler, &mslByName, &mslSkipped, &support, error)) {
+    std::string arraySupport = {};
+    std::string helperSupport = {};
+    std::set<std::string> helperUsers = {};
+    if (!BuildCatalogMsl(entries, compiler, &mslByName, &mslSkipped, &arraySupport, &helperSupport,
+                         &helperUsers, error)) {
       return false;
     }
-    msl.entries.reserve(sorted.size() + 2);
+    msl.entries.reserve(sorted.size() + 3);
     for (const CatalogEntry* entry : sorted) {
       if (mslSkipped.count(entry->name) != 0) {
         continue;
@@ -89,19 +92,32 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
         *error = "MSL section: '" + entry->name + "' was never translated";
         return false;
       }
-      if (!AppendLibraryEntry(&msl, entry->name, found->second, RequiresOf(*entry), error)) {
+      // A function whose translation emitted a helper cannot compile without it, so its entry
+      // records the dependency and the assembling shader pulls the helper ahead of the function.
+      std::string requires = RequiresOf(*entry);
+      if (helperUsers.count(entry->name) != 0) {
+        requires += requires.empty() ? "" : ",";
+        requires += "__msl_helpers__";
+      }
+      if (!AppendLibraryEntry(&msl, entry->name, found->second, requires, error)) {
         return false;
       }
     }
-    // The support types the translator emitted travel once, under a name no catalog function can
-    // claim; the assembling shader appends them ahead of the functions.
+    // The support types the translator emitted travel once, under names no catalog function can
+    // claim. The array wrapper has to precede the struct that declares an array uniform, so the
+    // assembling printer pulls it on that test; the per-function helpers ride the requires edge
+    // above and land ahead of the functions that need them.
     const auto samplerEntry = mslByName.find("__msl_samplers__");
     if (samplerEntry != mslByName.end() && !samplerEntry->second.empty()) {
       if (!AppendLibraryEntry(&msl, "__msl_samplers__", samplerEntry->second, "", error)) {
         return false;
       }
     }
-    if (!AppendLibraryEntry(&msl, "__msl_support__", support, "", error)) {
+    if (!AppendLibraryEntry(&msl, "__msl_array_support__", arraySupport, "", error)) {
+      return false;
+    }
+    if (!helperSupport.empty() &&
+        !AppendLibraryEntry(&msl, "__msl_helpers__", helperSupport, "", error)) {
       return false;
     }
   }

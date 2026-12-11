@@ -29,10 +29,15 @@ namespace tgfx {
 class StageCompiler;
 
 /// Translates every catalog function to MSL and keys the result by name: each function body stands
-/// alone so the runtime assembles a shader the same way it assembles GLSL, and the support types the
-/// translator emitted land in one shared prelude entry.
+/// alone so the runtime assembles a shader the same way it assembles GLSL. The support text splits
+/// in two, because the two halves answer different questions. arraySupport is the array wrapper
+/// type: only a stage whose uniform block declares an array can reference it, so the assembling
+/// printer pulls it on that test. helperSupport is the per-function helpers the translator emitted
+/// (the GLSL mod() is the one that occurs): a function whose translation produced one cannot
+/// compile without it, so helperUsers names those functions and the bundle records the dependency.
 bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
                      std::map<std::string, std::string>* mslByName, std::set<std::string>* skipped,
-                     std::string* support, std::string* error);
+                     std::string* arraySupport, std::string* helperSupport,
+                     std::set<std::string>* helperUsers, std::string* error);
 
 }  // namespace tgfx

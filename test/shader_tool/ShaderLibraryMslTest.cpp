@@ -123,7 +123,10 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTextureSampleRect").empty());
   EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRect").empty());
   EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRectUniform").empty());
-  EXPECT_FALSE(SourceOf(data, sections[1], "__msl_support__").empty());
+  // The support text splits in two: the array wrapper the printer pulls on its uniform-block test,
+  // and the per-function helpers the functions that need them require.
+  EXPECT_FALSE(SourceOf(data, sections[1], "__msl_array_support__").empty());
+  EXPECT_FALSE(SourceOf(data, sections[1], "__msl_helpers__").empty());
 
   const auto uniformBlend = SourceOf(data, sections[1], "tgfxTiledRepeatBlendUniform");
   ASSERT_FALSE(uniformBlend.empty());
@@ -171,7 +174,8 @@ TEST(ShaderLibraryMslTest, WritesOnlyTheRequestedMslSection) {
   const auto sections = SectionsOf(data);
   ASSERT_EQ(sections.size(), 1u);
   EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::MSL));
-  EXPECT_FALSE(SourceOf(data, sections[0], "__msl_support__").empty());
+  EXPECT_FALSE(SourceOf(data, sections[0], "__msl_array_support__").empty());
+  EXPECT_FALSE(SourceOf(data, sections[0], "__msl_helpers__").empty());
 }
 
 TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
@@ -224,14 +228,17 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   ASSERT_FALSE(data.empty());
   const auto sections = SectionsOf(data);
   ASSERT_EQ(sections.size(), 2u);
-  const std::string support = SourceOf(data, sections[1], "__msl_support__");
-  EXPECT_EQ(support.find("main0"), std::string::npos);
-  EXPECT_EQ(support.find("#include"), std::string::npos);
+  for (const auto* name : {"__msl_array_support__", "__msl_helpers__"}) {
+    const std::string support = SourceOf(data, sections[1], name);
+    ASSERT_FALSE(support.empty());
+    EXPECT_EQ(support.find("main0"), std::string::npos);
+    EXPECT_EQ(support.find("#include"), std::string::npos);
+  }
 }
 
 // Each translated helper travels once: the dedupe compares whole blocks, so a block that happens
 // to sit inside another cannot hide it. The unsafe-array prelude is the visible case -- it opens
-// the support text and must never appear twice.
+// the array support text and must never appear twice.
 TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
   ScratchDir scratch("library_msl_dedupe");
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
@@ -245,7 +252,7 @@ TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
   ASSERT_FALSE(data.empty());
   const auto sections = SectionsOf(data);
   ASSERT_EQ(sections.size(), 2u);
-  const std::string support = SourceOf(data, sections[1], "__msl_support__");
+  const std::string support = SourceOf(data, sections[1], "__msl_array_support__");
   ASSERT_FALSE(support.empty());
   const std::string preludeHead = "template<typename T, size_t Num>";
   const auto first = support.find(preludeHead);

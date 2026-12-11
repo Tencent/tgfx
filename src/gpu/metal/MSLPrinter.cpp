@@ -115,6 +115,18 @@ void AppendSamplerParameters(std::string* out, const std::vector<SamplerIR>& sam
   }
 }
 
+/// Whether any uniform declares an array, which is the one place the translator's array wrapper
+/// type is referenced: the wrapper is spelled for the uniform block's member, and a stage without
+/// an array member never names it.
+bool AnyUniformIsArray(const std::vector<UniformIR>& uniforms) {
+  for (const auto& uniform : uniforms) {
+    if (uniform.count > 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 const TextDialect& MSLPrinter::Dialect() {
@@ -133,18 +145,22 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   std::string out = {};
   out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
   out.append("#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\n");
-  // The translator leaves a few GLSL builtins untouched (mod is the common one) and emits the
-  // array wrapper type beside the functions; the support entry carries that type for every
-  // assembled shader, ahead of the structs that use it.
+  // The array wrapper the translator emits for an array uniform has to precede the struct that
+  // declares it, so this stage pulls it here and only when its uniform block declares one. The
+  // per-function helpers the translator emitted (the GLSL mod() is the one that occurs) arrive
+  // through the requires edge the bundle records on each function that needs one, which places
+  // them ahead of that function rather than ahead of every struct.
   std::set<std::string> emitted = {};
-  std::string supportText = {};
-  if (!ShaderLibraryBundle::Get().appendFunction(kLanguage, "__msl_support__", &emitted,
-                                                 &supportText)) {
-    // The support types (the array wrapper, the untouched builtins) precede every struct that uses
-    // them; a missing entry would surface as a driver error inside the generated text.
-    return {};
+  if (AnyUniformIsArray(uniforms)) {
+    std::string arraySupport = {};
+    if (!ShaderLibraryBundle::Get().appendFunction(kLanguage, "__msl_array_support__", &emitted,
+                                                   &arraySupport)) {
+      // The wrapper precedes every struct that declares an array uniform; a missing entry would
+      // surface as a driver error inside the generated text.
+      return {};
+    }
+    StageText::AppendSection(&out, arraySupport);
   }
-  StageText::AppendSection(&out, supportText);
   StageText::AppendUniformBlock(&out, dialect, blockName, 0, uniforms);
   if (isVertex) {
     if (!declarations.attributes.empty()) {
