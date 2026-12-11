@@ -19,7 +19,6 @@
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/processors/ChildCoordTransform.h"
-#include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
 
@@ -79,45 +78,9 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const int32_t refractionPacked = (field == GlassUDFField::Refraction && inputIsPacked) ? 1 : 0;
   const int32_t edgeLight = field == GlassUDFField::EdgeLight ? 1 : 0;
 
-  // A source the shared kernel can describe keeps the direct path: one sampler, no nested child, and
-  // a plain or tiled read whose every pass the kernel carries. Its read swizzle travels as one mode
-  // constant, so alpha-only and channel-swizzled formats keep the child effect's meaning.
-  const auto sampler = ctx.childSamplerHandle(0, 0);
-  const bool singleSampler = sampler.isValid() && !ctx.childSamplerHandle(0, 1).isValid();
-  if (child->numChildProcessors() == 0 && singleSampler) {
-    auto childScope = ctx.processorScope(child);
-    FragmentProcessor::TiledReadDescription tiled = {};
-    if (child->describeTiledRead(ctx, sampler, &tiled)) {
-      const bool plainRead = tiled.plainRead;
-      const auto one = ctx.constant(1.0f);
-      const auto one2 = ctx.splat<Float2>(one);
-      const auto zero4 = ctx.zero();
-      // Only the uniforms the sampling mode uses are registered (a clamp-to-border read registers no
-      // subset, a repeat read no clamp); the kernel leaves the unused slots alone, so they carry
-      // zeros. A plain read registers none of them.
-      const auto subsetValue = tiled.subset.valid() ? tiled.subset : zero4;
-      const auto clampValue = tiled.clamp.valid() ? tiled.clamp : zero4;
-      const auto dimensionValue = tiled.dimensions.valid() ? tiled.dimensions : one2;
-      // The two passes the kernel runs per merged tap: the seam blend for the linear repeat modes
-      // and the border pass for the linear border modes only.
-      const int32_t seamBlend = tiled.seamBlend ? 1 : 0;
-      const int32_t borderPass = tiled.borderPass ? 1 : 0;
-      const auto result = GlassUDFTentBlurOp::Emit(
-          ctx, ctx.samplerOf(sampler), texCoord, radiusValue, stepValue, maxRadiusInt,
-          refractionPacked, edgeLight, plainRead ? 0 : 1, static_cast<int32_t>(tiled.shaderModeX),
-          static_cast<int32_t>(tiled.shaderModeY), subsetValue, clampValue, dimensionValue,
-          seamBlend, borderPass, ctx.samplerReadSwizzleMode(sampler));
-      if (!result.valid()) {
-        ctx.fail("the UDF tent blur call could not be recorded");
-      }
-      return result;
-    }
-  }
-
-  // Every other source keeps the retired text route's contract: emit the child once per positive
-  // tent tap so its own sampling, nested processors and input semantics apply unchanged. The loop
-  // runs to maxRadius and leaves early once the tap weight reaches zero, the retired text route's
-  // weight<=0 break.
+  // The source is emitted once per positive tent tap, so its own sampling, nested processors and
+  // input semantics apply unchanged. The loop runs to maxRadius and leaves early once the tap
+  // weight reaches zero, the retired text route's weight<=0 break.
   const auto zero = ctx.constant(0.0f);
   const auto one = ctx.constant(1.0f);
   auto sum = ctx.namedLocal<Float1>("glassUDFTentSum", zero);
