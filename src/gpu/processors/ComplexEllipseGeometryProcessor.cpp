@@ -17,8 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ComplexEllipseGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
+
 ComplexEllipseGeometryProcessor::ComplexEllipseGeometryProcessor(int width, int height, bool stroke,
                                                                  std::optional<PMColor> commonColor)
     : GeometryProcessor(ClassID()), width(width), height(height), stroke(stroke),
@@ -33,7 +36,8 @@ ComplexEllipseGeometryProcessor::ComplexEllipseGeometryProcessor(int width, int 
   if (stroke) {
     inStrokeWidth = {"inStrokeWidth", VertexFormat::Float2};
   }
-  this->setVertexAttributes(&inPosition, 6);
+  this->setVertexAttributes(
+      {&inPosition, &inColor, &inEllipseOffset, &inEllipseRadii, &inEdgeDist, &inStrokeWidth});
 }
 
 void ComplexEllipseGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
@@ -41,4 +45,48 @@ void ComplexEllipseGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) 
   flags |= commonColor.has_value() ? 2 : 0;
   bytesKey->write(flags);
 }
+
+PlacementPtr<ComplexEllipseGeometryProcessor> ComplexEllipseGeometryProcessor::Make(
+    BlockAllocator* allocator, int width, int height, bool stroke,
+    std::optional<PMColor> commonColor) {
+  return allocator->make<ComplexEllipseGeometryProcessor>(width, height, stroke, commonColor);
+}
+
+GeometryProcessor::Result ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
+  auto& ctx = args.ctx;
+
+  auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
+  auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", ShaderVar(inEllipseRadii));
+  auto edgeDist = ctx.varying<Float2>("EdgeDist", ShaderVar(inEdgeDist));
+  auto strokeWidth =
+      stroke ? ctx.varying<Float2>("StrokeWidth", ShaderVar(inStrokeWidth)) : Value<Float2>();
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
+
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
+  emitPositionIR(args, ShaderVar(inPosition));
+  ctx.toFragment();
+  result.color = color;
+  // The text route declares the stroke-width varying and emits the inner-curve math only for
+  // strokes, so each form is its own operator and a fill never reads the width.
+  result.coverage = args.ctx.splatCoverage(
+      stroke ? ComplexEllipseCoverageStrokeOp::Emit(ctx, ellipseOffsets, ellipseRadii, edgeDist,
+                                                    strokeWidth)
+             : ComplexEllipseCoverageFillOp::Emit(ctx, ellipseOffsets, ellipseRadii, edgeDist));
+
+  return result;
+}
+
+void ComplexEllipseGeometryProcessor::setData(UniformData* vertexUniformData,
+                                              UniformData* fragmentUniformData,
+                                              FPCoordTransformIter* transformIter) const {
+  setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
+  if (commonColor.has_value()) {
+    FFragmentParameters params = {};
+    params.Color = {commonColor->red, commonColor->green, commonColor->blue, commonColor->alpha};
+    params.upload(fragmentUniformData);
+  }
+}
+
 }  // namespace tgfx

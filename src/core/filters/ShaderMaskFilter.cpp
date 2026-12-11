@@ -22,6 +22,7 @@
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
+
 std::shared_ptr<MaskFilter> MaskFilter::MakeShader(std::shared_ptr<Shader> shader, bool inverted) {
   if (shader == nullptr) {
     return nullptr;

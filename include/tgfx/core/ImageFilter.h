@@ -118,8 +118,9 @@ class ImageFilter {
 
   /**
    * Creates a filter that applies the given RuntimeEffect object to the input image. The shader
-   * code of the RuntimeEffect must be written in GLSL with OpenGL ES 3.0 syntax. See RuntimeEffect
-   * for details.
+   * code of the RuntimeEffect must be written in the native format of the backend that executes
+   * it; tgfx does not translate shader code between formats at runtime. See RuntimeEffect for
+   * details.
    */
   static std::shared_ptr<ImageFilter> Runtime(std::shared_ptr<RuntimeEffect> effect);
 

@@ -23,6 +23,7 @@
 namespace tgfx {
 class RadialGradientLayout : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
   static PlacementPtr<RadialGradientLayout> Make(BlockAllocator* allocator, Matrix matrix);
 
   std::string name() const override {
@@ -31,11 +32,11 @@ class RadialGradientLayout : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
-
   explicit RadialGradientLayout(Matrix matrix);
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
-
   CoordTransform coordTransform;
+
+ public:
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

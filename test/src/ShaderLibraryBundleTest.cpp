@@ -1,0 +1,389 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <set>
+#include <string>
+#include <vector>
+#ifdef TGFX_USE_ZLIB
+#include "zlib.h"
+#endif
+#include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
+#include "gtest/gtest.h"
+
+namespace tgfx {
+namespace {
+
+#ifndef TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES
+#define TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES "glsl"
+#endif
+
+ShaderLibraryLanguage LanguageFromName(const std::string& name) {
+  if (name == "glsl") {
+    return ShaderLibraryLanguage::GLSL;
+  }
+  if (name == "msl") {
+    return ShaderLibraryLanguage::MSL;
+  }
+  if (name == "hlsl") {
+    return ShaderLibraryLanguage::HLSL;
+  }
+  if (name == "wgsl") {
+    return ShaderLibraryLanguage::WGSL;
+  }
+  return ShaderLibraryLanguage::SPIRV;
+}
+
+std::vector<ShaderLibraryLanguage> ExpectedBundleLanguages() {
+  std::vector<ShaderLibraryLanguage> languages = {};
+  std::string names = TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES;
+  size_t start = 0;
+  while (start <= names.size()) {
+    const auto comma = names.find(',', start);
+    const auto end = comma == std::string::npos ? names.size() : comma;
+    languages.push_back(LanguageFromName(names.substr(start, end - start)));
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  return languages;
+}
+
+}  // namespace
+
+TEST(ShaderLibraryBundleTest, EmbeddedBundleCarriesExactlyTheRequestedSections) {
+  const auto& bundle = ShaderLibraryBundle::Get();
+  ASSERT_TRUE(bundle.valid());
+  const auto expected = ExpectedBundleLanguages();
+  ASSERT_FALSE(expected.empty());
+  const ShaderLibraryLanguage allLanguages[] = {
+      ShaderLibraryLanguage::GLSL, ShaderLibraryLanguage::MSL, ShaderLibraryLanguage::HLSL,
+      ShaderLibraryLanguage::WGSL, ShaderLibraryLanguage::SPIRV};
+  for (const auto language : allLanguages) {
+    const bool requested = std::find(expected.begin(), expected.end(), language) != expected.end();
+    EXPECT_EQ(bundle.hasLanguage(language), requested)
+        << "language: " << static_cast<int>(language);
+    if (requested) {
+      EXPECT_GT(bundle.functionCount(language), 0u);
+    }
+  }
+}
+
+TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
+  const auto expected = ExpectedBundleLanguages();
+  ASSERT_FALSE(expected.empty());
+  const auto language = expected.front();
+  if (language == ShaderLibraryLanguage::SPIRV) {
+    const auto module = ShaderLibraryBundle::Get().findOperatorModule(OperatorID::Luma);
+    ASSERT_NE(module.data, nullptr);
+    EXPECT_GT(module.size, 0u);
+    EXPECT_EQ(module.size % sizeof(uint32_t), 0u);
+    return;
+  }
+  std::set<std::string> emitted = {};
+  std::string text = {};
+  ASSERT_TRUE(
+      ShaderLibraryBundle::Get().appendFunction(language, "tgfxApplyLuma", &emitted, &text));
+  EXPECT_FALSE(text.empty());
+  EXPECT_NE(text.find("tgfxApplyLuma"), std::string::npos);
+}
+
+// The bundle stores every function body with a trailing newline, and the sampler-name list is one
+// such body. A name that keeps the newline never matches the call site it has to rename, so the
+// lookup would silently miss the last entry.
+TEST(ShaderLibraryBundleTest, MSLSamplerNamesCarryNoWhitespace) {
+  const auto& names = MSLImplCallNames();
+  if (!ShaderLibraryBundle::Get().hasLanguage(ShaderLibraryLanguage::MSL)) {
+    EXPECT_TRUE(names.empty());
+    return;
+  }
+  ASSERT_FALSE(names.empty());
+  for (const auto& [name, impl] : names) {
+    EXPECT_EQ(name.find_first_of(" \t\r\n"), std::string::npos) << "name: '" << name << "'";
+    EXPECT_EQ(name.find_last_not_of(" \t\r\n"), name.size() - 1) << "name: '" << name << "'";
+    EXPECT_EQ(impl, name + "Impl");
+  }
+}
+
+TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {
+  const auto expected = ExpectedBundleLanguages();
+  ASSERT_FALSE(expected.empty());
+  std::set<std::string> emitted = {};
+  std::string text = {};
+  EXPECT_FALSE(ShaderLibraryBundle::Get().appendFunction(
+      expected.front(), "thisFunctionDoesNotExist", &emitted, &text));
+}
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+// The loader's failure branches are only reachable through the private constructor. The test build
+// enables -fno-access-control (non-MSVC), so the cases below construct bundles directly; MSVC
+// builds without the flag skip this block, as the other private-access tests do.
+
+namespace {
+
+void PutU32(std::vector<uint32_t>* words, size_t byteOffset, uint32_t value) {
+  std::memcpy(reinterpret_cast<uint8_t*>(words->data()) + byteOffset, &value, sizeof(value));
+}
+
+// Builds a bundle the loader accepts, so each case can break exactly one property. The pool holds
+// "fn\0" (the name), "\0" (no requires) and the source bytes; the digest covers the whole range
+// with its own field left out, the same rule the loader applies.
+std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t sourceOffset,
+                                 uint32_t sourceSize = 4,
+                                 const char* magic = SHADER_LIBRARY_BUNDLE_MAGIC,
+                                 uint32_t version = SHADER_LIBRARY_BUNDLE_VERSION,
+                                 bool mismatchLanguageMask = false) {
+  constexpr uint32_t kPoolOffset = SHADER_LIBRARY_BUNDLE_HEADER_SIZE +
+                                   SHADER_LIBRARY_BUNDLE_SECTION_SIZE +
+                                   SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
+  constexpr uint32_t kPoolSize = 8;
+  constexpr size_t kTotalBytes = kPoolOffset + kPoolSize;
+  std::vector<uint32_t> words(kTotalBytes / sizeof(uint32_t), 0);
+  auto* bytes = reinterpret_cast<uint8_t*>(words.data());
+  std::memcpy(bytes, magic, 8);
+  PutU32(&words, 8, version);
+  PutU32(&words, 12, SHADER_LIBRARY_BUNDLE_HEADER_SIZE);
+  PutU32(&words, 16, 1);
+  PutU32(&words, 20, ShaderLibraryLanguageMask(language) ^ (mismatchLanguageMask ? 2u : 0u));
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 0, static_cast<uint32_t>(language));
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 4, 1);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 8,
+         SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 12, kPoolOffset);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 16, kPoolSize);
+  std::memcpy(bytes + kPoolOffset, "fn", 2);
+  PutU32(&words, kPoolOffset + 4, 0x07230203u);
+  constexpr uint32_t kEntryOffset =
+      SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
+  PutU32(&words, kEntryOffset + 0, 0);
+  PutU32(&words, kEntryOffset + 4, sourceOffset);
+  PutU32(&words, kEntryOffset + 8, sourceSize);
+  PutU32(&words, kEntryOffset + 12, 3);
+  uint64_t digest = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS;
+  const size_t digestEnd = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET + SHADER_LIBRARY_BUNDLE_DIGEST_SIZE;
+  for (size_t index = 0; index < kTotalBytes; ++index) {
+    if (index >= SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET && index < digestEnd) {
+      continue;
+    }
+    digest ^= static_cast<uint64_t>(bytes[index]);
+    digest *= SHADER_LIBRARY_BUNDLE_DIGEST_PRIME;
+  }
+  std::memcpy(bytes + SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET, &digest, 8);
+  return words;
+}
+
+ShaderLibraryBundle MakeFromWords(const std::vector<uint32_t>& words) {
+  return ShaderLibraryBundle(reinterpret_cast<const uint8_t*>(words.data()),
+                             words.size() * sizeof(uint32_t));
+}
+
+std::vector<uint8_t> BytesOf(const std::vector<uint32_t>& words) {
+  std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
+  std::memcpy(bytes.data(), words.data(), bytes.size());
+  return bytes;
+}
+
+void PutU32Bytes(std::vector<uint8_t>* bytes, size_t offset, uint32_t value) {
+  for (size_t index = 0; index < sizeof(uint32_t); ++index) {
+    (*bytes)[offset + index] = static_cast<uint8_t>((value >> (index * 8)) & 0xFFu);
+  }
+}
+
+std::vector<uint8_t> MakeContainer(const std::vector<uint8_t>& payload, uint32_t compression,
+                                   size_t uncompressedSize,
+                                   uint32_t version = SHADER_LIBRARY_CONTAINER_VERSION) {
+  std::vector<uint8_t> container(SHADER_LIBRARY_CONTAINER_HEADER_SIZE + payload.size());
+  std::memcpy(container.data(), SHADER_LIBRARY_CONTAINER_MAGIC,
+              sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1);
+  PutU32Bytes(&container, 8, version);
+  PutU32Bytes(&container, 12, compression);
+  PutU32Bytes(&container, 16, static_cast<uint32_t>(payload.size()));
+  PutU32Bytes(&container, 20, static_cast<uint32_t>(uncompressedSize));
+  std::memcpy(container.data() + SHADER_LIBRARY_CONTAINER_HEADER_SIZE, payload.data(),
+              payload.size());
+  return container;
+}
+
+ShaderLibraryBundle MakeFromContainer(const std::vector<uint8_t>& container) {
+  return ShaderLibraryBundle(container.data(), container.size(), true);
+}
+
+#ifdef TGFX_USE_ZLIB
+std::vector<uint8_t> MakeZlibContainer(const std::vector<uint8_t>& inner) {
+  uLongf compressedSize = compressBound(static_cast<uLong>(inner.size()));
+  std::vector<uint8_t> payload(static_cast<size_t>(compressedSize));
+  EXPECT_EQ(compress2(payload.data(), &compressedSize, inner.data(),
+                      static_cast<uLong>(inner.size()), Z_BEST_COMPRESSION),
+            Z_OK);
+  payload.resize(static_cast<size_t>(compressedSize));
+  return MakeContainer(payload, static_cast<uint32_t>(ShaderLibraryCompression::Zlib),
+                       static_cast<uint32_t>(inner.size()));
+}
+#endif
+
+}  // namespace
+
+TEST(ShaderLibraryBundleTest, RequiresTheOuterContainerForEmbeddedData) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = ShaderLibraryBundle(inner.data(), inner.size(), true);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::BadMagic);
+}
+
+TEST(ShaderLibraryBundleTest, AcceptsARawContainer) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(
+      MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size()));
+  ASSERT_EQ(bundle.status(), ShaderLibraryBundle::Status::Valid)
+      << static_cast<int>(bundle.status());
+  EXPECT_TRUE(bundle.hasLanguage(ShaderLibraryLanguage::GLSL));
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAContainerVersionThisBuildCannotRead) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(
+      MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size(), 7));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::VersionMismatch);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsATruncatedContainerHeader) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  auto container =
+      MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size());
+  container.resize(SHADER_LIBRARY_CONTAINER_HEADER_SIZE - 1);
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::Truncated);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAnUnknownContainerCompression) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(MakeContainer(inner, 7, inner.size()));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionUnsupported);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAnOversizedUncompressedPayload) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle =
+      MakeFromContainer(MakeContainer(inner, static_cast<uint32_t>(ShaderLibraryCompression::None),
+                                      SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE + 1));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::UncompressedSizeTooLarge);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsARawContainerWhoseSizesDisagree) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(MakeContainer(
+      inner, static_cast<uint32_t>(ShaderLibraryCompression::None), inner.size() + 4));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::Truncated);
+}
+
+#ifdef TGFX_USE_ZLIB
+TEST(ShaderLibraryBundleTest, AcceptsAZlibContainer) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const auto bundle = MakeFromContainer(MakeZlibContainer(inner));
+  ASSERT_EQ(bundle.status(), ShaderLibraryBundle::Status::Valid)
+      << static_cast<int>(bundle.status());
+  EXPECT_TRUE(bundle.hasLanguage(ShaderLibraryLanguage::GLSL));
+}
+
+TEST(ShaderLibraryBundleTest, RejectsACorruptZlibPayload) {
+  auto container = MakeZlibContainer(BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4)));
+  container.back() ^= 0xFFu;
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionFailed);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsTrailingBytesAfterTheZlibStream) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  auto container = MakeZlibContainer(inner);
+  container.push_back(0);
+  PutU32Bytes(&container, 16,
+              static_cast<uint32_t>(container.size() - SHADER_LIBRARY_CONTAINER_HEADER_SIZE));
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionFailed);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAZlibPayloadThatInflatesToAnotherSize) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  auto container = MakeZlibContainer(inner);
+  PutU32Bytes(&container, 20, static_cast<uint32_t>(inner.size() + 4));
+  const auto bundle = MakeFromContainer(container);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionFailed);
+}
+#else
+TEST(ShaderLibraryBundleTest, RejectsZlibWhenThisBuildCannotDecodeIt) {
+  const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
+  const std::vector<uint8_t> payload = {0x78, 0x9c};
+  const auto bundle = MakeFromContainer(
+      MakeContainer(payload, static_cast<uint32_t>(ShaderLibraryCompression::Zlib), inner.size()));
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::CompressionUnsupported);
+}
+#endif
+
+TEST(ShaderLibraryBundleTest, RejectsABadMagic) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, "NOTTGFXS");
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::BadMagic);
+  EXPECT_FALSE(bundle.valid());
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAVersionThisBuildCannotRead) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, SHADER_LIBRARY_BUNDLE_MAGIC, 1);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::VersionMismatch);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsATruncatedHeader) {
+  const std::vector<uint32_t> words((SHADER_LIBRARY_BUNDLE_HEADER_SIZE / sizeof(uint32_t)) - 1, 0);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::Truncated);
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAHeaderMaskThatDisagreesWithItsSections) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, SHADER_LIBRARY_BUNDLE_MAGIC,
+                                SHADER_LIBRARY_BUNDLE_VERSION, true);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::LanguageMaskMismatch);
+  EXPECT_FALSE(bundle.valid());
+}
+
+TEST(ShaderLibraryBundleTest, RejectsAnEditedDigest) {
+  auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4);
+  // Flip one pool byte: the structure still parses, so only the digest can object.
+  auto* bytes = reinterpret_cast<uint8_t*>(words.data());
+  bytes[words.size() * sizeof(uint32_t) - 1] ^= 0xFFu;
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::DigestMismatch);
+}
+
+#if !DEBUG
+TEST(ShaderLibraryBundleTest, RejectsAMisalignedSpirvModule) {
+  // Offset 5 puts the module one byte off a word boundary. Debug builds assert instead, so this
+  // case only runs in a release configuration.
+  const auto words = MakeBundle(ShaderLibraryLanguage::SPIRV, 5, 1);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::BadAlignment);
+}
+#endif
+
+#endif  // TGFX_TEST_ACCESS_PRIVATE
+
+}  // namespace tgfx

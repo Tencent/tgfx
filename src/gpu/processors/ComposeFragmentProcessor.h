@@ -23,6 +23,8 @@
 namespace tgfx {
 class ComposeFragmentProcessor : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
   static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator,
                                               PlacementPtr<FragmentProcessor> first,
                                               PlacementPtr<FragmentProcessor> second);
@@ -34,9 +36,18 @@ class ComposeFragmentProcessor : public FragmentProcessor {
     return "ComposeFragmentProcessor";
   }
 
- protected:
-  DEFINE_PROCESSOR_CLASS_ID
+  /**
+   * Moves all child processors out of this ComposeFragmentProcessor. After calling this method,
+   * the processor is left in an empty state and should not be used.
+   */
+  std::vector<PlacementPtr<FragmentProcessor>> takeChildren() {
+    return std::move(childProcessors);
+  }
 
+ protected:
   explicit ComposeFragmentProcessor(std::vector<PlacementPtr<FragmentProcessor>> processors);
+
+ public:
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

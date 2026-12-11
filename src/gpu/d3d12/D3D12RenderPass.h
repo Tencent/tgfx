@@ -140,7 +140,11 @@ class D3D12RenderPass : public RenderPass {
   struct TextureBinding {
     D3D12_GPU_DESCRIPTOR_HANDLE srvTableStart = {};
     D3D12_GPU_DESCRIPTOR_HANDLE samplerTableStart = {};
+    std::shared_ptr<D3D12Texture> texture = nullptr;
     bool dirty = false;
+    /// The required shader-resource state depends on the pipeline visibility, which setTexture()
+    /// does not know yet. The draw flush resolves and clears this flag.
+    bool stateDirty = false;
   };
   static constexpr unsigned MaxTextureBindings = 32;
   std::unordered_map<unsigned, UniformBinding> uniformBindings = {};

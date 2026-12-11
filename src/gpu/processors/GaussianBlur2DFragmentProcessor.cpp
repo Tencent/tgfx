@@ -17,6 +17,14 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GaussianBlur2DFragmentProcessor.h"
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include "GeneratedOps.gen.h"
+#include "gpu/UniformData.h"
+#include "gpu/processors/ChildCoordTransform.h"
 #include "gpu/processors/GaussianBlur1DFragmentProcessor.h"
 
 namespace tgfx {
@@ -28,6 +36,88 @@ GaussianBlur2DFragmentProcessor::GaussianBlur2DFragmentProcessor(
   // The same half-kernels as the separable blur, so the product weights sum to one as well.
   radiusX = GaussianBlur1DFragmentProcessor::ComputeHalfKernel(sigmaX, kernelX.data(), MAX_RADIUS);
   radiusY = GaussianBlur1DFragmentProcessor::ComputeHalfKernel(sigmaY, kernelY.data(), MAX_RADIUS);
+}
+
+PlacementPtr<FragmentProcessor> GaussianBlur2DFragmentProcessor::Make(
+    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> processor, float sigmaX,
+    float sigmaY, const Point& origin) {
+  if (!processor || !std::isfinite(sigmaX) || !std::isfinite(sigmaY) || sigmaX < 0.0f ||
+      sigmaY < 0.0f || (sigmaX <= 0.0f && sigmaY <= 0.0f) || sigmaX > MAX_SIGMA ||
+      sigmaY > MAX_SIGMA) {
+    return nullptr;
+  }
+  return allocator->make<GaussianBlur2DFragmentProcessor>(std::move(processor), sigmaX, sigmaY,
+                                                          origin);
+}
+
+Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  // The kernel slots, radii, steps and origin are this processor's own per-draw constants; the
+  // table registers them in the block order the hand-written registration used.
+  auto p = FParameters::declare(ctx);
+
+  // The tap starts at the child's own coordinate displaced by the draw's origin offset: the origin
+  // alone is a constant, so a loop based on it would sample one texel everywhere.
+  const auto childCoord = ctx.childCoord(0, 0);
+  if (!childCoord.valid()) {
+    ctx.fail("the two dimensional blur cannot express this child");
+    return Value<Float4>();
+  }
+  const auto baseCoord = childCoord + p.Origin;
+  // sum: the accumulator, a local with Load/Store semantics on both backends.
+  auto sum = ctx.namedLocal<Float4>("blur2DTapSum", ctx.zero());
+  const auto intZero = ctx.constant(0);
+  const auto intOne = ctx.constant(1);
+  // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
+  // j form plus early break folds to the same taps: out-of-range weights read as zero).
+  const auto initY = intZero - p.RadiusY;
+  {
+    auto yLoop = ctx.forRange(initY, p.RadiusY, intOne, "blur2DY");
+    const auto yFloat = ctx.toFloat(yLoop.counter());
+    const auto weightY = KernelWeight2Op::Emit(ctx, p.KernelY[0], p.KernelY[1], yFloat);
+    const auto initX = intZero - p.RadiusX;
+    {
+      auto xLoop = ctx.forRange(initX, p.RadiusX, intOne, "blur2DX");
+      const auto xFloat = ctx.toFloat(xLoop.counter());
+      const auto weightX = KernelWeight2Op::Emit(ctx, p.KernelX[0], p.KernelX[1], xFloat);
+      // tapCoord = origin + stepX * float(x) + stepY * float(y)
+      const auto xStep = p.StepX * xFloat;
+      const auto yStep = p.StepY * yFloat;
+      const auto stepped = xStep + yStep;
+      const auto tapCoord = baseCoord + stepped;
+      const auto texel = emitChildAt(0, ctx, tapCoord);
+      const auto weight = weightX * weightY;
+      sum.assign(sum.read() + texel * weight);
+    }
+  }
+  return sum.read();
+}
+
+void GaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
+                                                UniformData* fragmentUniformData) const {
+  auto transform = GetChildCoordTransform(childProcessor(0), "GaussianBlur2DFragmentProcessor");
+  if (transform == nullptr) {
+    return;
+  }
+  // Steps and origin are given in target pixels; the child samples in its own coordinate space.
+  auto matrix = transform->getTotalMatrix();
+  Point points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, origin};
+  matrix.mapPoints(points, 4);
+  const auto stepX = points[1] - points[0];
+  const auto stepY = points[2] - points[0];
+  const auto originPoint = points[3] - points[0];
+  std::array<float, 8> kernelXValues = {};
+  std::array<float, 8> kernelYValues = {};
+  memcpy(kernelXValues.data(), kernelX.data(), static_cast<size_t>(radiusX + 1) * sizeof(float));
+  memcpy(kernelYValues.data(), kernelY.data(), static_cast<size_t>(radiusY + 1) * sizeof(float));
+  FParameters p = {};
+  p.KernelX = kernelXValues;
+  p.KernelY = kernelYValues;
+  p.RadiusX = radiusX;
+  p.RadiusY = radiusY;
+  p.StepX = {stepX.x, stepX.y};
+  p.StepY = {stepY.x, stepY.y};
+  p.Origin = {originPoint.x, originPoint.y};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

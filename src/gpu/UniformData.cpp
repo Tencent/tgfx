@@ -9,152 +9,173 @@
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "UniformData.h"
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include "core/utils/Log.h"
+#include "gpu/ir/ProgramIR.h"
 
 namespace tgfx {
-UniformData::UniformData(std::vector<Uniform> uniforms) : _uniforms(std::move(uniforms)) {
-  for (const auto& uniform : _uniforms) {
-    const auto& [entrySize, entryAlign] = EntryOf(uniform.format());
-    const auto count = uniform.count();
-    // The std140 layout aligns every array element to a 16-byte boundary, so only formats whose
-    // element size is 16 bytes (e.g. Float4) match the contiguous CPU-side layout. Other element
-    // types would be misaligned in the GPU uniform block and must not be used as arrays.
-    DEBUG_ASSERT(count <= 1 || entrySize == 16);
-    const size_t size = entrySize * count;
-    const size_t align = entryAlign;
+namespace {
 
-    const size_t offset = alignCursor(align);
-    fieldMap[uniform.name()] = {uniform.name(), uniform.format(), offset, size, align};
-    cursor = offset + size;
+bool UnwrittenMemberLess(const UniformData::UnwrittenMember& left,
+                         const UniformData::UnwrittenMember& right) {
+  if (left.owner != right.owner) {
+    return left.owner < right.owner;
   }
+  return left.baseName < right.baseName;
+}
 
-  bufferSize = alignCursor(16);
+}  // namespace
+
+std::unique_ptr<UniformData> UniformData::Make(const InterfaceIR& interface, ShaderStage stage) {
+  const UniformBlockIR* block = nullptr;
+  for (const auto& candidate : interface.uniformBlocks) {
+    if (candidate.stage != stage) {
+      continue;
+    }
+    if (block != nullptr) {
+      // More than one block per stage needs a per-block name mapping the upload does not have;
+      // reject instead of silently picking the first.
+      LOGE("UniformData::Make(): the stage declares more than one uniform block");
+      return nullptr;
+    }
+    block = &candidate;
+  }
+  if (block == nullptr) {
+    return nullptr;
+  }
+  auto data = std::unique_ptr<UniformData>(new UniformData());
+  data->bufferSize = block->size;
+  for (const auto& uniform : interface.uniforms) {
+    if (uniform.stage != stage || uniform.size == 0) {
+      continue;
+    }
+    DEBUG_ASSERT(uniform.offset + uniform.size <= block->size);
+    // Several processors may declare the same base name; the owner tells their entries apart.
+    data->byBaseName[uniform.baseName].push_back(
+        {uniform.name, uniform.owner, uniform.offset, uniform.size});
+  }
+  return data;
 }
 
 void UniformData::setBuffer(void* buffer) {
   _buffer = static_cast<uint8_t*>(buffer);
+  uploadError = false;
+  failureDetail.clear();
+#if DEBUG
+  // Test seam: TGFX_INJECT_UNIFORM_WRITE_FAILURE turns every store of this upload into a recorded
+  // failure, so the draw-skip behavior can be exercised on a program that is otherwise valid. Read
+  // once per upload rather than once per store.
+  injectWriteFailure = std::getenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE") != nullptr;
+#endif
+  for (auto& [baseName, fields] : byBaseName) {
+    for (auto& field : fields) {
+      field.written = false;
+    }
+  }
 }
 
-void UniformData::onSetData(const std::string& name, const void* data, size_t size) const {
-  DEBUG_ASSERT(_buffer != nullptr);
+bool UniformData::hasUnwrittenMembers() const {
+  for (const auto& [baseName, fields] : byBaseName) {
+    for (const auto& field : fields) {
+      if (!field.written) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
-  const auto& key = name + nameSuffix;
-  auto field = findField(key);
+void UniformData::recordFailure(std::string detail) {
+  if (!uploadError) {
+    uploadError = true;
+    failureDetail = std::move(detail);
+  }
+}
 
-  if (field == nullptr) {
-    LOGE("UniformData::onSetData() uniform '%s' not found!", name.c_str());
+void UniformData::setOwner(uint32_t newOwner) {
+  owner = newOwner;
+}
+
+bool UniformData::hasUploadError() const {
+  return uploadError;
+}
+
+std::vector<UniformData::UnwrittenMember> UniformData::unwrittenMembers() const {
+  std::vector<UnwrittenMember> members = {};
+  for (const auto& [baseName, fields] : byBaseName) {
+    for (const auto& field : fields) {
+      if (!field.written) {
+        UnwrittenMember member = {};
+        member.owner = field.owner;
+        member.baseName = baseName;
+        members.push_back(member);
+      }
+    }
+  }
+  std::sort(members.begin(), members.end(), UnwrittenMemberLess);
+  return members;
+}
+
+void UniformData::onSetData(const std::string& baseName, const void* data, size_t size) {
+  if (_buffer == nullptr) {
+    // No mapped backing store: record the failure instead of writing through a null pointer. The
+    // caller checks hasUploadError() and skips the draw.
+    recordFailure("the uniform '" + baseName + "' has no backing store");
     return;
   }
-  DEBUG_ASSERT(field->size == size);
 
+  auto* field = findField(baseName);
+  if (field == nullptr) {
+    std::string known;
+    for (const auto& [name, fields] : byBaseName) {
+      if (!known.empty()) {
+        known += ",";
+      }
+      known += name;
+    }
+    recordFailure("the uniform '" + baseName + "' has no member owned by " + std::to_string(owner) +
+                  " (known: " + known + ")");
+    return;
+  }
+  if (size != field->size) {
+    // The old path asserted in Debug and memcpy'd past the block in Release; a hard error here is
+    // the only safe behavior, because the destination is a mapped UBO. A short write is rejected
+    // too: the bytes it leaves behind hold the previous draw's values.
+    recordFailure("the uniform '" + baseName + "' wrote " + std::to_string(size) + " bytes into " +
+                  std::to_string(field->size));
+    return;
+  }
+#if DEBUG
+  if (injectWriteFailure) {
+    recordFailure("the uniform '" + baseName + "' was injected to fail");
+    return;
+  }
+#endif
   memcpy(_buffer + field->offset, data, size);
+  field->written = true;
 }
 
-const UniformData::Field* UniformData::findField(const std::string& key) const {
-  const auto& iter = fieldMap.find(key);
-  if (iter != fieldMap.end()) {
-    return &iter->second;
+UniformData::Field* UniformData::findField(const std::string& baseName) {
+  const auto iter = byBaseName.find(baseName);
+  if (iter == byBaseName.end()) {
+    return nullptr;
+  }
+  for (auto& field : iter->second) {
+    if (field.owner == owner) {
+      return &field;
+    }
   }
   return nullptr;
 }
 
-size_t UniformData::alignCursor(size_t alignment) const {
-  return (cursor + alignment - 1) / alignment * alignment;
-}
-
-UniformData::Entry UniformData::EntryOf(UniformFormat format) {
-  switch (format) {
-    case UniformFormat::Float:
-      return {4, 4};
-    case UniformFormat::Float2:
-      return {8, 8};
-    case UniformFormat::Float3:
-      return {12, 16};
-    case UniformFormat::Float4:
-      return {16, 16};
-    case UniformFormat::Float2x2:
-      return {32, 16};
-    case UniformFormat::Float3x3:
-      return {48, 16};
-    case UniformFormat::Float4x4:
-      return {64, 16};
-    case UniformFormat::Int:
-      return {4, 4};
-    case UniformFormat::Int2:
-      return {8, 8};
-    case UniformFormat::Int3:
-      return {12, 16};
-    case UniformFormat::Int4:
-      return {16, 16};
-    case UniformFormat::Texture2DSampler:
-    case UniformFormat::TextureExternalSampler:
-    case UniformFormat::Texture2DRectSampler:
-      return {4, 4};
-    default:
-      return {0, 0};
-  }
-}
-
-#if DEBUG
-const char* UniformData::ToUniformFormatName(UniformFormat format) {
-  switch (format) {
-    case UniformFormat::Float:
-      return "Float";
-    case UniformFormat::Float2:
-      return "Float2";
-    case UniformFormat::Float3:
-      return "Float3";
-    case UniformFormat::Float4:
-      return "Float4";
-    case UniformFormat::Float2x2:
-      return "Float2x2";
-    case UniformFormat::Float3x3:
-      return "Float3x3";
-    case UniformFormat::Float4x4:
-      return "Float4x4";
-    case UniformFormat::Int:
-      return "Int";
-    case UniformFormat::Int2:
-      return "Int2";
-    case UniformFormat::Int3:
-      return "Int3";
-    case UniformFormat::Int4:
-      return "Int4";
-    case UniformFormat::Texture2DSampler:
-      return "Texture2DSampler";
-    case UniformFormat::TextureExternalSampler:
-      return "TextureExternalSampler";
-    case UniformFormat::Texture2DRectSampler:
-      return "Texture2DRectSampler";
-    default:
-      return "?";
-  }
-}
-
-void UniformData::dump() const {
-  LOGI("\n-------------- UniformData Layout dump begin --------------");
-  std::vector<Field> sortedFields;
-  sortedFields.reserve(fieldMap.size());
-  for (const auto& [name, field] : fieldMap) {
-    sortedFields.push_back(field);
-  }
-  std::sort(sortedFields.begin(), sortedFields.end(),
-            [](const Field& a, const Field& b) { return a.offset < b.offset; });
-  for (size_t i = 0; i < sortedFields.size(); ++i) {
-    LOGI("%4zu: %-10s offset=%4zu, size=%4zu, align=%2zu, name=%s", i,
-         ToUniformFormatName(sortedFields[i].format), sortedFields[i].offset, sortedFields[i].size,
-         sortedFields[i].align, sortedFields[i].name.c_str());
-  }
-  LOGI("Total buffer size = %zu bytes", size());
-  LOGI("-------------- UniformData Layout dump end --------------\n");
-}
-#endif
 }  // namespace tgfx

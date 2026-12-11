@@ -17,8 +17,18 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ColorSpaceXFormEffect.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ColorSpaceXformHelper.h"
 
 namespace tgfx {
+
+namespace {
+/// The color the transform reads: the child's output, or the white a top-level emission sees.
+Value<Float4> InputColor(const ShaderCtx& ctx) {
+  return ctx.inputOrWhite();
+}
+
+}  // namespace
 
 PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(BlockAllocator* allocator,
                                                             ColorSpace* src, AlphaType srcAT,
@@ -31,23 +41,45 @@ PlacementPtr<FragmentProcessor> ColorSpaceXformEffect::Make(
   return allocator->make<ColorSpaceXformEffect>(std::move(colorXform));
 }
 
-void ColorSpaceXformEffect::emitCode(EmitArgs& args) const {
-  auto uniformHandler = args.uniformHandler;
-  auto fragBuilder = args.fragBuilder;
+Value<Float4> ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
   ColorSpaceXformHelper helper{};
-  helper.emitCode(uniformHandler, colorSpaceXformSteps.get());
-  std::string outputColor;
-  fragBuilder->appendColorGamutXform(&outputColor, args.inputColor.c_str(), &helper);
-  fragBuilder->codeAppendf("%s = %s;", args.outputColor.c_str(), outputColor.c_str());
-}
+  helper.emitCode(colorSpaceXformSteps.get(), ctx);
+  if (helper.isNoop()) {
+    return ctx.inputOrWhite();
+  }
+  uint32_t flags = helper.flagsMask();
+  int srcTFType = TFTypeToIndex(helper.srcTFType());
+  int dstTFType = TFTypeToIndex(helper.dstTFType());
+  // A transfer-function family the shared curve does not implement takes the identity arm: its
+  // stage leaves the flags, matching the no-op form the inline emission produced for the kind.
+  if (srcTFType < 0) {
+    flags &= ~2u;
+    srcTFType = 0;
+  }
+  if (dstTFType < 0) {
+    flags &= ~8u;
+    dstTFType = 0;
+  }
 
-void ColorSpaceXformEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
-  uint32_t key = ColorSpaceXformSteps::XFormKey(colorSpaceXformSteps.get());
-  bytesKey->write(key);
-}
-
-ColorSpaceXformEffect::ColorSpaceXformEffect(std::shared_ptr<ColorSpaceXformSteps> colorXform)
-    : FragmentProcessor(ClassID()), colorSpaceXformSteps(std::move(colorXform)) {
+  // The IR form of the same call: the disabled stages pass the identity value the text route
+  // spells as a literal, and the flags mask keeps the function from reading them.
+  const auto color = InputColor(ctx);
+  const auto srcTF0 = helper.applySrcTF() ? helper.srcTFUniform0() : ctx.zero();
+  const auto srcTF1 = helper.applySrcTF() ? helper.srcTFUniform1() : ctx.zero();
+  const auto srcOOTF = helper.applySrcOOTF() ? helper.srcOOTFUniform() : ctx.zero();
+  const auto gamutXform =
+      helper.applyGamutXform() ? helper.gamutXformUniform() : ctx.identityMatrix();
+  const auto dstOOTF = helper.applyDstOOTF() ? helper.dstOOTFUniform() : ctx.zero();
+  const auto dstTF0 = helper.applyDstTF() ? helper.dstTFUniform0() : ctx.zero();
+  const auto dstTF1 = helper.applyDstTF() ? helper.dstTFUniform1() : ctx.zero();
+  const auto result = ColorSpaceXformOp::Emit(ctx, color, static_cast<int>(flags), srcTF0, srcTF1,
+                                              static_cast<int>(srcTFType), srcOOTF, gamutXform,
+                                              dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType));
+  if (!result.valid()) {
+    ctx.fail("the color-space transform could not be recorded");
+    return Value<Float4>();
+  }
+  return result;
 }
 
 void ColorSpaceXformEffect::onSetData(UniformData* /*vertexUniformData*/,
@@ -55,4 +87,14 @@ void ColorSpaceXformEffect::onSetData(UniformData* /*vertexUniformData*/,
   ColorSpaceXformHelper helper{};
   helper.setData(fragmentUniformData, colorSpaceXformSteps.get());
 }
+
+ColorSpaceXformEffect::ColorSpaceXformEffect(std::shared_ptr<ColorSpaceXformSteps> colorXform)
+    : FragmentProcessor(ClassID()), colorSpaceXformSteps(std::move(colorXform)) {
+}
+
+void ColorSpaceXformEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
+  uint32_t key = ColorSpaceXformSteps::XFormKey(colorSpaceXformSteps.get());
+  bytesKey->write(key);
+}
+
 }  // namespace tgfx

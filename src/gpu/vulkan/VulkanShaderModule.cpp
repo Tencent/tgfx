@@ -17,11 +17,18 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VulkanShaderModule.h"
+#include <cstring>
+#include <vector>
 #include "VulkanGPU.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderCompiler.h"
 
 namespace tgfx {
+namespace {
+
+// The first word of every SPIR-V module; the schema word after the id bound must be zero.
+constexpr uint32_t SPIRV_MAGIC_NUMBER = 0x07230203u;
+
+}  // namespace
 
 std::shared_ptr<VulkanShaderModule> VulkanShaderModule::Make(
     VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor) {
@@ -36,19 +43,34 @@ std::shared_ptr<VulkanShaderModule> VulkanShaderModule::Make(
 }
 
 VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : VaryingShaderModule(ExtractVaryingDecls(descriptor.code, descriptor.stage), {}) {
-  std::string vulkanGLSL = PreprocessGLSL(descriptor.code, descriptor.stage);
-  setUniformSlots(detail::CollectUniformSlots(vulkanGLSL));
-  auto spirvBinary = CompileGLSLToSPIRV(gpu->shaderCompiler(), vulkanGLSL, descriptor.stage);
-  if (spirvBinary.empty()) {
-    LOGE("VulkanShaderModule: GLSL to SPIR-V compilation failed.");
-    return;
-  }
-
+    : UniformSlotShaderModule({}) {
   VkShaderModuleCreateInfo createInfo = {};
   createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-  createInfo.codeSize = spirvBinary.size() * sizeof(uint32_t);
-  createInfo.pCode = spirvBinary.data();
+
+  if (descriptor.format != ShaderCodeFormat::SPIRV) {
+    LOGE(
+        "VulkanShaderModule: unsupported shader format; the Vulkan backend only accepts SPIR-V "
+        "binaries (compile GLSL offline with glslc).");
+    return;
+  }
+  if (descriptor.binaryData.empty() || descriptor.binaryData.size() % sizeof(uint32_t) != 0) {
+    LOGE("VulkanShaderModule: SPIR-V binary is empty or not a multiple of 4 bytes.");
+    return;
+  }
+  // The binary arrives as bytes, so copy it into word storage: reading the string's buffer through
+  // a uint32_t pointer is not defined for a buffer that carries no alignment promise.
+  std::vector<uint32_t> words(descriptor.binaryData.size() / sizeof(uint32_t));
+  std::memcpy(words.data(), descriptor.binaryData.data(), descriptor.binaryData.size());
+  if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {
+    LOGE("VulkanShaderModule: the binary is not a SPIR-V module (bad magic number or schema).");
+    return;
+  }
+  // Precompiled SPIR-V carries no parseable GLSL for the runtime slot collection, so the baked
+  // block bindings arrive via the descriptor (filled by the pipeline creator from the offline
+  // templates' declared bindings).
+  setUniformSlots(descriptor.uniformSlots);
+  createInfo.codeSize = descriptor.binaryData.size();
+  createInfo.pCode = words.data();
 
   auto result = vkCreateShaderModule(gpu->device(), &createInfo, nullptr, &shaderModule);
   if (result != VK_SUCCESS) {

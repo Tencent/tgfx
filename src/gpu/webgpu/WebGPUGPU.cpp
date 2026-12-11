@@ -26,6 +26,7 @@
 #include "WebGPUShaderModule.h"
 #include "WebGPUTexture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderDump.h"
 
 namespace tgfx {
 
@@ -93,6 +94,7 @@ std::shared_ptr<Sampler> WebGPUGPU::createSampler(const SamplerDescriptor& descr
 
 std::shared_ptr<ShaderModule> WebGPUGPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   return WebGPUShaderModule::Make(this, descriptor);
 }
 

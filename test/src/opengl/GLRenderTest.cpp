@@ -16,18 +16,42 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <CoreVideo/CoreVideo.h>
+#include <OpenGL/CGLContext.h>
+#include <OpenGL/CGLCurrent.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
 #include <vector>
+#include "core/utils/BlockAllocator.h"
 #include "core/utils/PixelFormatUtil.h"
+#include "gpu/DrawingManager.h"
+#include "gpu/GlobalCache.h"
+#include "gpu/ProxyProvider.h"
 #include "gpu/opengl/GLCaps.h"
 #include "gpu/opengl/GLFunctions.h"
 #include "gpu/opengl/GLGPU.h"
+#include "gpu/opengl/GLTexture.h"
 #include "gpu/opengl/GLUtil.h"
+#include "gpu/processors/ColorMatrixFragmentProcessor.h"
+#include "gpu/processors/DeviceSpaceTextureEffect.h"
+#include "gpu/processors/TextureEffect.h"
+#include "gpu/resources/TextureView.h"
 #include "tgfx/core/Canvas.h"
+#include "tgfx/core/ColorFilter.h"
+#include "tgfx/core/Font.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Shader.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/core/Typeface.h"
+#include "tgfx/gpu/opengl/GLDevice.h"
 #include "utils/TestUtils.h"
+#if !defined(TGFX_USE_SWIFTSHADER)
+#include "gpu/opengl/cgl/CGLHardwareTexture.h"
+#include "tgfx/platform/HardwareBuffer.h"
+#endif
 
 namespace tgfx {
 
@@ -148,6 +172,281 @@ static GLTextureInfo CreateRectangleTexture(Context* context, int width, int hei
   return glInfo;
 }
 
+#if !defined(TGFX_USE_SWIFTSHADER)
+namespace {
+struct HardwareImportTestResources {
+  explicit HardwareImportTestResources(GLGPU* gpu) : gpu(gpu), gl(gpu->functions()) {
+  }
+  ~HardwareImportTestResources() {
+    gl->bindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    gl->deleteBuffers(1, &unpackBuffer);
+    gl->deleteFramebuffers(2, framebuffers.data());
+    gl->deleteTextures(1, &rectangle);
+    if (buffer != nullptr) {
+      HardwareBufferRelease(buffer);
+    }
+    gpu->resetGLState();
+  }
+  GLGPU* gpu;
+  const GLFunctions* gl;
+  HardwareBufferRef buffer = nullptr;
+  std::array<unsigned, 2> framebuffers = {};
+  unsigned rectangle = 0;
+  unsigned unpackBuffer = 0;
+};
+
+}  // namespace
+
+// Measures the two image import paths on desktop OpenGL: the IOSurface zero-copy import
+// (CVOpenGLTextureCache, produces GL_TEXTURE_RECTANGLE) versus a plain GL_TEXTURE_2D upload
+// (genTextures + texImage2D + glFinish). Each round creates and releases a fresh texture like a
+// real image decode would; the pixel source is a single pre-filled buffer so only the import cost
+// is measured. Desktop-only: the CGL/CVOpenGL symbols do not exist in SwiftShader's EGL build.
+TGFX_TEST(GLRenderTest, TextureImportBenchmark) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  ASSERT_EQ(context->backend(), Backend::OpenGL);
+  auto gl = static_cast<GLGPU*>(context->gpu())->functions();
+  const std::pair<int, int> sizes[] = {{512, 512}, {1080, 1920}};
+  const int rounds = 50;
+  for (const auto& size : sizes) {
+    const int width = size.first;
+    const int height = size.second;
+    auto byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    auto pixels = std::vector<uint8_t>(byteCount, 0x7f);
+    // Zero-copy path: CVPixelBuffer (IOSurface) -> CVOpenGLTextureCache -> RECTANGLE texture.
+    CVPixelBufferRef pixelBuffer = nullptr;
+    // An empty IOSurface properties dictionary mirrors HardwareBuffer.mm: the pixel buffer
+    // allocates with a default IOSurface backing, which is what the zero-copy import needs.
+    auto emptySurfaceProps =
+        CFDictionaryCreate(kCFAllocatorDefault, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
+                           &kCFTypeDictionaryValueCallBacks);
+    const void* optionKeys[] = {kCVPixelBufferIOSurfacePropertiesKey};
+    const void* optionValues[] = {emptySurfaceProps};
+    auto options =
+        CFDictionaryCreate(kCFAllocatorDefault, optionKeys, optionValues, 1,
+                           &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFRelease(emptySurfaceProps);
+    EXPECT_EQ(static_cast<int>(CVPixelBufferCreate(
+                  kCFAllocatorDefault, static_cast<size_t>(width), static_cast<size_t>(height),
+                  kCVPixelFormatType_32BGRA, options, &pixelBuffer)),
+              static_cast<int>(kCVReturnSuccess));
+    CFRelease(options);
+    CVOpenGLTextureCacheRef textureCache = nullptr;
+    auto cglContext = CGLGetCurrentContext();
+    ASSERT_NE(cglContext, nullptr);
+    auto cglPixelFormat = CGLGetPixelFormat(cglContext);
+    ASSERT_NE(cglPixelFormat, nullptr);
+    EXPECT_EQ(static_cast<int>(CVOpenGLTextureCacheCreate(kCFAllocatorDefault, nullptr, cglContext,
+                                                          cglPixelFormat, nullptr, &textureCache)),
+              static_cast<int>(kCVReturnSuccess));
+    CVOpenGLTextureRef adopted = nullptr;
+    // Warm up both paths once so first-touch allocations do not skew the averages.
+    EXPECT_EQ(static_cast<int>(CVOpenGLTextureCacheCreateTextureFromImage(
+                  kCFAllocatorDefault, textureCache, pixelBuffer, nullptr, &adopted)),
+              static_cast<int>(kCVReturnSuccess));
+    CVOpenGLTextureRelease(adopted);
+    unsigned warmup = 0;
+    gl->genTextures(1, &warmup);
+    gl->bindTexture(GL_TEXTURE_2D, warmup);
+    const auto& format =
+        static_cast<GLGPU*>(context->gpu())->caps()->getTextureFormat(PixelFormat::RGBA_8888);
+    gl->texImage2D(GL_TEXTURE_2D, 0, static_cast<int>(format.internalFormatTexImage), width, height,
+                   0, format.externalFormat, format.externalType, pixels.data());
+    gl->deleteTextures(1, &warmup);
+
+    auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < rounds; ++i) {
+      CVOpenGLTextureRef texture = nullptr;
+      CVOpenGLTextureCacheCreateTextureFromImage(kCFAllocatorDefault, textureCache, pixelBuffer,
+                                                 nullptr, &texture);
+      CVOpenGLTextureRelease(texture);
+    }
+    gl->finish();
+    auto zeroCopyMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+            .count() /
+        rounds;
+
+    start = std::chrono::steady_clock::now();
+    for (int i = 0; i < rounds; ++i) {
+      unsigned id = 0;
+      gl->genTextures(1, &id);
+      gl->bindTexture(GL_TEXTURE_2D, id);
+      gl->texImage2D(GL_TEXTURE_2D, 0, static_cast<int>(format.internalFormatTexImage), width,
+                     height, 0, format.externalFormat, format.externalType, pixels.data());
+      gl->deleteTextures(1, &id);
+    }
+    gl->finish();
+    auto uploadMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+            .count() /
+        rounds;
+
+    // BGRA is the native Apple GPU layout; this variant isolates how much of the RGBA upload cost
+    // is the driver's CPU-side format conversion rather than the transfer itself.
+    const auto& bgraFormat =
+        static_cast<GLGPU*>(context->gpu())->caps()->getTextureFormat(PixelFormat::BGRA_8888);
+    start = std::chrono::steady_clock::now();
+    for (int i = 0; i < rounds; ++i) {
+      unsigned id = 0;
+      gl->genTextures(1, &id);
+      gl->bindTexture(GL_TEXTURE_2D, id);
+      gl->texImage2D(GL_TEXTURE_2D, 0, static_cast<int>(bgraFormat.internalFormatTexImage), width,
+                     height, 0, bgraFormat.externalFormat, bgraFormat.externalType, pixels.data());
+      gl->deleteTextures(1, &id);
+    }
+    gl->finish();
+    auto uploadBgraMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+            .count() /
+        rounds;
+
+    // Same upload without the per-round glFinish: measures the CPU-side submission cost only,
+    // separating the driver's synchronous transfer work from the deferred GPU work.
+    start = std::chrono::steady_clock::now();
+    for (int i = 0; i < rounds; ++i) {
+      unsigned id = 0;
+      gl->genTextures(1, &id);
+      gl->bindTexture(GL_TEXTURE_2D, id);
+      gl->texImage2D(GL_TEXTURE_2D, 0, static_cast<int>(format.internalFormatTexImage), width,
+                     height, 0, format.externalFormat, format.externalType, pixels.data());
+      gl->deleteTextures(1, &id);
+    }
+    auto submitOnlyMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+            .count() /
+        rounds;
+    gl->finish();
+
+    LOGI(
+        "[Benchmark] %dx%d zeroCopyImport=%.3fms uploadRGBA=%.3fms uploadBGRA=%.3fms "
+        "submitOnly=%.3fms",
+        width, height, zeroCopyMs, uploadMs, uploadBgraMs, submitOnlyMs);
+    CVOpenGLTextureCacheRelease(textureCache);
+    CVPixelBufferRelease(pixelBuffer);
+  }
+}
+#endif  // !defined(TGFX_USE_SWIFTSHADER)
+
+TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  ShaderModuleDescriptor descriptor = {};
+  descriptor.stage = ShaderStage::Vertex;
+  descriptor.code = "#version 150\ninvalid shader";
+  EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
+}
+
+TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  ASSERT_NE(gpu, nullptr);
+
+  ShaderModuleDescriptor vertexDescriptor = {};
+  vertexDescriptor.stage = ShaderStage::Vertex;
+  vertexDescriptor.code =
+      "#version 410\n"
+      "layout(location = 3) in vec2 shaderPosition;\n"
+      "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n";
+  auto vertexModule = gpu->createShaderModule(vertexDescriptor);
+  ASSERT_NE(vertexModule, nullptr);
+
+  ShaderModuleDescriptor fragmentDescriptor = {};
+  fragmentDescriptor.stage = ShaderStage::Fragment;
+  fragmentDescriptor.code =
+      "#version 410\n"
+      "out vec4 fragmentColor;\n"
+      "void main() { fragmentColor = vec4(0.0, 1.0, 0.0, 1.0); }\n";
+  auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
+  ASSERT_NE(fragmentModule, nullptr);
+
+  RenderPipelineDescriptor pipelineDescriptor = {};
+  VertexBufferLayout vertexLayout({{"cpuPosition", VertexFormat::Float2}});
+  vertexLayout.shaderLocations = {3};
+  pipelineDescriptor.vertex.bufferLayouts = {vertexLayout};
+  pipelineDescriptor.vertex.bindAttributesByLocation = true;
+  pipelineDescriptor.vertex.module = vertexModule;
+  pipelineDescriptor.fragment.module = fragmentModule;
+  pipelineDescriptor.fragment.colorAttachments.push_back({});
+  auto pipeline = gpu->createRenderPipeline(pipelineDescriptor);
+  ASSERT_NE(pipeline, nullptr);
+
+  const float vertices[] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
+  auto vertexBuffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  ASSERT_NE(vertexBuffer, nullptr);
+  auto* mapped = static_cast<float*>(vertexBuffer->map());
+  ASSERT_NE(mapped, nullptr);
+  std::memcpy(mapped, vertices, sizeof(vertices));
+  vertexBuffer->unmap();
+
+  TextureDescriptor targetDescriptor(
+      4, 4, PixelFormat::RGBA_8888, false, 1,
+      TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto target = gpu->createTexture(targetDescriptor);
+  ASSERT_NE(target, nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  RenderPassDescriptor passDescriptor(target, LoadAction::Clear, StoreAction::Store,
+                                      PMColor::Transparent());
+  auto renderPass = encoder->beginRenderPass(passDescriptor);
+  ASSERT_NE(renderPass, nullptr);
+  renderPass->setPipeline(pipeline);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->end();
+  auto commandBuffer = encoder->finish();
+  ASSERT_NE(commandBuffer, nullptr);
+  gpu->queue()->submit(commandBuffer);
+  gpu->queue()->waitUntilCompleted();
+
+  auto surface = Surface::MakeFrom(context, target->getBackendTexture(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  uint32_t pixel = 0;
+  ASSERT_TRUE(surface->readPixels(info, &pixel, 2, 2));
+  EXPECT_EQ(pixel, 0xFF00FF00u) << "the CPU attribute name differs from the shader input, so only "
+                                   "the declared slot can bind it";
+}
+
+TGFX_TEST(GLRenderTest, RejectsAnAttributeLocationCountMismatch) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  ASSERT_NE(gpu, nullptr);
+
+  ShaderModuleDescriptor vertexDescriptor = {};
+  vertexDescriptor.stage = ShaderStage::Vertex;
+  vertexDescriptor.code =
+      "#version 150\n"
+      "in vec2 position;\n"
+      "void main() { gl_Position = vec4(position, 0.0, 1.0); }\n";
+  auto vertexModule = gpu->createShaderModule(vertexDescriptor);
+  ASSERT_NE(vertexModule, nullptr);
+  ShaderModuleDescriptor fragmentDescriptor = {};
+  fragmentDescriptor.stage = ShaderStage::Fragment;
+  fragmentDescriptor.code =
+      "#version 150\n"
+      "out vec4 fragmentColor;\n"
+      "void main() { fragmentColor = vec4(1.0); }\n";
+  auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
+  ASSERT_NE(fragmentModule, nullptr);
+
+  RenderPipelineDescriptor pipelineDescriptor = {};
+  VertexBufferLayout vertexLayout({{"position", VertexFormat::Float2}});
+  vertexLayout.shaderLocations = {0, 1};
+  pipelineDescriptor.vertex.bufferLayouts = {vertexLayout};
+  pipelineDescriptor.vertex.module = vertexModule;
+  pipelineDescriptor.fragment.module = fragmentModule;
+  pipelineDescriptor.fragment.colorAttachments.push_back({});
+  EXPECT_EQ(gpu->createRenderPipeline(pipelineDescriptor), nullptr);
+}
+
 TGFX_TEST(GLRenderTest, TileModeFallback) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -210,6 +509,78 @@ TGFX_TEST(GLRenderTest, rectangleTextureAsBlendDst) {
   EXPECT_TRUE(Baseline::Compare(surface, "ImageRenderTest/hardware_render_target_blend"));
   auto gl = static_cast<GLGPU*>(context->gpu())->functions();
   gl->deleteTextures(1, &(glInfo.id));
+}
+
+static constexpr int GlyphSurfaceWidth = 160;
+static constexpr int GlyphSurfaceHeight = 100;
+
+static std::shared_ptr<Surface> DrawColorGlyph(Context* context,
+                                               const std::shared_ptr<Typeface>& typeface,
+                                               const std::string& text) {
+  auto surface = Surface::Make(context, GlyphSurfaceWidth, GlyphSurfaceHeight);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  Font font(typeface, 64);
+  Paint paint;
+  canvas->drawSimpleText(text, 20, 80, font, paint);
+  return surface;
+}
+
+static std::vector<uint8_t> ReadGlyphSurface(Surface* surface) {
+  std::vector<uint8_t> pixels(static_cast<size_t>(GlyphSurfaceWidth * GlyphSurfaceHeight * 4));
+  auto info = ImageInfo::Make(GlyphSurfaceWidth, GlyphSurfaceHeight, ColorType::RGBA_8888,
+                              AlphaType::Premultiplied);
+  if (surface == nullptr || !surface->readPixels(info, pixels.data())) {
+    return {};
+  }
+  return pixels;
+}
+
+// Draws two color glyphs on a fresh device, adding them to the atlas in the same order either
+// within one flush or across two flushes, and returns the pixels of the second glyph.
+static std::vector<uint8_t> RenderSecondColorGlyph(const std::shared_ptr<Typeface>& typeface,
+                                                   bool flushBetween) {
+  auto device = GLDevice::Make();
+  if (device == nullptr) {
+    return {};
+  }
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    return {};
+  }
+  auto first = DrawColorGlyph(context, typeface, "\xF0\x9F\x98\x80");
+  if (flushBetween) {
+    ReadGlyphSurface(first.get());
+  }
+  auto second = DrawColorGlyph(context, typeface, "\xF0\x9F\x8E\x89");
+  auto pixels = ReadGlyphSurface(second.get());
+  device->unlock();
+  return pixels;
+}
+
+// A color glyph added to an atlas page that an earlier flush already uploaded must still reach the
+// GPU. On desktop GL an IOSurface-backed page is copied into a 2D texture at import, so writing
+// later glyphs into the locked IOSurface never reached the texture and the glyph rendered blank.
+// Both runs add the same glyphs in the same order, so the cells land at the same atlas offsets
+// and the only difference is whether the second glyph arrives in a later flush; the results must
+// be identical.
+TGFX_TEST(GLRenderTest, ColorGlyphAtlasIncrementalUpload) {
+  auto typeface =
+      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoColorEmoji.ttf"));
+  ASSERT_TRUE(typeface != nullptr);
+  auto reference = RenderSecondColorGlyph(typeface, false);
+  ASSERT_FALSE(reference.empty());
+  size_t coveredPixels = 0;
+  for (size_t i = 3; i < reference.size(); i += 4) {
+    coveredPixels += reference[i] != 0 ? 1 : 0;
+  }
+  ASSERT_GT(coveredPixels, 0u);
+  auto incremental = RenderSecondColorGlyph(typeface, true);
+  ASSERT_FALSE(incremental.empty());
+  EXPECT_EQ(incremental, reference);
 }
 
 }  // namespace tgfx

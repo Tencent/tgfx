@@ -22,12 +22,8 @@
 #include <string>
 #include <unordered_map>
 #include "MetalResource.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/ShaderModule.h"
-
-namespace shaderc {
-class Compiler;
-};
 
 namespace tgfx {
 
@@ -44,11 +40,13 @@ static constexpr unsigned VertexBufferIndexStart = 30;
 static constexpr unsigned MaxVertexAttributes = 31;
 
 /**
- * Metal shader module implementation with GLSL to MSL conversion. It compiles the GLSL source into
- * an MTLLibrary and retains the original GLSL code so that MetalRenderPipeline can re-compile with
- * sample mask injection when needed.
+ * Metal shader module implementation. It loads a precompiled metallib binary or compiles MSL text,
+ * and both paths use `main0` as the entry function name (the offline toolchain's naming, which
+ * MetalRenderPipeline looks up). A per-pipeline sample mask reaches the shader through a function
+ * constant, so it only works when the fragment source declares the `[[sample_mask]]` output; a
+ * binary library carries no source to inspect and reports false.
  */
-class MetalShaderModule : public VaryingShaderModule, public MetalResource {
+class MetalShaderModule : public UniformSlotShaderModule, public MetalResource {
  public:
   static std::shared_ptr<MetalShaderModule> Make(MetalGPU* gpu,
                                                  const ShaderModuleDescriptor& descriptor);
@@ -68,10 +66,11 @@ class MetalShaderModule : public VaryingShaderModule, public MetalResource {
   }
 
   /**
-   * Returns the original GLSL source code.
+   * Whether the fragment source declares the `[[sample_mask]]` output the pipeline writes its
+   * sample mask through. See SampleMaskFunctionConstantIndex.
    */
-  const std::string& glslCode() const {
-    return _glslCode;
+  bool hasSampleMaskOutput() const {
+    return sampleMaskOutput;
   }
 
  protected:
@@ -81,26 +80,11 @@ class MetalShaderModule : public VaryingShaderModule, public MetalResource {
   MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor& descriptor);
   ~MetalShaderModule() override = default;
 
-  bool compileShader(id<MTLDevice> device, const shaderc::Compiler* compiler,
-                     const std::string& vulkanGLSL, ShaderStage stage);
-
   id<MTLLibrary> library = nil;
   ShaderStage _stage = ShaderStage::Vertex;
-  std::string _glslCode;
+  bool sampleMaskOutput = false;
 
   friend class MetalGPU;
 };
-
-struct SampleMaskCompileResult {
-  id<MTLLibrary> library = nil;
-  uint32_t constantID = 0;
-};
-
-// Re-compile a fragment shader GLSL with sample mask injection. The function first compiles the
-// GLSL to SPIR-V to discover which constant_id values are already in use, picks an unused one,
-// injects tgfx_SampleMask + gl_SampleMask output, and re-compiles the modified GLSL to produce
-// a new MTLLibrary. Returns a nil library on failure.
-SampleMaskCompileResult CompileFragmentShaderWithSampleMask(MetalGPU* gpu,
-                                                            const std::string& glslCode);
 
 }  // namespace tgfx

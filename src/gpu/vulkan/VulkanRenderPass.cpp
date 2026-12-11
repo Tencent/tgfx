@@ -99,7 +99,11 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     auto loadAction = ca.loadAction;
     if (loadAction == LoadAction::Load &&
         vulkanTexture->currentLayout() == VK_IMAGE_LAYOUT_UNDEFINED) {
-      loadAction = LoadAction::DontCare;
+      // A never-written attachment has nothing to load. DontCare would keep whatever the
+      // recycled backing-store memory holds: an Approx target is larger than its logical size,
+      // the pass writes only the logical rect, and edge sampling can read the unwritten padding.
+      // Clearing costs one full-attachment clear and is always safe here.
+      loadAction = LoadAction::Clear;
     }
     auto oldLayout = (loadAction == LoadAction::Load) ? vulkanTexture->currentLayout()
                                                       : VK_IMAGE_LAYOUT_UNDEFINED;
@@ -384,14 +388,26 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   // lastBound.textureBindings, which the descriptor-write loop below reads. The intra-pass dedup
   // (skip retainResource when the same view/sampler is already bound at that unit) is preserved
   // here, at the flush site, since setTexture no longer has a physical unit to key it against.
+  // The pipeline decides how many sampler bindings exist; the table must cover all of them rather
+  // than a fixed ceiling, or a wider pipeline writes past the end.
+  const auto declaredCount = lastBound.pipeline->getTextureBindingOrder().size();
+  if (lastBound.textureBindings.size() < declaredCount) {
+    lastBound.textureBindings.resize(declaredCount);
+  }
+  bool undeclaredBinding = false;
   for (auto& [binding, pending] : lastBound.pendingTextures) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(binding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
+    // BindingEntry::binding is logical; the descriptor set is laid out in declaration order. The
+    // pipeline owns that translation, so a sparse or reordered public binding cannot be mistaken
+    // for a physical array index here.
+    const auto unit = lastBound.pipeline->getTextureUnit(binding);
+    if (unit == UINT32_MAX || unit >= declaredCount) {
+      LOGE("VulkanRenderPass: texture binding %u is not declared by the pipeline", binding);
+      undeclaredBinding = true;
       continue;
     }
     auto view = pending.texture->vulkanImageView();
     auto samp = pending.sampler->vulkanSampler();
-    auto& tb = lastBound.textureBindings[unitIndex];
+    auto& tb = lastBound.textureBindings[unit];
     if (tb.imageView == view && tb.sampler == samp) {
       continue;
     }
@@ -400,6 +416,9 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     tb = {view, samp};
   }
   lastBound.pendingTextures.clear();
+  if (undeclaredBinding) {
+    return false;
+  }
 
   auto device = vulkanGPU->device();
   auto vertexUboLayout = lastBound.pipeline->vulkanVertexUboSetLayout();
@@ -461,23 +480,36 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     }
   }
 
-  // Write texture/sampler descriptors into set 2. Binding index equals the texture unit index
-  // (both start from 0), so no offset translation is needed.
-  for (auto userBinding : lastBound.pipeline->getTextureBindings()) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(userBinding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
-      continue;
+  // Write texture/sampler descriptors into set 2: the i-th declared binding takes unit i
+  // (and the set's binding number i), the same order the generic layer's sequential
+  // setTexture() numbering follows.
+  const auto& declarationOrder = lastBound.pipeline->getTextureBindingOrder();
+  for (size_t unit = 0; unit < declarationOrder.size(); ++unit) {
+    VkImageView view = VK_NULL_HANDLE;
+    VkSampler samp = VK_NULL_HANDLE;
+    if (unit < lastBound.textureBindings.size()) {
+      auto& tb = lastBound.textureBindings[unit];
+      view = tb.imageView;
+      samp = tb.sampler;
     }
-    auto& tb = lastBound.textureBindings[unitIndex];
-    if (tb.imageView == VK_NULL_HANDLE || tb.sampler == VK_NULL_HANDLE) {
-      continue;
+    if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
+      // BindingLayout::textureSamplers allows a declared sampler to stay unset when this draw cannot
+      // sample it. Complete the descriptor set with the device-wide transparent placeholder instead
+      // of dropping the whole draw; an unexpected read stays deterministic.
+      const auto placeholder = vulkanGPU->placeholderBindings();
+      view = placeholder.first;
+      samp = placeholder.second;
+      if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
+        LOGE("VulkanRenderPass: sampler binding %zu has no texture and no placeholder", unit);
+        return false;
+      }
     }
     // All sampled textures use GENERAL layout, consistent with the layout set by writeTexture().
-    imageInfos.push_back({tb.sampler, tb.imageView, VK_IMAGE_LAYOUT_GENERAL});
+    imageInfos.push_back({samp, view, VK_IMAGE_LAYOUT_GENERAL});
     VkWriteDescriptorSet write = {};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = texSet;
-    write.dstBinding = unitIndex;
+    write.dstBinding = static_cast<uint32_t>(unit);
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &imageInfos.back();

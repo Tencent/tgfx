@@ -1,0 +1,73 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except in
+//  compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. see the License for the specific language governing permissions and
+//  limitations under the License.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include "gpu/hlsl/HLSLPrinter.h"
+#include "gpu/ir/ProgramIR.h"
+#include "gtest/gtest.h"
+
+namespace tgfx {
+namespace {
+
+// One stage's interface with an array uniform: the case the D3D12 shell copies into a plain
+// local, because a cbuffer member is implicitly const and the operator library takes some
+// parameters as inout, which Direct3D refuses to bind to a global. The interface the caller owns
+// outlives the inputs that point into it.
+StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::string_view body) {
+  interface->attributes.push_back({"aPosition", SLType::Float2, Precision::High, 0, 0});
+  interface->varyings.push_back({"vColor", SLType::Float4, Precision::High, 0, true, 1});
+  interface->uniforms.push_back(
+      {"Matrix", SLType::Float3x3, Precision::High, ShaderStage::Vertex, 1});
+  interface->uniforms.push_back(
+      {"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
+  StageShellInputs inputs = {};
+  inputs.stage = stage;
+  inputs.interface = interface;
+  inputs.body = body;
+  return inputs;
+}
+
+}  // namespace
+
+// Both the cbuffer member and the local copy hang the dimension off the declarator; the
+// type-first form (float4[4] Kernel) is not a declaration any HLSL compiler accepts.
+TEST(HlslShellTest, HangsAnArrayLocalDimensionOffTheName) {
+  InterfaceIR interface = {};
+  const auto inputs =
+      MakeInputs(&interface, ShaderStage::Fragment, "  tgfx_FragColor = Kernel[0];\n");
+  const auto text = HLSLPrinter::PrintStage(HLSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("float4 ub_Kernel[4] : packoffset"), std::string::npos);
+  EXPECT_NE(text.find("float4 Kernel[4] = ub_Kernel;"), std::string::npos);
+  EXPECT_EQ(text.find("float4[4]"), std::string::npos);
+}
+
+// The count-one forms stay as they were: the matrix member keeps its row-major prefix (it decides
+// the block layout) while the local copy drops it (a plain local has no layout to decide).
+TEST(HlslShellTest, PrintsTheVertexShell) {
+  InterfaceIR interface = {};
+  const auto inputs = MakeInputs(&interface, ShaderStage::Vertex, "  return float4(1.0);\n");
+  const auto text = HLSLPrinter::PrintStage(HLSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("row_major float3x3 ub_Matrix : packoffset("), std::string::npos);
+  EXPECT_NE(text.find("float3x3 Matrix = ub_Matrix;"), std::string::npos);
+  // The positive assertion above is a substring of the row-major spelling, so only this negative
+  // assertion pins the contract its comment states.
+  EXPECT_EQ(text.find("row_major float3x3 Matrix"), std::string::npos);
+}
+
+}  // namespace tgfx

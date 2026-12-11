@@ -16,6 +16,8 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <array>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,17 +28,23 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/DefaultGeometryProcessor.h"
+#include "gpu/processors/LumaFragmentProcessor.h"
+#include "gpu/processors/PerlinNoiseFragmentProcessor.h"
 #include "gpu/processors/TextureEffect.h"
+#include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
+#include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Pixmap.h"
 #include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/RenderPass.h"
 #include "tgfx/gpu/Texture.h"
+#include "utils/NativeShader.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -86,6 +94,192 @@ static constexpr char VARYING_ORDER_FRAGMENT_SHADER[] = R"(
         }
     )";
 
+// Native variants. For the GLSL path tgfx assigned varying locations by name, so a different
+// declaration order still matched. The native formats declare the interface explicitly and are
+// matched by location/semantic (SPIR-V, WGSL, HLSL) or by struct layout (Metal), so the sources
+// below keep the "different order" shape where the backend supports it and pin the same colour.
+static constexpr char ORDER_MSL_VERTEX_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexIn {
+  float2 inPosition [[attribute(0)]];
+};
+
+struct VertexOut {
+  float4 position [[position]];
+  float vRed;
+  float vGreen;
+  float vBlue;
+};
+
+vertex VertexOut main0(VertexIn in [[stage_in]]) {
+  VertexOut out;
+  out.position = float4(in.inPosition.x, -in.inPosition.y, 0.0, 1.0);
+  out.vRed = 1.0;
+  out.vGreen = 0.5;
+  out.vBlue = 0.25;
+  return out;
+}
+)";
+
+static constexpr char ORDER_MSL_FRAGMENT_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexOut {
+  float4 position [[position]];
+  float vRed;
+  float vGreen;
+  float vBlue;
+};
+
+fragment float4 main0(VertexOut in [[stage_in]]) {
+  return float4(in.vRed, in.vGreen, in.vBlue, 1.0);
+}
+)";
+
+static const uint32_t kOrderVertexSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x00000021, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x000a000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x0000001c,
+    0x0000001d, 0x0000001f, 0x00030047, 0x0000000b, 0x00000002, 0x00050048, 0x0000000b, 0x00000000,
+    0x0000000b, 0x00000000, 0x00050048, 0x0000000b, 0x00000001, 0x0000000b, 0x00000001, 0x00050048,
+    0x0000000b, 0x00000002, 0x0000000b, 0x00000003, 0x00050048, 0x0000000b, 0x00000003, 0x0000000b,
+    0x00000004, 0x00040047, 0x00000012, 0x0000001e, 0x00000000, 0x00040047, 0x0000001c, 0x0000001e,
+    0x00000000, 0x00040047, 0x0000001d, 0x0000001e, 0x00000001, 0x00040047, 0x0000001f, 0x0000001e,
+    0x00000002, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016, 0x00000006,
+    0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040015, 0x00000008, 0x00000020,
+    0x00000000, 0x0004002b, 0x00000008, 0x00000009, 0x00000001, 0x0004001c, 0x0000000a, 0x00000006,
+    0x00000009, 0x0006001e, 0x0000000b, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a, 0x00040020,
+    0x0000000c, 0x00000003, 0x0000000b, 0x0004003b, 0x0000000c, 0x0000000d, 0x00000003, 0x00040015,
+    0x0000000e, 0x00000020, 0x00000001, 0x0004002b, 0x0000000e, 0x0000000f, 0x00000000, 0x00040017,
+    0x00000010, 0x00000006, 0x00000002, 0x00040020, 0x00000011, 0x00000001, 0x00000010, 0x0004003b,
+    0x00000011, 0x00000012, 0x00000001, 0x0004002b, 0x00000006, 0x00000014, 0x00000000, 0x0004002b,
+    0x00000006, 0x00000015, 0x3f800000, 0x00040020, 0x00000019, 0x00000003, 0x00000007, 0x00040020,
+    0x0000001b, 0x00000003, 0x00000006, 0x0004003b, 0x0000001b, 0x0000001c, 0x00000003, 0x0004003b,
+    0x0000001b, 0x0000001d, 0x00000003, 0x0004002b, 0x00000006, 0x0000001e, 0x3f000000, 0x0004003b,
+    0x0000001b, 0x0000001f, 0x00000003, 0x0004002b, 0x00000006, 0x00000020, 0x3e800000, 0x00050036,
+    0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x00000010,
+    0x00000013, 0x00000012, 0x00050051, 0x00000006, 0x00000016, 0x00000013, 0x00000000, 0x00050051,
+    0x00000006, 0x00000017, 0x00000013, 0x00000001, 0x00070050, 0x00000007, 0x00000018, 0x00000016,
+    0x00000017, 0x00000014, 0x00000015, 0x00050041, 0x00000019, 0x0000001a, 0x0000000d, 0x0000000f,
+    0x0003003e, 0x0000001a, 0x00000018, 0x0003003e, 0x0000001c, 0x00000015, 0x0003003e, 0x0000001d,
+    0x0000001e, 0x0003003e, 0x0000001f, 0x00000020, 0x000100fd, 0x00010038,
+};
+
+static const uint32_t kOrderFragmentSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x00000013, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0009000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000b, 0x0000000d,
+    0x0000000f, 0x00030010, 0x00000004, 0x00000007, 0x00040047, 0x00000009, 0x0000001e, 0x00000000,
+    0x00040047, 0x0000000b, 0x0000001e, 0x00000000, 0x00040047, 0x0000000d, 0x0000001e, 0x00000001,
+    0x00040047, 0x0000000f, 0x0000001e, 0x00000002, 0x00020013, 0x00000002, 0x00030021, 0x00000003,
+    0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004,
+    0x00040020, 0x00000008, 0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000009, 0x00000003,
+    0x00040020, 0x0000000a, 0x00000001, 0x00000006, 0x0004003b, 0x0000000a, 0x0000000b, 0x00000001,
+    0x0004003b, 0x0000000a, 0x0000000d, 0x00000001, 0x0004003b, 0x0000000a, 0x0000000f, 0x00000001,
+    0x0004002b, 0x00000006, 0x00000011, 0x3f800000, 0x00050036, 0x00000002, 0x00000004, 0x00000000,
+    0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x00000006, 0x0000000c, 0x0000000b, 0x0004003d,
+    0x00000006, 0x0000000e, 0x0000000d, 0x0004003d, 0x00000006, 0x00000010, 0x0000000f, 0x00070050,
+    0x00000007, 0x00000012, 0x0000000c, 0x0000000e, 0x00000010, 0x00000011, 0x0003003e, 0x00000009,
+    0x00000012, 0x000100fd, 0x00010038,
+};
+
+static constexpr char ORDER_WGSL_VERTEX_SHADER[] = R"(
+struct VertexIn {
+  @location(0) inPosition: vec2f,
+};
+
+struct VertexOut {
+  @builtin(position) position: vec4f,
+  @location(0) vRed: f32,
+  @location(1) vGreen: f32,
+  @location(2) vBlue: f32,
+};
+
+@vertex
+fn main(in: VertexIn) -> VertexOut {
+  var out: VertexOut;
+  out.position = vec4f(in.inPosition, 0.0, 1.0);
+  out.vRed = 1.0;
+  out.vGreen = 0.5;
+  out.vBlue = 0.25;
+  return out;
+}
+)";
+
+static constexpr char ORDER_WGSL_FRAGMENT_SHADER[] = R"(
+struct VertexOut {
+  @builtin(position) position: vec4f,
+  @location(2) vBlue: f32,
+  @location(0) vRed: f32,
+  @location(1) vGreen: f32,
+};
+
+@fragment
+fn main(in: VertexOut) -> @location(0) vec4f {
+  return vec4f(in.vRed, in.vGreen, in.vBlue, 1.0);
+}
+)";
+
+static constexpr char ORDER_HLSL_VERTEX_SHADER[] = R"(
+struct VSIn {
+  float2 inPosition : TEXCOORD0;
+};
+
+struct VSOut {
+  float4 position : SV_Position;
+  float vRed : TEXCOORD0;
+  float vGreen : TEXCOORD1;
+  float vBlue : TEXCOORD2;
+};
+
+VSOut main(VSIn input) {
+  VSOut output;
+  output.position = float4(input.inPosition.x, -input.inPosition.y, 0.0, 1.0);
+  output.vRed = 1.0;
+  output.vGreen = 0.5;
+  output.vBlue = 0.25;
+  return output;
+}
+)";
+
+static constexpr char ORDER_HLSL_FRAGMENT_SHADER[] = R"(
+// The HLSL form keeps the struct members in VS declaration order: D3D12 validates the PS input
+// signature's semantic sequence against the VS output signature, so the shuffled-declaration form
+// the GLSL/MSL variants use is not a legal program here. The contract under test is unaffected —
+// HLSL pairs by semantic, so the fragment still reads whatever T0/T1/T2 carry, which is exactly
+// the location-based matching the GLSL path's shuffled declaration exercises.
+struct PSIn {
+  float4 position : SV_Position;
+  float vRed : TEXCOORD0;
+  float vGreen : TEXCOORD1;
+  float vBlue : TEXCOORD2;
+};
+
+float4 main(PSIn input) : SV_Target {
+  return float4(input.vRed, input.vGreen, input.vBlue, 1.0);
+}
+)";
+
+static const NativeShaderStage kOrderVertexSource = {VARYING_ORDER_VERTEX_SHADER,
+                                                     ORDER_MSL_VERTEX_SHADER,
+                                                     kOrderVertexSpirv,
+                                                     sizeof(kOrderVertexSpirv) / sizeof(uint32_t),
+                                                     ORDER_WGSL_VERTEX_SHADER,
+                                                     ORDER_HLSL_VERTEX_SHADER,
+                                                     {}};
+
+static const NativeShaderStage kOrderFragmentSource = {
+    VARYING_ORDER_FRAGMENT_SHADER,
+    ORDER_MSL_FRAGMENT_SHADER,
+    kOrderFragmentSpirv,
+    sizeof(kOrderFragmentSpirv) / sizeof(uint32_t),
+    ORDER_WGSL_FRAGMENT_SHADER,
+    ORDER_HLSL_FRAGMENT_SHADER,
+    {}};
+
 struct VaryingOrderVertex {
   float x;
   float y;
@@ -99,22 +293,10 @@ static std::string PrefixShaderVersion(const char* body, bool isDesktop) {
 }
 
 static std::shared_ptr<RenderPipeline> CreateVaryingOrderPipeline(GPU* gpu) {
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
-
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = PrefixShaderVersion(VARYING_ORDER_VERTEX_SHADER, isDesktop);
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
-    return nullptr;
-  }
-
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = PrefixShaderVersion(VARYING_ORDER_FRAGMENT_SHADER, isDesktop);
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
+  std::shared_ptr<ShaderModule> vertexShader = nullptr;
+  std::shared_ptr<ShaderModule> fragmentShader = nullptr;
+  if (!CreateNativeShaderModules(gpu, kOrderVertexSource, kOrderFragmentSource, &vertexShader,
+                                 &fragmentShader)) {
     return nullptr;
   }
 
@@ -177,6 +359,160 @@ static constexpr char UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER[] = R"(
         }
     )";
 
+// Native variants: the block names must resolve through ShaderModuleDescriptor::uniformSlots on
+// the non-GLSL paths. Each stage keeps its own dense physical slot (0), so the CPU-side logical
+// bindings (0 and 1) can only reach the right buffer through the name-keyed resolution this test
+// pins.
+static constexpr char UBO_MSL_VERTEX_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexIn {
+  float2 inPosition [[attribute(0)]];
+};
+
+struct VertexArgs {
+  float4 scaleAndFiller;
+};
+
+vertex float4 main0(VertexIn in [[stage_in]], constant VertexArgs& args [[buffer(0)]]) {
+  float2 scaled = in.inPosition * args.scaleAndFiller.xy;
+  return float4(scaled.x, -scaled.y, 0.0, 1.0);
+}
+)";
+
+static constexpr char UBO_MSL_FRAGMENT_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct FragmentArgs {
+  float4 color;
+};
+
+fragment float4 main0(constant FragmentArgs& args [[buffer(0)]]) {
+  return args.color;
+}
+)";
+
+static const uint32_t kUboVertexSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x00000023, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0007000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x00030047,
+    0x0000000b, 0x00000002, 0x00050048, 0x0000000b, 0x00000000, 0x0000000b, 0x00000000, 0x00050048,
+    0x0000000b, 0x00000001, 0x0000000b, 0x00000001, 0x00050048, 0x0000000b, 0x00000002, 0x0000000b,
+    0x00000003, 0x00050048, 0x0000000b, 0x00000003, 0x0000000b, 0x00000004, 0x00040047, 0x00000012,
+    0x0000001e, 0x00000000, 0x00030047, 0x00000014, 0x00000002, 0x00050048, 0x00000014, 0x00000000,
+    0x00000023, 0x00000000, 0x00040047, 0x00000016, 0x00000021, 0x00000000, 0x00040047, 0x00000016,
+    0x00000022, 0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016,
+    0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040015, 0x00000008,
+    0x00000020, 0x00000000, 0x0004002b, 0x00000008, 0x00000009, 0x00000001, 0x0004001c, 0x0000000a,
+    0x00000006, 0x00000009, 0x0006001e, 0x0000000b, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a,
+    0x00040020, 0x0000000c, 0x00000003, 0x0000000b, 0x0004003b, 0x0000000c, 0x0000000d, 0x00000003,
+    0x00040015, 0x0000000e, 0x00000020, 0x00000001, 0x0004002b, 0x0000000e, 0x0000000f, 0x00000000,
+    0x00040017, 0x00000010, 0x00000006, 0x00000002, 0x00040020, 0x00000011, 0x00000001, 0x00000010,
+    0x0004003b, 0x00000011, 0x00000012, 0x00000001, 0x0003001e, 0x00000014, 0x00000007, 0x00040020,
+    0x00000015, 0x00000002, 0x00000014, 0x0004003b, 0x00000015, 0x00000016, 0x00000002, 0x00040020,
+    0x00000017, 0x00000002, 0x00000007, 0x0004002b, 0x00000006, 0x0000001c, 0x00000000, 0x0004002b,
+    0x00000006, 0x0000001d, 0x3f800000, 0x00040020, 0x00000021, 0x00000003, 0x00000007, 0x00050036,
+    0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x00000010,
+    0x00000013, 0x00000012, 0x00050041, 0x00000017, 0x00000018, 0x00000016, 0x0000000f, 0x0004003d,
+    0x00000007, 0x00000019, 0x00000018, 0x0007004f, 0x00000010, 0x0000001a, 0x00000019, 0x00000019,
+    0x00000000, 0x00000001, 0x00050085, 0x00000010, 0x0000001b, 0x00000013, 0x0000001a, 0x00050051,
+    0x00000006, 0x0000001e, 0x0000001b, 0x00000000, 0x00050051, 0x00000006, 0x0000001f, 0x0000001b,
+    0x00000001, 0x00070050, 0x00000007, 0x00000020, 0x0000001e, 0x0000001f, 0x0000001c, 0x0000001d,
+    0x00050041, 0x00000021, 0x00000022, 0x0000000d, 0x0000000f, 0x0003003e, 0x00000022, 0x00000020,
+    0x000100fd, 0x00010038,
+
+};
+
+static const uint32_t kUboFragmentSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x00000012, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0006000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00030010, 0x00000004,
+    0x00000007, 0x00040047, 0x00000009, 0x0000001e, 0x00000000, 0x00030047, 0x0000000a, 0x00000002,
+    0x00050048, 0x0000000a, 0x00000000, 0x00000023, 0x00000000, 0x00040047, 0x0000000c, 0x00000021,
+    0x00000000, 0x00040047, 0x0000000c, 0x00000022, 0x00000001, 0x00020013, 0x00000002, 0x00030021,
+    0x00000003, 0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006,
+    0x00000004, 0x00040020, 0x00000008, 0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000009,
+    0x00000003, 0x0003001e, 0x0000000a, 0x00000007, 0x00040020, 0x0000000b, 0x00000002, 0x0000000a,
+    0x0004003b, 0x0000000b, 0x0000000c, 0x00000002, 0x00040015, 0x0000000d, 0x00000020, 0x00000001,
+    0x0004002b, 0x0000000d, 0x0000000e, 0x00000000, 0x00040020, 0x0000000f, 0x00000002, 0x00000007,
+    0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x00050041,
+    0x0000000f, 0x00000010, 0x0000000c, 0x0000000e, 0x0004003d, 0x00000007, 0x00000011, 0x00000010,
+    0x0003003e, 0x00000009, 0x00000011, 0x000100fd, 0x00010038,
+};
+
+static constexpr char UBO_WGSL_VERTEX_SHADER[] = R"(
+struct VertexIn {
+  @location(0) inPosition: vec2f,
+};
+
+struct VertexArgs {
+  scaleAndFiller: vec4f,
+};
+
+@group(0) @binding(0) var<uniform> args: VertexArgs;
+
+@vertex
+fn main(in: VertexIn) -> @builtin(position) vec4f {
+  return vec4f(in.inPosition * args.scaleAndFiller.xy, 0.0, 1.0);
+}
+)";
+
+static constexpr char UBO_WGSL_FRAGMENT_SHADER[] = R"(
+struct FragmentArgs {
+  color: vec4f,
+};
+
+@group(1) @binding(0) var<uniform> args: FragmentArgs;
+
+@fragment
+fn main() -> @location(0) vec4f {
+  return args.color;
+}
+)";
+
+static constexpr char UBO_HLSL_VERTEX_SHADER[] = R"(
+cbuffer VertexArgs : register(b0) {
+  float4 scaleAndFiller;
+};
+
+struct VSIn {
+  float2 inPosition : TEXCOORD0;
+};
+
+float4 main(VSIn input) : SV_Position {
+  float2 scaled = input.inPosition * scaleAndFiller.xy;
+  return float4(scaled.x, -scaled.y, 0.0, 1.0);
+}
+)";
+
+static constexpr char UBO_HLSL_FRAGMENT_SHADER[] = R"(
+cbuffer FragmentArgs : register(b0) {
+  float4 color;
+};
+
+float4 main() : SV_Target {
+  return color;
+}
+)";
+
+static const NativeShaderStage kUboVertexSource = {UNIFORM_BUFFER_BINDING_VERTEX_SHADER,
+                                                   UBO_MSL_VERTEX_SHADER,
+                                                   kUboVertexSpirv,
+                                                   sizeof(kUboVertexSpirv) / sizeof(uint32_t),
+                                                   UBO_WGSL_VERTEX_SHADER,
+                                                   UBO_HLSL_VERTEX_SHADER,
+                                                   {{"VertexArgs", 0}}};
+
+static const NativeShaderStage kUboFragmentSource = {UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER,
+                                                     UBO_MSL_FRAGMENT_SHADER,
+                                                     kUboFragmentSpirv,
+                                                     sizeof(kUboFragmentSpirv) / sizeof(uint32_t),
+                                                     UBO_WGSL_FRAGMENT_SHADER,
+                                                     UBO_HLSL_FRAGMENT_SHADER,
+                                                     {{"FragmentArgs", 0}}};
+
 struct UniformBufferBindingVertex {
   float x;
   float y;
@@ -196,24 +532,17 @@ struct UniformBufferBindingFragmentArgs {
   float a;
 };
 
+static bool CreateUniformBindingShaders(GPU* gpu, std::shared_ptr<ShaderModule>* vertexShader,
+                                        std::shared_ptr<ShaderModule>* fragmentShader) {
+  return CreateNativeShaderModules(gpu, kUboVertexSource, kUboFragmentSource, vertexShader,
+                                   fragmentShader);
+}
+
 static std::shared_ptr<RenderPipeline> CreateUniformBufferBindingPipeline(GPU* gpu,
                                                                           bool explicitLayout) {
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
-
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = PrefixShaderVersion(UNIFORM_BUFFER_BINDING_VERTEX_SHADER, isDesktop);
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
-    return nullptr;
-  }
-
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = PrefixShaderVersion(UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER, isDesktop);
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
+  std::shared_ptr<ShaderModule> vertexShader = nullptr;
+  std::shared_ptr<ShaderModule> fragmentShader = nullptr;
+  if (!CreateUniformBindingShaders(gpu, &vertexShader, &fragmentShader)) {
     return nullptr;
   }
 
@@ -374,7 +703,7 @@ TGFX_TEST(GPURenderTest, InstancedGridRender) {
 
 // End-to-end exercise of the stencil-aware pipeline plumbing introduced for the bezier
 // rasterization render path: ProgramInfo's stencil/colourWriteMask cache key contributions,
-// GLSLProgramBuilder forwarding `depthStencil` to the pipeline descriptor, and the GL
+// ProgramInfo forwarding `depthStencil` to the pipeline descriptor, and the GL
 // stencil-state factory's no-op detection (which previously dropped any pipeline whose
 // compare function was Always — exactly the configuration the mask pass uses).
 //
@@ -582,7 +911,7 @@ TGFX_TEST(GPURenderTest, NonMipmappedApproxTargetPreservesPadding) {
 
 // Verifies the setter/getter pair for ProgramInfo's stencil and colour-write-mask state, and
 // that the colour write mask is propagated into the PipelineColorAttachment that
-// GLSLProgramBuilder forwards to the backend. Without this, draw ops that need stencil-only
+// ProgramInfo forwards to the backend. Without this, draw ops that need stencil-only
 // passes (e.g. the bezier-rasterization stencil pass) could call setColorWriteMask(0) yet
 // still emit colour writes downstream.
 TGFX_TEST(GPURenderTest, ProgramInfoStencilAccessors) {
@@ -594,12 +923,7 @@ TGFX_TEST(GPURenderTest, ProgramInfoStencilAccessors) {
   ASSERT_TRUE(proxy != nullptr);
   auto renderTarget = proxy->getRenderTarget();
   ASSERT_TRUE(renderTarget != nullptr);
-  auto* allocator = context->drawingAllocator();
-  auto geometryProcessor =
-      DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
-  ASSERT_TRUE(geometryProcessor != nullptr);
-  std::vector<FragmentProcessor*> fragmentProcessors = {};
-  ProgramInfo info(renderTarget.get(), geometryProcessor.get(), std::move(fragmentProcessors),
+  ProgramInfo info(renderTarget.get(), /*geometryProcessor=*/nullptr, /*fragmentProcessors=*/{},
                    /*numColorProcessors=*/0, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
 
   // Defaults: no-op stencil, all colour channels writable.
@@ -875,13 +1199,19 @@ TGFX_TEST(GPURenderTest, VaryingOrderMismatch) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/VaryingOrderMismatch"));
 }
 
-// The vertex stage emits an extra output that the fragment never consumes. SPIR-V based backends
-// (Metal, Vulkan, D3D12, WebGPU) must reject the pipeline at creation instead of silently reading
-// undefined values; OpenGL links varyings by name and silently drops the unused output.
+// The vertex stage emits an extra output that the fragment never consumes. This check is
+// name-based and therefore only exists for GLSL sources: tgfx parses the GLSL interface and
+// rejects the pipeline itself. Native formats are validated by their own compilers instead
+// (SPIR-V/WGSL/D3D12 match by location or semantic, Metal by struct layout), so a name mismatch
+// is not an error there and the test is GL-only by design.
 TGFX_TEST(GPURenderTest, VaryingMismatchRejected) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
+  if (context->backend() != Backend::OpenGL) {
+    GTEST_SKIP() << "the name-based varying-mismatch check only runs for GLSL sources; native "
+                    "formats rely on their own compilers";
+  }
   auto gpu = context->gpu();
 
   auto backend = gpu->info()->backend;
@@ -1009,20 +1339,10 @@ TGFX_TEST(GPURenderTest, UniformBufferMissingDeclarationRejected) {
   auto gpu = context->gpu();
   ASSERT_TRUE(gpu != nullptr);
   auto backend = gpu->info()->backend;
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
 
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = PrefixShaderVersion(UNIFORM_BUFFER_BINDING_VERTEX_SHADER, isDesktop);
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  ASSERT_TRUE(vertexShader != nullptr);
-
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = PrefixShaderVersion(UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER, isDesktop);
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  ASSERT_TRUE(fragmentShader != nullptr);
+  std::shared_ptr<ShaderModule> vertexShader = nullptr;
+  std::shared_ptr<ShaderModule> fragmentShader = nullptr;
+  ASSERT_TRUE(CreateUniformBindingShaders(gpu, &vertexShader, &fragmentShader));
 
   RenderPipelineDescriptor descriptor = {};
   Attribute position = {"inPosition", VertexFormat::Float2};
@@ -1059,20 +1379,10 @@ TGFX_TEST(GPURenderTest, UniformBufferDuplicateLogicalBinding) {
   auto gpu = context->gpu();
   ASSERT_TRUE(gpu != nullptr);
   auto backend = gpu->info()->backend;
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
 
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = PrefixShaderVersion(UNIFORM_BUFFER_BINDING_VERTEX_SHADER, isDesktop);
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  ASSERT_TRUE(vertexShader != nullptr);
-
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = PrefixShaderVersion(UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER, isDesktop);
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  ASSERT_TRUE(fragmentShader != nullptr);
+  std::shared_ptr<ShaderModule> vertexShader = nullptr;
+  std::shared_ptr<ShaderModule> fragmentShader = nullptr;
+  ASSERT_TRUE(CreateUniformBindingShaders(gpu, &vertexShader, &fragmentShader));
 
   RenderPipelineDescriptor descriptor = {};
   Attribute position = {"inPosition", VertexFormat::Float2};
@@ -1141,6 +1451,192 @@ static constexpr char SHARED_STAGGERED_FRAGMENT_SHADER[] = R"(
         }
     )";
 
+// The native variants stagger the shared block's physical slot across stages on purpose: the
+// vertex stage binds PreArgs at slot 0 and SharedArgs at slot 1, while the fragment stage binds
+// SharedArgs at its own slot 0. That drives the vertexSlot != fragmentSlot path in
+// UniformSlotMapping. Metal and D3D12 negate clip-space y (the removed translation layer's
+// flip); GL/Vulkan/WebGPU pass it through.
+static constexpr char STAGGERED_MSL_VERTEX_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexIn {
+  float2 inPosition [[attribute(0)]];
+};
+
+struct PreArgs {
+  float4 vertScale;
+};
+
+struct SharedArgs {
+  float4 scaleAndFiller;
+  float4 color;
+};
+
+vertex float4 main0(VertexIn in [[stage_in]], constant PreArgs& preArgs [[buffer(0)]],
+                    constant SharedArgs& sharedArgs [[buffer(1)]]) {
+  return float4(in.inPosition.x * preArgs.vertScale.xy.x * sharedArgs.scaleAndFiller.xy.x,
+                -in.inPosition.y * preArgs.vertScale.xy.y * sharedArgs.scaleAndFiller.xy.y, 0.0,
+                1.0);
+}
+)";
+
+static constexpr char STAGGERED_MSL_FRAGMENT_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct SharedArgs {
+  float4 scaleAndFiller;
+  float4 color;
+};
+
+fragment float4 main0(constant SharedArgs& sharedArgs [[buffer(0)]]) {
+  return sharedArgs.color;
+}
+)";
+
+static const uint32_t kStaggeredVertexSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x0000002a, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0007000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x00030047,
+    0x0000000b, 0x00000002, 0x00050048, 0x0000000b, 0x00000000, 0x0000000b, 0x00000000, 0x00050048,
+    0x0000000b, 0x00000001, 0x0000000b, 0x00000001, 0x00050048, 0x0000000b, 0x00000002, 0x0000000b,
+    0x00000003, 0x00050048, 0x0000000b, 0x00000003, 0x0000000b, 0x00000004, 0x00040047, 0x00000012,
+    0x0000001e, 0x00000000, 0x00030047, 0x00000014, 0x00000002, 0x00050048, 0x00000014, 0x00000000,
+    0x00000023, 0x00000000, 0x00040047, 0x00000016, 0x00000021, 0x00000000, 0x00040047, 0x00000016,
+    0x00000022, 0x00000000, 0x00030047, 0x0000001c, 0x00000002, 0x00050048, 0x0000001c, 0x00000000,
+    0x00000023, 0x00000000, 0x00050048, 0x0000001c, 0x00000001, 0x00000023, 0x00000010, 0x00040047,
+    0x0000001e, 0x00000021, 0x00000001, 0x00040047, 0x0000001e, 0x00000022, 0x00000000, 0x00020013,
+    0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017,
+    0x00000007, 0x00000006, 0x00000004, 0x00040015, 0x00000008, 0x00000020, 0x00000000, 0x0004002b,
+    0x00000008, 0x00000009, 0x00000001, 0x0004001c, 0x0000000a, 0x00000006, 0x00000009, 0x0006001e,
+    0x0000000b, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a, 0x00040020, 0x0000000c, 0x00000003,
+    0x0000000b, 0x0004003b, 0x0000000c, 0x0000000d, 0x00000003, 0x00040015, 0x0000000e, 0x00000020,
+    0x00000001, 0x0004002b, 0x0000000e, 0x0000000f, 0x00000000, 0x00040017, 0x00000010, 0x00000006,
+    0x00000002, 0x00040020, 0x00000011, 0x00000001, 0x00000010, 0x0004003b, 0x00000011, 0x00000012,
+    0x00000001, 0x0003001e, 0x00000014, 0x00000007, 0x00040020, 0x00000015, 0x00000002, 0x00000014,
+    0x0004003b, 0x00000015, 0x00000016, 0x00000002, 0x00040020, 0x00000017, 0x00000002, 0x00000007,
+    0x0004001e, 0x0000001c, 0x00000007, 0x00000007, 0x00040020, 0x0000001d, 0x00000002, 0x0000001c,
+    0x0004003b, 0x0000001d, 0x0000001e, 0x00000002, 0x0004002b, 0x00000006, 0x00000023, 0x00000000,
+    0x0004002b, 0x00000006, 0x00000024, 0x3f800000, 0x00040020, 0x00000028, 0x00000003, 0x00000007,
+    0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d,
+    0x00000010, 0x00000013, 0x00000012, 0x00050041, 0x00000017, 0x00000018, 0x00000016, 0x0000000f,
+    0x0004003d, 0x00000007, 0x00000019, 0x00000018, 0x0007004f, 0x00000010, 0x0000001a, 0x00000019,
+    0x00000019, 0x00000000, 0x00000001, 0x00050085, 0x00000010, 0x0000001b, 0x00000013, 0x0000001a,
+    0x00050041, 0x00000017, 0x0000001f, 0x0000001e, 0x0000000f, 0x0004003d, 0x00000007, 0x00000020,
+    0x0000001f, 0x0007004f, 0x00000010, 0x00000021, 0x00000020, 0x00000020, 0x00000000, 0x00000001,
+    0x00050085, 0x00000010, 0x00000022, 0x0000001b, 0x00000021, 0x00050051, 0x00000006, 0x00000025,
+    0x00000022, 0x00000000, 0x00050051, 0x00000006, 0x00000026, 0x00000022, 0x00000001, 0x00070050,
+    0x00000007, 0x00000027, 0x00000025, 0x00000026, 0x00000023, 0x00000024, 0x00050041, 0x00000028,
+    0x00000029, 0x0000000d, 0x0000000f, 0x0003003e, 0x00000029, 0x00000027, 0x000100fd, 0x00010038,
+
+};
+
+static const uint32_t kStaggeredFragmentSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x00000012, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0006000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00030010, 0x00000004,
+    0x00000007, 0x00040047, 0x00000009, 0x0000001e, 0x00000000, 0x00030047, 0x0000000a, 0x00000002,
+    0x00050048, 0x0000000a, 0x00000000, 0x00000023, 0x00000000, 0x00050048, 0x0000000a, 0x00000001,
+    0x00000023, 0x00000010, 0x00040047, 0x0000000c, 0x00000021, 0x00000000, 0x00040047, 0x0000000c,
+    0x00000022, 0x00000001, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016,
+    0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040020, 0x00000008,
+    0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000009, 0x00000003, 0x0004001e, 0x0000000a,
+    0x00000007, 0x00000007, 0x00040020, 0x0000000b, 0x00000002, 0x0000000a, 0x0004003b, 0x0000000b,
+    0x0000000c, 0x00000002, 0x00040015, 0x0000000d, 0x00000020, 0x00000001, 0x0004002b, 0x0000000d,
+    0x0000000e, 0x00000001, 0x00040020, 0x0000000f, 0x00000002, 0x00000007, 0x00050036, 0x00000002,
+    0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x00050041, 0x0000000f, 0x00000010,
+    0x0000000c, 0x0000000e, 0x0004003d, 0x00000007, 0x00000011, 0x00000010, 0x0003003e, 0x00000009,
+    0x00000011, 0x000100fd, 0x00010038,
+};
+
+static constexpr char STAGGERED_WGSL_VERTEX_SHADER[] = R"(
+struct VertexIn {
+  @location(0) inPosition: vec2f,
+};
+
+struct PreArgs {
+  vertScale: vec4f,
+};
+
+struct SharedArgs {
+  scaleAndFiller: vec4f,
+  color: vec4f,
+};
+
+@group(0) @binding(0) var<uniform> preArgs: PreArgs;
+@group(0) @binding(1) var<uniform> sharedArgs: SharedArgs;
+
+@vertex
+fn main(in: VertexIn) -> @builtin(position) vec4f {
+  let scale = preArgs.vertScale.xy * sharedArgs.scaleAndFiller.xy;
+  return vec4f(in.inPosition * scale, 0.0, 1.0);
+}
+)";
+
+static constexpr char STAGGERED_WGSL_FRAGMENT_SHADER[] = R"(
+struct SharedArgs {
+  scaleAndFiller: vec4f,
+  color: vec4f,
+};
+
+@group(1) @binding(0) var<uniform> sharedArgs: SharedArgs;
+
+@fragment
+fn main() -> @location(0) vec4f {
+  return sharedArgs.color;
+}
+)";
+
+static constexpr char STAGGERED_HLSL_VERTEX_SHADER[] = R"(
+cbuffer PreArgs : register(b0) {
+  float4 vertScale;
+};
+
+cbuffer SharedArgs : register(b1) {
+  float4 scaleAndFiller;
+  float4 color;
+};
+
+struct VSIn {
+  float2 inPosition : TEXCOORD0;
+};
+
+float4 main(VSIn input) : SV_Position {
+  return float4(input.inPosition.x * vertScale.x * scaleAndFiller.x,
+                -input.inPosition.y * vertScale.y * scaleAndFiller.y, 0.0, 1.0);
+}
+)";
+
+static constexpr char STAGGERED_HLSL_FRAGMENT_SHADER[] = R"(
+cbuffer SharedArgs : register(b0) {
+  float4 scaleAndFiller;
+  float4 color;
+};
+
+float4 main() : SV_Target {
+  return color;
+}
+)";
+
+static const NativeShaderStage kStaggeredVertexSource = {
+    SHARED_STAGGERED_VERTEX_SHADER,
+    STAGGERED_MSL_VERTEX_SHADER,
+    kStaggeredVertexSpirv,
+    sizeof(kStaggeredVertexSpirv) / sizeof(uint32_t),
+    STAGGERED_WGSL_VERTEX_SHADER,
+    STAGGERED_HLSL_VERTEX_SHADER,
+    {{"PreArgs", 0}, {"SharedArgs", 1}}};
+
+static const NativeShaderStage kStaggeredFragmentSource = {
+    SHARED_STAGGERED_FRAGMENT_SHADER,
+    STAGGERED_MSL_FRAGMENT_SHADER,
+    kStaggeredFragmentSpirv,
+    sizeof(kStaggeredFragmentSpirv) / sizeof(uint32_t),
+    STAGGERED_WGSL_FRAGMENT_SHADER,
+    STAGGERED_HLSL_FRAGMENT_SHADER,
+    {{"SharedArgs", 0}}};
+
 struct SharedStaggeredArgs {
   float scaleX;
   float scaleY;
@@ -1165,8 +1661,6 @@ TGFX_TEST(GPURenderTest, UniformBufferSharedLayoutStaggeredSlots) {
   ASSERT_TRUE(context != nullptr);
   auto gpu = context->gpu();
   ASSERT_TRUE(gpu != nullptr);
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
 
   constexpr int SIZE = 200;
   TextureDescriptor renderTextureDesc(
@@ -1175,17 +1669,10 @@ TGFX_TEST(GPURenderTest, UniformBufferSharedLayoutStaggeredSlots) {
   auto renderTexture = gpu->createTexture(renderTextureDesc);
   ASSERT_TRUE(renderTexture != nullptr);
 
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = PrefixShaderVersion(SHARED_STAGGERED_VERTEX_SHADER, isDesktop);
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  ASSERT_TRUE(vertexShader != nullptr);
-
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = PrefixShaderVersion(SHARED_STAGGERED_FRAGMENT_SHADER, isDesktop);
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  ASSERT_TRUE(fragmentShader != nullptr);
+  std::shared_ptr<ShaderModule> vertexShader = nullptr;
+  std::shared_ptr<ShaderModule> fragmentShader = nullptr;
+  ASSERT_TRUE(CreateNativeShaderModules(gpu, kStaggeredVertexSource, kStaggeredFragmentSource,
+                                        &vertexShader, &fragmentShader));
 
   RenderPipelineDescriptor descriptor = {};
   Attribute position = {"inPosition", VertexFormat::Float2};
@@ -1270,6 +1757,760 @@ TGFX_TEST(GPURenderTest, UniformBufferSharedLayoutStaggeredSlots) {
       Surface::MakeFrom(context, renderTexture->getBackendTexture(), ImageOrigin::TopLeft);
   ASSERT_TRUE(surface != nullptr);
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/UniformBufferSharedLayoutStaggeredSlots"));
+}
+
+// Proves the per-driver shader contract for the Metal backend: an MSL source module compiles
+// through the Metal driver (no third-party compiler), entry functions are named main0, vertex
+// buffers bind at the high slots the framework uses (slot 0 -> buffer index 30), attributes are
+// addressed by [[attribute(N)]] with N the global attribute index, and a uniform block resolves
+// by name through ShaderModuleDescriptor::uniformSlots. The same contract is documented on
+// ShaderCodeFormat::MSL and RuntimeEffect.
+static constexpr char MSL_SMOKE_VERTEX_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexIn {
+  float2 aPosition [[attribute(0)]];
+  float4 aColor    [[attribute(1)]];
+};
+
+struct VertexOut {
+  float4 position [[position]];
+  float4 color;
+};
+
+vertex VertexOut main0(VertexIn in [[stage_in]],
+                       constant float4& tint [[buffer(0)]]) {
+  VertexOut out;
+  // tgfx clip space is passed through unchanged; the negative y mirrors the GLSL convention the
+  // precompiled artifacts produce (their SPIR-V -> MSL pass sets flip_vert_y).
+  out.position = float4(in.aPosition.x, -in.aPosition.y, 0.0, 1.0);
+  out.color = in.aColor * tint;
+  return out;
+}
+)";
+
+static constexpr char MSL_SMOKE_FRAGMENT_SHADER[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexOut {
+  float4 position [[position]];
+  float4 color;
+};
+
+fragment float4 main0(VertexOut in [[stage_in]]) {
+  return in.color;
+}
+)";
+
+TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  if (context->backend() != Backend::Metal) {
+    GTEST_SKIP() << "MSL source modules are a Metal capability";
+  }
+  auto* gpu = context->gpu();
+  ASSERT_TRUE(gpu != nullptr);
+
+  ShaderModuleDescriptor vertexDesc = {};
+  vertexDesc.format = ShaderCodeFormat::MSL;
+  vertexDesc.stage = ShaderStage::Vertex;
+  vertexDesc.code = MSL_SMOKE_VERTEX_SHADER;
+  vertexDesc.uniformSlots = {{"Tint", 0}};
+  auto vertexShader = gpu->createShaderModule(vertexDesc);
+  ASSERT_TRUE(vertexShader != nullptr);
+
+  ShaderModuleDescriptor fragmentDesc = {};
+  fragmentDesc.format = ShaderCodeFormat::MSL;
+  fragmentDesc.stage = ShaderStage::Fragment;
+  fragmentDesc.code = MSL_SMOKE_FRAGMENT_SHADER;
+  auto fragmentShader = gpu->createShaderModule(fragmentDesc);
+  ASSERT_TRUE(fragmentShader != nullptr);
+
+  RenderPipelineDescriptor pipelineDesc = {};
+  VertexBufferLayout vertexLayout(
+      {{"aPosition", VertexFormat::Float2}, {"aColor", VertexFormat::Float4}});
+  pipelineDesc.vertex.bufferLayouts = {vertexLayout};
+  pipelineDesc.vertex.module = vertexShader;
+  pipelineDesc.fragment.module = fragmentShader;
+  pipelineDesc.fragment.colorAttachments.push_back({});
+  pipelineDesc.layout.uniformBlocks = {{"Tint", 0, ShaderVisibility::Vertex}};
+  auto pipeline = gpu->createRenderPipeline(pipelineDesc);
+  ASSERT_TRUE(pipeline != nullptr) << "the MSL module or its uniform block did not resolve";
+
+  constexpr int SIZE = 32;
+  TextureDescriptor targetDesc(SIZE, SIZE, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto target = gpu->createTexture(targetDesc);
+  ASSERT_TRUE(target != nullptr);
+
+  struct Vertex {
+    float x;
+    float y;
+    float r;
+    float g;
+    float b;
+    float a;
+  };
+  const std::array<Vertex, 3> vertices = {{{-1.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+                                           {0.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+                                           {-1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f}}};
+  auto vertexBuffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  auto* vertexData = static_cast<Vertex*>(vertexBuffer->map());
+  ASSERT_TRUE(vertexData != nullptr);
+  memcpy(vertexData, vertices.data(), sizeof(vertices));
+  vertexBuffer->unmap();
+
+  const std::array<float, 4> tint = {1.0f, 1.0f, 1.0f, 1.0f};
+  auto uniformBuffer = gpu->createBuffer(sizeof(tint), GPUBufferUsage::UNIFORM);
+  ASSERT_TRUE(uniformBuffer != nullptr);
+  auto* uniformData = static_cast<float*>(uniformBuffer->map());
+  ASSERT_TRUE(uniformData != nullptr);
+  memcpy(uniformData, tint.data(), sizeof(tint));
+  uniformBuffer->unmap();
+
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(encoder != nullptr);
+  RenderPassDescriptor passDesc(target, LoadAction::Clear, StoreAction::Store,
+                                PMColor::Transparent());
+  auto renderPass = encoder->beginRenderPass(passDesc);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setPipeline(std::move(pipeline));
+  renderPass->setUniformBuffer(0, uniformBuffer, 0, sizeof(tint));
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->draw(PrimitiveType::Triangles, 3, 1);
+  renderPass->end();
+  auto commandBuffer = encoder->finish();
+  ASSERT_TRUE(commandBuffer != nullptr);
+  gpu->queue()->submit(commandBuffer);
+  gpu->queue()->waitUntilCompleted();
+
+  auto surface = Surface::MakeFrom(context, target->getBackendTexture(), ImageOrigin::TopLeft);
+  ASSERT_TRUE(surface != nullptr);
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  uint32_t topLeft = 0;
+  ASSERT_TRUE(surface->readPixels(info, &topLeft, 4, 4));
+  uint32_t bottomRight = 0xDEADBEEF;
+  ASSERT_TRUE(surface->readPixels(info, &bottomRight, SIZE - 5, SIZE - 5));
+  EXPECT_EQ(topLeft, 0xFF0000FFu) << "the MSL triangle did not cover the top-left corner";
+  EXPECT_EQ(bottomRight, 0u) << "the MSL triangle covered the far corner";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Native shader format smoke tests. Each backend accepts only the shader code its driver can
+// consume: MSL text or a metallib on Metal, SPIR-V on Vulkan, WGSL on WebGPU, HLSL or DXBC on
+// D3D12. The scenarios below prove the contract end to end (module -> pipeline -> draw ->
+// pixels) with one shared scene: a full-target triangle whose colour is tinted by one uniform
+// block. The Vulkan / D3D12 / WebGPU cases compile and run on their own platforms; on any other
+// backend they skip.
+// ---------------------------------------------------------------------------------------------
+
+// SPIR-V for the Vulkan case: vulkan1.1 target, entry `main`, one uniform block at set 0 /
+// binding 0, vertex attributes at locations 0 and 1.
+static const uint32_t kSmokeVertexSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x00000026, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0009000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x0000001b,
+    0x0000001d, 0x00030047, 0x0000000b, 0x00000002, 0x00050048, 0x0000000b, 0x00000000, 0x0000000b,
+    0x00000000, 0x00050048, 0x0000000b, 0x00000001, 0x0000000b, 0x00000001, 0x00050048, 0x0000000b,
+    0x00000002, 0x0000000b, 0x00000003, 0x00050048, 0x0000000b, 0x00000003, 0x0000000b, 0x00000004,
+    0x00040047, 0x00000012, 0x0000001e, 0x00000000, 0x00040047, 0x0000001b, 0x0000001e, 0x00000000,
+    0x00040047, 0x0000001d, 0x0000001e, 0x00000001, 0x00030047, 0x0000001f, 0x00000002, 0x00050048,
+    0x0000001f, 0x00000000, 0x00000023, 0x00000000, 0x00040047, 0x00000021, 0x00000021, 0x00000000,
+    0x00040047, 0x00000021, 0x00000022, 0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003,
+    0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004,
+    0x00040015, 0x00000008, 0x00000020, 0x00000000, 0x0004002b, 0x00000008, 0x00000009, 0x00000001,
+    0x0004001c, 0x0000000a, 0x00000006, 0x00000009, 0x0006001e, 0x0000000b, 0x00000007, 0x00000006,
+    0x0000000a, 0x0000000a, 0x00040020, 0x0000000c, 0x00000003, 0x0000000b, 0x0004003b, 0x0000000c,
+    0x0000000d, 0x00000003, 0x00040015, 0x0000000e, 0x00000020, 0x00000001, 0x0004002b, 0x0000000e,
+    0x0000000f, 0x00000000, 0x00040017, 0x00000010, 0x00000006, 0x00000002, 0x00040020, 0x00000011,
+    0x00000001, 0x00000010, 0x0004003b, 0x00000011, 0x00000012, 0x00000001, 0x0004002b, 0x00000006,
+    0x00000014, 0x00000000, 0x0004002b, 0x00000006, 0x00000015, 0x3f800000, 0x00040020, 0x00000019,
+    0x00000003, 0x00000007, 0x0004003b, 0x00000019, 0x0000001b, 0x00000003, 0x00040020, 0x0000001c,
+    0x00000001, 0x00000007, 0x0004003b, 0x0000001c, 0x0000001d, 0x00000001, 0x0003001e, 0x0000001f,
+    0x00000007, 0x00040020, 0x00000020, 0x00000002, 0x0000001f, 0x0004003b, 0x00000020, 0x00000021,
+    0x00000002, 0x00040020, 0x00000022, 0x00000002, 0x00000007, 0x00050036, 0x00000002, 0x00000004,
+    0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x00000010, 0x00000013, 0x00000012,
+    0x00050051, 0x00000006, 0x00000016, 0x00000013, 0x00000000, 0x00050051, 0x00000006, 0x00000017,
+    0x00000013, 0x00000001, 0x00070050, 0x00000007, 0x00000018, 0x00000016, 0x00000017, 0x00000014,
+    0x00000015, 0x00050041, 0x00000019, 0x0000001a, 0x0000000d, 0x0000000f, 0x0003003e, 0x0000001a,
+    0x00000018, 0x0004003d, 0x00000007, 0x0000001e, 0x0000001d, 0x00050041, 0x00000022, 0x00000023,
+    0x00000021, 0x0000000f, 0x0004003d, 0x00000007, 0x00000024, 0x00000023, 0x00050085, 0x00000007,
+    0x00000025, 0x0000001e, 0x00000024, 0x0003003e, 0x0000001b, 0x00000025, 0x000100fd, 0x00010038,
+};
+
+static const uint32_t kSmokeFragmentSpirv[] = {
+    0x07230203, 0x00010300, 0x000d000b, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
+    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0007000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000b, 0x00030010,
+    0x00000004, 0x00000007, 0x00040047, 0x00000009, 0x0000001e, 0x00000000, 0x00040047, 0x0000000b,
+    0x0000001e, 0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016,
+    0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040020, 0x00000008,
+    0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000009, 0x00000003, 0x00040020, 0x0000000a,
+    0x00000001, 0x00000007, 0x0004003b, 0x0000000a, 0x0000000b, 0x00000001, 0x00050036, 0x00000002,
+    0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x00000007, 0x0000000c,
+    0x0000000b, 0x0003003e, 0x00000009, 0x0000000c, 0x000100fd, 0x00010038,
+
+};
+
+// Shared scene: a full-target triangle carrying a per-vertex colour, multiplied by a uniform
+// tint. The caller supplies the backend-native modules; the helper wires the pipeline, draws and
+// reads back the centre pixel (expected RGBA_8888 opaque red).
+static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
+                                           const ShaderModuleDescriptor& vertexDesc,
+                                           const ShaderModuleDescriptor& fragmentDesc,
+                                           const std::vector<BindingEntry>& uniformBlocks,
+                                           uint32_t* centrePixel) {
+  auto vertexShader = gpu->createShaderModule(vertexDesc);
+  if (vertexShader == nullptr) {
+    return false;
+  }
+  auto fragmentShader = gpu->createShaderModule(fragmentDesc);
+  if (fragmentShader == nullptr) {
+    return false;
+  }
+  RenderPipelineDescriptor pipelineDesc = {};
+  VertexBufferLayout vertexLayout(
+      {{"aPosition", VertexFormat::Float2}, {"aColor", VertexFormat::Float4}});
+  pipelineDesc.vertex.bufferLayouts = {vertexLayout};
+  pipelineDesc.vertex.module = vertexShader;
+  pipelineDesc.fragment.module = fragmentShader;
+  pipelineDesc.fragment.colorAttachments.push_back({});
+  pipelineDesc.layout.uniformBlocks = uniformBlocks;
+  auto pipeline = gpu->createRenderPipeline(pipelineDesc);
+  if (pipeline == nullptr) {
+    return false;
+  }
+
+  constexpr int SIZE = 32;
+  TextureDescriptor targetDesc(SIZE, SIZE, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto target = gpu->createTexture(targetDesc);
+  if (target == nullptr) {
+    return false;
+  }
+
+  struct Vertex {
+    float x;
+    float y;
+    float r;
+    float g;
+    float b;
+    float a;
+  };
+  // Full-target triangle: vertices at (-1,-1), (3,-1), (-1,3) cover the whole viewport.
+  const std::array<Vertex, 3> vertices = {{{-1.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+                                           {3.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+                                           {-1.0f, 3.0f, 1.0f, 0.0f, 0.0f, 1.0f}}};
+  auto vertexBuffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  if (vertexBuffer == nullptr) {
+    return false;
+  }
+  auto* vertexData = static_cast<Vertex*>(vertexBuffer->map());
+  if (vertexData == nullptr) {
+    return false;
+  }
+  memcpy(vertexData, vertices.data(), sizeof(vertices));
+  vertexBuffer->unmap();
+
+  const std::array<float, 4> tint = {1.0f, 1.0f, 1.0f, 1.0f};
+  auto uniformBuffer = gpu->createBuffer(sizeof(tint), GPUBufferUsage::UNIFORM);
+  if (uniformBuffer == nullptr) {
+    return false;
+  }
+  auto* uniformData = static_cast<float*>(uniformBuffer->map());
+  if (uniformData == nullptr) {
+    return false;
+  }
+  memcpy(uniformData, tint.data(), sizeof(tint));
+  uniformBuffer->unmap();
+
+  auto encoder = gpu->createCommandEncoder();
+  if (encoder == nullptr) {
+    return false;
+  }
+  RenderPassDescriptor passDesc(target, LoadAction::Clear, StoreAction::Store,
+                                PMColor::Transparent());
+  auto renderPass = encoder->beginRenderPass(passDesc);
+  if (renderPass == nullptr) {
+    return false;
+  }
+  renderPass->setPipeline(std::move(pipeline));
+  renderPass->setUniformBuffer(0, uniformBuffer, 0, sizeof(tint));
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->draw(PrimitiveType::Triangles, 3, 1);
+  renderPass->end();
+  auto commandBuffer = encoder->finish();
+  if (commandBuffer == nullptr) {
+    return false;
+  }
+  gpu->queue()->submit(commandBuffer);
+  gpu->queue()->waitUntilCompleted();
+
+  auto surface = Surface::MakeFrom(context, target->getBackendTexture(), ImageOrigin::TopLeft);
+  if (surface == nullptr) {
+    return false;
+  }
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  return surface->readPixels(info, centrePixel, SIZE / 2, SIZE / 2);
+}
+
+TGFX_TEST(GPURenderTest, VulkanSpirvSourceModule) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  if (context->backend() != Backend::Vulkan) {
+    GTEST_SKIP() << "SPIR-V modules are a Vulkan capability";
+  }
+  auto* gpu = context->gpu();
+  ASSERT_TRUE(gpu != nullptr);
+
+  ShaderModuleDescriptor vertexDesc = {};
+  vertexDesc.format = ShaderCodeFormat::SPIRV;
+  vertexDesc.stage = ShaderStage::Vertex;
+  vertexDesc.binaryData.assign(
+      reinterpret_cast<const uint8_t*>(kSmokeVertexSpirv),
+      reinterpret_cast<const uint8_t*>(kSmokeVertexSpirv) + sizeof(kSmokeVertexSpirv));
+  vertexDesc.uniformSlots = {{"VertexArgs", 0}};
+
+  ShaderModuleDescriptor fragmentDesc = {};
+  fragmentDesc.format = ShaderCodeFormat::SPIRV;
+  fragmentDesc.stage = ShaderStage::Fragment;
+  fragmentDesc.binaryData.assign(
+      reinterpret_cast<const uint8_t*>(kSmokeFragmentSpirv),
+      reinterpret_cast<const uint8_t*>(kSmokeFragmentSpirv) + sizeof(kSmokeFragmentSpirv));
+
+  uint32_t centrePixel = 0;
+  ASSERT_TRUE(RenderTintedFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc,
+                                             {{"VertexArgs", 0, ShaderVisibility::Vertex}},
+                                             &centrePixel));
+  EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the SPIR-V triangle did not render the tinted colour";
+}
+
+TGFX_TEST(GPURenderTest, D3D12HLSLSourceModule) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  if (context->backend() != Backend::D3D12) {
+    GTEST_SKIP() << "HLSL modules are a D3D12 capability";
+  }
+  auto* gpu = context->gpu();
+  ASSERT_TRUE(gpu != nullptr);
+
+  // Contract: entry `main`, cbuffer at register(b0) reported through uniformSlots, vertex inputs
+  // as TEXCOORD0/TEXCOORD1 in buffer layout order, stage interface through TEXCOORD0.
+  static constexpr char HLSL_VERTEX_SHADER[] = R"(
+cbuffer Tint : register(b0) {
+  float4 tint;
+};
+
+struct VSIn {
+  float2 aPosition : TEXCOORD0;
+  float4 aColor : TEXCOORD1;
+};
+
+struct VSOut {
+  float4 position : SV_Position;
+  float4 color : TEXCOORD0;
+};
+
+VSOut main(VSIn input) {
+  VSOut output;
+  output.position = float4(input.aPosition, 0.0, 1.0);
+  output.color = input.aColor * tint;
+  return output;
+}
+)";
+  static constexpr char HLSL_FRAGMENT_SHADER[] = R"(
+struct PSIn {
+  float4 position : SV_Position;
+  float4 color : TEXCOORD0;
+};
+
+float4 main(PSIn input) : SV_Target {
+  return input.color;
+}
+)";
+  ShaderModuleDescriptor vertexDesc = {};
+  vertexDesc.format = ShaderCodeFormat::HLSL;
+  vertexDesc.stage = ShaderStage::Vertex;
+  vertexDesc.code = HLSL_VERTEX_SHADER;
+  vertexDesc.uniformSlots = {{"Tint", 0}};
+
+  ShaderModuleDescriptor fragmentDesc = {};
+  fragmentDesc.format = ShaderCodeFormat::HLSL;
+  fragmentDesc.stage = ShaderStage::Fragment;
+  fragmentDesc.code = HLSL_FRAGMENT_SHADER;
+
+  uint32_t centrePixel = 0;
+  ASSERT_TRUE(RenderTintedFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc,
+                                             {{"Tint", 0, ShaderVisibility::Vertex}},
+                                             &centrePixel));
+  EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the HLSL triangle did not render the tinted colour";
+}
+
+TGFX_TEST(GPURenderTest, WebGPUWGSLSourceModule) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  if (context->backend() != Backend::WebGPU) {
+    GTEST_SKIP() << "WGSL modules are a WebGPU capability";
+  }
+  auto* gpu = context->gpu();
+  ASSERT_TRUE(gpu != nullptr);
+
+  static constexpr char WGSL_VERTEX_SHADER[] = R"(
+struct VertexIn {
+  @location(0) aPosition: vec2f,
+  @location(1) aColor: vec4f,
+};
+
+struct VertexOut {
+  @builtin(position) position: vec4f,
+  @location(0) color: vec4f,
+};
+
+@group(0) @binding(0) var<uniform> tint: vec4f;
+
+@vertex
+fn main(input: VertexIn) -> VertexOut {
+  var output: VertexOut;
+  output.position = vec4f(input.aPosition, 0.0, 1.0);
+  output.color = input.aColor * tint;
+  return output;
+}
+)";
+  static constexpr char WGSL_FRAGMENT_SHADER[] = R"(
+struct VertexOut {
+  @builtin(position) position: vec4f,
+  @location(0) color: vec4f,
+};
+
+@fragment
+fn main(input: VertexOut) -> @location(0) vec4f {
+  return input.color;
+}
+)";
+  ShaderModuleDescriptor vertexDesc = {};
+  vertexDesc.format = ShaderCodeFormat::WGSL;
+  vertexDesc.stage = ShaderStage::Vertex;
+  vertexDesc.code = WGSL_VERTEX_SHADER;
+  vertexDesc.uniformSlots = {{"Tint", 0}};
+
+  ShaderModuleDescriptor fragmentDesc = {};
+  fragmentDesc.format = ShaderCodeFormat::WGSL;
+  fragmentDesc.stage = ShaderStage::Fragment;
+  fragmentDesc.code = WGSL_FRAGMENT_SHADER;
+
+  uint32_t centrePixel = 0;
+  ASSERT_TRUE(RenderTintedFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc,
+                                             {{"Tint", 0, ShaderVisibility::Vertex}},
+                                             &centrePixel));
+  EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the WGSL triangle did not render the tinted colour";
+}
+
+namespace {
+
+PlacementPtr<FragmentProcessor> MakeIgnoredColor(BlockAllocator* allocator, PMColor color) {
+  return ConstColorProcessor::Make(allocator, color, InputMode::Ignore);
+}
+
+// A child that reads its input strictly. The retired text route always supplied vec4(1.0) when a
+// parent omitted the input, so this child must build and return white in that case.
+class StrictInputChild final : public FragmentProcessor {
+ public:
+  friend class BlockAllocator;
+
+  static PlacementPtr<StrictInputChild> Make(BlockAllocator* allocator) {
+    return allocator->make<StrictInputChild>();
+  }
+
+  std::string name() const override {
+    return "StrictInputChild";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    return ctx.input();
+  }
+
+ protected:
+  DEFINE_PROCESSOR_CLASS_ID
+
+ private:
+  StrictInputChild() : FragmentProcessor(ClassID()) {
+  }
+};
+
+// A parent that emits its only child without passing an input color.
+class DefaultInputParent final : public FragmentProcessor {
+ public:
+  friend class BlockAllocator;
+
+  static PlacementPtr<DefaultInputParent> Make(BlockAllocator* allocator,
+                                               PlacementPtr<FragmentProcessor> child) {
+    return allocator->make<DefaultInputParent>(std::move(child));
+  }
+
+  std::string name() const override {
+    return "DefaultInputParent";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    return emitChild(0, ctx);
+  }
+
+ protected:
+  DEFINE_PROCESSOR_CLASS_ID
+
+ private:
+  explicit DefaultInputParent(PlacementPtr<FragmentProcessor> child)
+      : FragmentProcessor(ClassID()) {
+    registerChildProcessor(std::move(child));
+  }
+};
+
+// A sampler-free child with its own coordinate. The UDF tent blur cannot lower it to the direct
+// texture kernel, so it exercises the generic per-tap child path.
+class CoordinateChild final : public FragmentProcessor {
+ public:
+  friend class BlockAllocator;
+
+  static PlacementPtr<CoordinateChild> Make(BlockAllocator* allocator) {
+    return allocator->make<CoordinateChild>();
+  }
+
+  std::string name() const override {
+    return "CoordinateChild";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    const auto coordinate = ctx.textureCoord(0);
+    return ctx.construct<Float4>(coordinate.x(), coordinate.y(), ctx.constant(0.0f),
+                                 ctx.constant(1.0f));
+  }
+
+ protected:
+  DEFINE_PROCESSOR_CLASS_ID
+
+ private:
+  CoordinateChild() : FragmentProcessor(ClassID()), coordTransform(Matrix::I()) {
+    addCoordTransform(&coordTransform);
+  }
+
+  CoordTransform coordTransform;
+};
+
+bool RenderProcessorColor(Context* context, PlacementPtr<FragmentProcessor> processor,
+                          PMColor* color) {
+  auto target = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
+  if (target == nullptr) {
+    return false;
+  }
+  auto manager = context->drawingManager();
+  manager->addOpsRenderTask(target, {}, PMColor::Transparent());
+  if (!manager->fillRTWithFP(target, std::move(processor), 0)) {
+    return false;
+  }
+  if (!context->flushAndSubmit(true)) {
+    return false;
+  }
+  auto backing = target->getRenderTarget();
+  if (backing == nullptr) {
+    return false;
+  }
+  auto surface =
+      Surface::MakeFrom(context, backing->getBackendRenderTarget(), ImageOrigin::TopLeft);
+  if (surface == nullptr) {
+    return false;
+  }
+  *color = surface->getColor(0, 0);
+  return true;
+}
+
+PlacementPtr<FragmentProcessor> MakeSingleChildXfermode(BlockAllocator* allocator, bool srcChild) {
+  auto child = ConstColorProcessor::Make(allocator, PMColor::White(), InputMode::ModulateRGBA);
+  if (srcChild) {
+    return XfermodeFragmentProcessor::MakeFromSrcProcessor(allocator, std::move(child),
+                                                           BlendMode::SrcOver);
+  }
+  return XfermodeFragmentProcessor::MakeFromDstProcessor(allocator, std::move(child),
+                                                         BlendMode::DstOver);
+}
+
+// Compose(X(Compose(colors), blendColor), tail...): the blend of a composition with a constant
+// color, followed by the given tail processors.
+PlacementPtr<FragmentProcessor> MakeBlendedComposition(
+    BlockAllocator* allocator, std::vector<PMColor> composedColors, PMColor blendColor,
+    std::vector<PlacementPtr<FragmentProcessor>> tail) {
+  std::vector<PlacementPtr<FragmentProcessor>> composed = {};
+  for (auto color : composedColors) {
+    composed.push_back(MakeIgnoredColor(allocator, color));
+  }
+  auto composition = ComposeFragmentProcessor::Make(allocator, std::move(composed));
+  auto blend = XfermodeFragmentProcessor::MakeFromTwoProcessors(
+      allocator, std::move(composition), MakeIgnoredColor(allocator, blendColor),
+      BlendMode::SrcOver);
+  std::vector<PlacementPtr<FragmentProcessor>> roots = {};
+  roots.push_back(std::move(blend));
+  for (auto& processor : tail) {
+    roots.push_back(std::move(processor));
+  }
+  return ComposeFragmentProcessor::Make(allocator, std::move(roots));
+}
+
+PlacementPtr<FragmentProcessor> MakeNoise(BlockAllocator* allocator, Context* context,
+                                          const Matrix* uvMatrix) {
+  auto paintingData =
+      std::make_unique<PerlinNoiseShader::PaintingData>(6903.0f, 0.25f, 0.25f, ISize::MakeEmpty());
+  return PerlinNoiseFragmentProcessor::Make(allocator, context, PerlinNoiseType::FractalNoise, 3,
+                                            false, std::move(paintingData), uvMatrix);
+}
+
+}  // namespace
+
+// A parent that omits the child input starts that child with white, not with the parent's own
+// chain color. The strict child proves the value stays valid, and the non-white parent proves the
+// color does not leak into it.
+TGFX_TEST(GPURenderTest, DefaultChildInputIsWhite) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto parent = DefaultInputParent::Make(allocator, StrictInputChild::Make(allocator));
+  std::vector<PlacementPtr<FragmentProcessor>> processors = {};
+  processors.push_back(MakeIgnoredColor(allocator, PMColor(0.25f, 0.125f, 0.375f, 0.5f)));
+  processors.push_back(std::move(parent));
+  auto processor = ComposeFragmentProcessor::Make(allocator, std::move(processors));
+  ASSERT_TRUE(processor != nullptr);
+
+  PMColor color = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
+  EXPECT_EQ(color, PMColor::White());
+}
+
+// The single-child xfer forms blend the child against the chain input; only the two-child form hands
+// its children the opaque input. A child that modulates RGB must therefore see white.
+TGFX_TEST(GPURenderTest, SingleChildXfermodeUsesDefaultWhiteInput) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+
+  std::vector<PlacementPtr<FragmentProcessor>> srcProcessors = {};
+  srcProcessors.push_back(MakeIgnoredColor(allocator, PMColor(0.25f, 0.125f, 0.375f, 0.5f)));
+  srcProcessors.push_back(MakeSingleChildXfermode(allocator, /*srcChild=*/true));
+  auto srcProcessor = ComposeFragmentProcessor::Make(allocator, std::move(srcProcessors));
+  ASSERT_TRUE(srcProcessor != nullptr);
+  PMColor srcColor = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(srcProcessor), &srcColor));
+  EXPECT_EQ(srcColor, PMColor::White());
+
+  // The first flush recycles its drawing buffer, so the second tree has to allocate from the new
+  // buffer's allocator instead of the stale one captured before the render.
+  allocator = context->drawingAllocator();
+  std::vector<PlacementPtr<FragmentProcessor>> dstProcessors = {};
+  dstProcessors.push_back(MakeIgnoredColor(allocator, PMColor(0.25f, 0.125f, 0.375f, 0.5f)));
+  dstProcessors.push_back(MakeSingleChildXfermode(allocator, /*srcChild=*/false));
+  auto dstProcessor = ComposeFragmentProcessor::Make(allocator, std::move(dstProcessors));
+  ASSERT_TRUE(dstProcessor != nullptr);
+  PMColor dstColor = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(dstProcessor), &dstColor));
+  EXPECT_EQ(dstColor, PMColor::White());
+}
+
+// A source the direct UDF kernel cannot lower keeps the retired text route's generic per-tap child
+// emission. The sampler-free coordinate child proves the fallback builds and produces its field.
+TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto source = CoordinateChild::Make(allocator);
+  auto processor = GlassUDFTentBlurFragmentProcessor::Make(
+      allocator, nullptr, std::move(source), 0.0f, 1.0f, GlassUDFBlurDirection::Horizontal, 4,
+      false, GlassUDFField::EdgeLight);
+  ASSERT_TRUE(processor != nullptr);
+
+  PMColor color = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
+  EXPECT_EQ(color.alpha, 1.0f);
+}
+
+// Two processors that read the same input differently must not share one program key, or the draw
+// that comes second reuses the first one's shader. Each case compares the keys of two processor
+// trees that differ only in the fact named by the test.
+TGFX_TEST(GPURenderTest, ProgramKeySeparatesColorAndCoverageProcessors) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
+  ASSERT_TRUE(proxy != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1,
+                                                          AAType::None, Matrix::I(), Matrix::I());
+  auto color = MakeIgnoredColor(allocator, PMColor::Red());
+  auto coverage = MakeIgnoredColor(allocator, PMColor::Blue());
+  std::vector<FragmentProcessor*> colorOnly = {color.get()};
+  std::vector<FragmentProcessor*> coverageOnly = {coverage.get()};
+  ProgramInfo colorInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), colorOnly,
+                        /*numColorProcessors=*/1, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
+  ProgramInfo coverageInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
+                           /*numColorProcessors=*/0, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
+  ProgramInfo sameBoundaryInfo(
+      proxy->getRenderTarget().get(), geometryProcessor.get(), coverageOnly,
+      /*numColorProcessors=*/0, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
+
+  // computeProgramKey() is private; the diagnostic form carries the same cache identity as a
+  // comparable string, which is all the equality checks below need.
+  EXPECT_FALSE(colorInfo.diagnosticProgramKey() == coverageInfo.diagnosticProgramKey());
+  EXPECT_TRUE(coverageInfo.diagnosticProgramKey() == sameBoundaryInfo.diagnosticProgramKey());
+}
+
+TGFX_TEST(GPURenderTest, ProgramKeySeparatesComposeTreeShapes) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  // Compose(X(Compose(a, b), c), d, e) against Compose(X(Compose(a, b, c), d), e): both trees
+  // list the same processors in the same pre-order, but the blend reads c in the first and d in
+  // the second.
+  std::vector<PlacementPtr<FragmentProcessor>> firstTail = {};
+  firstTail.push_back(MakeIgnoredColor(allocator, PMColor(1.0f, 1.0f, 0.0f)));
+  firstTail.push_back(LumaFragmentProcessor::Make(allocator));
+  auto first = MakeBlendedComposition(allocator, {PMColor::Red(), PMColor::Green()},
+                                      PMColor::Blue(), std::move(firstTail));
+  std::vector<PlacementPtr<FragmentProcessor>> secondTail = {};
+  secondTail.push_back(LumaFragmentProcessor::Make(allocator));
+  auto second =
+      MakeBlendedComposition(allocator, {PMColor::Red(), PMColor::Green(), PMColor::Blue()},
+                             PMColor(1.0f, 1.0f, 0.0f), std::move(secondTail));
+  ASSERT_TRUE(first != nullptr && second != nullptr);
+
+  BytesKey firstKey = {};
+  BytesKey secondKey = {};
+  first->computeProcessorKey(context, &firstKey);
+  second->computeProcessorKey(context, &secondKey);
+  EXPECT_FALSE(firstKey == secondKey);
+}
+
+TGFX_TEST(GPURenderTest, ProgramKeySeparatesShaderLocalPerspective) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto affine = MakeNoise(allocator, context, nullptr);
+  Matrix perspective = Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.002f, 0.0f, 1.0f);
+  auto projected = MakeNoise(allocator, context, &perspective);
+  ASSERT_TRUE(affine != nullptr && projected != nullptr);
+
+  BytesKey affineKey = {};
+  BytesKey projectedKey = {};
+  affine->computeProcessorKey(context, &affineKey);
+  projected->computeProcessorKey(context, &projectedKey);
+  EXPECT_FALSE(affineKey == projectedKey);
 }
 
 }  // namespace tgfx

@@ -66,9 +66,9 @@
         "dir": "third_party/expat"
       },
       {
-         "url": "https://github.com/cameron314/concurrentqueue.git",
-         "commit": "6dd38b8a1dbaa7863aa907045f32308a56a6ff5d",
-         "dir": "third_party/concurrentqueue"
+        "url": "https://github.com/cameron314/concurrentqueue.git",
+        "commit": "6dd38b8a1dbaa7863aa907045f32308a56a6ff5d",
+        "dir": "third_party/concurrentqueue"
       },
       {
         "url": "https://github.com/google/highway.git",

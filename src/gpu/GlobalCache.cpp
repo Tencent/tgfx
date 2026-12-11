@@ -31,6 +31,10 @@
 
 namespace tgfx {
 static constexpr size_t MAX_PROGRAM_COUNT = 256;
+// A failed build is remembered so a permanently failing draw does not recompile every frame. The
+// set is cleared wholesale when it fills: a wrong key is a bug, not a workload, so a hard bound is
+// enough to keep the memory cost flat.
+static constexpr size_t MAX_FAILED_PROGRAM_COUNT = 128;
 static constexpr size_t MAX_NUM_CACHED_GRADIENT_BITMAPS = 32;
 static constexpr uint16_t VERTICES_PER_NON_AA_QUAD = 4;
 static constexpr uint16_t VERTICES_PER_AA_QUAD = 8;
@@ -58,15 +62,33 @@ GlobalCache::GlobalCache(Context* context) : context(context) {
 }
 
 std::shared_ptr<Program> GlobalCache::findProgram(const BytesKey& programKey) {
+  _programStats.requests++;
   auto result = programMap.find(programKey);
   if (result != programMap.end()) {
+    _programStats.cacheHits++;
     auto program = result->second;
     programLRU.erase(program->cachedPosition);
     programLRU.push_front(program.get());
     program->cachedPosition = programLRU.begin();
     return program;
   }
+  _programStats.cacheMisses++;
   return nullptr;
+}
+
+bool GlobalCache::isProgramFailed(const BytesKey& programKey) {
+  if (failedProgramKeys.find(programKey) == failedProgramKeys.end()) {
+    return false;
+  }
+  _programStats.failedHits++;
+  return true;
+}
+
+void GlobalCache::markProgramFailed(const BytesKey& programKey) {
+  if (failedProgramKeys.size() >= MAX_FAILED_PROGRAM_COUNT) {
+    failedProgramKeys.clear();
+  }
+  failedProgramKeys.insert(programKey);
 }
 
 std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferSize,
@@ -191,6 +213,15 @@ void GlobalCache::addProgram(const BytesKey& programKey, std::shared_ptr<Program
   if (program == nullptr) {
     return;
   }
+  // A key that is already cached means the caller skipped findProgram (or lost a race). Drop the
+  // old entry before inserting: leaving it in the LRU would keep a pointer the map no longer owns,
+  // and the eviction below would then erase the new entry instead of the old one.
+  auto existing = programMap.find(programKey);
+  if (existing != programMap.end()) {
+    programLRU.erase(existing->second->cachedPosition);
+    programMap.erase(existing);
+  }
+  failedProgramKeys.erase(programKey);
   program->programKey = programKey;
   programLRU.push_front(program.get());
   program->cachedPosition = programLRU.begin();
@@ -199,6 +230,40 @@ void GlobalCache::addProgram(const BytesKey& programKey, std::shared_ptr<Program
     auto oldProgram = programLRU.back();
     programLRU.pop_back();
     programMap.erase(oldProgram->programKey);
+  }
+}
+
+void GlobalCache::clearPrograms() {
+  programLRU.clear();
+  programMap.clear();
+  failedProgramKeys.clear();
+}
+
+void GlobalCache::onDeviceLost() {
+  clearPrograms();
+  // Every cached GPU object belongs to the device that is gone, so the texture proxies, the
+  // shared index buffers and the uniform buffers are all dropped. The uniform pool's shape stays
+  // (activePacket keeps pointing into it) while its buffers are released, so a caller that still
+  // reaches the cache reallocates instead of touching the dead device.
+  gradientLRU.clear();
+  gradientTextures.clear();
+  aaQuadIndexBuffer = nullptr;
+  nonAAQuadIndexBuffer = nullptr;
+  rRectFillIndexBuffer = nullptr;
+  rRectStrokeIndexBuffer = nullptr;
+  nonAARRectIndexBuffer = nullptr;
+  aaRectMiterStrokeIndexBuffer = nullptr;
+  aaRectRoundStrokeIndexBuffer = nullptr;
+  aaRectBevelStrokeIndexBuffer = nullptr;
+  nonAARectMiterStrokeIndexBuffer = nullptr;
+  nonAARectBevelStrokeIndexBuffer = nullptr;
+  nonAARectRoundStrokeIndexBuffer = nullptr;
+  hairlineLineIndexBuffer = nullptr;
+  hairlineQuadIndexBuffer = nullptr;
+  for (auto& packet : uniformBufferPool) {
+    packet.gpuBuffers.clear();
+    packet.bufferIndex = 0;
+    packet.cursor = 0;
   }
 }
 
@@ -423,19 +488,6 @@ std::shared_ptr<GPUBufferProxy> GlobalCache::getRRectIndexBuffer(bool stroke, AA
     indexBuffer = context->proxyProvider()->createIndexBufferProxy(std::move(provider));
   }
   return indexBuffer;
-}
-
-std::shared_ptr<Resource> GlobalCache::findStaticResource(const UniqueKey& uniqueKey) {
-  auto result = staticResources.find(uniqueKey);
-  return result != staticResources.end() ? result->second : nullptr;
-}
-
-void GlobalCache::addStaticResource(const UniqueKey& uniqueKey,
-                                    std::shared_ptr<Resource> resource) {
-  if (uniqueKey.empty()) {
-    return;
-  }
-  staticResources[uniqueKey] = std::move(resource);
 }
 
 // clang-format off

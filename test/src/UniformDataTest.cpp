@@ -9,8 +9,8 @@
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
@@ -18,128 +18,144 @@
 
 #include <array>
 #include <cstring>
-#include <memory>
 #include <vector>
-#include "gpu/Uniform.h"
 #include "gpu/UniformData.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 #include "gtest/gtest.h"
-#include "utils/TestUtils.h"
 
 namespace tgfx {
 
-// Verifies that the std140 layout rules applied by UniformData match the GPU-side uniform block:
-// scalar fields are aligned by their own size, while array fields align every element to a
-// 16-byte boundary and occupy elementSize * count bytes.
-TGFX_TEST_PRIVATE(UniformDataTest, Std140Layout) {
-  TGFX_PRIVATE_ACCESS(
-      std::vector<Uniform> uniforms; uniforms.emplace_back("scale", UniformFormat::Float);
-      uniforms.emplace_back("kernel", UniformFormat::Float4, 3);
-      uniforms.emplace_back("offset", UniformFormat::Float2);
-      auto data = std::unique_ptr<UniformData>(new UniformData(std::move(uniforms)));
-
-      ASSERT_TRUE(data->fieldMap.find("scale") != data->fieldMap.end());
-      ASSERT_TRUE(data->fieldMap.find("kernel") != data->fieldMap.end());
-      ASSERT_TRUE(data->fieldMap.find("offset") != data->fieldMap.end());
-
-      // Float is 4-byte aligned and starts at offset 0.
-      EXPECT_EQ(data->fieldMap["scale"].offset, 0u); EXPECT_EQ(data->fieldMap["scale"].size, 4u);
-      EXPECT_EQ(data->fieldMap["scale"].align, 4u);
-
-      // The Float4 array follows std140: the whole array is aligned to 16 bytes and each of the 3
-      // elements occupies 16 bytes contiguously.
-      EXPECT_EQ(data->fieldMap["kernel"].offset, 16u);
-      EXPECT_EQ(data->fieldMap["kernel"].size, 48u); EXPECT_EQ(data->fieldMap["kernel"].align, 16u);
-
-      // Float2 is 8-byte aligned and starts right after the array.
-      EXPECT_EQ(data->fieldMap["offset"].offset, 64u); EXPECT_EQ(data->fieldMap["offset"].size, 8u);
-
-      // The buffer size is rounded up to 16 bytes.
-      EXPECT_EQ(data->size(), 80u);)
+TEST(UniformDataTest, EmptyInterfaceHasNoBlock) {
+  const InterfaceIR interface = {};
+  EXPECT_EQ(UniformData::Make(interface, ShaderStage::Vertex), nullptr);
+  EXPECT_EQ(UniformData::Make(interface, ShaderStage::Fragment), nullptr);
 }
 
-// Verifies that setData() writes the array contiguously at the expected byte offsets: the
-// CPU-side float array maps 1:1 onto the std140 vec4 array in the GPU uniform block, because
-// std140 lays out vec4 array elements back to back with no padding between them.
-TGFX_TEST_PRIVATE(UniformDataTest, SetArrayData) {
-  TGFX_PRIVATE_ACCESS(
-      std::vector<Uniform> uniforms; uniforms.emplace_back("kernel", UniformFormat::Float4, 3);
-      auto data = std::unique_ptr<UniformData>(new UniformData(std::move(uniforms)));
-      ASSERT_EQ(data->size(), 48u);
+TEST(UniformDataTest, CopiesTheIROffsetsAndSizes) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"scalar", SLType::Float, Precision::Default, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"vector3", SLType::Float3, Precision::Default, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"vector4", SLType::Float4, Precision::Default, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"kernel", SLType::Float4, Precision::Default, ShaderStage::Fragment, 2}),
+      INVALID_VALUE_ID);
 
-      std::array<float, 12> kernel = {}; for (size_t i = 0; i < kernel.size(); ++i) {
-        kernel[i] = static_cast<float>(i + 1);
-      } std::vector<uint8_t>
-          buffer(data->size(), 0);
-      data->setBuffer(buffer.data()); data->setData("kernel", kernel);
+  auto data = UniformData::Make(builder.IR().interface, ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(data->size(), 80u);
+  // The fragment stage carries no vertex block.
+  EXPECT_EQ(UniformData::Make(builder.IR().interface, ShaderStage::Vertex), nullptr);
 
-      // The 12 floats are written back to back, float i occupying bytes [i * 4, i * 4 + 4).
-      for (size_t i = 0; i < kernel.size(); ++i) {
-        float value = 0.0f;
-        memcpy(&value, buffer.data() + i * 4, sizeof(float));
-        EXPECT_FLOAT_EQ(value, kernel[i]);
-      })
+  std::vector<uint8_t> buffer(data->size(), 0);
+  data->setBuffer(buffer.data());
+
+  const float scalar = 1.5f;
+  const std::array<float, 3> vector3 = {1.0f, 2.0f, 3.0f};
+  const std::array<float, 8> kernel = {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f};
+  data->setData("scalar", scalar);
+  data->setData("vector3", vector3);
+  data->setData("kernel", kernel);
+
+  EXPECT_EQ(std::memcmp(buffer.data() + 0, &scalar, sizeof(scalar)), 0);
+  EXPECT_EQ(std::memcmp(buffer.data() + 16, vector3.data(), sizeof(float) * 3), 0);
+  EXPECT_EQ(std::memcmp(buffer.data() + 48, kernel.data(), sizeof(float) * 8), 0);
 }
 
-// Verifies the array layout for the gaussian blur kernel table: 17 vec4 slots hold the
-// half-kernel capacity of 65 floats, and the radius scalar is packed right after the array.
-TGFX_TEST_PRIVATE(UniformDataTest, BlurKernelArrayLayout) {
-  TGFX_PRIVATE_ACCESS(
-      std::vector<Uniform> uniforms; uniforms.emplace_back("Kernel", UniformFormat::Float4, 17);
-      uniforms.emplace_back("Radius", UniformFormat::Int);
-      auto data = std::unique_ptr<UniformData>(new UniformData(std::move(uniforms)));
-
-      ASSERT_TRUE(data->fieldMap.find("Kernel") != data->fieldMap.end());
-      ASSERT_TRUE(data->fieldMap.find("Radius") != data->fieldMap.end());
-
-      EXPECT_EQ(data->fieldMap["Kernel"].offset, 0u);
-      EXPECT_EQ(data->fieldMap["Kernel"].size, 272u);
-      EXPECT_EQ(data->fieldMap["Kernel"].align, 16u);
-      EXPECT_EQ(data->fieldMap["Radius"].offset, 272u);
-      EXPECT_EQ(data->fieldMap["Radius"].size, 4u); EXPECT_EQ(data->size(), 288u);)
+// A block that was never mapped has no writable backing store: the write must be recorded as an
+// upload error instead of going through a null pointer, and the caller skips the draw.
+TEST(UniformDataTest, WritingWithoutABackingStoreIsAnUploadError) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"scalar", SLType::Float, Precision::Default, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  auto data = UniformData::Make(builder.IR().interface, ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  EXPECT_FALSE(data->hasUploadError());
+  const float value = 1.0f;
+  data->setData("scalar", value);
+  EXPECT_TRUE(data->hasUploadError());
 }
 
-// Verifies the boundary case of count = 1, which must behave like a scalar field of the same
-// format: Float4 is still aligned to 16 bytes but occupies only a single element.
-TGFX_TEST_PRIVATE(UniformDataTest, SingleElementArray) {
-  TGFX_PRIVATE_ACCESS(
-      std::vector<Uniform> uniforms; uniforms.emplace_back("color", UniformFormat::Float4, 1);
-      auto data = std::unique_ptr<UniformData>(new UniformData(std::move(uniforms)));
+TEST(UniformDataTest, ResolvesTheMemberByOwner) {
+  InterfaceIR interface = {};
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 0, 32, "FragmentUniformBlock"});
+  // Two processors declare the same base name; only the owner tells their slots apart.
+  interface.uniforms.push_back({"kernel_P0", SLType::Float4, Precision::High, ShaderStage::Fragment,
+                                1, 0, 0, 16, 16, "kernel", 0});
+  interface.uniforms.push_back({"kernel_P1", SLType::Float4, Precision::High, ShaderStage::Fragment,
+                                1, 0, 16, 16, 16, "kernel", 1});
+  auto data = UniformData::Make(interface, ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(data->size(), 32u);
 
-      ASSERT_TRUE(data->fieldMap.find("color") != data->fieldMap.end());
-      EXPECT_EQ(data->fieldMap["color"].offset, 0u); EXPECT_EQ(data->fieldMap["color"].size, 16u);
-      EXPECT_EQ(data->fieldMap["color"].align, 16u); EXPECT_EQ(data->size(), 16u);)
+  std::vector<uint8_t> buffer(data->size(), 0);
+  data->setBuffer(buffer.data());
+  const std::array<float, 4> first = {1.0f, 1.0f, 1.0f, 1.0f};
+  const std::array<float, 4> second = {2.0f, 2.0f, 2.0f, 2.0f};
+  data->setOwner(0);
+  data->setData("kernel", first);
+  data->setOwner(1);
+  data->setData("kernel", second);
+  EXPECT_FALSE(data->hasUploadError());
+  EXPECT_EQ(std::memcmp(buffer.data() + 0, first.data(), sizeof(float) * 4), 0);
+  EXPECT_EQ(std::memcmp(buffer.data() + 16, second.data(), sizeof(float) * 4), 0);
 }
 
-// Verifies the std140 alignment of Float3, whose element size is 12 bytes but whose alignment is
-// 16 bytes: the Float3 field starts at a 16-byte boundary, and a following scalar is placed right
-// after it because std140 only requires each field to satisfy its own alignment.
-TGFX_TEST_PRIVATE(UniformDataTest, Float3Alignment) {
-  TGFX_PRIVATE_ACCESS(
-      std::vector<Uniform> uniforms; uniforms.emplace_back("normal", UniformFormat::Float3);
-      uniforms.emplace_back("scale", UniformFormat::Float);
-      auto data = std::unique_ptr<UniformData>(new UniformData(std::move(uniforms)));
+TEST(UniformDataTest, RejectsAnUnknownOwnerAndAnOversizedWrite) {
+  InterfaceIR interface = {};
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 0, 16, "FragmentUniformBlock"});
+  interface.uniforms.push_back({"scalar", SLType::Float, Precision::High, ShaderStage::Fragment, 1,
+                                0, 0, 4, 4, "scalar", 3});
+  auto data = UniformData::Make(interface, ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  std::vector<uint8_t> buffer(data->size(), 0);
+  data->setBuffer(buffer.data());
 
-      ASSERT_TRUE(data->fieldMap.find("normal") != data->fieldMap.end());
-      ASSERT_TRUE(data->fieldMap.find("scale") != data->fieldMap.end());
-      EXPECT_EQ(data->fieldMap["normal"].offset, 0u); EXPECT_EQ(data->fieldMap["normal"].size, 12u);
-      EXPECT_EQ(data->fieldMap["normal"].align, 16u);
-      EXPECT_EQ(data->fieldMap["scale"].offset, 12u); EXPECT_EQ(data->fieldMap["scale"].size, 4u);
-      EXPECT_EQ(data->size(), 16u);)
+  const float value = 1.0f;
+  data->setOwner(1);  // No member is owned by processor 1.
+  data->setData("scalar", value);
+  EXPECT_TRUE(data->hasUploadError());
+
+  data->setOwner(3);
+  const std::array<float, 2> tooLarge = {1.0f, 2.0f};
+  data->setData("scalar", tooLarge);
+  EXPECT_TRUE(data->hasUploadError());
 }
 
-// Verifies that a Float4 field following a Float3 is pushed to the next 16-byte boundary, the
-// std140 padding branch where a field's own alignment exceeds the previous field's rounded size.
-TGFX_TEST_PRIVATE(UniformDataTest, Float3FollowedByHighAlignment) {
-  TGFX_PRIVATE_ACCESS(
-      std::vector<Uniform> uniforms; uniforms.emplace_back("normal", UniformFormat::Float3);
-      uniforms.emplace_back("color", UniformFormat::Float4);
-      auto data = std::unique_ptr<UniformData>(new UniformData(std::move(uniforms)));
+TEST(UniformDataTest, CountsTheMembersNoWriteReached) {
+  InterfaceIR interface = {};
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 0, 32, "FragmentUniformBlock"});
+  interface.uniforms.push_back({"scalar", SLType::Float, Precision::High, ShaderStage::Fragment, 1,
+                                0, 0, 4, 4, "scalar", 0});
+  interface.uniforms.push_back({"vector4", SLType::Float4, Precision::High, ShaderStage::Fragment,
+                                1, 0, 16, 16, 16, "vector4", 0});
+  auto data = UniformData::Make(interface, ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  std::vector<uint8_t> buffer(data->size(), 0);
+  data->setBuffer(buffer.data());
+  EXPECT_EQ(data->unwrittenMembers().size(), 2u);
 
-      ASSERT_TRUE(data->fieldMap.find("normal") != data->fieldMap.end());
-      ASSERT_TRUE(data->fieldMap.find("color") != data->fieldMap.end());
-      EXPECT_EQ(data->fieldMap["normal"].offset, 0u); EXPECT_EQ(data->fieldMap["normal"].size, 12u);
-      EXPECT_EQ(data->fieldMap["color"].offset, 16u); EXPECT_EQ(data->fieldMap["color"].size, 16u);
-      EXPECT_EQ(data->size(), 32u);)
+  data->setOwner(0);
+  const float value = 1.0f;
+  data->setData("scalar", value);
+  EXPECT_EQ(data->unwrittenMembers().size(), 1u);
+
+  const std::array<float, 4> vector4 = {1.0f, 2.0f, 3.0f, 4.0f};
+  data->setData("vector4", vector4);
+  EXPECT_EQ(data->unwrittenMembers().size(), 0u);
+}
+
+TEST(UniformDataTest, RefusesTwoBlocksInOneStage) {
+  InterfaceIR interface = {};
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 0, 16, "FragmentUniformBlock"});
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 16, "FragmentExtraBlock"});
+  EXPECT_EQ(UniformData::Make(interface, ShaderStage::Fragment), nullptr);
 }
 
 }  // namespace tgfx

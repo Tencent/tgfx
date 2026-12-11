@@ -19,7 +19,20 @@
 #include "EmptyXferProcessor.h"
 
 namespace tgfx {
+
 void EmptyXferProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) const {
   bytesKey->write(classID());
 }
+
+const EmptyXferProcessor* EmptyXferProcessor::GetInstance() {
+  static auto& xferProcessor = *new EmptyXferProcessor();
+  return &xferProcessor;
+}
+
+Value<Float4> EmptyXferProcessor::emitCode(const ShaderCtx& ctx) const {
+  // A draw with no color or coverage processor leaves the corresponding input unset; the text
+  // route treats that as white, so the context names the same constant.
+  return ctx.inputOrWhite() * ctx.inputCoverageOrWhite();
+}
+
 }  // namespace tgfx

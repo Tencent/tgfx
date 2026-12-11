@@ -18,6 +18,10 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
 #include "base/TGFXTest.h"
 #include "core/PixelBuffer.h"
 #include "gtest/gtest.h"
@@ -25,6 +29,7 @@
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/Pixmap.h"
+#include "tgfx/gpu/Backend.h"
 #include "utils/Baseline.h"
 #include "utils/ContextScope.h"
 #include "utils/DevicePool.h"
@@ -66,5 +71,69 @@ void RemoveFile(const std::string& key);
 
 std::shared_ptr<Image> ScaleImage(const std::shared_ptr<Image>& image, float scale,
                                   const SamplingOptions& options = {});
+
+class Context;
+class GlobalCache;
+class Bitmap;
+
+/**
+ * Premultiplied-alpha legality of a bitmap's pixels: every pixel must satisfy RGB <= A and
+ * A == 0 => RGB == 0. The channel byte order (RGBA vs BGRA) does not matter: the alpha is the
+ * top byte of the packed value in both, and the check bounds all three color bytes against it.
+ * Illegal-premul fixtures make the reference semantics undefined at alpha boundaries (audit
+ *), so new fixtures assert this and existing ones were
+ * fixed. The result carries up to four offending samples for the failure message.
+ */
+testing::AssertionResult BitmapPremulLegal(const Bitmap& bitmap);
+
+/**
+ * Counts pixels with strictly fractional alpha (0 < a < 255): the observable footprint of an AA
+ * edge (or a fractional mask) in a rendered result. A coverage test that claims to probe AA
+ * edges must show this count is non-zero on its reference (non-vacuity) —
+ * an all-or-nothing image proves nothing about fractional coverage handling.
+ */
+size_t CountFractionalAlphaPixels(const Bitmap& bitmap);
+
+/**
+ * True when the context's renderer is SwiftShader (the software-GL validation environment).
+ * SwiftShader's software compiler has a fixed internal pool that large AOT variants exhaust
+ * ("memory exhausted") — those variants compile fine on every hardware GLES driver, so the
+ * limitation is environmental, not a product defect. Tests that assert the AOT routing of the
+ * affected variants skip on this environment (SKIP_ON_SWIFTSHADER below); the plain-path and
+ * byte-parity coverage they can still provide stays active.
+ */
+bool IsSwiftShaderContext(Context* context);
+
+/**
+ * Environment-level SwiftShader detection (no live context needed): the process's rendering
+ * backend is fixed, so one probe through the shared device pool decides it. For tests whose
+ * context is created inside render helpers.
+ */
+bool IsSwiftShaderEnvironment();
+
+/**
+ * Environment gate for tests that assert the AOT routing of variants SwiftShader cannot
+ * compile (the software-compiler pool, not the shader sources, is the blocker — the same
+ * tests run green on hardware GL/Metal backends). Skipping is recorded with the reason so
+ * the excluded count stays auditable in the suite output.
+ */
+#define SKIP_ON_SWIFTSHADER(context)                                   \
+  do {                                                                 \
+    if (IsSwiftShaderContext(context)) {                               \
+      GTEST_SKIP() << "SwiftShader software-compiler pool: large AOT " \
+                      "variants do not compile (environment limit)";   \
+    }                                                                  \
+  } while (false)
+
+/**
+ * Same gate for tests whose context lives inside a render helper rather than a local scope.
+ */
+#define SKIP_ON_SWIFTSHADER_ENV()                                      \
+  do {                                                                 \
+    if (IsSwiftShaderEnvironment()) {                                  \
+      GTEST_SKIP() << "SwiftShader software-compiler pool: large AOT " \
+                      "variants do not compile (environment limit)";   \
+    }                                                                  \
+  } while (false)
 
 }  // namespace tgfx

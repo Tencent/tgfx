@@ -28,9 +28,8 @@ class UniformData;
 /**
  * Base class for one-dimensional convolution blur processors whose kernel weights are precomputed
  * on the CPU and uploaded as a uniform vec4 array. Subclasses generate a blur-specific kernel in
- * computeKernel(strength) and provide the shader loop bound in kernelLoopUpperBound(). The kernel
- * must be symmetric: the half-kernel is stored in kernel[0..kernelRadius] and the shader indexes
- * it by abs(offset).
+ * computeKernel(strength). The kernel must be symmetric: the half-kernel is stored in
+ * kernel[0..kernelRadius] and the shader indexes it by abs(offset).
  */
 class Blur1DFragmentProcessor : public FragmentProcessor {
  public:
@@ -42,6 +41,21 @@ class Blur1DFragmentProcessor : public FragmentProcessor {
   static constexpr int MAX_KERNEL_SIZE = MAX_KERNEL_RADIUS + 1;
   // Number of vec4 uniforms needed to hold the half-kernel.
   static constexpr int KERNEL_VEC4_COUNT = (MAX_KERNEL_SIZE + 3) / 4;
+
+  /**
+   * The packed half-kernel table: kernelRadius + 1 weights, zero-padded to the vec4 array the
+   * shader declares. Shared by the uniform writer and the blur feature module.
+   */
+  std::array<float, 4 * KERNEL_VEC4_COUNT> packedKernel() const {
+    std::array<float, 4 * KERNEL_VEC4_COUNT> data = {};
+    memcpy(data.data(), kernel.data(), static_cast<size_t>(kernelRadius + 1) * sizeof(float));
+    return data;
+  }
+
+  /** The single-sided radius of the kernel. */
+  int getKernelRadius() const {
+    return kernelRadius;
+  }
 
  protected:
   explicit Blur1DFragmentProcessor(uint32_t classID);
@@ -56,12 +70,6 @@ class Blur1DFragmentProcessor : public FragmentProcessor {
   // The compile-time upper bound of the shader sampling loop. It determines the generated shader
   // code, so subclasses must include the loop bound in the processor key.
   virtual int kernelLoopUpperBound() const = 0;
-
-  /**
-   * Uploads the packed kernel and radius uniforms. The half-kernel uploads kernelRadius + 1
-   * weights.
-   */
-  void setKernelData(UniformData* fragmentUniformData) const;
 
   // The single-sided radius of the kernel.
   int kernelRadius = 0;

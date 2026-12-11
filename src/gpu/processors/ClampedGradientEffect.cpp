@@ -17,8 +17,20 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ClampedGradientEffect.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ProgramBuilder.h"
+#include "gpu/ShaderCaps.h"
+#include "gpu/processors/ConicGradientLayout.h"
+#include "gpu/processors/DiamondGradientLayout.h"
+#include "gpu/processors/DualIntervalGradientColorizer.h"
+#include "gpu/processors/LinearGradientLayout.h"
+#include "gpu/processors/RadialGradientLayout.h"
+#include "gpu/processors/SingleIntervalGradientColorizer.h"
+#include "gpu/processors/TextureGradientColorizer.h"
+#include "gpu/processors/UnrolledBinaryGradientColorizer.h"
 
 namespace tgfx {
+
 ClampedGradientEffect::ClampedGradientEffect(PlacementPtr<FragmentProcessor> colorizer,
                                              PlacementPtr<FragmentProcessor> gradLayout,
                                              Color leftBorderColor, Color rightBorderColor)
@@ -27,4 +39,39 @@ ClampedGradientEffect::ClampedGradientEffect(PlacementPtr<FragmentProcessor> col
   colorizerIndex = registerChildProcessor(std::move(colorizer));
   gradLayoutIndex = registerChildProcessor(std::move(gradLayout));
 }
+
+PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
+    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> colorizer,
+    PlacementPtr<FragmentProcessor> gradLayout, Color leftBorderColor, Color rightBorderColor) {
+  return allocator->make<ClampedGradientEffect>(std::move(colorizer), std::move(gradLayout),
+                                                leftBorderColor, rightBorderColor);
+}
+
+Value<Float4> ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
+  auto p = FParameters::declare(ctx);
+  const auto& leftBorder = p.leftBorderColor;
+  const auto& rightBorder = p.rightBorderColor;
+  // Both children emit once (their declarations and IR blocks); the boundary selection, the
+  // premultiply and the input modulation all live in the shared function the call below records.
+  // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
+  // values, not lazily-evaluated branches) — the colorizer's own subset clamp keeps the read in
+  // bounds. The text route evaluated it inside the in-range branch on every backend except a
+  // platform that requires uniform control flow; restoring either form is a separate concern.
+  const auto tValue = emitChild(gradLayoutIndex, ctx, Value<Float4>());
+  const auto colorizedValue = emitChild(colorizerIndex, ctx, tValue);
+  // The bounds come from this processor's own uniforms: the operator's declared pair would be a
+  // second set nothing uploads, and the call would read zeros.
+  return ClampedGradientOp::Emit(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder);
+}
+
+void ClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,
+                                      UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.leftBorderColor = {leftBorderColor.red, leftBorderColor.green, leftBorderColor.blue,
+                       leftBorderColor.alpha};
+  p.rightBorderColor = {rightBorderColor.red, rightBorderColor.green, rightBorderColor.blue,
+                        rightBorderColor.alpha};
+  p.upload(fragmentUniformData);
+}
+
 }  // namespace tgfx

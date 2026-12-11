@@ -40,5 +40,9 @@ class EmptyXferProcessor : public XferProcessor {
 
  private:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
+
+ public:
+  Value<Float4> emitCode(const ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

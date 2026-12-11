@@ -17,24 +17,42 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #pragma once
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
 class LumaFragmentProcessor : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
   static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator,
                                               std::shared_ptr<ColorSpace> colorSpace = nullptr);
+
+  static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator, float kr, float kg,
+                                              float kb);
 
   std::string name() const override {
     return "LumaFragmentProcessor";
   }
 
-  void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;
+  /** The luminance coefficients the processor was built with. */
+  float getKr() const {
+    return _lumaFactor.kr;
+  }
+
+  float getKg() const {
+    return _lumaFactor.kg;
+  }
+
+  float getKb() const {
+    return _lumaFactor.kb;
+  }
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   LumaFragmentProcessor(std::shared_ptr<ColorSpace> colorSpace);
+
+  LumaFragmentProcessor(float kr, float kg, float kb);
 
   struct LumaFactor {
     /** default ITU-R Recommendation BT.709 at http://www.itu.int/rec/R-REC-BT.709/ .*/
@@ -48,5 +66,18 @@ class LumaFragmentProcessor : public FragmentProcessor {
 
  private:
   static LumaFactor AcquireLumaFactorFromColorSpace(const ColorMatrix33& matrix);
+
+ protected:
+  void onSetData(UniformData*, UniformData*) const override;
+
+ private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float1, kr),
+                      (Float1, kg),
+                      (Float1, kb))
+  // clang-format on
 };
 }  // namespace tgfx

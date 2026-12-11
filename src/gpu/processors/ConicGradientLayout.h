@@ -18,11 +18,15 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
 class ConicGradientLayout : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+
   static PlacementPtr<ConicGradientLayout> Make(BlockAllocator* allocator, Matrix matrix,
                                                 float bias, float scale);
 
@@ -30,15 +34,31 @@ class ConicGradientLayout : public FragmentProcessor {
     return "ConicGradientLayout";
   }
 
+  float getBias() const {
+    return bias;
+  }
+
+  float getScale() const {
+    return scale;
+  }
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
-
   ConicGradientLayout(Matrix matrix, float bias, float scale);
-
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   CoordTransform coordTransform;
   float bias;
   float scale;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float1, bias),
+                      (Float1, scale))
+  // clang-format on
 };
 }  // namespace tgfx

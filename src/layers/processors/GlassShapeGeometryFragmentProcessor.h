@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
 
@@ -99,6 +100,10 @@ class GlassShapeGeometryFragmentProcessor : public FragmentProcessor {
 
 class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProcessor {
  public:
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  friend class BlockAllocator;
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<GlassSDFGeometryFragmentProcessor> Make(BlockAllocator* allocator,
                                                               GlassShapeType shapeType,
                                                               const GlassSDFGeometryParams& params);
@@ -107,21 +112,38 @@ class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
     return "GlassSDFGeometryFragmentProcessor";
   }
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
+  GlassShapeType getShapeType() const {
+    return shapeType;
+  }
+
+  const GlassSDFGeometryParams& getParams() const {
+    return params;
+  }
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   GlassSDFGeometryFragmentProcessor(GlassShapeType shapeType, const GlassSDFGeometryParams& params);
 
   GlassShapeType shapeType = GlassShapeType::RoundedRect;
   GlassSDFGeometryParams params = {};
 
-  friend class GLSLGlassSDFGeometryFragmentProcessor;
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, GlassShapeP0),
+                      (Float4, GlassShapeP1),
+                      (Float2, GlassLightDir))
+  // clang-format on
 };
 
 class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProcessor {
  public:
+  DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * @description Creates the processor.
    * @param mask RGBA8 texture where RGB carries the 24-bit refraction height.
@@ -137,17 +159,29 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
     return "GlassUDFGeometryFragmentProcessor";
   }
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
+  bool isEdgeLightingEnabled() const {
+    return enableEdgeLighting;
+  }
 
-  size_t onCountTextureSamplers() const override;
+  const GlassUDFGeometryParams& getParams() const {
+    return params;
+  }
+
+  const std::shared_ptr<TextureProxy>& getMaskProxy() const {
+    return maskProxy;
+  }
+
+  const std::shared_ptr<TextureProxy>& getEdgeMaskProxy() const {
+    return edgeMaskProxy;
+  }
 
   std::shared_ptr<Texture> onTextureAt(size_t index) const override;
 
   SamplerState onSamplerStateAt(size_t index) const override;
 
- protected:
-  DEFINE_PROCESSOR_CLASS_ID
+  size_t onCountTextureSamplers() const override;
 
+ protected:
   GlassUDFGeometryFragmentProcessor(std::shared_ptr<TextureProxy> mask,
                                     std::shared_ptr<TextureProxy> edgeMask,
                                     const GlassUDFGeometryParams& params, bool enableEdgeLighting);
@@ -157,7 +191,24 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
   GlassUDFGeometryParams params = {};
   bool enableEdgeLighting = false;
 
-  friend class GLSLGlassUDFGeometryFragmentProcessor;
+ public:
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, GlassShapeP0),
+                      (Float4, GlassShapeP1),
+                      (Float4, GlassFineMaskUV),
+                      (Float2, GlassEdgeSpan),
+                      (Float4, GlassEdgeMaskUV),
+                      (Float1, GlassGradientRadius),
+                      (Float2, GlassLightDir))
+  // clang-format on
 };
 
 }  // namespace tgfx

@@ -38,6 +38,7 @@ class PorterDuffXferProcessor : public XferProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   PorterDuffXferProcessor(BlendMode blend, DstTextureInfo dstTextureInfo)
       : XferProcessor(ClassID()), blendMode(blend), dstTextureInfo(std::move(dstTextureInfo)) {
@@ -45,5 +46,10 @@ class PorterDuffXferProcessor : public XferProcessor {
 
   BlendMode blendMode = BlendMode::SrcOver;
   DstTextureInfo dstTextureInfo = {};
+
+ public:
+  Value<Float4> emitCode(const ShaderCtx& ctx) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 }  // namespace tgfx

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <vector>
 #include "gpu/proxies/TextureProxy.h"
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "tgfx/core/Image.h"

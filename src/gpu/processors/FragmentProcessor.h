@@ -4,15 +4,15 @@
 //
 //  Copyright (C) 2023 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except in
+//  compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. see the License for the specific language governing permissions
+//  and limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -20,11 +20,11 @@
 
 #include <functional>
 #include "gpu/CoordTransform.h"
-#include "gpu/FragmentShaderBuilder.h"
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
-#include "gpu/UniformHandler.h"
+#include "gpu/emit/ShaderCtx.h"
+#include "gpu/ir/CoordValue.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/TextureView.h"
@@ -32,6 +32,8 @@
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
+class AOTNodeBuilder;
+class AOTNodeID;
 class ProgramInfo;
 class Image;
 class Shader;
@@ -152,6 +154,8 @@ class FragmentProcessor : public Processor {
    */
   class Iter {
    public:
+    Iter() = default;
+
     explicit Iter(const FragmentProcessor* fp) {
       fpStack.push_back(fp);
     }
@@ -190,11 +194,33 @@ class FragmentProcessor : public Processor {
       return t[i];
     }
 
-    size_t count() const {
-      return (fragmentProcessor->*COUNT)();
+    /// The contiguous storage behind operator[], so a view that only reads the parent's own inputs
+    /// can hold a plain pointer instead of this template.
+    const T* data() const {
+      return t;
     }
 
-    BuilderInputProvider childInputs(size_t childIndex) const;
+    size_t count() const {
+      return t == nullptr ? 0 : (fragmentProcessor->*COUNT)();
+    }
+
+    BuilderInputProvider childInputs(size_t childIndex) const {
+      const FragmentProcessor* child = fragmentProcessor->childProcessor(childIndex);
+      FragmentProcessor::Iter iter(fragmentProcessor);
+      int numToSkip = 0;
+      while (true) {
+        const FragmentProcessor* processor = iter.next();
+        if (processor == child) {
+          return BuilderInputProvider(child, t + numToSkip);
+        }
+        if (processor == nullptr) {
+          // The child is not in this subtree. The empty provider reports zero inputs instead of
+          // reading past the array the metric on the child claims it owns.
+          return BuilderInputProvider(child, nullptr);
+        }
+        numToSkip += (processor->*COUNT)();
+      }
+    }
 
    private:
     const FragmentProcessor* fragmentProcessor;
@@ -202,81 +228,65 @@ class FragmentProcessor : public Processor {
   };
 
   using TransformedCoordVars =
-      BuilderInputProvider<ShaderVar, &FragmentProcessor::numCoordTransforms>;
+      BuilderInputProvider<CoordValue, &FragmentProcessor::numCoordTransforms>;
   using TextureSamplers =
       BuilderInputProvider<SamplerHandle, &FragmentProcessor::numTextureSamplers>;
 
-  struct EmitArgs {
-    EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
-             std::string outputColor, std::string inputColor, std::string inputSubset,
-             const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
-             std::function<std::string(std::string_view)> coordFunc = {})
-        : fragBuilder(fragBuilder), uniformHandler(uniformHandler),
-          outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
-          transformedCoords(transformedCoords), textureSamplers(textureSamplers),
-          coordFunc(std::move(coordFunc)), inputSubset(std::move(inputSubset)) {
-    }
-
-    /**
-     * Interface used to emit code in the shaders.
-     */
-    FragmentShaderBuilder* fragBuilder;
-    UniformHandler* uniformHandler;
-    /**
-     * A predefined vec4 in the FS in which the stage should place its output color (or coverage).
-     */
-    const std::string outputColor;
-    /**
-     * A vec4 that holds the input color to the stage in the FS.
-     */
-    const std::string inputColor;
-    /**
-     * Fragment shader variables containing the coords computed using each of the
-     * FragmentProcessor's CoordTransforms.
-     */
-    const TransformedCoordVars* transformedCoords;
-    /**
-     * Contains one entry for each Texture of the Processor. These can be passed to the builder to
-     * emit texture reads in the generated code.
-     */
-    const TextureSamplers* textureSamplers;
-    const std::function<std::string(std::string_view)> coordFunc;
-    const std::string inputSubset;
+  /// One shader-tiled texture read described as values: the sampling uniforms it registered and
+  /// the axis modes, so a caller that replaces the read with a function call can name them.
+  struct TiledReadDescription {
+    Value<Float4> subset = {};
+    Value<Float4> clamp = {};
+    Value<Float2> dimensions = {};
+    int shaderModeX = 0;
+    int shaderModeY = 0;
+    /// The sampling resolves to a plain read (both axes clamp): no tiling math applies.
+    bool plainRead = false;
+    /// The read needs the repeat seam blend (the linear repeat modes).
+    bool seamBlend = false;
+    /// The read needs the clamp-to-border pass.
+    bool borderPass = false;
   };
 
   /**
-   * Called when the program stage should insert its code into the shaders. The code in each shader
-   * will be in its own block ({}) and so locally scoped names will not collide across stages.
+   * Computes this processor's result. The returned value is the processor's output, which the
+   * chain hands to the next link; an invalid value means the emission failed and the reason is
+   * already recorded on the builder. The inputs stay on the context: it already carries the
+   * chain's color, the coordinate and the coverage flag, so a second parameter would repeat them.
    */
-  virtual void emitCode(EmitArgs& args) const = 0;
+  virtual Value<Float4> emitCode(ShaderCtx& ctx) const = 0;
+
+  /**
+   * Registers and describes this processor's read when the whole read is a shader-tiled texture
+   * sample a caller can spell as argument values. The caller switches this processor's name
+   * mangling first, so the uniforms land under the names its own setData writes.
+   */
+  virtual bool describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
+                                 TiledReadDescription* description) const {
+    (void)ctx;
+    (void)sampler;
+    (void)description;
+    return false;
+  }
 
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;
 
   /**
-   * Emit the child with the default input color (solid white)
+   * The typed child emission: the child's processor scope, its coordinate and sampler slice, its
+   * input alias and its output local all come from the context, and the returned value is the
+   * child's output. An invalid input handle gives the child the default white input the retired
+   * text route passed as vec4(1.0); the scope itself only pushes and pops the child's processor
+   * scope.
    */
-  void emitChild(size_t childIndex, std::string* outputColor, EmitArgs& parentArgs,
-                 std::function<std::string(std::string_view)> coordFunc = {}) const {
-    emitChild(childIndex, "", outputColor, parentArgs, std::move(coordFunc));
-  }
+  Value<Float4> emitChild(size_t childIndex, ShaderCtx& ctx, Value<Float4> inputColor = {}) const;
 
   /**
-   * Will emit the code of a child proc in its own scope. Pass in the parent's EmitArgs and
-   * emitChild will automatically extract the coords and samplers of that child and pass them
-   * on to the child's emitCode(). Also, any uniforms or functions emitted by the child will
-   * have their names mangled to prevent redefinitions. The output color name is also mangled
-   * therefore in an in/out param. It will be declared in mangled form by emitChild(). It is
-   * legal to pass empty string as inputColor, since all fragment processors are required to work
-   * without an input color.
+   * The typed child emission at a coordinate the parent supplies: the coordinate replaces the
+   * child's own first transformed coordinate, which is how a parent evaluates one child once per
+   * loop iteration. An invalid input handle gives the child the default white input.
    */
-  void emitChild(size_t childIndex, const std::string& inputColor, std::string* outputColor,
-                 EmitArgs& parentArgs,
-                 std::function<std::string(std::string_view)> coordFunc = {}) const;
-
-  /**
-   * Variation that uses the parent's output color variable to hold the child's output.
-   */
-  void emitChild(size_t childIndex, const std::string& inputColor, EmitArgs& parentArgs) const;
+  Value<Float4> emitChildAt(size_t childIndex, ShaderCtx& ctx, Value<Float2> coordinate = {},
+                            Value<Float4> inputColor = {}) const;
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
@@ -289,9 +299,8 @@ class FragmentProcessor : public Processor {
    * FragmentProcessors they have. This must be called AFTER all texture accesses and coord
    * transforms have been added.
    * This is for processors whose shader code will be composed of nested processors whose output
-   * colors will be combined somehow to produce its output color.  Registering these child
-   * processors will allow the ProgramBuilder to automatically handle their transformed coords and
-   * texture accesses and mangle their uniform and output color names.
+   * colors will be combined somehow to produce its output color. Registering these child
+   * processors lets the program writers walk them for transformed coords and texture accesses.
    */
   size_t registerChildProcessor(PlacementPtr<FragmentProcessor> child);
 
@@ -330,9 +339,6 @@ class FragmentProcessor : public Processor {
   virtual SamplerState onSamplerStateAt(size_t) const {
     return {};
   }
-
-  void internalEmitChild(size_t, const std::string&, const std::string&, EmitArgs&,
-                         std::function<std::string(std::string_view)> = {}) const;
 
   std::vector<const CoordTransform*> coordTransforms;
 };

@@ -119,10 +119,10 @@ PlacementPtr<FragmentProcessor> DropShadowImageFilter::asFragmentProcessor(
   if (!shadowFragment) {
     return getSourceFragmentProcessor(source, args, sampling, constraint, uvMatrix);
   }
+  auto sourceFP = getSourceFragmentProcessor(source, args, sampling, constraint, uvMatrix);
   return XfermodeFragmentProcessor::MakeFromTwoProcessors(
-      args.context->drawingAllocator(),
-      getSourceFragmentProcessor(source, args, sampling, constraint, uvMatrix),
-      std::move(shadowFragment), BlendMode::SrcOver);
+      args.context->drawingAllocator(), std::move(sourceFP), std::move(shadowFragment),
+      BlendMode::SrcOver);
 }
 
 }  // namespace tgfx

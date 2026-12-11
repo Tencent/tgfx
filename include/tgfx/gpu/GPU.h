@@ -141,9 +141,14 @@ class GPU {
   virtual std::shared_ptr<Sampler> createSampler(const SamplerDescriptor& descriptor) = 0;
 
   /**
-   * Creates a ShaderModule from the provided shader code. The shader code must be written in GLSL
-   * with OpenGL ES 3.0 syntax. Use the "#version 300 es" directive, or "#version 150" on desktop
-   * OpenGL. Returns nullptr if the shader module creation fails.
+   * Creates a ShaderModule from the provided shader source. The payload must be in the native form
+   * of the backend that will execute it (see ShaderCodeFormat): GLSL text for OpenGL, SPIR-V for
+   * Vulkan, MSL text or a metallib for Metal, WGSL for WebGPU, and HLSL text or DXBC for D3D12.
+   * tgfx does not translate between formats at runtime, so the same source cannot serve two
+   * backends. Returns nullptr if the shader module creation fails.
+   *
+   * Every implementation begins with DumpShaderModule(descriptor), so TGFX_DUMP_SHADERS covers the
+   * modules the assembler builds and a user's RuntimeEffect alike on every backend.
    */
   virtual std::shared_ptr<ShaderModule> createShaderModule(
       const ShaderModuleDescriptor& descriptor) = 0;

@@ -1,5 +1,7 @@
 include/
 src/
 CMakeLists.txt
+cmake/
+tools/shader_build_tool/
 vendor.json
 DEPS

@@ -25,6 +25,8 @@ namespace tgfx {
 
 class ColorSpaceXformEffect : public FragmentProcessor {
  public:
+  DEFINE_PROCESSOR_CLASS_ID
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator, ColorSpace* src,
                                               AlphaType srcAT, ColorSpace* dst, AlphaType dstAT);
 
@@ -41,12 +43,11 @@ class ColorSpaceXformEffect : public FragmentProcessor {
     return colorSpaceXformSteps.get();
   }
 
-  void emitCode(EmitArgs& args) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+
+  void onSetData(UniformData*, UniformData*) const override;
 
  private:
-  DEFINE_PROCESSOR_CLASS_ID
-  void onSetData(UniformData*, UniformData*) const override;
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   std::shared_ptr<ColorSpaceXformSteps> colorSpaceXformSteps;
 };
 }  // namespace tgfx

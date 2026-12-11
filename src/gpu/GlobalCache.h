@@ -18,9 +18,11 @@
 
 #pragma once
 
+#include <atomic>
 #include <list>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include "core/utils/SlidingWindowTracker.h"
 #include "gpu/AAType.h"
 #include "gpu/Program.h"
@@ -30,6 +32,15 @@
 #include "tgfx/core/Stroke.h"
 
 namespace tgfx {
+
+struct ProgramCacheStats {
+  uint64_t requests = 0;
+  uint64_t cacheHits = 0;
+  uint64_t cacheMisses = 0;
+  /// Requests answered by a remembered failed build instead of compiling again.
+  uint64_t failedHits = 0;
+};
+
 /**
  * GlobalCache manages GPU resources that need to stay alive for the lifetime of the Context.
  */
@@ -42,6 +53,18 @@ class GlobalCache {
    * will be kept alive for the lifetime of the GlobalCache.
    */
   std::shared_ptr<Program> findProgram(const BytesKey& programKey);
+
+  /**
+   * Returns true when the program key already failed to build. The negative entry answers the
+   * request until clearPrograms() or onDeviceLost() drops it, so a permanently failing draw does
+   * not recompile on every frame.
+   */
+  bool isProgramFailed(const BytesKey& programKey);
+
+  /**
+   * Records that the program key cannot be built. Cleared by clearPrograms() and onDeviceLost().
+   */
+  void markProgramFailed(const BytesKey& programKey);
 
   /**
    * Find or creates a uniform GPUBuffer with specified size. If a suitable buffer already exists,
@@ -61,10 +84,31 @@ class GlobalCache {
   void resetUniformBuffer();
 
   /**
-   * Adds a program to the cache with the specified key. The caller must ensure that the key does
-   * not already exist in the cache, otherwise the LRU tracking will be corrupted.
+   * Adds a program to the cache under the specified key. An existing entry for the same key is
+   * dropped first: keeping it would leave the LRU pointing at a program the map no longer owns.
    */
   void addProgram(const BytesKey& programKey, std::shared_ptr<Program> program);
+
+  /**
+   * Removes all cached programs and the remembered failures. Intended for testing scenarios where a
+   * fresh program compilation path needs to be exercised.
+   */
+  void clearPrograms();
+
+  /**
+   * Drops every cached program, the remembered failures and every cached GPU object: the gradient
+   * textures, the shared index buffers and the uniform buffers all belong to the device that is
+   * gone. Called when the GPU device is lost.
+   */
+  void onDeviceLost();
+
+  /**
+   * Returns program request and initial-creation counters. These counters are independent from
+   * cache contents so eviction or clearPrograms() does not rewrite historical provenance.
+   */
+  const ProgramCacheStats& programStats() const {
+    return _programStats;
+  }
 
   /**
    * Returns a texture that represents a gradient created from the specified colors and positions.
@@ -93,19 +137,6 @@ class GlobalCache {
    */
   std::shared_ptr<GPUBufferProxy> getHairlineQuadIndexBuffer();
 
-  /**
-   * Finds a static resource in the cache by its unique key. Returns nullptr if no resource is found.
-   * The resource will be kept alive for the lifetime of the GlobalCache.
-   */
-  std::shared_ptr<Resource> findStaticResource(const UniqueKey& uniqueKey);
-
-  /**
-   * Adds a static resource to the cache. If a resource with the same unique key already exists,
-   * it will be replaced with the new resource. The resource will be kept alive for the lifetime of
-   * the GlobalCache.
-   */
-  void addStaticResource(const UniqueKey& uniqueKey, std::shared_ptr<Resource> resource);
-
  private:
   struct GradientTexture {
     GradientTexture(std::shared_ptr<TextureProxy> textureProxy, BytesKey gradientKey)
@@ -131,6 +162,8 @@ class GlobalCache {
   Context* context = nullptr;
   std::list<Program*> programLRU = {};
   BytesKeyMap<std::shared_ptr<Program>> programMap = {};
+  std::unordered_set<BytesKey, BytesKeyHasher> failedProgramKeys = {};
+  ProgramCacheStats _programStats = {};
   std::list<GradientTexture*> gradientLRU = {};
   BytesKeyMap<std::unique_ptr<GradientTexture>> gradientTextures = {};
   std::shared_ptr<GPUBufferProxy> aaQuadIndexBuffer = nullptr;
@@ -147,7 +180,6 @@ class GlobalCache {
   std::shared_ptr<GPUBufferProxy> hairlineLineIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> hairlineQuadIndexBuffer = nullptr;
 
-  ResourceKeyMap<std::shared_ptr<Resource>> staticResources = {};
   static constexpr size_t INITIAL_UNIFORM_PACKET_COUNT = 1;
   std::vector<UniformBufferPacket> uniformBufferPool = {};
   UniformBufferPacket* activePacket = nullptr;

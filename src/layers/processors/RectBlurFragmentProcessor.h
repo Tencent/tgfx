@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Color.h"
 
@@ -47,14 +48,25 @@ class RectBlurFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  friend class BlockAllocator;
 
   RectBlurFragmentProcessor(const Point& halfSizeOverSigma, PMColor color,
                             const Matrix& coordMatrix);
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
-
   Point halfSizeOverSigma = {};
   PMColor color = {};
   CoordTransform coordTransform;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float2, HalfSizeOverSigma),
+                      (Float4, Color))
+  // clang-format on
 };
 }  // namespace tgfx

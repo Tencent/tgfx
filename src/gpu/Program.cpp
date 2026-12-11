@@ -26,6 +26,8 @@ Program::Program(std::shared_ptr<RenderPipeline> pipeline,
       fragmentUniformData(std::move(fragmentUniformData)) {
 }
 
+Program::~Program() = default;
+
 UniformData* Program::getUniformData(ShaderStage stage) const {
   if (stage == ShaderStage::Vertex) {
     return vertexUniformData.get();
@@ -34,5 +36,13 @@ UniformData* Program::getUniformData(ShaderStage stage) const {
     return fragmentUniformData.get();
   }
   return nullptr;
+}
+
+bool Program::reportUniformUploadFailure() {
+  if (uploadFailureReported) {
+    return false;
+  }
+  uploadFailureReported = true;
+  return true;
 }
 }  // namespace tgfx

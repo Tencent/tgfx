@@ -22,7 +22,6 @@
 #include "WebGPUShaderModule.h"
 #include "WebGPUUtil.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderCompiler.h"
 #include "gpu/UniformData.h"
 #include "tgfx/gpu/ShaderVisibility.h"
 
@@ -38,16 +37,6 @@ std::shared_ptr<WebGPURenderPipeline> WebGPURenderPipeline::Make(
     WebGPUGPU* gpu, const RenderPipelineDescriptor& descriptor) {
   if (gpu == nullptr) {
     return nullptr;
-  }
-  if (descriptor.vertex.module && descriptor.fragment.module) {
-    auto vertexShader = std::static_pointer_cast<WebGPUShaderModule>(descriptor.vertex.module);
-    auto fragmentShader = std::static_pointer_cast<WebGPUShaderModule>(descriptor.fragment.module);
-    std::string mismatch;
-    if (!VaryingInterfacesMatch(vertexShader->varyingDecls(), fragmentShader->varyingDecls(),
-                                mismatch)) {
-      LOGE("WebGPURenderPipeline: %s", mismatch.c_str());
-      return nullptr;
-    }
   }
   auto renderPipeline = gpu->makeResource<WebGPURenderPipeline>(gpu, descriptor);
   if (renderPipeline->pipeline == nullptr) {
@@ -75,6 +64,19 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
       fragmentModule->webgpuShaderModule() == nullptr) {
     LOGE("WebGPU: Shader compilation failed, cannot create pipeline");
     return false;
+  }
+
+  // The explicit location list is indexed per attribute below, so a list that does not cover the
+  // attributes would read past its end.
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty() &&
+        layout.shaderLocations.size() != layout.attributes.size()) {
+      LOGE(
+          "WebGPURenderPipeline: shaderLocations (%zu) and attributes (%zu) disagree; the layout "
+          "contract requires equal counts when the slot list is set.",
+          layout.shaderLocations.size(), layout.attributes.size());
+      return false;
+    }
   }
 
   cullMode = ToWGPUCullMode(descriptor.primitive.cullMode);
@@ -107,6 +109,13 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
 
   unsigned samplerIndex = 0;
   for (auto& entry : descriptor.layout.textureSamplers) {
+    // In the GLSL→WGSL conversion, combined samplers are split into separate texture and sampler
+    // resources. The GLSL binding numbers are reassigned starting from TEXTURE_BINDING_POINT_START
+    // (after uniform blocks). In WGSL, each combined sampler occupies two consecutive bindings:
+    //   texture = TEXTURE_BINDING_POINT_START + samplerIndex * 2
+    //   sampler = texture_binding + 1
+    // entry.binding is the 0-based sampler index the precompiled path assigns; it must not be
+    // reinterpreted as a WGSL binding number.
     unsigned textureBinding = TEXTURE_BINDING_POINT_START + samplerIndex * 2;
     unsigned samplerBinding = textureBinding + 1;
     samplerIndex++;
@@ -158,7 +167,12 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
       WGPUVertexAttribute attr = {};
       attr.format = ToWGPUVertexFormat(layout.attributes[j].format());
       attr.offset = offset;
-      attr.shaderLocation = globalShaderLocation++;
+      // An explicit location list (the precompiled path) binds each attribute to the slot the
+      // shader declares; holes in it are fine — the pipeline only has to cover the slots the
+      // shader reads. Without one, attributes take consecutive slots, matching the runtime-built
+      // shaders, whose inputs are numbered densely.
+      attr.shaderLocation =
+          layout.shaderLocations.empty() ? globalShaderLocation++ : layout.shaderLocations[j];
       attrs.push_back(attr);
       offset += layout.attributes[j].size();
     }
@@ -208,6 +222,22 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
   fragmentState.entryPoint = descriptor.fragment.entryPoint.c_str();
   fragmentState.targetCount = colorTargets.size();
   fragmentState.targets = colorTargets.data();
+
+  // The pipeline constants: the WGSL overrides carry the SpecIds the artifact declares, the same
+  // key vocabulary Metal and Vulkan use. The keys point into the descriptor, which outlives the
+  // pipeline creation call.
+  std::vector<WGPUConstantEntry> specConstants;
+  if (!descriptor.fragment.constants.empty()) {
+    specConstants.reserve(descriptor.fragment.constants.size());
+    for (const auto& constant : descriptor.fragment.constants) {
+      WGPUConstantEntry entry = {};
+      entry.key = constant.first.c_str();
+      entry.value = constant.second;
+      specConstants.push_back(entry);
+    }
+    fragmentState.constantCount = specConstants.size();
+    fragmentState.constants = specConstants.data();
+  }
 
   // Configure depth stencil state.
   WGPUDepthStencilState depthStencilState = {};

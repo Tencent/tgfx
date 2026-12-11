@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLGPU.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/opengl/GLBuffer.h"
 #if defined(__EMSCRIPTEN__)
 #include "gpu/opengl/webgl/WebGLBuffer.h"
@@ -215,6 +216,13 @@ std::shared_ptr<Sampler> GLGPU::createSampler(const SamplerDescriptor& descripto
 }
 
 std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
+  if (descriptor.format != ShaderCodeFormat::GLSL) {
+    LOGE(
+        "GLGPU::createShaderModule() unsupported shader format; the OpenGL backend only accepts "
+        "GLSL source text.");
+    return nullptr;
+  }
   if (descriptor.code.empty()) {
     LOGE("GLGPU::createShaderModule() shader code is empty!");
     return nullptr;
@@ -240,9 +248,10 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
   if (!success) {
     char infoLog[512];
     gl->getShaderInfoLog(shader, 512, nullptr, infoLog);
-    LOGE("Could not compile shader:\n%s\ntype:%d info%s", code.c_str(), shaderType, infoLog);
+    LOGE("Could not compile shader:\ntype:%d info%s\nsource (first 1024 chars):\n%.1024s",
+         shaderType, infoLog, code.c_str());
     gl->deleteShader(shader);
-    shader = 0;
+    return nullptr;
   }
 #endif
   return makeResource<GLShaderModule>(shader);
@@ -252,10 +261,23 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
   auto vertexModule = static_cast<GLShaderModule*>(descriptor.vertex.module.get());
   auto fragmentModule = static_cast<GLShaderModule*>(descriptor.fragment.module.get());
-  if (vertexModule == nullptr || vertexModule->shader() == 0 || vertexModule == nullptr ||
+  if (vertexModule == nullptr || vertexModule->shader() == 0 || fragmentModule == nullptr ||
       fragmentModule->shader() == 0) {
     LOGE("GLGPU::createRenderPipeline() invalid shader module!");
     return nullptr;
+  }
+  auto gl = interface->functions();
+  bool explicitLocations = descriptor.vertex.bindAttributesByLocation;
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty() &&
+        layout.shaderLocations.size() != layout.attributes.size()) {
+      LOGE(
+          "GLGPU::createRenderPipeline() shaderLocations (%zu) and attributes (%zu) disagree; the "
+          "layout contract requires equal counts when the slot list is set.",
+          layout.shaderLocations.size(), layout.attributes.size());
+      return nullptr;
+    }
+    explicitLocations = explicitLocations || !layout.shaderLocations.empty();
   }
   if (descriptor.vertex.bufferLayouts.empty()) {
     LOGE("GLGPU::createRenderPipeline() invalid vertex attributes, no buffer layouts set!");
@@ -275,10 +297,25 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
         "OpenGL!");
     return nullptr;
   }
-  auto gl = interface->functions();
   auto programID = gl->createProgram();
   gl->attachShader(programID, vertexModule->shader());
   gl->attachShader(programID, fragmentModule->shader());
+  if (explicitLocations) {
+    if (gl->bindAttribLocation == nullptr) {
+      LOGE("GLGPU::createRenderPipeline() cannot bind explicit attribute locations");
+      gl->deleteProgram(programID);
+      return nullptr;
+    }
+    uint32_t flattenedLocation = 0;
+    for (const auto& layout : descriptor.vertex.bufferLayouts) {
+      for (size_t index = 0; index < layout.attributes.size(); ++index) {
+        const auto location =
+            layout.shaderLocations.empty() ? flattenedLocation : layout.shaderLocations[index];
+        gl->bindAttribLocation(programID, location, layout.attributes[index].name().c_str());
+        ++flattenedLocation;
+      }
+    }
+  }
   gl->linkProgram(programID);
 #if defined(DEBUG) || !defined(TGFX_BUILD_FOR_WEB)
   int success;

@@ -1,0 +1,580 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+#include "gpu/SLType.h"
+#include "gpu/ir/IRTypeRules.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+
+namespace tgfx {
+
+// Type tags: one empty struct per shader-language type the mirrored operators use. A tag is a
+// distinct C++ type, so a value of one type cannot silently fill a parameter slot of another.
+// Extend the set per migrated operator; do not add a tag that nothing uses yet.
+struct Float1 {};
+struct Float2 {};
+struct Float3 {};
+struct Float4 {};
+struct Float3x3 {};
+struct Float4x4 {};
+struct Int1 {};
+struct Texture2D {};
+struct Texture2DRect {};    // SLType::Texture2DRectSampler
+struct TextureExternal {};  // SLType::TextureExternalSampler
+
+// The single place a tag maps to its SLType.
+template <typename Tag>
+struct TagTraits;
+template <>
+struct TagTraits<Float1> {
+  static constexpr SLType kType = SLType::Float;
+};
+template <>
+struct TagTraits<Float2> {
+  static constexpr SLType kType = SLType::Float2;
+};
+template <>
+struct TagTraits<Float3> {
+  static constexpr SLType kType = SLType::Float3;
+};
+template <>
+struct TagTraits<Float4> {
+  static constexpr SLType kType = SLType::Float4;
+};
+template <>
+struct TagTraits<Float3x3> {
+  static constexpr SLType kType = SLType::Float3x3;
+};
+template <>
+struct TagTraits<Float4x4> {
+  static constexpr SLType kType = SLType::Float4x4;
+};
+template <>
+struct TagTraits<Int1> {
+  static constexpr SLType kType = SLType::Int;
+};
+template <>
+struct TagTraits<Texture2D> {
+  static constexpr SLType kType = SLType::Texture2DSampler;
+};
+template <>
+struct TagTraits<Texture2DRect> {
+  static constexpr SLType kType = SLType::Texture2DRectSampler;
+};
+template <>
+struct TagTraits<TextureExternal> {
+  static constexpr SLType kType = SLType::TextureExternalSampler;
+};
+
+template <typename Tag>
+class Value;
+
+// A typed handle to an IR value. Construction checks the IR value's SLType against the tag;
+// CreateCall's own type check remains the backstop for anything the C++ layer cannot see.
+// No conversion exists between Value<A> and Value<B>.
+template <typename Tag>
+class Value {
+ public:
+  Value() = default;
+
+  /// Whether the handle names a value. An invalid handle propagates: every operator below returns
+  /// another invalid handle, so a processor reads it once instead of guarding each step.
+  bool valid() const {
+    return id_ != INVALID_VALUE_ID;
+  }
+
+  // Wraps an existing IR value; a missing or mismatched value marks the program failed and
+  // returns the invalid handle. Each cause names itself: a missing id is the symptom of an
+  // earlier failure, and reporting it as a type mismatch hides the origin.
+  static Value Make(ProgramIRBuilder* ir, ValueID id) {
+    if (ir == nullptr) {
+      return Value();
+    }
+    if (id == INVALID_VALUE_ID) {
+      ir->MarkFailed("a typed value was created from a missing value");
+      return Value();
+    }
+    if (id >= ir->IR().values.size()) {
+      ir->MarkFailed("a typed value names an id outside the IR value table");
+      return Value();
+    }
+    if (ir->IR().values[id].type != TagTraits<Tag>::kType) {
+      ir->MarkFailed("a typed value does not match its tag's SLType");
+      return Value();
+    }
+    return Value(ir, id);
+  }
+
+  /// A component selection whose mask is a compile-time constant, so the node carries an already
+  /// parsed mask and the runtime only appends it.
+  Value<Float1> x() const {
+    return Select<Float1>(SwizzleMask::X());
+  }
+  Value<Float1> y() const {
+    return Select<Float1>(SwizzleMask::Y());
+  }
+  Value<Float1> z() const {
+    return Select<Float1>(SwizzleMask::Z());
+  }
+  Value<Float1> w() const {
+    return Select<Float1>(SwizzleMask::W());
+  }
+  /// The alpha component. Alpha is component 3, which is the mask w() already carries: the node
+  /// and its printed spelling are the ones a read of that channel always had.
+  Value<Float1> a() const {
+    return Select<Float1>(SwizzleMask::W());
+  }
+  Value<Float2> xy() const {
+    return Select<Float2>(SwizzleMask::XY());
+  }
+  Value<Float2> zw() const {
+    return Select<Float2>(SwizzleMask::ZW());
+  }
+  Value<Float3> xyz() const {
+    return Select<Float3>(SwizzleMask::XYZ());
+  }
+  /// The three color components, the shape a premultiplied color splits into.
+  Value<Float3> rgb() const {
+    return Select<Float3>(SwizzleMask::RGB());
+  }
+  Value<Float4> xyzw() const {
+    return Select<Float4>(SwizzleMask::XYZW());
+  }
+  Value<Float4> aaaa() const {
+    return Select<Float4>(SwizzleMask::AAAA());
+  }
+  Value<Float4> rrrr() const {
+    return Select<Float4>(SwizzleMask::RRRR());
+  }
+
+  /// The general form for a mask the named methods do not carry. Only the length is a compile-time
+  /// fact (the array bound is a template parameter); the letters are checked when the builder
+  /// parses the spelling, because a function parameter's value is not a constant expression. A
+  /// mask the named methods already carry should use them: those need no string at all.
+  template <typename ResultTag, size_t N>
+  Value<ResultTag> Select(const char (&spelling)[N]) const {
+    static_assert(N >= 2 && N <= 5, "a swizzle spelling selects one to four of x y z w r g b a");
+    if (builder_ == nullptr) {
+      return Value<ResultTag>();
+    }
+    return Value<ResultTag>::Make(builder_, builder_->CreateSwizzle(id_, std::string(spelling)));
+  }
+
+ private:
+  friend struct ValueAccess;
+  Value(ProgramIRBuilder* ir, ValueID id) : builder_(ir), id_(id) {
+  }
+
+  /// The value's id. Private because a processor reads a coordinate, not an id: the operators below
+  /// and the generated operator glue reach it through ValueAccess, and nothing else may.
+  ValueID id() const {
+    return id_;
+  }
+
+  /// The builder the value was created with; the expression operators below create their nodes
+  /// through it. Nothing validates the handle against this builder: a handle copied from another
+  /// program is undefined, so only values returned by this builder's own operators are usable.
+  ProgramIRBuilder* builder() const {
+    return builder_;
+  }
+
+  template <typename ResultTag>
+  Value<ResultTag> Select(const SwizzleMask& mask) const {
+    // A handle that came from no program has no builder to create through. Every other value
+    // method guards the same way, so an unowned handle yields an invalid handle instead of a
+    // crash and the failure surfaces where a builder can report it.
+    if (builder_ == nullptr) {
+      return Value<ResultTag>();
+    }
+    return Value<ResultTag>::Make(builder_, builder_->CreateSwizzle(id_, mask));
+  }
+
+  ProgramIRBuilder* builder_ = nullptr;
+  ValueID id_ = INVALID_VALUE_ID;
+};
+
+/// The one channel to a value's id and builder. The operators below and the generated operator
+/// glue use it; a processor body never does, which is what keeps an id out of that layer.
+struct ValueAccess {
+  template <typename Tag>
+  static ValueID Id(const Value<Tag>& value) {
+    return value.id();
+  }
+
+  template <typename Tag>
+  static ProgramIRBuilder* Ctx(const Value<Tag>& value) {
+    return value.builder();
+  }
+};
+
+template <typename Tag>
+inline void ProgramIRBuilder::StoreOutput(ValueID dst, const Value<Tag>& src) {
+  StoreOutput(dst, ValueAccess::Id(src));
+}
+
+// The result tag of an arithmetic operation. Only the listed pairs are legal: a vector with its
+// own type or with the scalar, both orders. A missing specialization makes the mispaired
+// expression a compile error instead of a silently widened result.
+template <typename A, typename B>
+struct BinaryTag;
+template <>
+struct BinaryTag<Float1, Float1> {
+  using Type = Float1;
+};
+template <>
+struct BinaryTag<Float2, Float2> {
+  using Type = Float2;
+};
+template <>
+struct BinaryTag<Float3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct BinaryTag<Float1, Float2> {
+  using Type = Float2;
+};
+template <>
+struct BinaryTag<Float2, Float1> {
+  using Type = Float2;
+};
+template <>
+struct BinaryTag<Float1, Float3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float3, Float1> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float1, Float4> {
+  using Type = Float4;
+};
+template <>
+struct BinaryTag<Float4, Float1> {
+  using Type = Float4;
+};
+// A matrix pairs with its own type (a sum, a difference or a product of two matrices) and with the
+// vector of its dimension (a matrix times a vector, both orders). The type rules reject every other
+// matrix pairing, so a missing specialization is the compile-time half of that rule.
+template <>
+struct BinaryTag<Float3x3, Float3x3> {
+  using Type = Float3x3;
+};
+template <>
+struct BinaryTag<Float4x4, Float4x4> {
+  using Type = Float4x4;
+};
+template <>
+struct BinaryTag<Float3x3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float3, Float3x3> {
+  using Type = Float3;
+};
+template <>
+struct BinaryTag<Float4x4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct BinaryTag<Float4, Float4x4> {
+  using Type = Float4;
+};
+// Integer arithmetic takes two int scalars, the only int shape the type rules accept.
+template <>
+struct BinaryTag<Int1, Int1> {
+  using Type = Int1;
+};
+
+/// The result tag of a sum or a difference. Both sides must carry one shape: GLSL has no scalar
+/// form for either, and the IR type rules reject a mixed pair. The table is the diagonal alone, so
+/// a mixed pair fails to compile instead of failing when the IR is built.
+template <typename A, typename B>
+struct AddSubTag;
+template <>
+struct AddSubTag<Float1, Float1> {
+  using Type = Float1;
+};
+template <>
+struct AddSubTag<Float2, Float2> {
+  using Type = Float2;
+};
+template <>
+struct AddSubTag<Float3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct AddSubTag<Float4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct AddSubTag<Float3x3, Float3x3> {
+  using Type = Float3x3;
+};
+template <>
+struct AddSubTag<Float4x4, Float4x4> {
+  using Type = Float4x4;
+};
+template <>
+struct AddSubTag<Int1, Int1> {
+  using Type = Int1;
+};
+
+/// The result tag of a min or max. The type rules take two operands of one type and never widen a
+/// scalar, and they reject a matrix outright, so only the pairs below are legal.
+template <typename A, typename B>
+struct MinMaxTag;
+template <>
+struct MinMaxTag<Float1, Float1> {
+  using Type = Float1;
+};
+template <>
+struct MinMaxTag<Float2, Float2> {
+  using Type = Float2;
+};
+template <>
+struct MinMaxTag<Float3, Float3> {
+  using Type = Float3;
+};
+template <>
+struct MinMaxTag<Float4, Float4> {
+  using Type = Float4;
+};
+template <>
+struct MinMaxTag<Int1, Int1> {
+  using Type = Int1;
+};
+
+// One operand pair may not straddle two programs: a handle copied from another builder names a
+// value this builder's table does not carry. The operand that owns a builder decides, and a second
+// builder is reported instead of being silently dropped.
+#define TGFX_VALUE_OPERANDS(left, right, Result)                                    \
+  auto* ir = ValueAccess::Ctx(left);                                                \
+  if (ir == nullptr) {                                                              \
+    ir = ValueAccess::Ctx(right);                                                   \
+  } else if (ValueAccess::Ctx(right) != nullptr && ValueAccess::Ctx(right) != ir) { \
+    ir->MarkFailed("an arithmetic operand belongs to another program");             \
+    return Value<Result>();                                                         \
+  }                                                                                 \
+  if (ir == nullptr || ValueAccess::Id(left) == INVALID_VALUE_ID ||                 \
+      ValueAccess::Id(right) == INVALID_VALUE_ID) {                                 \
+    if (ir != nullptr) {                                                            \
+      ir->MarkFailed("an arithmetic operand has no IR value");                      \
+    }                                                                               \
+    return Value<Result>();                                                         \
+  }
+
+#define TGFX_VALUE_BINARY_OP(symbol, irOp, TagTable)                                            \
+  template <typename A, typename B>                                                             \
+  inline Value<typename TagTable<A, B>::Type> operator symbol(const Value<A>& left,             \
+                                                              const Value<B>& right) {          \
+    using Result = typename TagTable<A, B>::Type;                                               \
+    TGFX_VALUE_OPERANDS(left, right, Result)                                                    \
+    return Value<Result>::Make(                                                                 \
+        ir, ir->CreateBinary(IRBinaryOp::irOp, ValueAccess::Id(left), ValueAccess::Id(right))); \
+  }
+
+// A sum or a difference keeps both sides in one shape; a product or a quotient may widen a scalar
+// to the other side, so the two pairs own separate tables.
+TGFX_VALUE_BINARY_OP(+, Add, AddSubTag)
+TGFX_VALUE_BINARY_OP(-, Sub, AddSubTag)
+TGFX_VALUE_BINARY_OP(*, Mul, BinaryTag)
+TGFX_VALUE_BINARY_OP(/, Div, BinaryTag)
+
+#undef TGFX_VALUE_BINARY_OP
+
+#define TGFX_VALUE_MINMAX(name, irOp)                                                              \
+  template <typename A, typename B>                                                                \
+  inline Value<typename MinMaxTag<A, B>::Type> name(const Value<A>& left, const Value<B>& right) { \
+    using Result = typename MinMaxTag<A, B>::Type;                                                 \
+    TGFX_VALUE_OPERANDS(left, right, Result)                                                       \
+    return Value<Result>::Make(                                                                    \
+        ir, ir->CreateBinary(IRBinaryOp::irOp, ValueAccess::Id(left), ValueAccess::Id(right)));    \
+  }
+
+TGFX_VALUE_MINMAX(Min, Min)
+TGFX_VALUE_MINMAX(Max, Max)
+
+#undef TGFX_VALUE_MINMAX
+#undef TGFX_VALUE_OPERANDS
+
+/// A scalar constant as a typed handle. A null builder yields the invalid handle instead of
+/// dereferencing it.
+inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {
+  if (ir == nullptr) {
+    return Value<Float1>();
+  }
+  return Value<Float1>::Make(ir, ir->CreateConstant(value));
+}
+
+/// An int constant as a typed handle. A null builder yields the invalid handle instead of
+/// dereferencing it.
+inline Value<Int1> Int(ProgramIRBuilder* ir, int32_t value) {
+  if (ir == nullptr) {
+    return Value<Int1>();
+  }
+  return Value<Int1>::Make(ir, ir->CreateIntConstant(value));
+}
+
+/// The float value an int value converts to. A null builder yields the invalid handle instead of
+/// dereferencing it.
+inline Value<Float1> ToFloat(ProgramIRBuilder* ir, Value<Int1> value) {
+  if (ir == nullptr) {
+    return Value<Float1>();
+  }
+  return Value<Float1>::Make(ir, ir->CreateConvert(ValueAccess::Id(value), SLType::Float));
+}
+
+/// The vector of the tag's width with the scalar in every component. A null builder yields the
+/// invalid handle instead of dereferencing it.
+template <typename Tag>
+inline Value<Tag> Splat(ProgramIRBuilder* ir, Value<Float1> scalar) {
+  if (ir == nullptr) {
+    return Value<Tag>();
+  }
+  const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
+  const std::vector<ValueID> operands(width, ValueAccess::Id(scalar));
+  return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
+}
+
+/// A runtime for loop whose counter is a typed int value: the body is emitted once between the
+/// constructor and the destructor, and the shader runs it once per iteration. The three bounds must
+/// be int scalars, which the type rules check. A null builder opens no loop.
+class ForRange {
+ public:
+  ForRange(ProgramIRBuilder* ir, Value<Int1> init, Value<Int1> bound, Value<Int1> step,
+           const char* counterName)
+      : ir_(ir) {
+    if (ir != nullptr) {
+      scope_.emplace(ir, ValueAccess::Id(init), ValueAccess::Id(bound), ValueAccess::Id(step),
+                     counterName);
+    }
+  }
+
+  ForRange(const ForRange&) = delete;
+  ForRange& operator=(const ForRange&) = delete;
+
+  /// The counter the body reads, or the invalid handle when the loop could not be opened.
+  Value<Int1> counter() const {
+    if (ir_ == nullptr || !scope_.has_value()) {
+      return Value<Int1>();
+    }
+    const auto id = scope_->counter();
+    if (id == INVALID_VALUE_ID) {
+      return Value<Int1>();
+    }
+    return Value<Int1>::Make(ir_, id);
+  }
+
+ private:
+  ProgramIRBuilder* ir_ = nullptr;
+  std::optional<ProgramIRBuilder::ForScope> scope_ = {};
+};
+
+/// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
+/// keeps the builder and the type, so an assignment of another type does not compile. A null
+/// builder yields the invalid handle and a no-op assign.
+template <typename Tag>
+class Local {
+ public:
+  Local(ProgramIRBuilder* ir, const char* name)
+      : ir_(ir),
+        value_(ir != nullptr
+                   ? Value<Tag>::Make(ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High,
+                                                          IRValueKind::Local, name))
+                   : Value<Tag>()) {
+  }
+
+  Local(ProgramIRBuilder* ir, const char* name, const Value<Tag>& initial) : Local(ir, name) {
+    assign(initial);
+  }
+
+  void assign(const Value<Tag>& value) {
+    if (ir_ == nullptr) {
+      return;
+    }
+    ir_->Assign({ValueAccess::Id(value_)}, ValueAccess::Id(value));
+  }
+
+  /// Writes one component of the local: the plane readers of a YUV texture accumulate into a shared
+  /// local channel by channel, and the destination's width is checked against the source's.
+  /// @param component The component spelling the destination carries, such as "x" or "yz".
+  void assignComponent(const char* component, const Value<Float1>& value) {
+    if (ir_ == nullptr) {
+      return;
+    }
+    SwizzleMask mask = {};
+    if (!ParseSwizzleMask(component, &mask)) {
+      ir_->MarkFailed("an assignment names a component the local does not carry");
+      return;
+    }
+    ir_->Assign({ValueAccess::Id(value_), mask}, ValueAccess::Id(value));
+  }
+
+  /// Writes two components of the local at once: a subsampled chroma plane carries two channels
+  /// that land in adjacent fields of the shared local.
+  void assignComponent(const char* component, const Value<Float2>& value) {
+    if (ir_ == nullptr) {
+      return;
+    }
+    SwizzleMask mask = {};
+    if (!ParseSwizzleMask(component, &mask)) {
+      ir_->MarkFailed("an assignment names a component the local does not carry");
+      return;
+    }
+    ir_->Assign({ValueAccess::Id(value_), mask}, ValueAccess::Id(value));
+  }
+
+  /// Reads the slot's current value here, as one statement: the returned handle keeps what the
+  /// slot holds at this point, and a later write does not change it. A caller that wants the
+  /// value a write just produced reads again after it.
+  Value<Tag> read() {
+    if (ir_ == nullptr || !value_.valid()) {
+      return Value<Tag>();
+    }
+    const auto read = ir_->CreateValue(TagTraits<Tag>::kType, Precision::High, IRValueKind::Local);
+    if (read == INVALID_VALUE_ID) {
+      return Value<Tag>();
+    }
+    ir_->Assign({read}, ValueAccess::Id(value_));
+    return Value<Tag>::Make(ir_, read);
+  }
+
+  /// The slot handle itself. It names storage, not a reading: passing it where a value is expected
+  /// makes the consumer read the slot when it runs, so prefer read(). The two callers that need the
+  /// storage identity are the ones that alias a child's input and the ones that write it.
+  Value<Tag> handle() const {
+    return value_;
+  }
+
+ private:
+  ProgramIRBuilder* ir_;
+  Value<Tag> value_;
+};
+
+}  // namespace tgfx

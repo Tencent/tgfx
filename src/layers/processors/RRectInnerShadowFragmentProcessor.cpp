@@ -17,6 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/RRectInnerShadowFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/emit/TextureRead.h"
+#include "layers/processors/ShapeBlurFunctions.h"
 
 namespace tgfx {
 
@@ -34,12 +39,61 @@ RRectInnerShadowFragmentProcessor::RRectInnerShadowFragmentProcessor(
 
 void RRectInnerShadowFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   // Geometry and color are uniforms, so they do not affect the program. The quadrature count is
-  // baked into the shader source, so instances differing in it need separate programs. Each coord
-  // transform's perspective property decides whether the shader emits the perspective division for
-  // that coordinate, so both go into the key as well.
+  // baked into the shader source, so instances differing in it need separate programs.
   bytesKey->write(static_cast<uint32_t>(quadratureCount));
-  uint32_t flags = shadowCoordTransform.matrix.hasPerspective() ? 1 : 0;
-  flags |= maskCoordTransform.matrix.hasPerspective() ? 2 : 0;
-  bytesKey->write(flags);
 }
+
+PlacementPtr<FragmentProcessor> RRectInnerShadowFragmentProcessor::Make(
+    BlockAllocator* allocator, const Point& shadowHalfSize, const Point& shadowCornerRadius,
+    const Point& maskHalfOverSigma, const Point& maskCornerOverSigma, PMColor color,
+    const Matrix& shadowCoordMatrix, const Matrix& maskCoordMatrix) {
+  DEBUG_ASSERT(shadowHalfSize.x > 0.0f && shadowHalfSize.y > 0.0f && maskHalfOverSigma.x > 0.0f &&
+               maskHalfOverSigma.y > 0.0f && shadowCornerRadius.x <= shadowHalfSize.x &&
+               shadowCornerRadius.y <= shadowHalfSize.y &&
+               maskCornerOverSigma.x <= maskHalfOverSigma.x &&
+               maskCornerOverSigma.y <= maskHalfOverSigma.y);
+  return allocator->make<RRectInnerShadowFragmentProcessor>(
+      shadowHalfSize, shadowCornerRadius, maskHalfOverSigma, maskCornerOverSigma, color,
+      shadowCoordMatrix, maskCoordMatrix, GetRRectBlurQuadratureCount(maskCornerOverSigma));
+}
+
+Value<Float4> RRectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  const bool highQuadrature = quadratureCount >= 8;
+  // The effect's own per-draw constants register here, in the block order the hand-written
+  // registration used.
+  auto p = FParameters::declare(ctx);
+  const auto& maskHalf = p.MaskHalfOverSigma;
+  const auto& maskCorner = p.MaskCornerOverSigma;
+  const auto& shadowHalf = p.ShadowHalfSize;
+  const auto& shadowCorner = p.ShadowCornerRadius;
+  const auto& color = p.Color;
+
+  const auto shadowCoord = ctx.perspCoord(0);
+  const auto maskCoord = ctx.perspCoord(1);
+  // Only the input alpha is consumed; the shadow color comes from the uniform.
+  // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
+  // into visible bands on an 8-bit target.
+
+  const auto blur = highQuadrature
+                        ? ShapeBlurRRectCoverageHighOp::Emit(ctx, maskCoord, maskHalf, maskCorner)
+                        : ShapeBlurRRectCoverageLowOp::Emit(ctx, maskCoord, maskHalf, maskCorner);
+  const auto sdf = ShapeMaskRRectSDFOp::Emit(ctx, shadowCoord, shadowHalf, shadowCorner);
+  const auto mask = ShapeMaskCoverageOp::Emit(ctx, sdf);
+  // Both coverage terms stay scalars: the blurred coverage inverted, times the shape mask.
+  const auto inverted = ctx.constant(1.0f) - blur;
+  const auto coverage = inverted * mask;
+  return color * coverage * ctx.inputOrWhite().a();
+}
+
+void RRectInnerShadowFragmentProcessor::onSetData(UniformData*,
+                                                  UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.MaskHalfOverSigma = {maskHalfOverSigma.x, maskHalfOverSigma.y};
+  p.MaskCornerOverSigma = {maskCornerOverSigma.x, maskCornerOverSigma.y};
+  p.ShadowHalfSize = {shadowHalfSize.x, shadowHalfSize.y};
+  p.ShadowCornerRadius = {shadowCornerRadius.x, shadowCornerRadius.y};
+  p.Color = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
+}
+
 }  // namespace tgfx

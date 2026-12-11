@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
@@ -39,6 +40,8 @@ enum class GlassUDFField { Refraction, EdgeLight };
  */
 class GlassUDFTentBlurFragmentProcessor : public FragmentProcessor {
  public:
+  DEFINE_PROCESSOR_CLASS_ID
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * @description Creates the processor. Both radii are expressed in destination texel units, and
    * only the one belonging to the requested field is read.
@@ -56,19 +59,24 @@ class GlassUDFTentBlurFragmentProcessor : public FragmentProcessor {
     return "GlassUDFTentBlurFragmentProcessor";
   }
 
-  void emitCode(EmitArgs& args) const override;
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+ private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float1, Radius),
+                      (Float2, Step))
+  // clang-format on
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   GlassUDFTentBlurFragmentProcessor(PlacementPtr<FragmentProcessor> fineSource,
                                     PlacementPtr<FragmentProcessor> coarseSource, float fineRadius,
                                     float coarseRadius, GlassUDFBlurDirection direction,
                                     int maxRadius, bool inputIsPacked, GlassUDFField field);
-
-  void onComputeProcessorKey(BytesKey* key) const override;
-
-  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 
   float fineRadius = 0.0f;
   float coarseRadius = 0.0f;

@@ -155,6 +155,9 @@ class DrawingManager {
     return std::move(pendingWindows);
   }
 
+  /// Drops every pending batch and pooled buffer that may own objects from a lost GPU device.
+  void releaseAll();
+
  private:
   // Only RenderContext obtains a compositor, and it marks every draw it forwards. Keeping this out
   // of the public interface makes that structural: a new drawing path cannot record ops without

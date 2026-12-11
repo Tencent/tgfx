@@ -101,9 +101,45 @@ std::vector<std::shared_ptr<Device>> Device::GetAllNative() {
   return devices;
 }
 
+void Device::markContextLost() {
+  auto expected = LostState::Active;
+  if (!_lostState.compare_exchange_strong(expected, LostState::CleanupPending,
+                                          std::memory_order_acq_rel)) {
+    return;
+  }
+  // The context and its caches are touched only under locker: markContextLost() can run on any
+  // thread (a lost context marks every registered device), while the render thread reads the same
+  // caches once it owns the context. The cleanup is therefore deferred to the next point that
+  // already holds the lock, so no thread clears a cache another one is using.
+}
+
+void Device::flushLostCleanupLocked() {
+  auto expected = LostState::CleanupPending;
+  if (!_lostState.compare_exchange_strong(expected, LostState::Cleaned,
+                                          std::memory_order_acq_rel)) {
+    return;
+  }
+  if (context != nullptr) {
+    context->onDeviceLost();
+  }
+}
+
 Context* Device::lockContext() {
   locker.lock();
-  if (_contextLost) {
+  const auto lostState = _lostState.load(std::memory_order_acquire);
+  if (lostState != LostState::Active) {
+    if (lostState == LostState::CleanupPending) {
+      // A loss reported while the device was idle has no unlock() to consume its cleanup. Try to
+      // make the backend context current once, while it still can; backends that need no current
+      // context flush directly under the lock.
+      const bool contextCurrent = onLockContext();
+      if (contextCurrent || canFlushLostCleanupWithoutContext()) {
+        flushLostCleanupLocked();
+      }
+      if (contextCurrent) {
+        onUnlockContext();
+      }
+    }
     locker.unlock();
     return nullptr;
   }
@@ -120,12 +156,20 @@ Context* Device::lockContext() {
 }
 
 void Device::unlock() {
+  // The frame's last quiescent point: the lock is held, this thread still owns the context and the
+  // backend context is still current, so a loss reported mid-frame drops its GPU objects here
+  // instead of racing the next frame or releasing them without a current context.
+  flushLostCleanupLocked();
   if (contextLocked) {
     SINGLE_OWNER_RELEASE(*context->singleOwner);
     contextLocked = false;
     onUnlockContext();
   }
   locker.unlock();
+}
+
+bool Device::canFlushLostCleanupWithoutContext() const {
+  return false;
 }
 
 bool Device::onLockContext() {

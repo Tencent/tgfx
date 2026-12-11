@@ -631,6 +631,13 @@ std::shared_ptr<RenderTargetProxy> ProxyProvider::createRenderTargetProxy(
   return proxy;
 }
 
+void ProxyProvider::releaseAll() {
+  proxyMap.clear();
+  sharedVertexBufferTasks.clear();
+  sharedVertexBuffer = nullptr;
+  sharedInstanceBuffer = nullptr;
+}
+
 void ProxyProvider::purgeExpiredProxies() {
   for (auto item = proxyMap.begin(); item != proxyMap.end();) {
     if (item->second.expired()) {

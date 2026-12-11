@@ -23,8 +23,8 @@
 #include "VulkanGPU.h"
 #include <algorithm>
 #include <cstring>
-#include <shaderc/shaderc.hpp>
 #include <vector>
+#include "gpu/ShaderDump.h"
 #if defined(__ANDROID__)
 #include <dlfcn.h>
 #endif
@@ -140,7 +140,6 @@ std::unique_ptr<VulkanGPU> VulkanGPU::MakeFrom(VkInstance instance, VkPhysicalDe
   vkCreatePipelineCache(device, &cacheInfo, nullptr, &gpu->vulkanPipelineCache);
   gpu->caps = std::make_unique<VulkanCaps>(physicalDevice, gpu->_extensions);
   gpu->commandQueue = std::make_unique<VulkanCommandQueue>(gpu.get());
-  gpu->compiler = std::make_unique<shaderc::Compiler>();
   return gpu;
 }
 
@@ -177,7 +176,6 @@ bool VulkanGPU::initVulkan() {
   vkCreatePipelineCache(vulkanDevice, &cacheInfo, nullptr, &vulkanPipelineCache);
   caps = std::make_unique<VulkanCaps>(vulkanPhysicalDevice, _extensions);
   commandQueue = std::make_unique<VulkanCommandQueue>(this);
-  compiler = std::make_unique<shaderc::Compiler>();
   return true;
 }
 
@@ -404,10 +402,6 @@ bool VulkanGPU::createAllocator(uint32_t apiVersion) {
   return true;
 }
 
-const shaderc::Compiler* VulkanGPU::shaderCompiler() const {
-  return compiler.get();
-}
-
 CommandQueue* VulkanGPU::queue() const {
   return commandQueue.get();
 }
@@ -450,8 +444,32 @@ std::shared_ptr<Sampler> VulkanGPU::createSampler(const SamplerDescriptor& descr
   return sampler;
 }
 
+std::pair<VkImageView, VkSampler> VulkanGPU::placeholderBindings() {
+  if (placeholderTexture == nullptr || placeholderSampler == nullptr) {
+    TextureDescriptor textureDescriptor(1, 1, PixelFormat::RGBA_8888);
+    placeholderTexture = createTexture(textureDescriptor);
+    placeholderSampler =
+        createSampler(SamplerDescriptor(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
+                                        FilterMode::Linear, FilterMode::Linear, MipmapMode::None));
+    if (placeholderTexture == nullptr || placeholderSampler == nullptr) {
+      placeholderTexture = nullptr;
+      placeholderSampler = nullptr;
+      return {};
+    }
+    // A declared-but-unbound sampler is not sampled by the shader that permits it. Keep the
+    // placeholder deterministic anyway, so an unexpected read resolves to transparent black
+    // instead of undefined image contents.
+    const uint8_t transparent[4] = {0, 0, 0, 0};
+    queue()->writeTexture(placeholderTexture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
+  }
+  auto texture = std::static_pointer_cast<VulkanTexture>(placeholderTexture);
+  auto sampler = std::static_pointer_cast<VulkanSampler>(placeholderSampler);
+  return {texture->vulkanImageView(), sampler->vulkanSampler()};
+}
+
 std::shared_ptr<ShaderModule> VulkanGPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   return VulkanShaderModule::Make(this, descriptor);
 }
 
@@ -980,8 +998,11 @@ void VulkanGPU::releaseAll(bool releaseGPU) {
   }
   fencePool.clear();
 
-  // 4. Clear caches. Sampler cache holds shared_ptrs that may trigger ReturnQueue on release.
+  // 4. Clear caches. Sampler cache and the optional-sampler placeholder hold shared_ptrs that may
+  // trigger ReturnQueue on release.
   samplerCache.clear();
+  placeholderTexture = nullptr;
+  placeholderSampler = nullptr;
   for (auto pool : descriptorPoolCache) {
     vkDestroyDescriptorPool(vulkanDevice, pool, nullptr);
   }

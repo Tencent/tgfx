@@ -1,0 +1,177 @@
+///////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except in
+//  compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+///////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+#include "gpu/ShaderDump.h"
+#include "gtest/gtest.h"
+
+#if TGFX_SHADER_DUMP
+
+namespace tgfx {
+namespace {
+
+// One switch, one directory: each case names its own root and restores both switches when it
+// ends, so the cases never see each other's files.
+class ShaderDumpTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    root = std::filesystem::temp_directory_path() / "tgfx-shader-dump-test";
+    std::error_code error = {};
+    std::filesystem::remove_all(root, error);
+  }
+
+  void TearDown() override {
+    SetSwitch("TGFX_DUMP_SHADERS", nullptr);
+    SetSwitch("TGFX_DUMP_IR_DIR", nullptr);
+    ShaderDump::SetContext("runtime");
+    std::error_code error = {};
+    std::filesystem::remove_all(root, error);
+  }
+
+  static void SetSwitch(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value != nullptr ? value : "");
+#else
+    if (value != nullptr) {
+      setenv(name, value, 1);
+    } else {
+      unsetenv(name);
+    }
+#endif
+  }
+
+  std::string RootPath() const {
+    return root.string();
+  }
+
+  std::vector<std::filesystem::path> FilesUnder(const std::filesystem::path& directory) const {
+    std::vector<std::filesystem::path> files = {};
+    std::error_code error = {};
+    if (!std::filesystem::exists(directory, error)) {
+      return files;
+    }
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(directory, error)) {
+      if (entry.is_regular_file()) {
+        files.push_back(entry.path());
+      }
+    }
+    return files;
+  }
+
+  static std::string ReadFile(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  }
+
+  std::filesystem::path root = {};
+};
+
+TEST_F(ShaderDumpTest, WritesAShaderUnderTheReadablePath) {
+  SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
+  ShaderDump::SetContext("CanvasTest.Clip");
+  DumpIdentity identity = {};
+  identity.programKey = "8:0000002a0000000b";
+  identity.processors = {"GaussianBlur2DFragmentProcessor", "ComposeFragmentProcessor"};
+  identity.dumpIndex = 7;
+  const std::string text = "void main() {}\n";
+  ShaderDump::DumpShader(identity, "opengl", ShaderStage::Fragment, "glsl", text.data(),
+                         text.size(), true);
+
+  const auto files = FilesUnder(root / "opengl" / "CanvasTest.Clip");
+  ASSERT_EQ(files.size(), 1u);
+  // <summary>_<hash8>_<stage>.<ext>: the chain reads at a glance, the hash pairs it with its IR.
+  const std::string name = files.front().filename().string();
+  EXPECT_NE(name.find("GaussianBlur2D-Compose_"), std::string::npos) << name;
+  EXPECT_NE(name.find("_frag.glsl"), std::string::npos) << name;
+  const std::string content = ReadFile(files.front());
+  EXPECT_NE(content.find("// tgfx shader dump"), std::string::npos);
+  EXPECT_NE(content.find("// program: 8:0000002a0000000b"), std::string::npos);
+  EXPECT_NE(content.find("// label: CanvasTest.Clip"), std::string::npos);
+  EXPECT_NE(content.find("// dumpIndex: 7"), std::string::npos);
+  EXPECT_NE(content.find("GaussianBlur2DFragmentProcessor > ComposeFragmentProcessor"),
+            std::string::npos);
+  // The header is comments, so the payload stays a shader the driver can still compile.
+  EXPECT_NE(content.find(text), std::string::npos);
+}
+
+TEST_F(ShaderDumpTest, KeepsTheLabelInsideTheDumpDirectory) {
+  SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
+  ShaderDump::SetContext("../../etc/passwd");
+  const std::string text = "void main() {}\n";
+  ShaderDump::DumpShader({}, "opengl", ShaderStage::Fragment, "glsl", text.data(), text.size(),
+                         true);
+
+  // The label cannot walk out of the root: every file the dump wrote is still under it.
+  ASSERT_FALSE(FilesUnder(root).empty());
+  const auto parent = root.parent_path();
+  EXPECT_FALSE(std::filesystem::exists(parent / "etc" / "passwd"));
+  EXPECT_FALSE(std::filesystem::exists(root / ".." / "etc" / "passwd"));
+}
+
+TEST_F(ShaderDumpTest, WritesTheIRWithoutABackendDirectory) {
+  SetSwitch("TGFX_DUMP_IR_DIR", RootPath().c_str());
+  ShaderDump::SetContext("LayerTest.GlassStyle");
+  DumpIdentity identity = {};
+  identity.processors = {"GlassRefractionFragmentProcessor"};
+  ShaderDump::DumpIR(identity, "values:\n");
+
+  const auto files = FilesUnder(root / "LayerTest.GlassStyle");
+  ASSERT_EQ(files.size(), 1u);
+  const std::string name = files.front().filename().string();
+  EXPECT_NE(name.find("GlassRefraction_"), std::string::npos) << name;
+  EXPECT_NE(name.find(".ir.txt"), std::string::npos) << name;
+  EXPECT_NE(ReadFile(files.front()).find("values:"), std::string::npos);
+}
+
+TEST_F(ShaderDumpTest, LeavesAnUnchangedPayloadAlone) {
+  SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
+  const std::string text = "void main() {}\n";
+  ShaderDump::DumpShader({}, "opengl", ShaderStage::Fragment, "glsl", text.data(), text.size(),
+                         true);
+  const auto files = FilesUnder(root);
+  ASSERT_EQ(files.size(), 1u);
+  const auto firstWrite = std::filesystem::last_write_time(files.front());
+  ShaderDump::DumpShader({}, "opengl", ShaderStage::Fragment, "glsl", text.data(), text.size(),
+                         true);
+  // A rebuild of the same program writes the same name and the same bytes, so a diff loop
+  // watching the directory sees nothing move.
+  EXPECT_EQ(std::filesystem::last_write_time(files.front()), firstWrite);
+  EXPECT_EQ(FilesUnder(root).size(), 1u);
+}
+
+TEST_F(ShaderDumpTest, StaysQuietWithoutASwitch) {
+  const int filesBefore = ShaderDump::FileCount();
+  ShaderDump::SetContext("CanvasTest.Clip");
+  const std::string text = "void main() {}\n";
+  ShaderDump::DumpShader({}, "opengl", ShaderStage::Fragment, "glsl", text.data(), text.size(),
+                         true);
+  ShaderDump::DumpIR({}, "values:\n");
+  // Neither switch names a directory, so the dump creates nothing and counts nothing.
+  EXPECT_FALSE(std::filesystem::exists(root));
+  EXPECT_EQ(ShaderDump::FileCount(), filesBefore);
+}
+
+}  // namespace
+}  // namespace tgfx
+
+#endif  // TGFX_SHADER_DUMP

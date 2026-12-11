@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Color.h"
 
@@ -64,6 +65,8 @@ class RRectInnerShadowFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  friend class BlockAllocator;
 
   RRectInnerShadowFragmentProcessor(const Point& shadowHalfSize, const Point& shadowCornerRadius,
                                     const Point& maskHalfOverSigma,
@@ -81,5 +84,19 @@ class RRectInnerShadowFragmentProcessor : public FragmentProcessor {
   int quadratureCount = 0;
   CoordTransform shadowCoordTransform;
   CoordTransform maskCoordTransform;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float2, MaskHalfOverSigma),
+                      (Float2, MaskCornerOverSigma),
+                      (Float2, ShadowHalfSize),
+                      (Float2, ShadowCornerRadius),
+                      (Float4, Color))
+  // clang-format on
 };
 }  // namespace tgfx

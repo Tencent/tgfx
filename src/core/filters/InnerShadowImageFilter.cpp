@@ -96,9 +96,9 @@ PlacementPtr<FragmentProcessor> InnerShadowImageFilter::asFragmentProcessor(
   auto allocator = args.context->drawingAllocator();
   auto blendMode = shadowOnly ? BlendMode::SrcIn : BlendMode::SrcATop;
 
-  return XfermodeFragmentProcessor::MakeFromTwoProcessors(
-      allocator, getShadowFragmentProcessor(source, args, sampling, constraint, uvMatrix),
-      std::move(imageProcessor), blendMode);
+  auto shadowFP = getShadowFragmentProcessor(source, args, sampling, constraint, uvMatrix);
+  return XfermodeFragmentProcessor::MakeFromTwoProcessors(allocator, std::move(shadowFP),
+                                                          std::move(imageProcessor), blendMode);
 }
 
 }  // namespace tgfx

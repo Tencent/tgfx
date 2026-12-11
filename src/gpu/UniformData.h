@@ -9,8 +9,8 @@
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
@@ -18,32 +18,45 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include "gpu/Uniform.h"
+#include "gpu/ir/ProgramIR.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
-static constexpr char VertexUniformBlockName[] = "VertexUniformBlock";
-static constexpr char FragmentUniformBlockName[] = "FragmentUniformBlock";
-// Descriptor set indices for SPIR-V based backends. Vertex and fragment UBOs use independent
-// sets so each stage can assign dense local bindings without colliding in Vulkan/WebGPU's
-// pipeline-wide resource namespace. Textures use a third set.
-static constexpr int VERTEX_UBO_DESCRIPTOR_SET = 0;
-static constexpr int FRAGMENT_UBO_DESCRIPTOR_SET = 1;
-static constexpr int TEXTURE_DESCRIPTOR_SET = 2;
-static constexpr int VERTEX_UBO_BINDING_POINT = 0;
-static constexpr int FRAGMENT_UBO_BINDING_POINT = 1;
+
+struct InterfaceIR;
 
 /**
- * An object representing the collection of uniform data in CPU side.
+ * One stage's uniform block: the byte size of the block and the member table the uploads address.
+ * The layout is read from the program IR, the single place the offsets are assigned. A write names
+ * the uniform by its base name and is resolved against the owner the upload is currently writing
+ * for, so two processors that declare the same base name cannot land in each other's slot.
+ *
+ * Every name a processor writes must be spelled exactly as the IR registers it: one spelling per
+ * name, so the declaration and the upload can never drift apart.
+ *
+ * Two debug-only environment variables inject failures into the upload so the draw-skip path can
+ * be exercised without a test API: TGFX_INJECT_UNIFORM_WRITE_FAILURE (read once per setBuffer)
+ * fails every store of the upload, and TGFX_INJECT_UNIFORM_MAP_FAILURE (read per upload attempt in
+ * ProgramInfo) fails the mapping itself. Neither is read in a release build.
  */
 class UniformData {
  public:
+  /**
+   * Builds the block from the IR the program already carries: offsets and sizes are copied, never
+   * recomputed. Returns null when the stage declares no block, and refuses (null) when a stage
+   * declares more than one, because the per-block name mapping does not exist yet.
+   */
+  static std::unique_ptr<UniformData> Make(const InterfaceIR& interface, ShaderStage stage);
+
   /**
    *
    * Copies value into the uniform data. The data must have the same size as the uniform specified
@@ -54,7 +67,7 @@ class UniformData {
                        !std::is_same_v<std::decay_t<T>, Matrix> &&
                        !std::is_same_v<std::decay_t<T>, ColorMatrix33>,
                    void>
-  setData(const std::string& name, const T& value) const {
+  setData(const std::string& name, const T& value) {
     onSetData(name, &value, sizeof(value));
   }
 
@@ -63,7 +76,7 @@ class UniformData {
    */
   template <typename T>
   std::enable_if_t<std::is_same_v<std::decay_t<T>, Matrix>, void> setData(const std::string& name,
-                                                                          const T& matrix) const {
+                                                                          const T& matrix) {
     float values[9] = {};
     matrix.get9(values);
 
@@ -79,7 +92,7 @@ class UniformData {
 
   template <typename T>
   std::enable_if_t<std::is_same_v<std::decay_t<T>, ColorMatrix33>, void> setData(
-      const std::string& name, const T& matrix) const {
+      const std::string& name, const T& matrix) {
 
     // clang-format off
       const float data[] = {
@@ -92,9 +105,10 @@ class UniformData {
   }
 
   /**
-   * Sets an external memory buffer for writing uniform data.
-   * On platforms with UBO support, the buffer points to memory mapped from a GPU UBO object.
-   * On platforms without UBO support, the buffer points to CPU memory.
+   * Starts one upload: sets the memory buffer the writes land in and clears the state of the
+   * previous upload, so the members written and the failure recorded here describe this upload
+   * only. On platforms with UBO support the buffer points to memory mapped from a GPU UBO object;
+   * on platforms without UBO support it points to CPU memory.
    */
   void setBuffer(void* buffer);
 
@@ -105,54 +119,62 @@ class UniformData {
     return bufferSize;
   }
 
-  /**
-   * Returns the list of uniforms in this data.
-   */
-  const std::vector<Uniform>& uniforms() const {
-    return _uniforms;
+  /// Sets the owner the following writes resolve against: the index of the processor whose
+  /// uniforms are being written, or NO_UNIFORM_OWNER for the program-level values (RTAdjust).
+  void setOwner(uint32_t newOwner);
+
+  /// Whether a write missed its member or overflowed it. The draw is skipped on either.
+  bool hasUploadError() const;
+
+  /// The first failure of the current upload, empty when no write failed. The caller logs it once
+  /// per program instead of once per store.
+  const std::string& uploadErrorDetail() const {
+    return failureDetail;
   }
+
+  /// Whether a declared member of the current upload received no write.
+  bool hasUnwrittenMembers() const;
+
+  /// One declared member no write has reached, resolved to the owner the upload should have
+  /// written under: the processor index, or NO_UNIFORM_OWNER for program-level members.
+  struct UnwrittenMember {
+    uint32_t owner = NO_UNIFORM_OWNER;
+    std::string baseName = {};
+  };
+
+  /**
+   * The declared members no write has reached, sorted by owner then base name, for diagnostics.
+   * The owner lets the caller name the processor whose onSetData should have written each group.
+   */
+  std::vector<UnwrittenMember> unwrittenMembers() const;
 
  private:
   struct Field {
-    std::string name = "";
-    UniformFormat format = UniformFormat::Float;
+    std::string name = {};
+    uint32_t owner = NO_UNIFORM_OWNER;
     size_t offset = 0;
     size_t size = 0;
-    size_t align = 0;
+    bool written = false;
   };
 
-  struct Entry {
-    size_t size;
-    size_t align;
-  };
+  UniformData() = default;
 
   uint8_t* _buffer = nullptr;
   size_t bufferSize = 0;
-  std::vector<Uniform> _uniforms = {};
-  std::string nameSuffix = "";
-  std::unordered_map<std::string, Field> fieldMap = {};
-  size_t cursor = 0;
+  uint32_t owner = NO_UNIFORM_OWNER;
+  std::unordered_map<std::string, std::vector<Field>> byBaseName = {};
+  bool uploadError = false;
+  std::string failureDetail = {};
+  bool injectWriteFailure = false;
 
-  explicit UniformData(std::vector<Uniform> uniforms);
+  void onSetData(const std::string& baseName, const void* data, size_t size);
 
-  void onSetData(const std::string& name, const void* data, size_t size) const;
+  /// Records the failure that aborts the current upload, keeping the first one for the log.
+  void recordFailure(std::string detail);
 
-  const Field* findField(const std::string& key) const;
-
-  size_t alignCursor(size_t alignment) const;
-
-  static Entry EntryOf(UniformFormat format);
-
-  /**
-   * Dump UniformData's memory layout information is printed to the console for debugging.
-   */
-#if DEBUG
-  static const char* ToUniformFormatName(UniformFormat format);
-
-  void dump() const;
-#endif
+  /// The member named by the base name and owned by the current owner, or null.
+  Field* findField(const std::string& baseName);
 
   friend class ProgramInfo;
-  friend class UniformHandler;
 };
 }  // namespace tgfx

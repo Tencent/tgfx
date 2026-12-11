@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RectEffect.h"
+#include "GeneratedOps.gen.h"
+#include "core/utils/Log.h"
 
 namespace tgfx {
 
@@ -25,8 +27,52 @@ namespace tgfx {
 // adds only a bounded amount of work that does not grow with the input, so keeping antiAlias a
 // runtime uniform and sharing one program across AA and non-AA draws is a better trade-off than
 // doubling the program count.
+
 void RectEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   bytesKey->write(static_cast<uint32_t>(_needTransform ? 1 : 0));
+}
+
+PlacementPtr<RectEffect> RectEffect::Make(BlockAllocator* allocator, const Rect& localRect,
+                                          const Matrix& matrix, bool antiAlias) {
+  // The analytic AA relies on a linear device-to-local inverse map, which cannot represent a
+  // perspective matrix.
+  DEBUG_ASSERT(!matrix.hasPerspective());
+  if (matrix.hasPerspective()) {
+    return nullptr;
+  }
+
+  Rect adjustedRect = localRect;
+  Matrix deviceToLocal = Matrix::I();
+  if (!matrix.isIdentity()) {
+    // Decompose matrix as M = M_axisFree * diag(axisScales). Bake axisScales into the local
+    // rect so the deviceToLocal matrix used at runtime preserves the device-space half-pixel
+    // AA band semantics.
+    const auto scales = matrix.getAxisScales();
+    if (scales.x == 0 || scales.y == 0) {
+      return nullptr;
+    }
+    adjustedRect.scale(scales.x, scales.y);
+    Matrix adjustedMatrix = matrix;
+    adjustedMatrix.preScale(1.0f / scales.x, 1.0f / scales.y);
+    if (!adjustedMatrix.invert(&deviceToLocal)) {
+      return nullptr;
+    }
+  }
+  return allocator->make<RectEffect>(adjustedRect, deviceToLocal, antiAlias);
+}
+
+Value<Float4> RectEffect::emitCode(ShaderCtx& ctx) const {
+  auto p = FParameters::declare(ctx);
+  return RectCoverageOp::Emit(ctx, ctx.input(), ctx.fragCoord(), p.rect, p.antiAlias,
+                              p.deviceToLocal);
+}
+
+void RectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.rect = {localRect.left, localRect.top, localRect.right, localRect.bottom};
+  p.antiAlias = antiAlias ? 1.0f : 0.0f;
+  p.deviceToLocal = needTransform() ? deviceToLocal() : Matrix::I();
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

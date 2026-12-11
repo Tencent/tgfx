@@ -152,6 +152,10 @@ D3D12Device::~D3D12Device() {
   static_cast<D3D12GPU*>(_gpu)->releaseAll(true);
 }
 
+bool D3D12Device::canFlushLostCleanupWithoutContext() const {
+  return true;
+}
+
 bool D3D12Device::onLockContext() {
   // The base Device::lockContext() acquires the device mutex before calling us. If the GPU has
   // been removed (e.g. DXGI_ERROR_DEVICE_REMOVED on a previous Signal), every subsequent
@@ -161,6 +165,9 @@ bool D3D12Device::onLockContext() {
   // returns nullptr, matching the OpenGL backend's CONTEXT_LOST handling.
   auto* gpu = static_cast<D3D12GPU*>(_gpu);
   if (gpu->isContextLost()) {
+    // Remember the loss (so the base class short-circuits from now on) and drop the cached programs
+    // before the caller is told to stop drawing.
+    markContextLost();
     return false;
   }
   return true;

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Color.h"
 
@@ -26,6 +27,7 @@ enum class InputMode { Ignore = 0, ModulateRGBA = 1, ModulateA = 2 };
 
 class ConstColorProcessor : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
   static PlacementPtr<ConstColorProcessor> Make(BlockAllocator* allocator, PMColor color,
                                                 InputMode inputMode);
 
@@ -33,10 +35,10 @@ class ConstColorProcessor : public FragmentProcessor {
     return "ConstColorProcessor";
   }
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   ConstColorProcessor(PMColor color, InputMode mode)
       : FragmentProcessor(ClassID()), color(color), inputMode(mode) {
@@ -44,5 +46,15 @@ class ConstColorProcessor : public FragmentProcessor {
 
   PMColor color;
   InputMode inputMode;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, constColor))
+  // clang-format on
 };
 }  // namespace tgfx

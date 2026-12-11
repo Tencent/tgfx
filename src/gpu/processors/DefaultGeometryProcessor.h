@@ -20,6 +20,7 @@
 
 #include "GeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
 class DefaultGeometryProcessor : public GeometryProcessor {
@@ -35,6 +36,7 @@ class DefaultGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   DefaultGeometryProcessor(PMColor color, int width, int height, AAType aa,
                            const Matrix& viewMatrix, const Matrix& uvMatrix);
@@ -54,5 +56,21 @@ class DefaultGeometryProcessor : public GeometryProcessor {
   AAType aa = AAType::None;
   Matrix viewMatrix = {};
   Matrix uvMatrix = {};
+
+ public:
+  Result emitCode(EmitArgs&) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+ private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
+                            (Float3x3, Matrix))
+  TGFX_UNIFORM_STRUCT(FFragmentParameters,
+                      (Float4, Color))
+  // clang-format on
 };
 }  // namespace tgfx
