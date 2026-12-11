@@ -55,7 +55,8 @@ class CodecImage : public GeneratorImage {
 
   std::shared_ptr<Image> onMakeMipmapped(bool mipmapped) const override;
 
-  std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware) const override;
+  std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware,
+                                       bool tryAsync) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 

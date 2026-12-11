@@ -112,7 +112,8 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
   return newSource->makeRasterized();
 }
 
-std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool tryHardware) const {
+std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool tryHardware,
+                                                      bool tryAsync) const {
   auto key = getTextureKey();
   if (context != nullptr) {
     auto proxy = context->proxyProvider()->findProxy(key);
@@ -123,7 +124,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool try
       return nullptr;
     }
   }
-  auto newSource = source->onMakeDecoded(context, tryHardware);
+  auto newSource = source->onMakeDecoded(context, tryHardware, tryAsync);
   if (newSource == nullptr) {
     return nullptr;
   }
