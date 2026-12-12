@@ -66,12 +66,12 @@ Rect ComposeImageFilter::onFilterBounds(const Rect& rect, MapDirection mapDirect
   auto bounds = rect;
   if (mapDirection == MapDirection::Forward) {
     for (auto& filter : filters) {
-      bounds = filter->filterBoundsExact(bounds);
+      bounds = filter->filterBounds(bounds);
     }
     return bounds;
   }
   for (auto it = filters.rbegin(); it != filters.rend(); ++it) {
-    bounds = (*it)->filterBoundsExact(bounds, mapDirection);
+    bounds = (*it)->filterBounds(bounds, mapDirection);
   }
   return bounds;
 }

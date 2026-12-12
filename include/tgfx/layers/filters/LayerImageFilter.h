@@ -31,8 +31,6 @@ class LayerImageFilter : public LayerFilter {
  public:
   Rect filterBounds(const Rect& srcRect, float contentScale,
                     MapDirection direction = MapDirection::Forward) override;
-  Rect filterBoundsExact(const Rect& srcRect, float contentScale,
-                         MapDirection direction = MapDirection::Forward) override;
 
  protected:
   /**

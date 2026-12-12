@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include "gpu/BackingFit.h"
 #include "tgfx/core/SamplingOptions.h"
@@ -34,8 +35,26 @@ class TPArgs {
 
   TPArgs(Context* context, uint32_t renderFlags, bool mipmapped, float drawScale,
          BackingFit backingFit = BackingFit::Approx)
-      : context(context), renderFlags(renderFlags), mipmapped(mipmapped), backingFit(backingFit),
-        drawScale(drawScale) {
+      : context(context), renderFlags(renderFlags), mipmapped(mipmapped), backingFit(backingFit) {
+    setDrawScale(drawScale);
+  }
+
+  TPArgs(Context* context, uint32_t renderFlags, bool mipmapped, float drawScaleX, float drawScaleY,
+         BackingFit backingFit)
+      : context(context), renderFlags(renderFlags), mipmapped(mipmapped), backingFit(backingFit) {
+    setDrawScale(drawScaleX, drawScaleY);
+  }
+
+  void setDrawScale(float scale) {
+    drawScale = scale;
+    drawScaleX = scale;
+    drawScaleY = scale;
+  }
+
+  void setDrawScale(float scaleX, float scaleY) {
+    drawScaleX = scaleX;
+    drawScaleY = scaleY;
+    drawScale = std::max(scaleX, scaleY);
   }
 
   /**
@@ -60,8 +79,11 @@ class TPArgs {
   BackingFit backingFit = BackingFit::Approx;
 
   /**
-   * Recommended scales for creating the TextureProxy.
+   * Maximum recommended scale for producers that can only choose one quality level. The per-axis
+   * values preserve anisotropic minification.
    */
   float drawScale = 1.0f;
+  float drawScaleX = 1.0f;
+  float drawScaleY = 1.0f;
 };
 }  // namespace tgfx

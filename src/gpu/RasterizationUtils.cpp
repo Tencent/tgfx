@@ -32,11 +32,12 @@ std::shared_ptr<TextureProxy> RasterizeFragmentProcessor(
       renderBounds.height() <= 0.0f || makeProcessor == nullptr) {
     return nullptr;
   }
-  auto drawScale = std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
+  auto drawScaleX =
+      std::isfinite(args.drawScaleX) && args.drawScaleX > 0.0f ? args.drawScaleX : 1.0f;
+  auto drawScaleY =
+      std::isfinite(args.drawScaleY) && args.drawScaleY > 0.0f ? args.drawScaleY : 1.0f;
   auto scaledBounds = renderBounds;
-  if (drawScale < 1.0f) {
-    scaledBounds.scale(drawScale, drawScale);
-  }
+  scaledBounds.scale(std::min(drawScaleX, 1.0f), std::min(drawScaleY, 1.0f));
   scaledBounds.roundOut();
   auto width = static_cast<int>(scaledBounds.width());
   auto height = static_cast<int>(scaledBounds.height());

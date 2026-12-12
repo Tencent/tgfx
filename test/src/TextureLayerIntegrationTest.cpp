@@ -98,6 +98,29 @@ class RecordingLayerFilter : public LayerFilter {
   std::vector<Rect> _contentBounds = {};
 };
 
+class FilterContentSolidLayer : public SolidLayer {
+ public:
+  static std::shared_ptr<FilterContentSolidLayer> Make() {
+    return std::shared_ptr<FilterContentSolidLayer>(new FilterContentSolidLayer());
+  }
+
+  void setFilterContentSize(const std::optional<Size>& value) {
+    if (value == _filterContentSize) {
+      return;
+    }
+    _filterContentSize = value;
+    invalidateContent();
+  }
+
+ protected:
+  std::optional<Size> onGetFilterContentSize() const override {
+    return _filterContentSize;
+  }
+
+ private:
+  std::optional<Size> _filterContentSize = std::nullopt;
+};
+
 DiffMetrics CompareScenes(const RenderedScene& first, const RenderedScene& second) {
   DiffMetrics result = {};
   if (first.width != second.width || first.height != second.height ||
@@ -727,6 +750,66 @@ TGFX_TEST(TextureLayerIntegrationTest, CustomFilterKeepsStableContentBounds) {
     ASSERT_FALSE(filter->contentBounds().empty());
     for (const auto& bounds : filter->contentBounds()) {
       EXPECT_EQ(bounds, expectedBounds);
+    }
+  }
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, LogicalContentSizeDrivesFilterAnchor) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  for (const auto& desiredSize :
+       {std::optional<Size>(std::nullopt), std::optional<Size>(Size::Make(180.0f, 140.0f))}) {
+    auto surface = Surface::Make(context, 320, 240);
+    ASSERT_TRUE(surface != nullptr);
+    auto filter = RecordingLayerFilter::Make();
+    auto layer = FilterContentSolidLayer::Make();
+    layer->setWidth(90.0f);
+    layer->setHeight(70.0f);
+    layer->setColor(Color::FromRGBA(40, 120, 210));
+    layer->setMatrix(Matrix::MakeTrans(80.0f, 60.0f));
+    layer->setFilterContentSize(desiredSize);
+    layer->setFilters({filter});
+
+    DisplayList displayList;
+    displayList.root()->addChild(layer);
+    displayList.render(surface.get());
+
+    auto expected = desiredSize.has_value() ? Rect::MakeWH(desiredSize->width, desiredSize->height)
+                                            : Rect::MakeWH(90.0f, 70.0f);
+    ASSERT_FALSE(filter->contentBounds().empty());
+    for (const auto& bounds : filter->contentBounds()) {
+      EXPECT_EQ(bounds, expected);
+    }
+  }
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, TextLayoutSizeDrivesFilterAnchor) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = MakeTypeface("resources/font/NotoSansSC-Regular.otf");
+  ASSERT_TRUE(typeface != nullptr);
+
+  for (float width : {200.0f, 400.0f}) {
+    auto surface = Surface::Make(context, 520, 520);
+    ASSERT_TRUE(surface != nullptr);
+    auto filter = RecordingLayerFilter::Make();
+    auto layer = TextLayer::Make();
+    layer->setText("Texture");
+    layer->setFont(Font(typeface, 52.0f));
+    layer->setWidth(width);
+    layer->setHeight(80.0f);
+    layer->setFilters({filter});
+
+    DisplayList displayList;
+    displayList.root()->addChild(layer);
+    displayList.render(surface.get());
+
+    ASSERT_FALSE(filter->contentBounds().empty());
+    for (const auto& bounds : filter->contentBounds()) {
+      EXPECT_EQ(bounds, Rect::MakeWH(width, 80.0f));
     }
   }
 }

@@ -42,15 +42,26 @@ class FPArgs {
   FPArgs() = default;
 
   FPArgs(Context* context, uint32_t renderFlags, const Rect& drawRect, float drawScale = 1.0f)
-      : context(context), renderFlags(renderFlags), drawRect(drawRect), drawScale(drawScale),
-        drawScaleX(drawScale), drawScaleY(drawScale) {
+      : context(context), renderFlags(renderFlags), drawRect(drawRect) {
+    setDrawScale(drawScale);
   }
 
   FPArgs(Context* context, uint32_t renderFlags, const Rect& drawRect, float drawScaleX,
          float drawScaleY)
-      : context(context), renderFlags(renderFlags), drawRect(drawRect),
-        drawScale(std::max(drawScaleX, drawScaleY)), drawScaleX(drawScaleX),
-        drawScaleY(drawScaleY) {
+      : context(context), renderFlags(renderFlags), drawRect(drawRect) {
+    setDrawScale(drawScaleX, drawScaleY);
+  }
+
+  void setDrawScale(float scale) {
+    drawScale = scale;
+    drawScaleX = scale;
+    drawScaleY = scale;
+  }
+
+  void setDrawScale(float scaleX, float scaleY) {
+    drawScaleX = scaleX;
+    drawScaleY = scaleY;
+    drawScale = std::max(scaleX, scaleY);
   }
 
   Context* context = nullptr;
@@ -138,7 +149,8 @@ class FragmentProcessor : public Processor {
 
   /**
    * Creates another processor for the same texture and coordinate transform with new sampling
-   * arguments. Returns nullptr for processors that do not represent one reusable texture sample.
+   * arguments. The original sample area remains in effect. Returns nullptr for processors that do
+   * not represent one reusable texture sample or cannot honor the requested sampling.
    */
   virtual PlacementPtr<FragmentProcessor> makeTextureSampler(BlockAllocator*,
                                                              const SamplingArgs&) const {

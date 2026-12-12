@@ -130,7 +130,7 @@ void GLSLTextureGrainFragmentProcessor::onSetData(UniformData*,
   DEBUG_ASSERT(displacedProcessor->numCoordTransforms() == 1 &&
                noiseProcessor->numCoordTransforms() == 1);
   TextureGrainOffsetBasis offsetBasis = {};
-  auto validBasis =
+  [[maybe_unused]] auto validBasis =
       ComputeOffsetBasis(displacedProcessor->coordTransform(0)->getTotalMatrix(),
                          noiseProcessor->coordTransform(0)->getTotalMatrix(), &offsetBasis);
   DEBUG_ASSERT(validBasis);

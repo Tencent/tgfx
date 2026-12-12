@@ -105,17 +105,6 @@ Rect TextureFilter::filterBounds(const Rect& srcRect, float contentScale, MapDir
   return filter.filterBounds(srcRect, direction);
 }
 
-Rect TextureFilter::filterBoundsExact(const Rect& srcRect, float contentScale,
-                                      MapDirection direction) {
-  if (!std::isfinite(contentScale) || contentScale <= 0.0f) {
-    return srcRect;
-  }
-  auto params = MakeTextureGrainParams(_sizeX, _sizeY, _radius, Point::Zero(), _seed, contentScale,
-                                       _preserveInputAlpha);
-  TextureImageFilter filter(params);
-  return filter.filterBoundsExact(srcRect, direction);
-}
-
 std::shared_ptr<Image> TextureFilter::onFilterImage(std::shared_ptr<Image> input, float scale,
                                                     const Rect& contentBounds,
                                                     const Point& inputOrigin, Point* offset) {

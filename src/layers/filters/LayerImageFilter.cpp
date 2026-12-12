@@ -39,15 +39,6 @@ Rect LayerImageFilter::filterBounds(const Rect& srcRect, float contentScale,
   return filter->filterBounds(srcRect, direction);
 }
 
-Rect LayerImageFilter::filterBoundsExact(const Rect& srcRect, float contentScale,
-                                         MapDirection direction) {
-  auto filter = getImageFilter(contentScale);
-  if (!filter) {
-    return srcRect;
-  }
-  return filter->filterBoundsExact(srcRect, direction);
-}
-
 void LayerImageFilter::onInvalidateFilter() {
   lastFilter = nullptr;
   dirty = true;

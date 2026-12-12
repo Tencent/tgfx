@@ -23,6 +23,9 @@
 namespace tgfx {
 PlacementPtr<FragmentProcessor> TextureEffect::makeTextureSampler(BlockAllocator* allocator,
                                                                   const SamplingArgs& args) const {
+  if (args.tileModeX != TileMode::Clamp || args.tileModeY != TileMode::Clamp) {
+    return nullptr;
+  }
   auto newArgs = args;
   auto fullBounds = Rect::MakeWH(textureProxy->width(), textureProxy->height());
   if (subset.has_value() && *subset != fullBounds) {

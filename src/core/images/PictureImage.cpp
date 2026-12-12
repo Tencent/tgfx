@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PictureImage.h"
+#include <algorithm>
+#include <cmath>
 #include "core/ClipStack.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
@@ -146,12 +148,14 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
 }
 
 std::shared_ptr<TextureProxy> PictureImage::lockTextureProxy(const TPArgs& args) const {
-  auto textureWidth = _width;
-  auto textureHeight = _height;
-  if (args.drawScale < 1.0f) {
-    textureWidth = FloatRoundToInt(static_cast<float>(_width) * args.drawScale);
-    textureHeight = FloatRoundToInt(static_cast<float>(_height) * args.drawScale);
-  }
+  auto scaleX = std::isfinite(args.drawScaleX) && args.drawScaleX > 0.0f
+                    ? std::min(args.drawScaleX, 1.0f)
+                    : 1.0f;
+  auto scaleY = std::isfinite(args.drawScaleY) && args.drawScaleY > 0.0f
+                    ? std::min(args.drawScaleY, 1.0f)
+                    : 1.0f;
+  auto textureWidth = std::max(1, FloatRoundToInt(static_cast<float>(_width) * scaleX));
+  auto textureHeight = std::max(1, FloatRoundToInt(static_cast<float>(_height) * scaleY));
   auto renderTarget = RenderTargetProxy::Make(args.context, textureWidth, textureHeight,
                                               isAlphaOnly(), 1, hasMipmaps() && args.mipmapped,
                                               ImageOrigin::TopLeft, args.backingFit);

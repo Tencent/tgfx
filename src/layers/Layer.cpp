@@ -1051,6 +1051,10 @@ std::optional<StyledShape> Layer::onGetContentShape() {
   return std::nullopt;
 }
 
+std::optional<Size> Layer::onGetFilterContentSize() const {
+  return std::nullopt;
+}
+
 void Layer::onAttachToRoot(RootLayer* rootLayer) {
   _root = rootLayer;
   for (auto& child : _children) {
@@ -1151,6 +1155,10 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 }
 
 Rect Layer::getScaledContentBounds(float scale) {
+  auto contentSize = onGetFilterContentSize();
+  if (contentSize) {
+    return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
+  }
   auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
   layerBounds.scale(scale, scale);
   return layerBounds;
@@ -1161,7 +1169,7 @@ Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
   for (size_t index = _filters.size(); index > 0; --index) {
     const auto& filter = _filters[index - 1];
     DEBUG_ASSERT(filter != nullptr);
-    bounds = filter->filterBoundsExact(bounds, contentScale, MapDirection::Reverse);
+    bounds = filter->filterBounds(bounds, contentScale, MapDirection::Reverse);
   }
   return bounds;
 }
@@ -1561,7 +1569,7 @@ void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, Ble
   // still invoke this path inside a 3D context — that's fine, render3DContext is irrelevant here.
   DEBUG_ASSERT(!canPreserve3D());
 
-  auto clipBounds = GetClipBounds(canvas, false);
+  auto clipBounds = GetClipBounds(canvas);
   auto result = OffscreenResult{};
 
   if (shouldPassThroughBackground(blendMode) && canvas->getSurface()) {
@@ -1603,6 +1611,7 @@ std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipB
       return std::nullopt;
     }
   }
+  inputBounds.roundOut();
   return inputBounds;
 }
 

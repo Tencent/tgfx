@@ -50,7 +50,7 @@ Rect DropShadowImageFilter::onFilterBounds(const Rect& rect, MapDirection mapDir
     auto bounds = rect;
     bounds.offset(dx, dy);
     if (blurFilter != nullptr) {
-      bounds = blurFilter->filterBoundsExact(bounds);
+      bounds = blurFilter->filterBounds(bounds);
     }
     if (!shadowOnly) {
       bounds.join(rect);
@@ -59,7 +59,7 @@ Rect DropShadowImageFilter::onFilterBounds(const Rect& rect, MapDirection mapDir
   }
   Rect bounds = rect;
   if (blurFilter != nullptr) {
-    bounds = blurFilter->filterBoundsExact(bounds, mapDirection);
+    bounds = blurFilter->filterBounds(bounds, mapDirection);
   }
   bounds.offset(-dx, -dy);
   if (!shadowOnly) {

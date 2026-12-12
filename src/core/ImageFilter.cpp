@@ -30,10 +30,6 @@ Rect ImageFilter::filterBounds(const Rect& rect, MapDirection mapDirection) cons
   return result;
 }
 
-Rect ImageFilter::filterBoundsExact(const Rect& rect, MapDirection mapDirection) const {
-  return onFilterBounds(rect, mapDirection);
-}
-
 Rect ImageFilter::onFilterBounds(const Rect& rect, MapDirection) const {
   return rect;
 }
@@ -78,7 +74,8 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
   }
   auto isAlphaOnly = source->isAlphaOnly();
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
-  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
+  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScaleX, args.drawScaleY,
+                BackingFit::Approx);
   auto textureProxy = lockTextureProxy(std::move(source), dstBounds, tpArgs);
   if (textureProxy == nullptr) {
     return nullptr;

@@ -159,6 +159,13 @@ void TextLayer::setAutoWrap(bool value) {
   invalidateContent();
 }
 
+std::optional<Size> TextLayer::onGetFilterContentSize() const {
+  if (!std::isfinite(_width) || !std::isfinite(_height) || _width <= 0.0f || _height <= 0.0f) {
+    return std::nullopt;
+  }
+  return Size::Make(_width, _height);
+}
+
 void TextLayer::onUpdateContent(LayerRecorder* recorder) {
   if (_text.empty()) {
     return;

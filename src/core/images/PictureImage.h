@@ -59,7 +59,9 @@ class PictureImage : public Image {
   Matrix* matrix = nullptr;
 
   /**
-   * Draws the picture with an explicit clip in source-image coordinates.
+   * Draws the picture with an explicit clip already mapped into the render target's coordinates.
+   * A true result means the draw commands were recorded and flushed, not that the GPU executed them
+   * successfully.
    */
   bool drawPictureWithClip(std::shared_ptr<RenderTargetProxy> renderTarget, uint32_t renderFlags,
                            const Matrix* extraMatrix, const ClipStack& clip) const;

@@ -22,7 +22,7 @@
 
 namespace tgfx {
 
-std::optional<Rect> GetClipBounds(const Canvas* canvas, bool roundOut) {
+std::optional<Rect> GetClipBounds(const Canvas* canvas) {
   if (canvas == nullptr) {
     return std::nullopt;
   }
@@ -48,9 +48,7 @@ std::optional<Rect> GetClipBounds(const Canvas* canvas, bool roundOut) {
     return Rect::MakeEmpty();
   }
   clipRect = inverse.mapRect(clipRect);
-  if (roundOut) {
-    clipRect.roundOut();
-  }
+  clipRect.roundOut();
   return clipRect;
 }
 

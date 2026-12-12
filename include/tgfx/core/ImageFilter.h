@@ -141,11 +141,6 @@ class ImageFilter {
    */
   Rect filterBounds(const Rect& rect, MapDirection mapDirection = MapDirection::Forward) const;
 
-  /**
-   * Returns unrounded filter bounds. Use this when rasterization happens after a later scale change.
-   */
-  Rect filterBoundsExact(const Rect& rect, MapDirection mapDirection = MapDirection::Forward) const;
-
  protected:
   enum class Type { Blur, DropShadow, InnerShadow, Color, Compose, Runtime, Blend, Texture };
 
