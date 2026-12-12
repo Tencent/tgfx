@@ -59,12 +59,29 @@ void DrawingManager::collectFrameUsage(std::shared_ptr<RenderTargetProxy> render
 
 bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
                                   PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags) {
+  return fillRTWithFPInternal(std::move(renderTarget), std::move(processor), renderFlags, nullptr);
+}
+
+bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
+                                  PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags,
+                                  const Rect& renderBounds) {
+  return fillRTWithFPInternal(std::move(renderTarget), std::move(processor), renderFlags,
+                              &renderBounds);
+}
+
+bool DrawingManager::fillRTWithFPInternal(std::shared_ptr<RenderTargetProxy> renderTarget,
+                                          PlacementPtr<FragmentProcessor> processor,
+                                          uint32_t renderFlags, const Rect* renderBounds) {
   if (renderTarget == nullptr || processor == nullptr) {
+    return false;
+  }
+  auto targetBounds = Rect::MakeWH(renderTarget->width(), renderTarget->height());
+  auto bounds = renderBounds == nullptr ? targetBounds : *renderBounds;
+  if (!bounds.intersect(targetBounds)) {
     return false;
   }
   auto drawingBuffer = getDrawingBuffer();
   auto allocator = &drawingBuffer->drawingAllocator;
-  auto bounds = Rect::MakeWH(renderTarget->width(), renderTarget->height());
   auto provider = RectsVertexProvider::MakeFrom(allocator, bounds, AAType::None);
   auto drawOp = RectDrawOp::Make(renderTarget->getContext(), std::move(provider), renderFlags);
   drawOp->addColorFP(std::move(processor));
@@ -72,10 +89,10 @@ bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarge
   auto drawOps = allocator->makeArray<DrawOp>(&drawOp, 1);
   auto textureProxy = renderTarget->asTextureProxy();
   std::optional<PMColor> clearColor = std::nullopt;
-  if (textureProxy != nullptr && textureProxy->hasMipmaps() &&
-      (textureProxy->backingStoreWidth() != textureProxy->width() ||
-       textureProxy->backingStoreHeight() != textureProxy->height())) {
-    // Mipmap generation samples the whole backing store, including unwritten padding.
+  if (renderBounds != nullptr || (textureProxy != nullptr && textureProxy->hasMipmaps() &&
+                                  (textureProxy->backingStoreWidth() != textureProxy->width() ||
+                                   textureProxy->backingStoreHeight() != textureProxy->height()))) {
+    // Clear partial draws and unwritten mipmap padding before sampling the target.
     clearColor = PMColor::Transparent();
   }
   auto task = allocator->make<OpsRenderTask>(allocator, std::move(renderTarget), std::move(drawOps),

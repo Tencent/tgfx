@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include "gpu/CoordTransform.h"
 #include "gpu/FragmentShaderBuilder.h"
@@ -41,13 +42,35 @@ class FPArgs {
   FPArgs() = default;
 
   FPArgs(Context* context, uint32_t renderFlags, const Rect& drawRect, float drawScale = 1.0f)
-      : context(context), renderFlags(renderFlags), drawRect(drawRect), drawScale(drawScale) {
+      : context(context), renderFlags(renderFlags), drawRect(drawRect) {
+    setDrawScale(drawScale);
+  }
+
+  FPArgs(Context* context, uint32_t renderFlags, const Rect& drawRect, float drawScaleX,
+         float drawScaleY)
+      : context(context), renderFlags(renderFlags), drawRect(drawRect) {
+    setDrawScale(drawScaleX, drawScaleY);
+  }
+
+  void setDrawScale(float scale) {
+    drawScale = scale;
+    drawScaleX = scale;
+    drawScaleY = scale;
+  }
+
+  void setDrawScale(float scaleX, float scaleY) {
+    drawScaleX = scaleX;
+    drawScaleY = scaleY;
+    drawScale = std::max(scaleX, scaleY);
   }
 
   Context* context = nullptr;
   uint32_t renderFlags = 0;
   Rect drawRect = {};
+  // Maximum recommended scale for producers that can only choose one quality level.
   float drawScale = 1.0f;
+  float drawScaleX = 1.0f;
+  float drawScaleY = 1.0f;
 };
 
 class FragmentProcessor : public Processor {
@@ -122,6 +145,16 @@ class FragmentProcessor : public Processor {
 
   SamplerState samplerStateAt(size_t i) const {
     return onSamplerStateAt(i);
+  }
+
+  /**
+   * Creates another processor for the same texture and coordinate transform with new sampling
+   * arguments. The original sample area remains in effect. Returns nullptr for processors that do
+   * not represent one reusable texture sample or cannot honor the requested sampling.
+   */
+  virtual PlacementPtr<FragmentProcessor> makeTextureSampler(BlockAllocator*,
+                                                             const SamplingArgs&) const {
+    return nullptr;
   }
 
   void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;

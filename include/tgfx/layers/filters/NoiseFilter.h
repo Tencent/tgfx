@@ -131,7 +131,8 @@ class NoiseFilter : public LayerFilter {
   NoiseFilter(float size, float density, float seed, BlendMode blendMode);
 
   std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float scale,
-                                       const Rect& contentBounds, Point* offset) override;
+                                       const Rect& contentBounds, const Point& inputOrigin,
+                                       Point* offset) override;
 
   void onInvalidateFilter() override;
 

@@ -157,10 +157,10 @@ void GLSLTextureGrainNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   auto common = args.uniformHandler->addUniform("TextureGrainNoiseCommon", UniformFormat::Float4,
                                                 ShaderStage::Fragment);
-  auto geometry = args.uniformHandler->addUniform("TextureGrainNoiseGeometry",
-                                                  UniformFormat::Float2, ShaderStage::Fragment);
-  auto pixelsPerLocalUnit = args.uniformHandler->addUniform(
-      "TextureGrainNoisePixelsPerLocalUnit", UniformFormat::Float, ShaderStage::Fragment);
+  auto centerInSource = args.uniformHandler->addUniform(
+      "TextureGrainNoiseCenterInSource", UniformFormat::Float2, ShaderStage::Fragment);
+  auto sourcePixelsPerLayerUnit = args.uniformHandler->addUniform(
+      "TextureGrainNoiseSourcePixelsPerLayerUnit", UniformFormat::Float, ShaderStage::Fragment);
   auto offsets01 = args.uniformHandler->addUniform("TextureGrainNoiseOffsets01",
                                                    UniformFormat::Float4, ShaderStage::Fragment);
   auto offsets2 = args.uniformHandler->addUniform("TextureGrainNoiseOffsets2",
@@ -173,11 +173,11 @@ void GLSLTextureGrainNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   AppendNoiseFunctions(fragBuilder, gradientSampler, gradientName, noiseName, fbmName);
 
   auto sourcePoint = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  fragBuilder->codeAppendf("highp vec2 textureGrainNoiseLocalPoint = %s / %s;", sourcePoint.c_str(),
-                           pixelsPerLocalUnit.c_str());
   fragBuilder->codeAppendf(
-      "highp vec2 textureGrainNoisePoint = (textureGrainNoiseLocalPoint - %s) * %s.xy;",
-      geometry.c_str(), common.c_str());
+      "highp vec2 textureGrainNoisePoint = "
+      "(%s - %s) * (%s.xy / %s);",
+      sourcePoint.c_str(), centerInSource.c_str(), common.c_str(),
+      sourcePixelsPerLayerUnit.c_str());
   fragBuilder->codeAppendf(
       "highp vec2 textureGrainNoiseValue = %s(textureGrainNoisePoint, %s.xy, %s.zw, %s.xy);",
       fbmName.c_str(), offsets01.c_str(), offsets01.c_str(), offsets2.c_str());
@@ -190,9 +190,10 @@ void GLSLTextureGrainNoiseFragmentProcessor::onSetData(UniformData*,
   float commonData[4] = {params.frequencyX, params.frequencyY, 0.0f, 0.0f};
   fragmentUniformData->setData("TextureGrainNoiseCommon", commonData);
 
-  float geometryData[2] = {params.nodeCenter.x, params.nodeCenter.y};
-  fragmentUniformData->setData("TextureGrainNoiseGeometry", geometryData);
-  fragmentUniformData->setData("TextureGrainNoisePixelsPerLocalUnit", params.pixelsPerLocalUnit);
+  float centerData[2] = {params.centerInSourcePixels.x, params.centerInSourcePixels.y};
+  fragmentUniformData->setData("TextureGrainNoiseCenterInSource", centerData);
+  fragmentUniformData->setData("TextureGrainNoiseSourcePixelsPerLayerUnit",
+                               params.sourcePixelsPerLayerUnit);
 
   auto offset0 = TextureGrainSeedOffset(params.seed, 0);
   auto offset1 = TextureGrainSeedOffset(params.seed, 1);

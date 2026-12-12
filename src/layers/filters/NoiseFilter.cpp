@@ -132,16 +132,17 @@ std::shared_ptr<Shader> NoiseFilter::buildAtShift(float scale, const Point& shif
 }
 
 std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, float scale,
-                                                  const Rect& contentBounds, Point* offset) {
+                                                  const Rect& contentBounds,
+                                                  const Point& inputOrigin, Point* offset) {
   if (input == nullptr) {
     return nullptr;
   }
+  // Map the stable layer anchor into the current source image.
+  auto shift = Point::Make(contentBounds.centerX(), contentBounds.centerY());
+  shift.offset(-inputOrigin.x, -inputOrigin.y);
   if (_density == 0.0f) {
     return input;
   }
-  // contentBounds is the shared logical layer content size; its center matches NoiseStyle without
-  // moving with input clipping or tiling.
-  Point shift = {contentBounds.centerX(), contentBounds.centerY()};
   auto noiseShader = buildAtShift(scale, shift);
   if (noiseShader == nullptr) {
     return input;

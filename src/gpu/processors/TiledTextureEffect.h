@@ -72,6 +72,9 @@ class TiledTextureEffect : public FragmentProcessor {
 
   SamplerState onSamplerStateAt(size_t) const override;
 
+  PlacementPtr<FragmentProcessor> makeTextureSampler(BlockAllocator* allocator,
+                                                     const SamplingArgs& args) const override;
+
   const TextureView* getTextureView() const;
 
   static ShaderMode GetShaderMode(TileMode tileMode, FilterMode filter, MipmapMode mipmapMode);

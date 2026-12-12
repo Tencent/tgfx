@@ -1196,20 +1196,19 @@ LayerContent* Layer::getContent() {
 }
 
 std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float contentScale,
-                                           const Rect& contentBounds, Point* offset) {
+                                           const Rect& contentBounds, const Point& inputOrigin,
+                                           Point* offset) {
   if (!image || _filters.empty()) {
     return image;
   }
-  // Each filter may shift the output image origin by filterOffset. Subsequent filters receive an
-  // image in the shifted coordinate system, so contentBounds must be translated by -filterOffset
-  // before being passed to the next filter, otherwise geometry-anchored filters would sample in a
-  // stale coordinate system.
+  // Translate contentBounds after each image offset and keep inputOrigin fixed at the chain's first
+  // raster origin. Together they map the same layer anchor into every filter's input image.
   Rect currentContentBounds = contentBounds;
   for (const auto& layerFilter : _filters) {
     DEBUG_ASSERT(layerFilter != nullptr);
     Point filterOffset = {};
     image = layerFilter->filterImage(std::move(image), contentScale, currentContentBounds,
-                                     &filterOffset);
+                                     inputOrigin, &filterOffset);
     if (!image) {
       return nullptr;
     }
@@ -1223,21 +1222,20 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 
 Rect Layer::getScaledContentBounds(float scale) {
   auto contentSize = onGetFilterContentSize();
-  if (!contentSize) {
-    auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
-    contentSize = Size::Make(layerBounds.width(), layerBounds.height());
+  if (contentSize) {
+    return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
   }
-  // Procedural filters anchor to the logical content size, not to how the current input image was
-  // clipped or tiled. applyFilters() translates this rectangle after a preceding filter shifts the
-  // image, which is the only origin change that must affect the anchor.
-  return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
+  auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
+  layerBounds.scale(scale, scale);
+  return layerBounds;
 }
 
 Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
   auto bounds = srcRect;
-  for (auto it = _filters.rbegin(); it != _filters.rend(); ++it) {
-    DEBUG_ASSERT(*it != nullptr);
-    bounds = (*it)->filterBounds(bounds, contentScale, MapDirection::Reverse);
+  for (size_t index = _filters.size(); index > 0; --index) {
+    const auto& filter = _filters[index - 1];
+    DEBUG_ASSERT(filter != nullptr);
+    bounds = filter->filterBounds(bounds, contentScale, MapDirection::Reverse);
   }
   return bounds;
 }
@@ -1579,7 +1577,8 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   if (!_filters.empty()) {
     Point filterOffset = {};
     auto contentBounds = getScaledContentBounds(contentScale);
-    image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
+    // offset is the cache raster's origin; contentBounds remains the stable layer-space anchor.
+    image = applyFilters(std::move(image), contentScale, contentBounds, offset, &filterOffset);
     offset += filterOffset;
   }
 

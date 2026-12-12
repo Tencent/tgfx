@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MatrixShader.h"
+#include <cmath>
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 
@@ -67,7 +68,9 @@ PlacementPtr<FragmentProcessor> MatrixShader::asFragmentProcessor(
     totalMatrix.preConcat(*uvMatrix);
   }
   auto newArgs = args;
-  newArgs.drawScale *= matrix.getMaxScale();
+  auto scaleX = std::hypot(matrix.getScaleX(), matrix.getSkewY());
+  auto scaleY = std::hypot(matrix.getSkewX(), matrix.getScaleY());
+  newArgs.setDrawScale(args.drawScaleX * scaleX, args.drawScaleY * scaleY);
   return FragmentProcessor::Make(source, newArgs, &totalMatrix, dstColorSpace);
 }
 }  // namespace tgfx

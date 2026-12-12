@@ -27,6 +27,8 @@
 #include "core/shaders/GradientShader.h"
 #include "core/shaders/ImageShader.h"
 #include "core/utils/MathExtra.h"
+#include "gpu/TPArgs.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Color.h"
@@ -45,6 +47,52 @@
 #include "utils/common.h"
 
 namespace tgfx {
+
+namespace {
+
+class GenericTextureLockFilter : public ImageFilter {
+ public:
+  static std::shared_ptr<GenericTextureLockFilter> Make() {
+    return std::shared_ptr<GenericTextureLockFilter>(new GenericTextureLockFilter());
+  }
+
+  std::shared_ptr<TextureProxy> lockForTest(std::shared_ptr<Image> source, const Rect& bounds,
+                                            const TPArgs& args) const {
+    return lockTextureProxy(std::move(source), bounds, args);
+  }
+
+ protected:
+  Type type() const override {
+    return Type::Color;
+  }
+
+  PlacementPtr<FragmentProcessor> asFragmentProcessor(std::shared_ptr<Image> source,
+                                                      const FPArgs& args, const SamplingOptions&,
+                                                      SrcRectConstraint,
+                                                      const Matrix*) const override {
+    auto shader = Shader::MakeColorShader(Color::Red());
+    return shader == nullptr ? nullptr
+                             : FragmentProcessor::Make(shader, args, nullptr, source->colorSpace());
+  }
+
+ private:
+  GenericTextureLockFilter() = default;
+};
+
+}  // namespace
+
+TGFX_TEST(FilterTest, GenericImageFilterDoesNotShrinkOversizedOutput) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto source = MakeImage("resources/apitest/test_timestretch.png");
+  ASSERT_TRUE(source != nullptr);
+  auto textureLimit = context->gpu()->limits()->maxTextureDimension2D;
+  auto filter = GenericTextureLockFilter::Make();
+  auto bounds = Rect::MakeWH(static_cast<float>(textureLimit + 1), 1.0f);
+  TPArgs args(context, 0, false, 1.0f, BackingFit::Exact);
+  EXPECT_EQ(filter->lockForTest(std::move(source), bounds, args), nullptr);
+}
 
 TGFX_TEST(FilterTest, ColorMatrixFilter) {
   ContextScope scope;

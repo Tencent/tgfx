@@ -23,12 +23,22 @@
 
 namespace tgfx {
 
+// Maps one source-image pixel step to the displaced child's texture coordinate space.
+struct TextureGrainOffsetBasis {
+  Point x = Point::Zero();
+  Point y = Point::Zero();
+};
+
 class TextureGrainFragmentProcessor : public FragmentProcessor {
  public:
   static PlacementPtr<TextureGrainFragmentProcessor> Make(
-      BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
-      PlacementPtr<FragmentProcessor> originalSource, PlacementPtr<FragmentProcessor> noise,
+      BlockAllocator* allocator, PlacementPtr<FragmentProcessor> displacedSource,
+      PlacementPtr<FragmentProcessor> unshiftedSource,
+      PlacementPtr<FragmentProcessor> attenuatedSource, PlacementPtr<FragmentProcessor> noise,
       const TextureGrainParams& params, bool sourceAlphaOnly);
+
+  static bool ComputeOffsetBasis(const Matrix& sourceToTexture, const Matrix& surfaceToSource,
+                                 TextureGrainOffsetBasis* offsetBasis);
 
   std::string name() const override {
     return "TextureGrainFragmentProcessor";
@@ -39,8 +49,9 @@ class TextureGrainFragmentProcessor : public FragmentProcessor {
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
-  TextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
-                                PlacementPtr<FragmentProcessor> originalSource,
+  TextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> displacedSource,
+                                PlacementPtr<FragmentProcessor> unshiftedSource,
+                                PlacementPtr<FragmentProcessor> attenuatedSource,
                                 PlacementPtr<FragmentProcessor> noise,
                                 const TextureGrainParams& params, bool sourceAlphaOnly);
 

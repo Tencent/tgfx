@@ -21,6 +21,21 @@
 #include "gpu/ProxyProvider.h"
 
 namespace tgfx {
+PlacementPtr<FragmentProcessor> TextureEffect::makeTextureSampler(BlockAllocator* allocator,
+                                                                  const SamplingArgs& args) const {
+  if (args.tileModeX != TileMode::Clamp || args.tileModeY != TileMode::Clamp) {
+    return nullptr;
+  }
+  auto newArgs = args;
+  auto fullBounds = Rect::MakeWH(textureProxy->width(), textureProxy->height());
+  if (subset.has_value() && *subset != fullBounds) {
+    newArgs.sampleArea = subset;
+  } else {
+    newArgs.sampleArea.reset();
+  }
+  return MakeRGBAAA(allocator, textureProxy, newArgs, alphaStart, &coordTransform.matrix);
+}
+
 PlacementPtr<FragmentProcessor> TextureEffect::Make(BlockAllocator* allocator,
                                                     std::shared_ptr<TextureProxy> proxy,
                                                     const SamplingArgs& args,
