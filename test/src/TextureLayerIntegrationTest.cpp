@@ -30,6 +30,7 @@
 #include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageInfo.h"
+#include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Shader.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/DisplayList.h"
@@ -1174,7 +1175,7 @@ TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {
     return ReadScene(surface);
   };
 
-  // Exercise both ordinary crops and crops whose reverse-expanded source exceeds the 4K budget.
+  // Exercise ordinary crops and crops whose measured source demand exceeds the backend limit.
   std::vector<float> zooms = {1.0f, 8.0f, 64.0f};
   auto textureLimit = context->gpu()->limits()->maxTextureDimension2D;
   if (textureLimit >= 8192) {
@@ -1202,6 +1203,129 @@ TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {
       }
     }
   }
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, HardEdgeTextureAtExtremeZoom) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto image = MakeTilePhasePatternImage(900, 760);
+  ASSERT_TRUE(image != nullptr);
+
+  auto render = [&](RenderMode mode, int chain, float zoom, int tileSize) {
+    auto surface = Surface::Make(context, 256, 256);
+    if (surface == nullptr) {
+      return RenderedScene{};
+    }
+    DisplayList displayList;
+    displayList.setRenderMode(mode);
+    displayList.setBackgroundColor(Color::White());
+    displayList.setZoomScale(zoom);
+    displayList.setContentOffset(-450.0f * zoom + 128.0f, -380.0f * zoom + 128.0f);
+    if (mode == RenderMode::Tiled) {
+      displayList.setTileSize(tileSize);
+      displayList.setTileUpdateMode(TileUpdateMode::Immediate);
+      displayList.setMaxTileCount(32);
+    }
+    auto layer = MakeTilePhaseImageLayer(image, std::nullopt);
+    auto filters = std::vector<std::shared_ptr<LayerFilter>>();
+    if (chain == 2) {
+      filters.push_back(BlurFilter::Make(5.0f, 5.0f));
+    } else if (chain == 3) {
+      filters.push_back(
+          DropShadowFilter::Make(8.0f, 8.0f, 4.0f, 4.0f, Color::FromRGBA(0, 0, 0, 160)));
+    }
+    if (chain > 0) {
+      filters.push_back(TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, false));
+    }
+    layer->setFilters(filters);
+    displayList.root()->addChild(layer);
+    displayList.render(surface.get());
+    return ReadScene(surface);
+  };
+
+  for (auto zoom : {13.0f, 20.0f}) {
+    SCOPED_TRACE(zoom);
+    auto control = render(RenderMode::Direct, 0, zoom, 128);
+    ASSERT_TRUE(HasRenderedContent(control));
+    for (auto chain : {1, 2, 3}) {
+      SCOPED_TRACE(chain);
+      auto direct = render(RenderMode::Direct, chain, zoom, 128);
+      ASSERT_TRUE(HasRenderedContent(direct));
+      EXPECT_GT(CompareScenes(direct, control).fractionOverFour, 0.01);
+      for (auto tileSize : {128, 256}) {
+        SCOPED_TRACE(tileSize);
+        auto tiled = render(RenderMode::Tiled, chain, zoom, tileSize);
+        ASSERT_TRUE(HasRenderedContent(tiled));
+        EXPECT_LE(CompareScenes(direct, tiled).max, 4);
+      }
+    }
+  }
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, PictureTextureGridKeepsStableOrigin) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PictureRecorder recorder;
+  auto pictureCanvas = recorder.beginRecording();
+  Paint paint = {};
+  paint.setAntiAlias(true);
+  paint.setColor(Color::FromRGBA(242, 147, 72));
+  Path path = {};
+  path.moveTo(-2000.0f, -2000.0f);
+  path.lineTo(2000.0f, -2000.0f);
+  path.lineTo(-2000.0f, 2000.0f);
+  path.close();
+  pictureCanvas->drawPath(path, paint);
+  // A single draw may be simplified to a non-Picture Image, so keep this fixture on PictureImage.
+  pictureCanvas->drawPath(path, paint);
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+
+  auto render = [&](int originX, bool applyFilter) {
+    constexpr int width = 768;
+    constexpr int height = 512;
+    auto surface = Surface::Make(context, width, height);
+    if (surface == nullptr) {
+      return RenderedScene{};
+    }
+    auto matrix = Matrix::MakeTrans(-static_cast<float>(originX), 512.0f);
+    auto input = Image::MakeFrom(picture, 1024, 1024, &matrix);
+    if (input == nullptr) {
+      return RenderedScene{};
+    }
+    auto bounds = Rect::MakeXYWH(-2800.0f, -400.0f, 5600.0f, 800.0f);
+    Point offset = {};
+    std::shared_ptr<Image> filtered = input;
+    if (applyFilter) {
+      auto filter = TextureFilter::Make(26.0f, 20.0f, 16.0f, 3491U, false);
+      filtered = filter->filterImage(input, 1.0f, bounds,
+                                     Point::Make(static_cast<float>(originX), -512.0f), &offset);
+      if (filtered == nullptr) {
+        return RenderedScene{};
+      }
+    }
+    auto canvas = surface->getCanvas();
+    canvas->translate(400.0f, 272.0f);
+    canvas->drawImage(filtered, static_cast<float>(originX) + offset.x, -512.0f + offset.y,
+                      SamplingOptions(FilterMode::Linear, MipmapMode::None));
+    return ReadScene(surface);
+  };
+
+  auto control = render(-512, false);
+  auto reference = render(-512, true);
+  auto aligned = render(-508, true);
+  auto shifted = render(-511, true);
+  ASSERT_TRUE(HasRenderedContent(control));
+  ASSERT_TRUE(HasRenderedContent(reference));
+  ASSERT_TRUE(HasRenderedContent(aligned));
+  ASSERT_TRUE(HasRenderedContent(shifted));
+  EXPECT_GT(CompareScenes(reference, control).max, 0);
+  EXPECT_LE(CompareScenes(reference, aligned).max, 4);
+  EXPECT_LE(CompareScenes(reference, shifted).max, 4);
 }
 
 }  // namespace tgfx

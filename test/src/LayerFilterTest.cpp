@@ -17,10 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/filters/GaussianBlurImageFilter.h"
+#include "layers/CanvasUtils.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Shader.h"
+#include "tgfx/core/Surface.h"
 #include "tgfx/core/TileMode.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
@@ -34,6 +36,7 @@
 #include "tgfx/layers/filters/DropShadowFilter.h"
 #include "tgfx/layers/filters/InnerShadowFilter.h"
 #include "tgfx/layers/filters/NoiseFilter.h"
+#include "tgfx/layers/filters/TextureFilter.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
@@ -85,6 +88,45 @@ TGFX_TEST(LayerFilterTest, filterClip) {
   auto bounds = displayList->root()->getBounds();
   EXPECT_EQ(Rect::MakeLTRB(45.f, 45.f, 1562.f, 2066.f), bounds);
   EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/filterClip"));
+}
+
+TGFX_TEST(LayerFilterTest, ExactBoundsPreserveSubpixelTileClip) {
+  {
+    SCOPED_TRACE("filter bounds");
+    auto filter = TextureFilter::Make(26.0f, 20.0f, 16.0f, 3491U, false);
+    ASSERT_TRUE(filter != nullptr);
+    auto clip = Rect::MakeLTRB(225.724136f, 200.693832f, 225.856552f, 200.826233f);
+
+    auto exact = filter->filterBoundsExact(clip, 1933.333252f, MapDirection::Reverse);
+    auto rounded = filter->filterBounds(clip, 1933.333252f, MapDirection::Reverse);
+    EXPECT_NE(exact.left, rounded.left);
+    EXPECT_NE(exact.top, rounded.top);
+    EXPECT_LT(rounded.left, exact.left);
+    EXPECT_LT(rounded.top, exact.top);
+    EXPECT_GT(rounded.width(), exact.width());
+    EXPECT_GT(rounded.height(), exact.height());
+  }
+
+  SCOPED_TRACE("canvas clip");
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 256, 256);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->setMatrix(Matrix::MakeScale(1933.333252f));
+  canvas->clipRect(Rect::MakeXYWH(0.062072754f, 0.091064453f, 0.132415771f, 0.132415771f), false);
+
+  auto exact = GetClipBounds(canvas, false);
+  auto rounded = GetClipBounds(canvas, true);
+  ASSERT_TRUE(exact.has_value());
+  ASSERT_TRUE(rounded.has_value());
+  EXPECT_NE(exact->left, rounded->left);
+  EXPECT_NE(exact->top, rounded->top);
+  EXPECT_GT(exact->width(), 0.0f);
+  EXPECT_LT(exact->width(), 1.0f);
+  EXPECT_GT(exact->height(), 0.0f);
+  EXPECT_LT(exact->height(), 1.0f);
 }
 
 TGFX_TEST(LayerFilterTest, dropshadowLayerFilter) {

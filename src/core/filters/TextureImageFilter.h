@@ -36,11 +36,11 @@ struct TextureGrainParams {
   bool preserveInputAlpha = false;
 };
 
-// Internal rasterization policy for the expanded source used by TextureImageFilter. A zero scale
-// selects fallback sizing derived from the complete source bounds.
-struct TextureSourceRasterPolicy {
-  // Reciprocal power-of-two source raster density. The grid origin is fixed at source (0, 0).
-  float scale = 0.0f;
+struct TextureGrainDisplacementBounds {
+  float minDx = 0.0f;
+  float maxDx = 0.0f;
+  float minDy = 0.0f;
+  float maxDy = 0.0f;
 };
 
 // Non-finite or non-positive sourcePixelsPerLayerUnit is normalized to 1 by TextureImageFilter.
@@ -51,18 +51,18 @@ TextureGrainParams MakeTextureGrainParams(float sizeX, float sizeY, float radius
 
 float TextureGrainMaximumDisplacement(const TextureGrainParams& params);
 
+// Returns a conservative displacement envelope for the gradient-noise cells covered by drawRect.
+bool EstimateTextureGrainDisplacementBounds(const TextureGrainParams& params, const Rect& drawRect,
+                                            const Matrix* uvMatrix,
+                                            TextureGrainDisplacementBounds* bounds);
+
 bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& sourceBounds);
 
 bool ContainsTextureImageFilter(const std::shared_ptr<ImageFilter>& filter);
 
-// Returns a bounded reciprocal power-of-two raster scale for a source range already expressed in
-// display pixels.
-TextureSourceRasterPolicy MakeTextureSourceRasterPolicy(double sourceRange);
-
 class TextureImageFilter : public ImageFilter {
  public:
-  explicit TextureImageFilter(const TextureGrainParams& params,
-                              const TextureSourceRasterPolicy& sourceRasterPolicy = {});
+  explicit TextureImageFilter(const TextureGrainParams& params);
 
   const TextureGrainParams& getParams() const {
     return params;
@@ -75,6 +75,10 @@ class TextureImageFilter : public ImageFilter {
 
   Rect onFilterBounds(const Rect& rect, MapDirection mapDirection) const override;
 
+  std::shared_ptr<TextureProxy> lockTextureProxy(std::shared_ptr<Image> source,
+                                                 const Rect& renderBounds,
+                                                 const TPArgs& args) const override;
+
   PlacementPtr<FragmentProcessor> asFragmentProcessor(std::shared_ptr<Image> source,
                                                       const FPArgs& args,
                                                       const SamplingOptions& sampling,
@@ -83,7 +87,6 @@ class TextureImageFilter : public ImageFilter {
 
  private:
   TextureGrainParams params = {};
-  TextureSourceRasterPolicy sourceRasterPolicy = {};
 };
 
 }  // namespace tgfx

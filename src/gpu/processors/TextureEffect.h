@@ -43,10 +43,6 @@ class TextureEffect : public FragmentProcessor {
     return "TextureEffect";
   }
 
-  bool isTextureSampler() const override {
-    return true;
-  }
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 

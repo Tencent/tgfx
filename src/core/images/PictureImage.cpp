@@ -100,7 +100,8 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   auto scaleY = 1.0f;
   auto clipRect = rect;
   // A one-pixel-thin target can leave one axis at unit scale while the other is reduced. Using only
-  // the maximum scale would then create a source raster far above the requested long edge.
+  // the maximum scale would then create an intermediate raster far above the requested dimensions
+  // on the unchanged axis.
   auto needsPerAxisScale =
       !FloatNearlyEqual(args.drawScaleX, args.drawScaleY) &&
       (FloatNearlyEqual(args.drawScaleX, 1.0f) || FloatNearlyEqual(args.drawScaleY, 1.0f));
@@ -167,6 +168,12 @@ std::shared_ptr<TextureProxy> PictureImage::lockTextureProxy(const TPArgs& args)
 
 bool PictureImage::drawPicture(std::shared_ptr<RenderTargetProxy> renderTarget,
                                uint32_t renderFlags, const Matrix* extraMatrix) const {
+  return drawPictureWithClip(std::move(renderTarget), renderFlags, extraMatrix, ClipStack());
+}
+
+bool PictureImage::drawPictureWithClip(std::shared_ptr<RenderTargetProxy> renderTarget,
+                                       uint32_t renderFlags, const Matrix* extraMatrix,
+                                       const ClipStack& clip) const {
   if (renderTarget == nullptr) {
     return false;
   }
@@ -178,7 +185,7 @@ bool PictureImage::drawPicture(std::shared_ptr<RenderTargetProxy> renderTarget,
   if (matrix) {
     totalMatrix.preConcat(*matrix);
   }
-  picture->playback(&renderContext, totalMatrix, ClipStack());
+  picture->playback(&renderContext, totalMatrix, clip);
   renderContext.flush();
   return true;
 }

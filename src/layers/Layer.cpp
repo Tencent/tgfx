@@ -1161,7 +1161,7 @@ Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
   for (size_t index = _filters.size(); index > 0; --index) {
     const auto& filter = _filters[index - 1];
     DEBUG_ASSERT(filter != nullptr);
-    bounds = filter->filterBounds(bounds, contentScale, MapDirection::Reverse);
+    bounds = filter->filterBoundsExact(bounds, contentScale, MapDirection::Reverse);
   }
   return bounds;
 }
@@ -1561,7 +1561,7 @@ void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, Ble
   // still invoke this path inside a 3D context — that's fine, render3DContext is irrelevant here.
   DEBUG_ASSERT(!canPreserve3D());
 
-  auto clipBounds = GetClipBounds(canvas);
+  auto clipBounds = GetClipBounds(canvas, false);
   auto result = OffscreenResult{};
 
   if (shouldPassThroughBackground(blendMode) && canvas->getSurface()) {
@@ -1603,7 +1603,6 @@ std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipB
       return std::nullopt;
     }
   }
-  inputBounds.roundOut();
   return inputBounds;
 }
 

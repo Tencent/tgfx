@@ -33,6 +33,11 @@ Rect LayerFilter::filterBounds(const Rect& srcRect, float, MapDirection) {
   return srcRect;
 }
 
+Rect LayerFilter::filterBoundsExact(const Rect& srcRect, float contentScale,
+                                    MapDirection direction) {
+  return filterBounds(srcRect, contentScale, direction);
+}
+
 void LayerFilter::invalidateFilter() {
   onInvalidateFilter();
   invalidateSubtree();

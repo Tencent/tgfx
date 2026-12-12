@@ -28,7 +28,8 @@ class Canvas;
 /**
  * Returns the canvas clip bounds in the canvas's current local space, or std::nullopt if the canvas
  * cannot provide a meaningful clip (e.g. no canvas or no surface to derive bounds from).
+ * @param roundOut Whether to align the returned bounds to integer layer coordinates.
  */
-std::optional<Rect> GetClipBounds(const Canvas* canvas);
+std::optional<Rect> GetClipBounds(const Canvas* canvas, bool roundOut = true);
 
 }  // namespace tgfx

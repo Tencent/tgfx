@@ -30,6 +30,10 @@ Rect ImageFilter::filterBounds(const Rect& rect, MapDirection mapDirection) cons
   return result;
 }
 
+Rect ImageFilter::filterBoundsExact(const Rect& rect, MapDirection mapDirection) const {
+  return onFilterBounds(rect, mapDirection);
+}
+
 Rect ImageFilter::onFilterBounds(const Rect& rect, MapDirection) const {
   return rect;
 }

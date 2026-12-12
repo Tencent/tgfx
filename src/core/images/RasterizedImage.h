@@ -30,11 +30,6 @@ class RasterizedImage : public Image {
  public:
   RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
 
-  /**
-   * Returns a cached texture proxy without creating or rasterizing a new one.
-   */
-  std::shared_ptr<TextureProxy> findCachedTextureProxy(Context* context, float drawScale) const;
-
   int width() const override {
     return source->width();
   }

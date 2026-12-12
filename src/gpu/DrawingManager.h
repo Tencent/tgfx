@@ -81,6 +81,14 @@ class DrawingManager {
   bool fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
                     PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags);
 
+  /**
+   * Fills the specified target-space area using the provided fragment processor and clears the rest
+   * of the render target to transparent.
+   */
+  bool fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
+                    PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags,
+                    const Rect& renderBounds);
+
   void addOpsRenderTask(std::shared_ptr<RenderTargetProxy> renderTarget,
                         PlacementArray<DrawOp> drawOps, std::optional<PMColor> clearColor);
 
@@ -161,6 +169,10 @@ class DrawingManager {
   // going through RenderContext::getOpsCompositor() and its mark, which is what tells DisplayList
   // whether a tile produced any content.
   friend class RenderContext;
+
+  bool fillRTWithFPInternal(std::shared_ptr<RenderTargetProxy> renderTarget,
+                            PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags,
+                            const Rect* renderBounds);
 
   /**
    * Creates a compositor for the given render target. RenderContext owns the returned compositor

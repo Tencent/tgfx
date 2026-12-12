@@ -18,6 +18,7 @@
 
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
 #include <cmath>
+#include <limits>
 
 namespace tgfx {
 
@@ -43,16 +44,28 @@ bool TextureGrainFragmentProcessor::ComputeOffsetBasis(const Matrix& sourceToTex
   if (offsetBasis == nullptr) {
     return false;
   }
-  Matrix inverseSurfaceToSource = Matrix::I();
-  if (!surfaceToSource.invert(&inverseSurfaceToSource)) {
+  // The basis is a direction-only transform. Large affine translations in tiled source images can
+  // otherwise round through inverse composition before the unit displacement is recovered.
+  auto sourceScaleX = surfaceToSource.getScaleX();
+  auto sourceSkewY = surfaceToSource.getSkewY();
+  auto sourceSkewX = surfaceToSource.getSkewX();
+  auto sourceScaleY = surfaceToSource.getScaleY();
+  auto determinant = sourceScaleX * sourceScaleY - sourceSkewX * sourceSkewY;
+  if (!std::isfinite(determinant) || std::abs(determinant) <= std::numeric_limits<float>::min()) {
     return false;
   }
-  auto sourceFromTexture = sourceToTexture;
-  sourceFromTexture.preConcat(inverseSurfaceToSource);
-  Point points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
-  sourceFromTexture.mapPoints(points, 3);
-  offsetBasis->x = Point::Make(points[1].x - points[0].x, points[1].y - points[0].y);
-  offsetBasis->y = Point::Make(points[2].x - points[0].x, points[2].y - points[0].y);
+  auto invSource00 = sourceScaleY / determinant;
+  auto invSource01 = -sourceSkewX / determinant;
+  auto invSource10 = -sourceSkewY / determinant;
+  auto invSource11 = sourceScaleX / determinant;
+  auto textureScaleX = sourceToTexture.getScaleX();
+  auto textureSkewY = sourceToTexture.getSkewY();
+  auto textureSkewX = sourceToTexture.getSkewX();
+  auto textureScaleY = sourceToTexture.getScaleY();
+  offsetBasis->x = Point::Make(textureScaleX * invSource00 + textureSkewX * invSource10,
+                               textureSkewY * invSource00 + textureScaleY * invSource10);
+  offsetBasis->y = Point::Make(textureScaleX * invSource01 + textureSkewX * invSource11,
+                               textureSkewY * invSource01 + textureScaleY * invSource11);
   return std::isfinite(offsetBasis->x.x) && std::isfinite(offsetBasis->x.y) &&
          std::isfinite(offsetBasis->y.x) && std::isfinite(offsetBasis->y.y);
 }

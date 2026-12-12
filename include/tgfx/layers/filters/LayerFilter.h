@@ -61,6 +61,13 @@ class LayerFilter : public LayerProperty {
   virtual Rect filterBounds(const Rect& srcRect, float contentScale,
                             MapDirection direction = MapDirection::Forward);
 
+  /**
+   * Returns unrounded filter bounds for callers that rasterize after a later scale change.
+   * Custom filters retain the historical rounded behavior unless they override this method.
+   */
+  virtual Rect filterBoundsExact(const Rect& srcRect, float contentScale,
+                                 MapDirection direction = MapDirection::Forward);
+
  protected:
   enum class Type {
     LayerFilter,

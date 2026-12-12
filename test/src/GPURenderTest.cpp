@@ -580,6 +580,30 @@ TGFX_TEST(GPURenderTest, NonMipmappedApproxTargetPreservesPadding) {
   EXPECT_EQ(surface->getColor(31, 31), PMColor::Red());
 }
 
+TGFX_TEST(GPURenderTest, FillRenderTargetRegionClearsMargin) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto target = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(target != nullptr);
+  auto manager = context->drawingManager();
+  manager->addOpsRenderTask(target, {}, PMColor::Red());
+  auto blue =
+      ConstColorProcessor::Make(context->drawingAllocator(), PMColor::Blue(), InputMode::Ignore);
+  ASSERT_TRUE(manager->fillRTWithFP(target, std::move(blue), 0, Rect::MakeXYWH(2, 2, 4, 4)));
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  auto backing = target->getRenderTarget();
+  ASSERT_TRUE(backing != nullptr);
+  auto surface =
+      Surface::MakeFrom(context, backing->getBackendRenderTarget(), ImageOrigin::TopLeft);
+  ASSERT_TRUE(surface != nullptr);
+  EXPECT_EQ(surface->getColor(2, 2), PMColor::Blue());
+  EXPECT_EQ(surface->getColor(5, 5), PMColor::Blue());
+  EXPECT_EQ(surface->getColor(1, 2), PMColor::Transparent());
+  EXPECT_EQ(surface->getColor(2, 1), PMColor::Transparent());
+  EXPECT_EQ(surface->getColor(6, 6), PMColor::Transparent());
+}
+
 // Verifies the setter/getter pair for ProgramInfo's stencil and colour-write-mask state, and
 // that the colour write mask is propagated into the PipelineColorAttachment that
 // GLSLProgramBuilder forwards to the backend. Without this, draw ops that need stencil-only

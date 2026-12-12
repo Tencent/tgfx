@@ -35,10 +35,6 @@ class TiledTextureEffect : public FragmentProcessor {
     return "TiledTextureEffect";
   }
 
-  bool isTextureSampler() const override {
-    return true;
-  }
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 

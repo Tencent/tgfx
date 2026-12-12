@@ -137,14 +137,6 @@ class FragmentProcessor : public Processor {
   }
 
   /**
-   * Returns true when this processor directly samples a texture-backed source with its coordinate
-   * transform.
-   */
-  virtual bool isTextureSampler() const {
-    return false;
-  }
-
-  /**
    * Creates another processor for the same texture and coordinate transform with new sampling
    * arguments. Returns nullptr for processors that do not represent one reusable texture sample.
    */

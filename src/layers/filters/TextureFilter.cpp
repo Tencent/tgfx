@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/filters/TextureFilter.h"
-#include <algorithm>
 #include <cmath>
 #include "core/filters/TextureImageFilter.h"
 #include "core/images/FilterImage.h"
@@ -28,19 +27,6 @@ namespace {
 
 bool IsValidParameter(float value) {
   return std::isfinite(value) && value >= 0.0f;
-}
-
-TextureSourceRasterPolicy MakeSourceRasterPolicy(const Rect& contentBounds, float scale,
-                                                 float radius) {
-  auto params = MakeTextureGrainParams(0.0f, 0.0f, radius, Point::Zero(), 0, scale, false);
-  auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
-  auto contentLongEdge = std::max(contentBounds.width(), contentBounds.height());
-  auto sourceRange =
-      static_cast<double>(contentLongEdge) + 2.0 * static_cast<double>(maximumDisplacement);
-  if (!std::isfinite(sourceRange) || sourceRange <= 0.0) {
-    return {};
-  }
-  return MakeTextureSourceRasterPolicy(sourceRange);
 }
 
 }  // namespace
@@ -119,6 +105,17 @@ Rect TextureFilter::filterBounds(const Rect& srcRect, float contentScale, MapDir
   return filter.filterBounds(srcRect, direction);
 }
 
+Rect TextureFilter::filterBoundsExact(const Rect& srcRect, float contentScale,
+                                      MapDirection direction) {
+  if (!std::isfinite(contentScale) || contentScale <= 0.0f) {
+    return srcRect;
+  }
+  auto params = MakeTextureGrainParams(_sizeX, _sizeY, _radius, Point::Zero(), _seed, contentScale,
+                                       _preserveInputAlpha);
+  TextureImageFilter filter(params);
+  return filter.filterBoundsExact(srcRect, direction);
+}
+
 std::shared_ptr<Image> TextureFilter::onFilterImage(std::shared_ptr<Image> input, float scale,
                                                     const Rect& contentBounds,
                                                     const Point& inputOrigin, Point* offset) {
@@ -130,8 +127,7 @@ std::shared_ptr<Image> TextureFilter::onFilterImage(std::shared_ptr<Image> input
       Point::Make(contentBounds.centerX() - inputOrigin.x, contentBounds.centerY() - inputOrigin.y);
   auto params =
       MakeTextureGrainParams(_sizeX, _sizeY, _radius, center, _seed, scale, _preserveInputAlpha);
-  auto sourceRasterPolicy = MakeSourceRasterPolicy(contentBounds, scale, _radius);
-  auto filter = std::make_shared<TextureImageFilter>(params, sourceRasterPolicy);
+  auto filter = std::make_shared<TextureImageFilter>(params);
   return FilterImage::MakeFrom(std::move(input), std::move(filter), offset, nullptr);
 }
 

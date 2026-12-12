@@ -29,8 +29,8 @@ namespace tgfx {
  * Add with Layer::setFilters(). Sizes and radius are in layer-local units. Larger sizes produce
  * coarser grain. A zero size or zero radius makes the filter an identity operation. Numeric
  * combinations whose shader coordinates or sampling bounds cannot be represented are also rendered
- * as identity. Large source ranges are bounded by reducing raster density while preserving the
- * physical sampling range.
+ * as identity. The filter materializes only the source region required by the current draw. If that
+ * region exceeds the backend texture limit, the affected draw is skipped and an error is logged.
  */
 class TextureFilter : public LayerFilter {
  public:
@@ -115,6 +115,8 @@ class TextureFilter : public LayerFilter {
 
   Rect filterBounds(const Rect& srcRect, float contentScale,
                     MapDirection direction = MapDirection::Forward) override;
+  Rect filterBoundsExact(const Rect& srcRect, float contentScale,
+                         MapDirection direction = MapDirection::Forward) override;
 
  protected:
   Type type() const override {
