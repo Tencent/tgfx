@@ -80,6 +80,23 @@ struct FallbackProbe {
   // Screen tasks built from the tiles of other scales, and the pool lookups the fallback spent.
   size_t fallbackTasks = 0;
   size_t fallbackLookups = 0;
+  // The tasks of a frame by what they rasterize, and what each kind cost.
+  size_t gridTasks = 0;
+  size_t treeTasks = 0;
+  size_t patchTasks = 0;
+  double gridMs = 0.0;
+  double treeMs = 0.0;
+  double patchMs = 0.0;
+  // Background captures of the frame and what they cost.
+  size_t captures = 0;
+  double captureMs = 0.0;
+  // How many tasks were drawn when the budget expired, or -1 when it never did.
+  int cutAt = -1;
+  // The tasks the budget left, by kind, and the exact tiles that ended the frame rasterized.
+  size_t cutGrid = 0;
+  size_t cutTree = 0;
+  size_t cutPatch = 0;
+  size_t landed = 0;
   // Frame phases, in milliseconds.
   double collectMs = 0.0;
   double tilesMs = 0.0;
@@ -1238,6 +1255,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
   for (const auto& group : groups) {
     refreshExpired();
     if (budget.expired()) {
+      fallbackProbe.cutAt = static_cast<int>(drawnCount);
       break;
     }
     // A tile drawn with borrowed caches has to be rasterized exactly this time, or it would borrow
@@ -1250,11 +1268,18 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     renderBudget = mayBorrow ? &budget : nullptr;
     std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
     if (hasBackgroundStyle) {
-      snapshots = captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale);
+      const auto captureStart = std::chrono::steady_clock::now();
+      crossPassCache =
+          captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale);
+      fallbackProbe.captureMs +=
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - captureStart)
+              .count();
+      ++fallbackProbe.captures;
     }
     for (auto taskIndex : group.taskIndices) {
       refreshExpired();
       const auto& task = tileTasks[taskIndex];
+      const auto taskStart = std::chrono::steady_clock::now();
       int missingBackdrops = 0;
       auto hasContent = drawTileTask(task, crossPassCache.get(), &missingBackdrops);
       if (missingBackdrops > 0) {
@@ -1262,7 +1287,21 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
         // capture of its own rather than leave that style out of the tile.
         auto taskSnapshots =
             captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(task.rasterScale()));
-        hasContent = drawTileTask(task, taskSnapshots.get());
+        ++fallbackProbe.captures;
+        hasContent = drawTileTask(task, taskCache.get());
+      }
+      const auto taskMs =
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - taskStart)
+              .count();
+      if (!task.coversTiles()) {
+        ++fallbackProbe.patchTasks;
+        fallbackProbe.patchMs += taskMs;
+      } else if (task.rasterScale() == zoomScale) {
+        ++fallbackProbe.gridTasks;
+        fallbackProbe.gridMs += taskMs;
+      } else {
+        ++fallbackProbe.treeTasks;
+        fallbackProbe.treeMs += taskMs;
       }
       if (!hasContent && task.coversTiles()) {
         recycleBlankTiles(task);
@@ -1299,6 +1338,27 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     }
   }
   renderBudget = nullptr;
+  for (size_t i = 0; i < tileTasks.size(); ++i) {
+    const auto& task = tileTasks[i];
+    if (!task.coversTiles()) {
+      if (drawn->at(i)) {
+        ++fallbackProbe.landed;
+      } else {
+        ++fallbackProbe.cutPatch;
+      }
+      continue;
+    }
+    const auto isGrid = task.rasterScale() == zoomScale;
+    if (!drawn->at(i)) {
+      if (isGrid) {
+        ++fallbackProbe.cutGrid;
+      } else {
+        ++fallbackProbe.cutTree;
+      }
+    } else if (isGrid) {
+      ++fallbackProbe.landed;
+    }
+  }
   return dirtyRects;
 }
 
