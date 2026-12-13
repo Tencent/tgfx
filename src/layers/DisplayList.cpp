@@ -808,6 +808,10 @@ void DisplayList::showDirtyRegions(bool show) {
 }
 
 bool DisplayList::hasContentChanged() const {
+  // A replay drives the frames itself, so the frame loop has to keep asking for them.
+  if (replayingViewport && replayIndex < replayFrames.size()) {
+    return true;
+  }
   if (_hasContentChanged || hasZoomBlurTiles || _root->bitFields.dirtyDescendents) {
     return true;
   }
