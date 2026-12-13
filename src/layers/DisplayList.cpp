@@ -53,6 +53,9 @@ static constexpr int FALLBACK_GRID_SIZE = 64;
 // How many of the scales the pool holds are tried when a cell is filled from another scale. The
 // closest ones are the sharpest, and every further scale multiplies the pool lookups.
 static constexpr size_t MAX_FALLBACK_SCALES = 4;
+// How many frames a recording keeps. A recording that is never stopped would otherwise grow for as
+// long as the display list renders.
+static constexpr size_t MAX_RECORDED_FRAMES = 20000;
 
 // TEMP: counters for the fallback measurement. Remove with the probes.
 struct FallbackProbe {
@@ -848,7 +851,7 @@ void DisplayList::render(Surface* surface, bool autoClear) {
       dirtyRegions = renderTiled(surface, autoClear, dirtyRegions);
       break;
   }
-  if (recordingViewport) {
+  if (recordingViewport && recordedFrames.size() < MAX_RECORDED_FRAMES) {
     recordedFrames.push_back({_zoomScaleInt, _contentOffset.x, _contentOffset.y, contentChanged,
                               lastFrameCounters});
   }
@@ -928,8 +931,16 @@ void DisplayList::applyNextViewportFrame() {
   if (replayFrames.empty()) {
     return;
   }
-  auto& frame = replayFrames[std::min(replayIndex, replayFrames.size() - 1)];
-  ++replayIndex;
+  if (replayIndex >= replayFrames.size()) {
+    // The frames ran out: the last viewport stays, and the display list stops asking for frames.
+    replayingViewport = false;
+    return;
+  }
+  auto& frame = replayFrames[replayIndex++];
+  if (frame.zoomScaleInt == _zoomScaleInt && frame.offsetX == _contentOffset.x &&
+      frame.offsetY == _contentOffset.y) {
+    return;
+  }
   _zoomScaleInt = frame.zoomScaleInt;
   _contentOffset.x = frame.offsetX;
   _contentOffset.y = frame.offsetY;
