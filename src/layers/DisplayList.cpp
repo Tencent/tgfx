@@ -53,6 +53,37 @@ static constexpr int MAX_ATLAS_COUNT = 32;
 static constexpr float TREE_LEVELS_COVERAGE_FACTOR = 1.33f;
 static constexpr int TREE_LEVEL_COUNT = 4;
 static constexpr size_t BLANK_MARKS_PER_TILE = 4;
+
+// TEMP: counters for the tiled measurement. Remove with the probes.
+struct TileProbe {
+  // The tasks of a frame by what they rasterize, and what each kind cost.
+  size_t gridTasks = 0;
+  size_t treeTasks = 0;
+  size_t patchTasks = 0;
+  double gridMs = 0.0;
+  double treeMs = 0.0;
+  double patchMs = 0.0;
+  // Background captures of the frame and what they cost.
+  size_t captures = 0;
+  double captureMs = 0.0;
+  // How many tasks were drawn when the budget expired, or -1 when it never did.
+  int cutAt = -1;
+  // The tasks the budget left, by kind, and the exact tiles that ended the frame rasterized.
+  size_t cutGrid = 0;
+  size_t cutTree = 0;
+  size_t cutPatch = 0;
+  size_t landed = 0;
+  size_t tasks = 0;
+  size_t drawn = 0;
+  size_t pool = 0;
+  int levels = 0;
+  double totalMs = 0.0;
+  // Recording and replay.
+  std::string counters;
+};
+static thread_local TileProbe tileProbe = {};
+// How many frames a recording keeps.
+static constexpr size_t MAX_RECORDED_FRAMES = 20000;
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
 
@@ -518,6 +549,9 @@ float DisplayList::zoomScale() const {
 }
 
 void DisplayList::setZoomScale(float zoomScale) {
+  if (replayingViewport) {
+    return;
+  }
   auto zoomScaleInt = ToZoomScaleInt(zoomScale, _zoomScalePrecision);
   if (_zoomScaleInt == zoomScaleInt) {
     return;
@@ -541,6 +575,9 @@ void DisplayList::setZoomScalePrecision(int precision) {
 }
 
 void DisplayList::setContentOffset(float offsetX, float offsetY) {
+  if (replayingViewport) {
+    return;
+  }
   // Round to integer pixels to avoid subpixel positioning artifacts.
   offsetX = roundf(offsetX);
   offsetY = roundf(offsetY);
@@ -610,6 +647,10 @@ void DisplayList::showDirtyRegions(bool show) {
 }
 
 bool DisplayList::hasContentChanged() const {
+  // A replay drives the frames itself, so the frame loop has to keep asking for them.
+  if (replayingViewport && replayIndex < replayFrames.size()) {
+    return true;
+  }
   if (_hasContentChanged || hasZoomBlurTiles || _root->bitFields.dirtyDescendents) {
     return true;
   }
@@ -630,6 +671,11 @@ void DisplayList::render(Surface* surface, bool autoClear) {
   }
   _hasContentChanged = false;
   auto dirtyRegions = _root->updateDirtyRegions();
+  const auto contentChanged = !dirtyRegions.empty();
+  if (replayingViewport) {
+    applyNextViewportFrame();
+  }
+  tileProbe.counters.clear();
   if (_zoomScaleInt == 0) {
     if (autoClear) {
       auto canvas = surface->getCanvas();
@@ -648,10 +694,100 @@ void DisplayList::render(Surface* surface, bool autoClear) {
       dirtyRegions = renderTiled(surface, autoClear, dirtyRegions);
       break;
   }
+  if (recordingViewport && recordedFrames.size() < MAX_RECORDED_FRAMES) {
+    recordedFrames.push_back({_zoomScaleInt, _contentOffset.x, _contentOffset.y, contentChanged,
+                              tileProbe.counters});
+  }
   if (_showDirtyRegions) {
     renderDirtyRegions(surface->getCanvas(), std::move(dirtyRegions));
   }
   _root->updateStaticSubtreeFlags();
+}
+
+void DisplayList::startViewportRecording() {
+  recordedFrames.clear();
+  recordingViewport = true;
+}
+
+std::string DisplayList::stopViewportRecording() {
+  recordingViewport = false;
+  std::string frames = {};
+  for (const auto& frame : recordedFrames) {
+    frames += std::to_string(frame.zoomScaleInt);
+    frames += ' ';
+    frames += std::to_string(frame.offsetX);
+    frames += ' ';
+    frames += std::to_string(frame.offsetY);
+    frames += ' ';
+    frames += frame.contentChanged ? '1' : '0';
+    frames += ' ';
+    frames += frame.counters;
+    frames += '\n';
+  }
+  recordedFrames.clear();
+  return frames;
+}
+
+void DisplayList::startViewportReplay(const std::string& frames) {
+  replayFrames.clear();
+  replayIndex = 0;
+  size_t start = 0;
+  while (start < frames.size()) {
+    auto end = frames.find('\n', start);
+    if (end == std::string::npos) {
+      end = frames.size();
+    }
+    auto line = frames.substr(start, end - start);
+    start = end + 1;
+    ViewportFrame frame = {};
+    size_t cursor = 0;
+    auto nextField = [&]() {
+      auto space = line.find(' ', cursor);
+      if (space == std::string::npos) {
+        auto field = line.substr(cursor);
+        cursor = line.size();
+        return field;
+      }
+      auto field = line.substr(cursor, space - cursor);
+      cursor = space + 1;
+      return field;
+    };
+    frame.zoomScaleInt = std::strtoll(nextField().c_str(), nullptr, 10);
+    frame.offsetX = std::strtof(nextField().c_str(), nullptr);
+    frame.offsetY = std::strtof(nextField().c_str(), nullptr);
+    frame.contentChanged = nextField() == "1";
+    frame.counters = line.substr(std::min(cursor, line.size()));
+    if (frame.zoomScaleInt != 0) {
+      replayFrames.push_back(std::move(frame));
+    }
+  }
+  replayingViewport = !replayFrames.empty();
+}
+
+void DisplayList::stopViewportReplay() {
+  replayingViewport = false;
+  replayFrames.clear();
+  replayIndex = 0;
+}
+
+void DisplayList::applyNextViewportFrame() {
+  if (replayFrames.empty()) {
+    return;
+  }
+  if (replayIndex >= replayFrames.size()) {
+    // The frames ran out: the last viewport stays, and the display list stops asking for frames.
+    replayingViewport = false;
+    return;
+  }
+  auto& frame = replayFrames[replayIndex++];
+  if (frame.zoomScaleInt == _zoomScaleInt && frame.offsetX == _contentOffset.x &&
+      frame.offsetY == _contentOffset.y) {
+    return;
+  }
+  _zoomScaleInt = frame.zoomScaleInt;
+  _contentOffset.x = frame.offsetX;
+  _contentOffset.y = frame.offsetY;
+  _hasContentChanged = true;
 }
 
 std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) const {
@@ -795,6 +931,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     budgetSeconds = std::max(static_cast<double>(_tileTimeBudget) - elapsed, 1e-9);
   }
   std::vector<bool> drawn = {};
+  tileProbe = {};
   auto dirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetSeconds, &drawn);
   const auto drawnCount = static_cast<size_t>(std::count(drawn.begin(), drawn.end(), true));
   if (drawnCount < tileTasks.size()) {
@@ -806,6 +943,21 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     hasZoomBlurTiles = true;
   }
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
+  char counters[512] = {};
+  snprintf(counters, sizeof(counters),
+           "zoom=%.4f tasks=%zu drawn=%zu pool=%zu levels=%d total=%.2f gridTasks=%zu gridMs=%.2f "
+           "treeTasks=%zu treeMs=%.2f patchTasks=%zu patchMs=%.2f captures=%zu captureMs=%.2f "
+           "cutAt=%d cutGrid=%zu cutTree=%zu cutPatch=%zu landed=%zu",
+           zoomScale, tileTasks.size(), drawnCount,
+           tilePool->size(TileType::Grid) + tilePool->size(TileType::Tree), maxTreeLevel(),
+           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart)
+               .count(),
+           tileProbe.gridTasks, tileProbe.gridMs, tileProbe.treeTasks, tileProbe.treeMs,
+           tileProbe.patchTasks, tileProbe.patchMs, tileProbe.captures, tileProbe.captureMs,
+           tileProbe.cutAt, tileProbe.cutGrid, tileProbe.cutTree, tileProbe.cutPatch,
+           tileProbe.landed);
+  tileProbe.counters = counters;
+  LOGI("[TILE-PROBE] %s", counters);
   return dirtyRects;
 }
 
@@ -906,6 +1058,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   for (const auto& group : groups) {
     if (timeExpired()) {
+      tileProbe.cutAt = static_cast<int>(drawnCount);
       break;
     }
     const bool mayBorrow =
@@ -915,17 +1068,24 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     tileBudget = mayBorrow ? &budget : nullptr;
     std::unique_ptr<BackgroundSnapshotMap> snapshots = nullptr;
     if (hasBackgroundStyle) {
+      const auto captureStart = std::chrono::steady_clock::now();
       snapshots = captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.level,
                                          zoomScale, &taskSnapshotCover);
+      tileProbe.captureMs +=
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - captureStart)
+              .count();
+      ++tileProbe.captures;
     }
     for (auto taskIndex : group.taskIndices) {
       const auto& task = tileTasks[taskIndex];
       auto isTreeTask = task.treeLevel() != EXACT_LEVEL;
+      const auto taskStart = std::chrono::steady_clock::now();
       int missingBackdrops = 0;
       auto hasContent =
           drawTileTask(task, snapshots.get(), taskSnapshotCover[taskIndex], &missingBackdrops);
       updateForceCapture(task, missingBackdrops > 0);
       if (missingBackdrops > 0) {
+        ++tileProbe.captures;
         // Some styles predicted to read the tile could not, so redraw the task with a capture of its
         // own rather than leave those styles out of the tile.
         Matrix viewMatrix = Matrix::I();
@@ -937,6 +1097,19 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       }
       if (!hasContent && task.coversTiles()) {
         recycleBlankTiles(task);
+      }
+      const auto taskMs =
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - taskStart)
+              .count();
+      if (!task.coversTiles()) {
+        ++tileProbe.patchTasks;
+        tileProbe.patchMs += taskMs;
+      } else if (isTreeTask) {
+        ++tileProbe.treeTasks;
+        tileProbe.treeMs += taskMs;
+      } else {
+        ++tileProbe.gridTasks;
+        tileProbe.gridMs += taskMs;
       }
       // A grid task reports its tileRect in the zoom grid, while a tree task reports it in the raster
       // grid of its own level. Scale the tree rect to the zoom grid first, then shift both by the
@@ -969,6 +1142,27 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     }
   }
   tileBudget = nullptr;
+  for (size_t i = 0; i < tileTasks.size(); ++i) {
+    const auto& task = tileTasks[i];
+    if (!task.coversTiles()) {
+      if (drawn->at(i)) {
+        ++tileProbe.landed;
+      } else {
+        ++tileProbe.cutPatch;
+      }
+      continue;
+    }
+    const auto isGrid = task.treeLevel() == EXACT_LEVEL;
+    if (!drawn->at(i)) {
+      if (isGrid) {
+        ++tileProbe.cutGrid;
+      } else {
+        ++tileProbe.cutTree;
+      }
+    } else if (isGrid) {
+      ++tileProbe.landed;
+    }
+  }
   return dirtyRects;
 }
 

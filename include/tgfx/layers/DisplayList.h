@@ -297,6 +297,39 @@ class DisplayList {
   }
 
   /**
+   * The viewport of one rendered frame, with the counters the tiled path measured for it.
+   */
+  struct ViewportFrame {
+    int64_t zoomScaleInt = 0;
+    float offsetX = 0.0f;
+    float offsetY = 0.0f;
+    // Whether the layer tree produced dirty regions before the frame was rendered.
+    bool contentChanged = false;
+    // The counters of the frame, as the tiled path reports them.
+    std::string counters;
+  };
+
+  /**
+   * Records the viewport and the tiled counters of every frame rendered until
+   * stopViewportRecording().
+   */
+  void startViewportRecording();
+
+  /**
+   * Stops recording and returns the frames, one per line: the zoom scale, the content offset, whether
+   * the content changed, and the counters of the frame.
+   */
+  std::string stopViewportRecording();
+
+  /**
+   * Replays the frames returned by stopViewportRecording(): every render() applies the next one
+   * instead of the viewport set on the display list, which is ignored until stopViewportReplay().
+   */
+  void startViewportReplay(const std::string& frames);
+
+  void stopViewportReplay();
+
+  /**
    * Returns the background color of the display list. The background is an infinite rectangle that
    * covers the entire display area and is drawn using the SrcOver blend mode during rendering.
    * It is only drawn in the DisplayList::render() path, not when calling Layer::draw() directly.
@@ -364,6 +397,11 @@ class DisplayList {
   TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
   int _maxTilesRefinedPerFrame = 5;
   float _tileTimeBudget = 0.0f;
+  std::vector<ViewportFrame> recordedFrames = {};
+  std::vector<ViewportFrame> replayFrames = {};
+  size_t replayIndex = 0;
+  bool recordingViewport = false;
+  bool replayingViewport = false;
   float _minFallbackScale = 0.0f;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
@@ -404,6 +442,11 @@ class DisplayList {
 
   std::vector<Rect> renderTiled(Surface* surface, bool autoClear,
                                 const std::vector<Rect>& dirtyRegions);
+
+  /**
+   * Applies the next recorded frame to the viewport, or stops once the frames run out.
+   */
+  void applyNextViewportFrame();
 
   void checkTileCount(Surface* renderSurface);
 
