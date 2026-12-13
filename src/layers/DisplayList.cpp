@@ -1949,18 +1949,37 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
   if (cells.empty()) {
     return 0;
   }
-  auto treeTiles = getFreeTiles(surface, cells.size());
+  // A cell the pool already lists holds a tile an earlier frame left undrawn. Drawing into that
+  // tile must not add a second entry for its key: the pool keeps one entry per key and its LRU
+  // list would hold the key twice.
+  std::vector<std::pair<int, int>> newCells = {};
+  newCells.reserve(cells.size());
+  size_t rasterized = 0;
+  for (const auto& cell : cells) {
+    TileKey key = {cell.first, cell.second, coverage->rasterScale};
+    auto existing = tilePool->find(key);
+    if (existing == nullptr) {
+      newCells.push_back(cell);
+      continue;
+    }
+    coverage->tileAt(cell.first, cell.second) = existing;
+    existing->rasterized = true;
+    DrawTask task(existing, _tileSize, coverage->rasterScale);
+    tileTasks->push_back(std::move(task));
+    ++rasterized;
+  }
+  auto treeTiles = getFreeTiles(surface, newCells.size());
   for (size_t i = 0; i < treeTiles.size(); ++i) {
     auto& tile = treeTiles[i];
-    tile->tileX = cells[i].first;
-    tile->tileY = cells[i].second;
+    tile->tileX = newCells[i].first;
+    tile->tileY = newCells[i].second;
     tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
     coverage->tileAt(tile->tileX, tile->tileY) = tile;
     tile->rasterized = true;
     DrawTask task(tile, _tileSize, coverage->rasterScale);
     tileTasks->push_back(std::move(task));
   }
-  return treeTiles.size();
+  return rasterized + treeTiles.size();
 }
 
 std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* renderSurface,
