@@ -683,6 +683,9 @@ float DisplayList::zoomScale() const {
 }
 
 void DisplayList::setZoomScale(float zoomScale) {
+  if (replayingViewport) {
+    return;
+  }
   auto zoomScaleInt = ToZoomScaleInt(zoomScale, _zoomScalePrecision);
   if (_zoomScaleInt == zoomScaleInt) {
     return;
@@ -705,6 +708,9 @@ void DisplayList::setZoomScalePrecision(int precision) {
 }
 
 void DisplayList::setContentOffset(float offsetX, float offsetY) {
+  if (replayingViewport) {
+    return;
+  }
   // Round to integer pixels to avoid subpixel positioning artifacts.
   offsetX = roundf(offsetX);
   offsetY = roundf(offsetY);
@@ -806,6 +812,11 @@ void DisplayList::render(Surface* surface, bool autoClear) {
   }
   _hasContentChanged = false;
   auto dirtyRegions = _root->updateDirtyRegions();
+  const auto contentChanged = !dirtyRegions.empty();
+  if (replayingViewport) {
+    applyNextViewportFrame();
+  }
+  lastFrameCounters.clear();
   if (_zoomScaleInt == 0) {
     if (autoClear) {
       auto canvas = surface->getCanvas();
@@ -824,10 +835,92 @@ void DisplayList::render(Surface* surface, bool autoClear) {
       dirtyRegions = renderTiled(surface, autoClear, dirtyRegions);
       break;
   }
+  if (recordingViewport) {
+    recordedFrames.push_back({_zoomScaleInt, _contentOffset.x, _contentOffset.y, contentChanged,
+                              lastFrameCounters});
+  }
   if (_showDirtyRegions) {
     renderDirtyRegions(surface->getCanvas(), std::move(dirtyRegions));
   }
   _root->updateStaticSubtreeFlags();
+}
+
+void DisplayList::startViewportRecording() {
+  recordedFrames.clear();
+  recordingViewport = true;
+}
+
+std::string DisplayList::stopViewportRecording() {
+  recordingViewport = false;
+  std::string frames = {};
+  for (const auto& frame : recordedFrames) {
+    frames += std::to_string(frame.zoomScaleInt);
+    frames += ' ';
+    frames += std::to_string(frame.offsetX);
+    frames += ' ';
+    frames += std::to_string(frame.offsetY);
+    frames += ' ';
+    frames += frame.contentChanged ? '1' : '0';
+    frames += ' ';
+    frames += frame.counters;
+    frames += '\n';
+  }
+  recordedFrames.clear();
+  return frames;
+}
+
+void DisplayList::startViewportReplay(const std::string& frames) {
+  replayFrames.clear();
+  replayIndex = 0;
+  size_t start = 0;
+  while (start < frames.size()) {
+    auto end = frames.find('\n', start);
+    if (end == std::string::npos) {
+      end = frames.size();
+    }
+    auto line = frames.substr(start, end - start);
+    start = end + 1;
+    ViewportFrame frame = {};
+    size_t cursor = 0;
+    auto nextField = [&]() {
+      auto space = line.find(' ', cursor);
+      if (space == std::string::npos) {
+        auto field = line.substr(cursor);
+        cursor = line.size();
+        return field;
+      }
+      auto field = line.substr(cursor, space - cursor);
+      cursor = space + 1;
+      return field;
+    };
+    frame.zoomScaleInt = std::strtoll(nextField().c_str(), nullptr, 10);
+    frame.offsetX = std::strtof(nextField().c_str(), nullptr);
+    frame.offsetY = std::strtof(nextField().c_str(), nullptr);
+    frame.contentChanged = nextField() == "1";
+    frame.counters = line.substr(std::min(cursor, line.size()));
+    if (frame.zoomScaleInt != 0) {
+      replayFrames.push_back(std::move(frame));
+    }
+  }
+  replayingViewport = !replayFrames.empty();
+}
+
+void DisplayList::stopViewportReplay() {
+  replayingViewport = false;
+  replayFrames.clear();
+  replayIndex = 0;
+}
+
+void DisplayList::applyNextViewportFrame() {
+  if (replayFrames.empty()) {
+    return;
+  }
+  auto& frame = replayFrames[std::min(replayIndex, replayFrames.size() - 1)];
+  ++replayIndex;
+  _zoomScaleInt = frame.zoomScaleInt;
+  _contentOffset.x = frame.offsetX;
+  _contentOffset.y = frame.offsetY;
+  _hasContentChanged = true;
 }
 
 std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) const {
@@ -1000,19 +1093,22 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   const auto frameMs =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart)
           .count();
-  LOGI(
-      "[FALLBACK] zoom=%.4f exact=%zu blank=%zu tree=%zu scaleCells=%zu subCells=%zu bgSubCells=%zu "
-      "scales=%zu evicted=%zu pool=%zu missing=%zu created=%zu erased=%zu patches=%zu deferred=%d "
-      "tasks=%zu drawn=%zu fbTasks=%zu fbLookups=%zu levels=%d total=%.2f collect=%.2f tiles=%.2f "
-      "display=%.2f screen=%.2f fb=%.2f",
-      zoomScale, fallbackProbe.exactCells, fallbackProbe.blankCells, fallbackProbe.treeCells,
-      fallbackProbe.scaleCells, fallbackProbe.scaleSubCells, fallbackProbe.backgroundSubCells,
-      fallbackProbe.candidateScales, fallbackProbe.evicted, tilePool->size(),
-      fallbackProbe.missingCells, fallbackProbe.createdTiles, fallbackProbe.erasedTiles,
-      fallbackProbe.deferredPatches, fallbackProbe.deferred ? 1 : 0, tileTasks.size(), drawnCount,
-      fallbackProbe.fallbackTasks, fallbackProbe.fallbackLookups, fallbackLevelCount(), frameMs,
-      fallbackProbe.collectMs, fallbackProbe.tilesMs, fallbackProbe.displayMs,
-      fallbackProbe.screenMs, fallbackProbe.fallbackMs);
+  char counters[512] = {};
+  snprintf(counters, sizeof(counters),
+           "zoom=%.4f exact=%zu blank=%zu tree=%zu scaleCells=%zu subCells=%zu bgSubCells=%zu "
+           "scales=%zu evicted=%zu pool=%zu missing=%zu created=%zu erased=%zu patches=%zu "
+           "deferred=%d tasks=%zu drawn=%zu fbTasks=%zu fbLookups=%zu levels=%d total=%.2f "
+           "collect=%.2f tiles=%.2f display=%.2f screen=%.2f fb=%.2f",
+           zoomScale, fallbackProbe.exactCells, fallbackProbe.blankCells, fallbackProbe.treeCells,
+           fallbackProbe.scaleCells, fallbackProbe.scaleSubCells, fallbackProbe.backgroundSubCells,
+           fallbackProbe.candidateScales, fallbackProbe.evicted, tilePool->size(),
+           fallbackProbe.missingCells, fallbackProbe.createdTiles, fallbackProbe.erasedTiles,
+           fallbackProbe.deferredPatches, fallbackProbe.deferred ? 1 : 0, tileTasks.size(),
+           drawnCount, fallbackProbe.fallbackTasks, fallbackProbe.fallbackLookups,
+           fallbackLevelCount(), frameMs, fallbackProbe.collectMs, fallbackProbe.tilesMs,
+           fallbackProbe.displayMs, fallbackProbe.screenMs, fallbackProbe.fallbackMs);
+  lastFrameCounters = counters;
+  LOGI("[FALLBACK] %s", counters);
   return dirtyRects;
 }
 
