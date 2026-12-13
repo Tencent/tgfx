@@ -50,6 +50,9 @@ static constexpr int MAX_ATLAS_SIZE = 4096;
 static constexpr size_t BLANK_MARKS_PER_TILE = 4;
 // The size of the cells a tile is split into when it is filled from the tiles of another scale.
 static constexpr int FALLBACK_GRID_SIZE = 64;
+// How many of the scales the pool holds are tried when a cell is filled from another scale. The
+// closest ones are the sharpest, and every further scale multiplies the pool lookups.
+static constexpr size_t MAX_FALLBACK_SCALES = 4;
 
 // TEMP: counters for the fallback measurement. Remove with the probes.
 struct FallbackProbe {
@@ -373,6 +376,9 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
       for (auto tileX = coverage.startX; tileX < coverage.startX + coverage.countX; ++tileX) {
         TileKey key = {tileX, tileY, coverage.rasterScale};
         auto tile = tilePool->find(key);
+        if (tile != nullptr && !tile->drawn) {
+          tile = nullptr;
+        }
         if (tile != nullptr) {
           tilePool->touch(key);
           coverage.tileAt(tileX, tileY) = std::move(tile);
@@ -406,6 +412,9 @@ static std::vector<float> CollectFallbackScales(const TilePool* tilePool, float 
     }
     return a > b;
   });
+  if (scales.size() > MAX_FALLBACK_SCALES) {
+    scales.resize(MAX_FALLBACK_SCALES);
+  }
   return scales;
 }
 
@@ -459,7 +468,7 @@ static void AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool*
           for (int x = range.startX; x < range.startX + range.countX; x++) {
             ++fallbackProbe.fallbackLookups;
             auto tile = tilePool->find({x, y, scale});
-            if (tile == nullptr) {
+            if (tile == nullptr || !tile->drawn) {
               continue;
             }
             tilePool->touch({x, y, scale});
@@ -579,7 +588,8 @@ static bool CoversRect(const TilePool& tilePool, const BlankTileSet& blankTiles,
   for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
     for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
       TileKey key = {tileX, tileY, rasterScale};
-      if (tilePool.find(key) == nullptr && !blankTiles.contains(key)) {
+      auto tile = tilePool.find(key);
+      if ((tile == nullptr || !tile->drawn) && !blankTiles.contains(key)) {
         return false;
       }
     }
@@ -631,7 +641,7 @@ static std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tile
     for (auto tileY = startY; tileY < endY; ++tileY) {
       for (auto tileX = startX; tileX < endX; ++tileX) {
         auto tile = tilePool->find({tileX, tileY, rasterScale});
-        if (tile != nullptr) {
+        if (tile != nullptr && tile->drawn) {
           tiles.push_back(std::move(tile));
         }
       }
@@ -640,7 +650,10 @@ static std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tile
     for (auto& key : tilePool->keys()) {
       if (key.rasterScale == rasterScale && key.tileX >= startX && key.tileX < endX &&
           key.tileY >= startY && key.tileY < endY) {
-        tiles.push_back(tilePool->find(key));
+        auto tile = tilePool->find(key);
+        if (tile != nullptr && tile->drawn) {
+          tiles.push_back(std::move(tile));
+        }
       }
     }
   }
@@ -1238,6 +1251,10 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
       }
       if (!hasContent && task.coversTiles()) {
         recycleBlankTiles(task);
+      } else {
+        for (const auto& tile : task.getTiles()) {
+          tile->drawn = true;
+        }
       }
       // A task reports its tileRect in the raster grid of its own scale. Scale it to the zoom grid
       // first, then shift it by the content offset to reach surface pixels, which is where this frame
@@ -1286,13 +1303,12 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
       }
       continue;
     }
-    // A new tile holds nothing to show yet, so it goes back to the free list and its cell falls
-    // back to whatever coarser level is still cached.
-    for (auto& tile : task.getTiles()) {
-      if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, task.rasterScale()})) {
-        emptyTiles.push_back(std::move(recycled));
-        ++fallbackProbe.erasedTiles;
-      }
+    // A new tile holds nothing to show yet, so its cell falls back to whatever coarser level is
+    // still cached. The tile stays in the pool and is rasterized by a later frame: erasing it would
+    // have the same cell picked again on the next frame and cut by the budget again.
+    for (const auto& tile : task.getTiles()) {
+      deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
+      ++fallbackProbe.deferredPatches;
     }
   }
 }
@@ -1374,7 +1390,11 @@ std::vector<DrawTask> DisplayList::collectDisplayTasks(const Surface* surface,
     for (auto tileX = startX; tileX < endX; ++tileX) {
       TileKey key = {tileX, tileY, zoomScale};
       auto gridRect = GetClippedGridRect({tileX, tileY}, _tileSize, renderRect);
-      if (auto tile = tilePool->find(key)) {
+      auto tile = tilePool->find(key);
+      if (tile != nullptr && !tile->drawn) {
+        tile = nullptr;
+      }
+      if (tile != nullptr) {
         ++fallbackProbe.exactCells;
         tilePool->touch(key);
         screenTasks.emplace_back(tile, _tileSize, tile->getTileRect(_tileSize, &renderRect));
@@ -1543,6 +1563,9 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
       continue;
     }
     auto tile = tilePool->find(key);
+    if (tile == nullptr || !tile->drawn) {
+      continue;
+    }
     for (auto& dirtyRect : rects.dirtyRects) {
       auto drawRect = tileRect;
       if (drawRect.intersect(dirtyRect)) {
@@ -1631,11 +1654,16 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale);
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
+  // A tile the pool lists but no task rasterized yet is drawn by the patch queued for it, so its
+  // cell only needs something to show until then.
+  std::vector<std::pair<int, int>> pendingGrids = {};
   auto sortedTiles = GetSortedTiles(startX, endX, startY, endY, _tileSize, mousePosition);
   for (const auto& grid : sortedTiles) {
     TileKey key = {grid.first, grid.second, zoomScale};
     auto tile = tilePool->find(key);
-    if (tile != nullptr) {
+    if (tile != nullptr && !tile->drawn) {
+      pendingGrids.push_back(grid);
+    } else if (tile != nullptr) {
       tilePool->touch(key);
       auto tileRect = tile->getTileRect(_tileSize, &renderRect);
       screenTasks.emplace_back(tile, _tileSize, tileRect);
@@ -1665,6 +1693,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   } else {
     dirtyGrids.reserve(missingGrids.size());
     std::vector<std::pair<int, int>> fallbackGrids = {};
+    fallbackGrids = std::move(pendingGrids);
     for (auto& grid : missingGrids) {
       if (!useFallback || (!viewportChanged && refineBudget > 0)) {
         if (useFallback) {
@@ -1943,6 +1972,7 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
   }
   for (auto& tile : tiles) {
     tile->rasterized = false;
+    tile->drawn = false;
   }
   return tiles;
 }

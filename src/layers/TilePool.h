@@ -59,6 +59,11 @@ class Tile {
    * driver had in it.
    */
   bool rasterized = false;
+  /**
+   * True once a task rasterized this tile. A tile the pool lists with the flag clear holds no
+   * content for its key, so it is never shown and a later frame rasterizes it again.
+   */
+  bool drawn = false;
 
   /**
    * Returns the source rectangle of the tile in the atlas.
