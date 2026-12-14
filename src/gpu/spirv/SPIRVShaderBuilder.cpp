@@ -874,9 +874,11 @@ bool SPIRVShaderBuilder::DeclareLocals(const ProgramIR& program, std::string* er
   if (!begun) {
     return Fail(error, "the SPIR-V shader builder has not begun");
   }
+  // A local belongs to exactly one stage, so the other stage's locals are never read here and
+  // declaring them would only add storage no instruction touches.
   for (const auto& value : program.values) {
     if (value.kind != IRValueKind::Local || value.definingExpr != INVALID_EXPR_ID ||
-        valueIds.find(value.id) != valueIds.end()) {
+        value.stage != stage || valueIds.find(value.id) != valueIds.end()) {
       continue;
     }
     const auto pointer = PointerTypeId(value.type, spirv::kStorageFunction, error);

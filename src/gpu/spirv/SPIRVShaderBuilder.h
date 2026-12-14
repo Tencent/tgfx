@@ -58,7 +58,7 @@ class SPIRVShaderBuilder {
   /// Emits the branch to the merge block, opens that block, and continues the linear flow there.
   bool EndIf(std::string* error);
 
-  /// Declares function-local variables for values that are assigned in the IR. Must be called
+  /// Declares function-local variables for the values this stage assigns in the IR. Must be called
   /// after Begin and before any other value is emitted so the variables stay in the entry block.
   bool DeclareLocals(const ProgramIR& program, std::string* error = nullptr);
 
