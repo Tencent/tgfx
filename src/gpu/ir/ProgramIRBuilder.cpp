@@ -301,11 +301,6 @@ void ProgramIRBuilder::EnterProcessor(uint32_t ownerIndex, std::string suffix) {
   processorSuffix = std::move(suffix);
 }
 
-void ProgramIRBuilder::LeaveProcessor() {
-  processorOwner = NO_UNIFORM_OWNER;
-  processorSuffix.clear();
-}
-
 ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage,
                                        uint32_t count) {
   UniformIR uniform = {};

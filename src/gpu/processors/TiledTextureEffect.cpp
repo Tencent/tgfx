@@ -171,32 +171,6 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
   addCoordTransform(&coordTransform);
 }
 
-// TextureView::getTextureCoord for a single-plane view: normalized for 2D textures, unnormalized
-// for rectangle textures.
-static Point SourceTextureCoord(const TiledTextureEffect::SamplingSource& source, float x,
-                                float y) {
-  if (source.type == TextureType::Rectangle) {
-    return {x, y};
-  }
-  return {x / static_cast<float>(source.width), y / static_cast<float>(source.height)};
-}
-
-static Rect ResolveShaderRect(const TiledTextureEffect::SamplingSource& source, Rect rect,
-                              bool usesShaderDimensions) {
-  if (source.origin == ImageOrigin::BottomLeft) {
-    auto height = static_cast<float>(source.height);
-    rect.top = height - rect.top;
-    rect.bottom = height - rect.bottom;
-    std::swap(rect.top, rect.bottom);
-  }
-  if (!usesShaderDimensions && source.type != TextureType::Rectangle) {
-    auto leftTop = SourceTextureCoord(source, rect.left, rect.top);
-    auto rightBottom = SourceTextureCoord(source, rect.right, rect.bottom);
-    rect = {leftTop.x, leftTop.y, rightBottom.x, rightBottom.y};
-  }
-  return rect;
-}
-
 bool TiledTextureEffect::getSamplingSource(SamplingSource* source) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
@@ -217,31 +191,6 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
                               textureView->getTexture()->type(), textureView->hasMipmaps(),
                               textureView->origin(), textureView->getContext()->gpu()->features()},
                sampler, subset) {
-}
-
-TiledTextureEffect::ResolvedSampling TiledTextureEffect::makeResolvedSampling(
-    const SamplingSource& source) const {
-  Sampling sampling(source, samplerState, subset);
-  ResolvedSampling resolved = {};
-  resolved.hardwareSampler = sampling.hardwareSampler;
-  resolved.shaderModeX = sampling.shaderModeX;
-  resolved.shaderModeY = sampling.shaderModeY;
-  resolved.usesShaderDimensions = (ShaderModeRequiresUnormCoord(resolved.shaderModeX) ||
-                                   ShaderModeRequiresUnormCoord(resolved.shaderModeY)) &&
-                                  source.type != TextureType::Rectangle;
-  if (resolved.usesShaderDimensions) {
-    resolved.shaderDimensions = SourceTextureCoord(source, 1.f, 1.f);
-  }
-  resolved.shaderSubset =
-      ResolveShaderRect(source, sampling.shaderSubset, resolved.usesShaderDimensions);
-  resolved.shaderClamp =
-      ResolveShaderRect(source, sampling.shaderClamp, resolved.usesShaderDimensions);
-  resolved.strict = constraint == SrcRectConstraint::Strict;
-  resolved.coordMatrix = coordTransform.matrix;
-  resolved.hasPerspective = coordTransform.matrix.hasPerspective();
-  resolved.alphaOnly = textureProxy->isAlphaOnly();
-  resolved.textureOrigin = source.origin;
-  return resolved;
 }
 
 bool TiledTextureEffect::isAlphaOnly() const {
@@ -272,7 +221,7 @@ SamplerState TiledTextureEffect::onSamplerStateAt(size_t) const {
   if (!getSamplingSource(&source)) {
     return {};
   }
-  return makeResolvedSampling(source).hardwareSampler;
+  return Sampling(source, samplerState, subset).hardwareSampler;
 }
 
 const TextureView* TiledTextureEffect::getTextureView() const {
@@ -458,58 +407,6 @@ TiledTextureEffect::UniformFlags TiledTextureEffect::uniformFlags(const Sampling
                      ShaderModeRequiresUnormCoord(sampling.shaderModeY)) &&
                     textureView->getTexture()->type() != TextureType::Rectangle;
   return flags;
-}
-
-bool TiledTextureEffect::describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
-                                           TiledReadDescription* description) const {
-  auto textureView = getTextureView();
-  if (textureView == nullptr || isStrict() || hasPerspective()) {
-    return false;
-  }
-  if (!ctx.is2DSampler(sampler)) {
-    return false;
-  }
-  Sampling sampling(textureView, samplerState, subset);
-  if (sampling.shaderModeX == ShaderMode::None && sampling.shaderModeY == ShaderMode::None) {
-    // No tiling to describe: the read is plain, and a caller that samples on this processor's
-    // behalf may read the texture directly.
-    description->plainRead = true;
-    return true;
-  }
-  // The mipmap and clamp-to-border-nearest modes sample in ways the blur functions do not carry,
-  // so those reads keep their own path. The linear border mode is described like the repeat modes:
-  // its border pass is one of the shared tiling functions.
-  const auto axisModeX = AxisModeOf(sampling.shaderModeX);
-  const auto axisModeY = AxisModeOf(sampling.shaderModeY);
-  if (axisModeX == 2 || axisModeY == 2 ||
-      sampling.shaderModeX == ShaderMode::ClampToBorderNearest ||
-      sampling.shaderModeY == ShaderMode::ClampToBorderNearest) {
-    return false;
-  }
-  if (sampling.shaderModeX == ShaderMode::Clamp && sampling.shaderModeY == ShaderMode::Clamp) {
-    // Both axes clamp: the effect's own emit reads without any tiling math, so the caller must too.
-    description->plainRead = true;
-    return true;
-  }
-  const bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
-                            ShaderModeUsesClamp(sampling.shaderModeY)};
-  const auto ids = initUniform(ctx, textureView, sampling, useClamp);
-  description->subset = ids.subset;
-  description->clamp = ids.clamp;
-  description->dimensions = ids.dimensions;
-  // The shared mapping takes the shader-mode enumerators themselves, not the axis-coordinate
-  // encoding the emit path uses for its literals.
-  description->shaderModeX = static_cast<int>(sampling.shaderModeX);
-  description->shaderModeY = static_cast<int>(sampling.shaderModeY);
-  const bool repeatX = sampling.shaderModeX == ShaderMode::RepeatLinearNone ||
-                       sampling.shaderModeX == ShaderMode::RepeatLinearMipmap;
-  const bool repeatY = sampling.shaderModeY == ShaderMode::RepeatLinearNone ||
-                       sampling.shaderModeY == ShaderMode::RepeatLinearMipmap;
-  const bool borderLinearX = sampling.shaderModeX == ShaderMode::ClampToBorderLinear;
-  const bool borderLinearY = sampling.shaderModeY == ShaderMode::ClampToBorderLinear;
-  description->seamBlend = repeatX || repeatY;
-  description->borderPass = borderLinearX || borderLinearY;
-  return true;
 }
 
 namespace {

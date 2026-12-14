@@ -59,8 +59,6 @@ class ProgramIRBuilder {
   /// suffix the program assigns. ProgramBuilder's guard pairs every Enter with a Leave.
   void EnterProcessor(uint32_t ownerIndex, std::string suffix);
 
-  void LeaveProcessor();
-
   /// Declares one operator uniform under the current processor context: the base name gains the
   /// context's suffix and owner, so the names and offsets match a hand-registered uniform.
   /// A repeat registration returns the existing value, so EnsureUniforms and Emit compose.

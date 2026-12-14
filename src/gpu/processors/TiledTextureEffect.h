@@ -42,22 +42,6 @@ enum class TiledTextureShaderMode {
   ClampToBorderLinear,
 };
 
-/** Immutable result of resolving a tiled texture's backend-dependent sampling state. */
-struct TiledTextureSampling {
-  SamplerState hardwareSampler = {};
-  TiledTextureShaderMode shaderModeX = TiledTextureShaderMode::None;
-  TiledTextureShaderMode shaderModeY = TiledTextureShaderMode::None;
-  Rect shaderSubset = {};
-  Rect shaderClamp = {};
-  Point shaderDimensions = {};
-  bool usesShaderDimensions = false;
-  bool strict = false;
-  Matrix coordMatrix = {};
-  bool hasPerspective = false;
-  bool alphaOnly = false;
-  ImageOrigin textureOrigin = ImageOrigin::TopLeft;
-};
-
 class TiledTextureEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
@@ -74,7 +58,6 @@ class TiledTextureEffect : public FragmentProcessor {
   }
 
   using ShaderMode = TiledTextureShaderMode;
-  using ResolvedSampling = TiledTextureSampling;
 
   // The texture facts the sampling resolution depends on. They come from the texture view once
   // it exists, or from the proxy of a pending single-plane upload, whose view is created from
@@ -133,8 +116,6 @@ class TiledTextureEffect : public FragmentProcessor {
   // does not exist yet. Returns false when neither is available.
   bool getSamplingSource(SamplingSource* source) const;
 
-  ResolvedSampling makeResolvedSampling(const SamplingSource& source) const;
-
   static ShaderMode GetShaderMode(TileMode tileMode, FilterMode filter, MipmapMode mipmapMode);
 
   static bool ShaderModeRequiresUnormCoord(ShaderMode mode);
@@ -147,9 +128,6 @@ class TiledTextureEffect : public FragmentProcessor {
 
  public:
   Value<Float4> emitCode(ShaderCtx& ctx) const override;
-
-  bool describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
-                         TiledReadDescription* description) const override;
 
  private:
   struct UniformIds {

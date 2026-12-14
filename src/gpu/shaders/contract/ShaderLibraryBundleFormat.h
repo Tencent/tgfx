@@ -51,9 +51,10 @@ constexpr uint64_t SHADER_LIBRARY_BUNDLE_DIGEST_PRIME = 1099511628211ull;
 constexpr char SHADER_LIBRARY_CONTAINER_MAGIC[] = "TGFXSLBZ";
 constexpr uint32_t SHADER_LIBRARY_CONTAINER_VERSION = 1;
 constexpr uint32_t SHADER_LIBRARY_CONTAINER_HEADER_SIZE = 24;
-/// A hard ceiling for the declared decompressed size. Current bundles are below 1 MB; the limit
-/// keeps a crafted container from turning a small embedded payload into a huge allocation.
-constexpr uint32_t SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE = 256u * 1024u * 1024u;
+/// A hard ceiling for the declared decompressed size. Current bundles are well below 1 MB, so the
+/// 16 MB limit leaves an order of magnitude of headroom while keeping a crafted container from
+/// turning a small embedded payload into a huge allocation.
+constexpr uint32_t SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE = 16u * 1024u * 1024u;
 
 enum class ShaderLibraryCompression : uint32_t {
   None = 0,

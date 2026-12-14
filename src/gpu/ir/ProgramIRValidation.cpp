@@ -279,6 +279,16 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
       continue;
     }
     if (statement.kind == IRStatementKind::ForLoopBegin) {
+      // The body planner and the printer index the loop's four value ids directly, so a hand-built
+      // header that names a value outside the table would read or write past it.
+      const ValueID operands[] = {statement.loopInit, statement.loopBound, statement.loopStep,
+                                  statement.loopCounter};
+      for (const auto operand : operands) {
+        if (operand == INVALID_VALUE_ID || operand >= program.values.size()) {
+          *error = "a for loop header names a value the program does not carry";
+          return false;
+        }
+      }
       openBlocks.push_back({index, statement.kind});
       continue;
     }
@@ -369,10 +379,11 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     return false;
   }
   error->clear();
-  // A fragment stage that never writes the color output assembles into a draw that produces
-  // nothing, and no later pass can tell that apart from an intended no-op. Only the program as a
-  // whole can answer this, so it lives here rather than in the builder. The vertex position keeps
-  // its per-backend check: a fragment-only test program has no reason to carry one.
+  // A fragment stage that carries statements but never writes the color output assembles into a
+  // draw that produces nothing, and no later pass can tell that apart from an intended no-op. A
+  // stage with no statements at all is a vertex-only program, which stays legal. Only the program
+  // as a whole can answer this, so it lives here rather than in the builder. The vertex position
+  // keeps its per-backend check: a fragment-only test program has no reason to carry one.
   bool writesColor = false;
   const auto& fragmentStatements = program.fragmentStatements;
   const bool hasFragmentStatement = !fragmentStatements.empty();

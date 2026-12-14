@@ -2239,4 +2239,40 @@ TEST(ProgramIRTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
   EXPECT_NE(error.find("unknown value"), std::string::npos) << error;
 }
 
+// A hand-built loop header is held to the value table: the body planner and the printer index its
+// four ids directly, so a counter outside the table is refused before it can read past it.
+TEST(ProgramIRTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  builder.Assign({sum}, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(2), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+  }
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, sum);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  auto& ir = const_cast<ProgramIR&>(builder.IR());
+  bool edited = false;
+  auto patch = [&](std::vector<IRStatement>& statements) {
+    for (auto& statement : statements) {
+      if (statement.kind == IRStatementKind::ForLoopBegin) {
+        statement.loopCounter = INVALID_VALUE_ID;
+        edited = true;
+      }
+    }
+  };
+  patch(ir.vertexStatements);
+  patch(ir.fragmentStatements);
+  ASSERT_TRUE(edited);
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  EXPECT_NE(error.find("a value the program does not carry"), std::string::npos) << error;
+}
+
 }  // namespace tgfx

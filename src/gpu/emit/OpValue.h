@@ -544,18 +544,6 @@ inline Value<Float1> ToFloat(ProgramIRBuilder* ir, Value<Int1> value) {
   return Value<Float1>::Make(ir, ir->CreateConvert(ValueAccess::Id(value), SLType::Float));
 }
 
-/// The vector of the tag's width with the scalar in every component. A null builder yields the
-/// invalid handle instead of dereferencing it.
-template <typename Tag>
-inline Value<Tag> Splat(ProgramIRBuilder* ir, Value<Float1> scalar) {
-  if (ir == nullptr) {
-    return Value<Tag>();
-  }
-  const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
-  const std::vector<ValueID> operands(width, ValueAccess::Id(scalar));
-  return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
-}
-
 /// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
 /// keeps the builder and the type, so an assignment of another type does not compile. A null
 /// builder yields the invalid handle and a no-op assign.

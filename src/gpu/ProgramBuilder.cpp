@@ -670,18 +670,6 @@ std::string ProgramBuilder::nameVariable(const std::string& name) const {
   return name + programInfo->getMangledSuffix(processor);
 }
 
-void ProgramBuilder::nameExpression(std::string* output, const std::string& baseName) {
-  // The name only feeds the IR: the printed declaration comes from the value's recorded
-  // precision, so a coverage carrier stays highp without a text declaration here.
-  std::string outName;
-  if (!output->empty()) {
-    outName = *output;
-  } else {
-    outName = nameVariable(baseName);
-  }
-  *output = outName;
-}
-
 void ProgramBuilder::finalizeShaders() {
   const auto* shaderCaps = context->shaderCaps();
   glslFacts[0].versionDecl = shaderCaps->versionDeclString;

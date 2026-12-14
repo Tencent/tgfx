@@ -64,19 +64,6 @@ void PerlinNoiseFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) con
   bytesKey->write(key);
 }
 
-PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::MakeFromViews(
-    BlockAllocator* allocator, PerlinNoiseType noiseType, int numOctaves, bool stitchTiles,
-    std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,
-    std::shared_ptr<TextureView> permutationsView, std::shared_ptr<TextureView> noiseView,
-    const Matrix* uvMatrix) {
-  if (paintingData == nullptr || permutationsView == nullptr || noiseView == nullptr) {
-    return nullptr;
-  }
-  return allocator->make<PerlinNoiseFragmentProcessor>(
-      noiseType, numOctaves, stitchTiles, std::move(paintingData), std::move(permutationsView),
-      std::move(noiseView), uvMatrix);
-}
-
 PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
     BlockAllocator* allocator, Context* context, PerlinNoiseType noiseType, int numOctaves,
     bool stitchTiles, std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,

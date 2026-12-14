@@ -218,11 +218,6 @@ class ProgramBuilder {
   /// The run each fragment processor owns, filled as it registers its samplers.
   std::unordered_map<const Processor*, SamplerSpan> samplerSpans = {};
 
-  /**
-   * Generates a possibly mangled name for a stage variable and writes it to the fragment shader.
-   */
-  void nameExpression(std::string* output, const std::string& baseName);
-
   void emitAndInstallGeoProc();
 
   void emitAndInstallFragProcessors();

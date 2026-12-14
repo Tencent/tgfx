@@ -54,6 +54,12 @@ option(TGFX_USE_TEXT_GAMMA_CORRECTION "Enable gamma correction when rendering te
 option(TGFX_ENABLE_STENCIL_COVER_PATH "Enable the stencil-and-cover GPU path renderer for non-antialiased fills" OFF)
 option(TGFX_BUILD_WEBGPU_BUNDLE "Generate the WebGPU shader bundle in native builds" OFF)
 
+# The runtime's Vulkan backend and the shader tool both build shaderc from the vendored sources, so
+# the sub-dependency sync runs here at configure time: a missing child checkout must stop the
+# configure with the sync command instead of failing later inside the vendored sources' build. The
+# function is a no-op when the checkout is complete or TGFX_OFFLINE is set.
+tgfx_sync_shaderc_deps()
+
 # EMSCRIPTEN_PTHREADS can be set by vendor tools for building the wasm-mt architecture.
 if (NOT WEB OR EMSCRIPTEN_PTHREADS)
     option(TGFX_USE_THREADS "Enable support for multithreaded rendering" ON)

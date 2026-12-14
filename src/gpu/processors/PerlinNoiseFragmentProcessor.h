@@ -44,17 +44,6 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
       bool stitchTiles, std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,
       const Matrix* uvMatrix);
 
-  // Rebuilds a PerlinNoiseFragmentProcessor from already-built lookup textures, skipping the
-  // TextureView::MakeAlpha/MakeRGBA upload that Make() performs. Used by the chain plan's
-  // executor to reconstruct the processor from a lowered AOTPerlinNoiseParameters, whose
-  // permutationsView and noiseView were captured at lowerToAOT() time and must not be
-  // regenerated.
-  static PlacementPtr<PerlinNoiseFragmentProcessor> MakeFromViews(
-      BlockAllocator* allocator, PerlinNoiseType noiseType, int numOctaves, bool stitchTiles,
-      std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,
-      std::shared_ptr<TextureView> permutationsView, std::shared_ptr<TextureView> noiseView,
-      const Matrix* uvMatrix);
-
   std::string name() const override {
     return "PerlinNoiseFragmentProcessor";
   }

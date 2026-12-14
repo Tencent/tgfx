@@ -32,8 +32,6 @@
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
-class AOTNodeBuilder;
-class AOTNodeID;
 class ProgramInfo;
 class Image;
 class Shader;
@@ -232,22 +230,6 @@ class FragmentProcessor : public Processor {
   using TextureSamplers =
       BuilderInputProvider<SamplerHandle, &FragmentProcessor::numTextureSamplers>;
 
-  /// One shader-tiled texture read described as values: the sampling uniforms it registered and
-  /// the axis modes, so a caller that replaces the read with a function call can name them.
-  struct TiledReadDescription {
-    Value<Float4> subset = {};
-    Value<Float4> clamp = {};
-    Value<Float2> dimensions = {};
-    int shaderModeX = 0;
-    int shaderModeY = 0;
-    /// The sampling resolves to a plain read (both axes clamp): no tiling math applies.
-    bool plainRead = false;
-    /// The read needs the repeat seam blend (the linear repeat modes).
-    bool seamBlend = false;
-    /// The read needs the clamp-to-border pass.
-    bool borderPass = false;
-  };
-
   /**
    * Computes this processor's result. The returned value is the processor's output, which the
    * chain hands to the next link; an invalid value means the emission failed and the reason is
@@ -255,19 +237,6 @@ class FragmentProcessor : public Processor {
    * chain's color, the coordinate and the coverage flag, so a second parameter would repeat them.
    */
   virtual Value<Float4> emitCode(ShaderCtx& ctx) const = 0;
-
-  /**
-   * Registers and describes this processor's read when the whole read is a shader-tiled texture
-   * sample a caller can spell as argument values. The caller switches this processor's name
-   * mangling first, so the uniforms land under the names its own setData writes.
-   */
-  virtual bool describeTiledRead(ShaderCtx& ctx, SamplerHandle sampler,
-                                 TiledReadDescription* description) const {
-    (void)ctx;
-    (void)sampler;
-    (void)description;
-    return false;
-  }
 
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;
 
