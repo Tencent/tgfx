@@ -19,12 +19,9 @@
 #pragma once
 
 #include <cstring>
-#include <map>
-#include <set>
 #include <string>
 #include "gpu/SLType.h"
 #include "gpu/ir/ProgramIR.h"
-#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 
 namespace tgfx {
@@ -175,59 +172,12 @@ inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precisio
   }
 }
 
-/// Reads the bundle's list of MSL functions the translator renamed to their Impl form (they take
-/// the split texture/sampler pair) and returns the original name keyed to the Impl spelling.
-inline std::map<std::string, std::string> LoadMSLImplCallNames() {
-  std::map<std::string, std::string> names = {};
-  std::set<std::string> emitted = {};
-  std::string list = {};
-  if (!ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::MSL, "__msl_samplers__",
-                                                 &emitted, &list)) {
-    return names;
-  }
-  size_t start = 0;
-  while (start <= list.size()) {
-    const auto comma = list.find(',', start);
-    const auto entry =
-        list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-    // The bundle stores each function with a trailing newline, so the last entry arrives with it:
-    // a name carrying whitespace would never match the call site's spelling.
-    const auto first = entry.find_first_not_of(" \t\r\n");
-    const auto last = entry.find_last_not_of(" \t\r\n");
-    if (first != std::string::npos) {
-      const auto name = entry.substr(first, last - first + 1);
-      names.emplace(name, name + "Impl");
-    }
-    if (comma == std::string::npos) {
-      break;
-    }
-    start = comma + 1;
-  }
-  return names;
-}
-
-/// The MSL functions whose call sites name the Impl form. The map is read once per process: the
-/// bundle's MSL section is embedded and never changes.
-inline const std::map<std::string, std::string>& MSLImplCallNames() {
-  static const std::map<std::string, std::string> names = LoadMSLImplCallNames();
-  return names;
-}
-
 /// The language's spelling of an operator call name. Most symbols keep their GLSL name across
 /// the text languages; only the builtins a language spells differently translate here. The HLSL
-/// entries serve the D3D12 route. An MSL function the translator renamed to its Impl form spells
-/// that way at the call site.
+/// entries serve the D3D12 route.
 inline const char* CallSymbolName(ShaderLibraryLanguage language, const char* glslSymbol) {
   if (glslSymbol == nullptr) {
     return nullptr;
-  }
-  if (language == ShaderLibraryLanguage::MSL) {
-    const auto& implNames = MSLImplCallNames();
-    const auto found = implNames.find(glslSymbol);
-    if (found != implNames.end()) {
-      return found->second.c_str();
-    }
-    return glslSymbol;
   }
   if (language != ShaderLibraryLanguage::HLSL) {
     return glslSymbol;

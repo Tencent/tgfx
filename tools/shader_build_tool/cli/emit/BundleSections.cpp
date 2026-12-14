@@ -107,12 +107,6 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
     // claim. The array wrapper has to precede the struct that declares an array uniform, so the
     // assembling printer pulls it on that test; the per-function helpers ride the requires edge
     // above and land ahead of the functions that need them.
-    const auto samplerEntry = mslByName.find("__msl_samplers__");
-    if (samplerEntry != mslByName.end() && !samplerEntry->second.empty()) {
-      if (!AppendLibraryEntry(&msl, "__msl_samplers__", samplerEntry->second, "", error)) {
-        return false;
-      }
-    }
     if (!AppendLibraryEntry(&msl, "__msl_array_support__", arraySupport, "", error)) {
       return false;
     }

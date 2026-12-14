@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/emit/MslCatalog.h"
-#include <cctype>
 #include <map>
 #include <set>
 #include <string>
@@ -162,21 +161,19 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
       return false;
     }
   }
-  // The translator splits a sampler parameter into the texture and the sampler state, so a
-  // function that reads a texture would need two arguments at every call site while the GLSL call
-  // shape passes one. Each such function is renamed <name>Impl and a macro rejoins the pair.
+  // The marker is spirv-cross's spelling, not ours. If a translation carries a texture but the
+  // marker matched nothing, the translator's output changed shape and a call site would silently
+  // pass the texture and the sampler state the wrong way.
   constexpr char MSL_TEXTURE_MARKER[] = "texture2d<float>";
   constexpr char MSL_TEXTURE_FAMILY[] = "texture2d";
-  std::set<std::string> samplerFunctions = {};
+  bool anySamplerFunction = false;
   for (const auto& pair : *mslByName) {
     if (pair.second.find(MSL_TEXTURE_MARKER) != std::string::npos) {
-      samplerFunctions.insert(pair.first);
+      anySamplerFunction = true;
+      break;
     }
   }
-  // The marker is spirv-cross's spelling, not ours. If a translation carries a texture but the
-  // marker matched nothing, the translator's output changed shape and every sampler call site
-  // would silently keep the single-argument form.
-  if (samplerFunctions.empty()) {
+  if (!anySamplerFunction) {
     for (const auto& pair : *mslByName) {
       if (pair.second.find(MSL_TEXTURE_FAMILY) != std::string::npos) {
         *error = "MSL section, " + pair.first +
@@ -186,37 +183,6 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
       }
     }
   }
-  for (const auto& name : samplerFunctions) {
-    const std::string from = name + "(";
-    const std::string to = name + "Impl(";
-    for (auto& pair : *mslByName) {
-      size_t offset = 0;
-      while ((offset = pair.second.find(from, offset)) != std::string::npos) {
-        // A whole identifier only: a longer name that merely ends with this one is another
-        // function, and renaming it would break every call to it.
-        const bool wholeWord =
-            offset == 0 ||
-            (std::isalnum(static_cast<unsigned char>(pair.second[offset - 1])) == 0 &&
-             pair.second[offset - 1] != '_');
-        if (!wholeWord) {
-          offset += from.size();
-          continue;
-        }
-        pair.second.replace(offset, from.size(), to);
-        offset += to.size();
-      }
-    }
-  }
-  // The runtime needs the list to spell the call sites: a sampler function's name gains the Impl
-  // suffix, and each sampler argument splits into the texture/sampler pair at the call.
-  std::string samplerList = {};
-  for (const auto& name : samplerFunctions) {
-    if (!samplerList.empty()) {
-      samplerList += ",";
-    }
-    samplerList += name;
-  }
-  mslByName->insert({"__msl_samplers__", samplerList});
   return true;
 }
 
