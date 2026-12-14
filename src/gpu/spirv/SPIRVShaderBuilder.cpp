@@ -19,6 +19,7 @@
 #include "SPIRVShaderBuilder.h"
 #include <algorithm>
 #include "SPIRVInterfaceLayout.h"
+#include "gpu/ir/IRTypeRules.h"
 #if defined(TGFX_USE_VULKAN)
 #include "gpu/spirv/SPIRVLinker.h"
 #endif

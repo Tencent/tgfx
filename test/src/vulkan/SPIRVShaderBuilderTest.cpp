@@ -198,6 +198,16 @@ bool EmitFragmentStatements(SPIRVShaderBuilder* builder, const ProgramIR& progra
           return false;
         }
         break;
+      case IRStatementKind::IfBegin:
+        if (!builder->BeginIf(program, statement, error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::IfEnd:
+        if (!builder->EndIf(error)) {
+          return false;
+        }
+        break;
       case IRStatementKind::StoreVarying:
         return false;
     }
@@ -549,6 +559,70 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalDiscard) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpSelectionMerge));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
   EXPECT_TRUE(ContainsOpcode(words, spirv::kOpKill));
+}
+
+// A branch is a structured selection: the not-equal test, the merge the body continues into and
+// the merge block itself, with the body's store between the conditional branch and the merge.
+TEST(SPIRVShaderBuilderTest, EmitsABranch) {
+  ProgramIRBuilder program = {};
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  const auto err = program.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  program.Assign({err}, one);
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.Assign({output}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::IfScope branch(&program, err, zero);
+    ASSERT_TRUE(branch.opened());
+    program.Assign({output}, program.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  }
+  program.MarkStageRole(output, IRStageRole::FragmentOutput);
+  program.StoreOutput(output, output);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFUnordNotEqual));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpSelectionMerge));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
+}
+
+// An integer test compares with the integer opcode.
+TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
+  ProgramIRBuilder program = {};
+  const auto zero = program.CreateIntConstant(0);
+  const auto one = program.CreateIntConstant(1);
+  const auto count = program.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
+  program.Assign({count}, one);
+  const auto zero4 = program.CreateConstruct(
+      SLType::Float4, {program.CreateConstant(0.0f), program.CreateConstant(0.0f),
+                       program.CreateConstant(0.0f), program.CreateConstant(0.0f)});
+  {
+    ProgramIRBuilder::IfScope branch(&program, count, zero);
+    ASSERT_TRUE(branch.opened());
+    program.CreateDiscardWhen(program.CreateConstant(1.0f));
+  }
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(output, IRStageRole::FragmentOutput);
+  program.StoreOutput(output, zero4);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpINotEqual));
+  EXPECT_FALSE(ContainsOpcode(words, spirv::kOpFUnordNotEqual));
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
