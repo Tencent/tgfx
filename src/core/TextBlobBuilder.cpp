@@ -47,6 +47,7 @@ void TextBlobBuilder::reset() {
   currentBuffer = {};
   delete userBounds;
   userBounds = nullptr;
+  actualText.clear();
 }
 
 void TextBlobBuilder::freeStorage() {
@@ -187,6 +188,10 @@ void TextBlobBuilder::setBounds(const Rect& bounds) {
   }
 }
 
+void TextBlobBuilder::setActualText(const std::string& text) {
+  actualText = text;
+}
+
 std::shared_ptr<TextBlob> TextBlobBuilder::build() {
   if (runCount == 0 || storageUsed == 0) {
     freeStorage();
@@ -206,6 +211,8 @@ std::shared_ptr<TextBlob> TextBlobBuilder::build() {
     p->~TextBlob();
     TextBlob::operator delete(p);
   });
+
+  blob->text = actualText;
 
   reset();
 

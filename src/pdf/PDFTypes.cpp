@@ -227,7 +227,7 @@ void SerializeStream(PDFDictionary* origDict, Stream* stream, PDFSteamCompressio
       inputPointer = streamPointer.get();
       dict.insertName("Filter", "FlateDecode");
     } else {
-      DEBUG_ASSERT(stream->rewind());
+      DEBUG_ASSERT_RESULT(stream->rewind());
     }
   }
 

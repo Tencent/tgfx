@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <string>
 #include "tgfx/core/Font.h"
 #include "tgfx/core/GlyphRun.h"
 #include "tgfx/core/RSXform.h"
@@ -115,6 +116,13 @@ class TextBlobBuilder {
   void setBounds(const Rect& bounds);
 
   /**
+   * Sets the original text of the TextBlob being built, in utf-8 encoding. The text is stored in
+   * the resulting TextBlob and can be retrieved via TextBlob::actualText().
+   * @param text The original text that produced the glyphs.
+   */
+  void setActualText(const std::string& text);
+
+  /**
    * Builds and returns the TextBlob. After calling this method, the builder is reset and can be
    * reused to build another TextBlob.
    * @return The constructed TextBlob, or nullptr if no runs were added or all runs were empty.
@@ -137,5 +145,6 @@ class TextBlobBuilder {
   size_t lastRunOffset = 0;
   RunBuffer currentBuffer = {};
   Rect* userBounds = nullptr;
+  std::string actualText = {};
 };
 }  // namespace tgfx

@@ -80,7 +80,11 @@ std::shared_ptr<TextBlob> TextBlob::MakeFrom(const std::string& text, const Font
     const auto& buffer = builder.allocRun(font, glyphs.size(), 0.0f, 0.0f);
     memcpy(buffer.glyphs, glyphs.data(), glyphs.size() * sizeof(GlyphID));
   }
-  return builder.build();
+  auto blob = builder.build();
+  if (blob != nullptr) {
+    blob->text = text;
+  }
+  return blob;
 }
 
 std::shared_ptr<TextBlob> TextBlob::MakeFrom(const GlyphID glyphIDs[], const Point positions[],

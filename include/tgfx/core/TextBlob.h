@@ -19,6 +19,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 #include "tgfx/core/Font.h"
 #include "tgfx/core/GlyphRun.h"
@@ -86,6 +87,14 @@ class TextBlob {
   ~TextBlob();
 
   /**
+   * Returns the original text this TextBlob represents, in utf-8 encoding. Empty when the blob was
+   * built directly from glyph IDs or transforms, in which case the original text is unknown.
+   */
+  const std::string& actualText() const {
+    return text;
+  }
+
+  /**
    * Returns a conservative bounding box for the TextBlob that is guaranteed to contain all glyphs.
    * It may be larger than the actual bounds, but it is faster to compute.
    */
@@ -147,6 +156,7 @@ class TextBlob {
  private:
   size_t runCount = 0;
   mutable std::atomic<Rect*> bounds = {nullptr};
+  std::string text = {};
 
   explicit TextBlob(size_t runCount);
   TextBlob(size_t runCount, const Rect& bounds);

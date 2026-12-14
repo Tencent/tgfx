@@ -94,7 +94,7 @@ namespace {
 void SerializeHeader(PDFOffsetMap* offsetMap, const std::shared_ptr<WriteStream>& stream) {
   offsetMap->markStartOfDocument(stream);
   constexpr std::array<uint8_t, 4> TGFX_Mark = {'T' | 0x80, 'G' | 0x80, 'F' | 0x80, 'X' | 0x80};
-  stream->writeText("%PDF-1.4\n%");
+  stream->writeText("%PDF-1.7\n%");
   stream->write(TGFX_Mark.data(), TGFX_Mark.size());
   stream->writeText("\n");
   // The PDF specification recommends including random bytes (>128) in the header
