@@ -96,6 +96,14 @@ std::shared_ptr<Image> RasterizedImage::makeRasterized() const {
   return weakThis.lock();
 }
 
+PlacementPtr<FragmentProcessor> RasterizedImage::asDirectFragmentProcessor(
+    const FPArgs& args, const SamplingArgs& samplingArgs, const Matrix* uvMatrix) const {
+  if (!canEvaluateDirectly() || args.context == nullptr) {
+    return nullptr;
+  }
+  return FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+}
+
 float RasterizedImage::getCacheScale(float drawScale) const {
   // If the source has mipmaps, cache the texture at the original scale to stay consistent with the
   // mipmap branch in getTextureKey().

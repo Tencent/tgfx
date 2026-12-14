@@ -32,6 +32,23 @@ class RasterizedImage : public Image {
 
   RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source, bool deferToFilterContext);
 
+  /**
+   * Returns true when this image can be evaluated directly into a caller-owned target instead of
+   * materializing its own intermediate texture.
+   */
+  bool canEvaluateDirectly() const {
+    return deferToFilterContext && !hasMipmaps();
+  }
+
+  /**
+   * Exposes the deferred source so a bounded consumer can render it directly into its own target.
+   * The caller's drawRect and transform must describe the requested window. Returns nullptr when
+   * this image cannot be evaluated directly.
+   */
+  PlacementPtr<FragmentProcessor> asDirectFragmentProcessor(const FPArgs& args,
+                                                            const SamplingArgs& samplingArgs,
+                                                            const Matrix* uvMatrix) const;
+
   int width() const override {
     return source->width();
   }

@@ -1862,7 +1862,7 @@ TGFX_TEST(TextureImageFilterTest, DeferredNoiseWindowsMatchFullRasterization) {
   ASSERT_TRUE(sourceImage != nullptr);
   auto crop = Rect::MakeXYWH(96.0f, 56.0f, 96.0f, 80.0f);
   auto verify = [&](const char* name, const std::vector<std::shared_ptr<LayerFilter>>& filters,
-                    int maximumMaterializationCount) {
+                    int minimumMaterializationCount, int maximumMaterializationCount) {
     SCOPED_TRACE(name);
     auto filtered = ApplyLayerFilters(sourceImage, 1.0f, filters);
     ASSERT_TRUE(filtered != nullptr);
@@ -1871,7 +1871,7 @@ TGFX_TEST(TextureImageFilterTest, DeferredNoiseWindowsMatchFullRasterization) {
     FilterEvaluationContext filterContext = {};
     auto windowed = RenderFilterCrop(context, filtered, crop, &filterContext);
     ASSERT_FALSE(filterContext.hasError());
-    EXPECT_GE(filterContext.materializationCount(), 2);
+    EXPECT_GE(filterContext.materializationCount(), minimumMaterializationCount);
     EXPECT_LE(filterContext.materializationCount(), maximumMaterializationCount);
     for (const auto& bounds : filterContext.materializationBounds()) {
       EXPECT_LT(bounds.width(), static_cast<float>(sourceImage->width()));
@@ -1888,13 +1888,15 @@ TGFX_TEST(TextureImageFilterTest, DeferredNoiseWindowsMatchFullRasterization) {
   ASSERT_TRUE(noise != nullptr);
   auto texture = TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, true);
   ASSERT_TRUE(texture != nullptr);
-  verify("noise then texture clip", {noise, texture}, 3);
-  verify("texture then noise clip", {texture, noise}, 3);
+  // Texture consumes the deferred Noise directly into its own fixed-grid window at 1:1, including
+  // the clip-on alpha basis, so only that window is materialized.
+  verify("noise then texture clip", {noise, texture}, 1, 1);
+  verify("texture then noise clip", {texture, noise}, 1, 3);
 
   auto textureWithoutAlpha = TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, false);
   ASSERT_TRUE(textureWithoutAlpha != nullptr);
-  verify("noise then texture", {noise, textureWithoutAlpha}, 2);
-  verify("texture then noise", {textureWithoutAlpha, noise}, 2);
+  verify("noise then texture", {noise, textureWithoutAlpha}, 1, 1);
+  verify("texture then noise", {textureWithoutAlpha, noise}, 1, 2);
 }
 
 TGFX_TEST(TextureImageFilterTest, ChainedNoiseSharesRequestWindows) {

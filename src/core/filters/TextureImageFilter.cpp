@@ -27,6 +27,7 @@
 #include "core/images/FilterEvaluationContext.h"
 #include "core/images/FilterImage.h"
 #include "core/images/PictureImage.h"
+#include "core/images/RasterizedImage.h"
 #include "core/images/TextureImage.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
 #include "core/utils/Log.h"
@@ -557,6 +558,18 @@ bool IsPlanarYUVTexture(const std::shared_ptr<Image>& source) {
   return textureView != nullptr && textureView->isYUV();
 }
 
+// At 1:1 the fixed grid matches the deferred image's native grid, so the consumer can evaluate it
+// directly into its own target without an extra intermediate texture.
+RasterizedImage* GetDeferredRasterizedSource(const std::shared_ptr<Image>& source,
+                                             const TextureSourceWindow& window) {
+  if (source == nullptr || !FloatNearlyEqual(window.scale, 1.0f) ||
+      Types::Get(source.get()) != Types::ImageType::Rasterized) {
+    return nullptr;
+  }
+  auto rasterized = static_cast<RasterizedImage*>(source.get());
+  return rasterized->canEvaluateDirectly() ? rasterized : nullptr;
+}
+
 std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Image>& source,
                                                         const FPArgs& args,
                                                         const TextureSourceWindow& window,
@@ -583,34 +596,46 @@ std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Im
     return nullptr;
   }
   auto targetBounds = Rect::MakeWH(raster.target->width(), raster.target->height());
-  FPArgs sourceArgs(args.context, args.renderFlags, targetBounds, window.scale);
+  // Fill only the real source domain so the aligned grid margin stays transparent.
+  auto fillBounds = raster.sourceToTarget.mapRect(window.recordedRect);
+  fillBounds.roundOut();
+  if (!fillBounds.intersect(targetBounds)) {
+    return nullptr;
+  }
+  auto deferredSource = GetDeferredRasterizedSource(source, window);
+  FPArgs sourceArgs(args.context, args.renderFlags,
+                    deferredSource != nullptr ? fillBounds : targetBounds, window.scale);
   sourceArgs.filterContext = filterContext;
-  auto copySource = source;
-  auto textureLimit = args.context->gpu()->limits()->maxTextureDimension2D;
-  if (Types::Get(source.get()) == Types::ImageType::Filter && source->width() <= textureLimit &&
-      source->height() <= textureLimit) {
-    auto materialized = source->makeTextureImage(args.context);
-    if (materialized != nullptr) {
-      copySource = std::move(materialized);
+  PlacementPtr<FragmentProcessor> processor = nullptr;
+  if (deferredSource != nullptr) {
+    auto directSampling = SamplingArgs(TileMode::Clamp, TileMode::Clamp,
+                                       SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                                       SrcRectConstraint::Fast);
+    processor =
+        deferredSource->asDirectFragmentProcessor(sourceArgs, directSampling, &sourceMatrix);
+  } else {
+    auto copySource = source;
+    auto textureLimit = args.context->gpu()->limits()->maxTextureDimension2D;
+    if (Types::Get(source.get()) == Types::ImageType::Filter && source->width() <= textureLimit &&
+        source->height() <= textureLimit) {
+      auto materialized = source->makeTextureImage(args.context);
+      if (materialized != nullptr) {
+        copySource = std::move(materialized);
+      }
+    }
+    processor = FragmentProcessor::Make(copySource, sourceArgs, TileMode::Clamp, TileMode::Clamp,
+                                        copySampling, SrcRectConstraint::Fast, &sourceMatrix);
+    if (processor != nullptr && processor->numCoordTransforms() != 1) {
+      processor = nullptr;
     }
   }
-  auto processor = FragmentProcessor::Make(copySource, sourceArgs, TileMode::Clamp, TileMode::Clamp,
-                                           copySampling, SrcRectConstraint::Fast, &sourceMatrix);
-  if (processor == nullptr || processor->numCoordTransforms() != 1 ||
-      (filterContext != nullptr && filterContext->hasError())) {
+  if (processor == nullptr || (filterContext != nullptr && filterContext->hasError())) {
     LOGE("TextureImageFilter failed to create source copy processor type=%d inner=%d %dx%d",
          static_cast<int>(Types::Get(source.get())),
          Types::Get(source.get()) == Types::ImageType::Filter
              ? static_cast<int>(Types::Get(static_cast<FilterImage*>(source.get())->filter.get()))
              : -1,
          window.rasterWidth, window.rasterHeight);
-    return nullptr;
-  }
-  // Clamp supports planar YUV, while clearing outside this area preserves the transparent lattice
-  // margin that the source image does not contain.
-  auto fillBounds = raster.sourceToTarget.mapRect(window.recordedRect);
-  fillBounds.roundOut();
-  if (!fillBounds.intersect(targetBounds)) {
     return nullptr;
   }
   auto filled = args.context->drawingManager()->fillRTWithFP(raster.target, std::move(processor),
@@ -842,7 +867,20 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   PlacementPtr<FragmentProcessor> unshiftedSourceFragment = nullptr;
   PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
   if (params.preserveInputAlpha) {
-    unshiftedSourceFragment = makeOriginalSourceFragment();
+    if (GetDeferredRasterizedSource(source, window) != nullptr) {
+      // At 1:1 the fixed grid holds the exact source samples, so its real domain can serve both
+      // displaced reads and the original alpha basis without another intermediate texture.
+      auto samplingArgs = SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling, constraint);
+      samplingArgs.sampleArea = window.sourceToTarget.mapRect(window.recordedRect);
+      auto unshiftedMatrix = window.sourceToTarget;
+      if (uvMatrix != nullptr) {
+        unshiftedMatrix.preConcat(*uvMatrix);
+      }
+      unshiftedSourceFragment = TiledTextureEffect::Make(allocator, sourceProxy, samplingArgs,
+                                                         &unshiftedMatrix, source->isAlphaOnly());
+    } else {
+      unshiftedSourceFragment = makeOriginalSourceFragment();
+    }
     attenuatedSourceFragment = displacedSourceFragment->makeTextureSampler(allocator, samplingArgs);
     if (attenuatedSourceFragment == nullptr) {
       attenuatedSourceFragment = makeProxyFragment();
