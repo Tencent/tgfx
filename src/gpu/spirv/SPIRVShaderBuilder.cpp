@@ -200,8 +200,6 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
         imageTypeId = writer.NewId();
         writer.Inst(spirv::kOpTypeImage,
                     {imageTypeId, floatType, spirv::kImageDim2D, 0, 0, 0, 1, 0});
-        samplerTypeId = writer.NewId();
-        writer.Inst(spirv::kOpTypeSampler, {samplerTypeId});
         sampledImageTypeId = writer.NewId();
         writer.Inst(spirv::kOpTypeSampledImage, {sampledImageTypeId, imageTypeId});
       }
@@ -885,9 +883,9 @@ bool SPIRVShaderBuilder::DeclareLocals(const ProgramIR& program, std::string* er
     if (pointer == 0) {
       return false;
     }
-    writer.Sink(&writer.func);
     const auto variableId = writer.NewId();
-    writer.Inst(spirv::kOpVariable, {pointer, variableId, spirv::kStorageFunction});
+    entryVariables.push_back(
+        {(4u << 16) | spirv::kOpVariable, pointer, variableId, spirv::kStorageFunction});
     valueIds[value.id] = variableId;
   }
   return true;
@@ -1869,9 +1867,21 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
   writer.Inst(spirv::kOpFunctionEnd, {});
   auto mainFunction = std::move(writer.func);
   writer.func.clear();
-  // The staged call locals join the entry block here, newest first — the same order the per-call
-  // entry insertion used to leave them in — so the emitted module stays byte for byte what the
-  // shifting path produced.
+  // A local no instruction names is storage the module does not need. The scan marks every word
+  // the function carries, so a variable whose id happens to appear as a literal survives; it never
+  // drops one an instruction names.
+  std::vector<bool> named(writer.nextId, false);
+  for (const auto word : mainFunction) {
+    if (word < named.size()) {
+      named[word] = true;
+    }
+  }
+  entryVariables.erase(std::remove_if(entryVariables.begin(), entryVariables.end(),
+                                      [&named](const std::vector<uint32_t>& variable) {
+                                        return variable[2] >= named.size() || !named[variable[2]];
+                                      }),
+                       entryVariables.end());
+  // The remaining locals join the entry block here, newest first.
   if (!entryVariables.empty()) {
     size_t offset = 0;
     while (offset < mainFunction.size()) {

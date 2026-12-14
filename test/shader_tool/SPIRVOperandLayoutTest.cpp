@@ -16,6 +16,8 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <fstream>
+#include <regex>
 #include <string>
 #include <vector>
 #include "compile/SPIRVLibrary.h"
@@ -45,8 +47,59 @@ TEST(SPIRVOperandLayoutTest, AcceptsTheOpcodesAFrameAndAnOperatorEmit) {
   AppendInstruction(&words, 43, {1, 2, 0x3F800000u});  // OpConstant
   AppendInstruction(&words, 12, {1, 3, 4, 46, 5, 6});  // OpExtInst
   AppendInstruction(&words, 245, {1, 7, 8, 9});        // OpPhi: one (value, parent) pair
+  AppendInstruction(&words, 54, {1, 10, 0, 11});       // OpFunction
+  AppendInstruction(&words, 56, {});                   // OpFunctionEnd
   std::string error = {};
   EXPECT_TRUE(CheckLinkableModule(words, &error)) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsAModuleThatCarriesNoFunction) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 17, {1});  // OpCapability Shader
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("0 functions"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsAModuleThatCarriesTwoFunctions) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 54, {1, 2, 0, 3});  // OpFunction
+  AppendInstruction(&words, 56, {});            // OpFunctionEnd
+  AppendInstruction(&words, 54, {1, 4, 0, 3});  // OpFunction
+  AppendInstruction(&words, 56, {});            // OpFunctionEnd
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("2 functions"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsAModuleThatCarriesAnEntryPoint) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 15, {4, 1, 0x6E69616Du, 0x00000000u});  // OpEntryPoint Fragment "main"
+  AppendInstruction(&words, 54, {1, 2, 0, 3});                      // OpFunction
+  AppendInstruction(&words, 56, {});                                // OpFunctionEnd
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("entry point"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, AcceptsEveryOpcodeTheFrameEmittersMayProduce) {
+  // The generated table's accepted opcodes are hand-maintained; a new opcode in the writer's enum
+  // that nobody added there would only fail when a draw links it.
+  std::ifstream header(std::string(TGFX_SOURCE_DIR) + "/src/gpu/spirv/SPIRVWriter.h");
+  ASSERT_TRUE(header.is_open());
+  const std::regex opcode(R"(^\s+kOp\w+ = (\d+),)");
+  std::string line = {};
+  size_t checked = 0;
+  while (std::getline(header, line)) {
+    std::smatch match = {};
+    if (!std::regex_search(line, match, opcode)) {
+      continue;
+    }
+    const auto value = static_cast<uint32_t>(std::stoul(match[1].str()));
+    EXPECT_TRUE(spirv::IsSupportedOpcode(value)) << "opcode " << value << " is not accepted";
+    ++checked;
+  }
+  EXPECT_GT(checked, 60u);
 }
 
 TEST(SPIRVOperandLayoutTest, RejectsAnOpcodeTheLinkerDoesNotAccept) {

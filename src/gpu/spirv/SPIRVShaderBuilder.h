@@ -178,7 +178,6 @@ class SPIRVShaderBuilder {
   uint32_t boolTypeId = 0;
   std::unordered_map<uint32_t, uint32_t> boolVectorTypeIds = {};
   uint32_t imageTypeId = 0;
-  uint32_t samplerTypeId = 0;
   uint32_t sampledImageTypeId = 0;
   uint32_t uniformBlockTypeId = 0;
   uint32_t uniformBlockPointerId = 0;

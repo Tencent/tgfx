@@ -477,6 +477,7 @@ bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error)
     *error = "the module is too small to hold instructions";
     return false;
   }
+  size_t functions = 0;
   size_t offset = 5;
   while (offset < words.size()) {
     const auto wordCount = words[offset] >> 16;
@@ -490,7 +491,17 @@ bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error)
                ", which the runtime linker does not accept";
       return false;
     }
+    if (opcode == kOpFunction) {
+      ++functions;
+    } else if (opcode == kOpEntryPoint || opcode == kOpExecutionMode) {
+      *error = "the module carries an entry point, which a library module must not";
+      return false;
+    }
     offset += wordCount;
+  }
+  if (functions != 1) {
+    *error = "the module carries " + std::to_string(functions) + " functions, expected one";
+    return false;
   }
   return true;
 }

@@ -81,12 +81,12 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
                                                 std::string* error);
 
 /**
- * Fails when a module uses an opcode the runtime linker does not accept, so the bundle never
- * carries a module a draw would refuse. The accepted set is the generated table the tool and the
- * linker share.
+ * Fails when a module does not have the shape the runtime linker reads: every opcode must be one
+ * the generated table accepts, the module must carry exactly one function, and it must carry no
+ * entry point. The bundle then never ships a module a draw would refuse.
  * @param words  The module to check.
  * @param error  Receives the failure reason.
- * @return       True when every instruction's opcode is accepted and the module parses.
+ * @return       True when the module parses and has the shape a library module needs.
  */
 bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error);
 
