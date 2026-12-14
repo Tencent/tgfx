@@ -91,6 +91,12 @@ void AppendLocalDeclaration(std::string* out, const char* indent, const char* na
   out->append(initializer);
 }
 
+// The texture and its sampler state reach an operator as two parameters, spelled the way the shell
+// declares them.
+std::string SamplerArguments(const std::string& name) {
+  return name + ", " + name + "_sampler";
+}
+
 // The read is a method on the texture that takes the sampler state. The shell declares the pair
 // as the name and the name with _sampler, so the call derives the same two names.
 void AppendSample(std::string* out, const std::string& sampler, const std::string& coord) {
@@ -121,6 +127,7 @@ TextDialect MakeDialect() {
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::AfterName;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
+  dialect.samplerArguments = SamplerArguments;
   return dialect;
 }
 

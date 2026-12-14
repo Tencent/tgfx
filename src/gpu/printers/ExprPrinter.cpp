@@ -90,13 +90,13 @@ bool AppendName(const ProgramIR& program, const ValueNames& names, ValueID value
 /// The name a sampler is called through: one value in the IR, a texture and a sampler state in
 /// the languages that address them separately.
 bool AppendSamplerArgument(const ProgramIR& program, const ValueNames& names,
-                           ShaderLibraryLanguage language, ValueID sampler, std::string* out,
+                           const TextDialect& dialect, ValueID sampler, std::string* out,
                            std::string* error) {
   std::string name = {};
   if (!AppendName(program, names, sampler, &name, error)) {
     return false;
   }
-  out->append(SamplerCallArguments(language, name));
+  out->append(dialect.samplerArguments(name));
   return true;
 }
 
@@ -285,7 +285,7 @@ struct ExpressionPrinter {
       // The sampler pair follows the argument's kind; its printed text is never matched.
       if (argument < program.values.size() &&
           program.values[argument].kind == IRValueKind::Sampler) {
-        if (!AppendSamplerArgument(program, names, dialect.language, argument, out, error)) {
+        if (!AppendSamplerArgument(program, names, dialect, argument, out, error)) {
           return false;
         }
         continue;

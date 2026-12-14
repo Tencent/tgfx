@@ -159,6 +159,12 @@ struct TextDialect {
   void (*appendLocalDeclaration)(std::string* out, const char* indent, const char* name,
                                  SLType type, Precision precision,
                                  const char* initializer) = nullptr;
+  /// The call-site arguments one sampler value expands to when an operator takes it as a parameter:
+  /// GLSL keeps the single combined name while the languages that address the texture and the
+  /// sampler state as two separate resources spell the pair. The spellings match the ones the
+  /// stage declares the resource under, so this sits beside appendSample and the entry point's
+  /// parameter list.
+  std::string (*samplerArguments)(const std::string& name) = nullptr;
   /// Writes one texture read. The IR node carries the sampler and the coordinate, and each language
   /// spells its own builtin: GLSL and WGSL call a function that takes the sampler arguments and the
   /// coordinate, MSL and HLSL call a method on the texture that takes the sampler state and the

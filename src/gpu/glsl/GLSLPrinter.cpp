@@ -118,6 +118,12 @@ void AppendLocalDeclaration(std::string* out, const char* indent, const char* na
   out->append(initializer);
 }
 
+// GLSL combines the texture and its sampler state in one value, so an operator that takes a
+// sampler parameter receives it as the stage declared it and no pair follows.
+std::string SamplerArguments(const std::string& name) {
+  return name;
+}
+
 // GLSL combines the texture and its sampler state in one value, so the read names the sampler as
 // the stage declared it and takes no pair.
 void AppendSample(std::string* out, const std::string& sampler, const std::string& coord) {
@@ -142,6 +148,7 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::AfterName;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
+  dialect.samplerArguments = SamplerArguments;
   // GLSL is the one language here that spells a rectangle or an external sampler read.
   dialect.supportsRectOrExternalSampler = true;
   return dialect;

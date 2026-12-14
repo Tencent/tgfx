@@ -201,21 +201,4 @@ inline const char* CallSymbolName(ShaderLibraryLanguage language, const char* gl
   return glslSymbol;
 }
 
-/// The call-site arguments one sampler value expands to: GLSL keeps the single combined name
-/// while the languages that address the texture and the sampler state as two separate resources
-/// spell the pair. This serves an operator call that takes a sampler parameter; a plain texture
-/// read is the dialect's own spelling (TextDialect::appendSample).
-inline std::string SamplerCallArguments(ShaderLibraryLanguage language, const std::string& name) {
-  switch (language) {
-    case ShaderLibraryLanguage::WGSL:
-      return name + ", " + name + "_Sampler";
-    case ShaderLibraryLanguage::MSL:
-      return name + "_t, " + name + "_s";
-    case ShaderLibraryLanguage::HLSL:
-      return name + ", " + name + "_sampler";
-    default:
-      return name;
-  }
-}
-
 }  // namespace tgfx
