@@ -447,9 +447,6 @@ class ShaderCtx {
   /// Leaves the innermost open loop when the condition holds.
   void breakWhen(const Cond& condition) const;
 
-  /// The difference of two scalars, for a test that needs the negated operand.
-  Value<Float1> subtract(Value<Float1> left, Value<Float1> right) const;
-
   /// The destination copy an advanced blend reads. A draw whose mode needs none carries no handle,
   /// so hasDestination() answers first.
   bool hasDestination() const {

@@ -81,8 +81,8 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const bool edgeLightField = field == GlassUDFField::EdgeLight;
 
   // The source is emitted once per positive tent tap, so its own sampling, nested processors and
-  // input semantics apply unchanged. The loop runs to maxRadius and leaves early once the tap
-  // weight reaches zero, the retired text route's weight<=0 break.
+  // input semantics apply unchanged. The loop runs to maxRadius and leaves once the tap weight
+  // reaches zero, which the text route spelled as a weight<=0 break.
   const auto zero = ctx.constant(0.0f);
   const auto one = ctx.constant(1.0f);
   auto sum = ctx.namedLocal<Float1>("glassUDFTentSum", zero);
@@ -99,7 +99,7 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
         const auto sideValue = side.read();
         const auto tapValue =
             GlassUDFTentTapOp::Emit(ctx, radiusValue, pairValue, sideValue, index);
-        ctx.breakWhen(GreaterThanZero(ctx.subtract(zero, tapValue.x())));
+        ctx.breakWhen(LessEqual(tapValue.x(), zero));
         const auto sampleCoord = texCoord + stepValue * tapValue.y();
         const auto tempColor = emitChildAt(0, ctx, sampleCoord);
         total.assign(total.read() + tapValue.x());

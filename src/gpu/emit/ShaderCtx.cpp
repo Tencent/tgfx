@@ -280,18 +280,6 @@ void ShaderCtx::breakWhen(const Cond& condition) const {
   ir->CreateBreakWhen(condition.op_, condition.left_, condition.right_);
 }
 
-Value<Float1> ShaderCtx::subtract(Value<Float1> left, Value<Float1> right) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  if (!left.valid() || !right.valid()) {
-    ir->ReportMissing("subtract operand");
-    return {};
-  }
-  return Value<Float1>::Make(
-      ir, ir->CreateBinary(IRBinaryOp::Sub, ValueAccess::Id(left), ValueAccess::Id(right)));
-}
-
 Value<Float4> ShaderCtx::sampleDestination(Value<Float2> coord) const {
   if (ir == nullptr || !destinationSampler.isValid()) {
     if (ir != nullptr) {
