@@ -24,6 +24,9 @@
 #include "compile/GlslTypeTable.h"
 #include "compile/StageCompiler.h"
 #include "gpu/ShaderBindingContract.h"
+#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
+#include "spirv-tools/optimizer.hpp"
+#endif
 
 namespace tgfx {
 
@@ -439,6 +442,33 @@ std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, bool
   return out;
 }
 
+#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
+/// Optimizes one exported library module. The dummy entry point is already gone, so the inliner
+/// has nothing to inline into and the exported function survives the dead-function pass; the
+/// caller reflects its signature afterwards, which fails the build if that ever stops holding.
+std::vector<uint32_t> OptimizeLibraryModule(const std::vector<uint32_t>& words,
+                                            std::string* error) {
+  // An exported library module carries OpCapability Linkage, which a Vulkan target environment
+  // refuses. The runtime validates the linked result against Vulkan 1.0 instead, so the library
+  // module is optimized and validated as universal SPIR-V here.
+  spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_0);
+  std::string diagnostic = {};
+  optimizer.SetMessageConsumer(
+      [&diagnostic](spv_message_level_t, const char*, const spv_position_t&, const char* message) {
+        if (message != nullptr) {
+          diagnostic = message;
+        }
+      });
+  optimizer.RegisterPerformancePasses();
+  std::vector<uint32_t> optimized = {};
+  if (!optimizer.Run(words.data(), words.size(), &optimized) || optimized.empty()) {
+    *error = diagnostic.empty() ? "the exported module failed to optimize" : diagnostic;
+    return {};
+  }
+  return optimized;
+}
+#endif
+
 }  // namespace
 
 std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
@@ -473,7 +503,17 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
     *error = patchError;
     return {};
   }
+#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
+  std::string optimizeError;
+  auto optimized = OptimizeLibraryModule(patched, &optimizeError);
+  if (optimized.empty()) {
+    *error = optimizeError;
+    return {};
+  }
+  return optimized;
+#else
   return patched;
+#endif
 }
 
 std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t>& words,

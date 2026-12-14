@@ -102,6 +102,10 @@ if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
     # Defined exactly when the translation layer is linked; the tool's ShaderCompiler turns the
     # translation entry points into loud failures otherwise.
     target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)
+    # The SPIR-V section optimizes its exported modules. The optimizer travels inside the shaderc
+    # archive the tool already links, so only its headers are needed here.
+    target_include_directories(shader_build_tool_core SYSTEM PRIVATE
+            "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools/include")
 endif ()
 if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
     target_include_directories(shader_build_tool_core SYSTEM PRIVATE
