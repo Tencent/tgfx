@@ -19,7 +19,6 @@
 #pragma once
 
 #include <deque>
-#include <tuple>
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/Layer.h"
 
@@ -507,8 +506,8 @@ class DisplayList {
                                   float zoomScale, double budgetSeconds, std::vector<bool>* drawn);
 
   /**
-   * Leaves the tasks the budget did not reach to a later frame: a patch is kept in deferredPatches,
-   * and a task filling new tiles gives them back to the pool so a later frame draws the cells again.
+   * Leaves the tasks the budget did not reach to a later frame. Their tiles stay in the pool: a
+   * patch keeps the content it already holds, and a new tile is rasterized by a later frame.
    */
   void deferTileTasks(const std::vector<DrawTask>& tileTasks, const std::vector<bool>& drawn);
 

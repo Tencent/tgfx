@@ -29,7 +29,6 @@
 #include "core/utils/MathExtra.h"
 #include "core/utils/TileSortCompareFunc.h"
 #include "gpu/DrawingManager.h"
-#include "gpu/tasks/RenderTask.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/BackgroundSource.h"
@@ -1115,17 +1114,9 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
       continue;
     }
     const auto& task = tileTasks[i];
-    if (!task.coversTiles()) {
-      // A patch keeps its tiles: they already hold content, so the cell shows it until the patch is
-      // drawn.
-      for (const auto& tile : task.getTiles()) {
-        deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
-      }
-      continue;
-    }
-    // A new tile holds nothing to show yet, so its cell falls back to whatever coarser level is
-    // still cached. The tile stays in the pool and is rasterized by a later frame: erasing it would
-    // have the same cell picked again on the next frame and cut by the budget again.
+    // The tiles stay in the pool. A patch keeps the content it already holds, so the cell shows it
+    // until the patch is drawn, and erasing a new tile would have the same cell picked again on the
+    // next frame and cut by the budget again.
     for (const auto& tile : task.getTiles()) {
       deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
     }
@@ -1526,9 +1517,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       if (_maxTilesRefinedPerFrame > 0) {
         hasZoomBlurTiles = true;
       }
-      // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
-      // keeps what covers them under the ones it skips: the tile of an earlier scale, or the
-      // background where there is none.
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
@@ -1543,7 +1531,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
       // leaves the ones it skips with the tile of an earlier scale, or with the background where
       // there is none.
-      if (!uncoveredRects.empty()) {
+      if (!uncoveredRects.empty() && !coverages.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
         if (_tileUpdateMode == TileUpdateMode::Fast) {
@@ -1746,6 +1734,10 @@ size_t DisplayList::rasterizeTreeTiles(const Surface* surface,
       continue;
     }
     coverage->tileAt(cell.first, cell.second) = existing;
+    if (existing->rasterized) {
+      // A task already owns this tile this frame, so rasterizing it again would only redraw it.
+      continue;
+    }
     existing->rasterized = true;
     DrawTask task(existing, _tileSize, coverage->rasterScale);
     tileTasks->push_back(std::move(task));
