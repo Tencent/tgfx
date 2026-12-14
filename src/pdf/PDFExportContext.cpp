@@ -691,6 +691,9 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
         // Not yet specified font or need to switch font.
         font = pdfStrike->getFontResource(glyphID);
         DEBUG_ASSERT(font);
+        if (emptyType3CharProcs) {
+          font->setMetricOnlyType3(true);
+        }
         // Type3 glyphs are normalized to one em, so Tf stays at 1 and the text matrix carries the
         // run's font size; other fonts keep the size in Tf.
         float fontSize = textSize;

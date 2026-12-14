@@ -585,18 +585,17 @@ TGFX_TEST(PDFExportTest, TextActualTextEmptyCharProcs) {
                              "/Widths [1.000000 1.000000 0.539000 0.539000 0.539000 0.539000 "
                              "0.539000 0.539000]"),
             2u);
-  EXPECT_EQ(CountOccurrences(
-                pdf,
-                "8 beginbfchar\n"
-                "<00> <8BD5>\n"
-                "<01> <6D4B>\n"
-                "<02> <0036>\n"
-                "<03> <0035>\n"
-                "<04> <0034>\n"
-                "<05> <0033>\n"
-                "<06> <0032>\n"
-                "<07> <0031>\n"
-                "endbfchar"),
+  EXPECT_EQ(CountOccurrences(pdf,
+                             "8 beginbfchar\n"
+                             "<00> <8BD5>\n"
+                             "<01> <6D4B>\n"
+                             "<02> <0036>\n"
+                             "<03> <0035>\n"
+                             "<04> <0034>\n"
+                             "<05> <0033>\n"
+                             "<06> <0032>\n"
+                             "<07> <0031>\n"
+                             "endbfchar"),
             2u);
 }
 
@@ -2053,14 +2052,12 @@ TGFX_TEST_PRIVATE(PDFExportTest, PDFStreamOutFallsBackWhenCompressionDoesNotSave
       const size_t minimumSavings = std::strlen("/Filter_/FlateDecode_");
       EXPECT_LT(minimumSavings, input.size());
 
-      auto compressed = MemoryWriteStream::Make();
-      DeflateWriteStream deflateStream(compressed.get(),
-                                       static_cast<int>(PDFMetadata::CompressionLevel::Default));
-      deflateStream.write(input.data(), input.size());
-      deflateStream.finalize();
+      auto compressed = MemoryWriteStream::Make(); DeflateWriteStream deflateStream(
+          compressed.get(), static_cast<int>(PDFMetadata::CompressionLevel::Default));
+      deflateStream.write(input.data(), input.size()); deflateStream.finalize();
       EXPECT_LE(input.size(), compressed->bytesWritten() + minimumSavings)
-          << "Input must be rejected after compression is attempted; compressed="
-          << compressed->bytesWritten();
+      << "Input must be rejected after compression is attempted; compressed="
+      << compressed->bytesWritten();
 
       auto emitted = RunPDFStreamOut(input, PDFMetadata::CompressionLevel::Default,
                                      PDFSteamCompressionEnabled::Yes);

@@ -498,9 +498,21 @@ void PDFFont::emitSubsetType3(PDFDocumentImpl* doc) const {
                                  glyphBBox.right / emSize, -glyphBBox.top / emSize);
 
     auto content = MemoryWriteStream::Make();
-    // CharProcs only declare glyph metrics; the visible shapes are drawn as vector paths in the
-    // page stream so viewers hit-test selection against this text layer alone.
     SetGlyphWidthAndBoundingBox(glyphWidth, emBBox, content);
+    if (!_metricOnlyType3) {
+      Path glyphPath;
+      if (!typeface->hasColor() && scaleContext->generatePath(glyphID, false, false, &glyphPath)) {
+        if (glyphPath.isInverseFillType()) {
+          LOGE(
+              "PDF Type3: inverse-filled glyphs require a finite clipping region; skipping "
+              "outline.");
+        } else {
+          glyphPath.transform(Matrix::MakeScale(1.f / emSize, -1.f / emSize));
+          PDFUtils::EmitPath(glyphPath, true, content);
+          PDFUtils::PaintPath(glyphPath.getFillType(), content);
+        }
+      }
+    }
 
     auto stream = Stream::MakeFromData(content->readData());
     charProcs->insertRef(std::move(characterName), PDFStreamOut(nullptr, std::move(stream), doc));

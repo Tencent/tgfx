@@ -124,6 +124,10 @@ class PDFFont {
     _glyphUsage.set(glyph);
   }
 
+  void setMetricOnlyType3(bool metricOnly) {
+    _metricOnlyType3 = metricOnly;
+  }
+
   // Binds a Type3 PDF font encoding code to a Unicode scalar. Returns false for invalid scalars
   // or when the code already holds a different mapping.
   bool setActualUnicode(GlyphID encodedGlyph, Unichar unicode);
@@ -186,6 +190,7 @@ class PDFFont {
   PDFIndirectReference _indirectReference;
   AdvancedTypefaceInfo::FontType fontType;
   std::unordered_map<GlyphID, Unichar> actualUnicodeMap = {};
+  bool _metricOnlyType3 = false;
 
   PDFFont(const PDFStrike*, GlyphID firstGlyphID, GlyphID lastGlyphID,
           AdvancedTypefaceInfo::FontType fontType, PDFIndirectReference indirectReference);
