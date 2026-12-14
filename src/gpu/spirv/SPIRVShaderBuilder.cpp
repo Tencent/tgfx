@@ -1766,7 +1766,7 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
     Fail(error, "the operator bundle carries no SPIR-V image for this operator");
     return 0;
   }
-  importedModules.emplace_back(artifact.spirv, artifact.spirv + artifact.spirvCount);
+  importedModules.push_back({artifact.spirv, artifact.spirvCount});
 
   ImportedFunction imported = {};
   imported.symbol = desc.glslSymbol;
@@ -1914,23 +1914,15 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
 
   std::vector<uint32_t> out = {};
   writer.Finish(&out);
-#if defined(TGFX_USE_VULKAN)
   if (!importedModules.empty()) {
-    std::vector<std::vector<uint32_t>> modules = {out};
-    modules.insert(modules.end(), importedModules.begin(), importedModules.end());
     std::vector<uint32_t> linked = {};
     std::string linkError = {};
-    if (!LinkChainSPIRV(modules, &linked, &linkError)) {
+    if (!LinkSPIRVModules({out.data(), out.size()}, importedModules, &linked, &linkError)) {
       Fail(error, linkError);
       return {};
     }
     out = std::move(linked);
-  } else if (!ValidateSPIRVModule(out, error)) {
-    // The link-free route validates here: LinkChainSPIRV checks its own result, so this is the
-    // only path that would otherwise hand an unchecked module to the pipeline.
-    return {};
   }
-#endif
   finished = true;
   return out;
 }

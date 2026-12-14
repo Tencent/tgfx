@@ -24,6 +24,7 @@
 #include "compile/GlslTypeTable.h"
 #include "compile/StageCompiler.h"
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/spirv/SPIRVOperandLayout.h"
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 #include "spirv-tools/optimizer.hpp"
 #endif
@@ -471,6 +472,29 @@ std::vector<uint32_t> OptimizeLibraryModule(const std::vector<uint32_t>& words,
 
 }  // namespace
 
+bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error) {
+  if (words.size() <= 5 || words[0] != kSpirvMagicNumber) {
+    *error = "the module is too small to hold instructions";
+    return false;
+  }
+  size_t offset = 5;
+  while (offset < words.size()) {
+    const auto wordCount = words[offset] >> 16;
+    const auto opcode = words[offset] & 0xFFFFu;
+    if (wordCount == 0 || offset + wordCount > words.size()) {
+      *error = "the module's instructions do not parse";
+      return false;
+    }
+    if (!spirv::IsSupportedOpcode(opcode)) {
+      *error = "the module uses opcode " + std::to_string(opcode) +
+               ", which the runtime linker does not accept";
+      return false;
+    }
+    offset += wordCount;
+  }
+  return true;
+}
+
 std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
                                                 const std::string& wrapperSource,
                                                 const char* functionName, const char* shaderName,
@@ -498,22 +522,25 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
     return {};
   }
   std::string patchError;
-  auto patched = ExportSPIRVFunctionForLinking(withoutDummy, functionName, &patchError);
-  if (patched.empty()) {
+  auto module = ExportSPIRVFunctionForLinking(withoutDummy, functionName, &patchError);
+  if (module.empty()) {
     *error = patchError;
     return {};
   }
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
   std::string optimizeError;
-  auto optimized = OptimizeLibraryModule(patched, &optimizeError);
-  if (optimized.empty()) {
+  module = OptimizeLibraryModule(module, &optimizeError);
+  if (module.empty()) {
     *error = optimizeError;
     return {};
   }
-  return optimized;
-#else
-  return patched;
 #endif
+  std::string checkError;
+  if (!CheckLinkableModule(module, &checkError)) {
+    *error = checkError;
+    return {};
+  }
+  return module;
 }
 
 std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t>& words,

@@ -81,6 +81,16 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
                                                 std::string* error);
 
 /**
+ * Fails when a module uses an opcode the runtime linker does not accept, so the bundle never
+ * carries a module a draw would refuse. The accepted set is the generated table the tool and the
+ * linker share.
+ * @param words  The module to check.
+ * @param error  Receives the failure reason.
+ * @return       True when every instruction's opcode is accepted and the module parses.
+ */
+bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error);
+
+/**
  * Reflects one exported function's compiled parameter types, in call order, in the operator
  * table's vocabulary. The build compares the result with the table row, so a signature drift
  * between the GLSL source and the table fails the build instead of the runtime link.

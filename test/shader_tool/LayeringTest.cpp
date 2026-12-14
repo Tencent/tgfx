@@ -123,6 +123,7 @@ const std::set<std::string>& AllowedRuntimeHeaders() {
       // contract layer
       "gpu/shaders/contract/ShaderLibraryBundleFormat.h",
       "gpu/ShaderBindingContract.h",
+      "gpu/spirv/SPIRVOperandLayout.h",
       // declaration layer
       // the shader type vocabulary the generated glue spells
       "gpu/SLType.h",
@@ -137,6 +138,10 @@ const std::vector<std::string>& ContractHeaders() {
       // The binding and naming constants the tool and the runtime share; it lives at the src/gpu
       // top level because it survives the contract directory's retirement.
       "gpu/ShaderBindingContract.h",
+      // The SPIR-V operand layouts: the tool checks every operator module against the opcodes a
+      // linker accepts, and the linker reads the layouts to remap ids. It is generated from the
+      // SPIR-V grammar, so it is constants and pure functions and nothing else.
+      "gpu/spirv/SPIRVOperandLayout.h",
   };
   return headers;
 }

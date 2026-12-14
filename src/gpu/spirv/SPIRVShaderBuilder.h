@@ -24,6 +24,7 @@
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/operators/OperatorBundle.h"
+#include "gpu/spirv/SPIRVLinker.h"
 #include "gpu/spirv/SPIRVWriter.h"
 
 namespace tgfx {
@@ -197,7 +198,9 @@ class SPIRVShaderBuilder {
   /// and appended to the entry block once at Finish: inserting each one per call shifted the
   /// whole function body once per parameter.
   std::vector<std::vector<uint32_t>> entryVariables = {};
-  std::vector<std::vector<uint32_t>> importedModules = {};
+  /// The operator modules the frame imports, borrowed from the bundle: the linker reads them where
+  /// they are, so a program build never copies a module.
+  std::vector<SPIRVModuleView> importedModules = {};
   const OperatorBundle* operatorBundle = nullptr;
   bool begun = false;
 
