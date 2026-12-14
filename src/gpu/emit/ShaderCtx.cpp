@@ -104,30 +104,13 @@ Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
   return Value<Float2>::Make(ir, ir->CreateSwizzle(value, "xy"));
 }
 
-ShaderCtx::SamplerKind ShaderCtx::samplerKind(SamplerHandle handle) const {
-  if (ir == nullptr || programBuilder == nullptr) {
-    return SamplerKind::Texture2D;
-  }
-  const auto id = programBuilder->samplerValue(handle);
-  if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
-    return SamplerKind::Texture2D;
-  }
-  switch (ir->IR().values[id].type) {
-    case SLType::Texture2DRectSampler:
-      return SamplerKind::TextureRect;
-    case SLType::TextureExternalSampler:
-      return SamplerKind::TextureExternal;
-    default:
-      return SamplerKind::Texture2D;
-  }
-}
-
-Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord,
-                                    const Swizzle& swizzle) const {
+Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord, const Swizzle& swizzle,
+                                    const char* name) const {
   if (ir == nullptr) {
     return {};
   }
-  const auto sample = ir->CreateTextureSample(sampler, ValueAccess::Id(coord), "");
+  const auto sample =
+      ir->CreateTextureSample(sampler, ValueAccess::Id(coord), name != nullptr ? name : "");
   if (sample == INVALID_VALUE_ID) {
     return {};
   }
@@ -159,7 +142,7 @@ Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
   return Value<Texture2D>::Make(ir, id);
 }
 
-Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord) const {
+Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord, const char* name) const {
   if (ir == nullptr || programBuilder == nullptr) {
     if (ir != nullptr) {
       ir->ReportMissing("sampler value");
@@ -176,7 +159,7 @@ Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord) const
   // to state.
   const auto swizzle =
       programBuilder != nullptr ? programBuilder->samplerSwizzle(handle) : Swizzle::RGBA();
-  return ReadSample(id, coord, swizzle);
+  return ReadSample(id, coord, swizzle, name);
 }
 
 ValueID ShaderCtx::samplerValueOf(SamplerHandle handle) const {

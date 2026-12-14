@@ -32,8 +32,8 @@
 namespace tgfx {
 
 bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* wgslByName,
-                      std::set<std::string>* skipped, std::string* support, std::string* error) {
+                      std::map<std::string, std::string>* wgslByName, std::string* support,
+                      std::string* error) {
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
@@ -41,10 +41,6 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
   std::set<std::string> supportSeen = {};
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
-    if (TakesOpenGLOnlySampler(entry)) {
-      skipped->insert(entry.name);
-      continue;
-    }
     std::set<std::string> done = {};
     std::vector<const CatalogEntry*> ordered = {};
     if (!CollectDependencyOrder(entries, entry, &done, &ordered, error)) {
@@ -120,9 +116,6 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     }
   }
   for (const auto& name : catalogNames) {
-    if (skipped->count(name) != 0) {
-      continue;
-    }
     if (wgslByName->find(name) == wgslByName->end()) {
       *error = "WGSL section: '" + name + "' was never translated";
       return false;

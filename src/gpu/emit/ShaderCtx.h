@@ -279,11 +279,6 @@ class ShaderCtx {
     return Value<Tag>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(source), spelling));
   }
 
-  /// The kind of sampler a handle's registered type names. A blend that picks one operator body per
-  /// sampler kind asks here instead of comparing an IR enum.
-  enum class SamplerKind { Texture2D, TextureRect, TextureExternal };
-  SamplerKind samplerKind(SamplerHandle handle) const;
-
   /// One sampler the stage declared, typed as its texture format needs. The tag states the sampler
   /// type, so a call site that samples a rect or an external texture says so in one place.
   template <typename Tag>
@@ -308,7 +303,9 @@ class ShaderCtx {
   /// sampler's channel selection applied. A processor that samples one texture at several
   /// coordinates names the handle once. The read follows the sampler's registered type, so one call
   /// serves every texture format.
-  Value<Float4> sample(SamplerHandle handle, Value<Float2> coord) const;
+  /// A name, when given, is the local the read lands in, so the shader spells the texel under it
+  /// instead of a generated name.
+  Value<Float4> sample(SamplerHandle handle, Value<Float2> coord, const char* name = nullptr) const;
 
   /// A runtime for loop over the statements the body pushes. The shader runs them once per
   /// iteration with the counter bound to the body's argument. The body is a callable, so its own
@@ -585,7 +582,8 @@ class ShaderCtx {
 
   /// One sample node with the channel selection a format needs applied over it. An identity swizzle
   /// adds no node, so a format that needs no selection reads unchanged.
-  Value<Float4> ReadSample(ValueID sampler, Value<Float2> coord, const Swizzle& swizzle) const;
+  Value<Float4> ReadSample(ValueID sampler, Value<Float2> coord, const Swizzle& swizzle,
+                           const char* name) const;
 
   /// A child's own coordinate slice, or null when the child or the index is out of range.
   const CoordValue* ChildCoords(size_t childIndex, size_t* count) const;

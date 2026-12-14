@@ -93,34 +93,20 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
       EXPECT_NE(param.type, SLType::TextureExternalSampler);
     }
   }
-  // The seam blend is one operator per axis combination: both axes take the two errors, a single
-  // axis takes only its own.
+  // The seam blend with both axes wrapping takes the color, the three taps its caller read and
+  // the two errors. It carries no sampler, so one body serves a 2D, a rectangle and an external
+  // texture; a single wrapping axis needs only the two-tap blend.
   const auto* blendBoth = FindOperator(OperatorID::TiledRepeatBlendBoth);
   ASSERT_NE(blendBoth, nullptr);
   EXPECT_EQ(blendBoth->returnType, SLType::Float4);
   ASSERT_EQ(blendBoth->params.size(), 6u);
-  EXPECT_EQ(blendBoth->params[0].type, SLType::Texture2DSampler);
-  EXPECT_EQ(blendBoth->params[1].type, SLType::Float4);
-  const auto* blendX = FindOperator(OperatorID::TiledRepeatBlendX);
-  ASSERT_NE(blendX, nullptr);
-  ASSERT_EQ(blendX->params.size(), 5u);
-  EXPECT_EQ(blendX->params[0].type, SLType::Texture2DSampler);
-  const auto* blendY = FindOperator(OperatorID::TiledRepeatBlendY);
-  ASSERT_NE(blendY, nullptr);
-  ASSERT_EQ(blendY->params.size(), 5u);
-  EXPECT_EQ(blendY->params[0].type, SLType::Texture2DSampler);
-  // The seam blend is the one tiled step with a body per sampler type: OpenGL ES reads an
-  // external (camera or video) texture through its own variant.
-  const auto* external = FindOperator(OperatorID::TiledRepeatBlendExternalBoth);
-  ASSERT_NE(external, nullptr);
-  ASSERT_EQ(external->params.size(), 6u);
-  EXPECT_EQ(external->params[0].type, SLType::TextureExternalSampler);
-  EXPECT_EQ(external->returnType, SLType::Float4);
-  const auto* rect = FindOperator(OperatorID::TiledRepeatBlendRectBoth);
-  ASSERT_NE(rect, nullptr);
-  ASSERT_EQ(rect->params.size(), 6u);
-  EXPECT_EQ(rect->params[0].type, SLType::Texture2DRectSampler);
-  EXPECT_EQ(rect->returnType, SLType::Float4);
+  for (const auto& param : blendBoth->params) {
+    EXPECT_NE(param.type, SLType::Texture2DSampler);
+    EXPECT_NE(param.type, SLType::Texture2DRectSampler);
+    EXPECT_NE(param.type, SLType::TextureExternalSampler);
+  }
+  EXPECT_EQ(blendBoth->params[0].type, SLType::Float4);
+  EXPECT_EQ(blendBoth->params[4].type, SLType::Float);
 }
 
 TEST(OperatorManifestTest, RejectsUnknownOperators) {

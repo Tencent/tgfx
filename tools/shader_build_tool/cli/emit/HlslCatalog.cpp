@@ -30,8 +30,8 @@
 namespace tgfx {
 
 bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* hlslByName,
-                      std::set<std::string>* skipped, std::string* support, std::string* error) {
+                      std::map<std::string, std::string>* hlslByName, std::string* support,
+                      std::string* error) {
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
@@ -39,10 +39,6 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
   std::set<std::string> supportSeen = {};
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
-    if (TakesOpenGLOnlySampler(entry)) {
-      skipped->insert(entry.name);
-      continue;
-    }
     std::set<std::string> done = {};
     std::vector<const CatalogEntry*> ordered = {};
     if (!CollectDependencyOrder(entries, entry, &done, &ordered, error)) {
@@ -95,9 +91,6 @@ bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     }
   }
   for (const auto& name : catalogNames) {
-    if (skipped->count(name) != 0) {
-      continue;
-    }
     if (hlslByName->find(name) == hlslByName->end()) {
       *error = "HLSL section: '" + name + "' was never translated";
       return false;

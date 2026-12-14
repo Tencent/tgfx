@@ -333,12 +333,12 @@ ValueID ProgramIRBuilder::AddExpr(IRExpr expr, const std::string& debugName) {
   return result;
 }
 
-ValueID ProgramIRBuilder::Anchor(ValueID expression) {
+ValueID ProgramIRBuilder::Anchor(ValueID expression, const std::string& name) {
   if (Failed() || expression == INVALID_VALUE_ID) {
     return expression;
   }
   const auto& source = ir.values[expression];
-  const auto anchored = CreateValue(source.type, source.precision, IRValueKind::Local);
+  const auto anchored = CreateValue(source.type, source.precision, IRValueKind::Local, name);
   if (anchored == INVALID_VALUE_ID) {
     return INVALID_VALUE_ID;
   }
@@ -513,8 +513,11 @@ ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinat
     MarkFailed(std::move(error));
     return INVALID_VALUE_ID;
   }
+  // The name lands on the local the read is anchored into, which is the value every later
+  // reference spells; the expression behind it expands nowhere.
   return Anchor(
-      AddExpr(IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type}), debugName));
+      AddExpr(IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type}), debugName),
+      debugName);
 }
 
 ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {

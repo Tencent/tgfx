@@ -682,64 +682,61 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
         color = TiledBlend2Op::Emit(ctx, base, TiledTap(ctx, sampler, tapY), weightY);
       }
       // The seam blend and the linear border read the clamp overshoot.
-      const auto errX = axisX.x() - clampedXValue;
-      const auto errY = axisY.x() - clampedYValue;
-      // The seam blend samples on a runtime condition: the overshoot the clamp threw away decides
-      // whether the neighbouring texel is fetched at all, so this step keeps its sampling in the
-      // open instead of folding it into a shared helper.
+      const auto errX = ctx.namedLocal<Float1>("errX", axisX.x() - clampedXValue).handle();
+      const auto errY = ctx.namedLocal<Float1>("errY", axisY.x() - clampedYValue).handle();
+      // The seam blend samples on a runtime condition where the backend allows it: the overshoot
+      // the clamp threw away decides whether the neighbouring texel is fetched at all. A backend
+      // that needs uniform control flow fetches ahead of the branch instead, so only the mix is
+      // conditional there. Every fetch goes through the IR sample node, which reads a 2D, a
+      // rectangle or an external texture from the sampler value's own type, so the blend names no
+      // sampler type and one body serves them all. The locals carry the text route's names, so the
+      // shader reads the same.
       if (repeatX || repeatY) {
         const auto zero = ctx.constant(0.0f);
         const auto repeatCoordX =
-            repeatX
-                ? TiledRepeatCoordOp::Emit(ctx, errX, Component(clamp, "x"), Component(clamp, "z"))
-                : zero;
+            repeatX ? ctx.namedLocal<Float1>("repeatCoordX", TiledRepeatCoordOp::Emit(
+                                                                 ctx, errX, Component(clamp, "x"),
+                                                                 Component(clamp, "z")))
+                          .handle()
+                    : zero;
         const auto repeatCoordY =
-            repeatY
-                ? TiledRepeatCoordOp::Emit(ctx, errY, Component(clamp, "y"), Component(clamp, "w"))
-                : zero;
-        const auto repeatCoord = ScaledByDimensions(
-            ctx.construct<Float2>(repeatCoordX, repeatCoordY), dimensions, hasDimensions);
-        // The seam blend is the one tiled step that keeps its sampler, so it is also the one
-        // step that picks a body per sampler type. Every other step is type-neutral and the taps
-        // above went through the IR sample node. The sampler tag follows the runtime type, so
-        // this one place still wraps the raw sampler id. The text route decides the two axes with
-        // independent C++ ifs, so each combination is its own operator and no flag reaches the
-        // shader; the uniform-control-flow branch lives in the operator source and the build
-        // resolves it per language.
-        switch (ctx.samplerKind(sampler)) {
-          case ShaderCtx::SamplerKind::TextureRect: {
-            const auto rectSampler = ctx.sampler<Texture2DRect>(0);
-            color = repeatX
-                        ? (repeatY ? TiledRepeatBlendRectBothOp::Emit(
-                                         ctx, rectSampler, color, scaled, repeatCoord, errX, errY)
-                                   : TiledRepeatBlendRectXOp::Emit(ctx, rectSampler, color, scaled,
-                                                                   repeatCoord, errX))
-                        : TiledRepeatBlendRectYOp::Emit(ctx, rectSampler, color, scaled,
-                                                        repeatCoord, errY);
-            break;
+            repeatY ? ctx.namedLocal<Float1>("repeatCoordY", TiledRepeatCoordOp::Emit(
+                                                                 ctx, errY, Component(clamp, "y"),
+                                                                 Component(clamp, "w")))
+                          .handle()
+                    : zero;
+        // A tap lands in a local of its own name, so the shader declares it on the read.
+        const auto readAt = [&](const char* name, Value<Float1> x, Value<Float1> y) {
+          const auto coord =
+              ScaledByDimensions(ctx.construct<Float2>(x, y), dimensions, hasDimensions);
+          return ctx.sample(sampler, coord, name);
+        };
+        if (repeatX && repeatY) {
+          color = TiledRepeatBlendBothOp::Emit(
+              ctx, color, readAt("repeatReadX", repeatCoordX, clampedYValue),
+              readAt("repeatReadY", clampedXValue, repeatCoordY),
+              readAt("repeatReadXY", repeatCoordX, repeatCoordY), errX, errY);
+        } else {
+          // One axis wraps. The branch writes the color and the steps after it read it, so the
+          // color lives in a local that spans the branch.
+          const bool alongX = repeatX;
+          const auto err = alongX ? errX : errY;
+          const auto readX = alongX ? repeatCoordX : clampedXValue;
+          const auto readY = alongX ? clampedYValue : repeatCoordY;
+          const auto readName = alongX ? "repeatReadX" : "repeatReadY";
+          auto textureColor = ctx.namedLocal<Float4>("textureColor", color);
+          if (ctx.requiresUniformControlFlow()) {
+            const auto read = readAt(readName, readX, readY);
+            ctx.ifNotEqual(err, zero, [&] {
+              textureColor.assign(TiledBlend2Op::Emit(ctx, textureColor.handle(), read, err));
+            });
+          } else {
+            ctx.ifNotEqual(err, zero, [&] {
+              textureColor.assign(TiledBlend2Op::Emit(ctx, textureColor.handle(),
+                                                      readAt(readName, readX, readY), err));
+            });
           }
-          case ShaderCtx::SamplerKind::TextureExternal: {
-            const auto externalSampler = ctx.sampler<TextureExternal>(0);
-            color =
-                repeatX
-                    ? (repeatY ? TiledRepeatBlendExternalBothOp::Emit(
-                                     ctx, externalSampler, color, scaled, repeatCoord, errX, errY)
-                               : TiledRepeatBlendExternalXOp::Emit(ctx, externalSampler, color,
-                                                                   scaled, repeatCoord, errX))
-                    : TiledRepeatBlendExternalYOp::Emit(ctx, externalSampler, color, scaled,
-                                                        repeatCoord, errY);
-            break;
-          }
-          default: {
-            const auto sampler2D = ctx.sampler<Texture2D>(0);
-            color = repeatX ? (repeatY ? TiledRepeatBlendBothOp::Emit(ctx, sampler2D, color, scaled,
-                                                                      repeatCoord, errX, errY)
-                                       : TiledRepeatBlendXOp::Emit(ctx, sampler2D, color, scaled,
-                                                                   repeatCoord, errX))
-                            : TiledRepeatBlendYOp::Emit(ctx, sampler2D, color, scaled, repeatCoord,
-                                                        errY);
-            break;
-          }
+          color = textureColor.handle();
         }
       }
       if (borderLinearX && borderLinearY) {

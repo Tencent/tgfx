@@ -32,21 +32,6 @@ std::string RequiresOf(const CatalogEntry& entry) {
   return requires;
 }
 
-bool TakesOpenGLOnlySampler(const CatalogEntry& entry) {
-  const auto nameAt = entry.source.find(entry.name + "(");
-  if (nameAt == std::string::npos) {
-    return false;
-  }
-  const auto open = entry.source.find('(', nameAt);
-  const auto close = entry.source.find(')', open);
-  if (open == std::string::npos || close == std::string::npos) {
-    return false;
-  }
-  const auto params = entry.source.substr(open + 1, close - open - 1);
-  return params.find("sampler2DRect") != std::string::npos ||
-         params.find("samplerExternalOES") != std::string::npos;
-}
-
 bool CollectDependencyOrder(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry,
                             std::set<std::string>* done, std::vector<const CatalogEntry*>* ordered,
                             std::string* error) {

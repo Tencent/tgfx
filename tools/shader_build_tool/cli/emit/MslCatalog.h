@@ -36,8 +36,8 @@ class StageCompiler;
 /// (the GLSL mod() is the one that occurs): a function whose translation produced one cannot
 /// compile without it, so helperUsers names those functions and the bundle records the dependency.
 bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                     std::map<std::string, std::string>* mslByName, std::set<std::string>* skipped,
-                     std::string* arraySupport, std::string* helperSupport,
-                     std::set<std::string>* helperUsers, std::string* error);
+                     std::map<std::string, std::string>* mslByName, std::string* arraySupport,
+                     std::string* helperSupport, std::set<std::string>* helperUsers,
+                     std::string* error);
 
 }  // namespace tgfx

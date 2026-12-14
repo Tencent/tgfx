@@ -72,8 +72,7 @@ bool AppendSpirvSection(const std::string& shaderDir, StageCompiler* compiler,
       }
       // An external or rectangle sampler exists on OpenGL alone: it has no SPIR-V type Vulkan
       // accepts, so a Vulkan program can never call an operator that takes one and the module has
-      // nothing to compile. The other catalogs drop the same operators through
-      // TakesOpenGLOnlySampler.
+      // nothing to compile.
       if (type == SLType::TextureExternalSampler || type == SLType::Texture2DRectSampler) {
         unsupported = true;
         break;

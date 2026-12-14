@@ -118,9 +118,6 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   ASSERT_EQ(sections.size(), 2u);
   EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::GLSL));
   EXPECT_EQ(sections[1].language, static_cast<uint32_t>(ShaderLibraryLanguage::MSL));
-  // The OpenGL-only readers (sampler2DRect) have no MSL form, so the section leaves them out
-  // instead of storing an empty entry; every other GLSL function keeps its translated body.
-  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRectBoth").empty());
   // The support text splits in two: the array wrapper the printer pulls on its uniform-block test,
   // and the per-function helpers the functions that need them require.
   EXPECT_FALSE(SourceOf(data, sections[1], "__msl_array_support__").empty());

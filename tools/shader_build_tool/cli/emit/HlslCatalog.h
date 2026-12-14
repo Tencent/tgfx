@@ -30,10 +30,9 @@ class StageCompiler;
 
 /// Translates every catalog function to HLSL, keyed by the name the GLSL source declares. The walk
 /// is the MSL section's (each function wrapped in a complete shader, compiled and translated), with
-/// the HLSL writer in place of the MSL one. The skip list is the MSL one: the rect and external
-/// samplers and the entry-coupled readers have no Direct3D form either.
+/// the HLSL writer in place of the MSL one.
 bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* hlslByName,
-                      std::set<std::string>* skipped, std::string* support, std::string* error);
+                      std::map<std::string, std::string>* hlslByName, std::string* support,
+                      std::string* error);
 
 }  // namespace tgfx

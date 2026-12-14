@@ -69,9 +69,9 @@ struct spvUnsafeArray
 };)MSL";
 
 bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                     std::map<std::string, std::string>* mslByName, std::set<std::string>* skipped,
-                     std::string* arraySupport, std::string* helperSupport,
-                     std::set<std::string>* helperUsers, std::string* error) {
+                     std::map<std::string, std::string>* mslByName, std::string* arraySupport,
+                     std::string* helperSupport, std::set<std::string>* helperUsers,
+                     std::string* error) {
   std::set<std::string> catalogNames = {};
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
@@ -81,10 +81,6 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
   *arraySupport += '\n';
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
-    if (TakesOpenGLOnlySampler(entry)) {
-      skipped->insert(entry.name);
-      continue;
-    }
     std::set<std::string> done = {};
     std::vector<const CatalogEntry*> ordered = {};
     if (!CollectDependencyOrder(entries, entry, &done, &ordered, error)) {
@@ -153,9 +149,6 @@ bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* co
     }
   }
   for (const auto& name : catalogNames) {
-    if (skipped->count(name) != 0) {
-      continue;
-    }
     if (mslByName->find(name) == mslByName->end()) {
       *error = "MSL section: '" + name + "' was never translated";
       return false;

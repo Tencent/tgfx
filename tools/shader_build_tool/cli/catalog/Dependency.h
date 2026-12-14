@@ -28,11 +28,6 @@ namespace tgfx {
 /// The comma separated dependency list the bundle stores beside a function.
 std::string RequiresOf(const CatalogEntry& entry);
 
-/// Whether a function takes a sampler type the MSL/HLSL/WGSL sections cannot carry:
-/// sampler2DRect and samplerExternalOES exist on OpenGL alone. The decision reads the parameter
-/// list, not the function's name, so a helper that merely ends in "Rect" keeps its module.
-bool TakesOpenGLOnlySampler(const CatalogEntry& entry);
-
 /// The dependency closure of one function, callees before callers.
 bool CollectDependencyOrder(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry,
                             std::set<std::string>* done, std::vector<const CatalogEntry*>* ordered,

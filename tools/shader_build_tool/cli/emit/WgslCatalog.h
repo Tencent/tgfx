@@ -31,7 +31,7 @@ class StageCompiler;
 /// Translates every catalog function to WGSL through Tint, keyed by the catalog name the runtime
 /// asks for.
 bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* wgslByName,
-                      std::set<std::string>* skipped, std::string* support, std::string* error);
+                      std::map<std::string, std::string>* wgslByName, std::string* support,
+                      std::string* error);
 
 }  // namespace tgfx

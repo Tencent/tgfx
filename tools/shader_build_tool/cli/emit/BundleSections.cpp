@@ -74,19 +74,15 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   msl.language = ShaderLibraryLanguage::MSL;
   if (withMSL) {
     std::map<std::string, std::string> mslByName = {};
-    std::set<std::string> mslSkipped = {};
     std::string arraySupport = {};
     std::string helperSupport = {};
     std::set<std::string> helperUsers = {};
-    if (!BuildCatalogMsl(entries, compiler, &mslByName, &mslSkipped, &arraySupport, &helperSupport,
-                         &helperUsers, error)) {
+    if (!BuildCatalogMsl(entries, compiler, &mslByName, &arraySupport, &helperSupport, &helperUsers,
+                         error)) {
       return false;
     }
     msl.entries.reserve(sorted.size() + 3);
     for (const CatalogEntry* entry : sorted) {
-      if (mslSkipped.count(entry->name) != 0) {
-        continue;
-      }
       const auto found = mslByName.find(entry->name);
       if (found == mslByName.end()) {
         *error = "MSL section: '" + entry->name + "' was never translated";
@@ -124,16 +120,12 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
       return false;
     }
     std::map<std::string, std::string> wgslByName = {};
-    std::set<std::string> wgslSkipped = {};
     std::string support = {};
-    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &wgslSkipped, &support, error)) {
+    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &support, error)) {
       return false;
     }
     wgsl.entries.reserve(sorted.size() + 1);
     for (const CatalogEntry* entry : sorted) {
-      if (wgslSkipped.count(entry->name) != 0) {
-        continue;
-      }
       const auto found = wgslByName.find(entry->name);
       if (found == wgslByName.end()) {
         *error = "WGSL section: '" + entry->name + "' was never translated";
@@ -168,16 +160,12 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
       return false;
     }
     std::map<std::string, std::string> hlslByName = {};
-    std::set<std::string> hlslSkipped = {};
     std::string hlslSupport = {};
-    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslSkipped, &hlslSupport, error)) {
+    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslSupport, error)) {
       return false;
     }
     hlsl.entries.reserve(sorted.size() + 1);
     for (const CatalogEntry* entry : sorted) {
-      if (hlslSkipped.count(entry->name) != 0) {
-        continue;
-      }
       const auto found = hlslByName.find(entry->name);
       if (found == hlslByName.end()) {
         *error = "HLSL section: '" + entry->name + "' was never translated";
