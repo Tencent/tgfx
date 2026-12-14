@@ -437,20 +437,10 @@ const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
-bool BackgroundCapturer::canCacheLayerStyleSource(Layer* layer, Canvas* /*canvas*/) const {
+bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*canvas*/) const {
   // When the bg source was down-sampled (extreme blur outset), capture and consume run at
   // different densities, so a cached source built in capture cannot be reused in consume.
-  if (snapshots == nullptr || (bgSource != nullptr && bgSource->surfaceScale() != 1.0f)) {
-    return false;
-  }
-  // A layer under a perspective matrix is projected after its source is drawn, and a rasterized
-  // source samples differently under that projection. The consumer leaves those uncached too.
-  for (auto* current = layer; current != nullptr; current = current->_parent) {
-    if (!current->bitFields.matrix3DIsAffine) {
-      return false;
-    }
-  }
-  return true;
+  return snapshots != nullptr && (bgSource == nullptr || bgSource->surfaceScale() == 1.0f);
 }
 
 const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
@@ -530,7 +520,8 @@ bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer, Canvas* canvas) 
     return false;
   }
   // A layer under a perspective matrix is projected after its source is drawn, and a rasterized
-  // source samples differently under that projection. The capture pass leaves those uncached too.
+  // source samples differently under that projection, so this pass leaves those uncached. The
+  // capture pass still caches them, and this consumer reuses whatever it finds in the map.
   for (auto* current = layer; current != nullptr; current = current->_parent) {
     if (!current->bitFields.matrix3DIsAffine) {
       return false;

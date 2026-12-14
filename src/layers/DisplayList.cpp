@@ -1164,6 +1164,13 @@ void DisplayList::takeDeferredPatches(std::vector<DrawTask>* tileTasks) {
     if (redrawn) {
       continue;
     }
+    // A partial patch of the same tile is replaced by this redraw, so it would only draw the tile a
+    // second time.
+    auto replaced = std::remove_if(tileTasks->begin(), tileTasks->end(), [&](const DrawTask& task) {
+      return !task.coversTiles() && task.getTiles().size() == 1 &&
+             task.getTiles().front() == patch.tile;
+    });
+    tileTasks->erase(replaced, tileTasks->end());
     tileTasks->emplace_back(patch.tile, _tileSize, patch.rasterScale);
     tileTasks->back().setRequiresExactCaches(patch.requiresExactCaches);
     // The task now owns a tile the pool lists, so a full redraw of it replaces the stale content.

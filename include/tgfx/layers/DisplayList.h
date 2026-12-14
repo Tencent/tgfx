@@ -81,9 +81,10 @@ enum class RenderMode {
  */
 enum class TileUpdateMode {
   /**
-   * Missing tiles are rasterized at the current zoomScale within the same frame, and fallbacks are
-   * not used. This produces the highest visual fidelity but may cause frame drops during heavy zoom
-   * or pan. This is the default mode.
+   * Missing tiles are rasterized at the current zoomScale, and no fallback is prepared ahead of
+   * time. This produces the highest visual fidelity but may cause frame drops during heavy zoom or
+   * pan. A tile cached at another scale still shows in place of one the time budget did not reach.
+   * This is the default mode.
    */
   Immediate,
 
@@ -308,12 +309,11 @@ class DisplayList {
   float minFallbackScale() const;
 
   /**
-   * Sets the smallest scale fallback tiles are rasterized at in tiled rendering mode. This drops the
-   * fallback levels rasterized below the given scale: a coarse tile covers a large area of the layer
-   * tree, so rasterizing it costs nearly as much as the whole tree. Below this scale, missing tiles
-   * are rasterized at the zoom scale without any fallback, as in TileUpdateMode::Immediate. Zero or
-   * a negative value removes the limit. The scale is stored at zoomScalePrecision(), so it compares
-   * exactly against the scales the tiled path renders with.
+   * Sets the smallest scale fallback tiles are rasterized at in tiled rendering mode. Fallback tiles
+   * coarser than this are not rasterized, because one covers a large area of the layer tree and
+   * costs nearly as much as the whole tree. This bounds the cost of preparing fallbacks; it does not
+   * keep the screen from showing a coarser tile that was cached earlier. The scale is rounded to
+   * zoomScalePrecision(). Zero or a negative value removes the limit.
    */
   void setMinFallbackScale(float scale);
 
