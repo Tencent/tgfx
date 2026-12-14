@@ -968,37 +968,23 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
   // A capture serves tiles of one raster scale, so a tile is captured with the density it is drawn
   // with.
   auto viewMatrix = Matrix::MakeScale(rasterScale);
-  // The styles are captured over their own area within each task rather than the whole tile.
-  std::vector<Rect> captureRects = {};
+  // One capture serves every tile of this group: the capturer culls the layers no background style
+  // samples inside the rects it covers, so a capture spanning more than the tiles that need it costs
+  // the surface, not the drawing.
   std::vector<Rect> taskRects = {};
   taskRects.reserve(taskIndices.size());
   for (auto index : taskIndices) {
-    const auto& task = tileTasks[index];
-    taskRects.push_back(task.tileRect());
-    std::vector<Rect> styleRects = {};
-    if (!collectBackdropRects(task, &styleRects)) {
-      continue;
-    }
-    // One rect per task: capture culls layers per rect, so a rect per style would multiply the
-    // cost of walking the tree by the number of styles.
-    auto styleUnion = Rect::MakeEmpty();
-    for (const auto& rect : styleRects) {
-      styleUnion.join(rect);
-    }
-    auto captureRect = viewMatrix.mapRect(styleUnion);
-    captureRect.roundOut();
-    captureRects.push_back(captureRect);
+    taskRects.push_back(tileTasks[index].tileRect());
   }
   auto cache = std::make_unique<CrossPassCache>();
-  if (!captureRects.empty()) {
-    // Every task of this scale draws with the cache, so the layer style sources it holds are
-    // recorded against all task rects rather than the narrowed capture rects.
-    captureBackgroundsInto(surface, captureRects, viewMatrix, cache.get(), taskRects);
-  } else {
-    // No task has a background style, but the layer style sources are still shared: the first task
-    // records each one and the others reuse it.
-    map = std::make_unique<BackgroundSnapshotMap>();
-    map->styleSourceRects = makeStyleSourceRects(taskRects, viewMatrix);
+  if (!captureBackgroundsInto(surface, taskRects, viewMatrix, cache.get(), {})) {
+    // No background style samples inside this group, so there is nothing to capture. The layer style
+    // sources are still shared: the first task records each one and the others reuse it.
+    CrossPassCache::ScaleCapture capture = {};
+    capture.rasterScale = rasterScale;
+    capture.snapshots = std::make_unique<BackgroundSnapshotMap>();
+    capture.snapshots->styleSourceRects = makeStyleSourceRects(taskRects, viewMatrix);
+    cache->appendCapture(std::move(capture));
   }
   return map;
 }
@@ -1075,15 +1061,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     for (auto taskIndex : group.taskIndices) {
       refreshExpired();
       const auto& task = tileTasks[taskIndex];
-      int missingBackdrops = 0;
-      auto hasContent = drawTileTask(task, crossPassCache.get(), &missingBackdrops);
-      if (missingBackdrops > 0) {
-        // The capture of the group did not cover a style this task draws, so redraw the task with a
-        // capture of its own rather than leave that style out of the tile.
-        auto taskSnapshots =
-            captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(task.rasterScale()));
-        hasContent = drawTileTask(task, taskCache.get());
-      }
+      auto hasContent = drawTileTask(task, crossPassCache.get());
       if (!hasContent && task.coversTiles()) {
         recycleBlankTiles(task);
       } else {
@@ -1947,8 +1925,7 @@ static Rect GlobalRenderRect(const Rect& drawRect, const Matrix& viewMatrix) {
   return renderRect;
 }
 
-bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
-                               int* missingBackdrops) const {
+bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const {
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -1956,66 +1933,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snap
   Matrix viewMatrix = Matrix::I();
   Rect clipRect = {};
   GetTileDrawGeometry(task, &viewMatrix, &clipRect);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, snapshots, true, missingBackdrops);
-}
-
-bool DisplayList::collectBackdropRects(const DrawTask& task,
-                                       std::vector<Rect>* styleRects) const {
-  Matrix viewMatrix = Matrix::I();
-  Rect clipRect = {};
-  auto rasterScale = GetTileDrawGeometry(task, &viewMatrix, &clipRect);
-  collectBackdropRects(_root.get(), GlobalRenderRect(clipRect, viewMatrix), 1.0f, rasterScale, false,
-                       styleRects);
-  return !styleRects->empty();
-}
-
-// Mirrors the order Layer::drawLayer paints a tile in: a layer's Below styles before its
-// children, children in order. Any condition that sends drawing to an offscreen canvas makes the
-// styles below it sample the backdrop the composite was seeded with, which spans more than the
-// style's own bounds.
-void DisplayList::collectBackdropRects(Layer* layer, const Rect& globalRect, float parentAlpha,
-                                       float scale, bool offscreen,
-                                       std::vector<Rect>* styleRects) const {
-  // The root is drawn without its own visibility, alpha or matrix, so only its children apply them.
-  const bool isRoot = layer == _root.get();
-  if (!isRoot && (!layer->bitFields.visible || layer->_alpha <= 0 || layer->maskOwner != nullptr)) {
-    return;
-  }
-  if (!Rect::Intersects(layer->renderBounds, globalRect)) {
-    return;
-  }
-  const float alpha = isRoot ? 1.0f : parentAlpha * layer->_alpha;
-  const auto layerScale =
-      isRoot ? scale : scale * layer->getMatrixWithScrollRect().asMatrix().getMaxScale();
-  const auto blendMode =
-      isRoot ? BlendMode::SrcOver : static_cast<BlendMode>(layer->bitFields.blendMode);
-  // A subtree with blend modes may be drawn through a pass-through offscreen seeded with the tile,
-  // and a perspective matrix projects an offscreen image of the subtree.
-  offscreen = offscreen || (!isRoot && !layer->bitFields.matrix3DIsAffine) ||
-              layer->canPreserve3D() || blendMode != BlendMode::SrcOver ||
-              layer->bitFields.hasBlendMode || !layer->bitFields.passThroughBackground ||
-              (alpha < 1.0f && layer->bitFields.allowsGroupOpacity) || !layer->_filters.empty() ||
-              layer->hasValidMask();
-  for (const auto& style : layer->_layerStyles) {
-    // The same gates the draw path applies before dispatching the style to the consumer.
-    if (!layer->needsBackgroundStyleOutput(style.get(), alpha) ||
-        BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), layerScale)) {
-      continue;
-    }
-    // A style drawn into an offscreen composite (a 3D context, a pass-through group) samples the
-    // backdrop the composite was seeded with, which spans more than the style's own bounds.
-    auto styleRect = offscreen ? globalRect : layer->renderBounds;
-    if (styleRect.intersect(globalRect)) {
-      styleRects->push_back(styleRect);
-    }
-  }
-  for (const auto& child : layer->_children) {
-    // A subtree without any background dependency holds no style that needs a capture. One this
-    // misses is caught at draw time, which redraws the tile with a capture of its own.
-    if (child->maxBackgroundOutset > 0) {
-      collectBackdropRects(child.get(), globalRect, alpha, layerScale, offscreen, styleRects);
-    }
-  }
+  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache, true);
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -2122,9 +2040,8 @@ void DisplayList::resetCaches() {
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, BackgroundSnapshotMap* snapshots,
-                                bool storeStyleSources,
-                                int* missingBackdrops) const {
+                                bool autoClear, CrossPassCache* crossPassCache,
+                                bool storeStyleSources) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -2178,9 +2095,6 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   auto drawingManager = context->drawingManager();
   auto drawMark = drawingManager->drawMark();
   _root->drawLayer(args, surface->getCanvas(), 1.0f, BlendMode::SrcOver);
-  if (missingBackdrops != nullptr) {
-    *missingBackdrops = consumer.missingCount;
-  }
   return drawingManager->hasDrawnSince(drawMark);
 }
 

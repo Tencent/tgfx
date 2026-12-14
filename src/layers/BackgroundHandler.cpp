@@ -18,7 +18,6 @@
 
 #include "BackgroundHandler.h"
 #include <algorithm>
-#include <chrono>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -577,10 +576,8 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (snapshots != nullptr) {
     auto it = snapshots->snapshots.find(key);
     if (it == snapshots->snapshots.end()) {
-      // The map is authoritative, so a miss is a capture-side coverage bug. Synthesizing here would
-      // replay the ancestors for every such style and can stall a frame for seconds, so skip the
-      // style and let the caller redraw the tile with a capture of its own.
-      ++missingCount;
+      // Surface path: the map is authoritative, so a miss is a capture-side coverage bug.
+      // Silently skip rather than masking the bug with on-the-fly synthesis.
       return;
     }
     auto& cursor = readCursors[key];

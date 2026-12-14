@@ -491,8 +491,7 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, BackgroundSnapshotMap* snapshots,
-                    int* missingBackdrops = nullptr) const;
+  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const;
 
   /**
    * Captures the backdrops the given tasks draw their background styles from. A capture serves
@@ -544,8 +543,8 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, BackgroundSnapshotMap* snapshots, bool storeStyleSources,
-                     int* missingBackdrops = nullptr) const;
+                     bool autoClear, CrossPassCache* crossPassCache,
+                     bool storeStyleSources = false) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
@@ -579,15 +578,6 @@ class DisplayList {
   std::unique_ptr<BackgroundSnapshotMap> captureBackgrounds(
       Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
       const std::vector<Rect>& styleSourceRects = {}) const;
-
-  /**
-   * Collects the areas the background styles of the tile sample, in the tile's raster grid. A
-   * capture covers only those instead of the whole tile.
-   */
-  bool collectBackdropRects(const DrawTask& task, std::vector<Rect>* styleRects) const;
-
-  void collectBackdropRects(Layer* layer, const Rect& globalRect, float parentAlpha, float scale,
-                            bool offscreen, std::vector<Rect>* styleRects) const;
 
   std::vector<Rect> makeStyleSourceRects(const std::vector<Rect>& renderRects,
                                          const Matrix& viewMatrix) const;

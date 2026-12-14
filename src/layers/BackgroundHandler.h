@@ -292,10 +292,6 @@ class BackgroundConsumer : public BackgroundHandler {
 
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
-  // Background-sourced styles skipped because no snapshot covered them. The caller redraws the
-  // tile with a capture of its own.
-  int missingCount = 0;
-
   // Lets this consumer store the layer style sources it records in the map it draws with, so every
   // other pass sharing that map reuses them.
   void setStoreStyleSources(bool store) {
