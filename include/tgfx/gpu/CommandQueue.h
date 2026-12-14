@@ -33,6 +33,24 @@ namespace tgfx {
  */
 class CommandQueue {
  public:
+  /**
+   * Describes the outcome of a submission.
+   */
+  enum class SubmitResult {
+    /**
+     * The command buffer was not submitted.
+     */
+    Failed,
+    /**
+     * The command buffer was submitted and every requested signal was encoded.
+     */
+    Submitted,
+    /**
+     * The command buffer was submitted, but a requested signal could not be encoded.
+     */
+    SubmittedWithoutSignal,
+  };
+
   virtual ~CommandQueue() = default;
 
   /**
@@ -60,7 +78,7 @@ class CommandQueue {
   /**
    * Schedules the execution of the specified command buffer on the GPU.
    */
-  virtual void submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
+  virtual SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
 
   /**
    * Inserts a Semaphore into the command queue. This allows other synchronization points to be

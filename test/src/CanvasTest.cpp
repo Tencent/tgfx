@@ -965,8 +965,10 @@ TGFX_TEST(CanvasTest, FlushSemaphore) {
   auto surface = Surface::Make(context, 128, 128);
   auto canvas = surface->getCanvas();
   canvas->clear(Color::White());
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
   BackendSemaphore backendSemaphore = {};
-  context->flush(&backendSemaphore);
+  EXPECT_TRUE(context->submit(std::move(recording), true, &backendSemaphore));
   EXPECT_TRUE(backendSemaphore.isInitialized());
   auto semaphore = context->gpu()->importBackendSemaphore(backendSemaphore);
   EXPECT_TRUE(semaphore != nullptr);
@@ -1368,6 +1370,16 @@ TGFX_TEST(CanvasTest, PictureMaskPath) {
   picture = recorder.finishRecordingAsPicture();
   EXPECT_TRUE(getMaskPath(picture, &maskPath));
   EXPECT_EQ(maskPath.getBounds(), Rect::MakeWH(110.f, 110.f));
+  // Disjoint draws must keep concatenating: a boolean pass would leave an even-odd result behind
+  // and make every later draw pay for another boolean operation.
+  EXPECT_EQ(maskPath.getFillType(), PathFillType::Winding);
+  int moveCount = 0;
+  for (const auto& segment : maskPath) {
+    if (segment.verb == PathVerb::Move) {
+      moveCount++;
+    }
+  }
+  EXPECT_EQ(moveCount, 2) << "each disjoint draw should contribute its own contour";
 
   // Test 12: Transparent draw - should abort
   canvas = recorder.beginRecording();

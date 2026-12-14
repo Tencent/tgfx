@@ -72,6 +72,10 @@ class BackgroundBlurStyle : public LayerStyle {
    */
   void setTileMode(TileMode tileMode);
 
+  bool isHiddenByOpaqueInput() const override {
+    return true;
+  }
+
   LayerStylePosition position() const override {
     return LayerStylePosition::Below;
   }
@@ -94,6 +98,8 @@ class BackgroundBlurStyle : public LayerStyle {
 
  private:
   BackgroundBlurStyle(float blurrinessX, float blurrinessY, TileMode tileMode);
+
+  void invalidateBackgroundFilter();
 
   std::shared_ptr<ImageFilter> getBackgroundFilter(float contentScale);
 

@@ -36,13 +36,9 @@ class LayerFilter : public LayerProperty {
    * Applies this filter to the given input image at the specified scale factor.
    * @param input The source image to filter.
    * @param scale The scale factor to apply to scale-dependent filter parameters.
-   * @param contentBounds The layer content bounds expressed in a coordinate system whose origin
-   * coincides with the input image pixel (0, 0) mapped back to layer-local space. The origin of
-   * this rectangle is always zero, so its center is determined solely by the content shape
-   * (width × height) and does not include any layer-local position offset. Filters whose effect
-   * is anchored to the layer geometry use this rectangle's center as a stable anchor point that
-   * remains consistent regardless of how the input image is clipped or where the content is
-   * positioned within the layer.
+   * @param contentBounds The scaled logical layer content size. Its origin is translated when a
+   * preceding filter moves the current image, but input clipping and tiling never move it. Filters
+   * that anchor to layer geometry use its center to keep sampling stable across all render paths.
    * @param offset If non-null, receives the (x, y) translation of the filtered image relative to
    * the input image origin.
    * @return The filtered image, or nullptr on failure.
@@ -72,7 +68,8 @@ class LayerFilter : public LayerProperty {
     InnerShadowFilter,
     MonoNoiseFilter,
     DuoNoiseFilter,
-    MultiNoiseFilter
+    MultiNoiseFilter,
+    TextureFilter
   };
 
   virtual Type type() const {

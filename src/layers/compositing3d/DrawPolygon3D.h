@@ -30,7 +30,7 @@ class Layer;
 
 /**
  * DrawPolygon3D represents a splittable 3D polygon for BSP tree processing.
- * It stores transformed 3D vertices in screen space and supports splitting by other polygons.
+ * It stores transformed 3D vertices in compositor space and supports splitting by other polygons.
  * The polygon references a Layer* whose rasterized image is supplied externally during compositing
  * — the polygon itself does not own the image.
  */
@@ -38,16 +38,15 @@ class DrawPolygon3D {
  public:
   /**
    * Constructs a polygon from a layer's local bounds and a 3D transformation matrix.
-   * The transform is applied immediately to convert vertices to screen space.
+   * The transform is applied immediately to convert vertices to compositor space.
    * @param layer The source layer; rasterized lazily during compositing.
-   * @param localBounds Layer-local bounds used to derive 3D polygon corners and quad UVs.
+   * @param localBounds Layer-local bounds used for the polygon corners and AA edges.
    * @param matrix The 3D transformation applied to the local-space corners.
    * @param depth The depth level in the layer tree (used for sorting coplanar polygons).
    * @param sequenceIndex The sequence index within the same depth level.
-   * @param alpha Accumulated alpha through the layer's parent chain.
    */
   DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix, int depth,
-                int sequenceIndex, float alpha, bool antiAlias);
+                int sequenceIndex);
 
   /**
    * Splits the given polygon by this polygon's plane.
@@ -70,22 +69,16 @@ class DrawPolygon3D {
     return _points;
   }
 
+  /**
+   * Returns the axis-aligned bounds of points() in 3D compositor space.
+   */
+  const Rect& screenBounds() const {
+    return _screenBounds;
+  }
+
   bool isSplit() const {
     return _isSplit;
   }
-
-  /**
-   * Alpha applied while rasterizing the layer to its image. Equals the polygon's accumulated
-   * alpha when the layer doesn't opt into group opacity (alpha must be baked into pixels), or
-   * 1.0 when it does (pixels stay opaque so the compositor can multiply by the group alpha).
-   */
-  float rasterAlpha() const;
-
-  /**
-   * Alpha applied as vertex color during compositing. Mirror of rasterAlpha(): 1.0 for
-   * non-group layers, accumulated alpha for group-opacity layers.
-   */
-  float compositeAlpha() const;
 
   Layer* layer() const {
     return _layer;
@@ -93,14 +86,6 @@ class DrawPolygon3D {
 
   const Rect& localBounds() const {
     return _localBounds;
-  }
-
-  const Matrix3D& matrix() const {
-    return _matrix;
-  }
-
-  bool antiAlias() const {
-    return _antiAlias;
   }
 
   bool isFacingPositiveZ() const;
@@ -119,27 +104,24 @@ class DrawPolygon3D {
    * For triangles, the last two vertices are the same (RT == RB).
    * @return A list of quads in Z-order vertex layout.
    */
-  std::vector<Quad> toQuads() const;
+  std::vector<Quad> toQuads(const std::vector<Vec3>& points, const Matrix3D& matrix) const;
 
  private:
   // Constructs a polygon from already-transformed 3D points (used for split polygons).
-  DrawPolygon3D(Layer* layer, const Rect& localBounds, const Matrix3D& matrix,
-                std::vector<Vec3> points, const Vec3& normal, int depth, int sequenceIndex,
-                float alpha, bool antiAlias);
+  DrawPolygon3D(Layer* layer, const Rect& localBounds, std::vector<Vec3> points, const Vec3& normal,
+                int depth, int sequenceIndex);
 
   void constructNormal();
+  void updateScreenBounds();
 
   std::vector<Vec3> _points = {};
   Vec3 _normal = {0.0f, 0.0f, 1.0f};
   int _depth = 0;
   int _sequenceIndex = 0;
-  // Whether this polygon was split from another polygon.
+  Rect _screenBounds = {};
   bool _isSplit = false;
-  float _alpha = 1.0f;
-  bool _antiAlias = true;
   Layer* _layer = nullptr;
   Rect _localBounds = {};
-  Matrix3D _matrix = {};
 };
 
 /**

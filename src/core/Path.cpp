@@ -29,6 +29,7 @@
 #include <include/pathops/SkPathOps.h>
 #include "core/PathRef.h"
 #include "core/utils/AtomicCache.h"
+#include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 
 namespace tgfx {
@@ -523,15 +524,95 @@ void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) 
   writableRef()->path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
 }
 
+static bool BoundsHaveStrictGap(const Rect& a, const Rect& b) {
+  return a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top;
+}
+
+bool PathRef::UnionsByConcatenation(PathFillType firstFillType, const Rect& firstBounds,
+                                    PathFillType secondFillType, const Rect& secondBounds) {
+  if (firstFillType != secondFillType) {
+    return false;
+  }
+  // Inverse fills extend outside their bounds, so separated bounds do not prove disjoint areas.
+  if (firstFillType == PathFillType::InverseWinding ||
+      firstFillType == PathFillType::InverseEvenOdd) {
+    return false;
+  }
+  // A zero-area operand makes the union an outline normalization of the other path rather than a
+  // merge of two disjoint areas: that path may still hold overlapping contours, which only the
+  // boolean pass merges.
+  if (firstBounds.isEmpty() || secondBounds.isEmpty()) {
+    return false;
+  }
+  // Rect::Intersects() only reports a positive-area overlap, so bounds that merely share an edge
+  // or a corner would still take this fast path and leave the contact as an internal contour,
+  // which a centered stroke then draws as a visible seam. Concatenate only when one axis has a
+  // strict gap; touching bounds go through the boolean pass.
+  return BoundsHaveStrictGap(firstBounds, secondBounds);
+}
+
 bool Path::addPath(const Path& src, PathOp op) {
-  auto& path = writableRef()->path;
-  const auto& newPath = src.pathRef->path;
+  bool concatenate = false;
+  if (op == PathOp::Union && getFillType() == src.getFillType() && !isInverseFillType()) {
+    // The bounds are read before the destination is made writable, which drops its cached bounds:
+    // reading them after that would leave the cache holding the bounds from before the merge.
+    auto bounds = getBounds();
+    auto sourceBounds = src.getBounds();
+    concatenate =
+        PathRef::UnionsByConcatenation(getFillType(), bounds, src.getFillType(), sourceBounds);
+  }
+  return PathRef::AddPath(*this, src, op, concatenate);
+}
+
+bool PathRef::AccumulateUnion(Path& destination, const Path& source) {
+  // SkPath::isFinite() writes the shared lazy bounds cache, so scan the immutable points instead.
+  const auto& sourcePath = ReadAccess(source);
+  auto pointCount = sourcePath.countPoints();
+  for (int index = 0; index < pointCount; ++index) {
+    auto point = sourcePath.getPoint(index);
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
+      return false;
+    }
+  }
+  auto sourceBounds = source.getBounds();
+  if (!source.isInverseFillType() && sourceBounds.isEmpty()) {
+    return true;
+  }
+  // An empty destination adds no area, so taking the source outline as the base keeps its rule.
+  // Running the boolean pass here instead would write an even-odd result, and every later Winding
+  // operand would take the boolean path even when the two bounds are disjoint.
+  auto destinationBounds = destination.getBounds();
+  if (!destination.isInverseFillType() && destinationBounds.isEmpty()) {
+    destination = source;
+    return true;
+  }
+  return AddPath(destination, source, PathOp::Union,
+                 UnionsByConcatenation(destination.getFillType(), destinationBounds,
+                                       source.getFillType(), sourceBounds));
+}
+
+bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool concatenate) {
   if (op == PathOp::Append || op == PathOp::Extend) {
-    if (path.isEmpty()) {
+    auto& path = WriteAccess(destination);
+    const auto& newPath = ReadAccess(source);
+    // An empty inverse path fills the whole plane, so it is not a no-op operand: overwriting it with
+    // the next one would drop the plane. Only a path with neither contours nor an inverse rule is.
+    if (path.isEmpty() && !path.isInverseFillType()) {
       path = newPath;
     } else {
       auto mode = op == PathOp::Extend ? SkPath::kExtend_AddPathMode : SkPath::kAppend_AddPathMode;
       path.addPath(newPath, mode);
+    }
+    return true;
+  }
+  if (concatenate) {
+    auto& path = WriteAccess(destination);
+    const auto& newPath = ReadAccess(source);
+    // An empty destination can take the operand directly instead of appending a copy of it.
+    if (path.isEmpty()) {
+      path = newPath;
+    } else {
+      path.addPath(newPath, SkPath::kAppend_AddPathMode);
     }
     return true;
   }
@@ -550,7 +631,14 @@ bool Path::addPath(const Path& src, PathOp op) {
       pathOp = SkPathOp::kUnion_SkPathOp;
       break;
   }
-  return Op(path, newPath, pathOp, &path);
+  // Simplify can write partial contours before it fails, so neither operand may be detached or
+  // invalidated before the complete boolean result exists.
+  SkPath result;
+  if (!Op(ReadAccess(destination), ReadAccess(source), pathOp, &result)) {
+    return false;
+  }
+  WriteAccess(destination) = std::move(result);
+  return true;
 }
 
 struct PathAreaBounds {
@@ -583,39 +671,49 @@ static std::vector<PathAreaBounds> SortPathAreaBounds(const std::vector<Path>& p
   return bounds;
 }
 
-static bool CanConcatenateAreas(const std::vector<Path>& paths) {
+enum class MergeMode { Concatenate, CheckWindingCandidate, BooleanUnion };
+
+static MergeMode GetMergeMode(const std::vector<Path>& paths) {
   if (paths.size() <= 1) {
-    return true;
+    return MergeMode::Concatenate;
   }
   auto fillType = paths.front().getFillType();
   for (const auto& path : paths) {
     if (path.isInverseFillType() || path.getFillType() != fillType) {
-      return false;
+      return MergeMode::BooleanUnion;
     }
   }
   auto sortedBounds = SortPathAreaBounds(paths);
+  auto mode = MergeMode::Concatenate;
   std::vector<const PathAreaBounds*> active = {};
   for (const auto& entry : sortedBounds) {
     size_t retained = 0;
     for (const auto* previous : active) {
-      if (previous->end <= entry.start) {
+      if (previous->end < entry.start) {
         continue;
       }
       active[retained++] = previous;
-      if (Rect::Intersects(entry.bounds, previous->bounds)) {
-        pk::SkPath intersection;
-        if (!pk::Op(PathRef::ReadAccess(paths[entry.index]),
-                    PathRef::ReadAccess(paths[previous->index]), pk::SkPathOp::kIntersect_SkPathOp,
-                    &intersection) ||
-            !intersection.isEmpty()) {
-          return false;
-        }
+      if (BoundsHaveStrictGap(entry.bounds, previous->bounds)) {
+        continue;
       }
+      if (fillType != PathFillType::Winding || !Rect::Intersects(entry.bounds, previous->bounds)) {
+        return MergeMode::BooleanUnion;
+      }
+      // Overlapping bounds can enclose paths that only share an edge. Their concatenation can
+      // match the union's filled area while retaining that edge in its outline.
+      pk::SkPath intersection;
+      if (!pk::Op(PathRef::ReadAccess(paths[entry.index]),
+                  PathRef::ReadAccess(paths[previous->index]), pk::SkPathOp::kIntersect_SkPathOp,
+                  &intersection) ||
+          intersection.isEmpty()) {
+        return MergeMode::BooleanUnion;
+      }
+      mode = MergeMode::CheckWindingCandidate;
     }
     active.resize(retained);
     active.push_back(&entry);
   }
-  return true;
+  return mode;
 }
 
 std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
@@ -632,11 +730,8 @@ std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
   if (nonempty.empty()) {
     return merged;
   }
-  // Whether the sources can simply be concatenated decides what has to be computed. Measuring it
-  // first is what keeps the common case cheap: text that does not overlap never reaches the boolean
-  // pass, and overlapping text never pays for the check that the concatenation reproduces the union
-  // -- both are expensive, and only one of them is ever needed.
-  if (CanConcatenateAreas(nonempty)) {
+  auto mode = GetMergeMode(nonempty);
+  if (mode == MergeMode::Concatenate) {
     merged = nonempty.front();
     for (size_t i = 1; i < nonempty.size(); ++i) {
       merged.addPath(nonempty[i]);
@@ -654,11 +749,7 @@ std::optional<Path> Path::Merge(const std::vector<Path>& sources) {
   if (!builder.resolve(&result)) {
     return std::nullopt;
   }
-  bool allWinding = true;
-  for (const auto& source : nonempty) {
-    allWinding = allWinding && source.getFillType() == PathFillType::Winding;
-  }
-  if (allWinding) {
+  if (mode == MergeMode::CheckWindingCandidate) {
     // Retain contour order only after checking the candidate against the actual union. This is not
     // a direction heuristic; rejection or a nonempty difference keeps the boolean result instead.
     // Overlapping sources can still agree on the area -- two rectangles that share a strip are one
@@ -850,21 +941,14 @@ bool Path::toWinding() {
     return true;
   }
   auto& path = PathRef::WriteAccess(*this);
-  // AsWinding() decides each contour's direction from the nesting depth it sits at, reversing the
-  // ones that disagree with the contour containing them. An outermost contour keeps the direction
-  // it already has, so two of them that overlap while running opposite ways still cancel and leave
-  // the overlap empty -- forcing every outermost contour to one shared direction, which no fill
-  // rule asks for, would fill it in. It copies the curves it was given rather than rebuilding them,
-  // so the geometry survives unchanged. It does not detect self-crossings or contours that cross
-  // each other, so those still come back with the filled area changed; see Path::toWinding().
-  //
-  // The other pathkit entry for this conversion is deliberately not used. SkOpBuilder - add() once
-  // and resolve(), which runs Simplify followed by FixWinding - decides the directions the same
-  // way, but Simplify rebuilds the contours and quantises their coordinates, so a counter a
-  // fraction of a unit wide closes up: PathTest.ToWindingKeepsThinCurveCounter fails under it while
-  // passing here. Only reversing contours is what keeps that geometry.
+  // AsWinding() normalizes the outermost contours to clockwise and orients the counters against
+  // them, which is what makes the result safe to append. It copies the curves rather than rebuilding
+  // them, so a counter a fraction of a unit wide keeps its geometry; the SkOpBuilder path instead
+  // runs Simplify, which quantises coordinates and closes such a band up. Contours that cross each
+  // other or themselves still change the filled area, as the contract in Path.h states.
   SkPath result;
   if (!AsWinding(path, &result)) {
+    LOGE("Path::toWinding() failed to normalize the outline; keeping the even-odd fill rule.");
     return false;
   }
   result.setFillType(fillType == PathFillType::InverseEvenOdd ? SkPathFillType::kInverseWinding

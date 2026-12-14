@@ -211,7 +211,7 @@ class VulkanGPU : public GPU {
     std::vector<PresentInfo> presents;
   };
 
-  void executeSubmission(SubmitRequest request);
+  bool executeSubmission(SubmitRequest request);
   void waitAllInflightSubmissions();
   std::chrono::steady_clock::time_point lastFenceSignalTime() const;
   void reclaimAbandonedSession(FrameSession session);

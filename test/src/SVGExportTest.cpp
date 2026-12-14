@@ -17,15 +17,20 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include "base/TGFXTest.h"
+#include "core/filters/TextureImageFilter.h"
 #include "gtest/gtest.h"
-#include "svg/ElementWriter.h"
 #include "svg/SVGExportContext.h"
+#include "svg/SVGUtils.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorFilter.h"
+#include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Paint.h"
@@ -37,21 +42,25 @@
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/SurfaceReadback.h"
 #include "tgfx/core/WriteStream.h"
+#include "tgfx/gpu/GPU.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/ShapeStyle.h"
 #include "tgfx/layers/filters/BlurFilter.h"
+#include "tgfx/layers/filters/TextureFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/svg/SVGExporter.h"
 #include "tgfx/svg/SVGPathParser.h"
+#include "utils/ProtocolWriter.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
 
 namespace {
+
 bool CompareSVG(const std::shared_ptr<MemoryWriteStream>& stream, const std::string& key) {
   auto data = stream->readData();
 #ifdef GENERATE_BASELINE_IMAGES
@@ -65,6 +74,46 @@ bool CompareSVG(const std::shared_ptr<MemoryWriteStream>& stream, const std::str
   }
   return result;
 }
+
+Point ParseBaseFrequency(const std::string& svg) {
+  constexpr char prefix[] = "baseFrequency=\"";
+  auto start = svg.find(prefix);
+  if (start == std::string::npos) {
+    return Point::Make(std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::quiet_NaN());
+  }
+  start += sizeof(prefix) - 1;
+  auto end = svg.find('"', start);
+  if (end == std::string::npos) {
+    return Point::Make(std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::quiet_NaN());
+  }
+  auto frequencyValue = svg.substr(start, end - start);
+  char* parseEnd = nullptr;
+  auto frequencyX = std::strtof(frequencyValue.c_str(), &parseEnd);
+  if (parseEnd == frequencyValue.c_str()) {
+    return Point::Make(std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::quiet_NaN());
+  }
+  auto frequencyY = std::strtof(parseEnd, &parseEnd);
+  if (!std::isfinite(frequencyX) || !std::isfinite(frequencyY)) {
+    return Point::Make(std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::quiet_NaN());
+  }
+  return Point::Make(frequencyX, frequencyY);
+}
+
+class TextureProtocolWriter : public ProtocolWriter {
+ public:
+  DOMAttribute writeTextureImageFilter(float sizeX, float sizeY, float radius, uint32_t seed,
+                                       bool preserveInputAlpha) override {
+    auto value = "texture:" + std::to_string(sizeX) + "," + std::to_string(sizeY) + "," +
+                 std::to_string(radius) + "," + std::to_string(seed) + "," +
+                 (preserveInputAlpha ? "1" : "0");
+    return {"filter-data", value};
+  }
+};
+
 }  // namespace
 
 TGFX_TEST(SVGExportTest, PureColor) {
@@ -544,6 +593,29 @@ TGFX_TEST(SVGExportTest, ClipState) {
   ASSERT_EQ(SVGString, compareString);
 }
 
+TGFX_TEST(SVGExportTest, RasterImageClip) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto image = MakeImage("resources/assets/bridge.jpg");
+  ASSERT_TRUE(image != nullptr);
+
+  auto SVGStream = MemoryWriteStream::Make();
+  auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(200, 200),
+                                    SVGExportFlags::DisablePrettyXML);
+  auto canvas = exporter->getCanvas();
+  auto scale = 200.0f / static_cast<float>(std::max(image->width(), image->height()));
+  canvas->scale(scale, scale);
+  canvas->clipRect(Rect::MakeXYWH(50, 50, 100, 100));
+  canvas->drawImage(image);
+  exporter->close();
+
+  auto svg = SVGStream->readString();
+  EXPECT_NE(svg.find("<clipPath"), std::string::npos);
+  EXPECT_NE(svg.find("clip-path=\"url(#clip_0)\""), std::string::npos);
+  EXPECT_NE(svg.find("<image"), std::string::npos);
+}
+
 TGFX_TEST(SVGExportTest, GradientMask) {
 
   ContextScope scope;
@@ -728,30 +800,112 @@ TGFX_TEST(SVGExportTest, LayerShadow) {
   EXPECT_TRUE(context != nullptr);
 
   auto SVGStream = MemoryWriteStream::Make();
-  auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(400, 400));
+  auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(525, 315));
   auto canvas = exporter->getCanvas();
 
   auto displayList = std::make_unique<DisplayList>();
 
   auto rootLayer = Layer::Make();
-  rootLayer->setMatrix(Matrix::MakeTrans(30, 30));
+  rootLayer->setMatrix(Matrix::MakeTrans(65, 60));
 
-  auto dropShadowLayer = ShapeLayer::Make();
-  auto dropShadowStyle = DropShadowStyle::Make(10, 10, 10, 10, Color::White(), false);
   Path rect;
   rect.addRect(Rect::MakeWH(50, 50));
-  dropShadowLayer->setPath(rect);
-  dropShadowLayer->setFillStyle(ShapeStyle::Make(Color::Red()));
-  dropShadowLayer->setLayerStyles({dropShadowStyle});
-  rootLayer->addChild(dropShadowLayer);
+  auto fillStyle = ShapeStyle::Make(Color::Red());
 
-  auto innerShadowLayer = ShapeLayer::Make();
-  auto innerShadowStyle = InnerShadowStyle::Make(10, 10, 10, 10, Color::White());
-  innerShadowLayer->setMatrix(Matrix::MakeTrans(200, 0));
-  innerShadowLayer->setPath(rect);
-  innerShadowLayer->setFillStyle(ShapeStyle::Make(Color::Red()));
-  innerShadowLayer->setLayerStyles({innerShadowStyle});
-  rootLayer->addChild(innerShadowLayer);
+  // Case 1: Opaque drop shadow.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = DropShadowStyle::Make(10, 10, 10, 10, Color::Blue(), true);
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
+
+  // Case 2: Translucent drop shadow with reduced blur.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = DropShadowStyle::Make(10, 10, 2, 2, Color::Blue(), false);
+    layer->setMatrix(Matrix::MakeTrans(120, 0));
+    layer->setAlpha(0.5f);
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
+
+  // Case 3: Translucent drop shadow with reduced blur, shown behind the layer.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = DropShadowStyle::Make(10, 10, 2, 2, Color::Blue(), true);
+    layer->setMatrix(Matrix::MakeTrans(240, 0));
+    layer->setAlpha(0.5f);
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
+
+  // Case 4: Opaque inner shadow.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = InnerShadowStyle::Make(10, 10, 10, 10, Color::Blue());
+    layer->setMatrix(Matrix::MakeTrans(360, 0));
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
+
+  // Case 5: Drop shadow with spread on the analytic path.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = DropShadowStyle::Make(10, 10, 10, 10, Color::Blue(), true);
+    style->setSpread(5);
+    layer->setMatrix(Matrix::MakeTrans(0, 120));
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
+
+  // Case 6: Translucent drop shadow with spread and reduced blur.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = DropShadowStyle::Make(10, 10, 2, 2, Color::Blue(), false);
+    style->setSpread(5);
+    layer->setMatrix(Matrix::MakeTrans(120, 120));
+    layer->setAlpha(0.5f);
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
+
+  // Case 7: Translucent drop shadow with spread and reduced blur, shown behind the layer.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = DropShadowStyle::Make(10, 10, 2, 2, Color::Blue(), true);
+    style->setSpread(5);
+    layer->setMatrix(Matrix::MakeTrans(240, 120));
+    layer->setAlpha(0.5f);
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
+
+  // Case 8: Inner shadow with spread.
+  {
+    auto layer = ShapeLayer::Make();
+    auto style = InnerShadowStyle::Make(10, 10, 10, 10, Color::Blue());
+    style->setSpread(5);
+    layer->setMatrix(Matrix::MakeTrans(360, 120));
+    layer->setPath(rect);
+    layer->setFillStyle(fillStyle);
+    layer->setLayerStyles({style});
+    rootLayer->addChild(layer);
+  }
 
   displayList->root()->addChild(rootLayer);
   displayList->root()->draw(canvas);
@@ -1364,6 +1518,271 @@ TGFX_TEST(SVGExportTest, BlurFilterWithRotation) {
   EXPECT_TRUE(CompareSVG(SVGStream, "SVGExportTest/BlurFilterWithRotation"));
 }
 
+TGFX_TEST(SVGExportTest, TextureFilterNativeSVG) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto SVGStream = MemoryWriteStream::Make();
+  auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(240, 240), 0,
+                                    std::make_shared<TextureProtocolWriter>());
+  auto displayList = std::make_unique<DisplayList>();
+  auto layer = ShapeLayer::Make();
+  Path path = {};
+  path.addOval(Rect::MakeXYWH(50, 50, 140, 100));
+  layer->setPath(path);
+  layer->setFillStyle(ShapeStyle::Make(Color::FromRGBA(60, 120, 200)));
+  layer->setFilters({TextureFilter::Make(16.0f, 16.0f, 8.0f, 4294967295u, true)});
+  displayList->root()->addChild(layer);
+  auto canvas = exporter->getCanvas();
+  canvas->clipRect(Rect::MakeXYWH(70, 70, 100, 80));
+  displayList->root()->draw(canvas);
+  exporter->close();
+
+  auto svg = SVGStream->readString();
+  EXPECT_FALSE(svg.empty());
+  EXPECT_NE(svg.find("<feTurbulence"), std::string::npos);
+  EXPECT_NE(svg.find("<feDisplacementMap"), std::string::npos);
+  EXPECT_NE(svg.find("seed=\"6849202\""), std::string::npos);
+  EXPECT_NE(svg.find("filter-data=\"texture:16.000000,16.000000,8.000000,4294967295,1\""),
+            std::string::npos);
+  EXPECT_NE(svg.find("scale=\"16\""), std::string::npos);
+  EXPECT_EQ(svg.find("<feComponentTransfer"), std::string::npos);
+  EXPECT_EQ(svg.find("operator=\"in\""), std::string::npos);
+  EXPECT_NE(svg.find("operator=\"atop\""), std::string::npos);
+  EXPECT_EQ(svg.find("operator=\"over\""), std::string::npos);
+  EXPECT_EQ(svg.find("<image"), std::string::npos);
+  EXPECT_NE(svg.find("<clipPath"), std::string::npos);
+}
+
+TGFX_TEST(SVGExportTest, TextureFilterLayerParametersNativeSVG) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto exportLayer = [&](const Rect& viewport, const Matrix& matrix, const Rect& rect,
+                         const Color& color, float sizeX, float sizeY) {
+    auto SVGStream = MemoryWriteStream::Make();
+    auto exporter = SVGExporter::Make(SVGStream, context, viewport);
+    auto displayList = std::make_unique<DisplayList>();
+    auto layer = ShapeLayer::Make();
+    layer->setMatrix(matrix);
+    Path path = {};
+    path.addRect(rect);
+    layer->setPath(path);
+    layer->setFillStyle(ShapeStyle::Make(color));
+    layer->setFilters({TextureFilter::Make(sizeX, sizeY, 8.0f, 3491, false)});
+    displayList->root()->addChild(layer);
+    displayList->root()->draw(exporter->getCanvas());
+    exporter->close();
+    return SVGStream->readString();
+  };
+
+  auto scaled = exportLayer(Rect::MakeWH(240, 160), Matrix::MakeScale(2.0f),
+                            Rect::MakeWH(100.0f, 60.0f), Color::Blue(), 16.0f, 12.0f);
+  auto frequency = ParseBaseFrequency(scaled);
+  // Four decimals remain preferred when they preserve relative accuracy.
+  EXPECT_NEAR(frequency.x, 0.0312f, 1e-5f);
+  EXPECT_NEAR(frequency.y, 0.0417f, 1e-5f);
+  EXPECT_NE(scaled.find("scale=\"32\""), std::string::npos);
+
+  auto zeroSize = exportLayer(Rect::MakeWH(80, 60), Matrix::I(), Rect::MakeWH(80.0f, 60.0f),
+                              Color::Green(), 0.0f, 25.0f);
+  EXPECT_NE(zeroSize.find("<feOffset"), std::string::npos);
+  EXPECT_EQ(zeroSize.find("<feTurbulence"), std::string::npos);
+  EXPECT_EQ(zeroSize.find("<feDisplacementMap"), std::string::npos);
+  EXPECT_EQ(zeroSize.find("inf"), std::string::npos);
+
+  for (auto size : {16.0f, 12000.0f, 19999.0f, 30000.0f}) {
+    SCOPED_TRACE("texture size " + std::to_string(size));
+    auto svg = exportLayer(Rect::MakeWH(240, 160), Matrix::I(), Rect::MakeWH(200.0f, 120.0f),
+                           Color::Red(), size, size);
+    auto frequency = ParseBaseFrequency(svg);
+    auto expected = 1.0f / size;
+    EXPECT_NE(svg.find("<feTurbulence"), std::string::npos);
+    EXPECT_NEAR(frequency.x, expected, expected * 0.01f);
+    EXPECT_NEAR(frequency.y, expected, expected * 0.01f);
+  }
+
+  for (auto size : {16.0f, 12000.0f, 19999.0f, 30000.0f}) {
+    SCOPED_TRACE("Perlin size " + std::to_string(size));
+    auto stream = MemoryWriteStream::Make();
+    auto exporter = SVGExporter::Make(stream, context, Rect::MakeWH(120, 90));
+    Paint paint = {};
+    auto expected = 1.0f / size;
+    paint.setShader(Shader::MakeFractalNoise(expected, expected, 3, 42));
+    exporter->getCanvas()->drawRect(Rect::MakeWH(120.0f, 90.0f), paint);
+    exporter->close();
+
+    auto svg = stream->readString();
+    auto frequency = ParseBaseFrequency(svg);
+    EXPECT_NE(svg.find("<feTurbulence"), std::string::npos) << svg;
+    EXPECT_NEAR(frequency.x, expected, expected * 0.01f) << svg;
+    EXPECT_NEAR(frequency.y, expected, expected * 0.01f) << svg;
+  }
+}
+
+TGFX_TEST(SVGExportTest, TextureFilterPictureNativeSVG) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PictureRecorder recorder;
+  auto* recordingCanvas = recorder.beginRecording();
+  Paint bluePaint = {};
+  bluePaint.setColor(Color::Blue());
+  recordingCanvas->drawRect(Rect::MakeXYWH(10, 10, 90, 70), bluePaint);
+  Paint redPaint = {};
+  redPaint.setColor(Color::Red());
+  recordingCanvas->drawRect(Rect::MakeXYWH(90, 50, 80, 70), redPaint);
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
+
+  auto exportPicture = [&](const Matrix& matrix, const TextureGrainParams& params) {
+    auto SVGStream = MemoryWriteStream::Make();
+    auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(240, 160));
+    Paint texturePaint = {};
+    texturePaint.setImageFilter(std::make_shared<TextureImageFilter>(params));
+    exporter->getCanvas()->setMatrix(matrix);
+    exporter->getCanvas()->drawPicture(picture, nullptr, &texturePaint);
+    exporter->close();
+    return SVGStream->readString();
+  };
+
+  auto params = MakeTextureGrainParams(16.0f, 12.0f, 8.0f, Point::Make(40.0f, 25.0f), 3491);
+  auto identity = exportPicture(Matrix::I(), params);
+  EXPECT_FALSE(identity.empty());
+  EXPECT_NE(identity.find("<feTurbulence"), std::string::npos);
+  EXPECT_NE(identity.find("<feDisplacementMap"), std::string::npos);
+  EXPECT_NE(identity.find("scale=\"16\""), std::string::npos);
+  EXPECT_EQ(identity.find("<feComposite"), std::string::npos);
+  EXPECT_EQ(identity.find("<image"), std::string::npos);
+
+  auto scaled = exportPicture(Matrix::MakeScale(2.0f), params);
+  EXPECT_NE(scaled.find("baseFrequency=\"0.0312 0.0417\""), std::string::npos) << scaled;
+  EXPECT_NE(scaled.find("scale=\"32\""), std::string::npos) << scaled;
+
+  for (auto matrix : {Matrix::MakeRotate(30.0f), Matrix::MakeScale(2.0f, 1.0f)}) {
+    auto rasterized = exportPicture(matrix, params);
+    EXPECT_NE(rasterized.find("<image"), std::string::npos) << rasterized;
+    EXPECT_EQ(rasterized.find("<feTurbulence"), std::string::npos) << rasterized;
+  }
+
+  auto extremeParams =
+      MakeTextureGrainParams(1.0e-37f, 1.0e-37f, 8.0f, Point::Make(40.0f, 25.0f), 3491);
+  auto extremeIdentity = exportPicture(Matrix::I(), extremeParams);
+  EXPECT_NE(extremeIdentity.find("<feOffset"), std::string::npos);
+  EXPECT_EQ(extremeIdentity.find("<feTurbulence"), std::string::npos);
+  EXPECT_EQ(extremeIdentity.find("inf"), std::string::npos);
+}
+
+TGFX_TEST(SVGExportTest, OversizedTextureRasterPreservesDisplacement) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  // Exercise several readback tiles without allocating a GPU-sized test fixture.
+  auto limits = const_cast<GPULimits*>(context->gpu()->limits());
+  struct LimitScope {
+    GPULimits* limits = nullptr;
+    int previous = 0;
+    ~LimitScope() {
+      limits->maxTextureDimension2D = previous;
+    }
+  } limitScope = {limits, limits->maxTextureDimension2D};
+  limits->maxTextureDimension2D = 512;
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  Paint paint;
+  paint.setColor(Color::Red());
+  canvas->drawRect(Rect::MakeWH(40000.0f, 180.0f), paint);
+  paint.setColor(Color::Blue());
+  for (int x = 0; x < 320; x += 24) {
+    canvas->drawRect(Rect::MakeXYWH(static_cast<float>(x), 0.0f, 12.0f, 180.0f), paint);
+  }
+  auto picture = recorder.finishRecordingAsPicture();
+  auto params = MakeTextureGrainParams(16.0f, 12.0f, 8.0f, Point::Make(20000.0f, 90.0f), 3491);
+  auto exportRasters = [&](const TextureGrainParams& filterParams) {
+    std::vector<std::vector<Color>> rasters = {};
+    auto stream = MemoryWriteStream::Make();
+    auto exporter = SVGExporter::Make(stream, context, Rect::MakeWH(1200.0f, 160.0f));
+    Paint texturePaint;
+    texturePaint.setImageFilter(std::make_shared<TextureImageFilter>(filterParams));
+    exporter->getCanvas()->setMatrix(Matrix::MakeScale(2.0f, 1.0f));
+    exporter->getCanvas()->drawPicture(picture, nullptr, &texturePaint);
+    exporter->close();
+    auto svg = stream->readString();
+    size_t search = 0;
+    while (true) {
+      auto prefix = svg.find("data:image/png;base64,", search);
+      if (prefix == std::string::npos) {
+        break;
+      }
+      prefix += std::string("data:image/png;base64,").size();
+      auto end = svg.find('"', prefix);
+      EXPECT_NE(end, std::string::npos);
+      if (end == std::string::npos) {
+        return rasters;
+      }
+      search = end;
+      auto bytes = Base64Decode(svg.substr(prefix, end - prefix));
+      auto codec = ImageCodec::MakeFrom(bytes);
+      EXPECT_TRUE(codec != nullptr);
+      if (codec == nullptr) {
+        return rasters;
+      }
+      EXPECT_LE(codec->width(), 512);
+      EXPECT_LE(codec->height(), 512);
+      auto raster = Image::MakeFromEncoded(bytes);
+      EXPECT_TRUE(raster != nullptr);
+      if (raster == nullptr) {
+        return rasters;
+      }
+      auto surface = Surface::Make(context, codec->width(), codec->height());
+      EXPECT_TRUE(surface != nullptr);
+      if (surface == nullptr) {
+        return rasters;
+      }
+      surface->getCanvas()->drawImage(raster);
+      Bitmap bitmap(codec->width(), codec->height());
+      Pixmap pixmap(bitmap);
+      EXPECT_TRUE(surface->readPixels(pixmap.info(), pixmap.writablePixels()));
+      auto& pixels = rasters.emplace_back();
+      pixels.resize(static_cast<size_t>(pixmap.width()) * static_cast<size_t>(pixmap.height()));
+      for (int y = 0; y < pixmap.height(); ++y) {
+        for (int x = 0; x < pixmap.width(); ++x) {
+          pixels[static_cast<size_t>(y) * static_cast<size_t>(pixmap.width()) +
+                 static_cast<size_t>(x)] = pixmap.getColor(x, y);
+        }
+      }
+    }
+    return rasters;
+  };
+
+  for (bool preserveInputAlpha : {false, true}) {
+    params.preserveInputAlpha = preserveInputAlpha;
+    auto identityParams = params;
+    identityParams.radius = 0.0f;
+    auto identity = exportRasters(identityParams);
+    auto displaced = exportRasters(params);
+    ASSERT_GT(identity.size(), 1U);
+    ASSERT_EQ(identity.size(), displaced.size());
+    size_t changedPixels = 0;
+    for (size_t tile = 0; tile < identity.size(); ++tile) {
+      ASSERT_EQ(identity[tile].size(), displaced[tile].size());
+      for (size_t pixel = 0; pixel < identity[tile].size(); ++pixel) {
+        const auto& before = identity[tile][pixel];
+        const auto& after = displaced[tile][pixel];
+        auto maximumDifference =
+            std::max({std::abs(before.red - after.red), std::abs(before.green - after.green),
+                      std::abs(before.blue - after.blue), std::abs(before.alpha - after.alpha)});
+        changedPixels += maximumDifference > 0.02f;
+      }
+    }
+    // Identity and displaced exports share the same oversized raster tiling path.
+    EXPECT_GT(changedPixels, 16U);
+  }
+}
+
 TGFX_TEST(SVGExportTest, FilterImageWithBlendMode) {
   // When a raster ImageLayer carries both a BlurFilter and a non-SrcOver BlendMode, filter and
   // mix-blend-mode must share the same <g>; otherwise the filter's isolation group would erase
@@ -1522,6 +1941,51 @@ TGFX_TEST(SVGExportTest, FilterAndShaderExport) {
   composeBlendPaint.setColor(Color::Blue());
   composeBlendPaint.setColorFilter(composeColorFilter);
   canvas->drawRect(Rect::MakeXYWH(25, 425, 150, 150), composeBlendPaint);
+
+  // 9. Blur FilterImage drawn with a scaled matrix: the blur spreads over the green underlay.
+  Paint underlayPaint;
+  underlayPaint.setColor(Color::Green());
+  canvas->drawRect(Rect::MakeXYWH(195, 420, 160, 160), underlayPaint);
+  PictureRecorder recorder;
+  auto recordingCanvas = recorder.beginRecording();
+  Paint rectPaint;
+  rectPaint.setColor(Color::Red());
+  recordingCanvas->drawRect(Rect::MakeWH(40, 40), rectPaint);
+  auto rectImage = Image::MakeFrom(recorder.finishRecordingAsPicture(), 40, 40);
+  ASSERT_TRUE(rectImage != nullptr);
+  Point blurOffset = {};
+  auto blurImage = rectImage->makeWithFilter(ImageFilter::Blur(10, 10), &blurOffset);
+  ASSERT_TRUE(blurImage != nullptr);
+  canvas->save();
+  canvas->translate(235, 460);
+  canvas->scale(2, 2);
+  canvas->drawImage(blurImage, blurOffset.x, blurOffset.y);
+  canvas->restore();
+
+  // 10. DropShadowOnly FilterImage drawn with a scaled matrix: the shadow spreads over the green
+  // underlay.
+  canvas->drawRect(Rect::MakeXYWH(415, 440, 120, 120), underlayPaint);
+  Point dropShadowOffset = {};
+  auto dropShadowImage = rectImage->makeWithFilter(
+      ImageFilter::DropShadowOnly(5, 5, 5, 5, Color::Red()), &dropShadowOffset);
+  ASSERT_TRUE(dropShadowImage != nullptr);
+  canvas->save();
+  canvas->translate(425, 450);
+  canvas->scale(2, 2);
+  canvas->drawImage(dropShadowImage, dropShadowOffset.x, dropShadowOffset.y);
+  canvas->restore();
+
+  // 11. InnerShadow FilterImage drawn with a scaled matrix: the shadow band along the left and top
+  // edges is as wide as the scaled offset.
+  Point innerShadowOffset = {};
+  auto innerShadowImage = rectImage->makeWithFilter(
+      ImageFilter::InnerShadow(10, 10, 2, 2, Color::Black()), &innerShadowOffset);
+  ASSERT_TRUE(innerShadowImage != nullptr);
+  canvas->save();
+  canvas->translate(635, 460);
+  canvas->scale(2, 2);
+  canvas->drawImage(innerShadowImage, innerShadowOffset.x, innerShadowOffset.y);
+  canvas->restore();
 
   exporter->close();
   EXPECT_TRUE(CompareSVG(SVGStream, "SVGExportTest/FilterAndShaderExport"));

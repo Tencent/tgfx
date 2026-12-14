@@ -203,12 +203,12 @@ void VulkanCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcText
   vulkanDst->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
 }
 
-void VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
+bool VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
                                                const Rect& srcRect,
                                                std::shared_ptr<GPUBuffer> dstBuffer,
                                                size_t dstOffset, size_t dstRowBytes) {
   if (!srcTexture || !dstBuffer) {
-    return;
+    return false;
   }
 
   // Clamp copy region to source image bounds.
@@ -225,7 +225,7 @@ void VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextu
     copyHeight = srcH > srcY ? srcH - srcY : 0;
   }
   if (copyWidth == 0 || copyHeight == 0) {
-    return;
+    return false;
   }
 
   auto commandBuffer = session.commandBuffer;
@@ -259,6 +259,7 @@ void VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextu
   TransitionImageLayout(commandBuffer, vulkanSrc->vulkanImage(),
                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, aspectMask);
   vulkanSrc->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
+  return true;
 }
 
 void VulkanCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> texture) {

@@ -220,14 +220,6 @@ void VulkanCommandQueue::cleanupPendingUploads() {
   pendingUploads.clear();
 }
 
-void VulkanCommandQueue::abandonSubmit(FrameSession session,
-                                       std::vector<VulkanGPU::PendingUpload> uploads) {
-  gpu->reclaimAbandonedSession(std::move(session));
-  for (auto& upload : uploads) {
-    vmaDestroyBuffer(gpu->allocator(), upload.stagingBuffer, upload.stagingAlloc);
-  }
-}
-
 void VulkanCommandQueue::abandonPresents(std::vector<PendingPresent>& presents) {
   if (presents.empty()) {
     return;
@@ -245,7 +237,8 @@ void VulkanCommandQueue::abandonPresents(std::vector<PendingPresent>& presents) 
   presents.clear();
 }
 
-void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+CommandQueue::SubmitResult VulkanCommandQueue::submit(
+    std::shared_ptr<CommandBuffer> commandBuffer) {
   VkCommandBuffer cmd = VK_NULL_HANDLE;
   VkCommandPool renderPool = VK_NULL_HANDLE;
   FrameSession session = {};
@@ -268,10 +261,12 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
   pendingPresents.clear();
 
   if (cmd == VK_NULL_HANDLE) {
-    // Encoding failed: drop the acquired frames and rebuild their swapchains.
-    abandonSubmit(std::move(session), std::move(uploads));
+    // Encoding failed: drop the acquired frames and rebuild their swapchains. Keep pending uploads
+    // for the next successful submission because texture data is independent of this batch.
+    gpu->reclaimAbandonedSession(std::move(session));
+    pendingUploads = std::move(uploads);
     abandonPresents(presents);
-    return;
+    return SubmitResult::Failed;
   }
 
   VkCommandBuffer uploadCmd = VK_NULL_HANDLE;
@@ -292,9 +287,10 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
     } else {
       LOGE("VulkanCommandQueue::submit: failed to allocate upload command buffer (result=%d).",
            static_cast<int>(result));
-      abandonSubmit(std::move(session), std::move(uploads));
+      gpu->reclaimAbandonedSession(std::move(session));
+      pendingUploads = std::move(uploads);
       abandonPresents(presents);
-      return;
+      return SubmitResult::Failed;
     }
   }
 
@@ -330,9 +326,10 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
     VkCommandBuffer presentCmd = VK_NULL_HANDLE;
     if (vkAllocateCommandBuffers(gpu->device(), &presentAllocInfo, &presentCmd) != VK_SUCCESS) {
       LOGE("VulkanCommandQueue::submit: failed to allocate present command buffer.");
-      abandonSubmit(std::move(session), std::move(uploads));
+      gpu->reclaimAbandonedSession(std::move(session));
+      pendingUploads = std::move(uploads);
       abandonPresents(presents);
-      return;
+      return SubmitResult::Failed;
     }
     VkCommandBufferBeginInfo presentBeginInfo = {};
     presentBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -358,7 +355,8 @@ void VulkanCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
         present.presentSemaphore, present.layout, present.outOfDate, present.presents});
   }
 
-  gpu->executeSubmission(std::move(request));
+  return gpu->executeSubmission(std::move(request)) ? SubmitResult::Submitted
+                                                    : SubmitResult::Failed;
 }
 
 std::shared_ptr<Semaphore> VulkanCommandQueue::insertSemaphore() {

@@ -142,6 +142,12 @@ class SVGExportContext : public DrawContext {
 
   void exportPixmap(const Pixmap& pixmap, const Matrix& matrix, const Brush& brush);
 
+  bool exportImageAsRaster(const std::shared_ptr<Image>& image, const Matrix& matrix,
+                           const ClipStack& clip, const Brush& brush);
+
+  bool exportTextureAsRaster(const std::shared_ptr<Image>& image, const Matrix& matrix,
+                             const ClipStack& clip, const Brush& brush);
+
   /**
    * Emits the same structure as exportPixmap, with the data URI replaced by a pending image token.
    */
@@ -179,7 +185,8 @@ class SVGExportContext : public DrawContext {
 
   std::vector<std::unique_ptr<ElementWriter>> buildFilterGroupElements(
       const std::vector<std::string>& filterIDs, const std::string& singleFilterRef,
-      const std::string& clipID, const std::string& blendStyle, float alpha);
+      const std::string& clipID, const std::string& maskID, const std::string& blendStyle,
+      float alpha);
 
   static SVGPathParser::PathEncoding PathEncodingType();
 

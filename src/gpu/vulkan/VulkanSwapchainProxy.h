@@ -71,6 +71,11 @@ class VulkanSwapchainProxy : public RenderTargetProxy {
    */
   void onPresentFrame(Context* context) override;
 
+  /**
+   * Releases the acquired frame without presenting it after a failed batch.
+   */
+  void onDiscardFrame(Context* context) override;
+
  private:
   Context* _context = nullptr;
   VulkanGPU* _gpu = nullptr;

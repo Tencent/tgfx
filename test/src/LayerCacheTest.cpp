@@ -17,14 +17,17 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/SubtreeCache.h"
-#include "layers/TileCache.h"
+#include "layers/TilePool.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/SolidLayer.h"
 #include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/filters/DropShadowFilter.h"
+#include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
+#include "tgfx/layers/layerstyles/InnerShadowStyle.h"
+#include "tgfx/layers/layerstyles/NoiseStyle.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -374,6 +377,76 @@ TGFX_TEST_PRIVATE(LayerCacheTest, StaticSubtree) {
                       EXPECT_TRUE(childLayer->bitFields.staticSubtree));
 }
 
+TGFX_TEST_PRIVATE(LayerCacheTest, FilterMutationInvalidatesSubtreeCache) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_TRUE(surface != nullptr);
+
+  DisplayList displayList;
+  displayList.setRenderMode(RenderMode::Direct);
+  displayList.setSubtreeCacheMaxSize(2048);
+  displayList.root()->setPassThroughBackground(false);
+
+  auto filter = BlurFilter::Make(4.0f, 4.0f);
+  auto layer = SolidLayer::Make();
+  layer->setWidth(100.0f);
+  layer->setHeight(100.0f);
+  layer->setColor(Color::Red());
+  layer->setMatrix(Matrix::MakeTrans(20.0f, 20.0f));
+  layer->setFilters({filter});
+  displayList.root()->addChild(layer);
+
+  displayList.render(surface.get());
+  displayList.render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->subtreeCache != nullptr));
+
+  filter->setBlurrinessX(12.0f);
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->subtreeCache == nullptr);
+                      EXPECT_FALSE(layer->bitFields.staticSubtree));
+}
+
+TGFX_TEST_PRIVATE(LayerCacheTest, StyleMutationInvalidatesSubtreeCache) {
+  ContextScope scope;
+  auto surface = Surface::Make(scope.getContext(), 120, 120);
+  ASSERT_TRUE(surface != nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  list.root()->setPassThroughBackground(false);
+  auto layer = SolidLayer::Make();
+  layer->setWidth(60);
+  layer->setHeight(60);
+  layer->setColor(Color::Red());
+  list.root()->addChild(layer);
+
+  auto checkMutation = [&](const char* property, const auto& style, auto mutate) {
+    SCOPED_TRACE(property);
+    layer->setLayerStyles({style});
+    list.render(surface.get());
+    list.render(surface.get());
+    layer->getBounds();
+    TGFX_PRIVATE_ACCESS(ASSERT_TRUE(layer->localBounds != nullptr));
+    mutate(*style);
+    TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->localBounds == nullptr);
+                        EXPECT_TRUE(layer->subtreeCache == nullptr);
+                        EXPECT_FALSE(layer->bitFields.staticSubtree));
+  };
+  auto shadow = DropShadowStyle::Make(0, 0, 2, 2, Color::Black());
+  checkMutation("color", shadow, [](auto& s) { s.setColor(Color::Blue()); });
+  checkMutation("showBehindLayer", shadow, [](auto& s) { s.setShowBehindLayer(false); });
+  checkMutation("blendMode", shadow, [](auto& s) { s.setBlendMode(BlendMode::Multiply); });
+  checkMutation("excludeChildEffects", shadow, [](auto& s) { s.setExcludeChildEffects(true); });
+  auto inner = InnerShadowStyle::Make(0, 0, 2, 2, Color::Black());
+  checkMutation("inner blur", inner, [](auto& s) { s.setBlurrinessX(8); });
+  checkMutation("inner spread", inner, [](auto& s) { s.setSpread(6); });
+  auto blur = BackgroundBlurStyle::Make(2, 2);
+  checkMutation("background blur", blur, [](auto& s) { s.setBlurrinessY(8); });
+  auto noise = NoiseStyle::MakeMono(4, 0.5f, Color::Black(), 0);
+  checkMutation("noise density", noise, [](auto& s) { s.setDensity(0.8f); });
+}
+
 /**
  * Test that simple Rect/RRect leaf nodes skip subtree caching.
  */
@@ -485,6 +558,32 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(parentLayer->subtreeCache != nullptr));
   // Child rect should not have subtree cache (simple leaf)
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(childRect->subtreeCache == nullptr));
+
+  // Test 7: Layer whose children draw nothing - should NOT create subtree cache. It sits inside a
+  // cached parent, whose cache records the whole subtree without culling, so the empty group
+  // reaches the cache check instead of being culled by its parent.
+  auto cachedParent = Layer::Make();
+  cachedParent->setMatrix(Matrix::MakeTrans(10, 130));
+  auto visibleRect = SolidLayer::Make();
+  visibleRect->setWidth(50);
+  visibleRect->setHeight(50);
+  visibleRect->setColor(Color::Blue());
+  cachedParent->addChild(visibleRect);
+  auto emptyGroup = Layer::Make();
+  emptyGroup->addChild(Layer::Make());
+  auto emptyShape = ShapeLayer::Make();
+  emptyShape->setPath(Path());
+  emptyShape->setFillStyle(ShapeStyle::Make(Color::Black()));
+  emptyGroup->addChild(emptyShape);
+  cachedParent->addChild(emptyGroup);
+  root->addChild(cachedParent);
+
+  displayList->render(surface.get());
+  displayList->render(surface.get());
+
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(cachedParent->subtreeCache != nullptr);
+                      EXPECT_TRUE(emptyGroup->getBounds().isEmpty());
+                      EXPECT_TRUE(emptyGroup->subtreeCache == nullptr));
 }
 
 TGFX_TEST_PRIVATE(LayerCacheTest, DirtyFlag) {
@@ -709,7 +808,6 @@ TGFX_TEST_PRIVATE(LayerCacheTest, DirtyRegionTest) {
 
   displayList->setRenderMode(RenderMode::Tiled);
   displayList->setTileUpdateMode(TileUpdateMode::Fast);
-  displayList->setMaxTileCount(512);
   displayList->render(surface.get());
   // Clear the previous dirty regions.
   displayList->showDirtyRegions(false);
@@ -790,15 +888,12 @@ TGFX_TEST_PRIVATE(LayerCacheTest, TileClearWhenAllLayersRemoved) {
   rootLayer->addChild(blueRect);
   displayList->render(surface.get());
 
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tileCaches.size(), 1u);
-                      auto result = displayList->tileCaches.find(1000);
-                      EXPECT_TRUE(result != displayList->tileCaches.end());
-                      EXPECT_EQ(result->second->tileMap.size(), 4u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 4u));
 
   blueRect->removeFromParent();
   displayList->render(surface.get());
 
-  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(displayList->tileCaches.empty()));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 0u));
 
   // Test 1: Add a layer that only covers part of tile(0,0)
   // Red rectangle at (20,20) with size 60x60, only covers (20,20)-(80,80) in tile(0,0)
@@ -905,17 +1000,21 @@ TGFX_TEST_PRIVATE(LayerCacheTest, OverlappingDirtyRegions) {
   rootLayer->addChild(blueRect);
 
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tileCaches.size(), 1u));
+  TGFX_PRIVATE_ACCESS(EXPECT_GT(displayList->tilePool->size(), 0u));
 
   redRect->removeFromParent();
   blueRect->removeFromParent();
 
   displayList->render(surface.get());
 
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tileCaches.size(), 0lu));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 0u));
 
-  TGFX_PRIVATE_ACCESS(auto emptyTilesAfter = displayList->emptyTiles.size();
-                      EXPECT_EQ(9lu, emptyTilesAfter));
+  // Every atlas slot is back in the free list exactly once, so no tile was recycled twice.
+  TGFX_PRIVATE_ACCESS(size_t slotCount = 0; for (auto& atlas
+                                                 : displayList->surfaceCaches) {
+    slotCount +=
+        static_cast<size_t>(atlas->width() / 128) * static_cast<size_t>(atlas->height() / 128);
+  } EXPECT_EQ(slotCount, displayList->emptyTiles.size()));
 }
 
 }  // namespace tgfx

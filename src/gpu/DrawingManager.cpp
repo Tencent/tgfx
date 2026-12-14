@@ -71,8 +71,15 @@ bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarge
   drawOp->setBlendMode(BlendMode::Src);
   auto drawOps = allocator->makeArray<DrawOp>(&drawOp, 1);
   auto textureProxy = renderTarget->asTextureProxy();
+  std::optional<PMColor> clearColor = std::nullopt;
+  if (textureProxy != nullptr && textureProxy->hasMipmaps() &&
+      (textureProxy->backingStoreWidth() != textureProxy->width() ||
+       textureProxy->backingStoreHeight() != textureProxy->height())) {
+    // Mipmap generation samples the whole backing store, including unwritten padding.
+    clearColor = PMColor::Transparent();
+  }
   auto task = allocator->make<OpsRenderTask>(allocator, std::move(renderTarget), std::move(drawOps),
-                                             std::nullopt);
+                                             clearColor);
   drawingBuffer->renderTasks.emplace_back(std::move(task));
   addGenerateMipmapsTask(std::move(textureProxy));
   return true;
@@ -81,8 +88,10 @@ bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarge
 std::shared_ptr<OpsCompositor> DrawingManager::addOpsCompositor(
     std::shared_ptr<RenderTargetProxy> target, uint32_t renderFlags,
     std::optional<PMColor> clearColor, std::shared_ptr<ColorSpace> colorSpace) {
-  auto compositor = std::make_shared<OpsCompositor>(std::move(target), renderFlags, clearColor,
-                                                    std::move(colorSpace));
+  // The constructor is private to keep other drawing paths out, and std::make_shared cannot see a
+  // friend declaration, so build the shared_ptr here instead.
+  std::shared_ptr<OpsCompositor> compositor(
+      new OpsCompositor(std::move(target), renderFlags, clearColor, std::move(colorSpace)));
   compositors.push_back(compositor);
   compositor->cachedPosition = --compositors.end();
   return compositor;
@@ -144,14 +153,15 @@ void DrawingManager::addRenderTargetCopyTask(std::shared_ptr<RenderTargetProxy> 
 
 void DrawingManager::addTransferPixelsTask(std::shared_ptr<RenderTargetProxy> source,
                                            const Rect& srcRect,
-                                           std::shared_ptr<GPUBufferProxy> dest) {
-  if (source == nullptr || dest == nullptr || srcRect.isEmpty()) {
+                                           std::shared_ptr<GPUBufferProxy> dest,
+                                           size_t bufferSize) {
+  if (source == nullptr || dest == nullptr || srcRect.isEmpty() || bufferSize == 0) {
     return;
   }
   auto drawingBuffer = getDrawingBuffer();
   auto allocator = &drawingBuffer->drawingAllocator;
-  auto task =
-      allocator->make<TransferPixelsTask>(allocator, std::move(source), srcRect, std::move(dest));
+  auto task = allocator->make<TransferPixelsTask>(allocator, std::move(source), srcRect,
+                                                  std::move(dest), bufferSize);
   drawingBuffer->renderTasks.emplace_back(std::move(task));
 }
 

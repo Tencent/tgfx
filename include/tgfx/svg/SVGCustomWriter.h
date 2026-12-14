@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include "tgfx/core/Color.h"
 #include "tgfx/core/TileMode.h"
 #include "tgfx/svg/xml/XMLDOM.h"
@@ -54,6 +55,15 @@ class SVGCustomWriter {
   virtual DOMAttribute writeInnerShadowImageFilter(float dx, float dy, float blurrinessX,
                                                    float blurrinessY, Color color,
                                                    bool innerShadowOnly) = 0;
+
+  /**
+   * Called when exporting a TextureImageFilter to SVG.
+   * Returns a DOMAttribute to add to the <filter> element, or an empty attribute to omit it.
+   */
+  virtual DOMAttribute writeTextureImageFilter(float /*sizeX*/, float /*sizeY*/, float /*radius*/,
+                                               uint32_t /*seed*/, bool /*preserveInputAlpha*/) {
+    return {};
+  }
 };
 
 }  // namespace tgfx

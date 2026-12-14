@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2025 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -18,18 +18,20 @@
 
 #pragma once
 
-#include "ResourceTask.h"
-#include "gpu/proxies/GPUBufferProxy.h"
+#include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 
 namespace tgfx {
-class ReadbackBufferCreateTask : public ResourceTask {
- public:
-  ReadbackBufferCreateTask(std::shared_ptr<GPUBufferProxy> proxy, size_t size);
 
- protected:
-  std::shared_ptr<Resource> onMakeResource(Context*) override;
+class GLSLTextureGrainNoiseFragmentProcessor : public TextureGrainNoiseFragmentProcessor {
+ public:
+  GLSLTextureGrainNoiseFragmentProcessor(std::shared_ptr<TextureView> gradientView,
+                                         const TextureGrainParams& params,
+                                         const Matrix& coordMatrix);
+
+  void emitCode(EmitArgs& args) const override;
 
  private:
-  size_t size = 0;
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
+
 }  // namespace tgfx

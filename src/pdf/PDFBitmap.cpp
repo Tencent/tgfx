@@ -30,7 +30,7 @@
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/ColorType.h"
 #include "tgfx/core/Data.h"
-#include "tgfx/core/ImageCodec.h"
+#include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/Pixmap.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Size.h"
@@ -333,13 +333,13 @@ void DoDCTImage(const Pixmap& pixmap, PDFDocumentImpl* document, bool isOpaque, 
   // pixels at the SMask edge.
   std::shared_ptr<Data> jpegData;
   if (isOpaque) {
-    jpegData = ImageCodec::Encode(pixmap, EncodedFormat::JPEG, encodingQuality);
+    jpegData = ImageEncoder::Encode(pixmap, EncodedFormat::JPEG, encodingQuality);
   } else {
     auto cleanRGBA = BuildCleanRGBA(pixmap);
     auto cleanInfo = ImageInfo::Make(pixmap.width(), pixmap.height(), ColorType::RGBA_8888,
                                      AlphaType::Unpremultiplied, 0, pixmap.colorSpace());
     Pixmap cleanPixmap(cleanInfo, cleanRGBA.data());
-    jpegData = ImageCodec::Encode(cleanPixmap, EncodedFormat::JPEG, encodingQuality);
+    jpegData = ImageEncoder::Encode(cleanPixmap, EncodedFormat::JPEG, encodingQuality);
   }
   DEBUG_ASSERT(jpegData);
 

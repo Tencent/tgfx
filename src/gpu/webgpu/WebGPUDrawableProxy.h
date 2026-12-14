@@ -45,6 +45,8 @@ class WebGPUDrawableProxy : public RenderTargetProxy {
 
   void onPresentFrame(Context* context) override;
 
+  void onDiscardFrame(Context* context) override;
+
  private:
   Context* _context = nullptr;
   int _width = 0;

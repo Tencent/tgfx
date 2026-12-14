@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "BackgroundHandler.h"
+#include <algorithm>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
+#include "core/utils/PictureUtils.h"
 #include "layers/BackgroundSnapshotMap.h"
 #include "layers/BackgroundSource.h"
 #include "layers/DrawArgs.h"
@@ -27,6 +29,7 @@
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/Layer.h"
+#include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/LayerStyle.h"
 
 namespace tgfx {
@@ -47,10 +50,13 @@ class NoOpImpl : public BackgroundHandler {
 // references the copy rather than bgImage. bgImage IS bgSource->surface's cachedImage; holding a
 // reference to it during capture would trigger Surface::aboutToDraw's copy-on-write path on every
 // subsequent write to bgCanvas — a full RT reallocation plus blit that dominates GPU submit time.
-// Returns nullptr on failure (no context, over-budget, or non-invertible matrix).
+// Returns nullptr when no detached copy can be made: the background transform is not invertible,
+// layerBounds does not intersect bgImage, or the private surface cannot be created. The first two
+// leave the style nothing to draw. On a surface creation failure the caller skips the style as
+// well rather than falling back to bgImage, which would bring back the copy-on-write cost above.
 std::shared_ptr<Image> MakeDetachedBgCopy(Context* context, const std::shared_ptr<Image>& bgImage,
                                           const Matrix& bgPixelToLocal, const Rect& layerBounds,
-                                          Point* offset, std::shared_ptr<ColorSpace> colorSpace) {
+                                          std::shared_ptr<ColorSpace> colorSpace, Point* offset) {
   Matrix localToBgPixel = Matrix::I();
   if (!bgPixelToLocal.invert(&localToBgPixel)) {
     return nullptr;
@@ -178,8 +184,8 @@ void CacheStyleOutput(BackgroundSnapshotMap* snapshots, Context* context, Layer*
     return;
   }
   Point imageOffset = {};
-  auto image =
-      ToImageWithOffset(std::move(devicePicture), &imageOffset, &deviceShape, dstColorSpace);
+  auto image = PictureUtils::ToImageWithOffset(std::move(devicePicture), &imageOffset, &deviceShape,
+                                               dstColorSpace);
   Matrix drawMatrix = Matrix::I();
   if (image == nullptr || !recordMatrix.invert(&drawMatrix)) {
     return;
@@ -194,6 +200,30 @@ void CacheStyleOutput(BackgroundSnapshotMap* snapshots, Context* context, Layer*
 BackgroundHandler* BackgroundHandler::NoOp() {
   static NoOpImpl instance;
   return &instance;
+}
+
+static bool skippingNegligibleBlur = true;
+
+bool BackgroundHandler::IsSkippingNegligibleBlur() {
+  return skippingNegligibleBlur;
+}
+
+void BackgroundHandler::SetSkippingNegligibleBlur(bool enabled) {
+  skippingNegligibleBlur = enabled;
+}
+
+bool BackgroundHandler::IsNegligibleBackgroundStyle(const LayerStyle* style, float densityScale) {
+  if (!IsSkippingNegligibleBlur() || style == nullptr ||
+      style->Type() != LayerStyleType::BackgroundBlur) {
+    return false;
+  }
+  auto* blur = static_cast<const BackgroundBlurStyle*>(style);
+  // A style without any blur is already ignored when drawn, leave it on that path.
+  if (blur->blurrinessX() <= 0.0f && blur->blurrinessY() <= 0.0f) {
+    return false;
+  }
+  auto radius = std::max(blur->blurrinessX(), blur->blurrinessY()) * densityScale;
+  return radius <= NegligibleBlurRadius;
 }
 
 void BackgroundHandler::DispatchOrSkip(const DrawArgs& args, Canvas* canvas, Layer* layer,
@@ -213,7 +243,7 @@ int BackgroundCapturer::lastCaptureChildIndex(const Layer* parent) const {
   }
   const auto& children = parent->children();
   for (int i = static_cast<int>(children.size()) - 1; i >= 0; --i) {
-    if (children[static_cast<size_t>(i)]->hasBackgroundStyle()) {
+    if (children[static_cast<size_t>(i)]->hasBackgroundStyle(1.0f)) {
       return i;
     }
   }
@@ -221,7 +251,7 @@ int BackgroundCapturer::lastCaptureChildIndex(const Layer* parent) const {
 }
 
 bool BackgroundCapturer::needsSurface(Layer* layer) const {
-  return layer != nullptr && layer->hasDescendantBackgroundStyle();
+  return layer != nullptr && layer->hasDescendantBackgroundStyle(1.0f);
 }
 
 std::unique_ptr<BackgroundCapturer> BackgroundCapturer::buildSubCapturer(
@@ -230,7 +260,10 @@ std::unique_ptr<BackgroundCapturer> BackgroundCapturer::buildSubCapturer(
     return nullptr;
   }
   auto subRect = subSource->getBackgroundRect();
-  auto clone = std::make_unique<BackgroundCapturer>(snapshots, std::move(subSource));
+  // The sources recorded here are cached in the shared map and may be reused by the consume pass
+  // outside this sub surface, so the sub capturer keeps the parent's recording range.
+  auto clone =
+      std::make_unique<BackgroundCapturer>(snapshots, std::move(subSource), _styleSourceRects);
   NarrowRenderRects(parentArgs, subRect, &clone->_renderRects);
   // Forced-capture state must propagate so pass-through subtrees still feed the parent bgSource.
   if (isForcedCapture()) {
@@ -251,6 +284,14 @@ std::unique_ptr<BackgroundHandler> BackgroundCapturer::createSubHandler(
   auto subSource = bgSource->createFromSurface(surface, worldBounds, toWorld, localToSurface);
   DEBUG_ASSERT(subSource != nullptr);
   return buildSubCapturer(parentArgs, std::move(subSource));
+}
+
+float BackgroundCapturer::consumerContentScale(float contentScale) const {
+  auto surfaceScale = bgSource != nullptr ? bgSource->surfaceScale() : 1.0f;
+  if (!FloatNearlyZero(surfaceScale) && surfaceScale != 1.0f) {
+    return contentScale / surfaceScale;
+  }
+  return contentScale;
 }
 
 void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
@@ -274,6 +315,12 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (contentSource == nullptr) {
     return;
   }
+  // Reserve the slot before any failure can return. An empty entry must still occupy its place so
+  // the consumer's cursor stays aligned with the capture dispatch.
+  BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
+  auto& entries = snapshots->snapshots[key];
+  snapshots->snapshotDispatchCounts[{layer, style}]++;
+  entries.emplace_back();
   auto contentOffset = contentSource->imageOffset();
   auto contentWidth = static_cast<float>(contentSource->image()->width());
   auto contentHeight = static_cast<float>(contentSource->image()->height());
@@ -292,6 +339,10 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     contentScale /= surfaceScale;
   }
   if (FloatNearlyZero(contentScale)) {
+    return;
+  }
+  // Mirrors the consumer's gate below; both sides must skip exactly the same styles.
+  if (IsNegligibleBackgroundStyle(style, contentScale)) {
     return;
   }
   // The background must cover exactly the rect of the recording this style resolves (the style's
@@ -349,30 +400,30 @@ void BackgroundCapturer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   bgPixelToLocal.preConcat(bgSource->backgroundMatrix());
   Point smallBgOffset = {};
   auto smallBgImage = MakeDetachedBgCopy(args.context, bgImage, bgPixelToLocal, contentBounds,
-                                         &smallBgOffset, args.dstColorSpace);
+                                         args.dstColorSpace, &smallBgOffset);
+  if (smallBgImage == nullptr) {
+    // Leave the entry empty rather than recording bgImage: holding the capture surface's snapshot
+    // would make every later draw into that surface copy it.
+    return;
+  }
   PictureRecorder recorder = {};
   auto* recording = recorder.beginRecording();
   recording->scale(contentScale, contentScale);
   recording->concat(worldToLocal);
   recording->concat(bgSource->backgroundMatrix());
-  if (smallBgImage != nullptr) {
-    recording->translate(smallBgOffset.x, smallBgOffset.y);
-    recording->drawImage(std::move(smallBgImage));
-  } else {
-    // Fallback when detached copy is unavailable; original path may trigger COW.
-    recording->drawImage(bgImage);
-  }
+  recording->translate(smallBgOffset.x, smallBgOffset.y);
+  recording->drawImage(std::move(smallBgImage));
   auto picture = recorder.finishRecordingAsPicture();
   if (picture == nullptr) {
     return;
   }
   Point offset = {};
-  auto image = ToImageWithOffset(std::move(picture), &offset, &bounds, args.dstColorSpace);
+  auto image =
+      PictureUtils::ToImageWithOffset(std::move(picture), &offset, &bounds, args.dstColorSpace);
   if (image == nullptr) {
     return;
   }
-  snapshots->snapshots[BackgroundSnapshotKey{layer, style}].push_back(
-      BackgroundSnapshotEntry{std::move(image), offset});
+  entries.back() = {std::move(image), offset, contentScale};
 }
 
 const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* layer) const {
@@ -407,20 +458,31 @@ const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     if (group == nullptr) {
       continue;
     }
-    if (group->content != nullptr && group->content->image() != nullptr) {
-      group->content = std::make_shared<StyleInputSource>(group->content->image()->makeRasterized(),
-                                                          group->content->imageOffset());
-    }
-    if (group->contour != nullptr && group->contour->image() != nullptr) {
-      group->contour = std::make_shared<ContourInputSource>(
-          group->contour->image()->makeRasterized(), group->contour->imageOffset());
+    // A matching contour may also stand in as content. Wrap that one source once so both roles
+    // sample the same GPU image instead of creating two caches for one recording.
+    if (group->content != nullptr && group->content == group->contour &&
+        group->content->image() != nullptr) {
+      auto rasterizedSource =
+          std::static_pointer_cast<ContourInputSource>(group->content->makeRasterized());
+      group->content = rasterizedSource;
+      group->contour = std::move(rasterizedSource);
+    } else if (group->content != nullptr && group->content->image() != nullptr) {
+      group->content = group->content->makeRasterized();
+      if (group->contour != nullptr && group->contour->image() != nullptr) {
+        group->contour =
+            std::static_pointer_cast<ContourInputSource>(group->contour->makeRasterized());
+      }
+    } else if (group->contour != nullptr && group->contour->image() != nullptr) {
+      group->contour =
+          std::static_pointer_cast<ContourInputSource>(group->contour->makeRasterized());
     }
     if (group->geometry == nullptr || group->geometry->image() == nullptr) {
       continue;
     }
     if (geometryRecording != group->geometry->image()) {
       geometryRecording = group->geometry->image();
-      rasterizedGeometry = group->geometry->makeRasterized();
+      rasterizedGeometry =
+          std::static_pointer_cast<GeometryInputSource>(group->geometry->makeRasterized());
     }
     group->geometry = rasterizedGeometry;
   }
@@ -446,6 +508,10 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   if (source == nullptr || FloatNearlyZero(source->contentScale)) {
     return;
   }
+  // Mirrors the capturer's gate; a style skipped there never pushed a snapshot to read back here.
+  if (IsNegligibleBackgroundStyle(style, source->contentScale)) {
+    return;
+  }
   auto groupIndex = static_cast<int>(style->excludeChildEffects());
   auto* group = source->groups[groupIndex].get();
   if (group == nullptr) {
@@ -464,7 +530,7 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
   if (snapshots != nullptr) {
-    BackgroundSnapshotKey key{layer, style};
+    BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
     auto it = snapshots->snapshots.find(key);
     if (it == snapshots->snapshots.end()) {
       // Surface path: the map is authoritative, so a miss is a capture-side coverage bug.
@@ -477,8 +543,26 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
       return;
     }
     auto& entry = it->second[cursor++];
+    if (entry.image == nullptr) {
+      // The capture produced no backdrop for this dispatch, so the style draws nothing here.
+      return;
+    }
     bgImage = entry.image;
     bgOffset = entry.offset;
+    // Downsampled captures cannot share LayerStyleSource with consumers. Perspective and tile
+    // placement can then change the consumer density, so remap both snapshot pixels and offset.
+    DEBUG_ASSERT(!FloatNearlyZero(entry.contentScale));
+    if (!FloatNearlyEqual(entry.contentScale, source->contentScale)) {
+      auto scale = source->contentScale / entry.contentScale;
+      auto width = FloatCeilToInt(static_cast<float>(bgImage->width()) * scale);
+      auto height = FloatCeilToInt(static_cast<float>(bgImage->height()) * scale);
+      bgImage = bgImage->makeScaled(width, height, SamplingOptions(FilterMode::Linear));
+      if (bgImage == nullptr) {
+        return;
+      }
+      bgOffset.x *= scale;
+      bgOffset.y *= scale;
+    }
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the
     // backdrop on the fly by walking ancestors and prior siblings via PictureRecorder.
@@ -505,14 +589,15 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   styleInput.extraSources.push_back(
       std::make_shared<StyleInputSource>(std::move(bgImage), backgroundOffset));
   if ((sourceFlags & static_cast<uint32_t>(LayerStyleExtraSourceType::Contour)) != 0) {
-    std::shared_ptr<Image> contourImage = nullptr;
-    Point contourOffset = {};
-    if (group->contour != nullptr) {
-      contourImage = group->contour->image();
-      contourOffset = group->contour->imageOffset() - contentOffset;
+    auto* contourSource = group->contour.get();
+    if (contourSource != nullptr) {
+      auto contourOffset = contourSource->imageOffset() - contentOffset;
+      styleInput.extraSources.push_back(
+          contourSource->makeWithOffset(contourOffset, source->contentShape));
+    } else {
+      styleInput.extraSources.push_back(
+          std::make_shared<ContourInputSource>(nullptr, Point::Zero(), source->contentShape));
     }
-    styleInput.extraSources.push_back(std::make_shared<ContourInputSource>(
-        std::move(contourImage), contourOffset, source->contentShape));
   }
 
   // On the first pass that needs it, rasterize the style's output once and cache it; every
@@ -528,12 +613,12 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     BackgroundSnapshotKey key{layer, style};
     auto output = snapshots->styleOutputs.find(key);
     if (output == snapshots->styleOutputs.end()) {
-      // Capture pushes one entry per dispatch, so more than one entry for this key means the style
-      // was dispatched repeatedly in this frame, which a 3D subtree does by splitting the layer
-      // across BSP fragments. Each dispatch sampled a different backdrop, and one texture cannot
-      // serve them all, so let the null placeholder below force the direct path.
-      auto entryIt = snapshots->snapshots.find(key);
-      auto singleDispatch = entryIt == snapshots->snapshots.end() || entryIt->second.size() <= 1;
+      // More than one dispatch for this key means a 3D subtree split the layer across BSP
+      // fragments. Each dispatch sampled a different backdrop, and one texture cannot serve them
+      // all, so let the null placeholder below force the direct path.
+      auto countIt = snapshots->snapshotDispatchCounts.find(key);
+      auto singleDispatch =
+          countIt == snapshots->snapshotDispatchCounts.end() || countIt->second <= 1;
       if (singleDispatch) {
         auto visibleStyle = GetVisibleStyle(snapshots, layer, style);
         auto picture = RecordStyleOutput(style, styleInput, alpha, visibleStyle);
@@ -575,8 +660,8 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
 
 void BackgroundCapturer::Run(Layer* captureRoot, const DrawArgs& baseArgs,
                              std::shared_ptr<BackgroundSource> bgSource,
-                             BackgroundSnapshotMap* snapshots,
-                             const std::vector<Rect>& renderRects) {
+                             BackgroundSnapshotMap* snapshots, const std::vector<Rect>& renderRects,
+                             const std::vector<Rect>& styleSourceRects, float alpha) {
   DEBUG_ASSERT(captureRoot != nullptr);
   DEBUG_ASSERT(bgSource != nullptr);
   DEBUG_ASSERT(snapshots != nullptr);
@@ -585,12 +670,13 @@ void BackgroundCapturer::Run(Layer* captureRoot, const DrawArgs& baseArgs,
   }
 
   auto* bgCanvas = bgSource->getCanvas();
-  BackgroundCapturer capturer(snapshots, std::move(bgSource));
+  BackgroundCapturer capturer(snapshots, std::move(bgSource), &styleSourceRects);
   AutoCanvasRestore autoRestore(bgCanvas);
   DrawArgs captureArgs = baseArgs;
   captureArgs.backgroundHandler = &capturer;
-  captureArgs.renderRects = &renderRects;
-  captureRoot->drawLayer(captureArgs, bgCanvas, 1.0f, BlendMode::SrcOver);
+  // A layer outside a display list has no render bounds to cull by.
+  captureArgs.renderRects = captureRoot->root() != nullptr ? &renderRects : nullptr;
+  captureRoot->drawLayer(captureArgs, bgCanvas, alpha, BlendMode::SrcOver);
 }
 
 }  // namespace tgfx

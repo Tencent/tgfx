@@ -26,6 +26,7 @@
 #include "tgfx/core/Picture.h"
 #include "tgfx/core/Pixmap.h"
 #include "tgfx/core/SamplingOptions.h"
+#include "tgfx/core/Size.h"
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/ImageOrigin.h"
 #include "tgfx/platform/HardwareBuffer.h"
@@ -252,9 +253,11 @@ class Image {
 
   /**
    * Returns a fully decoded Image from this Image. The returned Image shares the same GPU cache
-   * with the original Image and immediately schedules an asynchronous decoding task, which will not
-   * block the calling thread. If the Image is fully decoded or has a corresponding texture cache in
-   * the specified context, the original Image is returned.
+   * with the original Image and starts decoding immediately. If the underlying generator supports
+   * asynchronous decoding, the decode runs in the background without blocking the calling thread;
+   * otherwise the pixels are decoded synchronously before this method returns. If the Image is
+   * fully decoded or has a corresponding texture cache in the specified context, the original Image
+   * is returned.
    */
   std::shared_ptr<Image> makeDecoded(Context* context = nullptr) const;
 
@@ -368,6 +371,13 @@ class Image {
    * lockTextureProxy method supports direct downscaling; otherwise, returns 1.0f.
    */
   virtual float getRasterizedScale(float drawScale) const;
+
+  /**
+   * Returns the content size of the texture created by lockTextureProxy() at the given rasterized
+   * scale. The texture may be larger than its content. Returns an empty size if the content size is
+   * unknown. The default implementation returns the image's width and height.
+   */
+  virtual ISize getRasterizedSize(float scale) const;
 
   /**
    * Returns a texture proxy for the entire Image. Note that the returned texture size may differ

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/TextLayer.h"
+#include <cmath>
 #include "core/utils/Log.h"
 #include "tgfx/core/TextBlob.h"
 #include "tgfx/core/TextBlobBuilder.h"
@@ -156,6 +157,13 @@ void TextLayer::setAutoWrap(bool value) {
   }
   _autoWrap = value;
   invalidateContent();
+}
+
+std::optional<Size> TextLayer::onGetFilterContentSize() const {
+  if (!std::isfinite(_width) || !std::isfinite(_height) || _width <= 0.0f || _height <= 0.0f) {
+    return std::nullopt;
+  }
+  return Size::Make(_width, _height);
 }
 
 void TextLayer::onUpdateContent(LayerRecorder* recorder) {

@@ -18,6 +18,7 @@
 
 #include <memory>
 #include <utility>
+#include "core/utils/PictureUtils.h"
 #include "layers/GeometryShapeContext.h"
 #include "layers/LayerStyleSource.h"
 #include "tgfx/core/ColorSpace.h"
@@ -31,26 +32,35 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
   if (picture == nullptr) {
     return nullptr;
   }
-  // Read the shape before the conversion consumes the picture, so both describe one recording.
   auto shape = GeometryShapeContext::Extract(picture, contentScale);
-  Point offset = Point::Zero();
-  auto image = ToImageWithOffset(std::move(picture), &offset, nullptr, std::move(colorSpace));
+  auto rasterBounds = picture->getBounds();
+  if (rasterBounds.isEmpty()) {
+    return nullptr;
+  }
+  Point imageOffset = {};
+  auto image =
+      PictureUtils::ToImageWithOffset(picture, &imageOffset, &rasterBounds, std::move(colorSpace));
   if (image == nullptr) {
     return nullptr;
   }
-  // A private constructor is only reachable through the class' own access, so the source is built
-  // here instead of through make_shared.
-  return std::shared_ptr<GeometryInputSource>(
-      new GeometryInputSource(std::move(image), offset, std::move(shape)));
+  return std::shared_ptr<GeometryInputSource>(new GeometryInputSource(
+      picture, std::move(image), imageOffset, contentScale, std::move(shape)));
 }
 
-std::shared_ptr<GeometryInputSource> GeometryInputSource::makeRasterized() const {
-  if (image() == nullptr) {
-    return nullptr;
+std::shared_ptr<StyleInputSource> GeometryInputSource::makeRasterized() const {
+  auto rasterizedImage = image()->makeRasterized();
+  return std::shared_ptr<StyleInputSource>(new GeometryInputSource(
+      picture(), std::move(rasterizedImage), imageOffset(), _contentScale, shape()));
+}
+
+Rect GeometryInputSource::computeTightBounds() const {
+  if (shape().has_value()) {
+    auto bounds = shape()->getBounds(true);
+    bounds.scale(_contentScale, _contentScale);
+    bounds.offset(-imageOffset().x, -imageOffset().y);
+    return bounds;
   }
-  // Only the raster changes; the offset and the shape describe the same recording as before.
-  return std::shared_ptr<GeometryInputSource>(
-      new GeometryInputSource(image()->makeRasterized(), imageOffset(), shape()));
+  return StyleInputSource::computeTightBounds();
 }
 
 }  // namespace tgfx
