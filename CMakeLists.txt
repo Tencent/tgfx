@@ -52,6 +52,7 @@ option(TGFX_USE_SWIFTSHADER "Enable building with the SwiftShader library" OFF)
 option(TGFX_USE_ANGLE "Enable building with the ANGLE library" OFF)
 option(TGFX_USE_VULKAN "Use Vulkan as the GPU backend" OFF)
 option(TGFX_USE_TEXT_GAMMA_CORRECTION "Enable gamma correction when rendering text" OFF)
+option(TGFX_ENABLE_STENCIL_COVER_PATH "Enable the stencil-and-cover GPU path renderer for non-antialiased fills" OFF)
 option(TGFX_BUILD_WEBGPU_BUNDLE "Generate the WebGPU shader bundle in native builds" OFF)
 
 # EMSCRIPTEN_PTHREADS can be set by vendor tools for building the wasm-mt architecture.
@@ -215,6 +216,7 @@ message("TGFX_USE_WEBP_ENCODE: ${TGFX_USE_WEBP_ENCODE}")
 message("TGFX_BUILD_TESTS: ${TGFX_BUILD_TESTS}")
 message("TGFX_BUILD_FRAMEWORK: ${TGFX_BUILD_FRAMEWORK}")
 message("TGFX_USE_TEXT_GAMMA_CORRECTION: ${TGFX_USE_TEXT_GAMMA_CORRECTION}")
+message("TGFX_ENABLE_STENCIL_COVER_PATH: ${TGFX_ENABLE_STENCIL_COVER_PATH}")
 
 file(GLOB_RECURSE TGFX_HEADERS include/*.h)
 list(APPEND TGFX_FILES ${TGFX_HEADERS})
@@ -387,6 +389,10 @@ endif ()
 
 if (TGFX_USE_THREADS)
     list(APPEND TGFX_DEFINES TGFX_USE_THREADS)
+endif ()
+
+if (TGFX_ENABLE_STENCIL_COVER_PATH)
+    list(APPEND TGFX_DEFINES TGFX_ENABLE_STENCIL_COVER_PATH)
 endif ()
 
 if (TGFX_USE_FREETYPE)
