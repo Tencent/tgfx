@@ -153,14 +153,15 @@ void DrawingManager::addRenderTargetCopyTask(std::shared_ptr<RenderTargetProxy> 
 
 void DrawingManager::addTransferPixelsTask(std::shared_ptr<RenderTargetProxy> source,
                                            const Rect& srcRect,
-                                           std::shared_ptr<GPUBufferProxy> dest) {
-  if (source == nullptr || dest == nullptr || srcRect.isEmpty()) {
+                                           std::shared_ptr<GPUBufferProxy> dest,
+                                           size_t bufferSize) {
+  if (source == nullptr || dest == nullptr || srcRect.isEmpty() || bufferSize == 0) {
     return;
   }
   auto drawingBuffer = getDrawingBuffer();
   auto allocator = &drawingBuffer->drawingAllocator;
-  auto task =
-      allocator->make<TransferPixelsTask>(allocator, std::move(source), srcRect, std::move(dest));
+  auto task = allocator->make<TransferPixelsTask>(allocator, std::move(source), srcRect,
+                                                  std::move(dest), bufferSize);
   drawingBuffer->renderTasks.emplace_back(std::move(task));
 }
 

@@ -30,6 +30,7 @@ class QGLDrawableProxy : public RenderTargetProxy {
 
   Context* getContext() const override;
   void onPresentFrame(Context* context) override;
+  void onDiscardFrame(Context* context) override;
   int width() const override;
   int height() const override;
   PixelFormat format() const override;

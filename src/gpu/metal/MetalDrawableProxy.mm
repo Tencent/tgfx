@@ -127,6 +127,10 @@ void MetalDrawableProxy::onPresentFrame(Context*) {
   releaseDrawable();
 }
 
+void MetalDrawableProxy::onDiscardFrame(Context*) {
+  releaseDrawable();
+}
+
 void MetalDrawableProxy::releaseDrawable() {
   [_metalDrawable release];
   _metalDrawable = nil;

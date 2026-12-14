@@ -199,6 +199,11 @@ class LayerStyle : public LayerProperty {
 
  protected:
   /**
+   * Invalidates cached rendering of this style on its owning layers and schedules a redraw.
+   */
+  void invalidateStyle();
+
+  /**
    * Returns resolution-insensitive background bounds that may be represented by downsampling.
    * The non-virtual filterBackground() unions this with filterBackgroundSharp(), so implementers
    * do not need to compute the total. Only include outsets where the visual result remains

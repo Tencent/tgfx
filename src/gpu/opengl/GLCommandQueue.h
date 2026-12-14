@@ -36,7 +36,7 @@ class GLCommandQueue : public CommandQueue {
   void writeTexture(std::shared_ptr<Texture> texture, const Rect& rect, const void* pixels,
                     size_t rowBytes) override;
 
-  void submit(std::shared_ptr<CommandBuffer>) override;
+  SubmitResult submit(std::shared_ptr<CommandBuffer>) override;
 
   std::shared_ptr<Semaphore> insertSemaphore() override;
 

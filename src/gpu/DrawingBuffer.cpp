@@ -32,31 +32,41 @@ DrawingBuffer::DrawingBuffer(Context* context)
   DEBUG_ASSERT(context != nullptr);
 }
 
-std::shared_ptr<CommandBuffer> DrawingBuffer::encode() {
+std::shared_ptr<CommandEncoder> DrawingBuffer::prepareEncoding() {
   DEBUG_ASSERT(!empty());
-  {
-    for (auto& task : resourceTasks) {
-      task->execute(context);
-      task = nullptr;
-    }
+  for (auto& task : resourceTasks) {
+    task->execute(context);
+    task = nullptr;
   }
   for (auto& task : atlasTasks) {
     task->upload(context);
     task = nullptr;
   }
-  auto commandEncoder = context->gpu()->createCommandEncoder();
-  {
-    for (auto& task : renderTasks) {
-      task->execute(commandEncoder.get());
-      task = nullptr;
-    }
+  return context->gpu()->createCommandEncoder();
+}
+
+std::shared_ptr<CommandBuffer> DrawingBuffer::encode(std::shared_ptr<CommandEncoder> encoder) {
+  DEBUG_ASSERT(encoder != nullptr);
+  for (auto& task : renderTasks) {
+    task->execute(encoder.get());
   }
   vertexMaxValueTracker.addValue(vertexAllocator.size());
   instanceMaxValueTracker.addValue(instanceAllocator.size());
   drawingMaxValueTracker.addValue(drawingAllocator.size());
-  auto commandBuffer = commandEncoder->finish();
+  auto commandBuffer = encoder->finish();
   context->globalCache()->resetUniformBuffer();
   return commandBuffer;
+}
+
+void DrawingBuffer::completeSubmission(bool submitted) {
+  // Outputs prepared while recording, such as a readback buffer, must not become visible to their
+  // owners unless this batch was actually submitted.
+  for (auto& task : renderTasks) {
+    if (task) {
+      task->onSubmitted(submitted);
+      task = nullptr;
+    }
+  }
 }
 
 void DrawingBuffer::attachFrameUsages(Context* context) {
@@ -71,9 +81,13 @@ void DrawingBuffer::schedulePresents(Context* context) {
   }
 }
 
-void DrawingBuffer::deliverFrames(Context* context) {
+void DrawingBuffer::deliverFrames(Context* context, bool presented) {
   for (auto& proxy : presentables) {
-    proxy->onPresentFrame(context);
+    if (presented) {
+      proxy->onPresentFrame(context);
+    } else {
+      proxy->onDiscardFrame(context);
+    }
   }
   presentables.clear();
   windowUsages.clear();

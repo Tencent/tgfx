@@ -129,9 +129,10 @@ class GPU {
 
   /**
    * Transfers ownership of the BackendSemaphore from a uniquely owned Semaphore to the caller.
-   * After this call, the caller is responsible for managing the returned BackendSemaphore. You must
-   * use std::move() to pass the Semaphore, and it will be released during this process. Returns an
-   * empty BackendSemaphore if the Semaphore is nullptr or not uniquely owned.
+   * After this call, the caller owns the underlying native semaphore and is responsible for
+   * destroying or releasing it after waiting on the signal. You must use std::move() to pass the
+   * Semaphore, and it will be released during this process. Returns an empty BackendSemaphore if
+   * the Semaphore is nullptr or not uniquely owned.
    */
   virtual BackendSemaphore stealBackendSemaphore(std::shared_ptr<Semaphore> semaphore) = 0;
 
@@ -164,6 +165,7 @@ class GPU {
 
   /**
    * Creates a command encoder that can be used to encode commands to be issued to the GPU.
+   * Returns nullptr if the encoder could not be created.
    */
   virtual std::shared_ptr<CommandEncoder> createCommandEncoder() = 0;
 };

@@ -78,18 +78,12 @@ bool Context::wait(const BackendSemaphore& waitSemaphore) {
   return true;
 }
 
-std::unique_ptr<Recording> Context::flush(BackendSemaphore* signalSemaphore) {
+std::unique_ptr<Recording> Context::flush() {
   ASSERT_OWNER_THREAD;
   _atlasManager->preFlush();
   auto drawingBuffer = _drawingManager->flush();
   if (drawingBuffer == nullptr) {
     return nullptr;
-  }
-  if (signalSemaphore != nullptr) {
-    auto semaphore = gpu()->queue()->insertSemaphore();
-    if (semaphore != nullptr) {
-      *signalSemaphore = gpu()->stealBackendSemaphore(std::move(semaphore));
-    }
   }
   _atlasManager->postFlush();
   _proxyProvider->purgeExpiredProxies();
@@ -120,32 +114,71 @@ std::shared_ptr<DrawingBuffer> Context::getDrawingBuffer(const Recording* record
   return nullptr;
 }
 
-void Context::submit(std::unique_ptr<Recording> recording, bool syncCpu) {
+bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
+                     BackendSemaphore* signalSemaphore) {
+  return submitRecording(recording.get(), syncCpu, signalSemaphore);
+}
+
+bool Context::submitRecording(const Recording* recording, bool syncCpu,
+                              BackendSemaphore* signalSemaphore) {
   ASSERT_OWNER_THREAD;
+  if (signalSemaphore != nullptr) {
+    *signalSemaphore = {};
+  }
   _resourceCache->processUnreferencedResources();
   auto queue = gpu()->queue();
-  auto targetBuffer = getDrawingBuffer(recording.get());
+  auto targetBuffer = getDrawingBuffer(recording);
+  bool targetSubmitted = false;
+  std::shared_ptr<Semaphore> pendingFence = nullptr;
   if (targetBuffer != nullptr) {
     while (!pendingDrawingBuffers.empty()) {
       auto drawingBuffer = pendingDrawingBuffers.front();
       queue->advanceFrameTime();
       _resourceCache->syncFrameTime();
-      auto commandBuffer = drawingBuffer->encode();
-      _resourceCache->recordFrameAndPurge();
       bool isLast = (drawingBuffer == targetBuffer);
-      if (!isLast) {
-        // Insert a GPU fence so that the next command buffer waits for this one to complete
-        // before reading any shared render target textures. The semaphore must be inserted
-        // before submit() so the signal is encoded into the current command buffer.
-        auto semaphore = queue->insertSemaphore();
-        if (semaphore != nullptr) {
-          queue->waitSemaphore(std::move(semaphore));
-        }
+      if (pendingFence != nullptr) {
+        queue->waitSemaphore(std::move(pendingFence));
+        pendingFence = nullptr;
       }
-      drawingBuffer->attachFrameUsages(this);
-      drawingBuffer->schedulePresents(this);
-      queue->submit(std::move(commandBuffer));
-      drawingBuffer->deliverFrames(this);
+      auto encoder = drawingBuffer->prepareEncoding();
+      if (encoder == nullptr) {
+        LOGE("Context::submit() Failed to create a command encoder; dropping the drawing batch.");
+        drawingBuffer->reset();
+        _resourceCache->purgeAsNeeded();
+      } else {
+        auto commandBuffer = drawingBuffer->encode(std::move(encoder));
+        _resourceCache->recordFrameAndPurge();
+        std::shared_ptr<Semaphore> targetSemaphore = nullptr;
+        std::shared_ptr<Semaphore> fenceSemaphore = nullptr;
+        if (commandBuffer != nullptr) {
+          if (isLast && signalSemaphore != nullptr) {
+            targetSemaphore = queue->insertSemaphore();
+          } else if (!isLast) {
+            fenceSemaphore = queue->insertSemaphore();
+          }
+        }
+        // Some backends need the frame usage and null submission to reclaim resources if
+        // encoding started but could not finish (for example, Vulkan acquired images).
+        drawingBuffer->attachFrameUsages(this);
+        drawingBuffer->schedulePresents(this);
+        CommandQueue::SubmitResult submitResult = CommandQueue::SubmitResult::Failed;
+        if (commandBuffer != nullptr) {
+          submitResult = queue->submit(std::move(commandBuffer));
+        } else {
+          queue->submit(nullptr);
+        }
+        bool submitted = submitResult != CommandQueue::SubmitResult::Failed;
+        drawingBuffer->completeSubmission(submitted);
+        if (isLast) {
+          targetSubmitted = submitted;
+          if (submitResult == CommandQueue::SubmitResult::Submitted && targetSemaphore != nullptr) {
+            *signalSemaphore = gpu()->stealBackendSemaphore(std::move(targetSemaphore));
+          }
+        } else if (submitResult == CommandQueue::SubmitResult::Submitted) {
+          pendingFence = std::move(fenceSemaphore);
+        }
+        drawingBuffer->deliverFrames(this, submitted);
+      }
       pendingDrawingBuffers.pop_front();
       if (isLast) {
         break;
@@ -155,16 +188,13 @@ void Context::submit(std::unique_ptr<Recording> recording, bool syncCpu) {
   if (syncCpu) {
     queue->waitUntilCompleted();
   }
+  return targetSubmitted;
 }
 
 bool Context::flushAndSubmit(bool syncCpu) {
   ASSERT_OWNER_THREAD;
   auto recording = flush();
-  bool hasRecording = recording != nullptr;
-  if (recording || syncCpu) {
-    submit(std::move(recording), syncCpu);
-  }
-  return hasRecording;
+  return (recording != nullptr || syncCpu) && submitRecording(recording.get(), syncCpu, nullptr);
 }
 
 size_t Context::memoryUsage() const {

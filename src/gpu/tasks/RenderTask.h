@@ -31,6 +31,13 @@ class RenderTask {
 
   virtual void execute(CommandEncoder* encoder) = 0;
 
+  /**
+   * Called after the batch submission completes. Tasks that prepared output resources should only
+   * expose them to other objects when the batch was actually submitted.
+   */
+  virtual void onSubmitted(bool) {
+  }
+
  protected:
   BlockAllocator* allocator = nullptr;
 };
