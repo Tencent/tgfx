@@ -498,9 +498,10 @@ class DisplayList {
    * they are captured with. Returns a map holding only the rects the layer style sources are
    * recorded against when no task has a background style.
    */
-  std::unique_ptr<BackgroundSnapshotMap> captureTaskBackgrounds(
-      Surface* surface, const std::vector<DrawTask>& tileTasks,
-      const std::vector<size_t>& taskIndices, float rasterScale) const;
+  std::unique_ptr<CrossPassCache> captureTaskBackgrounds(Surface* surface,
+                                                         const std::vector<DrawTask>& tileTasks,
+                                                         const std::vector<size_t>& taskIndices,
+                                                         float rasterScale) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks, Surface* surface,
                                   float zoomScale, double budgetSeconds, std::vector<bool>* drawn);
@@ -517,7 +518,8 @@ class DisplayList {
    * up duplicate tasks. A patch already queued keeps the stronger of the two exact-cache
    * requirements.
    */
-  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale, bool requiresExactCaches);
+  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale,
+                      bool requiresExactCaches);
 
   /**
    * Appends the patches deferred earlier to tileTasks, dropping the ones whose tiles the pool no

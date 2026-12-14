@@ -504,9 +504,9 @@ static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
   auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
   for (int gridY = 0; gridY < gridCount; gridY++) {
     for (int gridX = 0; gridX < gridCount; gridX++) {
-      auto subCellRect = Rect::MakeXYWH(originX + static_cast<float>(gridX) * gridSize,
-                                        originY + static_cast<float>(gridY) * gridSize, gridSize,
-                                        gridSize);
+      auto subCellRect =
+          Rect::MakeXYWH(originX + static_cast<float>(gridX) * gridSize,
+                         originY + static_cast<float>(gridY) * gridSize, gridSize, gridSize);
       if (!subCellRect.intersect(renderRect)) {
         continue;
       }
@@ -1055,10 +1055,9 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     // A tile drawn with borrowed caches has to be rasterized exactly this time, or it would borrow
     // again on every following frame and never show what its own scale needs.
     const bool mayBorrow =
-        budgetSeconds > 0.0 && std::none_of(group.taskIndices.begin(), group.taskIndices.end(),
-                                            [&](size_t index) {
-                                              return tileTasks[index].requiresExactCaches();
-                                            });
+        budgetSeconds > 0.0 &&
+        std::none_of(group.taskIndices.begin(), group.taskIndices.end(),
+                     [&](size_t index) { return tileTasks[index].requiresExactCaches(); });
     renderBudget = mayBorrow ? &budget : nullptr;
     std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
     if (hasBackgroundStyle) {
@@ -1900,15 +1899,6 @@ static float GetTileDrawGeometry(const DrawTask& task, Matrix* viewMatrix, Rect*
   *clipRect = tileRect;
   clipRect->offset(offsetX, offsetY);
   return rasterScale;
-}
-
-// The global rect a draw covers, matching the cull rect drawRootLayer hands to the layer tree.
-static Rect GlobalRenderRect(const Rect& drawRect, const Matrix& viewMatrix) {
-  Matrix inverse = Matrix::I();
-  viewMatrix.invert(&inverse);
-  auto renderRect = inverse.mapRect(drawRect);
-  renderRect.roundOut();
-  return renderRect;
 }
 
 bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const {

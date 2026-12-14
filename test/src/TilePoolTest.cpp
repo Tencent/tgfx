@@ -67,6 +67,19 @@ static size_t CountDrawnTilesAtScale(const TilePool* pool, float rasterScale) {
   return count;
 }
 
+// Returns the coarsest level the pool holds a tile of, leaving out the tiles of the current zoom
+// scale when it is a level's raster scale itself.
+static int CoarsestLevelTile(const TilePool* pool, float currentScale) {
+  int coarsest = 0;
+  for (auto& key : pool->keys()) {
+    int level = 0;
+    if (key.rasterScale != currentScale && IsTileLevelScale(key.rasterScale, &level)) {
+      coarsest = std::max(coarsest, level);
+    }
+  }
+  return coarsest;
+}
+
 TGFX_TEST(TilePoolTest, LevelForZoomScale) {
   struct Sample {
     float zoomScale;
@@ -1301,11 +1314,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
   displayList->render(surface.get());
   context->flushAndSubmit();
   EXPECT_TRUE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      auto scale = displayList->zoomScale();
-                      EXPECT_GT(CountTilesAtScale(pool, scale), 0u);
-                      EXPECT_LT(CountDrawnTilesAtScale(pool, scale),
-                                CountTilesAtScale(pool, scale)));
+  TGFX_PRIVATE_ACCESS(
+      auto pool = displayList->tilePool.get(); auto scale = displayList->zoomScale();
+      EXPECT_GT(CountTilesAtScale(pool, scale), 0u);
+      EXPECT_LT(CountDrawnTilesAtScale(pool, scale), CountTilesAtScale(pool, scale)));
 
   // The frames that follow finish what the cut one left.
   for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
@@ -1359,13 +1371,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
     context->flushAndSubmit();
   }
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      auto scale = displayList->zoomScale();
-                      for (auto& key : pool->keys()) {
-                        int level = 0;
-                        if (key.rasterScale != scale && IsTileLevelScale(key.rasterScale, &level)) {
-                          EXPECT_LE(level, 3);
-                        }
-                      });
+                      EXPECT_LE(CoarsestLevelTile(pool, displayList->zoomScale()), 3));
 }
 
 }  // namespace tgfx
