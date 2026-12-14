@@ -256,11 +256,10 @@ TGFX_TEST(RecordingTest, RecordingWithSemaphore) {
   paint.setColor(Color::Red());
   canvas->drawRect(Rect::MakeWH(50, 50), paint);
 
-  BackendSemaphore signalSemaphore;
-  auto recording = context->flush(&signalSemaphore);
+  BackendSemaphore signalSemaphore = {};
+  auto recording = context->flush();
   ASSERT_TRUE(recording != nullptr);
-
-  context->submit(std::move(recording));
+  EXPECT_TRUE(context->submit(std::move(recording), false, &signalSemaphore));
   EXPECT_TRUE(Baseline::Compare(surface, "RecordingTest/RecordingWithSemaphore"));
 }
 
@@ -299,7 +298,8 @@ TGFX_TEST(RecordingTest, RetainsWindowAndCoalescesSharedPresentation) {
 namespace {
 class TestCommandEncoder final : public CommandEncoder {
  public:
-  TestCommandEncoder(GPU* gpu, bool finishSucceeds) : gpu_(gpu), finishSucceeds(finishSucceeds) {
+  TestCommandEncoder(GPU* gpu, bool finishSucceeds, bool copySucceeds = true)
+      : gpu_(gpu), finishSucceeds(finishSucceeds), copySucceeds(copySucceeds) {
   }
 
   GPU* gpu() const override {
@@ -310,8 +310,9 @@ class TestCommandEncoder final : public CommandEncoder {
                             const Point&) override {
   }
 
-  void copyTextureToBuffer(std::shared_ptr<Texture>, const Rect&, std::shared_ptr<GPUBuffer>,
+  bool copyTextureToBuffer(std::shared_ptr<Texture>, const Rect&, std::shared_ptr<GPUBuffer>,
                            size_t, size_t) override {
+    return copySucceeds;
   }
 
   void generateMipmapsForTexture(std::shared_ptr<Texture>) override {
@@ -329,6 +330,7 @@ class TestCommandEncoder final : public CommandEncoder {
  private:
   GPU* gpu_ = nullptr;
   bool finishSucceeds = false;
+  bool copySucceeds = true;
 };
 }  // namespace
 
@@ -349,6 +351,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   auto failedCommandBuffer =
       drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), false));
   EXPECT_EQ(failedCommandBuffer, nullptr);
+  drawingBuffer->completeSubmission(false);
   drawingBuffer->reset();
   EXPECT_EQ(readback->status(context), ReadbackStatus::Failed);
   EXPECT_EQ(readback->getGPUBuffer(context), nullptr);
@@ -360,8 +363,32 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   auto commandBuffer =
       drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
   ASSERT_TRUE(commandBuffer != nullptr);
+  drawingBuffer->completeSubmission(true);
   EXPECT_TRUE(published->getGPUBuffer(context) != nullptr);
   drawingBuffer->reset();
+
+  auto copyFailed = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(copyFailed != nullptr);
+  drawingBuffer = context->drawingManager()->currentBuffer;
+  ASSERT_TRUE(drawingBuffer != nullptr);
+  commandBuffer =
+      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true, false));
+  ASSERT_TRUE(commandBuffer != nullptr);
+  drawingBuffer->completeSubmission(true);
+  drawingBuffer->reset();
+  EXPECT_EQ(copyFailed->status(context), ReadbackStatus::Failed);
+  EXPECT_EQ(copyFailed->getGPUBuffer(context), nullptr);
+
+  auto rejected = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_TRUE(rejected != nullptr);
+  drawingBuffer = context->drawingManager()->currentBuffer;
+  ASSERT_TRUE(drawingBuffer != nullptr);
+  commandBuffer = drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
+  ASSERT_TRUE(commandBuffer != nullptr);
+  drawingBuffer->completeSubmission(false);
+  drawingBuffer->reset();
+  EXPECT_EQ(rejected->status(context), ReadbackStatus::Failed);
+  EXPECT_EQ(rejected->getGPUBuffer(context), nullptr);
 }
 #endif
 

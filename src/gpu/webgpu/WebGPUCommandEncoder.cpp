@@ -73,12 +73,12 @@ void WebGPUCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcText
   wgpuCommandEncoderCopyTextureToTexture(commandEncoder, &srcCopy, &dstCopy, &copySize);
 }
 
-void WebGPUCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
+bool WebGPUCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
                                                const Rect& srcRect,
                                                std::shared_ptr<GPUBuffer> dstBuffer,
                                                size_t dstOffset, size_t dstRowBytes) {
   if (commandEncoder == nullptr || srcTexture == nullptr || dstBuffer == nullptr) {
-    return;
+    return false;
   }
   auto src = std::static_pointer_cast<WebGPUTexture>(srcTexture);
   auto dst = std::static_pointer_cast<WebGPUBuffer>(dstBuffer);
@@ -104,6 +104,7 @@ void WebGPUCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextu
   WGPUExtent3D copySize = {width, static_cast<uint32_t>(srcRect.height()), 1};
 
   wgpuCommandEncoderCopyTextureToBuffer(commandEncoder, &srcCopy, &dstCopy, &copySize);
+  return true;
 }
 
 void WebGPUCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> texture) {

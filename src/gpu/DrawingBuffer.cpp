@@ -54,16 +54,19 @@ std::shared_ptr<CommandBuffer> DrawingBuffer::encode(std::shared_ptr<CommandEnco
   instanceMaxValueTracker.addValue(instanceAllocator.size());
   drawingMaxValueTracker.addValue(drawingAllocator.size());
   auto commandBuffer = encoder->finish();
+  context->globalCache()->resetUniformBuffer();
+  return commandBuffer;
+}
+
+void DrawingBuffer::completeSubmission(bool submitted) {
   // Outputs prepared while recording, such as a readback buffer, must not become visible to their
-  // owners unless this batch will actually be submitted.
+  // owners unless this batch was actually submitted.
   for (auto& task : renderTasks) {
     if (task) {
-      task->onEncodingFinished(commandBuffer != nullptr);
+      task->onSubmitted(submitted);
       task = nullptr;
     }
   }
-  context->globalCache()->resetUniformBuffer();
-  return commandBuffer;
 }
 
 void DrawingBuffer::attachFrameUsages(Context* context) {
@@ -78,9 +81,13 @@ void DrawingBuffer::schedulePresents(Context* context) {
   }
 }
 
-void DrawingBuffer::deliverFrames(Context* context) {
+void DrawingBuffer::deliverFrames(Context* context, bool presented) {
   for (auto& proxy : presentables) {
-    proxy->onPresentFrame(context);
+    if (presented) {
+      proxy->onPresentFrame(context);
+    } else {
+      proxy->onDiscardFrame(context);
+    }
   }
   presentables.clear();
   windowUsages.clear();

@@ -50,7 +50,7 @@ class MetalCommandQueue : public CommandQueue {
     return std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(ticks));
   }
 
-  void submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
+  SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
 
   void writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset, const void* data,
                    size_t dataSize) override;

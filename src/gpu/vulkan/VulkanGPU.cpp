@@ -539,7 +539,17 @@ BackendSemaphore VulkanGPU::stealBackendSemaphore(std::shared_ptr<Semaphore> sem
   if (semaphore == nullptr || semaphore.use_count() > 2) {
     return {};
   }
-  return semaphore->getBackendSemaphore();
+  // The submission keeps the semaphore alive until the GPU executes the signal, which accounts for
+  // the extra reference in the use_count check. Ownership of the native semaphore is transferred to
+  // the caller, so it stays valid until the caller destroys it after waiting. Imported semaphores
+  // are not owned by tgfx and cannot be transferred.
+  auto vulkanSemaphore = static_cast<VulkanSemaphore*>(semaphore.get());
+  if (!vulkanSemaphore->isOwned()) {
+    return {};
+  }
+  auto backendSemaphore = vulkanSemaphore->getBackendSemaphore();
+  vulkanSemaphore->detach();
+  return backendSemaphore;
 }
 
 uint32_t VulkanGPU::MakeSamplerKey(const SamplerDescriptor& descriptor) {
@@ -745,7 +755,7 @@ void VulkanGPU::waitAllInflightSubmissions() {
   processUnreferencedResources();
 }
 
-void VulkanGPU::executeSubmission(SubmitRequest request) {
+bool VulkanGPU::executeSubmission(SubmitRequest request) {
   // Early out if a previous fatal error (e.g. DEVICE_LOST) was detected. Reclaim resources
   // immediately to prevent leaks; all subsequent Vulkan calls would fail anyway.
   if (contextLost) {
@@ -754,7 +764,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
       vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
     }
     abandonPresents(request.presents);
-    return;
+    return false;
   }
 
   // Step 1: Non-blocking reclaim of any submissions whose fences have already signaled.
@@ -777,7 +787,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
       vmaDestroyBuffer(vmaAllocator, upload.stagingBuffer, upload.stagingAlloc);
     }
     abandonPresents(request.presents);
-    return;
+    return false;
   }
 
   // Step 4: Build VkSubmitInfo. Two independent semaphore mechanisms may be active:
@@ -895,7 +905,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
     failed.uploads = std::move(request.uploads);
     reclaimSubmission(failed);
     abandonPresents(request.presents);
-    return;
+    return false;
   }
 
   // Step 6b: On success — record the submission as in-flight. Resources will be reclaimed
@@ -960,6 +970,7 @@ void VulkanGPU::executeSubmission(SubmitRequest request) {
       }
     }
   }
+  return true;
 }
 
 void VulkanGPU::releaseAll(bool releaseGPU) {
