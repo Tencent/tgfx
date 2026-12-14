@@ -219,14 +219,6 @@ class VertexDescriptor {
    * data, and slot 1 for per-instance data.
    */
   std::vector<VertexBufferLayout> bufferLayouts = {};
-
-  /**
-   * If true, vertex attributes are bound to shader input locations by their flattened order index
-   * across all buffer layouts (the i-th attribute uses location i), for shaders that declare
-   * explicit layout(location=N) inputs. If false, attributes are bound by looking up their names
-   * in the linked program. Ignored by backends that always bind by location (e.g. Metal).
-   */
-  bool bindAttributesByLocation = false;
 };
 
 /**
@@ -412,15 +404,13 @@ class PrimitiveDescriptor {
 };
 
 /**
- * The Metal function constant index that carries MultisampleDescriptor::mask into a fragment
- * shader. Metal has no fixed-function per-pipeline sample mask: the mask is a shader output, so a
- * fragment shader that honors it declares
- *   constant uint tgfxSampleMask [[function_constant(SampleMaskFunctionConstantIndex)]];
- * and writes the value to a `uint sample_mask [[sample_mask]]` member of its output struct.
- * tgfx's own shaders do this; a custom MSL module must add it, and a metallib cannot, because the
- * pipeline fails creation when a non-default mask is requested from a shader without that output.
+ * Metal has no fixed-function per-pipeline sample mask: the mask is a shader output, so a fragment
+ * shader that honors it declares a function constant named tgfxSampleMask at the index tgfx's MSL
+ * ABI reserves (1024) and writes the value to a `uint sample_mask [[sample_mask]]` member of its
+ * output struct. tgfx's own shaders do this; a custom MSL module must add it, and a metallib
+ * cannot, because the pipeline fails creation when a non-default mask is requested from a shader
+ * without that output.
  */
-inline constexpr uint32_t SampleMaskFunctionConstantIndex = 1024;
 
 /**
  * MultisampleDescriptor describes the multisample state for a render pipeline. This controls how
@@ -438,7 +428,7 @@ class MultisampleDescriptor {
    * A bitmask that controls which samples are written to. Each bit corresponds to a sample index.
    * The default value of 0xFFFFFFFF enables all samples. OpenGL, Vulkan and D3D12 apply the mask in
    * the pipeline state; Metal expresses it in the fragment shader's `sample_mask` output, which the
-   * pipeline fills through SampleMaskFunctionConstantIndex (see that constant).
+   * pipeline fills through the function constant at index 1024 (see the Metal note above).
    */
   uint32_t mask = 0xFFFFFFFF;
 

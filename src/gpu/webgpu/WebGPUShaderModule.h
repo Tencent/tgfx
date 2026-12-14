@@ -19,6 +19,7 @@
 #pragma once
 
 #include <webgpu/webgpu.h>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include "WebGPUResource.h"

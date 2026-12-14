@@ -45,6 +45,10 @@ class OperatorBundle {
 
  private:
   std::vector<OperatorArtifact> artifacts = {};
+  /// Whether the artifacts are strictly sorted by id, the invariant Find's binary search rides
+  /// on. A table that breaks it disables the lookup in release builds instead of serving a
+  /// wrong module.
+  bool isSorted = true;
 };
 
 }  // namespace tgfx

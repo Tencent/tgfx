@@ -48,6 +48,10 @@ std::atomic<uint32_t> gTempSerial = {0};
 std::mutex gContextMutex = {};
 std::string gContext = "runtime";
 
+// The identity of the program whose shader module is being created on this thread: the assembler
+// installs it around the backend call so the public descriptor stays free of diagnostic state.
+thread_local const DumpIdentity* gCurrentDumpIdentity = nullptr;
+
 constexpr size_t MAX_LABEL_LENGTH = 64;
 constexpr size_t MAX_SUMMARY_LENGTH = 40;
 constexpr size_t MAX_BACKEND_LENGTH = 16;
@@ -310,6 +314,15 @@ int ShaderDump::FileCount() {
   return gShaderFiles.load() + gIRFiles.load();
 }
 
+DumpIdentityScope::DumpIdentityScope(const DumpIdentity* identity)
+    : previous(gCurrentDumpIdentity) {
+  gCurrentDumpIdentity = identity;
+}
+
+DumpIdentityScope::~DumpIdentityScope() {
+  gCurrentDumpIdentity = previous;
+}
+
 void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
   const char* backend = nullptr;
   const char* extension = nullptr;
@@ -348,7 +361,7 @@ void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
   }
   static const DumpIdentity kNoIdentity = {};
   const DumpIdentity& identity =
-      descriptor.dumpIdentity != nullptr ? *descriptor.dumpIdentity : kNoIdentity;
+      gCurrentDumpIdentity != nullptr ? *gCurrentDumpIdentity : kNoIdentity;
   if (!descriptor.binaryData.empty()) {
     ShaderDump::DumpShader(identity, backend, descriptor.stage, extension,
                            descriptor.binaryData.data(), descriptor.binaryData.size(), false);

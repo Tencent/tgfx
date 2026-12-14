@@ -43,9 +43,10 @@ namespace tgfx {
  *             samplers use (t{K}, s{K}) with K the index in layout.textureSamplers, and vertex
  *             inputs use the TEXCOORD{N} semantic with N the attribute's global index.
  * For every non-GLSL format the descriptor must fill ShaderModuleDescriptor::uniformSlots, and
- * the entries must match RenderPipelineDescriptor::layout.uniformBlocks. Cross-stage varying
- * interfaces are validated by this library for GLSL text only; with the native formats the
- * compiler and the backend validate the interface (a mismatch fails pipeline creation).
+ * the entries must match RenderPipelineDescriptor::layout.uniformBlocks. tgfx does not validate
+ * cross-stage varying interfaces: GLSL text is checked by the OpenGL driver's link stage, and the
+ * native formats are checked by their own compilers and backends (a mismatch fails pipeline
+ * creation).
  */
 class RuntimeEffect {
  public:

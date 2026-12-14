@@ -20,14 +20,11 @@
 
 #include <cstdint>
 #include <map>
-#include <memory>
 #include <string>
 #include <vector>
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
-
-struct DumpIdentity;
 
 /**
  * Describes the payload carried by a ShaderModuleDescriptor. Each value names what the payload
@@ -95,10 +92,9 @@ class ShaderModuleDescriptor {
   std::vector<uint8_t> binaryData;
 
   /**
-   * Uniform-block name to physical binding slot. A binary module must fill it in: the artifact
-   * carries no parseable source, and pipeline creation rejects a uniform block that the module
-   * cannot resolve. A GLSL source module may leave it empty — the block is bound by name at link
-   * time.
+   * Uniform-block name to physical binding slot. Every non-GLSL format must fill it in, text and
+   * binary alike: pipeline creation rejects a uniform block that the module cannot resolve. Only a
+   * GLSL source module may leave it empty — the block is bound by name at link time.
    * The key is the uniform block name declared by the shader and must match the entry in
    * RenderPipelineDescriptor::layout.uniformBlocks that feeds this block. The value is the
    * physical slot the shader binds the block to: the descriptor set/binding for SPIRV, the
@@ -117,14 +113,6 @@ class ShaderModuleDescriptor {
    * it for stage-scoped validation and diagnostics.
    */
   ShaderStage stage = ShaderStage::Vertex;
-
-  /**
-   * The program this module belongs to, for the shader dump's file name and header. Null for a
-   * module no program owns (a user's RuntimeEffect), which the dump then names after its own
-   * payload. The dump is off unless TGFX_DUMP_SHADERS names a directory, so a build that dumps
-   * nothing never fills this in.
-   */
-  std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
 };
 
 /**

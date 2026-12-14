@@ -13,7 +13,6 @@ set(TGFX_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 include(./third_party/vendor_tools/vendor.cmake)
 include(cmake/TgfxCompileOptions.cmake)
 include(cmake/TgfxShaderc.cmake)
-include(cmake/TgfxTint.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -428,9 +427,8 @@ if (TGFX_USE_TEXT_GAMMA_CORRECTION)
     list(APPEND TGFX_DEFINES TGFX_USE_TEXT_GAMMA_CORRECTION)
 endif ()
 
-# Tint: SPIR-V to WGSL shader conversion for WebGPU. Shared by the WebGPU runtime backend and the
-# shader_build_tool WebGPU bundle generation; the function lives in cmake/TgfxTint.cmake so the two
-# consumers cannot drift apart.
+# Tint converts SPIR-V to WGSL for the shader_build_tool's WebGPU bundle generation only; the tool
+# includes cmake/TgfxTint.cmake itself, and the runtime backends no longer link Tint.
 
 if (TGFX_USE_VULKAN)
     file(GLOB_RECURSE GFX_PLATFORM_FILES src/gpu/vulkan/*.*)

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <memory>
 #include "gpu/UniformSlotShaderModule.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanResource.h"

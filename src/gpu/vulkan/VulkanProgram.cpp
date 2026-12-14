@@ -144,12 +144,10 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   vertexDesc.format = ShaderCodeFormat::SPIRV;
   vertexDesc.stage = ShaderStage::Vertex;
   vertexDesc.binaryData = ToBytes(modules.vertex);
-  vertexDesc.dumpIdentity = dumpIdentity;
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
   fragmentDesc.stage = ShaderStage::Fragment;
   fragmentDesc.binaryData = ToBytes(modules.fragment);
-  fragmentDesc.dumpIdentity = dumpIdentity;
   for (const auto& binding : modules.layout.bindings()) {
     if (binding.type != SLType::Void) {
       continue;
@@ -160,8 +158,13 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
       fragmentDesc.uniformSlots[binding.name] = binding.binding;
     }
   }
-  auto vertexShader = gpu->createShaderModule(vertexDesc);
-  auto fragmentShader = gpu->createShaderModule(fragmentDesc);
+  std::shared_ptr<ShaderModule> vertexShader = nullptr;
+  std::shared_ptr<ShaderModule> fragmentShader = nullptr;
+  {
+    DumpIdentityScope identityScope(dumpIdentity.get());
+    vertexShader = gpu->createShaderModule(vertexDesc);
+    fragmentShader = gpu->createShaderModule(fragmentDesc);
+  }
   if (vertexShader == nullptr || fragmentShader == nullptr) {
     LOGE("VulkanProgram: the IR shader modules could not be created");
     return nullptr;

@@ -19,6 +19,7 @@
 #pragma once
 
 #include <Metal/Metal.h>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include "MetalResource.h"
@@ -67,7 +68,7 @@ class MetalShaderModule : public UniformSlotShaderModule, public MetalResource {
 
   /**
    * Whether the fragment source declares the `[[sample_mask]]` output the pipeline writes its
-   * sample mask through. See SampleMaskFunctionConstantIndex.
+   * sample mask through. See MSLPrinter.h's SampleMaskFunctionConstantIndex.
    */
   bool hasSampleMaskOutput() const {
     return sampleMaskOutput;

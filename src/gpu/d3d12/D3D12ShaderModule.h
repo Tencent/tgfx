@@ -19,6 +19,7 @@
 #pragma once
 
 #include <d3dcompiler.h>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>

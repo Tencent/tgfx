@@ -117,6 +117,55 @@ TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {
       expected.front(), "thisFunctionDoesNotExist", &emitted, &text));
 }
 
+namespace {
+
+// Whether an operator's signature names a sampler type only OpenGL provides. The sections of the
+// other languages cannot carry such a function, so they leave it out instead of storing an empty
+// entry, and no program of those backends can reach the symbol.
+bool TakesOpenGLOnlySampler(const OperatorDesc& desc) {
+  for (const auto& param : desc.params) {
+    if (param.type == SLType::Texture2DRectSampler ||
+        param.type == SLType::TextureExternalSampler) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+// The closure gate: every symbol the manifest declares must resolve in every text section this
+// build embeds — the lookup ProgramAssembler performs when a draw pulls an operator. The bundle
+// bytes and the generated manifest come from the same tool run, so a stale artifact, a skipped
+// section or a broken dependency chain would otherwise surface only as a driver-side undefined
+// function. The SPIR-V section carries linked modules rather than text, which findOperatorModule
+// covers.
+TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection) {
+  const auto& bundle = ShaderLibraryBundle::Get();
+  ASSERT_TRUE(bundle.valid());
+  for (const auto language : ExpectedBundleLanguages()) {
+    if (language == ShaderLibraryLanguage::SPIRV || !bundle.hasLanguage(language)) {
+      continue;
+    }
+    for (size_t index = 0; index < OperatorCount(); ++index) {
+      const auto* desc = OperatorAt(index);
+      ASSERT_NE(desc, nullptr);
+      if (desc->glslSymbol == nullptr || desc->includes.empty()) {
+        // An operator with no includes calls a language builtin directly and never pulls a body
+        // from the bundle.
+        continue;
+      }
+      if (language != ShaderLibraryLanguage::GLSL && TakesOpenGLOnlySampler(*desc)) {
+        continue;
+      }
+      EXPECT_TRUE(bundle.containsFunction(language, desc->glslSymbol))
+          << "operator '" << (desc->debugName != nullptr ? desc->debugName : "?") << "' symbol '"
+          << desc->glslSymbol << "' is not carried by the section for language "
+          << static_cast<unsigned>(language);
+    }
+  }
+}
+
 #ifdef TGFX_TEST_ACCESS_PRIVATE
 // The loader's failure branches are only reachable through the private constructor. The test build
 // enables -fno-access-control (non-MSVC), so the cases below construct bundles directly; MSVC

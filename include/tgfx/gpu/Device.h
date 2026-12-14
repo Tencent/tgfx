@@ -78,7 +78,9 @@ class Device {
 
   /**
    * Whether the backend can release cached GPU objects without first making its context current.
-   * OpenGL needs a current context; Vulkan, D3D12, Metal and WebGPU do not.
+   * OpenGL needs a current context; only Vulkan and D3D12 override this to answer true, because
+   * their onLockContext() can fail after a loss. Metal and WebGPU never fail onLockContext(), so
+   * their cleanup always reaches the current-context path instead.
    */
   virtual bool canFlushLostCleanupWithoutContext() const;
 

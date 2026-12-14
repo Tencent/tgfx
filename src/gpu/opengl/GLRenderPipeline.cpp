@@ -280,7 +280,7 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
 
   DEBUG_ASSERT(!descriptor.vertex.bufferLayouts.empty());
   bufferLayouts.reserve(descriptor.vertex.bufferLayouts.size());
-  bool explicitLocations = descriptor.vertex.bindAttributesByLocation;
+  bool explicitLocations = false;
   for (const auto& layout : descriptor.vertex.bufferLayouts) {
     explicitLocations = explicitLocations || !layout.shaderLocations.empty();
   }

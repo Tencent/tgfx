@@ -30,6 +30,8 @@
 
 namespace tgfx {
 
+struct DumpIdentity;
+
 /// One logical texture resource: the name, the type and the read swizzle the shader declares, and
 /// the IR value it resolves to. The slot index is the handle's value, so a processor's slice is a
 /// contiguous run of the builder's slot vector.

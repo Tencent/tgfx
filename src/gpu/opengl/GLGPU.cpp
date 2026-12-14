@@ -267,7 +267,7 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     return nullptr;
   }
   auto gl = interface->functions();
-  bool explicitLocations = descriptor.vertex.bindAttributesByLocation;
+  bool explicitLocations = false;
   for (const auto& layout : descriptor.vertex.bufferLayouts) {
     if (!layout.shaderLocations.empty() &&
         layout.shaderLocations.size() != layout.attributes.size()) {

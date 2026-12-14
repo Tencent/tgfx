@@ -59,6 +59,20 @@ struct DumpIdentity {
 
 #if TGFX_SHADER_DUMP
 
+/// Installs one program's identity for the duration of a shader-module creation call. The dump
+/// hooks read this thread's current identity instead of the public descriptor, so a descriptor
+/// carries no internal diagnostic state.
+class DumpIdentityScope {
+ public:
+  explicit DumpIdentityScope(const DumpIdentity* identity);
+  ~DumpIdentityScope();
+  DumpIdentityScope(const DumpIdentityScope&) = delete;
+  DumpIdentityScope& operator=(const DumpIdentityScope&) = delete;
+
+ private:
+  const DumpIdentity* previous = nullptr;
+};
+
 class ShaderDump {
  public:
   /**
@@ -98,8 +112,9 @@ class ShaderDump {
 };
 
 /// Writes the descriptor's payload under the backend and extension its format names, with the
-/// descriptor's identity. Every backend's createShaderModule calls this first, so the dump covers
-/// the modules the assembler builds and a user's RuntimeEffect alike.
+/// identity the current DumpIdentityScope installs (a user's RuntimeEffect runs under none). Every
+/// backend's createShaderModule calls this first, so the dump covers the modules the assembler
+/// builds and a user's RuntimeEffect alike.
 void DumpShaderModule(const ShaderModuleDescriptor& descriptor);
 
 /// Writes one stage's source text for a caller that names the backend itself.
@@ -115,6 +130,14 @@ void DumpShaderBinary(const char* backend, ShaderStage stage, const char* extens
 // The dump is off in this build. Every hook is an inline no-op, so the call sites and the
 // identity a caller builds compile away entirely: a release build carries no dump code and pays
 // nothing for the checks.
+class DumpIdentityScope {
+ public:
+  explicit DumpIdentityScope(const DumpIdentity*) {
+  }
+  DumpIdentityScope(const DumpIdentityScope&) = delete;
+  DumpIdentityScope& operator=(const DumpIdentityScope&) = delete;
+};
+
 class ShaderDump {
  public:
   static void SetContext(const char*) {

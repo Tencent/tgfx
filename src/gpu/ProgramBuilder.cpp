@@ -187,11 +187,11 @@ std::shared_ptr<ShaderModule> ProgramBuilder::makeStageModule(ShaderStage stage,
   descriptor.code = text;
   descriptor.stage = stage;
   descriptor.format = dialect.format;
-  descriptor.dumpIdentity = dumpIdentity;
   const int slot = dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1];
   if (slot >= 0 && hasUniformBlock(stage)) {
     descriptor.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
   }
+  DumpIdentityScope identityScope(dumpIdentity.get());
   return context->gpu()->createShaderModule(descriptor);
 }
 
@@ -358,7 +358,6 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
     }
     descriptor.vertex.bufferLayouts.push_back(instanceLayout);
   }
-  descriptor.vertex.bindAttributesByLocation = byLocation;
   descriptor.vertex.module = std::move(vertexModule);
   descriptor.fragment.module = std::move(fragmentModule);
   descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());

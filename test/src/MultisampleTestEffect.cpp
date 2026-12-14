@@ -81,7 +81,7 @@ struct VertexOut {
 };
 
 // Metal applies a per-pipeline sample mask through the shader's coverage output; the value itself
-// arrives as the function constant tgfx's SampleMaskFunctionConstantIndex names.
+// arrives as the function constant at the index tgfx's MSL ABI reserves (1024).
 constant uint tgfxSampleMask [[function_constant(1024)]];
 
 struct FragmentOut {

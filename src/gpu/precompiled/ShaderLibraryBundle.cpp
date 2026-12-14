@@ -177,8 +177,12 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
     }
   }
   // The SPIR-V section is read as uint32_t words in place. The generated array is declared
-  // alignas(4), so a base that is not word aligned means the generator lost that guarantee.
-  DEBUG_ASSERT(reinterpret_cast<uintptr_t>(data) % sizeof(uint32_t) == 0);
+  // alignas(4), so a base that is not word aligned means the generator lost that guarantee; the
+  // route reads those words in every build, so the check answers in release too.
+  if (reinterpret_cast<uintptr_t>(data) % sizeof(uint32_t) != 0) {
+    _status = Status::BadAlignment;
+    return;
+  }
   if (size < SHADER_LIBRARY_BUNDLE_HEADER_SIZE) {
     _status = Status::Truncated;
     return;

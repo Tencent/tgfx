@@ -369,7 +369,6 @@ TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
   VertexBufferLayout vertexLayout({{"cpuPosition", VertexFormat::Float2}});
   vertexLayout.shaderLocations = {3};
   pipelineDescriptor.vertex.bufferLayouts = {vertexLayout};
-  pipelineDescriptor.vertex.bindAttributesByLocation = true;
   pipelineDescriptor.vertex.module = vertexModule;
   pipelineDescriptor.fragment.module = fragmentModule;
   pipelineDescriptor.fragment.colorAttachments.push_back({});

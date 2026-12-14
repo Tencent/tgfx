@@ -17,7 +17,13 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MetalRenderPipeline.h"
+#include <cctype>
+#include <cerrno>
+#include <climits>
+#include <cmath>
 #include <cstdlib>
+#include <limits>
+#include "MSLPrinter.h"
 #include "MetalGPU.h"
 #include "MetalShaderModule.h"
 #include "MetalUtil.h"
@@ -41,9 +47,22 @@ static id<MTLFunction> NewFragmentFunction(id<MTLLibrary> library,
   // one code route and only the table differs.
   MTLFunctionConstantValues* constantValues = [[MTLFunctionConstantValues alloc] init];
   for (const auto& entry : descriptor.fragment.constants) {
+    const char* text = entry.first.c_str();
+    if (text[0] == '\0' || !std::isdigit(static_cast<unsigned char>(text[0]))) {
+      LOGE("MetalRenderPipeline: specialization constant key '%s' is not a decimal index", text);
+      continue;
+    }
+    errno = 0;
     char* end = nullptr;
-    const unsigned long index = std::strtoul(entry.first.c_str(), &end, 10);
-    if (end == nullptr || *end != '\0') {
+    const unsigned long index = std::strtoul(text, &end, 10);
+    if (errno == ERANGE || end == nullptr || *end != '\0' ||
+        index > std::numeric_limits<uint32_t>::max()) {
+      LOGE("MetalRenderPipeline: specialization constant key '%s' is not a decimal index", text);
+      continue;
+    }
+    if (!std::isfinite(entry.second) || entry.second < static_cast<double>(INT_MIN) ||
+        entry.second > static_cast<double>(INT_MAX)) {
+      LOGE("MetalRenderPipeline: specialization constant '%s' is not a finite int value", text);
       continue;
     }
     int value = static_cast<int>(entry.second);

@@ -24,11 +24,11 @@ namespace tgfx {
 
 namespace {
 
-#ifdef DEBUG
 // The tool builds the id enum and the table from one sorted name list, so entry i carries id i.
-// FindOperator indexes the generated table directly on that invariant. The check runs on the first
-// lookup, not during static initialization: the table lives in another translation unit, so a
-// global checker could read it before its vectors are constructed.
+// FindOperator indexes the generated table directly on that invariant, and a release build would
+// otherwise serve a wrong operator silently when a generator regression breaks it. The check runs
+// on the first lookup, not during static initialization: the table lives in another translation
+// unit, so a global checker could read it before its vectors are constructed.
 bool TableIsDense() {
   for (uint32_t index = 0; index < kGeneratedOperatorDescCount; ++index) {
     if (static_cast<uint32_t>(kGeneratedOperatorDescs[index].id) != index) {
@@ -37,15 +37,16 @@ bool TableIsDense() {
   }
   return true;
 }
-#endif
 
 }  // namespace
 
 const OperatorDesc* FindOperator(OperatorID id) {
-#ifdef DEBUG
   static const bool tableIsDense = TableIsDense();
   DEBUG_ASSERT(tableIsDense);
-#endif
+  if (!tableIsDense) {
+    LOGE("OperatorManifest: the generated operator table is not dense in id order");
+    return nullptr;
+  }
   const auto index = static_cast<uint32_t>(id);
   return index < kGeneratedOperatorDescCount ? &kGeneratedOperatorDescs[index] : nullptr;
 }
