@@ -148,12 +148,12 @@ class ProgramIRBuilder {
   };
 
   /// Opens a branch whose end is bound to the scope, the way ForScope binds a loop. The body is
-  /// the statements pushed before the scope ends; they run when left != right and are skipped
+  /// the statements pushed before the scope ends; they run when the test holds and are skipped
   /// otherwise. IfScope is the only way to open a branch, so the statement stream can never carry
   /// an unmatched begin.
   class IfScope {
    public:
-    IfScope(ProgramIRBuilder* builder, ValueID left, ValueID right);
+    IfScope(ProgramIRBuilder* builder, IRConditionOp op, ValueID left, ValueID right);
     ~IfScope();
     IfScope(const IfScope&) = delete;
     IfScope& operator=(const IfScope&) = delete;
@@ -193,9 +193,17 @@ class ProgramIRBuilder {
   /// Kills the fragment when the scalar test reads greater than zero.
   void CreateDiscardWhen(ValueID condition);
 
+  /// Kills the fragment when the test holds. A two-operand test compares left with right, which
+  /// must be visible here and share one numeric type.
+  void CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID right);
+
   /// Leaves the innermost open loop when the scalar test reads greater than zero. A break outside
   /// every loop fails the build, since no loop can resume after it.
   void CreateBreakWhen(ValueID condition);
+
+  /// Leaves the innermost open loop when the test holds. A two-operand test compares left with
+  /// right, which must be visible here and share one numeric type.
+  void CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right);
 
   void StoreVarying(LValue dst, ValueID src);
 
@@ -234,11 +242,10 @@ class ProgramIRBuilder {
   /// Closes the innermost open BeginForLoop. ForScope is the only caller.
   void EndForLoop();
 
-  /// Begins a branch on left != right: the statements pushed until the matching EndIf form the
-  /// body. Both operands must be visible where the branch opens and share one numeric type, and
-  /// they are read once, as the branch opens. Returns false and fails the builder when the test is
-  /// not valid. IfScope is the only caller.
-  bool BeginIf(ValueID left, ValueID right);
+  /// Begins a branch whose body is the statements pushed until the matching EndIf. The operands
+  /// must be visible where the branch opens and are read once, as the branch opens. Returns false
+  /// and fails the builder when the test is not valid. IfScope is the only caller.
+  bool BeginIf(IRConditionOp op, ValueID left, ValueID right);
 
   /// Closes the innermost open BeginIf. IfScope is the only caller.
   void EndIf();
@@ -258,6 +265,11 @@ class ProgramIRBuilder {
   /// Whether the value can be read where the builder currently stands: it exists, and either it
   /// carries no storage or the loop that owns it is still open.
   bool CheckVisible(ValueID id, const char* what);
+
+  /// Whether the operands make a valid test where the builder stands: a greater-than-zero test
+  /// reads one float and carries no second operand, and every other test reads two visible values
+  /// of one numeric type. Reports the reason and returns false when they do not.
+  bool CheckConditionTest(IRConditionOp op, ValueID left, ValueID right, const char* what);
 
   /// A loop step must be a positive int constant: the header test is the loop's only exit, so a
   /// zero or negative step would never terminate and a uniform step cannot be proven at all.

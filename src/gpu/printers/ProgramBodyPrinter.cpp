@@ -331,10 +331,11 @@ class StageBodyWriter {
     // local. The retired text route discarded the convex side of the Loop-Blinn curve here.
     out->append(dialect.indent);
     out->append("if (");
-    if (!appendValue(statement.src)) {
+    if (!ExprPrinter::AppendCondition(program, names, stagedView, dialect, statement, out,
+                                      &error)) {
       return fail("the conditional discard test");
     }
-    out->append(" > 0.0) {\n");
+    out->append(") {\n");
     out->append(dialect.indent);
     out->append(dialect.indent);
     out->append(dialect.discardStatement);
@@ -362,10 +363,11 @@ class StageBodyWriter {
     // retired text route left the tent loop once the tap weight reached zero.
     out->append(dialect.indent);
     out->append("if (");
-    if (!appendValue(statement.src)) {
+    if (!ExprPrinter::AppendCondition(program, names, stagedView, dialect, statement, out,
+                                      &error)) {
       return fail("the conditional break test");
     }
-    out->append(" > 0.0) {\n");
+    out->append(") {\n");
     out->append(dialect.indent);
     out->append(dialect.indent);
     out->append(dialect.breakStatement);

@@ -1702,7 +1702,7 @@ TEST(ProgramIRTest, PrintsABranchOnANotEqualTest) {
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
   builder.Assign({color}, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
   {
-    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     builder.Assign({color}, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   }
@@ -1724,7 +1724,7 @@ TEST(ProgramIRTest, KeepsTheBodyIndentationInsideABranch) {
   const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
   builder.Assign({err}, zero);
   {
-    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     builder.CreateDiscardWhen(zero);
   }
@@ -1746,7 +1746,7 @@ TEST(ProgramIRTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
   builder.Assign({err}, zero);
   ValueID inner = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     inner = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "inner");
   }
@@ -1766,7 +1766,7 @@ TEST(ProgramIRTest, AllowsAssigningAnOuterValueInsideABranch) {
       builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "color");
   builder.Assign({color}, one);
   {
-    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     builder.Assign({color}, zero);
   }
@@ -1780,7 +1780,7 @@ TEST(ProgramIRTest, RejectsABranchTestOnTwoTypes) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  ProgramIRBuilder::IfScope branch(&builder, zero4, zero);
+  ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, zero4, zero);
   EXPECT_FALSE(branch.opened());
   EXPECT_TRUE(builder.Failed());
   EXPECT_NE(builder.Failure().find("one type"), std::string::npos);
@@ -1793,7 +1793,7 @@ TEST(ProgramIRTest, RejectsAStageSwitchInsideABranch) {
   const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
   builder.Assign({err}, zero);
   {
-    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     builder.SetStage(ShaderStage::Vertex);
     EXPECT_TRUE(builder.Failed());
@@ -1812,7 +1812,7 @@ TEST(ProgramIRTest, ABreakInsideABranchNeedsALoopAroundIt) {
   {
     ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    ProgramIRBuilder::IfScope branch(&builder, zero, zero);
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, zero, zero);
     ASSERT_TRUE(branch.opened());
     builder.CreateBreakWhen(zero);
   }
@@ -1821,7 +1821,7 @@ TEST(ProgramIRTest, ABreakInsideABranchNeedsALoopAroundIt) {
   // A value belongs to the builder that created it, so the second builder makes its own.
   ProgramIRBuilder bare = {};
   const auto bareZero = bare.CreateConstant(0.0f);
-  ProgramIRBuilder::IfScope branch(&bare, bareZero, bareZero);
+  ProgramIRBuilder::IfScope branch(&bare, IRConditionOp::NotEqual, bareZero, bareZero);
   ASSERT_TRUE(branch.opened());
   bare.CreateBreakWhen(bareZero);
   EXPECT_TRUE(bare.Failed());
@@ -1836,7 +1836,7 @@ TEST(ProgramIRTest, RejectsACrossedLoopAndBranch) {
   const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
   builder.Assign({err}, zero);
   {
-    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
                                     builder.CreateIntConstant(1), builder.CreateIntConstant(1),
@@ -2158,6 +2158,85 @@ TEST(ProgramIRTest, RejectsANonConstantLoopStep) {
   EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
   EXPECT_NE(builder.Failure().find("int constant"), std::string::npos) << builder.Failure();
   EXPECT_TRUE(builder.IR().fragmentStatements.empty());
+}
+
+// Every two-operand test spells its own comparison, so the printed test names both operands.
+TEST(ProgramIRTest, PrintsTheTwoOperandConditionalTests) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto weight =
+      builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "weight");
+  builder.Assign({weight}, zero);
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  builder.Assign({sum}, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.CreateBreakWhen(IRConditionOp::LessEqual, weight, zero);
+    builder.CreateBreakWhen(IRConditionOp::Equal, weight, zero);
+    builder.CreateBreakWhen(IRConditionOp::NotEqual, weight, zero);
+  }
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, sum);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  const auto body = PrintFragmentBody(builder.IR());
+  EXPECT_NE(body.find(" <= 0.0"), std::string::npos) << body;
+  EXPECT_NE(body.find(" == 0.0"), std::string::npos) << body;
+  EXPECT_NE(body.find(" != 0.0"), std::string::npos) << body;
+}
+
+// A two-operand test compares two values of one type; a scalar against a vector has no spelling.
+TEST(ProgramIRTest, RejectsATwoOperandBreakTestOnTwoTypes) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.CreateBreakWhen(IRConditionOp::LessEqual, zero4, zero);
+  }
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("one type"), std::string::npos) << builder.Failure();
+}
+
+// A hand-built conditional break is held to the test rule the builder applies when it records one.
+TEST(ProgramIRTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  builder.Assign({sum}, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.CreateBreakWhen(zero);
+  }
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, sum);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  // The builder hands out its IR read-only and the IR cannot be copied, so the edited program is
+  // the builder's own; the object behind the reference is not const.
+  auto& ir = const_cast<ProgramIR&>(builder.IR());
+  for (auto& statement : ir.fragmentStatements) {
+    if (statement.kind == IRStatementKind::BreakWhen) {
+      statement.condOp = IRConditionOp::LessEqual;
+      statement.condRight = INVALID_VALUE_ID;
+    }
+  }
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  EXPECT_NE(error.find("unknown value"), std::string::npos) << error;
 }
 
 }  // namespace tgfx

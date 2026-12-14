@@ -87,12 +87,12 @@ bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statem
         }
         break;
       case IRStatementKind::DiscardWhen:
-        if (!builder->EmitDiscardWhen(program, statement.src, error)) {
+        if (!builder->EmitDiscardWhen(program, statement, error)) {
           return false;
         }
         break;
       case IRStatementKind::BreakWhen:
-        if (!builder->EmitBreakWhen(program, statement.src, error)) {
+        if (!builder->EmitBreakWhen(program, statement, error)) {
           return false;
         }
         break;

@@ -1006,7 +1006,55 @@ bool SPIRVShaderBuilder::EmitDiscard(const ProgramIR& program, ValueID condition
   return true;
 }
 
-bool SPIRVShaderBuilder::EmitDiscardWhen(const ProgramIR& program, ValueID condition,
+bool SPIRVShaderBuilder::EmitTest(const ProgramIR& program, const IRStatement& statement,
+                                  uint32_t* result, std::string* error) {
+  const auto left = statement.src;
+  if (left == INVALID_VALUE_ID || left >= program.values.size()) {
+    return Fail(error, "a conditional test reads an unknown value");
+  }
+  uint32_t leftId = 0;
+  uint32_t rightId = 0;
+  uint16_t opcode = 0;
+  if (statement.condOp == IRConditionOp::GreaterThanZero) {
+    if (program.values[left].type != SLType::Float) {
+      return Fail(error, "a greater-than-zero test must read one float value");
+    }
+    leftId = EmitValueAsValue(program, left, error);
+    rightId = FloatConstantId(0.0f, error);
+    opcode = spirv::kOpFOrdGreaterThan;
+  } else {
+    const auto right = statement.condRight;
+    if (right == INVALID_VALUE_ID || right >= program.values.size()) {
+      return Fail(error, "a conditional test reads an unknown value");
+    }
+    const bool integer = FamilyOf(program.values[left].type) == TypeFamily::Int;
+    leftId = EmitValueAsValue(program, left, error);
+    rightId = EmitValueAsValue(program, right, error);
+    switch (statement.condOp) {
+      case IRConditionOp::Equal:
+        opcode = integer ? spirv::kOpIEqual : spirv::kOpFOrdEqual;
+        break;
+      case IRConditionOp::NotEqual:
+        opcode = integer ? spirv::kOpINotEqual : spirv::kOpFUnordNotEqual;
+        break;
+      case IRConditionOp::LessEqual:
+        opcode = integer ? spirv::kOpSLessThanEqual : spirv::kOpFOrdLessThanEqual;
+        break;
+      case IRConditionOp::GreaterThanZero:
+        break;
+    }
+  }
+  const auto boolType = BoolTypeId(error);
+  if (leftId == 0 || rightId == 0 || boolType == 0 || opcode == 0) {
+    return false;
+  }
+  writer.Sink(&writer.func);
+  *result = writer.NewId();
+  writer.Inst(opcode, {boolType, *result, leftId, rightId});
+  return true;
+}
+
+bool SPIRVShaderBuilder::EmitDiscardWhen(const ProgramIR& program, const IRStatement& statement,
                                          std::string* error) {
   if (!begun) {
     return Fail(error, "the SPIR-V shader builder has not begun");
@@ -1014,19 +1062,11 @@ bool SPIRVShaderBuilder::EmitDiscardWhen(const ProgramIR& program, ValueID condi
   if (stage != ShaderStage::Fragment) {
     return Fail(error, "a conditional discard is only valid in a fragment shader");
   }
-  if (condition == INVALID_VALUE_ID || condition >= program.values.size() ||
-      program.values[condition].type != SLType::Float) {
-    return Fail(error, "a conditional discard test must be one float value");
-  }
-  const auto test = EmitValueAsValue(program, condition, error);
-  const auto boolType = BoolTypeId(error);
-  const auto zero = FloatConstantId(0.0f, error);
-  if (test == 0 || boolType == 0 || zero == 0) {
+  uint32_t kill = 0;
+  if (!EmitTest(program, statement, &kill, error)) {
     return false;
   }
   writer.Sink(&writer.func);
-  const auto kill = writer.NewId();
-  writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, kill, test, zero});
   const auto killLabel = writer.NewId();
   const auto mergeLabel = writer.NewId();
   writer.Inst(spirv::kOpSelectionMerge, {mergeLabel, 0});
@@ -1042,21 +1082,11 @@ bool SPIRVShaderBuilder::BeginIf(const ProgramIR& program, const IRStatement& st
   if (!begun) {
     return Fail(error, "the SPIR-V shader builder has not begun");
   }
-  if (statement.condOp != IRConditionOp::NotEqual) {
-    return Fail(error, "a branch test other than not-equal is not supported");
-  }
-  const auto left = EmitValueAsValue(program, statement.src, error);
-  const auto right = EmitValueAsValue(program, statement.condRight, error);
-  const auto boolType = BoolTypeId(error);
-  if (left == 0 || right == 0 || boolType == 0) {
+  uint32_t test = 0;
+  if (!EmitTest(program, statement, &test, error)) {
     return false;
   }
-  // The operands resolve before the branch opens, so both dominate the body and the merge block.
-  const bool integer = FamilyOf(program.values[statement.src].type) == TypeFamily::Int;
   writer.Sink(&writer.func);
-  const auto test = writer.NewId();
-  writer.Inst(integer ? spirv::kOpINotEqual : spirv::kOpFUnordNotEqual,
-              {boolType, test, left, right});
   const auto bodyLabel = writer.NewId();
   const auto mergeLabel = writer.NewId();
   // A structured selection: the merge block is named ahead of the branch, and the false edge goes
@@ -1087,7 +1117,7 @@ bool SPIRVShaderBuilder::EndIf(std::string* error) {
   return true;
 }
 
-bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, ValueID condition,
+bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const IRStatement& statement,
                                        std::string* error) {
   if (!begun) {
     return Fail(error, "the SPIR-V shader builder has not begun");
@@ -1095,20 +1125,12 @@ bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, ValueID conditi
   if (loopStack.empty()) {
     return Fail(error, "a break has no open loop to leave");
   }
-  if (condition == INVALID_VALUE_ID || condition >= program.values.size() ||
-      program.values[condition].type != SLType::Float) {
-    return Fail(error, "a conditional break test must be one float value");
-  }
-  const auto test = EmitValueAsValue(program, condition, error);
-  const auto boolType = BoolTypeId(error);
-  const auto zero = FloatConstantId(0.0f, error);
-  if (test == 0 || boolType == 0 || zero == 0) {
+  uint32_t leave = 0;
+  if (!EmitTest(program, statement, &leave, error)) {
     return false;
   }
   const auto& loop = loopStack.back();
   writer.Sink(&writer.func);
-  const auto leave = writer.NewId();
-  writer.Inst(spirv::kOpFOrdGreaterThan, {boolType, leave, test, zero});
   // The loop header already named the exit as its merge block, so this branch needs no selection
   // merge of its own. The false edge continues into a fresh block, because a block ends in exactly
   // one terminator and the statements after the break still have to emit.

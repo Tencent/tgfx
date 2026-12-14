@@ -423,6 +423,100 @@ TGFX_VALUE_MINMAX(Max, Max)
 #undef TGFX_VALUE_MINMAX
 #undef TGFX_VALUE_OPERANDS
 
+class Cond;
+
+template <typename Tag>
+Cond Equal(const Value<Tag>& left, const Value<Tag>& right);
+template <typename Tag>
+Cond NotEqual(const Value<Tag>& left, const Value<Tag>& right);
+template <typename Tag>
+Cond LessEqual(const Value<Tag>& left, const Value<Tag>& right);
+Cond GreaterThanZero(const Value<Float1>& test);
+
+/// The test a conditional statement makes. The IR has no boolean value, so a comparison exists
+/// only as the operands a statement reads: a Cond carries them from the factory that spells the
+/// comparison to the statement that consumes it, and no other call can take one.
+class Cond {
+ public:
+  Cond() = default;
+
+  /// Whether the condition names the operands its comparison reads.
+  bool valid() const {
+    return ir_ != nullptr && left_ != INVALID_VALUE_ID;
+  }
+
+ private:
+  friend class ShaderCtx;
+  template <typename Tag>
+  friend Cond Equal(const Value<Tag>& left, const Value<Tag>& right);
+  template <typename Tag>
+  friend Cond NotEqual(const Value<Tag>& left, const Value<Tag>& right);
+  template <typename Tag>
+  friend Cond LessEqual(const Value<Tag>& left, const Value<Tag>& right);
+  friend Cond GreaterThanZero(const Value<Float1>& test);
+
+  /// Packs two operands of one program into a condition. A pair that straddles two programs or
+  /// names a missing value reports through the builder and yields no condition.
+  template <typename Tag>
+  static Cond Make(IRConditionOp op, const Value<Tag>& left, const Value<Tag>& right) {
+    Cond condition = {};
+    auto* ir = ValueAccess::Ctx(left);
+    if (ir == nullptr) {
+      ir = ValueAccess::Ctx(right);
+    } else if (ValueAccess::Ctx(right) != nullptr && ValueAccess::Ctx(right) != ir) {
+      ir->MarkFailed("a comparison operand belongs to another program");
+      return {};
+    }
+    if (ir == nullptr || ValueAccess::Id(left) == INVALID_VALUE_ID ||
+        ValueAccess::Id(right) == INVALID_VALUE_ID) {
+      if (ir != nullptr) {
+        ir->MarkFailed("a comparison operand has no IR value");
+      }
+      return {};
+    }
+    condition.ir_ = ir;
+    condition.op_ = op;
+    condition.left_ = ValueAccess::Id(left);
+    condition.right_ = ValueAccess::Id(right);
+    return condition;
+  }
+
+  ProgramIRBuilder* ir_ = nullptr;
+  IRConditionOp op_ = IRConditionOp::GreaterThanZero;
+  ValueID left_ = INVALID_VALUE_ID;
+  ValueID right_ = INVALID_VALUE_ID;
+};
+
+template <typename Tag>
+inline Cond Equal(const Value<Tag>& left, const Value<Tag>& right) {
+  return Cond::Make(IRConditionOp::Equal, left, right);
+}
+
+template <typename Tag>
+inline Cond NotEqual(const Value<Tag>& left, const Value<Tag>& right) {
+  return Cond::Make(IRConditionOp::NotEqual, left, right);
+}
+
+template <typename Tag>
+inline Cond LessEqual(const Value<Tag>& left, const Value<Tag>& right) {
+  return Cond::Make(IRConditionOp::LessEqual, left, right);
+}
+
+inline Cond GreaterThanZero(const Value<Float1>& test) {
+  Cond condition = {};
+  auto* ir = ValueAccess::Ctx(test);
+  if (ir == nullptr || ValueAccess::Id(test) == INVALID_VALUE_ID) {
+    if (ir != nullptr) {
+      ir->MarkFailed("a greater-than-zero test has no IR value");
+    }
+    return {};
+  }
+  condition.ir_ = ir;
+  condition.op_ = IRConditionOp::GreaterThanZero;
+  condition.left_ = ValueAccess::Id(test);
+  return condition;
+}
+
 /// A scalar constant as a typed handle. A null builder yields the invalid handle instead of
 /// dereferencing it.
 inline Value<Float1> Float(ProgramIRBuilder* ir, float value) {

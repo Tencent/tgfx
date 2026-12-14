@@ -396,19 +396,26 @@ bool ExprPrinter::AppendCondition(const ProgramIR& program, const ValueNames& na
                                   const StagedExprs& staged, const TextDialect& dialect,
                                   const IRStatement& statement, std::string* out,
                                   std::string* error) {
-  if (statement.condOp == IRConditionOp::NotEqual) {
-    // The caller opens the if with its own parentheses, so the operands need no extra pair.
-    if (!AppendValue(program, names, staged, dialect, statement.src, out, error)) {
-      return false;
-    }
-    out->append(" != ");
-    return AppendValue(program, names, staged, dialect, statement.condRight, out, error);
-  }
   if (!AppendValue(program, names, staged, dialect, statement.src, out, error)) {
     return false;
   }
-  out->append(" > 0.0");
-  return true;
+  // The caller opens the if with its own parentheses, so the operands need no extra pair.
+  const char* spelling = " != ";
+  switch (statement.condOp) {
+    case IRConditionOp::GreaterThanZero:
+      out->append(" > 0.0");
+      return true;
+    case IRConditionOp::Equal:
+      spelling = " == ";
+      break;
+    case IRConditionOp::NotEqual:
+      break;
+    case IRConditionOp::LessEqual:
+      spelling = " <= ";
+      break;
+  }
+  out->append(spelling);
+  return AppendValue(program, names, staged, dialect, statement.condRight, out, error);
 }
 
 bool ExprPrinter::Append(const ProgramIR& program, const ValueNames& names,

@@ -83,13 +83,14 @@ class SPIRVShaderBuilder {
   /// channels are compared one by one and anded before the conditional OpKill.
   bool EmitDiscard(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
 
-  /// Emits a scalar greater-than-zero test followed by the conditional OpKill the Loop-Blinn
-  /// stencil pass needs.
-  bool EmitDiscardWhen(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
+  /// Emits the statement's test followed by the conditional OpKill the Loop-Blinn stencil pass
+  /// needs.
+  bool EmitDiscardWhen(const ProgramIR& program, const IRStatement& statement,
+                       std::string* error = nullptr);
 
-  /// Emits a scalar greater-than-zero test followed by the branch to the innermost open loop's
-  /// merge block.
-  bool EmitBreakWhen(const ProgramIR& program, ValueID condition, std::string* error = nullptr);
+  /// Emits the statement's test followed by the branch to the innermost open loop's merge block.
+  bool EmitBreakWhen(const ProgramIR& program, const IRStatement& statement,
+                     std::string* error = nullptr);
 
   /// Imports a bundle function and returns its module-local id. The declaration is appended after
   /// the main function in Finish so a function is never declared inside another function.
@@ -107,6 +108,11 @@ class SPIRVShaderBuilder {
 
   uint32_t TypeId(SLType type, std::string* error);
   uint32_t BoolTypeId(std::string* error);
+
+  /// Emits the comparison the statement's test makes and yields its boolean result id. The operands
+  /// resolve before the comparison, so they dominate whatever the comparison decides.
+  bool EmitTest(const ProgramIR& program, const IRStatement& statement, uint32_t* result,
+                std::string* error);
   uint32_t BoolVectorTypeId(uint32_t components, std::string* error);
   uint32_t ConstantId(const IRExpr& expr, std::string* error);
   uint32_t IntConstantId(int32_t value, std::string* error);

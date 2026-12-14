@@ -307,9 +307,10 @@ enum class IRStatementKind : uint8_t {
   /// Discard: src holds the premultiplied source; a fully transparent one (rgb all <= 0) kills
   /// the pixel, matching the text route's zero-coverage early-out.
   Discard,
-  /// DiscardWhen: src is one float; a value greater than zero kills the pixel.
+  /// DiscardWhen: the test (see IRConditionOp) kills the pixel; a greater-than-zero test reads src
+  /// alone, and a two-operand test compares src with condRight.
   DiscardWhen,
-  /// BreakWhen: src is one float; a value greater than zero leaves the innermost open loop.
+  /// BreakWhen: the same test leaves the innermost open loop.
   BreakWhen,
   StoreVarying,
   ForLoopBegin,
@@ -324,12 +325,16 @@ enum class IRStatementKind : uint8_t {
 };
 
 /// The test a conditional statement makes. GreaterThanZero reads src alone, the form every
-/// conditional statement has always taken. NotEqual reads src and condRight, which must share one
-/// numeric type. The test lives on the statement rather than in a value because the IR has no
-/// boolean type, and a branch is the only place the result is consumed.
+/// conditional statement has always taken. Every other form reads src and condRight, which must
+/// share one numeric type; Equal and NotEqual are each other's negation, so an emitter can always
+/// open a branch on the opposite test. The test lives on the statement rather than in a value
+/// because the IR has no boolean type, and a conditional statement is the only place the result is
+/// consumed.
 enum class IRConditionOp : uint8_t {
   GreaterThanZero,
+  Equal,
   NotEqual,
+  LessEqual,
 };
 
 struct IRStatement {

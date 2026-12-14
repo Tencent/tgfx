@@ -75,6 +75,33 @@ bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
   return false;
 }
 
+bool ProgramIRBuilder::CheckConditionTest(IRConditionOp op, ValueID left, ValueID right,
+                                          const char* what) {
+  if (!CheckVisible(left, what)) {
+    return false;
+  }
+  if (op == IRConditionOp::GreaterThanZero) {
+    if (right != INVALID_VALUE_ID) {
+      MarkFailed("a greater-than-zero test takes no second operand");
+      return false;
+    }
+    if (ir.values[left].type != SLType::Float) {
+      MarkFailed(std::string("a ") + what + " must be one float value");
+      return false;
+    }
+    return true;
+  }
+  if (!CheckVisible(right, what)) {
+    return false;
+  }
+  std::string error = {};
+  if (!TypeCheckBranchTest(ir.values[left].type, ir.values[right].type, &error)) {
+    MarkFailed(std::move(error));
+    return false;
+  }
+  return true;
+}
+
 ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueKind kind,
                                       std::string debugName) {
   if (Failed()) {
@@ -727,9 +754,10 @@ void ProgramIRBuilder::EndForLoop() {
   statements.push_back(std::move(statement));
 }
 
-ProgramIRBuilder::IfScope::IfScope(ProgramIRBuilder* builder, ValueID left, ValueID right)
+ProgramIRBuilder::IfScope::IfScope(ProgramIRBuilder* builder, IRConditionOp op, ValueID left,
+                                   ValueID right)
     : builder(builder) {
-  isOpen = builder != nullptr && builder->BeginIf(left, right);
+  isOpen = builder != nullptr && builder->BeginIf(op, left, right);
 }
 
 ProgramIRBuilder::IfScope::~IfScope() {
@@ -738,16 +766,11 @@ ProgramIRBuilder::IfScope::~IfScope() {
   }
 }
 
-bool ProgramIRBuilder::BeginIf(ValueID left, ValueID right) {
+bool ProgramIRBuilder::BeginIf(IRConditionOp op, ValueID left, ValueID right) {
   if (Failed()) {
     return false;
   }
-  if (!CheckVisible(left, "branch left operand") || !CheckVisible(right, "branch right operand")) {
-    return false;
-  }
-  std::string error = {};
-  if (!TypeCheckBranchTest(ir.values[left].type, ir.values[right].type, &error)) {
-    MarkFailed(std::move(error));
+  if (!CheckConditionTest(op, left, right, "branch test")) {
     return false;
   }
   auto& statements = ir.StatementsOf(currentStage);
@@ -757,7 +780,7 @@ bool ProgramIRBuilder::BeginIf(ValueID left, ValueID right) {
   }
   IRStatement statement = {};
   statement.kind = IRStatementKind::IfBegin;
-  statement.condOp = IRConditionOp::NotEqual;
+  statement.condOp = op;
   statement.src = left;
   statement.condRight = right;
   openBlocks.push_back(
@@ -926,27 +949,33 @@ void ProgramIRBuilder::CreateDiscard(ValueID condition) {
 }
 
 void ProgramIRBuilder::CreateDiscardWhen(ValueID condition) {
+  CreateDiscardWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
+}
+
+void ProgramIRBuilder::CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID right) {
   if (Failed()) {
-    return;
-  }
-  if (!CheckVisible(condition, "conditional discard test")) {
     return;
   }
   if (currentStage != ShaderStage::Fragment) {
     MarkFailed("a conditional discard belongs to the fragment stage");
     return;
   }
-  if (ir.values[condition].type != SLType::Float) {
-    MarkFailed("a conditional discard test must be one float value");
+  if (!CheckConditionTest(op, left, right, "conditional discard test")) {
     return;
   }
   IRStatement statement = {};
   statement.kind = IRStatementKind::DiscardWhen;
-  statement.src = condition;
+  statement.condOp = op;
+  statement.src = left;
+  statement.condRight = right;
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
 void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
+  CreateBreakWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
+}
+
+void ProgramIRBuilder::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right) {
   if (Failed()) {
     return;
   }
@@ -958,16 +987,14 @@ void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
     MarkFailed("a break has no open loop to leave");
     return;
   }
-  if (!CheckVisible(condition, "conditional break test")) {
-    return;
-  }
-  if (ir.values[condition].type != SLType::Float) {
-    MarkFailed("a conditional break test must be one float value");
+  if (!CheckConditionTest(op, left, right, "conditional break test")) {
     return;
   }
   IRStatement statement = {};
   statement.kind = IRStatementKind::BreakWhen;
-  statement.src = condition;
+  statement.condOp = op;
+  statement.src = left;
+  statement.condRight = right;
   ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 

@@ -258,26 +258,26 @@ void ShaderCtx::discard(Value<Float4> coverage) const {
   ir->CreateDiscard(ValueAccess::Id(coverage));
 }
 
-void ShaderCtx::discardWhen(Value<Float1> test) const {
+void ShaderCtx::discardWhen(const Cond& condition) const {
   if (ir == nullptr) {
     return;
   }
-  if (!test.valid()) {
+  if (!condition.valid() || condition.ir_ != ir) {
     ir->ReportMissing("conditional discard test");
     return;
   }
-  ir->CreateDiscardWhen(ValueAccess::Id(test));
+  ir->CreateDiscardWhen(condition.op_, condition.left_, condition.right_);
 }
 
-void ShaderCtx::breakWhen(Value<Float1> test) const {
+void ShaderCtx::breakWhen(const Cond& condition) const {
   if (ir == nullptr) {
     return;
   }
-  if (!test.valid()) {
+  if (!condition.valid() || condition.ir_ != ir) {
     ir->ReportMissing("conditional break test");
     return;
   }
-  ir->CreateBreakWhen(ValueAccess::Id(test));
+  ir->CreateBreakWhen(condition.op_, condition.left_, condition.right_);
 }
 
 Value<Float1> ShaderCtx::subtract(Value<Float1> left, Value<Float1> right) const {

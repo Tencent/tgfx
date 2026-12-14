@@ -727,11 +727,11 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
           auto textureColor = ctx.namedLocal<Float4>("textureColor", color);
           if (ctx.requiresUniformControlFlow()) {
             const auto read = readAt(readName, readX, readY);
-            ctx.ifNotEqual(err, zero, [&] {
+            ctx.ifBegin(NotEqual(err, zero), [&] {
               textureColor.assign(TiledBlend2Op::Emit(ctx, textureColor.handle(), read, err));
             });
           } else {
-            ctx.ifNotEqual(err, zero, [&] {
+            ctx.ifBegin(NotEqual(err, zero), [&] {
               textureColor.assign(TiledBlend2Op::Emit(ctx, textureColor.handle(),
                                                       readAt(readName, readX, readY), err));
             });

@@ -51,7 +51,7 @@ GeometryProcessor::Result StencilCoverStencilPassGeometryProcessor::emitCode(Emi
   ctx.toFragment();
   const auto k = klmVarying.x();
   const auto l = klmVarying.y();
-  ctx.discardWhen(k * k - l);
+  ctx.discardWhen(GreaterThanZero(k * k - l));
   result.color = ctx.zero();
   result.coverage = ctx.one();
 

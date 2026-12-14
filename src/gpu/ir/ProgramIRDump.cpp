@@ -105,6 +105,20 @@ const char* StatementKindName(IRStatementKind kind) {
   return "?";
 }
 
+const char* ConditionOpName(IRConditionOp op) {
+  switch (op) {
+    case IRConditionOp::GreaterThanZero:
+      return "GreaterThanZero";
+    case IRConditionOp::Equal:
+      return "Equal";
+    case IRConditionOp::NotEqual:
+      return "NotEqual";
+    case IRConditionOp::LessEqual:
+      return "LessEqual";
+  }
+  return "?";
+}
+
 const char* BinaryOpName(IRBinaryOp op) {
   switch (op) {
     case IRBinaryOp::Add:
@@ -271,17 +285,21 @@ void AppendStatements(std::string* out, const std::vector<IRStatement>& statemen
         *out += " dst=" + LValueRef(statement.dst) + " src=" + ValueRef(statement.src);
         break;
       case IRStatementKind::Discard:
+        *out += " src=" + ValueRef(statement.src);
+        break;
       case IRStatementKind::DiscardWhen:
       case IRStatementKind::BreakWhen:
-        *out += " src=" + ValueRef(statement.src);
+      case IRStatementKind::IfBegin:
+        *out += std::string(" op=") + ConditionOpName(statement.condOp) +
+                " src=" + ValueRef(statement.src);
+        if (statement.condOp != IRConditionOp::GreaterThanZero) {
+          *out += " condRight=" + ValueRef(statement.condRight);
+        }
         break;
       case IRStatementKind::ForLoopBegin:
         *out +=
             " init=" + ValueRef(statement.loopInit) + " bound=" + ValueRef(statement.loopBound) +
             " step=" + ValueRef(statement.loopStep) + " counter=" + ValueRef(statement.loopCounter);
-        break;
-      case IRStatementKind::IfBegin:
-        *out += " src=" + ValueRef(statement.src) + " condRight=" + ValueRef(statement.condRight);
         break;
       case IRStatementKind::ForLoopEnd:
       case IRStatementKind::IfEnd:

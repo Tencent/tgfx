@@ -99,7 +99,7 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
         const auto sideValue = side.read();
         const auto tapValue =
             GlassUDFTentTapOp::Emit(ctx, radiusValue, pairValue, sideValue, index);
-        ctx.breakWhen(ctx.subtract(zero, tapValue.x()));
+        ctx.breakWhen(GreaterThanZero(ctx.subtract(zero, tapValue.x())));
         const auto sampleCoord = texCoord + stepValue * tapValue.y();
         const auto tempColor = emitChildAt(0, ctx, sampleCoord);
         total.assign(total.read() + tapValue.x());

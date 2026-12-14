@@ -179,12 +179,12 @@ bool EmitFragmentStatements(SPIRVShaderBuilder* builder, const ProgramIR& progra
         }
         break;
       case IRStatementKind::DiscardWhen:
-        if (!builder->EmitDiscardWhen(program, statement.src, error)) {
+        if (!builder->EmitDiscardWhen(program, statement, error)) {
           return false;
         }
         break;
       case IRStatementKind::BreakWhen:
-        if (!builder->EmitBreakWhen(program, statement.src, error)) {
+        if (!builder->EmitBreakWhen(program, statement, error)) {
           return false;
         }
         break;
@@ -573,7 +573,7 @@ TEST(SPIRVShaderBuilderTest, EmitsABranch) {
       program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
   program.Assign({output}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   {
-    ProgramIRBuilder::IfScope branch(&program, err, zero);
+    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     program.Assign({output}, program.CreateConstruct(SLType::Float4, {one, one, one, one}));
   }
@@ -604,7 +604,7 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
       SLType::Float4, {program.CreateConstant(0.0f), program.CreateConstant(0.0f),
                        program.CreateConstant(0.0f), program.CreateConstant(0.0f)});
   {
-    ProgramIRBuilder::IfScope branch(&program, count, zero);
+    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, count, zero);
     ASSERT_TRUE(branch.opened());
     program.CreateDiscardWhen(program.CreateConstant(1.0f));
   }
@@ -1216,6 +1216,41 @@ TEST(SPIRVShaderBuilderTest, BroadcastsASingleScalarInAConstruct) {
   std::vector<uint32_t> operands = {};
   ASSERT_TRUE(FindInstructionOperands(words, spirv::kOpCompositeConstruct, &operands));
   EXPECT_EQ(operands.size(), 4u);
+}
+
+// A two-operand test emits the comparison its op names, so the module keeps the ordered float
+// comparison a less-equal test needs and the equality one an equal test needs.
+TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBreakTests) {
+  ProgramIRBuilder program = {};
+  const auto zero = program.CreateConstant(0.0f);
+  const auto weight =
+      program.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "weight");
+  program.Assign({weight}, zero);
+  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
+  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    program.CreateBreakWhen(IRConditionOp::LessEqual, weight, zero);
+    program.CreateBreakWhen(IRConditionOp::Equal, weight, zero);
+  }
+  const auto output =
+      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
+  program.MarkStageRole(output, IRStageRole::FragmentOutput);
+  program.StoreOutput(output, sum);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  ASSERT_TRUE(builder.Begin(&error)) << error;
+  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
+  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
+  const auto words = builder.Finish(&error);
+  ASSERT_FALSE(words.empty()) << error;
+
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdLessThanEqual));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdEqual));
 }
 
 }  // namespace tgfx

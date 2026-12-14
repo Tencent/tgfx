@@ -47,9 +47,9 @@ class ExprPrinter {
                      const TextDialect& dialect, ValueID value, std::string* out,
                      std::string* error);
 
-  /// Appends the test a conditional statement makes: `left != right` for NotEqual, `source > 0.0`
-  /// for the greater-than-zero form. Each operand expands once, and every language here spells
-  /// both comparisons the same way.
+  /// Appends the test a conditional statement makes: `source > 0.0` for the greater-than-zero form
+  /// and `left <op> right` for the two-operand forms. Each operand expands once, and every language
+  /// here spells the comparisons the same way.
   static bool AppendCondition(const ProgramIR& program, const ValueNames& names,
                               const StagedExprs& staged, const TextDialect& dialect,
                               const IRStatement& statement, std::string* out, std::string* error);

@@ -237,23 +237,29 @@ bool ReachesWritten(const ProgramIR& program, ValueID value, const std::set<Valu
 /// because the driver re-evaluates the printed header every iteration. The program is
 /// rejected here so the backends never get to disagree. A value written before the loop opens
 /// is free to reach the header, and a value the body writes is free inside the body.
-/// A branch test reads two values of one non-matrix numeric type, the rule the builder applies
-/// when the branch opens. The check runs here again so a hand-built program is held to it too.
-bool ValidateBranchTest(const ProgramIR& program, const IRStatement& statement,
-                        std::string* error) {
-  if (statement.condOp != IRConditionOp::NotEqual) {
+/// A conditional statement's test reads one float for the greater-than-zero form and two values of
+/// one non-matrix numeric type for every other form, the rule the builder applies when the
+/// statement is recorded. The check runs here again so a hand-built program is held to it too.
+bool ValidateConditionTest(const ProgramIR& program, const IRStatement& statement,
+                           std::string* error) {
+  const auto left = statement.src;
+  if (left >= program.values.size()) {
+    *error = "a conditional test reads an unknown value";
+    return false;
+  }
+  if (statement.condOp == IRConditionOp::GreaterThanZero) {
+    if (program.values[left].type != SLType::Float) {
+      *error = "a greater-than-zero test must read one float value";
+      return false;
+    }
     return true;
   }
-  const auto left = statement.src;
   const auto right = statement.condRight;
-  if (left >= program.values.size() || right >= program.values.size()) {
-    *error = "a branch test reads an unknown value";
+  if (right >= program.values.size()) {
+    *error = "a conditional test reads an unknown value";
     return false;
   }
-  if (!TypeCheckBranchTest(program.values[left].type, program.values[right].type, error)) {
-    return false;
-  }
-  return true;
+  return TypeCheckBranchTest(program.values[left].type, program.values[right].type, error);
 }
 
 bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStatement>& statements,
@@ -266,7 +272,7 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
   for (size_t index = 0; index < statements.size(); ++index) {
     const auto& statement = statements[index];
     if (statement.kind == IRStatementKind::IfBegin) {
-      if (!ValidateBranchTest(program, statement, error)) {
+      if (!ValidateConditionTest(program, statement, error)) {
         return false;
       }
       openBlocks.push_back({index, statement.kind});
@@ -300,6 +306,12 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
     if (statement.kind == IRStatementKind::BreakWhen && !insideLoop) {
       *error = "a break has no open loop to leave";
       return false;
+    }
+    if (statement.kind == IRStatementKind::BreakWhen ||
+        statement.kind == IRStatementKind::DiscardWhen) {
+      if (!ValidateConditionTest(program, statement, error)) {
+        return false;
+      }
     }
     if (statement.kind != IRStatementKind::ForLoopEnd) {
       continue;

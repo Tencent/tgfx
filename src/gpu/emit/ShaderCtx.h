@@ -327,16 +327,19 @@ class ShaderCtx {
     return true;
   }
 
-  /// A branch on left != right over the statements the body pushes. The shader runs them when the
-  /// two values differ and skips them otherwise. The body is a callable, so its own braces mark
-  /// the branch and the branch cannot be left open. The two values share one non-matrix numeric
-  /// type. Returns false when the branch could not be opened.
-  template <typename Tag, typename Body>
-  bool ifNotEqual(const Value<Tag>& left, const Value<Tag>& right, Body&& body) const {
+  /// A branch on the condition over the statements the body pushes. The shader runs them when the
+  /// test holds and skips them otherwise. The body is a callable, so its own braces mark the
+  /// branch and the branch cannot be left open. Returns false when the branch could not be opened.
+  template <typename Body>
+  bool ifBegin(const Cond& condition, Body&& body) const {
     if (ir == nullptr) {
       return false;
     }
-    ProgramIRBuilder::IfScope scope(ir, ValueAccess::Id(left), ValueAccess::Id(right));
+    if (!condition.valid() || condition.ir_ != ir) {
+      ir->ReportMissing("a branch condition");
+      return false;
+    }
+    ProgramIRBuilder::IfScope scope(ir, condition.op_, condition.left_, condition.right_);
     if (!scope.opened()) {
       return false;
     }
@@ -438,11 +441,11 @@ class ShaderCtx {
   /// leaves the destination untouched.
   void discard(Value<Float4> coverage) const;
 
-  /// Kills the fragment when the geometric test reads greater than zero.
-  void discardWhen(Value<Float1> test) const;
+  /// Kills the fragment when the condition holds.
+  void discardWhen(const Cond& condition) const;
 
-  /// Leaves the innermost open loop when the scalar test reads greater than zero.
-  void breakWhen(Value<Float1> test) const;
+  /// Leaves the innermost open loop when the condition holds.
+  void breakWhen(const Cond& condition) const;
 
   /// The difference of two scalars, for a test that needs the negated operand.
   Value<Float1> subtract(Value<Float1> left, Value<Float1> right) const;
