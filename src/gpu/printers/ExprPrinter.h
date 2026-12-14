@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/printers/TextDialect.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 
 namespace tgfx {
@@ -35,14 +36,15 @@ using ValueNames = std::vector<std::string>;
 using StagedExprs = std::vector<uint8_t>;
 
 /// Spells one ProgramIR value as a source expression. The printer owns no state: a value's text
-/// follows from the IR, the names and the language alone.
+/// follows from the IR, the names and the dialect alone. The dialect supplies the language for the
+/// shared name tables and the spelling of a texture read, so no branch on the language stays here.
 class ExprPrinter {
  public:
   /// Appends the value to out. A staged expression, a resource and a named local append their
   /// names; every other expression expands in place, operands first. Returns false and fills
-  /// error when a value, a type or an operator has no spelling in the language.
+  /// error when a value, a type or an operator has no spelling in the dialect.
   static bool Append(const ProgramIR& program, const ValueNames& names, const StagedExprs& staged,
-                     ShaderLibraryLanguage language, ValueID value, std::string* out,
+                     const TextDialect& dialect, ValueID value, std::string* out,
                      std::string* error);
 };
 

@@ -92,9 +92,10 @@ struct TextDialect {
   /// Whether the language needs a fixed prelude ahead of the operators, independent of where the
   /// operators land.
   bool needsSupportPrelude = false;
-  /// Whether the language's texture reader handles 2D samplers only. A dialect with this set
-  /// rejects an external or rectangle read rather than sampling it as a 2D texture.
-  bool texture2DOnly = false;
+  /// Whether the language spells a rectangle or an external sampler read. Only GLSL does: the other
+  /// languages reject such a read rather than sampling the texture as a 2D one, which would read
+  /// the wrong data without a diagnostic.
+  bool supportsRectOrExternalSampler = false;
   /// The file prefix and extension of a dump: "<dumpName>_<index>_<stage>.<dumpExtension>".
   const char* dumpName = "";
   const char* dumpExtension = "";
@@ -158,6 +159,14 @@ struct TextDialect {
   void (*appendLocalDeclaration)(std::string* out, const char* indent, const char* name,
                                  SLType type, Precision precision,
                                  const char* initializer) = nullptr;
+  /// Writes one texture read. The IR node carries the sampler and the coordinate, and each language
+  /// spells its own builtin: GLSL and WGSL call a function that takes the sampler arguments and the
+  /// coordinate, MSL and HLSL call a method on the texture that takes the sampler state and the
+  /// coordinate. The sampler name is the spelling the stage declared the resource under; the form
+  /// derives the texture and the sampler state from it the same way the entry point's parameter
+  /// list does, so the two never drift apart.
+  void (*appendSample)(std::string* out, const std::string& sampler,
+                       const std::string& coord) = nullptr;
 };
 
 struct GLSLShellFacts;

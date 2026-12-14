@@ -107,11 +107,11 @@ class StageBodyWriter {
   }
 
   bool appendValue(ValueID value) {
-    return ExprPrinter::Append(program, names, stagedView, dialect.language, value, out, &error);
+    return ExprPrinter::Append(program, names, stagedView, dialect, value, out, &error);
   }
 
   bool spellValue(ValueID value, std::string* text) {
-    return ExprPrinter::Append(program, names, stagedView, dialect.language, value, text, &error);
+    return ExprPrinter::Append(program, names, stagedView, dialect, value, text, &error);
   }
 
   const char* nameOf(ValueID value) const {

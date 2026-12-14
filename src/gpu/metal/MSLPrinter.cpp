@@ -66,6 +66,12 @@ void AppendLocalDeclaration(std::string* out, const char* indent, const char* na
   out->append(initializer);
 }
 
+// The read is a method on the texture that takes the sampler state. The entry point's parameter
+// list spells the pair as the name with _t and _s, so the call derives the same two names.
+void AppendSample(std::string* out, const std::string& sampler, const std::string& coord) {
+  StageText::AppendParts(out, {sampler, "_t.sample(", sampler, "_s, ", coord, ")"});
+}
+
 TextDialect MakeDialect() {
   TextDialect dialect = {};
   dialect.language = kLanguage;
@@ -89,6 +95,7 @@ TextDialect MakeDialect() {
   dialect.arrayTypeName = ArrayTypeName;
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
+  dialect.appendSample = AppendSample;
   return dialect;
 }
 

@@ -90,24 +90,22 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     bool vertexStage = false;
     const auto* sample = ExprData<SampleData>(expr);
     if (sample != nullptr) {
-      if (dialect.texture2DOnly) {
-        // The section carries one reader for 2D textures only. An external or rect sampler has no
-        // spelling in this backend, and reading it as a 2D texture would silently sample the wrong
-        // data, so the program fails instead of drawing with wrong pixels.
+      if (!dialect.supportsRectOrExternalSampler) {
+        // The language spells a 2D read only. An external or rect sampler has no spelling in it,
+        // and reading it as a 2D texture would silently sample the wrong data, so the program
+        // fails instead of drawing with wrong pixels.
         const auto samplerType = sample->samplerType;
         if (samplerType == SLType::TextureExternalSampler ||
             samplerType == SLType::Texture2DRectSampler) {
-          LOGE("ProgramAssembler: the WGSL backend cannot sample a %s texture",
+          LOGE("ProgramAssembler: the %u language cannot sample a %s texture",
+               static_cast<unsigned>(dialect.language),
                samplerType == SLType::TextureExternalSampler ? "external" : "rect");
           return false;
         }
       }
-      symbol = "tgfxTextureSample";
-      if (sample->samplerType == SLType::Texture2DRectSampler) {
-        symbol = "tgfxTextureSampleRect";
-      } else if (sample->samplerType == SLType::TextureExternalSampler) {
-        symbol = "tgfxTextureSampleExternal";
-      }
+      // The read is the language's own builtin: the IR node carries the sampler and the coordinate,
+      // so no catalog function is linked for it.
+      continue;
     } else {
       const auto* call = ExprData<CallData>(expr);
       if (call == nullptr) {

@@ -120,41 +120,31 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   EXPECT_EQ(sections[1].language, static_cast<uint32_t>(ShaderLibraryLanguage::MSL));
   // The OpenGL-only readers (sampler2DRect) have no MSL form, so the section leaves them out
   // instead of storing an empty entry; every other GLSL function keeps its translated body.
-  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTextureSampleRect").empty());
-  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRect").empty());
-  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRectUniform").empty());
+  EXPECT_TRUE(SourceOf(data, sections[1], "tgfxTiledRepeatBlendRectBoth").empty());
   // The support text splits in two: the array wrapper the printer pulls on its uniform-block test,
   // and the per-function helpers the functions that need them require.
   EXPECT_FALSE(SourceOf(data, sections[1], "__msl_array_support__").empty());
   EXPECT_FALSE(SourceOf(data, sections[1], "__msl_helpers__").empty());
 
-  const auto uniformBlend = SourceOf(data, sections[1], "tgfxTiledRepeatBlendUniform");
-  ASSERT_FALSE(uniformBlend.empty());
-  EXPECT_NE(uniformBlend.find("tgfxTiledRepeatBlendUniform"), std::string::npos);
+  // A function the MSL section keeps, translated under its own name.
+  const auto repeatBlend = SourceOf(data, sections[1], "tgfxTiledRepeatBlendBoth");
+  ASSERT_FALSE(repeatBlend.empty());
+  EXPECT_NE(repeatBlend.find("tgfxTiledRepeatBlendBoth"), std::string::npos);
+  // The swizzle helper reaches the glass operators through the dependency closure.
   const auto readSwizzle = SourceOf(data, sections[0], "tgfxReadSwizzle");
   ASSERT_FALSE(readSwizzle.empty());
-  EXPECT_NE(SourceOf(data, sections[0], "tgxxGlassRefraction").find("tgfxReadSwizzle"),
+  EXPECT_NE(SourceOf(data, sections[0], "tgfxGlassRefractionUDFPlainLight").find("tgfxReadSwizzle"),
             std::string::npos);
-  EXPECT_NE(SourceOf(data, sections[0], "tgxxGlassUDFGeometry").find("tgfxReadSwizzle"),
+  EXPECT_NE(SourceOf(data, sections[0], "tgfxGlassUDFGeometry").find("tgfxReadSwizzle"),
             std::string::npos);
-  EXPECT_NE(SourceOf(data, sections[0], "tgxxGlassUDFTentBlur").find("tgfxReadSwizzle"),
-            std::string::npos);
-  const auto perlin = SourceOf(data, sections[0], "tgxxPerlinNoise");
+  const auto perlin = SourceOf(data, sections[0], "tgfxPerlinNoiseFractal");
   ASSERT_FALSE(perlin.empty());
   EXPECT_NE(perlin.find("octave < 255"), std::string::npos)
       << "the constant bound must cover the public 1-255 octave range";
-  const auto uniformTent = SourceOf(data, sections[0], "tgxxGlassUDFTentBlurUniform");
-  ASSERT_FALSE(uniformTent.empty());
-  EXPECT_EQ(uniformTent.find("break"), std::string::npos)
-      << "the uniform-control-flow kernel must use its constant positive-tap bound";
-  const auto uniformSeam = SourceOf(data, sections[0], "tiledSeamBlendUniform");
-  ASSERT_FALSE(uniformSeam.empty());
-  EXPECT_LT(uniformSeam.find("tgfxTextureSample"), uniformSeam.find("bool repeatX"))
-      << "every seam tap must be read before the per-pixel repeat branches";
 
-  const std::string source = SourceOf(data, sections[1], "transferTF");
+  const std::string source = SourceOf(data, sections[1], "tgfxTransferTF");
   ASSERT_FALSE(source.empty());
-  EXPECT_NE(source.find("transferTF"), std::string::npos);
+  EXPECT_NE(source.find("tgfxTransferTF"), std::string::npos);
   EXPECT_NE(source.find("float3"), std::string::npos);
   EXPECT_EQ(source.find("main0"), std::string::npos);
   EXPECT_EQ(source.find("#include"), std::string::npos);

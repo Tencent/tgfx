@@ -253,8 +253,8 @@ inline const char* CallSymbolName(ShaderLibraryLanguage language, const char* gl
 
 /// The call-site arguments one sampler value expands to: GLSL keeps the single combined name
 /// while the languages that address the texture and the sampler state as two separate resources
-/// spell the pair. The MSL entry stays unused: the MSL route expands the printed text in its
-/// printer. The HLSL entry serves the D3D12 route.
+/// spell the pair. This serves an operator call that takes a sampler parameter; a plain texture
+/// read is the dialect's own spelling (TextDialect::appendSample).
 inline std::string SamplerCallArguments(ShaderLibraryLanguage language, const std::string& name) {
   switch (language) {
     case ShaderLibraryLanguage::WGSL:

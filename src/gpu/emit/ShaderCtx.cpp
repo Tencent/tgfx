@@ -171,8 +171,9 @@ Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord) const
     ir->ReportMissing("sampler value");
     return {};
   }
-  // The reader follows the sampler's registered type: a rect or external texture needs its own
-  // reader, and the handle carries no type for the caller to state.
+  // The read follows the sampler's registered type: the node records it so the dialect can reject a
+  // rect or an external read it has no spelling for, and the handle carries no type for the caller
+  // to state.
   const auto swizzle =
       programBuilder != nullptr ? programBuilder->samplerSwizzle(handle) : Swizzle::RGBA();
   return ReadSample(id, coord, swizzle);

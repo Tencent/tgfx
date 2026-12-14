@@ -64,8 +64,7 @@ void AppendFloat(std::string* out, float value) {
 }
 
 bool AppendValue(const ProgramIR& program, const ValueNames& names, const StagedExprs& staged,
-                 ShaderLibraryLanguage language, ValueID value, std::string* out,
-                 std::string* error);
+                 const TextDialect& dialect, ValueID value, std::string* out, std::string* error);
 
 /// The declared name of a resource, a local or a staged expression.
 bool AppendName(const ProgramIR& program, const ValueNames& names, ValueID value, std::string* out,
@@ -133,13 +132,13 @@ struct ExpressionPrinter {
   const ProgramIR& program;
   const ValueNames& names;
   const StagedExprs& staged;
-  ShaderLibraryLanguage language;
+  const TextDialect& dialect;
   const IRExpr& expr;
   std::string* out;
   std::string* error;
 
   bool append(ValueID value) const {
-    return AppendValue(program, names, staged, language, value, out, error);
+    return AppendValue(program, names, staged, dialect, value, out, error);
   }
 
   bool appendComma() const {
@@ -160,7 +159,7 @@ struct ExpressionPrinter {
   }
 
   bool operator()(const ConstructData&) const {
-    const char* typeName = ValueTypeName(language, expr.type);
+    const char* typeName = ValueTypeName(dialect.language, expr.type);
     if (typeName == nullptr) {
       return Fail(error, "a construct expression has no type name in the target language");
     }
@@ -185,7 +184,7 @@ struct ExpressionPrinter {
     // HLSL fills a matrix row by row, so the IR's column order builds the transpose. That is the
     // orientation row_major uniforms and mul(vector, matrix) already consume; a second transpose
     // here would turn every non-symmetric matrix product into G^T * v.
-    if (scalarBroadcast && language != ShaderLibraryLanguage::HLSL) {
+    if (scalarBroadcast && dialect.language != ShaderLibraryLanguage::HLSL) {
       if (!append(arguments[0])) {
         return false;
       }
@@ -219,7 +218,7 @@ struct ExpressionPrinter {
     const auto leftType = program.values[data.args[0]].type;
     const auto rightType = program.values[data.args[1]].type;
     const bool matrixProduct = data.op == IRBinaryOp::Mul &&
-                               language == ShaderLibraryLanguage::HLSL &&
+                               dialect.language == ShaderLibraryLanguage::HLSL &&
                                (IsMatrix(leftType) || IsMatrix(rightType)) &&
                                TypeWidth(leftType) > 1 && TypeWidth(rightType) > 1;
     const char* symbol = nullptr;
@@ -276,7 +275,7 @@ struct ExpressionPrinter {
     if (arguments.size() != desc->params.size()) {
       return Fail(error, "the operator argument count does not match the manifest");
     }
-    out->append(CallSymbolName(language, desc->glslSymbol));
+    out->append(CallSymbolName(dialect.language, desc->glslSymbol));
     out->append("(");
     for (size_t index = 0; index < arguments.size(); ++index) {
       const auto argument = arguments[index];
@@ -286,7 +285,7 @@ struct ExpressionPrinter {
       // The sampler pair follows the argument's kind; its printed text is never matched.
       if (argument < program.values.size() &&
           program.values[argument].kind == IRValueKind::Sampler) {
-        if (!AppendSamplerArgument(program, names, language, argument, out, error)) {
+        if (!AppendSamplerArgument(program, names, dialect.language, argument, out, error)) {
           return false;
         }
         continue;
@@ -300,33 +299,26 @@ struct ExpressionPrinter {
   }
 
   bool operator()(const SampleData& data) const {
-    // The rect and external readers take the sampler and coordinate alone: no sampler pair. A
-    // channel selection is an ordinary swizzle expression over the result, so no reader takes a code.
-    const char* reader = "tgfxTextureSample";
-    if (data.samplerType == SLType::Texture2DRectSampler) {
-      reader = "tgfxTextureSampleRect";
-    } else if (data.samplerType == SLType::TextureExternalSampler) {
-      reader = "tgfxTextureSampleExternal";
+    // The IR node carries the read itself: the sampler and the coordinate. Only GLSL spells a
+    // rectangle or an external read; the other languages reject it rather than sampling the
+    // texture as a 2D one, which would read the wrong data without a diagnostic.
+    if (!dialect.supportsRectOrExternalSampler && data.samplerType != SLType::Texture2DSampler) {
+      return Fail(error, "this language has no rectangle or external sampler read");
     }
-    const bool plain2D = data.samplerType == SLType::Texture2DSampler;
-    out->append(CallSymbolName(language, reader));
-    out->append("(");
-    if (plain2D) {
-      if (!AppendSamplerArgument(program, names, language, data.args[0], out, error)) {
-        return false;
-      }
-    } else if (!AppendName(program, names, data.args[0], out, error)) {
+    std::string sampler = {};
+    std::string coord = {};
+    if (!AppendName(program, names, data.args[0], &sampler, error) ||
+        !AppendValue(program, names, staged, dialect, data.args[1], &coord, error)) {
       return false;
     }
-    if (!appendComma() || !append(data.args[1])) {
-      return false;
-    }
-    out->append(")");
+    // The coordinate may be an expression, so it expands first; the dialect then spells the read
+    // around the two texts.
+    dialect.appendSample(out, sampler, coord);
     return true;
   }
 
   bool operator()(const BuiltinData& data) const {
-    out->append(ValueBuiltinName(language, data.builtin));
+    out->append(ValueBuiltinName(dialect.language, data.builtin));
     return true;
   }
 
@@ -336,7 +328,7 @@ struct ExpressionPrinter {
     }
     // The conversion cast is the type name itself in every language, so the shared table spells
     // it and no branch on the language stays here.
-    const char* typeName = ValueTypeName(language, expr.type);
+    const char* typeName = ValueTypeName(dialect.language, expr.type);
     if (typeName == nullptr) {
       return Fail(error, "a conversion has no type name in the target language");
     }
@@ -371,19 +363,18 @@ struct ExpressionPrinter {
 };
 
 bool AppendExpression(const ProgramIR& program, const ValueNames& names, const StagedExprs& staged,
-                      ShaderLibraryLanguage language, ValueID value, std::string* out,
+                      const TextDialect& dialect, ValueID value, std::string* out,
                       std::string* error) {
   const auto& irValue = program.values[value];
   if (irValue.definingExpr == INVALID_EXPR_ID || irValue.definingExpr >= program.exprs.size()) {
     return Fail(error, "an expression value has no definition");
   }
   const auto& expr = program.exprs[irValue.definingExpr];
-  return VisitExpr(expr, ExpressionPrinter{program, names, staged, language, expr, out, error});
+  return VisitExpr(expr, ExpressionPrinter{program, names, staged, dialect, expr, out, error});
 }
 
 bool AppendValue(const ProgramIR& program, const ValueNames& names, const StagedExprs& staged,
-                 ShaderLibraryLanguage language, ValueID value, std::string* out,
-                 std::string* error) {
+                 const TextDialect& dialect, ValueID value, std::string* out, std::string* error) {
   if (value == INVALID_VALUE_ID || value >= program.values.size()) {
     return Fail(error, "the value has an invalid id");
   }
@@ -394,7 +385,7 @@ bool AppendValue(const ProgramIR& program, const ValueNames& names, const Staged
   // A staged expression reads through the local the body declared ahead of its first use; every
   // other expression expands in place.
   if (irValue.kind == IRValueKind::Expr && !IsStaged(staged, value)) {
-    return AppendExpression(program, names, staged, language, value, out, error);
+    return AppendExpression(program, names, staged, dialect, value, out, error);
   }
   return AppendName(program, names, value, out, error);
 }
@@ -402,9 +393,9 @@ bool AppendValue(const ProgramIR& program, const ValueNames& names, const Staged
 }  // namespace
 
 bool ExprPrinter::Append(const ProgramIR& program, const ValueNames& names,
-                         const StagedExprs& staged, ShaderLibraryLanguage language, ValueID value,
+                         const StagedExprs& staged, const TextDialect& dialect, ValueID value,
                          std::string* out, std::string* error) {
-  return AppendValue(program, names, staged, language, value, out, error);
+  return AppendValue(program, names, staged, dialect, value, out, error);
 }
 
 }  // namespace tgfx

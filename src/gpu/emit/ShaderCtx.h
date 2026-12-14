@@ -305,8 +305,8 @@ class ShaderCtx {
 
   /// One texture read at the coordinate through a sampler handle the stage declared, with the
   /// sampler's channel selection applied. A processor that samples one texture at several
-  /// coordinates names the handle once. The reader follows the sampler's registered type, so one
-  /// call serves every texture format.
+  /// coordinates names the handle once. The read follows the sampler's registered type, so one call
+  /// serves every texture format.
   Value<Float4> sample(SamplerHandle handle, Value<Float2> coord) const;
 
   /// A runtime for loop whose counter is a typed int value: the body is emitted once between the

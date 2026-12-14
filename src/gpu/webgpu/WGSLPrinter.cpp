@@ -62,6 +62,12 @@ void AppendLocalDeclaration(std::string* out, const char* indent, const char* na
   out->append(initializer);
 }
 
+// WGSL addresses the texture and the sampler state as two resources: the shell declares the pair
+// as the name and the name with _Sampler, so the call passes the same two names.
+void AppendSample(std::string* out, const std::string& sampler, const std::string& coord) {
+  StageText::AppendParts(out, {"textureSample(", sampler, ", ", sampler, "_Sampler, ", coord, ")"});
+}
+
 TextDialect MakeDialect() {
   TextDialect dialect = {};
   dialect.language = kLanguage;
@@ -71,7 +77,6 @@ TextDialect MakeDialect() {
   dialect.attributeBinding = AttributeBinding::ByLocation;
   dialect.libraryPlacement = LibraryPlacement::Shared;
   dialect.needsSupportPrelude = true;
-  dialect.texture2DOnly = true;
   dialect.dumpName = "webgpu";
   dialect.dumpExtension = "wgsl";
   dialect.indent = "  ";
@@ -92,6 +97,7 @@ TextDialect MakeDialect() {
   dialect.arrayTypeName = ArrayTypeName;
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
+  dialect.appendSample = AppendSample;
   return dialect;
 }
 

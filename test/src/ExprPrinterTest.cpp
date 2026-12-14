@@ -25,13 +25,22 @@ namespace tgfx {
 namespace {
 
 // The call and sample creators anchor their result: the value is a local whose one statement reads
+// The dialect of the language under test. The expression printer reads the language for the shared
+// name tables and asks the dialect for a texture read; no other member reaches an expression, so a
+// dialect that carries the language alone is enough and the test never links a backend printer.
+TextDialect TestDialect(ShaderLibraryLanguage language) {
+  TextDialect dialect = {};
+  dialect.language = language;
+  return dialect;
+}
+
 // the expression, so printing that statement's source is what checks the argument spelling.
-bool AppendAnchoredExpression(const ProgramIRBuilder& builder, ValueID anchored, std::string* out,
-                              std::string* error,
-                              ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL) {
+bool AppendAnchoredExpression(
+    const ProgramIRBuilder& builder, ValueID anchored, std::string* out, std::string* error,
+    const TextDialect& dialect = TestDialect(ShaderLibraryLanguage::GLSL)) {
   for (const auto& statement : builder.IR().fragmentStatements) {
     if (statement.kind == IRStatementKind::Assign && statement.dst.base == anchored) {
-      return ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, language, statement.src,
+      return ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{}, dialect, statement.src,
                                  out, error);
     }
   }
@@ -113,7 +122,8 @@ TEST(ExprPrinterTest, PrintsAMatrixConstructInIrOrderForEveryLanguage) {
 
   std::string hlsl = {};
   error.clear();
-  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &hlsl, &error, ShaderLibraryLanguage::HLSL))
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &hlsl, &error,
+                                       TestDialect(ShaderLibraryLanguage::HLSL)))
       << error;
   // HLSL fills it row by row, so the same order builds the transpose that mul(vector, matrix)
   // consumes. A second transpose here would produce G^T * v for every non-symmetric matrix.
@@ -156,8 +166,8 @@ TEST(ExprPrinterTest, KeepsScalarMatrixProductsAsMultiplicationInHlsl) {
 
   std::string expression = {};
   std::string error = {};
-  ASSERT_TRUE(
-      AppendAnchoredExpression(builder, target, &expression, &error, ShaderLibraryLanguage::HLSL))
+  ASSERT_TRUE(AppendAnchoredExpression(builder, target, &expression, &error,
+                                       TestDialect(ShaderLibraryLanguage::HLSL)))
       << error;
   EXPECT_EQ(expression, "(matrix * 2.0)");
 }
@@ -226,8 +236,8 @@ TEST(ExprPrinterTest, RejectsAnInvalidValue) {
   std::string expression = {};
   std::string error = {};
   EXPECT_FALSE(ExprPrinter::Append(builder.IR(), ValueNames{}, StagedExprs{},
-                                   ShaderLibraryLanguage::GLSL, INVALID_VALUE_ID, &expression,
-                                   &error));
+                                   TestDialect(ShaderLibraryLanguage::GLSL), INVALID_VALUE_ID,
+                                   &expression, &error));
   EXPECT_FALSE(error.empty());
 }
 
