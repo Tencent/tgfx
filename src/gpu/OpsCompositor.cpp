@@ -20,7 +20,6 @@
 #include "core/MeshBase.h"
 #include "core/PathRef.h"
 #include "core/VertexMesh.h"
-#include "core/images/FilterEvaluationContext.h"
 #include "core/utils/ColorHelper.h"
 #include "core/utils/ColorSpaceHelper.h"
 #include "core/utils/GeometryExtra.h"
@@ -610,12 +609,9 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
   if (drawOp != nullptr && pendingType == PendingOpType::Image) {
     FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()),
                    drawScale.value_or(1.0f)};
-    // The final DrawOp still owns composition; this context only bounds intermediate filter images.
-    FilterEvaluationContext filterContext = {};
-    args.filterContext = &filterContext;
     auto processor =
         FragmentProcessor::Make(pendingImage, args, pendingSampling, pendingConstraint);
-    if (processor == nullptr || filterContext.hasError()) {
+    if (processor == nullptr) {
       return;
     }
     drawOp->addColorFP(std::move(processor));

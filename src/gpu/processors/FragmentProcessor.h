@@ -35,7 +35,6 @@ namespace tgfx {
 class ProgramInfo;
 class Image;
 class Shader;
-class FilterEvaluationContext;
 
 class FPArgs {
  public:
@@ -50,8 +49,6 @@ class FPArgs {
   Rect drawRect = {};
   // Maximum recommended scale for producers that can only choose one quality level.
   float drawScale = 1.0f;
-  // Non-owning and valid only while the root FragmentProcessor graph is being constructed.
-  FilterEvaluationContext* filterContext = nullptr;
 };
 
 class FragmentProcessor : public Processor {

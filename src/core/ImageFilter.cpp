@@ -43,8 +43,7 @@ std::shared_ptr<TextureProxy> ImageFilter::lockTextureProxy(std::shared_ptr<Imag
   auto alphaOnly = source->isAlphaOnly();
   return RasterizeFragmentProcessor(
       args, renderBounds, alphaOnly,
-      [this, source = std::move(source)](const FPArgs& fpArgs, const Matrix& sourceMatrix, float,
-                                         float) {
+      [this, source = std::move(source)](const FPArgs& fpArgs, const Matrix& sourceMatrix) {
         return asFragmentProcessor(source, fpArgs, {}, SrcRectConstraint::Fast, &sourceMatrix);
       });
 }

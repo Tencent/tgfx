@@ -54,7 +54,7 @@ std::shared_ptr<TextureProxy> RasterizeFragmentProcessor(
                 std::max(scaleX, scaleY));
   Matrix sourceMatrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   sourceMatrix.preScale(1.0f / scaleX, 1.0f / scaleY);
-  auto processor = makeProcessor(fpArgs, sourceMatrix, scaleX, scaleY);
+  auto processor = makeProcessor(fpArgs, sourceMatrix);
   if (processor == nullptr) {
     return nullptr;
   }
