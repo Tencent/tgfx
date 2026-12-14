@@ -160,7 +160,12 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
         "Only sRGB output is currently available.");
   }
 
-  auto vulkanGPU = static_cast<VulkanGPU*>(device->lockContext()->gpu());
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    LOGE("VulkanWindow: the device context is lost; cannot create window surface.");
+    return nullptr;
+  }
+  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
 
   if (!vulkanGPU->extensions().swapchain) {
     LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
@@ -329,7 +334,12 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(OHNativeWindow* nativeWindo
         "Only sRGB output is currently available.");
   }
 
-  auto vulkanGPU = static_cast<VulkanGPU*>(device->lockContext()->gpu());
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    LOGE("VulkanWindow: the device context is lost; cannot create window surface.");
+    return nullptr;
+  }
+  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
 
   if (!vulkanGPU->extensions().swapchain) {
     LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
@@ -511,7 +521,12 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(ANativeWindow* nativeWindow
         "Only sRGB output is currently available.");
   }
 
-  auto vulkanGPU = static_cast<VulkanGPU*>(device->lockContext()->gpu());
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    LOGE("VulkanWindow: the device context is lost; cannot create window surface.");
+    return nullptr;
+  }
+  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
 
   if (!vulkanGPU->extensions().swapchain) {
     LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
