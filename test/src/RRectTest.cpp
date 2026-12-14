@@ -88,12 +88,15 @@ TGFX_TEST(RRectTest, RadiiScaling) {
   EXPECT_NEAR(rRect.radii()[3].y, 10.f * scale, 1e-5f);
 }
 
-TGFX_TEST(RRectTest, NegativeRadii) {
-  // Negative radii should be clamped to zero.
-  auto rRect =
-      RRect::MakeRectRadii(Rect::MakeWH(100, 80), {{{-10, -5}, {10, 10}, {10, 10}, {10, 10}}});
+TGFX_TEST(RRectTest, NonPositiveRadii) {
+  // Non-positive and NaN radii should produce sharp corners.
+  auto rRect = RRect::MakeRectRadii(
+      Rect::MakeWH(100, 80),
+      {{{-10, -5}, {10, 10}, {std::numeric_limits<float>::quiet_NaN(), 10}, {10, 10}}});
   EXPECT_EQ(rRect.radii()[0], (Point{0, 0}));
   EXPECT_EQ(rRect.radii()[1], (Point{10, 10}));
+  EXPECT_EQ(rRect.radii()[2], (Point{0, 0}));
+  EXPECT_EQ(rRect.radii()[3], (Point{10, 10}));
 }
 
 TGFX_TEST(RRectTest, Scale) {
