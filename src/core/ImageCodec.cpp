@@ -122,11 +122,13 @@ std::shared_ptr<ImageCodec> ImageCodec::MakeFrom(std::shared_ptr<Data> imageByte
   return codec;
 }
 
-std::shared_ptr<Data> ImageCodec::Encode(const Pixmap& pixmap, EncodedFormat format, int quality) {
+std::shared_ptr<Data> ImageCodec::Encode(const Pixmap& pixmap, EncodedFormat format, int quality,
+                                         JpegChromaSubsampling sampling) {
   if (pixmap.isEmpty()) {
     return nullptr;
   }
   USE(format);
+  USE(sampling);
   if (quality > 100) {
     quality = 100;
   }
@@ -135,7 +137,7 @@ std::shared_ptr<Data> ImageCodec::Encode(const Pixmap& pixmap, EncodedFormat for
   }
 #ifdef TGFX_USE_JPEG_ENCODE
   if (format == EncodedFormat::JPEG) {
-    return JpegCodec::Encode(pixmap, quality);
+    return JpegCodec::Encode(pixmap, quality, sampling);
   }
 #endif
 #ifdef TGFX_USE_WEBP_ENCODE

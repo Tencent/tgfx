@@ -32,6 +32,12 @@ namespace tgfx {
 class ImageBuffer;
 
 /**
+ * Chroma subsampling used when encoding JPEG images. Default420 keeps libjpeg's default 2x2
+ * subsampling; Full444 keeps full chroma resolution, matching the highest JPEG quality tier.
+ */
+enum class JpegChromaSubsampling { Default420 = 0, Full444 = 1 };
+
+/**
  * ImageCodec is an abstract class that defines the interface for decoding images.
  */
 class ImageCodec : public ImageGenerator {
@@ -67,8 +73,11 @@ class ImageCodec : public ImageGenerator {
 
   /**
    * Encodes the specified Pixmap into a binary image format. Returns nullptr if encoding fails.
+   * sampling applies only to JPEG encoding and is ignored by other formats.
    */
-  static std::shared_ptr<Data> Encode(const Pixmap& pixmap, EncodedFormat format, int quality);
+  static std::shared_ptr<Data> Encode(
+      const Pixmap& pixmap, EncodedFormat format, int quality,
+      JpegChromaSubsampling sampling = JpegChromaSubsampling::Default420);
 
   /**
    * Returns the orientation of the target image.

@@ -381,7 +381,8 @@ std::shared_ptr<Data> JpegCodec::getEncodedData() const {
 }
 
 #ifdef TGFX_USE_JPEG_ENCODE
-std::shared_ptr<Data> JpegCodec::Encode(const Pixmap& pixmap, int quality) {
+std::shared_ptr<Data> JpegCodec::Encode(const Pixmap& pixmap, int quality,
+                                        JpegChromaSubsampling sampling) {
   auto srcPixels = static_cast<uint8_t*>(const_cast<void*>(pixmap.pixels()));
   int srcRowBytes = static_cast<int>(pixmap.rowBytes());
   jpeg_compress_struct cinfo = {};
@@ -423,6 +424,12 @@ std::shared_ptr<Data> JpegCodec::Encode(const Pixmap& pixmap, int quality) {
       break;
   }
   jpeg_set_defaults(&cinfo);
+  if (sampling == JpegChromaSubsampling::Full444) {
+    // libjpeg's YCbCr default is 2x2 chroma subsampling (4:2:0); 1x1 on the Y component keeps
+    // chroma at full resolution (4:4:4).
+    cinfo.comp_info[0].h_samp_factor = 1;
+    cinfo.comp_info[0].v_samp_factor = 1;
+  }
   cinfo.optimize_coding = TRUE;
   jpeg_set_quality(&cinfo, quality, TRUE);
   jpeg_start_compress(&cinfo, TRUE);
