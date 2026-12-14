@@ -1045,11 +1045,12 @@ endif ()
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
   string(REPLACE ";" "|" TGFX_SHADER_BUNDLE_OUTPUT_LIST "${TGFX_SHADER_BUNDLE_OUTPUTS}")
   add_custom_command(
-          # The stamp is the rule's only primary output. It is touched after shader_build_tool exits
+          # Every generated file is a rule output, not a byproduct: the Unix Makefiles generator
+          # builds no rule for byproducts, so a target or source that depends on one would stop with
+          # "No rule to make target". The stamp is still touched last, after shader_build_tool exits
           # successfully and every generated file exists, so a failed or killed run can never leave a
           # fresh stamp paired with a partial publication.
-          OUTPUT ${TGFX_SHADER_BUNDLE_STAMP}
-          BYPRODUCTS ${TGFX_SHADER_BUNDLE_OUTPUTS}
+          OUTPUT ${TGFX_SHADER_BUNDLE_STAMP} ${TGFX_SHADER_BUNDLE_OUTPUTS}
           COMMAND ${CMAKE_COMMAND}
                   -DTOOL=${TGFX_SHADER_TOOL_COMMAND}
                   -DSHADER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
