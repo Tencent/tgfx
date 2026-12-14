@@ -64,7 +64,7 @@ RRectDrawOp::RRectDrawOp(BlockAllocator* allocator, RRectsVertexProvider* provid
   // so the arc boundary is evaluated inside the shader and hardware MSAA cannot provide
   // edge coverage on its own.
   if (isSmooth || aaType == AAType::None) {
-    indicesPerRRect = IndicesPerNonAARRect;
+    indicesPerRRect = IndicesPerRRectQuad;
   } else {
     indicesPerRRect = hasStroke ? IndicesPerAAStrokeRRect : IndicesPerAAFillRRect;
   }

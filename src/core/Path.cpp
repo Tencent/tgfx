@@ -23,7 +23,6 @@
 #pragma clang diagnostic ignored "-Wfloat-conversion"
 #pragma clang diagnostic ignored "-Wimplicit-int-conversion"
 #include <include/core/SkPath.h>
-#include "src/core/SkPathPriv.h"
 #pragma clang diagnostic pop
 #include <include/core/SkPathTypes.h>
 #include <include/core/SkRect.h>

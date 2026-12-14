@@ -1084,7 +1084,6 @@ TGFX_TEST(PathTest, SmoothRRect) {
   RRect fillTypeRRect = {};
   ASSERT_TRUE(fillTypePath.isRRect(&fillTypeRRect));
   EXPECT_EQ(fillTypeRRect, rRect);
-
 }
 
 namespace {

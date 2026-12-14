@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <limits>
 #include "gtest/gtest.h"
 #include "tgfx/core/RRect.h"
 #include "utils/TestUtils.h"
@@ -108,11 +109,13 @@ TGFX_TEST(RRectTest, Scale) {
 }
 
 TGFX_TEST(RRectTest, Smoothness) {
-  // Case 1: Out-of-range smoothness is clamped to [0, 1].
+  // Case 1: Out-of-range smoothness is clamped to [0, 1], and NaN is normalized to 0.
   auto rRect = RRect::MakeRectXY(Rect::MakeWH(100, 80), 10, 10, -0.5f);
   EXPECT_FLOAT_EQ(rRect.smoothness(), 0.f);
   rRect = RRect::MakeRectXY(Rect::MakeWH(100, 80), 10, 10, 2.0f);
   EXPECT_FLOAT_EQ(rRect.smoothness(), 1.f);
+  rRect = RRect::MakeRectXY(Rect::MakeWH(100, 80), 10, 10, std::numeric_limits<float>::quiet_NaN());
+  EXPECT_FLOAT_EQ(rRect.smoothness(), 0.f);
 
   // Case 2: Short edges reduce the smoothness, and the tightest edge determines it.
   rRect =

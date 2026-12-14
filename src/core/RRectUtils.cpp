@@ -364,40 +364,6 @@ bool RRectUtils::HasDiagonalCornerAxisOverlap(const RRect& rRect) {
          (r[1].x + r[3].x) * rScale > w || (r[1].y + r[3].y) * rScale > h;
 }
 
-UnitSmoothCornerCoeffs RRectUtils::ComputeUnitSmoothCornerCoeffs(float smoothness) {
-  const auto s = std::clamp(smoothness, 0.0f, 1.0f);
-  // Angle the tangent turns through along C1.
-  const auto turnAngle = M_PI_F * 0.25f * s;
-  // Sweep angle of C2.
-  const auto arcSweep = M_PI_2_F * (1.0f - s);
-  const auto tanTurn = tanf(turnAngle);
-  UnitSmoothCornerCoeffs coeffs = {};
-  coeffs.start = 1.0f + s;
-  coeffs.arcOffsetAlong = tanf(turnAngle * 0.5f) * cosf(turnAngle);
-  coeffs.step = (s + sinf(turnAngle) - coeffs.arcOffsetAlong) / 3.0f;
-  coeffs.arcOffsetCross = coeffs.arcOffsetAlong * tanTurn;
-  coeffs.arcHandle = (4.0f / 3.0f) * tanf(arcSweep * 0.25f);
-  return coeffs;
-}
-
-// The sub-half-pixel threshold classifies a corner as "sharp" only when the arc would be
-// shorter than one device pixel; therefore the local radius must be projected to device space
-// via the max scale of viewMatrix before comparison. Without this, a tiny local-space radius
-// inside a large scale-up (e.g. a 0.9-unit oval under 100x) is wrongly treated as sharp and
-// the dedicated RRect op is bypassed.
-static bool HasSharpCorner(const std::array<Point, 4>& radii, const Matrix& viewMatrix) {
-  auto deviceScale = viewMatrix.getMaxScale();
-  if (FloatNearlyZero(deviceScale)) {
-    return true;
-  }
-  for (const auto& r : radii) {
-    if (r.x * deviceScale < 0.5f || r.y * deviceScale < 0.5f) {
-      return true;
-    }
-  }
-  return false;
-}
-
 bool RRectUtils::CanEvaluateSmoothCornerAtDistance(const Point& radii, float dist) {
   const auto minRadius = std::min(radii.x, radii.y);
   const auto maxRadius = std::max(radii.x, radii.y);
@@ -412,6 +378,22 @@ bool RRectUtils::CanEvaluateSmoothCornerAtDistance(const Point& radii, float dis
     return false;
   }
   return true;
+}
+
+UnitSmoothCornerCoeffs RRectUtils::ComputeUnitSmoothCornerCoeffs(float smoothness) {
+  const auto s = std::clamp(smoothness, 0.0f, 1.0f);
+  // Angle the tangent turns through along C1.
+  const auto turnAngle = M_PI_F * 0.25f * s;
+  // Sweep angle of C2.
+  const auto arcSweep = M_PI_2_F * (1.0f - s);
+  const auto tanTurn = tanf(turnAngle);
+  UnitSmoothCornerCoeffs coeffs = {};
+  coeffs.start = 1.0f + s;
+  coeffs.arcOffsetAlong = tanf(turnAngle * 0.5f) * cosf(turnAngle);
+  coeffs.step = (s + sinf(turnAngle) - coeffs.arcOffsetAlong) / 3.0f;
+  coeffs.arcOffsetCross = coeffs.arcOffsetAlong * tanTurn;
+  coeffs.arcHandle = (4.0f / 3.0f) * tanf(arcSweep * 0.25f);
+  return coeffs;
 }
 
 static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool isComplex,
@@ -473,6 +455,24 @@ static bool UseDrawPathForSmoothRRect(const std::array<Point, 4>& radii, bool is
       if (!RRectUtils::CanEvaluateSmoothCornerAtDistance(evalRadii, maxDist)) {
         return true;
       }
+    }
+  }
+  return false;
+}
+
+// The sub-half-pixel threshold classifies a corner as "sharp" only when the arc would be
+// shorter than one device pixel; therefore the local radius must be projected to device space
+// via the max scale of viewMatrix before comparison. Without this, a tiny local-space radius
+// inside a large scale-up (e.g. a 0.9-unit oval under 100x) is wrongly treated as sharp and
+// the dedicated RRect op is bypassed.
+static bool HasSharpCorner(const std::array<Point, 4>& radii, const Matrix& viewMatrix) {
+  auto deviceScale = viewMatrix.getMaxScale();
+  if (FloatNearlyZero(deviceScale)) {
+    return true;
+  }
+  for (const auto& r : radii) {
+    if (r.x * deviceScale < 0.5f || r.y * deviceScale < 0.5f) {
+      return true;
     }
   }
   return false;

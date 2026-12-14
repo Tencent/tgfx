@@ -24,7 +24,7 @@
 #include "core/utils/MathExtra.h"
 
 namespace tgfx {
-// We have three possible cases for geometry for a round rect.
+// We have four possible cases for geometry for a round rect.
 //
 // In the case of a normal fill or a stroke, we draw the round rect as a 9-patch:
 //    ____________

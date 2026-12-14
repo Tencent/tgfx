@@ -43,14 +43,14 @@ class RRectDrawOp : public StandardDrawOp {
   static constexpr uint16_t IndicesPerAAStrokeRRect = 48;
 
   /**
-   * The number of indices per non-AA round rect (6 indices for 2 triangles).
+   * The number of indices per non-AA or smooth round rect (6 indices for 2 triangles).
    */
-  static constexpr uint16_t IndicesPerNonAARRect = 6;
+  static constexpr uint16_t IndicesPerRRectQuad = 6;
 
   /**
-   * The number of vertices per non-AA round rect (4 corner vertices).
+   * The number of vertices per non-AA or smooth round rect.
    */
-  static constexpr uint16_t VerticesPerNonAARRect = 4;
+  static constexpr uint16_t VerticesPerRRectQuad = 4;
 
   /**
    * Create a new RRectDrawOp for a list of RRect records.
