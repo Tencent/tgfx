@@ -17,12 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MetalRenderPipeline.h"
-#include <cctype>
-#include <cerrno>
-#include <climits>
-#include <cmath>
-#include <cstdlib>
-#include <limits>
 #include "MSLPrinter.h"
 #include "MetalGPU.h"
 #include "MetalShaderModule.h"
@@ -31,43 +25,16 @@
 
 namespace tgfx {
 
-// Resolves the fragment function with this pipeline's specialization constants: every
-// SpecId-decorated constant of the precompiled fragment became an MSL function constant whose
-// index carries the SpecId, and the descriptor's entries key by that id. A constant without a
-// matching entry keeps its compiled default (0, the generic form's value), so a partial table
-// degrades to the un-specialized behavior rather than a wrong value. The sample mask is one such
-// constant: a shader that declares the coverage output declares the constant too, so the value is
-// always supplied (an unset one reads as 0 and would discard every fragment).
+// Resolves the fragment function and supplies the pipeline's sample mask: a fragment shader that
+// declares the coverage output declares `constant uint tgfxSampleMask
+// [[function_constant(SampleMaskFunctionConstantIndex)]]` too, so the mask value must be supplied
+// through the constantValues entry point (an unset one reads as 0 and would discard every
+// fragment). Metal resolves a function that declares constants only through that entry point, so
+// every fragment function goes through one code route.
 static id<MTLFunction> NewFragmentFunction(id<MTLLibrary> library,
                                            const RenderPipelineDescriptor& descriptor,
                                            bool writesSampleMask) {
-  // Metal resolves a function that declares constants only through the constantValues entry
-  // point, even for the generic form: an empty table leaves every constant at its compiled
-  // default (0, the un-specialized value), so the generic path and the specialized path share
-  // one code route and only the table differs.
   MTLFunctionConstantValues* constantValues = [[MTLFunctionConstantValues alloc] init];
-  for (const auto& entry : descriptor.fragment.constants) {
-    const char* text = entry.first.c_str();
-    if (text[0] == '\0' || !std::isdigit(static_cast<unsigned char>(text[0]))) {
-      LOGE("MetalRenderPipeline: specialization constant key '%s' is not a decimal index", text);
-      continue;
-    }
-    errno = 0;
-    char* end = nullptr;
-    const unsigned long index = std::strtoul(text, &end, 10);
-    if (errno == ERANGE || end == nullptr || *end != '\0' ||
-        index > std::numeric_limits<uint32_t>::max()) {
-      LOGE("MetalRenderPipeline: specialization constant key '%s' is not a decimal index", text);
-      continue;
-    }
-    if (!std::isfinite(entry.second) || entry.second < static_cast<double>(INT_MIN) ||
-        entry.second > static_cast<double>(INT_MAX)) {
-      LOGE("MetalRenderPipeline: specialization constant '%s' is not a finite int value", text);
-      continue;
-    }
-    int value = static_cast<int>(entry.second);
-    [constantValues setConstantValue:&value type:MTLDataTypeInt atIndex:index];
-  }
   if (writesSampleMask) {
     uint32_t mask = descriptor.multisample.mask;
     [constantValues setConstantValue:&mask
