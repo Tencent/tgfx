@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <algorithm>
 #include <functional>
 #include "gpu/CoordTransform.h"
 #include "gpu/FragmentShaderBuilder.h"
@@ -43,26 +42,7 @@ class FPArgs {
   FPArgs() = default;
 
   FPArgs(Context* context, uint32_t renderFlags, const Rect& drawRect, float drawScale = 1.0f)
-      : context(context), renderFlags(renderFlags), drawRect(drawRect) {
-    setDrawScale(drawScale);
-  }
-
-  FPArgs(Context* context, uint32_t renderFlags, const Rect& drawRect, float drawScaleX,
-         float drawScaleY)
-      : context(context), renderFlags(renderFlags), drawRect(drawRect) {
-    setDrawScale(drawScaleX, drawScaleY);
-  }
-
-  void setDrawScale(float scale) {
-    drawScale = scale;
-    drawScaleX = scale;
-    drawScaleY = scale;
-  }
-
-  void setDrawScale(float scaleX, float scaleY) {
-    drawScaleX = scaleX;
-    drawScaleY = scaleY;
-    drawScale = std::max(scaleX, scaleY);
+      : context(context), renderFlags(renderFlags), drawRect(drawRect), drawScale(drawScale) {
   }
 
   Context* context = nullptr;
@@ -70,8 +50,6 @@ class FPArgs {
   Rect drawRect = {};
   // Maximum recommended scale for producers that can only choose one quality level.
   float drawScale = 1.0f;
-  float drawScaleX = 1.0f;
-  float drawScaleY = 1.0f;
   // Non-owning and valid only while the root FragmentProcessor graph is being constructed.
   FilterEvaluationContext* filterContext = nullptr;
 };

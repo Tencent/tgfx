@@ -51,9 +51,8 @@ std::shared_ptr<TextureProxy> ProviderImage::lockTextureProxy(const TPArgs& args
     return nullptr;
   }
   auto variantArgs = args;
-  variantArgs.setDrawScale(
-      args.drawScaleX * static_cast<float>(width()) / static_cast<float>(variant->width()),
-      args.drawScaleY * static_cast<float>(height()) / static_cast<float>(variant->height()));
+  variantArgs.drawScale =
+      args.drawScale * static_cast<float>(width()) / static_cast<float>(variant->width());
   variantArgs.mipmapped = variantArgs.mipmapped || mipmapped;
   return variant->lockTextureProxy(variantArgs);
 }
@@ -80,9 +79,8 @@ PlacementPtr<FragmentProcessor> ProviderImage::asFragmentProcessor(const FPArgs&
     variantMatrix.preConcat(*uvMatrix);
   }
   auto variantArgs = args;
-  variantArgs.setDrawScale(
-      args.drawScaleX * static_cast<float>(width()) / static_cast<float>(variant->width()),
-      args.drawScaleY * static_cast<float>(height()) / static_cast<float>(variant->height()));
+  variantArgs.drawScale =
+      args.drawScale * static_cast<float>(width()) / static_cast<float>(variant->width());
   return variant->asFragmentProcessor(variantArgs, variantSamplingArgs, &variantMatrix);
 }
 

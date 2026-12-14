@@ -603,12 +603,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
    */
   virtual std::optional<StyledShape> onGetContentShape();
 
-  /**
-   * Returns the logical content size used to anchor procedural filters. The base class returns
-   * nullopt, which selects the rendered content bounds.
-   */
-  virtual std::optional<Size> onGetFilterContentSize() const;
-
  private:
   /**
    * Marks the layer as needing to be redrawn. Unlike invalidateContent(), this method only marks
@@ -647,8 +641,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
   Rect mapOutputBoundsToInput(const Rect& srcRect, float contentScale);
 
   std::shared_ptr<Image> applyFilters(std::shared_ptr<Image> image, float contentScale,
-                                      const Rect& contentBounds, const Point& inputOrigin,
-                                      Point* offset);
+                                      const Rect& contentBounds, Point* offset);
 
   virtual bool drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMode blendMode);
 

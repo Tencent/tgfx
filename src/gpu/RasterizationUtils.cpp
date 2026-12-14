@@ -32,12 +32,10 @@ std::shared_ptr<TextureProxy> RasterizeFragmentProcessor(
       renderBounds.height() <= 0.0f || makeProcessor == nullptr) {
     return nullptr;
   }
-  auto drawScaleX =
-      std::isfinite(args.drawScaleX) && args.drawScaleX > 0.0f ? args.drawScaleX : 1.0f;
-  auto drawScaleY =
-      std::isfinite(args.drawScaleY) && args.drawScaleY > 0.0f ? args.drawScaleY : 1.0f;
+  auto drawScale = std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
   auto scaledBounds = renderBounds;
-  scaledBounds.scale(std::min(drawScaleX, 1.0f), std::min(drawScaleY, 1.0f));
+  auto normalizedScale = std::min(drawScale, 1.0f);
+  scaledBounds.scale(normalizedScale, normalizedScale);
   scaledBounds.roundOut();
   auto width = static_cast<int>(scaledBounds.width());
   auto height = static_cast<int>(scaledBounds.height());
@@ -52,7 +50,8 @@ std::shared_ptr<TextureProxy> RasterizeFragmentProcessor(
   if (renderTarget == nullptr) {
     return nullptr;
   }
-  FPArgs fpArgs(args.context, args.renderFlags, Rect::MakeWH(width, height), scaleX, scaleY);
+  FPArgs fpArgs(args.context, args.renderFlags, Rect::MakeWH(width, height),
+                std::max(scaleX, scaleY));
   Matrix sourceMatrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   sourceMatrix.preScale(1.0f / scaleX, 1.0f / scaleY);
   auto processor = makeProcessor(fpArgs, sourceMatrix, scaleX, scaleY);

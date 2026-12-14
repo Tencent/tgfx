@@ -60,11 +60,6 @@ static bool HasDifferentViewMatrix(const std::vector<PlacementPtr<RectRecord>>& 
   return false;
 }
 
-static Point GetAxisScales(const Matrix& matrix) {
-  return Point::Make(std::hypot(matrix.getScaleX(), matrix.getSkewY()),
-                     std::hypot(matrix.getSkewX(), matrix.getScaleY()));
-}
-
 OpsCompositor::OpsCompositor(std::shared_ptr<RenderTargetProxy> proxy, uint32_t renderFlags,
                              std::optional<PMColor> clearColor,
                              std::shared_ptr<ColorSpace> colorSpace)
@@ -502,8 +497,6 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
   std::optional<Rect> localBounds = std::nullopt;
   std::optional<Rect> deviceBounds = std::nullopt;
   std::optional<float> drawScale = std::nullopt;
-  std::optional<float> drawScaleX = std::nullopt;
-  std::optional<float> drawScaleY = std::nullopt;
   // Conservative prediction of whether the final DrawOp will have coverage. This determines if
   // deviceBounds needs to be computed for DstTexture creation. We assume coverage exists unless
   // clip is empty, since some ops (e.g., AtlasTextOp) always have coverage regardless of clip.
@@ -520,8 +513,6 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
   if (needLocalBounds) {
     localBounds = Rect::MakeEmpty();
     drawScale = 0.0f;
-    drawScaleX = 0.0f;
-    drawScaleY = 0.0f;
   }
 
   if (needLocalBounds || needDeviceBounds) {
@@ -530,10 +521,7 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
       for (auto& record : pendingRRects) {
         auto rect = record->viewMatrix.mapRect(record->rRect.rect());
         deviceBounds->join(rect);
-        auto scales = GetAxisScales(record->viewMatrix);
-        drawScaleX = std::max(*drawScaleX, scales.x);
-        drawScaleY = std::max(*drawScaleY, scales.y);
-        drawScale = std::max(*drawScale, std::max(scales.x, scales.y));
+        drawScale = std::max(*drawScale, record->viewMatrix.getMaxScale());
       }
       if (!deviceBounds->intersect(clipBounds)) {
         deviceBounds->setEmpty();
@@ -555,10 +543,7 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
             rect = &uvRect;
           }
           localBounds->join(ClipLocalBounds(*rect, viewMatrix, clipBounds));
-          auto scales = GetAxisScales(viewMatrix);
-          drawScaleX = std::max(*drawScaleX, scales.x);
-          drawScaleY = std::max(*drawScaleY, scales.y);
-          drawScale = std::max(*drawScale, std::max(scales.x, scales.y));
+          drawScale = std::max(*drawScale, viewMatrix.getMaxScale());
         }
       }
       if (needDeviceBounds) {
@@ -624,7 +609,7 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
   }
   if (drawOp != nullptr && pendingType == PendingOpType::Image) {
     FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()),
-                   drawScaleX.value_or(1.0f), drawScaleY.value_or(1.0f)};
+                   drawScale.value_or(1.0f)};
     // The final DrawOp still owns composition; this context only bounds intermediate filter images.
     FilterEvaluationContext filterContext = {};
     args.filterContext = &filterContext;

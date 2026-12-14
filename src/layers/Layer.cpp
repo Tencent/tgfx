@@ -1051,10 +1051,6 @@ std::optional<StyledShape> Layer::onGetContentShape() {
   return std::nullopt;
 }
 
-std::optional<Size> Layer::onGetFilterContentSize() const {
-  return std::nullopt;
-}
-
 void Layer::onAttachToRoot(RootLayer* rootLayer) {
   _root = rootLayer;
   for (auto& child : _children) {
@@ -1130,19 +1126,17 @@ LayerContent* Layer::getContent() {
 }
 
 std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float contentScale,
-                                           const Rect& contentBounds, const Point& inputOrigin,
-                                           Point* offset) {
+                                           const Rect& contentBounds, Point* offset) {
   if (!image || _filters.empty()) {
     return image;
   }
-  // Translate contentBounds after each image offset and keep inputOrigin fixed at the chain's first
-  // raster origin. Together they map the same layer anchor into every filter's input image.
+  // Translate contentBounds after each image offset so every filter samples one layer anchor.
   Rect currentContentBounds = contentBounds;
   for (const auto& layerFilter : _filters) {
     DEBUG_ASSERT(layerFilter != nullptr);
     Point filterOffset = {};
     image = layerFilter->filterImage(std::move(image), contentScale, currentContentBounds,
-                                     inputOrigin, &filterOffset);
+                                     &filterOffset);
     if (!image) {
       return nullptr;
     }
@@ -1155,10 +1149,6 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 }
 
 Rect Layer::getScaledContentBounds(float scale) {
-  auto contentSize = onGetFilterContentSize();
-  if (contentSize) {
-    return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
-  }
   auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
   layerBounds.scale(scale, scale);
   return layerBounds;
@@ -1504,8 +1494,8 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   if (!_filters.empty()) {
     Point filterOffset = {};
     auto contentBounds = getScaledContentBounds(contentScale);
-    // offset is the cache raster's origin; contentBounds remains the stable layer-space anchor.
-    image = applyFilters(std::move(image), contentScale, contentBounds, offset, &filterOffset);
+    contentBounds.offset(-offset.x, -offset.y);
+    image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
     offset += filterOffset;
   }
 

@@ -17,8 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PictureImage.h"
-#include <algorithm>
-#include <cmath>
 #include "core/ClipStack.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
@@ -101,23 +99,13 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   auto scaleX = 1.0f;
   auto scaleY = 1.0f;
   auto clipRect = rect;
-  // A one-pixel-thin target can leave one axis at unit scale while the other is reduced. Using only
-  // the maximum scale would then create an intermediate raster far above the requested dimensions
-  // on the unchanged axis.
-  auto needsPerAxisScale =
-      !FloatNearlyEqual(args.drawScaleX, args.drawScaleY) &&
-      (FloatNearlyEqual(args.drawScaleX, 1.0f) || FloatNearlyEqual(args.drawScaleY, 1.0f));
-  if (!needsPerAxisScale && FloatNearlyEqual(args.drawScale, 1.0f)) {
+  if (FloatNearlyEqual(args.drawScale, 1.0f)) {
     // Use roundOut() to ensure pixel-aligned offscreen rendering with complete pixel coverage,
     // preventing blur artifacts caused by partial pixel rendering.
     rect.roundOut();
     clipRect = rect;
   } else {
-    if (needsPerAxisScale) {
-      rect.scale(args.drawScaleX, args.drawScaleY);
-    } else {
-      rect.scale(args.drawScale, args.drawScale);
-    }
+    rect.scale(args.drawScale, args.drawScale);
     rect.round();
     scaleX = rect.width() / clipRect.width();
     scaleY = rect.height() / clipRect.height();
@@ -148,14 +136,12 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
 }
 
 std::shared_ptr<TextureProxy> PictureImage::lockTextureProxy(const TPArgs& args) const {
-  auto scaleX = std::isfinite(args.drawScaleX) && args.drawScaleX > 0.0f
-                    ? std::min(args.drawScaleX, 1.0f)
-                    : 1.0f;
-  auto scaleY = std::isfinite(args.drawScaleY) && args.drawScaleY > 0.0f
-                    ? std::min(args.drawScaleY, 1.0f)
-                    : 1.0f;
-  auto textureWidth = std::max(1, FloatRoundToInt(static_cast<float>(_width) * scaleX));
-  auto textureHeight = std::max(1, FloatRoundToInt(static_cast<float>(_height) * scaleY));
+  auto textureWidth = _width;
+  auto textureHeight = _height;
+  if (args.drawScale < 1.0f) {
+    textureWidth = FloatRoundToInt(static_cast<float>(_width) * args.drawScale);
+    textureHeight = FloatRoundToInt(static_cast<float>(_height) * args.drawScale);
+  }
   auto renderTarget = RenderTargetProxy::Make(args.context, textureWidth, textureHeight,
                                               isAlphaOnly(), 1, hasMipmaps() && args.mipmapped,
                                               ImageOrigin::TopLeft, args.backingFit);

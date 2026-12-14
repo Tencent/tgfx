@@ -84,16 +84,16 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
 
   float dstDrawWidth = clipBounds.width();
   float dstDrawHeight = clipBounds.height();
-  auto requestedScaleX =
-      std::isfinite(args.drawScaleX) && args.drawScaleX > 0.0f ? args.drawScaleX : 1.0f;
-  auto requestedScaleY =
-      std::isfinite(args.drawScaleY) && args.drawScaleY > 0.0f ? args.drawScaleY : 1.0f;
-  dstDrawWidth *= requestedScaleX;
-  dstDrawHeight *= requestedScaleY;
+  float drawScaleX = std::max(0.0f, args.drawScale);
+  float drawScaleY = drawScaleX;
+  if (!FloatNearlyEqual(drawScaleX, 1.0f)) {
+    dstDrawWidth *= drawScaleX;
+    dstDrawHeight *= drawScaleY;
+  }
   dstDrawWidth = std::ceil(dstDrawWidth);
   dstDrawHeight = std::ceil(dstDrawHeight);
-  auto drawScaleX = dstDrawWidth / clipBounds.width();
-  auto drawScaleY = dstDrawHeight / clipBounds.height();
+  drawScaleX = dstDrawWidth / clipBounds.width();
+  drawScaleY = dstDrawHeight / clipBounds.height();
 
   float sigmaX = blurrinessX;
   float sigmaY = blurrinessY;
@@ -241,8 +241,9 @@ PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::getSourceFragmentProces
   auto scaledDrawRect = drawRect;
   scaledDrawRect.scale(scales.x, scales.y);
   scaledDrawRect.round();
-  FPArgs args(context, renderFlags, Rect::MakeWH(scaledDrawRect.width(), scaledDrawRect.height()),
-              scales.x, scales.y);
+  FPArgs args =
+      FPArgs(context, renderFlags, Rect::MakeWH(scaledDrawRect.width(), scaledDrawRect.height()),
+             std::max(scales.x, scales.y));
 
   SamplingArgs samplingArgs = {};
   samplingArgs.tileModeX = tileMode;

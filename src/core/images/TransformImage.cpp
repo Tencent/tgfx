@@ -17,8 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TransformImage.h"
-#include <algorithm>
-#include <cmath>
 #include "core/utils/AddressOf.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
@@ -36,13 +34,9 @@ std::shared_ptr<TextureProxy> TransformImage::lockTextureProxy(const TPArgs& arg
 std::shared_ptr<TextureProxy> TransformImage::lockTextureProxySubset(
     const TPArgs& args, const Rect& drawRect, const SamplingOptions& samplingOptions) const {
   auto rect = drawRect;
-  auto drawScaleX = std::isfinite(args.drawScaleX) && args.drawScaleX > 0.0f
-                        ? std::min(args.drawScaleX, 1.0f)
-                        : 1.0f;
-  auto drawScaleY = std::isfinite(args.drawScaleY) && args.drawScaleY > 0.0f
-                        ? std::min(args.drawScaleY, 1.0f)
-                        : 1.0f;
-  rect.scale(drawScaleX, drawScaleY);
+  if (args.drawScale < 1.0) {
+    rect.scale(args.drawScale, args.drawScale);
+  }
   rect.round();
   auto renderTarget = RenderTargetProxy::Make(
       args.context, static_cast<int>(rect.width()), static_cast<int>(rect.height()), isAlphaOnly(),
@@ -54,10 +48,8 @@ std::shared_ptr<TextureProxy> TransformImage::lockTextureProxySubset(
       Matrix::MakeScale(drawRect.width() / rect.width(), drawRect.height() / rect.height());
   uvMatrix.postTranslate(drawRect.left, drawRect.top);
   auto sourceMatrix = concatUVMatrix(&uvMatrix);
-  auto scaleX = std::hypot(sourceMatrix->getScaleX(), sourceMatrix->getSkewY());
-  auto scaleY = std::hypot(sourceMatrix->getSkewX(), sourceMatrix->getScaleY());
   FPArgs fpArgs(args.context, args.renderFlags, Rect::MakeWH(rect.width(), rect.height()),
-                1.0f / scaleX, 1.0f / scaleY);
+                1.0f / sourceMatrix->getMinScale());
   auto processor = FragmentProcessor::Make(source, fpArgs, samplingOptions, SrcRectConstraint::Fast,
                                            AddressOf(sourceMatrix));
   auto drawingManager = args.context->drawingManager();

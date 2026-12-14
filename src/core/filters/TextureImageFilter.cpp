@@ -65,8 +65,7 @@ struct TextureSourceWindow {
   Rect recordedRect = {};
   int rasterWidth = 0;
   int rasterHeight = 0;
-  float scaleX = 1.0f;
-  float scaleY = 1.0f;
+  float scale = 1.0f;
   Matrix sourceToTarget = Matrix::I();
 };
 
@@ -86,8 +85,8 @@ FilterWindowKey MakeTextureWindowKey(const void* producer, const std::shared_ptr
   key.recordedRect = window.recordedRect;
   key.width = window.rasterWidth;
   key.height = window.rasterHeight;
-  key.scaleX = window.scaleX;
-  key.scaleY = window.scaleY;
+  key.scaleX = window.scale;
+  key.scaleY = window.scale;
   return key;
 }
 
@@ -378,8 +377,8 @@ float NormalizeSourceRasterScale(float scale) {
   return std::min(scale, 1.0f);
 }
 
-bool AlignTextureGridCrop(Rect* crop, float requestedScaleX, float requestedScaleY,
-                          const Point& center, TextureSourceWindow* window) {
+bool AlignTextureGridCrop(Rect* crop, float requestedScale, const Point& center,
+                          TextureSourceWindow* window) {
   auto alignAxis = [](float low, float high, float requestedScale, float center, float* alignedLow,
                       float* alignedHigh, int* count) {
     auto scale = NormalizeSourceRasterScale(requestedScale);
@@ -416,27 +415,24 @@ bool AlignTextureGridCrop(Rect* crop, float requestedScaleX, float requestedScal
     *count = static_cast<int>(lastIndex - firstIndex);
     return *count > 0 && std::isfinite(*alignedLow) && std::isfinite(*alignedHigh);
   };
+  auto scale = NormalizeSourceRasterScale(requestedScale);
   if (crop == nullptr || window == nullptr ||
-      !alignAxis(crop->left, crop->right, requestedScaleX, center.x, &crop->left, &crop->right,
+      !alignAxis(crop->left, crop->right, scale, center.x, &crop->left, &crop->right,
                  &window->rasterWidth) ||
-      !alignAxis(crop->top, crop->bottom, requestedScaleY, center.y, &crop->top, &crop->bottom,
+      !alignAxis(crop->top, crop->bottom, scale, center.y, &crop->top, &crop->bottom,
                  &window->rasterHeight)) {
     return false;
   }
-  window->scaleX = NormalizeSourceRasterScale(requestedScaleX);
-  window->scaleY = NormalizeSourceRasterScale(requestedScaleY);
+  window->scale = scale;
   window->sourceRect = *crop;
-  window->sourceToTarget = Matrix::MakeScale(window->scaleX, window->scaleY);
+  window->sourceToTarget = Matrix::MakeScale(scale, scale);
   window->sourceToTarget.preTranslate(-crop->left, -crop->top);
   return true;
 }
 
-TextureSourceWindowStatus ComputeTextureSourceWindow(const TextureGrainParams& params,
-                                                     const Rect& drawRect, float scaleX,
-                                                     float scaleY, const Matrix* uvMatrix,
-                                                     const Rect& sourceBounds,
-                                                     int maximumTextureDimension,
-                                                     TextureSourceWindow* window) {
+TextureSourceWindowStatus ComputeTextureSourceWindow(
+    const TextureGrainParams& params, const Rect& drawRect, float scale, const Matrix* uvMatrix,
+    const Rect& sourceBounds, int maximumTextureDimension, TextureSourceWindow* window) {
   if (window == nullptr || drawRect.isEmpty() || sourceBounds.isEmpty() ||
       maximumTextureDimension <= 0) {
     return TextureSourceWindowStatus::Invalid;
@@ -446,14 +442,12 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(const TextureGrainParams& p
   if (!EstimateGrainEnvelope(params, drawRect, uvMatrix, &envelope, &drawSourceBounds)) {
     return TextureSourceWindowStatus::Invalid;
   }
-  auto rasterScaleX = NormalizeSourceRasterScale(scaleX);
-  auto rasterScaleY = NormalizeSourceRasterScale(scaleY);
-  auto marginX = std::max(1.0f, 1.0f / rasterScaleX);
-  auto marginY = std::max(1.0f, 1.0f / rasterScaleY);
-  auto sourceRect = Rect::MakeLTRB(drawSourceBounds.left + envelope.minDx - marginX,
-                                   drawSourceBounds.top + envelope.minDy - marginY,
-                                   drawSourceBounds.right + envelope.maxDx + marginX,
-                                   drawSourceBounds.bottom + envelope.maxDy + marginY);
+  auto rasterScale = NormalizeSourceRasterScale(scale);
+  auto margin = std::max(1.0f, 1.0f / rasterScale);
+  auto sourceRect = Rect::MakeLTRB(drawSourceBounds.left + envelope.minDx - margin,
+                                   drawSourceBounds.top + envelope.minDy - margin,
+                                   drawSourceBounds.right + envelope.maxDx + margin,
+                                   drawSourceBounds.bottom + envelope.maxDy + margin);
   if (!std::isfinite(sourceRect.left) || !std::isfinite(sourceRect.top) ||
       !std::isfinite(sourceRect.right) || !std::isfinite(sourceRect.bottom)) {
     return TextureSourceWindowStatus::Invalid;
@@ -461,7 +455,7 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(const TextureGrainParams& p
   if (!sourceRect.intersect(sourceBounds)) {
     return TextureSourceWindowStatus::Empty;
   }
-  if (!AlignTextureGridCrop(&sourceRect, scaleX, scaleY, params.centerInSourcePixels, window)) {
+  if (!AlignTextureGridCrop(&sourceRect, scale, params.centerInSourcePixels, window)) {
     return TextureSourceWindowStatus::Invalid;
   }
   window->recordedRect = window->sourceRect;
@@ -476,14 +470,14 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(const TextureGrainParams& p
 }
 
 void ReportTextureSourceWindowFailure(TextureSourceWindowStatus status, const Rect& drawRect,
-                                      float scaleX, float scaleY, const TextureSourceWindow& window,
+                                      float scale, const TextureSourceWindow& window,
                                       int maximumTextureDimension) {
   if (status == TextureSourceWindowStatus::ExceedsLimit) {
     LOGE(
         "TextureImageFilter source window %dx%d exceeds GPU texture limit %d "
-        "(draw %.2fx%.2f, scale %.3fx%.3f)",
+        "(draw %.2fx%.2f, scale %.3f)",
         window.rasterWidth, window.rasterHeight, maximumTextureDimension, drawRect.width(),
-        drawRect.height(), scaleX, scaleY);
+        drawRect.height(), scale);
   } else if (status == TextureSourceWindowStatus::Invalid) {
     LOGE("TextureImageFilter cannot represent source window for draw %.2fx%.2f", drawRect.width(),
          drawRect.height());
@@ -583,16 +577,14 @@ std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Im
     return nullptr;
   }
   auto copyFilterMode =
-      FloatNearlyEqual(window.scaleX, 1.0f) && FloatNearlyEqual(window.scaleY, 1.0f)
-          ? FilterMode::Nearest
-          : FilterMode::Linear;
+      FloatNearlyEqual(window.scale, 1.0f) ? FilterMode::Nearest : FilterMode::Linear;
   auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
   auto sourceMatrix = raster.sourceToTarget;
   if (!sourceMatrix.invert(&sourceMatrix)) {
     return nullptr;
   }
   auto targetBounds = Rect::MakeWH(raster.target->width(), raster.target->height());
-  FPArgs sourceArgs(args.context, args.renderFlags, targetBounds, window.scaleX, window.scaleY);
+  FPArgs sourceArgs(args.context, args.renderFlags, targetBounds, window.scale);
   sourceArgs.filterContext = filterContext;
   auto copySource = source;
   auto textureLimit = args.context->gpu()->limits()->maxTextureDimension2D;
@@ -760,8 +752,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     return FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
   }
 
-  auto scaleX = std::isfinite(args.drawScaleX) && args.drawScaleX > 0.0f ? args.drawScaleX : 1.0f;
-  auto scaleY = std::isfinite(args.drawScaleY) && args.drawScaleY > 0.0f ? args.drawScaleY : 1.0f;
+  auto scale = std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
   auto samplingArgs = SamplingArgs(TileMode::Decal, TileMode::Decal, sampling, constraint);
   auto allocator = args.context->drawingAllocator();
   auto makeOriginalSourceFragment = [&]() {
@@ -814,13 +805,12 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto sourceBounds =
       Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height()));
   TextureSourceWindow window = {};
-  auto status = ComputeTextureSourceWindow(params, args.drawRect, scaleX, scaleY, uvMatrix,
-                                           sourceBounds, maximumTextureDimension, &window);
+  auto status = ComputeTextureSourceWindow(params, args.drawRect, scale, uvMatrix, sourceBounds,
+                                           maximumTextureDimension, &window);
   FilterEvaluationContext localFilterContext = {};
   auto filterContext = args.filterContext != nullptr ? args.filterContext : &localFilterContext;
   if (status != TextureSourceWindowStatus::Success) {
-    ReportTextureSourceWindowFailure(status, args.drawRect, scaleX, scaleY, window,
-                                     maximumTextureDimension);
+    ReportTextureSourceWindowFailure(status, args.drawRect, scale, window, maximumTextureDimension);
     if (status != TextureSourceWindowStatus::Empty) {
       filterContext->reportError("Texture filter could not build its source window.");
     }
