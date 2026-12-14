@@ -70,14 +70,12 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
   const auto initY = intZero - p.RadiusY;
-  {
-    auto yLoop = ctx.forRange(initY, p.RadiusY, intOne, "blur2DY");
-    const auto yFloat = ctx.toFloat(yLoop.counter());
+  ctx.forRange(initY, p.RadiusY, intOne, "blur2DY", [&](Value<Int1> y) {
+    const auto yFloat = ctx.toFloat(y);
     const auto weightY = KernelWeight2Op::Emit(ctx, p.KernelY[0], p.KernelY[1], yFloat);
     const auto initX = intZero - p.RadiusX;
-    {
-      auto xLoop = ctx.forRange(initX, p.RadiusX, intOne, "blur2DX");
-      const auto xFloat = ctx.toFloat(xLoop.counter());
+    ctx.forRange(initX, p.RadiusX, intOne, "blur2DX", [&](Value<Int1> x) {
+      const auto xFloat = ctx.toFloat(x);
       const auto weightX = KernelWeight2Op::Emit(ctx, p.KernelX[0], p.KernelX[1], xFloat);
       // tapCoord = origin + stepX * float(x) + stepY * float(y)
       const auto xStep = p.StepX * xFloat;
@@ -87,8 +85,8 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
       const auto texel = emitChildAt(0, ctx, tapCoord);
       const auto weight = weightX * weightY;
       sum.assign(sum.read() + texel * weight);
-    }
-  }
+    });
+  });
   return sum.read();
 }
 

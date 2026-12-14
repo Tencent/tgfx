@@ -85,10 +85,11 @@ struct IRValue {
   ExprID definingExpr = INVALID_EXPR_ID;
   std::string debugName = {};
   IRStageRole role = IRStageRole::None;
-  /// The innermost loop that was open when the value was created, as the index of its
-  /// ForLoopBegin statement; NO_SCOPE outside every loop. Loops nest properly, so the innermost
-  /// open loop decides whether every enclosing one is still open. A Local or Expr is readable only
-  /// inside that loop; interface values and constants carry no storage and ignore this.
+  /// The innermost block that was open when the value was created (a loop or a branch), as the
+  /// index of the statement that opens it; NO_SCOPE outside every block. Blocks nest properly, so
+  /// the innermost open block decides whether every enclosing one is still open. A Local or Expr is
+  /// readable only inside that block; interface values and constants carry no storage and ignore
+  /// this.
   uint32_t scope = NO_SCOPE;
 };
 
@@ -313,12 +314,31 @@ enum class IRStatementKind : uint8_t {
   StoreVarying,
   ForLoopBegin,
   ForLoopEnd,
+  /// IfBegin: the statements up to the matching IfEnd run when the condition holds, and are
+  /// skipped otherwise. A value created inside the branch is readable only inside it, the way a
+  /// value created inside a loop is; a value created before it may be assigned inside and read
+  /// after. There is no else: an emitter that needs one opens a second branch on the negated
+  /// condition.
+  IfBegin,
+  IfEnd,
+};
+
+/// The test a conditional statement makes. GreaterThanZero reads src alone, the form every
+/// conditional statement has always taken. NotEqual reads src and condRight, which must share one
+/// numeric type. The test lives on the statement rather than in a value because the IR has no
+/// boolean type, and a branch is the only place the result is consumed.
+enum class IRConditionOp : uint8_t {
+  GreaterThanZero,
+  NotEqual,
 };
 
 struct IRStatement {
   IRStatementKind kind = IRStatementKind::Assign;
   LValue dst = {};
   ValueID src = INVALID_VALUE_ID;
+  /// IfBegin: the test the branch makes on src (and condRight for NotEqual).
+  IRConditionOp condOp = IRConditionOp::GreaterThanZero;
+  ValueID condRight = INVALID_VALUE_ID;
   /// ForLoopBegin: init, bound (counter <= bound), step, and the counter value the body reads.
   /// The counter is one IR value, so its printed name lives on that value and no statement field
   /// repeats it. The three header operands resolve once, before the loop opens — the text route

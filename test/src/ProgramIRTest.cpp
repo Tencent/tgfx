@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <memory>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/OpValue.h"
@@ -969,7 +970,7 @@ TEST(ProgramIRTest, RejectsCounterUseAfterTheLoop) {
 
   const auto converted = builder.CreateConvert(counter, SLType::Float);
   EXPECT_EQ(converted, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("outside the loop that owns it"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("outside the block that owns it"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsALoopBodyValueUsedAfterTheLoop) {
@@ -988,7 +989,7 @@ TEST(ProgramIRTest, RejectsALoopBodyValueUsedAfterTheLoop) {
   builder.Assign({tap}, one);
 
   EXPECT_TRUE(builder.Failed());
-  EXPECT_NE(builder.Failure().find("outside the loop that owns it"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("outside the block that owns it"), std::string::npos);
   EXPECT_EQ(builder.IR().fragmentStatements.size(), statementsBefore);
 }
 
@@ -1033,7 +1034,7 @@ TEST(ProgramIRTest, RejectsTheInnerCounterAfterTheInnerLoop) {
 
   const auto converted = builder.CreateConvert(inner, SLType::Float);
   EXPECT_EQ(converted, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("outside the loop that owns it"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("outside the block that owns it"), std::string::npos);
 }
 
 TEST(ProgramIRTest, RejectsANonIntegerLoopBound) {
@@ -1682,11 +1683,216 @@ TEST(ProgramIRTest, RejectsAStageSwitchInsideALoop) {
     builder.SetStage(ShaderStage::Fragment);
     EXPECT_TRUE(builder.Failed());
   }
-  EXPECT_NE(builder.Failure().find("cannot change inside a for loop"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("cannot change inside a loop or a branch"), std::string::npos);
   // The loop opened in the vertex list and the refused switch left it there.
   ASSERT_EQ(builder.IR().vertexStatements.size(), 1u);
   EXPECT_EQ(builder.IR().vertexStatements[0].kind, IRStatementKind::ForLoopBegin);
   EXPECT_TRUE(builder.IR().fragmentStatements.empty());
+}
+
+// A branch prints as an if statement around its body, with the test spelled as the comparison the
+// statement carries.
+TEST(ProgramIRTest, PrintsABranchOnANotEqualTest) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  builder.Assign({err}, one);
+  const auto color =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
+  builder.Assign({color}, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  {
+    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ASSERT_TRUE(branch.opened());
+    builder.Assign({color}, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  }
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, color);
+
+  const auto body = PrintFragmentBody(builder.IR());
+  EXPECT_NE(body.find("if (err != 0.0) {\n"), std::string::npos) << body;
+  EXPECT_NE(body.find("color = vec4(0.0);\n  }\n"), std::string::npos) << body;
+}
+
+// A branch body keeps the one indentation every statement of the body carries, the way a loop
+// body and a conditional discard do, so a branch adds no level of its own.
+TEST(ProgramIRTest, KeepsTheBodyIndentationInsideABranch) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  builder.Assign({err}, zero);
+  {
+    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ASSERT_TRUE(branch.opened());
+    builder.CreateDiscardWhen(zero);
+  }
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+
+  const auto body = PrintFragmentBody(builder.IR());
+  EXPECT_NE(body.find("if (err != 0.0) {\n  if (0.0 > 0.0) {\n    discard;\n  }\n  }\n"),
+            std::string::npos)
+      << body;
+}
+
+TEST(ProgramIRTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  builder.Assign({err}, zero);
+  ValueID inner = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ASSERT_TRUE(branch.opened());
+    inner = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "inner");
+  }
+  builder.CreateBinary(IRBinaryOp::Add, inner, zero);
+  EXPECT_NE(builder.Failure().find("outside the block that owns it"), std::string::npos);
+}
+
+// A value created before the branch may be assigned inside it and read after it: that is how a
+// branch produces a result.
+TEST(ProgramIRTest, AllowsAssigningAnOuterValueInsideABranch) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  builder.Assign({err}, one);
+  const auto color =
+      builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "color");
+  builder.Assign({color}, one);
+  {
+    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ASSERT_TRUE(branch.opened());
+    builder.Assign({color}, zero);
+  }
+  const auto doubled = builder.CreateBinary(IRBinaryOp::Add, color, color);
+  ASSERT_NE(doubled, INVALID_VALUE_ID);
+  EXPECT_FALSE(builder.Failed());
+}
+
+// The test compares two values of one type; a scalar against a vector has no spelling.
+TEST(ProgramIRTest, RejectsABranchTestOnTwoTypes) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  ProgramIRBuilder::IfScope branch(&builder, zero4, zero);
+  EXPECT_FALSE(branch.opened());
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("one type"), std::string::npos);
+}
+
+// A branch cannot span the two stage lists, for the reason a loop cannot.
+TEST(ProgramIRTest, RejectsAStageSwitchInsideABranch) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  builder.Assign({err}, zero);
+  {
+    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ASSERT_TRUE(branch.opened());
+    builder.SetStage(ShaderStage::Vertex);
+    EXPECT_TRUE(builder.Failed());
+  }
+  EXPECT_NE(builder.Failure().find("cannot change inside a loop or a branch"), std::string::npos);
+}
+
+// A break leaves a loop, so a branch inside a loop is a legal place for one and a branch on its
+// own is not.
+TEST(ProgramIRTest, ABreakInsideABranchNeedsALoopAroundIt) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto start = builder.CreateIntConstant(0);
+  const auto bound = builder.CreateIntConstant(4);
+  const auto step = builder.CreateIntConstant(1);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    ProgramIRBuilder::IfScope branch(&builder, zero, zero);
+    ASSERT_TRUE(branch.opened());
+    builder.CreateBreakWhen(zero);
+  }
+  EXPECT_FALSE(builder.Failed());
+
+  // A value belongs to the builder that created it, so the second builder makes its own.
+  ProgramIRBuilder bare = {};
+  const auto bareZero = bare.CreateConstant(0.0f);
+  ProgramIRBuilder::IfScope branch(&bare, bareZero, bareZero);
+  ASSERT_TRUE(branch.opened());
+  bare.CreateBreakWhen(bareZero);
+  EXPECT_TRUE(bare.Failed());
+  EXPECT_NE(bare.Failure().find("no open loop"), std::string::npos) << bare.Failure();
+}
+
+// A loop and a branch may nest but never cross. The builder cannot produce the crossing, so the
+// validator is checked on a program edited by hand.
+TEST(ProgramIRTest, RejectsACrossedLoopAndBranch) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  builder.Assign({err}, zero);
+  {
+    ProgramIRBuilder::IfScope branch(&builder, err, zero);
+    ASSERT_TRUE(branch.opened());
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(1), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+  }
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  ASSERT_FALSE(builder.Failed());
+
+  // The builder hands out its IR read-only and the IR cannot be copied, so the edited program is
+  // the builder's own; the object behind the reference is not const.
+  auto& ir = const_cast<ProgramIR&>(builder.IR());
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+
+  auto& statements = ir.fragmentStatements;
+  const auto kindIs = [](IRStatementKind kind) {
+    return [kind](const IRStatement& s) { return s.kind == kind; };
+  };
+  const auto loopEnd =
+      std::find_if(statements.begin(), statements.end(), kindIs(IRStatementKind::ForLoopEnd));
+  const auto ifEnd =
+      std::find_if(statements.begin(), statements.end(), kindIs(IRStatementKind::IfEnd));
+  ASSERT_NE(loopEnd, statements.end());
+  ASSERT_NE(ifEnd, statements.end());
+  ASSERT_LT(loopEnd, ifEnd);
+  std::iter_swap(loopEnd, ifEnd);
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  EXPECT_NE(error.find("no matching begin"), std::string::npos) << error;
+}
+
+// A branch left open at the end of a stage is rejected, as an open loop is.
+TEST(ProgramIRTest, RejectsABranchWithoutAnEnd) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
+  builder.Assign({err}, zero);
+  const auto output =
+      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  // The builder hands out its IR read-only and the IR cannot be copied, so the edited program is
+  // the builder's own; the object behind the reference is not const.
+  auto& ir = const_cast<ProgramIR&>(builder.IR());
+  IRStatement open = {};
+  open.kind = IRStatementKind::IfBegin;
+  open.condOp = IRConditionOp::NotEqual;
+  open.src = err;
+  open.condRight = zero;
+  ir.fragmentStatements.insert(ir.fragmentStatements.begin(), open);
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  EXPECT_NE(error.find("no matching end"), std::string::npos) << error;
 }
 
 TEST(ProgramIRTest, RejectsAVaryingStoreFromTheFragmentStage) {

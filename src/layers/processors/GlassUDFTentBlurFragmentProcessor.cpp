@@ -91,25 +91,26 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   // as non-const references, which cannot bind to vector components such as state.x.
   auto pairIndex = ctx.namedLocal<Float1>("glassUDFTentPairIndex", one);
   auto side = ctx.namedLocal<Float1>("glassUDFTentSide", one);
-  {
-    auto tap = ctx.forRange(ctx.constant(0), ctx.constant(maxRadiusInt), ctx.constant(1),
-                            "glassUDFTentIndex");
-    const auto index = ctx.toFloat(tap.counter());
-    const auto pairValue = pairIndex.read();
-    const auto sideValue = side.read();
-    const auto tapValue = GlassUDFTentTapOp::Emit(ctx, radiusValue, pairValue, sideValue, index);
-    ctx.breakWhen(ctx.subtract(zero, tapValue.x()));
-    const auto sampleCoord = texCoord + stepValue * tapValue.y();
-    const auto tempColor = emitChildAt(0, ctx, sampleCoord);
-    total.assign(total.read() + tapValue.x());
-    sum.assign(sum.read() +
-               (packedSource
-                    ? GlassUDFTentContributionPackedOp::Emit(ctx, tempColor, tapValue.x())
-                    : GlassUDFTentContributionAlphaOp::Emit(ctx, tempColor, tapValue.x())));
-    const auto advanced = GlassUDFTentAdvanceOp::Emit(ctx, index, pairValue, sideValue);
-    pairIndex.assign(advanced.x());
-    side.assign(advanced.y());
-  }
+  ctx.forRange(
+      ctx.constant(0), ctx.constant(maxRadiusInt), ctx.constant(1), "glassUDFTentIndex",
+      [&](Value<Int1> i) {
+        const auto index = ctx.toFloat(i);
+        const auto pairValue = pairIndex.read();
+        const auto sideValue = side.read();
+        const auto tapValue =
+            GlassUDFTentTapOp::Emit(ctx, radiusValue, pairValue, sideValue, index);
+        ctx.breakWhen(ctx.subtract(zero, tapValue.x()));
+        const auto sampleCoord = texCoord + stepValue * tapValue.y();
+        const auto tempColor = emitChildAt(0, ctx, sampleCoord);
+        total.assign(total.read() + tapValue.x());
+        sum.assign(sum.read() +
+                   (packedSource
+                        ? GlassUDFTentContributionPackedOp::Emit(ctx, tempColor, tapValue.x())
+                        : GlassUDFTentContributionAlphaOp::Emit(ctx, tempColor, tapValue.x())));
+        const auto advanced = GlassUDFTentAdvanceOp::Emit(ctx, index, pairValue, sideValue);
+        pairIndex.assign(advanced.x());
+        side.assign(advanced.y());
+      });
   const auto result = edgeLightField
                           ? GlassUDFTentPackEdgeLightOp::Emit(ctx, sum.read() / total.read())
                           : GlassUDFTentPackFineOp::Emit(ctx, sum.read() / total.read());

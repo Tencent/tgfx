@@ -43,7 +43,7 @@ void ProgramIRBuilder::ReportMissing(const char* what) {
 }
 
 uint32_t ProgramIRBuilder::CurrentScope() const {
-  return openLoops.empty() ? NO_SCOPE : openLoops.back().index;
+  return openBlocks.empty() ? NO_SCOPE : openBlocks.back().index;
 }
 
 bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
@@ -65,13 +65,13 @@ bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
   if (HasNoStorage(value) || value.scope == NO_SCOPE) {
     return true;
   }
-  for (const auto& open : openLoops) {
+  for (const auto& open : openBlocks) {
     if (open.index == value.scope) {
       return true;
     }
   }
   MarkFailed(std::string("the ") + what + " reads the value '" + value.debugName +
-             "' outside the loop that owns it");
+             "' outside the block that owns it");
   return false;
 }
 
@@ -574,8 +574,8 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
   // A loop belongs to one stage's list, so a switch inside a loop body would leave the begin and
   // the end in different lists. Refusing it here keeps every loop paired at all times.
-  if (!openLoops.empty()) {
-    MarkFailed("the stage cannot change inside a for loop");
+  if (!openBlocks.empty()) {
+    MarkFailed("the stage cannot change inside a loop or a branch");
     return;
   }
   if (Failed()) {
@@ -631,7 +631,10 @@ bool ProgramIRBuilder::WritesLoopCounter(ValueID value) const {
   if (value == INVALID_VALUE_ID) {
     return false;
   }
-  for (const auto& open : openLoops) {
+  for (const auto& open : openBlocks) {
+    if (open.kind != IRStatementKind::ForLoopBegin) {
+      continue;
+    }
     const auto& statements = ir.StatementsOf(open.stage);
     if (open.index < statements.size() && statements[open.index].loopCounter == value) {
       return true;
@@ -672,12 +675,12 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
   statement.loopStep = step;
   const auto beginIndex = static_cast<uint32_t>(statements.size());
   statements.push_back(std::move(statement));
-  openLoops.push_back({currentStage, beginIndex});
+  openBlocks.push_back({currentStage, beginIndex, IRStatementKind::ForLoopBegin});
   // The counter is created inside its own loop, so the body reads it by id and a reference from
   // outside the loop cannot name it at all.
   const auto counter = CreateValue(SLType::Int, Precision::High, IRValueKind::Local, counterName);
   if (counter == INVALID_VALUE_ID) {
-    openLoops.pop_back();
+    openBlocks.pop_back();
     statements.pop_back();
     return INVALID_VALUE_ID;
   }
@@ -701,19 +704,82 @@ void ProgramIRBuilder::EndForLoop() {
   if (Failed()) {
     return;
   }
-  if (openLoops.empty()) {
+  if (openBlocks.empty()) {
     MarkFailed("a for loop end has no matching begin");
     return;
   }
-  const auto loopStage = openLoops.back().stage;
+  if (openBlocks.back().kind != IRStatementKind::ForLoopBegin) {
+    MarkFailed("a for loop end has no matching begin");
+    return;
+  }
+  const auto loopStage = openBlocks.back().stage;
   auto& statements = ir.StatementsOf(loopStage);
   if (!CanAppend(statements.size())) {
     MarkFailed("the IR statement table is full");
     return;
   }
-  openLoops.pop_back();
+  openBlocks.pop_back();
   IRStatement statement = {};
   statement.kind = IRStatementKind::ForLoopEnd;
+  statements.push_back(std::move(statement));
+}
+
+ProgramIRBuilder::IfScope::IfScope(ProgramIRBuilder* builder, ValueID left, ValueID right)
+    : builder(builder) {
+  isOpen = builder != nullptr && builder->BeginIf(left, right);
+}
+
+ProgramIRBuilder::IfScope::~IfScope() {
+  if (isOpen) {
+    builder->EndIf();
+  }
+}
+
+bool ProgramIRBuilder::BeginIf(ValueID left, ValueID right) {
+  if (Failed()) {
+    return false;
+  }
+  if (!CheckVisible(left, "branch left operand") || !CheckVisible(right, "branch right operand")) {
+    return false;
+  }
+  std::string error = {};
+  if (!TypeCheckBranchTest(ir.values[left].type, ir.values[right].type, &error)) {
+    MarkFailed(std::move(error));
+    return false;
+  }
+  auto& statements = ir.StatementsOf(currentStage);
+  if (!CanAppend(statements.size())) {
+    MarkFailed("the IR statement table is full");
+    return false;
+  }
+  IRStatement statement = {};
+  statement.kind = IRStatementKind::IfBegin;
+  statement.condOp = IRConditionOp::NotEqual;
+  statement.src = left;
+  statement.condRight = right;
+  openBlocks.push_back(
+      {currentStage, static_cast<uint32_t>(statements.size()), IRStatementKind::IfBegin});
+  statements.push_back(std::move(statement));
+  return true;
+}
+
+void ProgramIRBuilder::EndIf() {
+  if (Failed()) {
+    return;
+  }
+  if (openBlocks.empty() || openBlocks.back().kind != IRStatementKind::IfBegin) {
+    MarkFailed("a branch end has no matching begin");
+    return;
+  }
+  const auto branchStage = openBlocks.back().stage;
+  auto& statements = ir.StatementsOf(branchStage);
+  if (!CanAppend(statements.size())) {
+    MarkFailed("the IR statement table is full");
+    return;
+  }
+  openBlocks.pop_back();
+  IRStatement statement = {};
+  statement.kind = IRStatementKind::IfEnd;
   statements.push_back(std::move(statement));
 }
 
@@ -881,7 +947,11 @@ void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
   if (Failed()) {
     return;
   }
-  if (openLoops.empty()) {
+  bool insideLoop = false;
+  for (const auto& open : openBlocks) {
+    insideLoop = insideLoop || open.kind == IRStatementKind::ForLoopBegin;
+  }
+  if (!insideLoop) {
     MarkFailed("a break has no open loop to leave");
     return;
   }

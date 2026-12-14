@@ -92,6 +92,10 @@ BodyItemKind ItemKindOf(IRStatementKind kind) {
       return BodyItemKind::LoopBegin;
     case IRStatementKind::ForLoopEnd:
       return BodyItemKind::LoopEnd;
+    case IRStatementKind::IfBegin:
+      return BodyItemKind::IfBegin;
+    case IRStatementKind::IfEnd:
+      return BodyItemKind::IfEnd;
   }
   return BodyItemKind::Assign;
 }
@@ -148,8 +152,8 @@ StagedExprs BodyPlanner::ComputeStaged(const ProgramIR& program) {
   }
   for (const auto& statements : {&program.vertexStatements, &program.fragmentStatements}) {
     for (const auto& statement : *statements) {
-      for (const auto source :
-           {statement.src, statement.loopInit, statement.loopBound, statement.loopStep}) {
+      for (const auto source : {statement.src, statement.condRight, statement.loopInit,
+                                statement.loopBound, statement.loopStep}) {
         if (IsExpression(program, source)) {
           ++uses[source];
         }
@@ -174,19 +178,22 @@ std::vector<BodyItem> BodyPlanner::Plan(const ProgramIR& program, const TextDial
   items.reserve(statements.size());
   std::vector<uint32_t> visitStamps(program.values.size(), 0);
   std::vector<uint8_t> declared(program.values.size(), 0);
-  // One list of declared values per open loop; the first entry is the function body.
+  // One list of declared values per open block, a loop or a branch; the first entry is the
+  // function body.
   std::vector<std::vector<ValueID>> blocks(1);
   std::vector<ValueID> order = {};
   uint32_t stamp = 0;
   for (const auto& statement : statements) {
-    if (statement.kind == IRStatementKind::ForLoopEnd) {
-      items.push_back({BodyItemKind::LoopEnd, INVALID_VALUE_ID, statement});
+    const bool closesBlock =
+        statement.kind == IRStatementKind::ForLoopEnd || statement.kind == IRStatementKind::IfEnd;
+    if (closesBlock) {
+      items.push_back({ItemKindOf(statement.kind), INVALID_VALUE_ID, statement});
       if (blocks.size() <= 1) {
         // A stray loop end cannot come from the builder; a hand-built program reaching here
         // would pop the function body's own block and read past its end.
         break;
       }
-      // The loop block is closed: what it declared is not visible to what follows.
+      // The block is closed: what it declared is not visible to what follows.
       for (const auto value : blocks.back()) {
         declared[value] = 0;
       }
@@ -204,6 +211,10 @@ std::vector<BodyItem> BodyPlanner::Plan(const ProgramIR& program, const TextDial
       collector.visit(statement.loopStep);
     } else {
       collector.visit(statement.src);
+      // A branch test resolves as the branch opens, so a staged operand is declared ahead of it.
+      if (statement.kind == IRStatementKind::IfBegin) {
+        collector.visit(statement.condRight);
+      }
     }
     for (const auto value : order) {
       // A value this block declared already is only read again.
@@ -220,6 +231,12 @@ std::vector<BodyItem> BodyPlanner::Plan(const ProgramIR& program, const TextDial
       // The loop header declares its own counter inside the block it opens.
       declared[statement.loopCounter] = 1;
       blocks.back().push_back(statement.loopCounter);
+      continue;
+    }
+    if (statement.kind == IRStatementKind::IfBegin) {
+      // A branch declares no value of its own; what its body declares goes with the block it opens.
+      items.push_back({BodyItemKind::IfBegin, INVALID_VALUE_ID, statement});
+      blocks.emplace_back();
       continue;
     }
     if (IsBodyOwnedLocal(program, dialect, statement.dst.base) &&

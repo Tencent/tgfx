@@ -62,6 +62,8 @@ enum class BodyItemKind {
   BreakWhen,
   LoopBegin,
   LoopEnd,
+  IfBegin,
+  IfEnd,
 };
 
 /// One entry of a planned stage body. The item only refers to IR values and statements; it never

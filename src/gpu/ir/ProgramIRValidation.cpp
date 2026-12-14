@@ -237,28 +237,75 @@ bool ReachesWritten(const ProgramIR& program, ValueID value, const std::set<Valu
 /// because the driver re-evaluates the printed header every iteration. The program is
 /// rejected here so the backends never get to disagree. A value written before the loop opens
 /// is free to reach the header, and a value the body writes is free inside the body.
+/// A branch test reads two values of one non-matrix numeric type, the rule the builder applies
+/// when the branch opens. The check runs here again so a hand-built program is held to it too.
+bool ValidateBranchTest(const ProgramIR& program, const IRStatement& statement,
+                        std::string* error) {
+  if (statement.condOp != IRConditionOp::NotEqual) {
+    return true;
+  }
+  const auto left = statement.src;
+  const auto right = statement.condRight;
+  if (left >= program.values.size() || right >= program.values.size()) {
+    *error = "a branch test reads an unknown value";
+    return false;
+  }
+  if (!TypeCheckBranchTest(program.values[left].type, program.values[right].type, error)) {
+    return false;
+  }
+  return true;
+}
+
 bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStatement>& statements,
                               std::string* error) {
-  std::vector<size_t> openLoops = {};
+  struct OpenBlock {
+    size_t index = 0;
+    IRStatementKind kind = IRStatementKind::ForLoopBegin;
+  };
+  std::vector<OpenBlock> openBlocks = {};
   for (size_t index = 0; index < statements.size(); ++index) {
     const auto& statement = statements[index];
-    if (statement.kind == IRStatementKind::ForLoopBegin) {
-      openLoops.push_back(index);
+    if (statement.kind == IRStatementKind::IfBegin) {
+      if (!ValidateBranchTest(program, statement, error)) {
+        return false;
+      }
+      openBlocks.push_back({index, statement.kind});
       continue;
     }
-    if (statement.kind == IRStatementKind::ForLoopEnd && openLoops.empty()) {
+    if (statement.kind == IRStatementKind::ForLoopBegin) {
+      openBlocks.push_back({index, statement.kind});
+      continue;
+    }
+    // A block closes against the innermost open one, so a loop and a branch can nest but never
+    // cross: their statements would then print as two half-open ranges.
+    if (statement.kind == IRStatementKind::IfEnd &&
+        (openBlocks.empty() || openBlocks.back().kind != IRStatementKind::IfBegin)) {
+      *error = "a branch end has no matching begin";
+      return false;
+    }
+    if (statement.kind == IRStatementKind::IfEnd) {
+      openBlocks.pop_back();
+      continue;
+    }
+    if (statement.kind == IRStatementKind::ForLoopEnd &&
+        (openBlocks.empty() || openBlocks.back().kind != IRStatementKind::ForLoopBegin)) {
       *error = "a for loop end has no matching begin";
       return false;
     }
-    if (statement.kind == IRStatementKind::BreakWhen && openLoops.empty()) {
+    // A break leaves the innermost loop, so a branch inside a loop is a legal place for one.
+    bool insideLoop = false;
+    for (const auto& open : openBlocks) {
+      insideLoop = insideLoop || open.kind == IRStatementKind::ForLoopBegin;
+    }
+    if (statement.kind == IRStatementKind::BreakWhen && !insideLoop) {
       *error = "a break has no open loop to leave";
       return false;
     }
     if (statement.kind != IRStatementKind::ForLoopEnd) {
       continue;
     }
-    const auto beginIndex = openLoops.back();
-    openLoops.pop_back();
+    const auto beginIndex = openBlocks.back().index;
+    openBlocks.pop_back();
     const auto& begin = statements[beginIndex];
     // An inner loop's body lies inside the outer one's span, so its writes count as the outer
     // body's too: an outer header may not reach what an inner body updates.
@@ -288,14 +335,16 @@ bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStat
       return false;
     }
   }
-  if (!openLoops.empty()) {
-    *error = "a for loop begin has no matching end";
+  if (!openBlocks.empty()) {
+    *error = openBlocks.back().kind == IRStatementKind::IfBegin
+                 ? "a branch begin has no matching end"
+                 : "a for loop begin has no matching end";
     return false;
   }
   return true;
 }
 
-/// Both stage lists are validated: each carries its own balanced pair of loop markers.
+/// Both stage lists are validated: each carries its own balanced set of loop and branch markers.
 bool ValidateLoopHeaders(const ProgramIR& program, std::string* error) {
   return ValidateStageLoopHeaders(program, program.vertexStatements, error) &&
          ValidateStageLoopHeaders(program, program.fragmentStatements, error);

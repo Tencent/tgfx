@@ -97,6 +97,10 @@ const char* StatementKindName(IRStatementKind kind) {
       return "ForLoopBegin";
     case IRStatementKind::ForLoopEnd:
       return "ForLoopEnd";
+    case IRStatementKind::IfBegin:
+      return "IfBegin";
+    case IRStatementKind::IfEnd:
+      return "IfEnd";
   }
   return "?";
 }
@@ -276,7 +280,11 @@ void AppendStatements(std::string* out, const std::vector<IRStatement>& statemen
             " init=" + ValueRef(statement.loopInit) + " bound=" + ValueRef(statement.loopBound) +
             " step=" + ValueRef(statement.loopStep) + " counter=" + ValueRef(statement.loopCounter);
         break;
+      case IRStatementKind::IfBegin:
+        *out += " src=" + ValueRef(statement.src) + " condRight=" + ValueRef(statement.condRight);
+        break;
       case IRStatementKind::ForLoopEnd:
+      case IRStatementKind::IfEnd:
         break;
     }
     *out += "\n";

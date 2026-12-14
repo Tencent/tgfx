@@ -147,6 +147,28 @@ class ProgramIRBuilder {
     ValueID counterValue = INVALID_VALUE_ID;
   };
 
+  /// Opens a branch whose end is bound to the scope, the way ForScope binds a loop. The body is
+  /// the statements pushed before the scope ends; they run when left != right and are skipped
+  /// otherwise. IfScope is the only way to open a branch, so the statement stream can never carry
+  /// an unmatched begin.
+  class IfScope {
+   public:
+    IfScope(ProgramIRBuilder* builder, ValueID left, ValueID right);
+    ~IfScope();
+    IfScope(const IfScope&) = delete;
+    IfScope& operator=(const IfScope&) = delete;
+
+    /// Whether the branch opened. It stays false when the builder had already failed or the two
+    /// operands do not make a valid test, and a scope that did not open closes nothing.
+    bool opened() const {
+      return isOpen;
+    }
+
+   private:
+    ProgramIRBuilder* builder = nullptr;
+    bool isOpen = false;
+  };
+
   /// Converts between int and float (the IR is strongly typed). The target picks the
   /// direction; a source already of the target type returns unchanged.
   ValueID CreateConvert(ValueID source, SLType target);
@@ -212,6 +234,15 @@ class ProgramIRBuilder {
   /// Closes the innermost open BeginForLoop. ForScope is the only caller.
   void EndForLoop();
 
+  /// Begins a branch on left != right: the statements pushed until the matching EndIf form the
+  /// body. Both operands must be visible where the branch opens and share one numeric type, and
+  /// they are read once, as the branch opens. Returns false and fails the builder when the test is
+  /// not valid. IfScope is the only caller.
+  bool BeginIf(ValueID left, ValueID right);
+
+  /// Closes the innermost open BeginIf. IfScope is the only caller.
+  void EndIf();
+
   ValueID AddExpr(IRExpr expr, const std::string& debugName = {});
 
   /// Fixes an effectful expression's evaluation at the point it was created: one statement reads
@@ -242,13 +273,15 @@ class ProgramIRBuilder {
   ShaderStage currentStage = ShaderStage::Fragment;
   std::string outputSwizzle = {};
   std::unordered_map<std::string, ValueID> valuesByName = {};
-  /// One open for loop, innermost last: the stage it was opened in and the begin statement's index
-  /// in that stage's list. A loop never spans the two lists, so both facts travel together.
-  struct OpenLoop {
+  /// One open block, innermost last: the stage it was opened in, the opening statement's index in
+  /// that stage's list, and whether that statement opens a loop or a branch. A block never spans
+  /// the two lists, so the three facts travel together.
+  struct OpenBlock {
     ShaderStage stage = ShaderStage::Vertex;
     uint32_t index = 0;
+    IRStatementKind kind = IRStatementKind::ForLoopBegin;
   };
-  std::vector<OpenLoop> openLoops = {};
+  std::vector<OpenBlock> openBlocks = {};
   uint32_t processorOwner = NO_UNIFORM_OWNER;
   std::string processorSuffix = {};
   uint32_t nextAttributeLocation = 0;

@@ -1036,6 +1036,56 @@ bool SPIRVShaderBuilder::EmitDiscardWhen(const ProgramIR& program, ValueID condi
   return true;
 }
 
+bool SPIRVShaderBuilder::BeginIf(const ProgramIR& program, const IRStatement& statement,
+                                 std::string* error) {
+  if (!begun) {
+    return Fail(error, "the SPIR-V shader builder has not begun");
+  }
+  if (statement.condOp != IRConditionOp::NotEqual) {
+    return Fail(error, "a branch test other than not-equal is not supported");
+  }
+  const auto left = EmitValueAsValue(program, statement.src, error);
+  const auto right = EmitValueAsValue(program, statement.condRight, error);
+  const auto boolType = BoolTypeId(error);
+  if (left == 0 || right == 0 || boolType == 0) {
+    return false;
+  }
+  // The operands resolve before the branch opens, so both dominate the body and the merge block.
+  const bool integer = FamilyOf(program.values[statement.src].type) == TypeFamily::Int;
+  writer.Sink(&writer.func);
+  const auto test = writer.NewId();
+  writer.Inst(integer ? spirv::kOpINotEqual : spirv::kOpFUnordNotEqual,
+              {boolType, test, left, right});
+  const auto bodyLabel = writer.NewId();
+  const auto mergeLabel = writer.NewId();
+  // A structured selection: the merge block is named ahead of the branch, and the false edge goes
+  // straight to it, which is the path a skipped body takes.
+  writer.Inst(spirv::kOpSelectionMerge, {mergeLabel, 0});
+  writer.Inst(spirv::kOpBranchConditional, {test, bodyLabel, mergeLabel});
+  writer.Inst(spirv::kOpLabel, {bodyLabel});
+  branchStack.push_back({mergeLabel});
+  return true;
+}
+
+bool SPIRVShaderBuilder::EndIf(std::string* error) {
+  if (!begun) {
+    return Fail(error, "the SPIR-V shader builder has not begun");
+  }
+  if (branchStack.empty()) {
+    return Fail(error, "a branch end has no matching begin");
+  }
+  writer.Sink(&writer.func);
+  writer.Inst(spirv::kOpBranch, {branchStack.back().mergeLabel});
+  writer.Inst(spirv::kOpLabel, {branchStack.back().mergeLabel});
+  // The body's blocks are closed: the ids they defined do not dominate the merge block, so the
+  // cache drops them and a later read re-emits at its own position.
+  for (const auto value : branchStack.back().emittedValues) {
+    valueIds.erase(value);
+  }
+  branchStack.pop_back();
+  return true;
+}
+
 bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, ValueID condition,
                                        std::string* error) {
   if (!begun) {
@@ -1646,14 +1696,25 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
 
 void SPIRVShaderBuilder::CacheValueId(const ProgramIR& program, ValueID value, uint32_t id) {
   valueIds.emplace(value, id);
-  if (loopStack.empty() || value >= program.values.size()) {
+  if (value >= program.values.size()) {
+    return;
+  }
+  // The innermost open block, a branch or a loop, owns the definition: its close drops the id so a
+  // later read re-emits where every path defines it.
+  std::vector<ValueID>* owner = nullptr;
+  if (!branchStack.empty()) {
+    owner = &branchStack.back().emittedValues;
+  } else if (!loopStack.empty()) {
+    owner = &loopStack.back().emittedValues;
+  }
+  if (owner == nullptr) {
     return;
   }
   const auto kind = program.values[value].kind;
   const bool bodyBound = kind == IRValueKind::Expr || kind == IRValueKind::Uniform ||
                          kind == IRValueKind::Attribute || kind == IRValueKind::Varying;
   if (bodyBound) {
-    loopStack.back().emittedValues.push_back(value);
+    owner->push_back(value);
   }
 }
 
@@ -1794,6 +1855,10 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
     Fail(error,
          "a for loop is still open when the function ends, so its blocks would be "
          "unreachable");
+    return {};
+  }
+  if (!branchStack.empty()) {
+    Fail(error, "a branch is still open when the function ends");
     return {};
   }
   writer.Sink(&writer.func);

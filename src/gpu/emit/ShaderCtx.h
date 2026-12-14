@@ -310,11 +310,41 @@ class ShaderCtx {
   /// serves every texture format.
   Value<Float4> sample(SamplerHandle handle, Value<Float2> coord) const;
 
-  /// A runtime for loop whose counter is a typed int value: the body is emitted once between the
-  /// constructor and the destructor, and the shader runs it once per iteration.
-  ForRange forRange(Value<Int1> init, Value<Int1> bound, Value<Int1> step,
-                    const char* counterName) const {
-    return ForRange(ir, init, bound, step, counterName);
+  /// A runtime for loop over the statements the body pushes. The shader runs them once per
+  /// iteration with the counter bound to the body's argument. The body is a callable, so its own
+  /// braces mark the loop and the loop cannot be left open. The three bounds must be int scalars,
+  /// which the type rules check. Returns false when the loop could not be opened.
+  template <typename Body>
+  bool forRange(Value<Int1> init, Value<Int1> bound, Value<Int1> step, const char* counterName,
+                Body&& body) const {
+    if (ir == nullptr) {
+      return false;
+    }
+    ProgramIRBuilder::ForScope scope(ir, ValueAccess::Id(init), ValueAccess::Id(bound),
+                                     ValueAccess::Id(step), counterName);
+    const auto counter = scope.counter();
+    if (counter == INVALID_VALUE_ID) {
+      return false;
+    }
+    body(Value<Int1>::Make(ir, counter));
+    return true;
+  }
+
+  /// A branch on left != right over the statements the body pushes. The shader runs them when the
+  /// two values differ and skips them otherwise. The body is a callable, so its own braces mark
+  /// the branch and the branch cannot be left open. The two values share one non-matrix numeric
+  /// type. Returns false when the branch could not be opened.
+  template <typename Tag, typename Body>
+  bool ifNotEqual(const Value<Tag>& left, const Value<Tag>& right, Body&& body) const {
+    if (ir == nullptr) {
+      return false;
+    }
+    ProgramIRBuilder::IfScope scope(ir, ValueAccess::Id(left), ValueAccess::Id(right));
+    if (!scope.opened()) {
+      return false;
+    }
+    body();
+    return true;
   }
 
   /// The float value an int value converts to.

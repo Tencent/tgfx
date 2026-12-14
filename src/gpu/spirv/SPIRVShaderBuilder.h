@@ -51,6 +51,13 @@ class SPIRVShaderBuilder {
   /// Emits the back edge, the exit block, and continues the linear flow.
   bool EndForLoop(std::string* error);
 
+  /// Emits a conditional branch at the current position: the selection merge, the conditional
+  /// branch on the test, and the body block starts here; the body's statements append as usual.
+  bool BeginIf(const ProgramIR& program, const IRStatement& statement, std::string* error);
+
+  /// Emits the branch to the merge block, opens that block, and continues the linear flow there.
+  bool EndIf(std::string* error);
+
   /// Declares function-local variables for values that are assigned in the IR. Must be called
   /// after Begin and before any other value is emitted so the variables stay in the entry block.
   bool DeclareLocals(const ProgramIR& program, std::string* error = nullptr);
@@ -209,6 +216,16 @@ class SPIRVShaderBuilder {
     std::vector<ValueID> emittedValues = {};
   };
   std::vector<LoopInfo> loopStack = {};
+
+  /// The open branches (innermost last): the merge block every body path continues into. A
+  /// branch owns no counter, so the merge label is all it carries.
+  struct BranchInfo {
+    uint32_t mergeLabel = 0;
+    /// The values whose definitions landed inside the branch's block; EndIf drops them from the
+    /// cache so no later use reaches into the branch, which a skipped branch never defines.
+    std::vector<ValueID> emittedValues = {};
+  };
+  std::vector<BranchInfo> branchStack = {};
   bool finished = false;
 };
 

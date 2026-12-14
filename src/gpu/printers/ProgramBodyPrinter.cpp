@@ -92,8 +92,14 @@ class StageBodyWriter {
           }
           break;
         case BodyItemKind::LoopEnd:
+        case BodyItemKind::IfEnd:
           out->append(dialect.indent);
           out->append("}\n");
+          break;
+        case BodyItemKind::IfBegin:
+          if (!writeIfBegin(item.statement)) {
+            return false;
+          }
           break;
       }
     }
@@ -335,6 +341,19 @@ class StageBodyWriter {
     out->append("\n");
     out->append(dialect.indent);
     out->append("}\n");
+    return true;
+  }
+
+  /// Opens a branch. Its body is the items up to the matching IfEnd, each on its own line, so the
+  /// closing brace is the only other statement the branch needs.
+  bool writeIfBegin(const IRStatement& statement) {
+    out->append(dialect.indent);
+    out->append("if (");
+    if (!ExprPrinter::AppendCondition(program, names, stagedView, dialect, statement, out,
+                                      &error)) {
+      return fail("a branch test");
+    }
+    out->append(") {\n");
     return true;
   }
 

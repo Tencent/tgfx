@@ -462,40 +462,6 @@ inline Value<Tag> Splat(ProgramIRBuilder* ir, Value<Float1> scalar) {
   return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
 }
 
-/// A runtime for loop whose counter is a typed int value: the body is emitted once between the
-/// constructor and the destructor, and the shader runs it once per iteration. The three bounds must
-/// be int scalars, which the type rules check. A null builder opens no loop.
-class ForRange {
- public:
-  ForRange(ProgramIRBuilder* ir, Value<Int1> init, Value<Int1> bound, Value<Int1> step,
-           const char* counterName)
-      : ir_(ir) {
-    if (ir != nullptr) {
-      scope_.emplace(ir, ValueAccess::Id(init), ValueAccess::Id(bound), ValueAccess::Id(step),
-                     counterName);
-    }
-  }
-
-  ForRange(const ForRange&) = delete;
-  ForRange& operator=(const ForRange&) = delete;
-
-  /// The counter the body reads, or the invalid handle when the loop could not be opened.
-  Value<Int1> counter() const {
-    if (ir_ == nullptr || !scope_.has_value()) {
-      return Value<Int1>();
-    }
-    const auto id = scope_->counter();
-    if (id == INVALID_VALUE_ID) {
-      return Value<Int1>();
-    }
-    return Value<Int1>::Make(ir_, id);
-  }
-
- private:
-  ProgramIRBuilder* ir_ = nullptr;
-  std::optional<ProgramIRBuilder::ForScope> scope_ = {};
-};
-
 /// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
 /// keeps the builder and the type, so an assignment of another type does not compile. A null
 /// builder yields the invalid handle and a no-op assign.

@@ -58,6 +58,16 @@ bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statem
           return false;
         }
         break;
+      case IRStatementKind::IfBegin:
+        if (!builder->BeginIf(program, statement, error)) {
+          return false;
+        }
+        break;
+      case IRStatementKind::IfEnd:
+        if (!builder->EndIf(error)) {
+          return false;
+        }
+        break;
       case IRStatementKind::StoreOutput:
         if (!builder->StoreOutput(program, statement.dst.base, statement.src, error)) {
           return false;

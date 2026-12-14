@@ -336,6 +336,19 @@ bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* er
   return true;
 }
 
+bool TypeCheckBranchTest(SLType left, SLType right, std::string* error) {
+  if (FamilyOf(left) == TypeFamily::None || FamilyOf(right) == TypeFamily::None) {
+    return Fail(error, "a branch test compares two numbers");
+  }
+  if (left != right) {
+    return Fail(error, "a branch test compares two values of one type");
+  }
+  if (MatrixDimensionOf(left) != 0) {
+    return Fail(error, "a branch test takes no matrix");
+  }
+  return true;
+}
+
 bool TypeCheckAssign(SLType dstType, const SwizzleMask& swizzle, SLType srcType,
                      std::string* error) {
   auto selected = dstType;
