@@ -27,6 +27,8 @@
 #include <utility>
 #include <vector>
 #include "core/filters/TextureImageFilter.h"
+#include "core/images/FilterEvaluationContext.h"
+#include "core/images/TextureImage.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
@@ -44,6 +46,8 @@
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/YUVData.h"
+#include "tgfx/layers/filters/NoiseFilter.h"
+#include "tgfx/layers/filters/TextureFilter.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -485,6 +489,52 @@ TestImage RenderImageOnGPU(Context* context, const std::shared_ptr<Image>& image
     result.pixels.assign(result.pixels.size(), 0);
   }
   return result;
+}
+
+std::shared_ptr<Image> ApplyLayerFilters(std::shared_ptr<Image> image, float scale,
+                                         const std::vector<std::shared_ptr<LayerFilter>>& filters) {
+  auto contentBounds = Rect::MakeWH(static_cast<float>(image->width()) * scale,
+                                    static_cast<float>(image->height()) * scale);
+  auto inputOrigin = Point::Zero();
+  for (const auto& filter : filters) {
+    auto offset = Point::Zero();
+    image = filter->filterImage(std::move(image), scale, contentBounds, inputOrigin, &offset);
+    if (image == nullptr) {
+      return nullptr;
+    }
+    contentBounds.offset(-offset.x, -offset.y);
+  }
+  return image;
+}
+
+TestImage RenderFilterCrop(Context* context, const std::shared_ptr<Image>& image,
+                           const Rect& sourceRect, FilterEvaluationContext* filterContext) {
+  auto width = static_cast<int>(sourceRect.width());
+  auto height = static_cast<int>(sourceRect.height());
+  TestImage result = {width, height, {}};
+  result.pixels.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+  auto target = RenderTargetProxy::Make(context, width, height, image->isAlphaOnly(), 1, false,
+                                        ImageOrigin::TopLeft, BackingFit::Exact);
+  if (target == nullptr) {
+    return result;
+  }
+  FPArgs args(context, 0, Rect::MakeWH(static_cast<float>(width), static_cast<float>(height)));
+  args.filterContext = filterContext;
+  auto uvMatrix = Matrix::MakeTrans(sourceRect.left, sourceRect.top);
+  auto processor =
+      FragmentProcessor::Make(image, args, SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                              SrcRectConstraint::Fast, &uvMatrix);
+  if (processor == nullptr || (filterContext != nullptr && filterContext->hasError()) ||
+      !context->drawingManager()->fillRTWithFP(target, std::move(processor), 0)) {
+    return result;
+  }
+  context->flush();
+  auto textureImage = TextureImage::Wrap(target->asTextureProxy(), image->colorSpace());
+  if (textureImage == nullptr) {
+    return result;
+  }
+  return RenderImageOnGPU(context, textureImage, width, height, nullptr, 0.0f, 0.0f,
+                          SamplingOptions(FilterMode::Nearest, MipmapMode::None));
 }
 
 struct ScopedClampToBorder {
@@ -1863,6 +1913,81 @@ TGFX_TEST(TextureImageFilterTest, LocalCropMatchesFullRender) {
                                     nullptr, 0.0f, 0.0f, SamplingOptions(FilterMode::Nearest));
     verifyPattern(nearest);
   }
+}
+
+TGFX_TEST(TextureImageFilterTest, DeferredNoiseWindowsMatchFullRasterization) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto sourceImage = MakeImage(MakeOpaqueMotif());
+  ASSERT_TRUE(sourceImage != nullptr);
+  auto crop = Rect::MakeXYWH(96.0f, 56.0f, 96.0f, 80.0f);
+  auto verify = [&](const char* name, const std::vector<std::shared_ptr<LayerFilter>>& filters,
+                    int maximumMaterializationCount) {
+    SCOPED_TRACE(name);
+    auto filtered = ApplyLayerFilters(sourceImage, 1.0f, filters);
+    ASSERT_TRUE(filtered != nullptr);
+    auto full = RenderFilterCrop(context, filtered, crop, nullptr);
+
+    FilterEvaluationContext filterContext = {};
+    auto windowed = RenderFilterCrop(context, filtered, crop, &filterContext);
+    ASSERT_FALSE(filterContext.hasError());
+    EXPECT_GE(filterContext.materializationCount(), 2);
+    EXPECT_LE(filterContext.materializationCount(), maximumMaterializationCount);
+    for (const auto& bounds : filterContext.materializationBounds()) {
+      EXPECT_LT(bounds.width(), static_cast<float>(sourceImage->width()));
+      EXPECT_LT(bounds.height(), static_cast<float>(sourceImage->height()));
+    }
+
+    auto metrics = Compare(windowed, full);
+    EXPECT_LE(metrics.meanDifference, 0.1);
+    EXPECT_LE(metrics.fractionOverFour, 0.0001);
+    EXPECT_LE(metrics.maxDifference, 2);
+  };
+
+  auto noise = NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 255, 255, 180), 42.0f);
+  ASSERT_TRUE(noise != nullptr);
+  auto texture = TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, true);
+  ASSERT_TRUE(texture != nullptr);
+  verify("noise then texture clip", {noise, texture}, 3);
+  verify("texture then noise clip", {texture, noise}, 3);
+
+  auto textureWithoutAlpha = TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, false);
+  ASSERT_TRUE(textureWithoutAlpha != nullptr);
+  verify("noise then texture", {noise, textureWithoutAlpha}, 2);
+  verify("texture then noise", {textureWithoutAlpha, noise}, 2);
+}
+
+TGFX_TEST(TextureImageFilterTest, ChainedNoiseSharesRequestWindows) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto sourceImage = MakeImage(MakeOpaqueMotif());
+  ASSERT_TRUE(sourceImage != nullptr);
+  std::vector<std::shared_ptr<LayerFilter>> filters = {};
+  for (int index = 0; index < 5; ++index) {
+    auto density = 0.2f + static_cast<float>(index) * 0.1f;
+    auto noise = NoiseFilter::MakeMono(6.0f, density, Color::FromRGBA(255, 255, 255, 160),
+                                       static_cast<float>(index * 7));
+    ASSERT_TRUE(noise != nullptr);
+    filters.push_back(std::move(noise));
+  }
+  auto filtered = ApplyLayerFilters(sourceImage, 1.0f, filters);
+  ASSERT_TRUE(filtered != nullptr);
+
+  FilterEvaluationContext filterContext = {};
+  auto crop = Rect::MakeXYWH(80.0f, 50.0f, 96.0f, 80.0f);
+  auto windowed = RenderFilterCrop(context, filtered, crop, &filterContext);
+  ASSERT_FALSE(filterContext.hasError());
+  EXPECT_EQ(filterContext.materializationCount(), static_cast<int>(filters.size()));
+  for (const auto& bounds : filterContext.materializationBounds()) {
+    EXPECT_LT(bounds.width(), static_cast<float>(sourceImage->width()));
+    EXPECT_LT(bounds.height(), static_cast<float>(sourceImage->height()));
+  }
+  EXPECT_TRUE(std::any_of(windowed.pixels.begin(), windowed.pixels.end(),
+                          [](uint8_t value) { return value != 0; }));
 }
 
 }  // namespace tgfx

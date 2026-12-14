@@ -19,6 +19,7 @@
 #include "tgfx/layers/filters/NoiseFilter.h"
 #include <utility>
 #include "core/images/FilterImage.h"
+#include "core/images/RasterizedImage.h"
 #include "core/utils/Log.h"
 #include "layers/NoiseDensityUtils.h"
 #include "tgfx/core/ColorFilter.h"
@@ -170,10 +171,9 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   }
   auto result =
       FilterImage::MakeFrom(std::move(input), std::move(compositeFilter), offset, nullptr);
-  // Rasterize the filter result so that chained noise filters do not accumulate deeply nested
-  // fragment processor trees that exceed GPU sampler limits.
   if (result != nullptr) {
-    auto rasterized = result->makeRasterized();
+    // Keep a sampler boundary while allowing bounded consumers to rasterize only their source window.
+    auto rasterized = RasterizedImage::MakeDeferred(result);
     if (rasterized != nullptr) {
       return rasterized;
     }

@@ -17,16 +17,79 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RasterizedImage.h"
+#include <algorithm>
+#include <cmath>
+#include "core/images/FilterEvaluationContext.h"
 #include "core/utils/Log.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/RasterizationUtils.h"
 #include "gpu/TPArgs.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "tgfx/core/RenderFlags.h"
 
 namespace tgfx {
-RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source)
-    : uniqueKey(std::move(uniqueKey)), source(std::move(source)) {
+
+namespace {
+
+struct DeferredWindowProcessorFactory {
+  std::shared_ptr<Image> source = nullptr;
+  FilterEvaluationContext* filterContext = nullptr;
+
+  PlacementPtr<FragmentProcessor> operator()(const FPArgs& args, const Matrix& sourceMatrix, float,
+                                             float) const {
+    auto childArgs = args;
+    childArgs.filterContext = filterContext;
+    return FragmentProcessor::Make(source, childArgs, SamplingOptions(), SrcRectConstraint::Fast,
+                                   &sourceMatrix);
+  }
+};
+
+bool SupportsWindowTileMode(TileMode mode) {
+  return mode == TileMode::Clamp || mode == TileMode::Decal;
+}
+
+bool SupportsWindowedSampling(const SamplingArgs& samplingArgs) {
+  return SupportsWindowTileMode(samplingArgs.tileModeX) &&
+         SupportsWindowTileMode(samplingArgs.tileModeY);
+}
+
+PlacementPtr<FragmentProcessor> MakeWindowSampler(BlockAllocator* allocator,
+                                                  const std::shared_ptr<TextureProxy>& textureProxy,
+                                                  const Rect& windowBounds,
+                                                  const SamplingArgs& samplingArgs,
+                                                  const Matrix* uvMatrix, bool alphaOnly) {
+  auto sampling = samplingArgs;
+  auto matrix = Matrix::MakeTrans(-windowBounds.left, -windowBounds.top);
+  matrix.postScale(static_cast<float>(textureProxy->width()) / windowBounds.width(),
+                   static_cast<float>(textureProxy->height()) / windowBounds.height());
+  if (sampling.sampleArea) {
+    auto sampleArea = *sampling.sampleArea;
+    matrix.mapRect(&sampleArea);
+    sampling.sampleArea = sampleArea;
+  }
+  if (uvMatrix) {
+    matrix.preConcat(*uvMatrix);
+  }
+  return TiledTextureEffect::Make(allocator, textureProxy, sampling, &matrix, alphaOnly);
+}
+
+}  // namespace
+
+RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source,
+                                 bool deferToFilterContext)
+    : uniqueKey(std::move(uniqueKey)), source(std::move(source)),
+      deferToFilterContext(deferToFilterContext) {
+}
+
+std::shared_ptr<RasterizedImage> RasterizedImage::MakeDeferred(std::shared_ptr<Image> source) {
+  if (source == nullptr) {
+    return nullptr;
+  }
+  auto image = std::make_shared<RasterizedImage>(UniqueKey::Make(), std::move(source), true);
+  image->weakThis = image;
+  return image;
 }
 
 std::shared_ptr<Image> RasterizedImage::makeRasterized() const {
@@ -69,9 +132,85 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
 
 PlacementPtr<FragmentProcessor> RasterizedImage::asFragmentProcessor(
     const FPArgs& args, const SamplingArgs& samplingArgs, const Matrix* uvMatrix) const {
+  auto filterContext = args.filterContext;
+  if (deferToFilterContext && filterContext != nullptr && args.context != nullptr &&
+      !hasMipmaps() && SupportsWindowedSampling(samplingArgs)) {
+    if (filterContext->hasError()) {
+      return nullptr;
+    }
+    if (args.drawRect.isEmpty()) {
+      return nullptr;
+    }
+    auto drawBounds = args.drawRect;
+    if (uvMatrix) {
+      drawBounds = uvMatrix->mapRect(drawBounds);
+    }
+    auto sourceBounds = Rect::MakeWH(static_cast<float>(width()), static_cast<float>(height()));
+    if (!drawBounds.intersect(sourceBounds)) {
+      return nullptr;
+    }
+    auto cacheScale = getCacheScale(args.drawScale);
+    if (!std::isfinite(cacheScale) || cacheScale <= 0.0f) {
+      filterContext->reportError("Filter evaluation cannot represent the source raster scale.");
+      return nullptr;
+    }
+    auto isNearest = samplingArgs.sampling.magFilterMode == FilterMode::Nearest &&
+                     samplingArgs.sampling.minFilterMode == FilterMode::Nearest;
+    if (!isNearest) {
+      // A linear read can need one texel beyond the visible window.
+      drawBounds.outset(1.0f / cacheScale, 1.0f / cacheScale);
+    }
+    if (!drawBounds.intersect(sourceBounds)) {
+      return nullptr;
+    }
+    drawBounds.roundOut();
+
+    auto scaledBounds = drawBounds;
+    auto adjustedScale = std::min(cacheScale, 1.0f);
+    scaledBounds.scale(adjustedScale, adjustedScale);
+    scaledBounds.roundOut();
+    auto textureWidth = static_cast<int>(scaledBounds.width());
+    auto textureHeight = static_cast<int>(scaledBounds.height());
+    auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
+    if (textureWidth <= 0 || textureHeight <= 0) {
+      return nullptr;
+    }
+    if (textureWidth > maximumTextureDimension || textureHeight > maximumTextureDimension) {
+      filterContext->reportError(
+          "Filter evaluation source window exceeds the GPU texture dimension limit.");
+      return nullptr;
+    }
+
+    FilterWindowKey key = {};
+    key.producer = this;
+    key.sourceRect = drawBounds;
+    key.recordedRect = drawBounds;
+    key.width = textureWidth;
+    key.height = textureHeight;
+    key.scaleX = cacheScale;
+    key.scaleY = cacheScale;
+    // Noise references its input from more than one branch; materialize each request window once.
+    auto textureProxy = filterContext->findTexture(key);
+    if (textureProxy == nullptr) {
+      TPArgs tpArgs(args.context, args.renderFlags, false, cacheScale, BackingFit::Exact);
+      DeferredWindowProcessorFactory factory = {source, filterContext};
+      textureProxy = RasterizeFragmentProcessor(tpArgs, drawBounds, isAlphaOnly(), factory);
+      if (textureProxy == nullptr || filterContext->hasError()) {
+        filterContext->reportError("Filter evaluation failed to materialize a source window.");
+        return nullptr;
+      }
+      filterContext->addTexture(key, textureProxy);
+    }
+    return MakeWindowSampler(args.context->drawingAllocator(), textureProxy, drawBounds,
+                             samplingArgs, uvMatrix, isAlphaOnly());
+  }
+
   auto textureProxy = lockTextureProxy(
       TPArgs(args.context, args.renderFlags, hasMipmaps(), args.drawScale, BackingFit::Exact));
   if (textureProxy == nullptr) {
+    if (filterContext != nullptr) {
+      filterContext->reportError("Filter evaluation failed to create a full raster fallback.");
+    }
     return nullptr;
   }
   // Derive the content size from the source instead of the proxy. A cached texture view can be
@@ -109,6 +248,9 @@ PlacementPtr<FragmentProcessor> RasterizedImage::asFragmentProcessor(
 std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight,
                                                      const SamplingOptions& sampling) const {
   auto newSource = source->makeScaled(newWidth, newHeight, sampling);
+  if (deferToFilterContext) {
+    return MakeDeferred(std::move(newSource));
+  }
   return newSource->makeRasterized();
 }
 
@@ -129,7 +271,8 @@ std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool try
   }
   DEBUG_ASSERT(newSource->width() == width() && newSource->height() == height());
   // Keep the prepared texture accessible through the original image's cache key.
-  auto image = std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource));
+  auto image =
+      std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource), deferToFilterContext);
   image->weakThis = image;
   return image;
 }
@@ -142,7 +285,8 @@ std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
   if (newSource == nullptr) {
     return nullptr;
   }
-  auto image = std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource));
+  auto image =
+      std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource), deferToFilterContext);
   image->weakThis = image;
   return image;
 }

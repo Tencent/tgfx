@@ -439,6 +439,16 @@ std::shared_ptr<TextureFilter> MakeTexture(bool preserveInputAlpha) {
   return TextureFilter::Make(25.0f, 25.0f, 20.0f, 3491, preserveInputAlpha);
 }
 
+std::shared_ptr<Image> MakeLargeSolidPicture(int width, int height) {
+  PictureRecorder recorder = {};
+  auto* canvas = recorder.beginRecording();
+  Paint paint = {};
+  paint.setAntiAlias(false);
+  paint.setColor(Color::FromRGBA(235, 150, 60));
+  canvas->drawRect(Rect::MakeWH(static_cast<float>(width), static_cast<float>(height)), paint);
+  return Image::MakeFrom(recorder.finishRecordingAsPicture(), width, height);
+}
+
 std::shared_ptr<Surface> ComposeSceneGrid(Context* context,
                                           const std::vector<RenderedScene>& scenes, int columns) {
   if (context == nullptr || scenes.empty() || columns <= 0) {
@@ -645,6 +655,57 @@ TGFX_TEST(TextureLayerIntegrationTest, ClipOnKeepsTextureAfterBlur) {
   EXPECT_GT(CompareScenes(blurred, textured).mean, 0.01);
   EXPECT_LE(MaxAlphaDifference(textured, blurred), 2);
   EXPECT_EQ(CountDarkCoveragePixels(textured, 8), 0);
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, LargePictureNoiseChainsStayVisible) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto side = context->gpu()->limits()->maxTextureDimension2D + 128;
+  auto image = MakeLargeSolidPicture(side, side);
+  ASSERT_TRUE(image != nullptr);
+
+  auto render = [&](RenderMode mode, const std::vector<std::shared_ptr<LayerFilter>>& filters) {
+    auto surface = Surface::Make(context, 512, 512);
+    if (surface == nullptr) {
+      return RenderedScene{};
+    }
+    DisplayList displayList;
+    displayList.setRenderMode(mode);
+    if (mode == RenderMode::Tiled) {
+      displayList.setTileSize(128);
+      displayList.setTileUpdateMode(TileUpdateMode::Immediate);
+    }
+    auto layer = ImageLayer::Make();
+    layer->setImage(image);
+    auto matrix = Matrix::MakeScale(384.0f / static_cast<float>(side));
+    matrix.postTranslate(64.0f, 64.0f);
+    layer->setMatrix(matrix);
+    layer->setFilters(filters);
+    displayList.root()->addChild(layer);
+    displayList.render(surface.get());
+    return ReadScene(surface);
+  };
+
+  auto noise = NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 255, 255, 180), 42.0f);
+  auto texture = TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, true);
+  ASSERT_TRUE(noise != nullptr);
+  ASSERT_TRUE(texture != nullptr);
+  const std::vector<std::pair<const char*, std::vector<std::shared_ptr<LayerFilter>>>> chains = {
+      {"noise then texture", {noise, texture}},
+      {"texture then noise", {texture, noise}},
+  };
+  auto control = render(RenderMode::Direct, {});
+  ASSERT_TRUE(HasRenderedContent(control));
+  for (const auto& chain : chains) {
+    SCOPED_TRACE(chain.first);
+    auto direct = render(RenderMode::Direct, chain.second);
+    auto tiled = render(RenderMode::Tiled, chain.second);
+    ASSERT_TRUE(HasRenderedContent(direct));
+    ASSERT_TRUE(HasRenderedContent(tiled));
+    EXPECT_GT(CompareScenes(direct, control).mean, 0.01);
+    EXPECT_LE(CompareScenes(direct, tiled).mean, 0.3);
+  }
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, PublicFilterContract) {

@@ -209,7 +209,7 @@ std::shared_ptr<Image> Image::makeScaled(int newWidth, int newHeight,
 }
 
 std::shared_ptr<Image> Image::makeRasterized() const {
-  auto result = std::make_shared<RasterizedImage>(UniqueKey::Make(), weakThis.lock());
+  auto result = std::make_shared<RasterizedImage>(UniqueKey::Make(), weakThis.lock(), false);
   result->weakThis = result;
   return result;
 }

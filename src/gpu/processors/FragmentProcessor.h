@@ -36,6 +36,7 @@ namespace tgfx {
 class ProgramInfo;
 class Image;
 class Shader;
+class FilterEvaluationContext;
 
 class FPArgs {
  public:
@@ -71,6 +72,8 @@ class FPArgs {
   float drawScale = 1.0f;
   float drawScaleX = 1.0f;
   float drawScaleY = 1.0f;
+  // Non-owning and valid only while the root FragmentProcessor graph is being constructed.
+  FilterEvaluationContext* filterContext = nullptr;
 };
 
 class FragmentProcessor : public Processor {

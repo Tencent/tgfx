@@ -28,7 +28,9 @@ namespace tgfx {
  */
 class RasterizedImage : public Image {
  public:
-  RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
+  static std::shared_ptr<RasterizedImage> MakeDeferred(std::shared_ptr<Image> source);
+
+  RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source, bool deferToFilterContext);
 
   int width() const override {
     return source->width();
@@ -82,5 +84,6 @@ class RasterizedImage : public Image {
   UniqueKey uniqueKey;
 
   std::shared_ptr<Image> source = nullptr;
+  bool deferToFilterContext = false;
 };
 }  // namespace tgfx
