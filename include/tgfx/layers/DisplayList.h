@@ -306,53 +306,17 @@ class DisplayList {
    * Returns the smallest scale fallback tiles are rasterized at in tiled rendering mode. Zero means
    * no limit. The default value is 0.
    */
-  float minFallbackScale() const {
-    return _minFallbackScale;
-  }
+  float minFallbackScale() const;
 
   /**
    * Sets the smallest scale fallback tiles are rasterized at in tiled rendering mode. This drops the
    * fallback levels rasterized below the given scale: a coarse tile covers a large area of the layer
    * tree, so rasterizing it costs nearly as much as the whole tree. Below this scale, missing tiles
    * are rasterized at the zoom scale without any fallback, as in TileUpdateMode::Immediate. Zero or
-   * a negative value removes the limit.
+   * a negative value removes the limit. The scale is stored at zoomScalePrecision(), so it compares
+   * exactly against the scales the tiled path renders with.
    */
-  void setMinFallbackScale(float scale) {
-    _minFallbackScale = scale > 0.0f ? scale : 0.0f;
-  }
-
-  /**
-   * The viewport of one rendered frame, with the counters the tiled path measured for it.
-   */
-  struct ViewportFrame {
-    int64_t zoomScaleInt = 0;
-    float offsetX = 0.0f;
-    float offsetY = 0.0f;
-    // Whether the layer tree produced dirty regions before the frame was rendered.
-    bool contentChanged = false;
-    // The counters of the frame, as the tiled path reports them.
-    std::string counters;
-  };
-
-  /**
-   * Records the viewport and the tiled counters of every frame rendered until
-   * stopViewportRecording().
-   */
-  void startViewportRecording();
-
-  /**
-   * Stops recording and returns the frames, one per line: the zoom scale, the content offset, whether
-   * the content changed, and the counters of the frame.
-   */
-  std::string stopViewportRecording();
-
-  /**
-   * Replays the frames returned by stopViewportRecording(): every render() applies the next one
-   * instead of the viewport set on the display list, which is ignored until stopViewportReplay().
-   */
-  void startViewportReplay(const std::string& frames);
-
-  void stopViewportReplay();
+  void setMinFallbackScale(float scale);
 
   /**
    * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
@@ -448,7 +412,7 @@ class DisplayList {
   TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
   int _maxTilesRefinedPerFrame = 5;
   float _tileTimeBudget = 0.0f;
-  float _minFallbackScale = 0.0f;
+  int64_t _minFallbackScaleInt = 0;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;
@@ -460,13 +424,6 @@ class DisplayList {
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
   int treeLevelCount = 0;
-  std::vector<ViewportFrame> recordedFrames = {};
-  std::vector<ViewportFrame> replayFrames = {};
-  size_t replayIndex = 0;
-  bool recordingViewport = false;
-  bool replayingViewport = false;
-  // The counters of the frame rendered last, kept for the recording.
-  std::string lastFrameCounters;
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
@@ -502,11 +459,6 @@ class DisplayList {
    * scale, from the viewport's level up.
    */
   int fallbackLevelCount() const;
-
-  /**
-   * Applies the next recorded frame to the viewport, or the last one once the frames run out.
-   */
-  void applyNextViewportFrame();
 
   void checkTileCount(Surface* renderSurface);
 

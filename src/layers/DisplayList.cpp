@@ -53,58 +53,7 @@ static constexpr int FALLBACK_GRID_SIZE = 64;
 // How many of the scales the pool holds are tried when a cell is filled from another scale. The
 // closest ones are the sharpest, and every further scale multiplies the pool lookups.
 static constexpr size_t MAX_FALLBACK_SCALES = 4;
-// How many frames a recording keeps. A recording that is never stopped would otherwise grow for as
-// long as the display list renders.
-static constexpr size_t MAX_RECORDED_FRAMES = 20000;
 
-// TEMP: counters for the fallback measurement. Remove with the probes.
-struct FallbackProbe {
-  size_t exactCells = 0;
-  size_t blankCells = 0;
-  size_t treeCells = 0;
-  size_t scaleCells = 0;
-  size_t scaleSubCells = 0;
-  size_t backgroundSubCells = 0;
-  size_t candidateScales = 0;
-  size_t evicted = 0;
-  // Cells of the viewport without an exact tile, and the ones this frame created a rasterization
-  // task for.
-  size_t missingCells = 0;
-  size_t createdTiles = 0;
-  // New tiles the budget left, erased back to the free list by deferTileTasks.
-  size_t erasedTiles = 0;
-  // Tiles the budget left that already held content, queued as patches.
-  size_t deferredPatches = 0;
-  // Whether the frame was cut short and the screen collected again from the pool.
-  bool deferred = false;
-  // Screen tasks built from the tiles of other scales, and the pool lookups the fallback spent.
-  size_t fallbackTasks = 0;
-  size_t fallbackLookups = 0;
-  // The tasks of a frame by what they rasterize, and what each kind cost.
-  size_t gridTasks = 0;
-  size_t treeTasks = 0;
-  size_t patchTasks = 0;
-  double gridMs = 0.0;
-  double treeMs = 0.0;
-  double patchMs = 0.0;
-  // Background captures of the frame and what they cost.
-  size_t captures = 0;
-  double captureMs = 0.0;
-  // How many tasks were drawn when the budget expired, or -1 when it never did.
-  int cutAt = -1;
-  // The tasks the budget left, by kind, and the exact tiles that ended the frame rasterized.
-  size_t cutGrid = 0;
-  size_t cutTree = 0;
-  size_t cutPatch = 0;
-  size_t landed = 0;
-  // Frame phases, in milliseconds.
-  double collectMs = 0.0;
-  double tilesMs = 0.0;
-  double displayMs = 0.0;
-  double screenMs = 0.0;
-  double fallbackMs = 0.0;
-};
-static thread_local FallbackProbe fallbackProbe = {};
 // Number of rects the per-layer cull loop can afford.
 static constexpr size_t MAX_CULL_RECTS = 32;
 
@@ -445,16 +394,6 @@ static void AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool*
                                      float zoomScale, int tileX, int tileY, int tileSize,
                                      const Rect& renderRect, std::vector<DrawTask>* tasks,
                                      std::vector<Rect>* backgroundRects) {
-  const auto fallbackStart = std::chrono::steady_clock::now();
-  struct FallbackScope {
-    std::chrono::steady_clock::time_point start;
-    size_t taskCount;
-    ~FallbackScope() {
-      fallbackProbe.fallbackMs +=
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-      fallbackProbe.fallbackTasks += taskCount;
-    }
-  } scope = {fallbackStart, 0};
   auto originX = static_cast<float>(tileX * tileSize);
   auto originY = static_cast<float>(tileY * tileSize);
   // No other scale holds a tile, so the whole cell goes to the background as one rect. Splitting it
@@ -486,7 +425,6 @@ static void AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool*
         auto firstTask = tasks->size();
         for (int y = range.startY; y < range.startY + range.countY; y++) {
           for (int x = range.startX; x < range.startX + range.countX; x++) {
-            ++fallbackProbe.fallbackLookups;
             auto tile = tilePool->find({x, y, scale});
             if (tile == nullptr || !tile->drawn) {
               continue;
@@ -495,7 +433,6 @@ static void AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool*
             auto drawRect = tile->getTileRect(tileSize);
             if (drawRect.intersect(zoomedRect)) {
               tasks->emplace_back(std::move(tile), tileSize, drawRect, 1.0f / scaleRatio);
-              ++scope.taskCount;
             }
           }
         }
@@ -505,9 +442,7 @@ static void AppendScaleFallbackTasks(const std::vector<float>& scales, TilePool*
         found = true;
         break;
       }
-      ++fallbackProbe.scaleSubCells;
       if (!found) {
-        ++fallbackProbe.backgroundSubCells;
         backgroundRects->push_back(cellRect);
       }
     }
@@ -716,9 +651,6 @@ float DisplayList::zoomScale() const {
 }
 
 void DisplayList::setZoomScale(float zoomScale) {
-  if (replayingViewport) {
-    return;
-  }
   auto zoomScaleInt = ToZoomScaleInt(zoomScale, _zoomScalePrecision);
   if (_zoomScaleInt == zoomScaleInt) {
     return;
@@ -737,13 +669,19 @@ void DisplayList::setZoomScalePrecision(int precision) {
   auto oldPrecision = _zoomScalePrecision;
   _zoomScalePrecision = precision;
   _zoomScaleInt = ChangeZoomScalePrecision(_zoomScaleInt, oldPrecision, precision);
+  _minFallbackScaleInt = ChangeZoomScalePrecision(_minFallbackScaleInt, oldPrecision, precision);
   lastZoomScaleInt = ChangeZoomScalePrecision(lastZoomScaleInt, oldPrecision, precision);
 }
 
+float DisplayList::minFallbackScale() const {
+  return ToZoomScaleFloat(_minFallbackScaleInt, _zoomScalePrecision);
+}
+
+void DisplayList::setMinFallbackScale(float scale) {
+  _minFallbackScaleInt = ToZoomScaleInt(scale, _zoomScalePrecision);
+}
+
 void DisplayList::setContentOffset(float offsetX, float offsetY) {
-  if (replayingViewport) {
-    return;
-  }
   // Round to integer pixels to avoid subpixel positioning artifacts.
   offsetX = roundf(offsetX);
   offsetY = roundf(offsetY);
@@ -825,10 +763,6 @@ void DisplayList::showDirtyRegions(bool show) {
 }
 
 bool DisplayList::hasContentChanged() const {
-  // A replay drives the frames itself, so the frame loop has to keep asking for them.
-  if (replayingViewport && replayIndex < replayFrames.size()) {
-    return true;
-  }
   if (_hasContentChanged || hasZoomBlurTiles || _root->bitFields.dirtyDescendents) {
     return true;
   }
@@ -849,11 +783,6 @@ void DisplayList::render(Surface* surface, bool autoClear) {
   }
   _hasContentChanged = false;
   auto dirtyRegions = _root->updateDirtyRegions();
-  const auto contentChanged = !dirtyRegions.empty();
-  if (replayingViewport) {
-    applyNextViewportFrame();
-  }
-  lastFrameCounters.clear();
   if (_zoomScaleInt == 0) {
     if (autoClear) {
       auto canvas = surface->getCanvas();
@@ -872,100 +801,10 @@ void DisplayList::render(Surface* surface, bool autoClear) {
       dirtyRegions = renderTiled(surface, autoClear, dirtyRegions);
       break;
   }
-  if (recordingViewport && recordedFrames.size() < MAX_RECORDED_FRAMES) {
-    recordedFrames.push_back({_zoomScaleInt, _contentOffset.x, _contentOffset.y, contentChanged,
-                              lastFrameCounters});
-  }
   if (_showDirtyRegions) {
     renderDirtyRegions(surface->getCanvas(), std::move(dirtyRegions));
   }
   _root->updateStaticSubtreeFlags();
-}
-
-void DisplayList::startViewportRecording() {
-  recordedFrames.clear();
-  recordingViewport = true;
-}
-
-std::string DisplayList::stopViewportRecording() {
-  recordingViewport = false;
-  std::string frames = {};
-  for (const auto& frame : recordedFrames) {
-    frames += std::to_string(frame.zoomScaleInt);
-    frames += ' ';
-    frames += std::to_string(frame.offsetX);
-    frames += ' ';
-    frames += std::to_string(frame.offsetY);
-    frames += ' ';
-    frames += frame.contentChanged ? '1' : '0';
-    frames += ' ';
-    frames += frame.counters;
-    frames += '\n';
-  }
-  recordedFrames.clear();
-  return frames;
-}
-
-void DisplayList::startViewportReplay(const std::string& frames) {
-  replayFrames.clear();
-  replayIndex = 0;
-  size_t start = 0;
-  while (start < frames.size()) {
-    auto end = frames.find('\n', start);
-    if (end == std::string::npos) {
-      end = frames.size();
-    }
-    auto line = frames.substr(start, end - start);
-    start = end + 1;
-    ViewportFrame frame = {};
-    size_t cursor = 0;
-    auto nextField = [&]() {
-      auto space = line.find(' ', cursor);
-      if (space == std::string::npos) {
-        auto field = line.substr(cursor);
-        cursor = line.size();
-        return field;
-      }
-      auto field = line.substr(cursor, space - cursor);
-      cursor = space + 1;
-      return field;
-    };
-    frame.zoomScaleInt = std::strtoll(nextField().c_str(), nullptr, 10);
-    frame.offsetX = std::strtof(nextField().c_str(), nullptr);
-    frame.offsetY = std::strtof(nextField().c_str(), nullptr);
-    frame.contentChanged = nextField() == "1";
-    frame.counters = line.substr(std::min(cursor, line.size()));
-    if (frame.zoomScaleInt != 0) {
-      replayFrames.push_back(std::move(frame));
-    }
-  }
-  replayingViewport = !replayFrames.empty();
-}
-
-void DisplayList::stopViewportReplay() {
-  replayingViewport = false;
-  replayFrames.clear();
-  replayIndex = 0;
-}
-
-void DisplayList::applyNextViewportFrame() {
-  if (replayFrames.empty()) {
-    return;
-  }
-  if (replayIndex >= replayFrames.size()) {
-    // The frames ran out: the last viewport stays, and the display list stops asking for frames.
-    replayingViewport = false;
-    return;
-  }
-  auto& frame = replayFrames[replayIndex++];
-  if (frame.zoomScaleInt == _zoomScaleInt && frame.offsetX == _contentOffset.x &&
-      frame.offsetY == _contentOffset.y) {
-    return;
-  }
-  _zoomScaleInt = frame.zoomScaleInt;
-  _contentOffset.x = frame.offsetX;
-  _contentOffset.y = frame.offsetY;
-  _hasContentChanged = true;
 }
 
 std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) const {
@@ -1077,7 +916,6 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
 std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                            const std::vector<Rect>& dirtyRegions) {
   const auto frameStart = std::chrono::steady_clock::now();
-  fallbackProbe = {};
   if (!surfaceCaches.empty() && (surfaceCaches.front()->getContext() != surface->getContext() ||
                                  !ColorSpace::Equals(surfaceCaches.front()->colorSpace().get(),
                                                      surface->colorSpace().get()))) {
@@ -1089,12 +927,8 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   }
   auto tileTasks = invalidateTiles(dirtyRegions, GetViewportRect(surface, _contentOffset));
   takeDeferredPatches(&tileTasks);
-  const auto collectStart = std::chrono::steady_clock::now();
   std::vector<Rect> skippedRects = {};
   auto screenTasks = collectScreenTasks(surface, &tileTasks, &skippedRects);
-  fallbackProbe.collectMs +=
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collectStart)
-          .count();
   // Skipped rects must keep the tiled path; only fall back when both are empty.
   if (screenTasks.empty() && skippedRects.empty()) {
     recycleCurrentTileTasks(tileTasks);
@@ -1110,50 +944,18 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     budgetSeconds = std::max(static_cast<double>(_tileTimeBudget) - elapsed, 1e-9);
   }
   std::vector<bool> drawn = {};
-  const auto tilesStart = std::chrono::steady_clock::now();
   auto dirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetSeconds, &drawn);
-  fallbackProbe.tilesMs +=
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tilesStart)
-          .count();
   const auto drawnCount = static_cast<size_t>(std::count(drawn.begin(), drawn.end(), true));
   if (drawnCount < tileTasks.size()) {
     // The cells the budget left keep showing whatever coarser level is still in the pool.
-    fallbackProbe.deferred = true;
     deferTileTasks(tileTasks, drawn);
     skippedRects.clear();
-    const auto displayStart = std::chrono::steady_clock::now();
     screenTasks = collectDisplayTasks(surface, &skippedRects);
-    fallbackProbe.displayMs +=
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - displayStart)
-            .count();
   }
   if (drawnCount < tileTasks.size() || !deferredPatches.empty()) {
     hasZoomBlurTiles = true;
   }
-  const auto screenStart = std::chrono::steady_clock::now();
   drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
-  fallbackProbe.screenMs +=
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - screenStart)
-          .count();
-  const auto frameMs =
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart)
-          .count();
-  char counters[512] = {};
-  snprintf(counters, sizeof(counters),
-           "zoom=%.4f exact=%zu blank=%zu tree=%zu scaleCells=%zu subCells=%zu bgSubCells=%zu "
-           "scales=%zu evicted=%zu pool=%zu missing=%zu created=%zu erased=%zu patches=%zu "
-           "deferred=%d tasks=%zu drawn=%zu fbTasks=%zu fbLookups=%zu levels=%d total=%.2f "
-           "collect=%.2f tiles=%.2f display=%.2f screen=%.2f fb=%.2f",
-           zoomScale, fallbackProbe.exactCells, fallbackProbe.blankCells, fallbackProbe.treeCells,
-           fallbackProbe.scaleCells, fallbackProbe.scaleSubCells, fallbackProbe.backgroundSubCells,
-           fallbackProbe.candidateScales, fallbackProbe.evicted, tilePool->size(),
-           fallbackProbe.missingCells, fallbackProbe.createdTiles, fallbackProbe.erasedTiles,
-           fallbackProbe.deferredPatches, fallbackProbe.deferred ? 1 : 0, tileTasks.size(),
-           drawnCount, fallbackProbe.fallbackTasks, fallbackProbe.fallbackLookups,
-           fallbackLevelCount(), frameMs, fallbackProbe.collectMs, fallbackProbe.tilesMs,
-           fallbackProbe.displayMs, fallbackProbe.screenMs, fallbackProbe.fallbackMs);
-  lastFrameCounters = counters;
-  LOGI("[FALLBACK] %s", counters);
   return dirtyRects;
 }
 
@@ -1255,7 +1057,6 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
   for (const auto& group : groups) {
     refreshExpired();
     if (budget.expired()) {
-      fallbackProbe.cutAt = static_cast<int>(drawnCount);
       break;
     }
     // A tile drawn with borrowed caches has to be rasterized exactly this time, or it would borrow
@@ -1268,18 +1069,12 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     renderBudget = mayBorrow ? &budget : nullptr;
     std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
     if (hasBackgroundStyle) {
-      const auto captureStart = std::chrono::steady_clock::now();
       crossPassCache =
           captureTaskBackgrounds(surface, tileTasks, group.taskIndices, group.rasterScale);
-      fallbackProbe.captureMs +=
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - captureStart)
-              .count();
-      ++fallbackProbe.captures;
     }
     for (auto taskIndex : group.taskIndices) {
       refreshExpired();
       const auto& task = tileTasks[taskIndex];
-      const auto taskStart = std::chrono::steady_clock::now();
       int missingBackdrops = 0;
       auto hasContent = drawTileTask(task, crossPassCache.get(), &missingBackdrops);
       if (missingBackdrops > 0) {
@@ -1287,21 +1082,7 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
         // capture of its own rather than leave that style out of the tile.
         auto taskSnapshots =
             captureBackgrounds(surface, {task.tileRect()}, Matrix::MakeScale(task.rasterScale()));
-        ++fallbackProbe.captures;
         hasContent = drawTileTask(task, taskCache.get());
-      }
-      const auto taskMs =
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - taskStart)
-              .count();
-      if (!task.coversTiles()) {
-        ++fallbackProbe.patchTasks;
-        fallbackProbe.patchMs += taskMs;
-      } else if (task.rasterScale() == zoomScale) {
-        ++fallbackProbe.gridTasks;
-        fallbackProbe.gridMs += taskMs;
-      } else {
-        ++fallbackProbe.treeTasks;
-        fallbackProbe.treeMs += taskMs;
       }
       if (!hasContent && task.coversTiles()) {
         recycleBlankTiles(task);
@@ -1338,27 +1119,6 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
     }
   }
   renderBudget = nullptr;
-  for (size_t i = 0; i < tileTasks.size(); ++i) {
-    const auto& task = tileTasks[i];
-    if (!task.coversTiles()) {
-      if (drawn->at(i)) {
-        ++fallbackProbe.landed;
-      } else {
-        ++fallbackProbe.cutPatch;
-      }
-      continue;
-    }
-    const auto isGrid = task.rasterScale() == zoomScale;
-    if (!drawn->at(i)) {
-      if (isGrid) {
-        ++fallbackProbe.cutGrid;
-      } else {
-        ++fallbackProbe.cutTree;
-      }
-    } else if (isGrid) {
-      ++fallbackProbe.landed;
-    }
-  }
   return dirtyRects;
 }
 
@@ -1374,7 +1134,6 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
       // drawn.
       for (const auto& tile : task.getTiles()) {
         deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
-        ++fallbackProbe.deferredPatches;
       }
       continue;
     }
@@ -1383,7 +1142,6 @@ void DisplayList::deferTileTasks(const std::vector<DrawTask>& tileTasks,
     // have the same cell picked again on the next frame and cut by the budget again.
     for (const auto& tile : task.getTiles()) {
       deferTilePatch(tile, task.rasterScale(), task.requiresExactCaches());
-      ++fallbackProbe.deferredPatches;
     }
   }
 }
@@ -1459,7 +1217,6 @@ std::vector<DrawTask> DisplayList::collectDisplayTasks(const Surface* surface,
                                      _tileSize, fallbackLevelCount());
   }
   auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale);
-  fallbackProbe.candidateScales += fallbackScales.size();
   std::vector<DrawTask> screenTasks = {};
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
@@ -1470,17 +1227,13 @@ std::vector<DrawTask> DisplayList::collectDisplayTasks(const Surface* surface,
         tile = nullptr;
       }
       if (tile != nullptr) {
-        ++fallbackProbe.exactCells;
         tilePool->touch(key);
         screenTasks.emplace_back(tile, _tileSize, tile->getTileRect(_tileSize, &renderRect));
       } else if (blankTiles->contains(key)) {
-        ++fallbackProbe.blankCells;
         skippedRects->push_back(gridRect);
       } else if (auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize)) {
-        ++fallbackProbe.treeCells;
         AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
       } else {
-        ++fallbackProbe.scaleCells;
         AppendScaleFallbackTasks(fallbackScales, tilePool.get(), zoomScale, tileX, tileY, _tileSize,
                                  renderRect, &screenTasks, skippedRects);
       }
@@ -1749,7 +1502,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     }
   }
 
-  fallbackProbe.missingCells += missingGrids.size();
   std::vector<std::shared_ptr<Tile>> freeTiles = {};
   std::vector<std::pair<int, int>> dirtyGrids = {};
   bool continuous = false;
@@ -1865,10 +1617,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
         auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
-          ++fallbackProbe.treeCells;
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
-          ++fallbackProbe.scaleCells;
           AppendScaleFallbackTasks(fallbackScales, tilePool.get(), zoomScale, grid.first,
                                    grid.second, _tileSize, renderRect, &screenTasks, skippedRects);
         }
@@ -1945,10 +1695,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         auto gridRect = GetClippedGridRect(dirtyGrids[i], _tileSize, renderRect);
         auto coverage = FindFinestCoverage(&coverages, gridRect, _tileSize);
         if (coverage != nullptr) {
-          ++fallbackProbe.treeCells;
           AppendFallbackScreenTasks(coverage, gridRect, _tileSize, &screenTasks, skippedRects);
         } else {
-          ++fallbackProbe.scaleCells;
           AppendScaleFallbackTasks(fallbackScales, tilePool.get(), zoomScale, dirtyGrids[i].first,
                                    dirtyGrids[i].second, _tileSize, renderRect, &screenTasks,
                                    skippedRects);
@@ -1957,7 +1705,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       dirtyGrids.resize(freeTiles.size());
     }
   }
-  fallbackProbe.createdTiles += dirtyGrids.size();
   size_t tileIndex = 0;
   std::vector<std::shared_ptr<Tile>> taskTiles = {};
   taskTiles.reserve(dirtyGrids.size());
@@ -1990,11 +1737,11 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
 }
 
 int DisplayList::maxTreeLevel() const {
-  if (_minFallbackScale <= 0.0f) {
+  if (_minFallbackScaleInt == 0) {
     return std::numeric_limits<int>::max();
   }
   // The coarsest level whose raster scale 2^-level is not below minFallbackScale().
-  return std::ilogb(1.0f / _minFallbackScale);
+  return GetTileLevel(ToZoomScaleFloat(_minFallbackScaleInt, _zoomScalePrecision));
 }
 
 int DisplayList::fallbackLevelCount() const {
@@ -2061,7 +1808,6 @@ std::vector<std::shared_ptr<Tile>> DisplayList::getFreeTiles(const Surface* rend
     // an earlier zoom scale stay as long as there is room for them. The tiles this frame needs are
     // held by its tasks and coverages, so they are never handed out here.
     auto evicted = tilePool->evict(tileCount - tiles.size());
-    fallbackProbe.evicted += evicted.size();
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
   }
   for (auto& tile : tiles) {
