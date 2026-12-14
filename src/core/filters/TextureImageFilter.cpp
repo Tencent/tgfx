@@ -85,8 +85,7 @@ FilterWindowKey MakeTextureWindowKey(const void* producer, const std::shared_ptr
   key.recordedRect = window.recordedRect;
   key.width = window.rasterWidth;
   key.height = window.rasterHeight;
-  key.scaleX = window.scale;
-  key.scaleY = window.scale;
+  key.scale = window.scale;
   return key;
 }
 

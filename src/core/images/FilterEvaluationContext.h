@@ -32,14 +32,13 @@ struct FilterWindowKey {
   Rect recordedRect = {};
   int width = 0;
   int height = 0;
-  float scaleX = 1.0f;
-  float scaleY = 1.0f;
+  float scale = 1.0f;
 
   friend bool operator==(const FilterWindowKey& first, const FilterWindowKey& second) {
     return first.producer == second.producer && first.source == second.source &&
            first.sourceRect == second.sourceRect && first.recordedRect == second.recordedRect &&
            first.width == second.width && first.height == second.height &&
-           first.scaleX == second.scaleX && first.scaleY == second.scaleY;
+           first.scale == second.scale;
   }
 };
 

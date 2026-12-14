@@ -187,8 +187,7 @@ PlacementPtr<FragmentProcessor> RasterizedImage::asFragmentProcessor(
     key.recordedRect = drawBounds;
     key.width = textureWidth;
     key.height = textureHeight;
-    key.scaleX = cacheScale;
-    key.scaleY = cacheScale;
+    key.scale = cacheScale;
     // Noise references its input from more than one branch; materialize each request window once.
     auto textureProxy = filterContext->findTexture(key);
     if (textureProxy == nullptr) {
