@@ -71,7 +71,8 @@ class ShaderCtx {
 
   // ── Declaration ────────────────────────────────────────────────────────────────────────────
   /// A local of the tag's type that the caller assigns and reads. The value is created without a
-  /// debug name, so no lookup by name can ever claim it; a reader receives the handle instead.
+  /// debug name, so no lookup by name can ever claim it; the texture read receives the handle
+  /// instead.
   template <typename Tag>
   Local<Tag> local() const {
     return Local<Tag>(ir, "");
@@ -217,8 +218,8 @@ class ShaderCtx {
     return programBuilder != nullptr;
   }
 
-  /// Whether the program registered this sampler as a 2D texture reader. A caller that can only
-  /// describe a 2D read refuses the others instead of spelling their type.
+  /// Whether the program registered this sampler as a 2D texture. A caller that can only describe a
+  /// 2D read refuses the others instead of spelling their type.
   bool is2DSampler(SamplerHandle handle) const;
 
   /// Registers a texture as one of this stage's samplers and returns its handle. A processor that
@@ -278,19 +279,19 @@ class ShaderCtx {
     return Value<Tag>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(source), spelling));
   }
 
-  /// The reader a sampler's registered type calls for. A blend that picks one operator body per
-  /// reader asks here instead of comparing an IR enum.
+  /// The kind of sampler a handle's registered type names. A blend that picks one operator body per
+  /// sampler kind asks here instead of comparing an IR enum.
   enum class SamplerKind { Texture2D, TextureRect, TextureExternal };
   SamplerKind samplerKind(SamplerHandle handle) const;
 
-  /// One sampler the stage declared, typed as the reader its texture format needs. The tag states
-  /// the reader, so a call site that samples a rect or an external texture says so in one place.
+  /// One sampler the stage declared, typed as its texture format needs. The tag states the sampler
+  /// type, so a call site that samples a rect or an external texture says so in one place.
   template <typename Tag>
   Value<Tag> sampler(size_t index) const {
     static_assert(TagTraits<Tag>::kType == SLType::Texture2DSampler ||
                       TagTraits<Tag>::kType == SLType::Texture2DRectSampler ||
                       TagTraits<Tag>::kType == SLType::TextureExternalSampler,
-                  "a sampler handle carries one of the three texture reader types");
+                  "a sampler handle carries one of the three texture sampler types");
     if (ir == nullptr) {
       return {};
     }
@@ -344,7 +345,7 @@ class ShaderCtx {
   /// definition lives in the .cpp because the builder's own type is only complete there.
   ValueID samplerValueOf(SamplerHandle handle) const;
 
-  /// Whether the stage registered a value for this sampler handle, whatever its reader type.
+  /// Whether the stage registered a value for this sampler handle, whatever its sampler type.
   bool hasSampler(SamplerHandle handle) const {
     return samplerValueOf(handle) != INVALID_VALUE_ID;
   }

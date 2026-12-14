@@ -150,8 +150,8 @@ Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
     ir->ReportMissing("sampler value");
     return {};
   }
-  // A sampler is registered under the type its texture format needs, so a reader that assumes the
-  // 2D reader rejects the rect and external ones instead of sampling them through the wrong type.
+  // A sampler is registered under the type its texture format needs, so a caller that assumes a
+  // 2D sampler rejects the rect and external ones instead of sampling them through the wrong type.
   if (ir->IR().values[id].type != SLType::Texture2DSampler) {
     ir->MarkFailed("the sampler is not a 2D texture sampler");
     return {};
