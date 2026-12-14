@@ -19,6 +19,7 @@
 #include "GLSLSmoothRRectGeometryProcessor.h"
 #include <utility>
 #include "core/utils/Log.h"
+#include "core/utils/MathExtra.h"
 #include "gpu/ShaderBuilder.h"
 #include "gpu/glsl/GLSLSmoothCorner.h"
 
@@ -418,7 +419,7 @@ void GLSLSmoothRRectGeometryProcessor::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppend("if (rx > 0.0) {");
     fragBuilder->codeAppend("highp float ry = dot(inCorner, yRadii);");
     fragBuilder->codeAppend("highp vec2 q = vec2(dot(inCorner, dx), dot(inCorner, dy));");
-    fragBuilder->codeAppend("bool isCircle = abs(rx - ry) <= 1.0 / 4096.0;");
+    fragBuilder->codeAppendf("bool isCircle = abs(rx - ry) <= %.9g;", FLOAT_NEARLY_ZERO);
     fragBuilder->codeAppendf(
         "highp vec3 distNormal = isCircle ? %s(q, rx, coeffs, arcCoeffs) : "
         "%s(q, vec2(rx, ry), coeffs, arcCoeffs);",
@@ -448,7 +449,7 @@ void GLSLSmoothRRectGeometryProcessor::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppend("if (rx > 0.0) {");
     fragBuilder->codeAppend("highp float ry = dot(inCorner, yRadii);");
     fragBuilder->codeAppend("highp vec2 q = vec2(dot(inCorner, dx), dot(inCorner, dy));");
-    fragBuilder->codeAppend("bool isCircle = abs(rx - ry) <= 1.0 / 4096.0;");
+    fragBuilder->codeAppendf("bool isCircle = abs(rx - ry) <= %.9g;", FLOAT_NEARLY_ZERO);
     fragBuilder->codeAppendf(
         "dist = isCircle ? %s(q, rx, coeffs, arcCoeffs) : %s(q, vec2(rx, ry), coeffs, arcCoeffs);",
         circleCornerFunc.c_str(), ellipseCornerFunc.c_str());
