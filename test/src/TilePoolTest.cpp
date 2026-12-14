@@ -51,6 +51,22 @@ static size_t CountLevelTiles(const TilePool* pool, float currentScale) {
   return count;
 }
 
+// Counts the tiles of a scale a task rasterized, which is fewer than the pool lists while a budget
+// is still cutting the frame.
+static size_t CountDrawnTilesAtScale(const TilePool* pool, float rasterScale) {
+  size_t count = 0;
+  for (auto& key : pool->keys()) {
+    if (key.rasterScale != rasterScale) {
+      continue;
+    }
+    auto tile = pool->find(key);
+    if (tile != nullptr && tile->drawn) {
+      count++;
+    }
+  }
+  return count;
+}
+
 TGFX_TEST(TilePoolTest, LevelForZoomScale) {
   struct Sample {
     float zoomScale;
@@ -1260,6 +1276,96 @@ TGFX_TEST(TilePoolTest, FallbackLevelCountFollowsTheBudget) {
   // as it goes instead of keeping a fallback.
   EXPECT_EQ(ComputeTreeLevelCount(8192, 1764, 6724), 0);
   EXPECT_EQ(ComputeTreeLevelCount(100, 120, 10), 0);
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 1024, 1024);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->render(surface.get());
+
+  // A budget far below one tile expires as soon as the frame drew a block of cells, so the blocks
+  // that follow are left to the frames after it.
+  displayList->setTileTimeBudget(1e-6f);
+  displayList->setZoomScale(0.7f);
+  // A moving viewport only prepares the fallback levels; the grid is rasterized once it stops.
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  EXPECT_TRUE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      auto scale = displayList->zoomScale();
+                      EXPECT_GT(CountTilesAtScale(pool, scale), 0u);
+                      EXPECT_LT(CountDrawnTilesAtScale(pool, scale),
+                                CountTilesAtScale(pool, scale)));
+
+  // The frames that follow finish what the cut one left.
+  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  EXPECT_FALSE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(auto filledPool = displayList->tilePool.get();
+                      auto filledScale = displayList->zoomScale();
+                      EXPECT_EQ(CountDrawnTilesAtScale(filledPool, filledScale),
+                                CountTilesAtScale(filledPool, filledScale)));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+
+  // No limit keeps every level the pool can hold, and a scale below one is no limit either.
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
+  displayList->setMinFallbackScale(-1.0f);
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 0.0f);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
+
+  // The scale is stored at the zoom precision, so it reads back the value it was given.
+  displayList->setMinFallbackScale(1.0f / 8.0f);
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 1.0f / 8.0f);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), 3));
+
+  // A zoom whose own level sits at the limit keeps the one level it is on.
+  displayList->setZoomScale(1.0f / 8.0f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->fallbackLevelCount(), 1));
+
+  // A zoom coarser than the limit reaches no level at all, so the frame rasterizes its cells as it
+  // goes instead of keeping a fallback, and no tile of a coarser level is kept.
+  displayList->setZoomScale(1.0f / 32.0f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->fallbackLevelCount(), 0));
+  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      auto scale = displayList->zoomScale();
+                      for (auto& key : pool->keys()) {
+                        int level = 0;
+                        if (key.rasterScale != scale && IsTileLevelScale(key.rasterScale, &level)) {
+                          EXPECT_LE(level, 3);
+                        }
+                      });
 }
 
 }  // namespace tgfx
