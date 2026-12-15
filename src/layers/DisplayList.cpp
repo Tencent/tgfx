@@ -1501,7 +1501,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   } else {
     dirtyGrids.reserve(missingGrids.size());
     std::vector<std::pair<int, int>> fallbackGrids = {};
-    fallbackGrids = std::move(pendingGrids);
     for (auto& grid : missingGrids) {
       if (!useFallback || (!viewportChanged && refineBudget > 0)) {
         if (useFallback) {
@@ -1595,6 +1594,12 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         AppendCellFallbackTasks(&coverages, fallbackScales, tilePool.get(), zoomScale, grid.first,
                                 grid.second, _tileSize, renderRect, &screenTasks, skippedRects);
       }
+    }
+    // A pending cell has its exact tile queued for this frame, so it only needs something to show
+    // until that tile lands; neither pass rasterizes a fallback level for it.
+    for (auto& grid : pendingGrids) {
+      AppendCellFallbackTasks(&coverages, fallbackScales, tilePool.get(), zoomScale, grid.first,
+                              grid.second, _tileSize, renderRect, &screenTasks, skippedRects);
     }
     // Every viewport cell has its exact tile, so the screen is sharp and the budget can top up the
     // coarser fallback levels. A zoom-in remaps them onto the coarser levels of the next frame;
