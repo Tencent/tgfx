@@ -275,7 +275,12 @@ void ProgramInfo::logUniformUploadFailure(Program* program, const UniformData* v
          describeUnwrittenMembers(unwritten).c_str());
   }
 #else
-  (void)program;
+  // A release build keeps one line per program: the draw is skipped from here on and a failed
+  // program is never retried, so the reason has to survive the build configuration. The detailed
+  // member list stays in debug.
+  if (program != nullptr && program->reportUniformUploadFailure()) {
+    LOGE("ProgramInfo: the uniform upload failed; the draw is skipped");
+  }
   (void)vertexUniformData;
   (void)fragmentUniformData;
 #endif
@@ -425,6 +430,9 @@ std::shared_ptr<Program> ProgramInfo::getProgram() {
       // program is cached: a name that does not resolve fails here instead of silently dropping
       // values on every draw.
       if (!validateUniformUpload(program.get())) {
+        LOGE(
+            "ProgramInfo::getProgram() the uniform upload validation failed; the program is not "
+            "cached");
         globalCache->markProgramFailed(programKey);
         return nullptr;
       }

@@ -592,8 +592,9 @@ class ShaderCtx {
   /// A child's own coordinate slice, or null when the child or the index is out of range.
   const CoordValue* ChildCoords(size_t childIndex, size_t* count) const;
 
-  /// A child's own sampler slice, or null when the child or the index is out of range.
-  const SamplerHandle* ChildSamplers(size_t childIndex, size_t* count) const;
+  /// A child's own sampler handle at `samplerIndex`, or an invalid handle when the child or the
+  /// index is out of range.
+  SamplerHandle childSampler(size_t childIndex, size_t samplerIndex) const;
 
   /// The raw facts the accessors read. They are private because a processor reads a coordinate, not
   /// a value id: the stage's argument struct fills them in place and no processor writes them.

@@ -171,7 +171,12 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
     return false;
   }
 
-  configureVertexDescriptor(metalDescriptor, descriptor);
+  if (!configureVertexDescriptor(metalDescriptor, descriptor)) {
+    [metalDescriptor.vertexFunction release];
+    [metalDescriptor.fragmentFunction release];
+    [metalDescriptor release];
+    return false;
+  }
 
   // Apply multisample settings
   if (descriptor.multisample.count > 1) {
@@ -206,10 +211,10 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
   return true;
 }
 
-void MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor* metalDescriptor,
+bool MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor* metalDescriptor,
                                                     const RenderPipelineDescriptor& descriptor) {
   if (descriptor.vertex.bufferLayouts.empty()) {
-    return;
+    return true;
   }
   DEBUG_ASSERT(descriptor.vertex.bufferLayouts.size() <= VertexBufferIndexStart);
   MTLVertexDescriptor* vertexDescriptor = [[MTLVertexDescriptor alloc] init];
@@ -242,6 +247,13 @@ void MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor*
         vertexDescriptor.attributes[attributeSlot].format = ToMTLVertexFormat(attribute.format());
         vertexDescriptor.attributes[attributeSlot].offset = currentOffset;
         vertexDescriptor.attributes[attributeSlot].bufferIndex = metalBufferIndex;
+      } else {
+        // The other backends let the driver reject an out-of-range slot; Metal would drop the
+        // attribute and render wrong pixels without a word.
+        LOGE("MetalRenderPipeline: the attribute slot %u exceeds the %u Metal vertex attributes",
+             static_cast<unsigned>(attributeSlot), MaxVertexAttributes);
+        [vertexDescriptor release];
+        return false;
       }
       currentOffset += attribute.size();
       globalAttributeIndex++;
@@ -250,6 +262,7 @@ void MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor*
 
   metalDescriptor.vertexDescriptor = vertexDescriptor;
   [vertexDescriptor release];
+  return true;
 }
 
 void MetalRenderPipeline::configureColorAttachments(MTLRenderPipelineDescriptor* metalDescriptor,

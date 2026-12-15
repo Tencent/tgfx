@@ -1567,6 +1567,13 @@ struct SPIRVPayloadEmitter {
     } else if (MatrixDimension(leftType) != 0 && data.op == IRBinaryOp::Mul &&
                rightType == SLType::Float) {
       opcode = spirv::kOpMatrixTimesScalar;
+    } else if (data.op == IRBinaryOp::Mul && leftType == SLType::Float &&
+               MatrixDimension(rightType) != 0) {
+      // scalar * matrix: SPIR-V spells the product matrix times scalar, so the operands swap. The
+      // IR allows the form the text languages print, so the builder lowers it instead of failing.
+      opcode = spirv::kOpMatrixTimesScalar;
+      leftOperand = right;
+      rightOperand = left;
     } else if (MatrixDimension(leftType) != 0 && IsFloatVectorType(rightType)) {
       // mat * vec: the vector's width has to be the matrix's dimension.
       if (data.op != IRBinaryOp::Mul) {

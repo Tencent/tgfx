@@ -69,6 +69,11 @@ bool AppendValue(const ProgramIR& program, const ValueNames& names, const Staged
 /// The declared name of a resource, a local or a staged expression.
 bool AppendName(const ProgramIR& program, const ValueNames& names, ValueID value, std::string* out,
                 std::string* error) {
+  // The sampler argument, the texture read and the index payload reach the name directly, so the
+  // bound check lives here: every path that spells a value by name goes through it.
+  if (value == INVALID_VALUE_ID || value >= program.values.size()) {
+    return Fail(error, "the value has an invalid id");
+  }
   const auto& irValue = program.values[value];
   if (value < names.size() && !names[value].empty()) {
     out->append(names[value]);

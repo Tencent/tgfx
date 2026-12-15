@@ -634,14 +634,13 @@ ShaderVar ProgramBuilder::samplerVariable(SamplerHandle handle) const {
   return ShaderVar(Uniform(slot.name, slot.format));
 }
 
-const SamplerHandle* ProgramBuilder::samplerSlice(const Processor* processor, size_t* count) const {
-  *count = 0;
+SamplerHandle ProgramBuilder::samplerAt(const Processor* processor, size_t index) const {
   const auto iter = samplerSpans.find(processor);
-  if (iter == samplerSpans.end()) {
-    return nullptr;
+  if (iter == samplerSpans.end() || index >= iter->second.count) {
+    return {};
   }
-  *count = iter->second.count;
-  return samplerHandles.data() + iter->second.begin;
+  const auto slot = iter->second.begin + index;
+  return slot < samplerHandles.size() ? samplerHandles[slot] : SamplerHandle();
 }
 
 void ProgramBuilder::enterProcessorScope(const Processor* processor) {

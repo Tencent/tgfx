@@ -170,6 +170,7 @@ bool Context::flushAndSubmit(bool syncCpu) {
 }
 
 void Context::onDeviceLost() {
+  ASSERT_OWNER_THREAD;
   // The programs own pipelines on the device that is gone; the drawing batches, proxy uploads,
   // atlases and resource cache own the rest. Drop the owners that reference GPU objects before the
   // resource cache so nothing keeps a lost-device object alive.

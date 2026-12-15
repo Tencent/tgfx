@@ -134,7 +134,16 @@ Context* Device::lockContext() {
       // context flush directly under the lock.
       const bool contextCurrent = onLockContext();
       if (contextCurrent || canFlushLostCleanupWithoutContext()) {
+        // The cleanup walks the context's caches, so it runs under the context's single owner the
+        // same way the frame's own unlock() point does.
+        const bool hasContext = context != nullptr;
+        if (hasContext) {
+          SINGLE_OWNER_ACQUIRE(*context->singleOwner);
+        }
         flushLostCleanupLocked();
+        if (hasContext) {
+          SINGLE_OWNER_RELEASE(*context->singleOwner);
+        }
       }
       if (contextCurrent) {
         onUnlockContext();

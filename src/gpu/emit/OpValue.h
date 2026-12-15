@@ -175,6 +175,10 @@ class Value {
   template <typename ResultTag, size_t N>
   Value<ResultTag> Select(const char (&spelling)[N]) const {
     static_assert(N >= 2 && N <= 5, "a swizzle spelling selects one to four of x y z w r g b a");
+    // The spelling carries its terminating NUL, so N - 1 is the component count. A mask narrower
+    // or wider than the result tag is a type error, not a failure the builder reports at run time.
+    static_assert(N - 1 == SLTypeComponentCount(TagTraits<ResultTag>::kType),
+                  "the swizzle spelling and the result tag select a different component count");
     if (builder_ == nullptr) {
       return Value<ResultTag>();
     }

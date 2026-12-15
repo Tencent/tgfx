@@ -100,9 +100,11 @@ class ProgramBuilder {
     size_t count = 0;
   };
 
-  /// The handles one processor owns, or null when it declared none. A child asks here instead of
-  /// accumulating its siblings' counts.
-  const SamplerHandle* samplerSlice(const Processor* processor, size_t* count) const;
+  /// The handle at `index` of the processor's slice, or an invalid handle when it declared none or
+  /// the index is out of range. A child asks here instead of accumulating its siblings' counts. The
+  /// lookup reads the vector by index, so a later makeSampler() that grows it can never leave a
+  /// caller holding a stale pointer into it.
+  SamplerHandle samplerAt(const Processor* processor, size_t index) const;
 
   /// The sampler's variable, IR value and read swizzle, by handle. An invalid handle answers with
   /// an empty result: a handle minted for a zero-length span would otherwise index the slot table

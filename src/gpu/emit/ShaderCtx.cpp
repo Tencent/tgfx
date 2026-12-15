@@ -403,12 +403,7 @@ SamplerHandle ShaderCtx::samplerHandle(size_t index) const {
   if (programBuilder == nullptr || rawOwner == nullptr) {
     return {};
   }
-  size_t count = 0;
-  const auto* slice = programBuilder->samplerSlice(rawOwner, &count);
-  if (slice == nullptr || index >= count) {
-    return {};
-  }
-  return slice[index];
+  return programBuilder->samplerAt(rawOwner, index);
 }
 
 const CoordValue* ShaderCtx::ChildCoords(size_t childIndex, size_t* count) const {
@@ -422,15 +417,14 @@ const CoordValue* ShaderCtx::ChildCoords(size_t childIndex, size_t* count) const
   return childCoords.data();
 }
 
-const SamplerHandle* ShaderCtx::ChildSamplers(size_t childIndex, size_t* count) const {
-  *count = 0;
+SamplerHandle ShaderCtx::childSampler(size_t childIndex, size_t samplerIndex) const {
   if (programBuilder == nullptr || rawOwner == nullptr ||
       childIndex >= rawOwner->numChildProcessors()) {
-    return nullptr;
+    return {};
   }
   // The run was recorded when the child registered its samplers, so the lookup is a map access
   // instead of a subtree walk that has to agree with the registration order.
-  return programBuilder->samplerSlice(rawOwner->childProcessor(childIndex), count);
+  return programBuilder->samplerAt(rawOwner->childProcessor(childIndex), samplerIndex);
 }
 
 Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const {
@@ -462,12 +456,7 @@ Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordInde
 }
 
 SamplerHandle ShaderCtx::childSamplerHandle(size_t childIndex, size_t samplerIndex) const {
-  size_t count = 0;
-  const auto* samplers = ChildSamplers(childIndex, &count);
-  if (samplers == nullptr || samplerIndex >= count) {
-    return {};
-  }
-  return samplers[samplerIndex];
+  return childSampler(childIndex, samplerIndex);
 }
 
 void ShaderCtx::publishStrictSubset(Value<Float4> subset) {
