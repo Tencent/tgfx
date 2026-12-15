@@ -1389,6 +1389,38 @@ MaskData Layer::getMaskData(const DrawArgs& args, float scale,
   return {{}, MaskFilter::MakeShader(shader, inverted)};
 }
 
+// Maps the world rects a style source is recorded for into the layer's local coordinates. The
+// bounding rect keeps an enlarged recording from allocating a texture larger than the area it is
+// drawn into; the styles' own reach is kept so a style sampling outside the rect still finds its
+// content.
+static Rect ComputeStyleSourceClip(const Matrix3D& localToWorld, const DrawArgs& args,
+                                   const std::vector<std::shared_ptr<LayerStyle>>& styles) {
+  if (args.renderRects == nullptr || args.renderRects->empty()) {
+    return Rect::MakeEmpty();
+  }
+  Matrix3D worldToLocal = {};
+  if (!localToWorld.invert(&worldToLocal)) {
+    return Rect::MakeEmpty();
+  }
+  auto bounds = Rect::MakeEmpty();
+  for (const auto& worldRect : *args.renderRects) {
+    bounds.join(worldToLocal.mapRect(worldRect));
+  }
+  float outset = 0.0f;
+  for (const auto& style : styles) {
+    if (style == nullptr) {
+      continue;
+    }
+    auto styleBounds = style->filterBounds(Rect::MakeEmpty(), 1.0f);
+    outset = std::max(
+        {outset, -styleBounds.left, -styleBounds.top, styleBounds.right, styleBounds.bottom});
+  }
+  if (outset > 0.0f) {
+    bounds.outset(outset, outset);
+  }
+  return bounds;
+}
+
 std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArgs& args,
                                                                    float contentScale,
                                                                    bool* contourMatchesContent) {
@@ -1398,6 +1430,10 @@ std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArg
   bool allMatch = true;
   OpaqueContext opaqueContext;
   auto* contourCanvas = opaqueContext.beginRecording();
+  auto clipBounds = ComputeStyleSourceClip(getGlobalMatrix(), args, _layerStyles);
+  if (!clipBounds.isEmpty()) {
+    contourCanvas->clipRect(clipBounds, false);
+  }
   contourCanvas->scale(contentScale, contentScale);
   auto contourArgs = args;
   DetachFragmentSequenceCache(&contourArgs);
@@ -2013,6 +2049,7 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   }
   // Layer style source content is an intermediate artifact — skip background capture / consume.
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
+  auto sourceClipBounds = ComputeStyleSourceClip(getGlobalMatrix(), drawArgs, _layerStyles);
 
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
@@ -2047,6 +2084,9 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     if (needContent[i] && bucketUsable) {
       OpaqueContext opaqueContext;
       auto* contourCanvas = opaqueContext.beginRecording();
+      if (!sourceClipBounds.isEmpty()) {
+        contourCanvas->clipRect(sourceClipBounds, false);
+      }
       contourCanvas->scale(contentScale, contentScale);
       drawContents(drawArgs, contourCanvas, 1.0f);
       auto picture = opaqueContext.finishRecordingAsPicture();
