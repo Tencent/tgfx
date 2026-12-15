@@ -88,16 +88,18 @@ TEST(ExprPrinterTest, EmitsTheKernelSlotsAsNamedArguments) {
   }
   const auto offset = builder.CreateConstant(2.0f);
   kernelSlotValues.push_back(offset);
+  // The slot count follows the offset: the weight function guards its slot branches with it.
+  kernelSlotValues.push_back(builder.CreateIntConstant(6));
   const auto result = builder.CreateCall(OperatorID::KernelWeight, kernelSlotValues);
 
   std::string expression = {};
   std::string error = {};
   ASSERT_TRUE(AppendAnchoredExpression(builder, result, &expression, &error)) << error;
-  EXPECT_EQ(
-      expression,
-      "tgfxKernelWeight(kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
-      "kernelSlot5, kernelSlot6, kernelSlot7, kernelSlot8, kernelSlot9, kernelSlot10, "
-      "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16, 2.0)");
+  EXPECT_EQ(expression,
+            "tgfxKernelWeight(kernelSlot0, kernelSlot1, kernelSlot2, kernelSlot3, kernelSlot4, "
+            "kernelSlot5, kernelSlot6, kernelSlot7, kernelSlot8, kernelSlot9, kernelSlot10, "
+            "kernelSlot11, kernelSlot12, kernelSlot13, kernelSlot14, kernelSlot15, kernelSlot16, "
+            "2.0, 6)");
 }
 
 TEST(ExprPrinterTest, PrintsAMatrixConstructInIrOrderForEveryLanguage) {

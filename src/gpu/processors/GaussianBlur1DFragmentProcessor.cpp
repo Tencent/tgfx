@@ -70,27 +70,36 @@ void GaussianBlur1DFragmentProcessor::computeKernel(float sigma) {
   kernelRadius = ComputeHalfKernel(sigma, kernel.data(), MAX_KERNEL_RADIUS);
 }
 
+int GaussianBlur1DFragmentProcessor::kernelSlotCount() const {
+  // The slots the tap range can reach, the count main's AppendKernelWeight emitted.
+  const int maxOffset = std::min(2 * maxSigma, MAX_KERNEL_RADIUS);
+  return std::min(maxOffset / 4 + 1, KERNEL_VEC4_COUNT);
+}
+
 void GaussianBlur1DFragmentProcessor::onComputeProcessorKey(BytesKey* key) const {
-  key->write(maxSigma);
+  key->write(kernelSlotCount());
 }
 
 namespace {
 
-// The vec4 slots tgfxKernelWeight declares: every parameter but the trailing offset. The loop
-// below spells one slot per parameter, so the caller's table and these spellings must agree.
+// The vec4 slots tgfxKernelWeight declares: every parameter but the trailing offset and slot
+// count. The loop below spells one slot per parameter, so the caller's table and these spellings
+// must agree.
 constexpr size_t TapKernelSlotCount = 17;
 
 static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
               "the blur kernel table and tgfxKernelWeight must carry the same vec4 slot count");
 
 // The kernel weight one tap reads: tgfxKernelWeight takes one vec4 slot per parameter, so the
-// array the table declares is spelled out here and nowhere else.
+// array the table declares is spelled out here and nowhere else. The slot count bounds the
+// comparison chain; main emitted only that many branches per tap.
 Value<Float1> EmitKernelWeight(const ShaderCtx& ctx,
                                const std::array<Value<Float4>, TapKernelSlotCount>& slots,
-                               Value<Float1> offset) {
+                               Value<Float1> offset, int slotCount) {
   return KernelWeightOp::Emit(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
                               slots[6], slots[7], slots[8], slots[9], slots[10], slots[11],
-                              slots[12], slots[13], slots[14], slots[15], slots[16], offset);
+                              slots[12], slots[13], slots[14], slots[15], slots[16], offset,
+                              slotCount);
 }
 }  // namespace
 
@@ -153,7 +162,7 @@ Value<Float4> GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     const auto tapCoord = baseCoord + p.tapStep * offset;
     // The child evaluates once, at the tap coordinate; its own sampling applies per tap.
     const auto texel = emitChildAt(0, ctx, tapCoord);
-    const auto weight = EmitKernelWeight(ctx, p.kernelSlot, offset);
+    const auto weight = EmitKernelWeight(ctx, p.kernelSlot, offset, kernelSlotCount());
     sum.assign(sum.read() + texel * weight);
   });
   return sum.read();

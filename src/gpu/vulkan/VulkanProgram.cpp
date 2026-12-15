@@ -45,44 +45,46 @@ struct OperatorModuleStore {
   std::vector<const char*> missing = {};
 };
 
+OperatorModuleStore CollectOperatorModules() {
+  OperatorModuleStore result = {};
+  std::vector<OperatorArtifact> artifacts = {};
+  const auto& bundle = ShaderLibraryBundle::Get();
+  for (size_t index = 0; index < OperatorCount(); ++index) {
+    const auto* desc = OperatorAt(index);
+    if (desc == nullptr || desc->glslSymbol == nullptr) {
+      continue;
+    }
+    const auto module = bundle.findOperatorModule(desc->id);
+    if (module.data == nullptr || module.size % sizeof(uint32_t) != 0) {
+      result.missing.push_back(desc->debugName);
+      continue;
+    }
+    // The loader already refused a bundle whose modules are not word aligned, and the embedded
+    // array is alignas(4), so the module is read in place as the linker's word form.
+    DEBUG_ASSERT(reinterpret_cast<uintptr_t>(module.data) % sizeof(uint32_t) == 0);
+    OperatorArtifact artifact = {};
+    artifact.id = desc->id;
+    artifact.spirv = reinterpret_cast<const uint32_t*>(module.data);
+    artifact.spirvCount = module.size / sizeof(uint32_t);
+    artifacts.push_back(std::move(artifact));
+  }
+  result.bundle = OperatorBundle(std::move(artifacts));
+  if (!result.missing.empty()) {
+    std::string names = {};
+    for (const auto* name : result.missing) {
+      if (!names.empty()) {
+        names += ", ";
+      }
+      names += name != nullptr ? name : "?";
+    }
+    LOGE("VulkanProgram: %zu operators carry no SPIR-V module and cannot be linked: %s",
+         result.missing.size(), names.c_str());
+  }
+  return result;
+}
+
 const OperatorModuleStore& OperatorModules() {
-  static const OperatorModuleStore store = []() {
-    OperatorModuleStore result = {};
-    std::vector<OperatorArtifact> artifacts = {};
-    const auto& bundle = ShaderLibraryBundle::Get();
-    for (size_t index = 0; index < OperatorCount(); ++index) {
-      const auto* desc = OperatorAt(index);
-      if (desc == nullptr || desc->glslSymbol == nullptr) {
-        continue;
-      }
-      const auto module = bundle.findOperatorModule(desc->id);
-      if (module.data == nullptr || module.size % sizeof(uint32_t) != 0) {
-        result.missing.push_back(desc->debugName);
-        continue;
-      }
-      // The loader already refused a bundle whose modules are not word aligned, and the embedded
-      // array is alignas(4), so the module is read in place as the linker's word form.
-      DEBUG_ASSERT(reinterpret_cast<uintptr_t>(module.data) % sizeof(uint32_t) == 0);
-      OperatorArtifact artifact = {};
-      artifact.id = desc->id;
-      artifact.spirv = reinterpret_cast<const uint32_t*>(module.data);
-      artifact.spirvCount = module.size / sizeof(uint32_t);
-      artifacts.push_back(std::move(artifact));
-    }
-    result.bundle = OperatorBundle(std::move(artifacts));
-    if (!result.missing.empty()) {
-      std::string names = {};
-      for (const auto* name : result.missing) {
-        if (!names.empty()) {
-          names += ", ";
-        }
-        names += name != nullptr ? name : "?";
-      }
-      LOGE("VulkanProgram: %zu operators carry no SPIR-V module and cannot be linked: %s",
-           result.missing.size(), names.c_str());
-    }
-    return result;
-  }();
+  static const OperatorModuleStore store = CollectOperatorModules();
   return store;
 }
 

@@ -528,6 +528,17 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   return ValueAccess::Id(output);
 }
 
+ValueID ProgramBuilder::resolveChainValue(ValueID chainTail, ValueID fallback) {
+  if (chainTail != INVALID_VALUE_ID) {
+    return chainTail;
+  }
+  if (fallback != INVALID_VALUE_ID) {
+    return fallback;
+  }
+  const auto one = programIRBuilder().CreateConstant(1.0f);
+  return programIRBuilder().CreateConstruct(SLType::Float4, {one, one, one, one});
+}
+
 void ProgramBuilder::emitAndInstallXferProc() {
   auto xferProcessor = programInfo->getXferProcessor();
   ProcessorGuard processorGuard(this, xferProcessor);
@@ -541,20 +552,8 @@ void ProgramBuilder::emitAndInstallXferProc() {
   // The id protocol: the chain tails come from the registry, not from a name search. A chain
   // that never emitted (a GP-only program) reads the literal constants, matching the text
   // route's defaults.
-  auto chainValue = [&](ValueID chainTail, ValueID fallback) -> ValueID {
-    if (chainTail != INVALID_VALUE_ID) {
-      return chainTail;
-    }
-    if (fallback != INVALID_VALUE_ID) {
-      return fallback;
-    }
-    const auto one = programIRBuilder().CreateConstant(1.0f);
-    return programIRBuilder().CreateConstruct(SLType::Float4, {one, one, one, one});
-  };
-  const auto inputColorValue = chainValue(colorChainValue, geoColorValue);
-  const auto inputCoverageValue =
-      chainValue(coverageChainValue,
-                 geoCoverageValue != INVALID_VALUE_ID ? geoCoverageValue : INVALID_VALUE_ID);
+  const auto inputColorValue = resolveChainValue(colorChainValue, geoColorValue);
+  const auto inputCoverageValue = resolveChainValue(coverageChainValue, geoCoverageValue);
   ShaderCtx ctx = {};
   ctx.ir = &programIRBuilder();
   ctx.programBuilder = this;

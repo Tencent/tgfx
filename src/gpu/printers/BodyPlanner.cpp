@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "BodyPlanner.h"
-#include <functional>
 #include <map>
 #include <set>
 #include "gpu/ShaderBindingContract.h"
@@ -69,6 +68,40 @@ struct StagedCollector {
     }
     if (staged[value] != 0) {
       order->push_back(value);
+    }
+  }
+};
+
+/// Collects the locals the statements read without a declaration in this body, in first-visit
+/// order: a value is visited once, and only locals join. The explicit struct replaces a recursive
+/// lambda, so the walk carries no type erasure.
+struct NameReach {
+  const ProgramIR& program;
+  std::vector<ValueID>& order;
+  std::vector<uint8_t>& listed;
+  std::vector<uint8_t>& seen;
+
+  void List(ValueID value) {
+    if (value == INVALID_VALUE_ID || value >= program.values.size() || listed[value] != 0) {
+      return;
+    }
+    listed[value] = 1;
+    order.push_back(value);
+  }
+
+  void Visit(ValueID value) {
+    if (value == INVALID_VALUE_ID || value >= program.values.size() || seen[value] != 0) {
+      return;
+    }
+    seen[value] = 1;
+    const auto& irValue = program.values[value];
+    if (irValue.kind == IRValueKind::Local) {
+      List(value);
+    }
+    if (irValue.definingExpr != INVALID_EXPR_ID && irValue.definingExpr < program.exprs.size()) {
+      for (const auto arg : ExprArgs(program, program.exprs[irValue.definingExpr])) {
+        Visit(arg);
+      }
     }
   }
 };
@@ -264,19 +297,14 @@ ValueNames BodyPlanner::AssignNames(const ProgramIR& program, const TextDialect&
   ReserveFixedNames(program, dialect, stage, &names, &reserved);
   std::vector<ValueID> order = {};
   std::vector<uint8_t> listed(program.values.size(), 0);
-  auto list = [&](ValueID value) {
-    if (value == INVALID_VALUE_ID || value >= program.values.size() || listed[value] != 0) {
-      return;
-    }
-    listed[value] = 1;
-    order.push_back(value);
-  };
+  std::vector<uint8_t> seen(program.values.size(), 0);
+  NameReach reach = {program, order, listed, seen};
   // The declarations come first, in the order the items declare them: they decide the numbering.
   for (const auto& item : items) {
     if (item.kind == BodyItemKind::LoopBegin) {
-      list(item.statement.loopCounter);
+      reach.List(item.statement.loopCounter);
     } else if (item.declared != INVALID_VALUE_ID) {
-      list(item.declared);
+      reach.List(item.declared);
     }
   }
   // A local a statement reads by name without declaring it in this body still needs a spelling:
@@ -284,30 +312,14 @@ ValueNames BodyPlanner::AssignNames(const ProgramIR& program, const TextDialect&
   // reaches every operand of every expression the statements read, because the printer spells a
   // local operand through its name. Only locals join: an expression that expands in place never
   // does, so it takes no name.
-  std::vector<uint8_t> seen(program.values.size(), 0);
-  std::function<void(ValueID)> reach = [&](ValueID value) {
-    if (value == INVALID_VALUE_ID || value >= program.values.size() || seen[value] != 0) {
-      return;
-    }
-    seen[value] = 1;
-    if (program.values[value].kind == IRValueKind::Local) {
-      list(value);
-    }
-    const auto& irValue = program.values[value];
-    if (irValue.definingExpr != INVALID_EXPR_ID && irValue.definingExpr < program.exprs.size()) {
-      for (const auto arg : ExprArgs(program, program.exprs[irValue.definingExpr])) {
-        reach(arg);
-      }
-    }
-  };
   for (const auto& item : items) {
     const auto& statement = item.statement;
-    reach(statement.dst.base);
-    reach(statement.src);
-    reach(statement.loopInit);
-    reach(statement.loopBound);
-    reach(statement.loopStep);
-    reach(statement.loopCounter);
+    reach.Visit(statement.dst.base);
+    reach.Visit(statement.src);
+    reach.Visit(statement.loopInit);
+    reach.Visit(statement.loopBound);
+    reach.Visit(statement.loopStep);
+    reach.Visit(statement.loopCounter);
   }
   // A debug name survives only when exactly one declared value carries it and nothing fixed owns
   // it. Two emitters that named a value alike therefore both move to generated names.

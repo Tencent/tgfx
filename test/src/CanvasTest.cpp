@@ -32,6 +32,7 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/RenderContext.h"
+#include "gpu/UniformData.h"
 #include "gpu/ops/RRectDrawOp.h"
 #include "gpu/ops/RectDrawOp.h"
 #include "gpu/ops/ShapeDrawOp.h"
@@ -3407,22 +3408,14 @@ void SetUniformMapFailure(bool fail) {
 }
 
 void SetUniformWriteFailure(bool fail) {
-#if defined(_WIN32)
-  _putenv_s("TGFX_INJECT_UNIFORM_WRITE_FAILURE", fail ? "1" : "");
-#else
-  if (fail) {
-    setenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE", "1", 1);
-  } else {
-    unsetenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE");
-  }
-#endif
+  UniformData::SetInjectWriteFailureForTesting(fail);
 }
 }  // namespace
 
 /**
  * A failed uniform store must skip the draw instead of submitting it with unwritten uniforms.
- * The injection is a Debug-only environment variable read per store, so one process covers the
- * first program build, a cache hit, and the recovery without any API for tests to call.
+ * The injection is a Debug-only test seam, so one process covers the first program build, a cache
+ * hit, and the recovery.
  */
 TGFX_TEST(CanvasTest, UniformStoreFailureSkipsTheDraw) {
   ContextScope scope;

@@ -283,10 +283,10 @@ Value<Float4> TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   const YUVPlaneReader reader{&ctx};
   reader.Record(0, finalCoord, yuvBase, "r", "x");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    reader.Record(1, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "r", "y");
-    reader.Record(2, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "r", "z");
+    reader.Record(1, finalCoord, yuvBase, "r", "y");
+    reader.Record(2, finalCoord, yuvBase, "r", "z");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    reader.Record(1, ctx.clampToSubsets(texCoord, strictSubset, subset), yuvBase, "ra", "yz");
+    reader.Record(1, finalCoord, yuvBase, "ra", "yz");
   }
   const auto matrix = FYUVConversionParameters::declare(ctx).Mat3ColorConversion;
   if (alphaStart == Point::Zero()) {

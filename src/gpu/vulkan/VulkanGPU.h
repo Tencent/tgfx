@@ -235,6 +235,9 @@ class VulkanGPU : public GPU {
   bool pickPhysicalDevice();
   bool createDevice();
   bool createAllocator(uint32_t apiVersion);
+  /// Creates the device-wide placeholder texture and sampler ahead of any render pass recording,
+  /// so completing an unbound sampler descriptor never allocates GPU resources inside a pass.
+  void createPlaceholderResources();
 
   // Device handles (immutable after init; when adopted==true, caller owns device and instance)
   VkInstance vulkanInstance = VK_NULL_HANDLE;

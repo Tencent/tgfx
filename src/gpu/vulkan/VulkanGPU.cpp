@@ -140,6 +140,7 @@ std::unique_ptr<VulkanGPU> VulkanGPU::MakeFrom(VkInstance instance, VkPhysicalDe
   vkCreatePipelineCache(device, &cacheInfo, nullptr, &gpu->vulkanPipelineCache);
   gpu->caps = std::make_unique<VulkanCaps>(physicalDevice, gpu->_extensions);
   gpu->commandQueue = std::make_unique<VulkanCommandQueue>(gpu.get());
+  gpu->createPlaceholderResources();
   return gpu;
 }
 
@@ -176,6 +177,7 @@ bool VulkanGPU::initVulkan() {
   vkCreatePipelineCache(vulkanDevice, &cacheInfo, nullptr, &vulkanPipelineCache);
   caps = std::make_unique<VulkanCaps>(vulkanPhysicalDevice, _extensions);
   commandQueue = std::make_unique<VulkanCommandQueue>(this);
+  createPlaceholderResources();
   return true;
 }
 
@@ -444,23 +446,31 @@ std::shared_ptr<Sampler> VulkanGPU::createSampler(const SamplerDescriptor& descr
   return sampler;
 }
 
+void VulkanGPU::createPlaceholderResources() {
+  if (placeholderTexture != nullptr || placeholderSampler != nullptr) {
+    return;
+  }
+  TextureDescriptor textureDescriptor(1, 1, PixelFormat::RGBA_8888);
+  placeholderTexture = createTexture(textureDescriptor);
+  placeholderSampler =
+      createSampler(SamplerDescriptor(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
+                                      FilterMode::Linear, FilterMode::Linear, MipmapMode::None));
+  if (placeholderTexture == nullptr || placeholderSampler == nullptr) {
+    placeholderTexture = nullptr;
+    placeholderSampler = nullptr;
+    return;
+  }
+  // A declared-but-unbound sampler is not sampled by the shader that permits it. Keep the
+  // placeholder deterministic anyway, so an unexpected read resolves to transparent black instead
+  // of undefined image contents. The copy is queued at device creation: submit() flushes pending
+  // uploads ahead of the render command buffer that first reads it.
+  const uint8_t transparent[4] = {0, 0, 0, 0};
+  queue()->writeTexture(placeholderTexture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
+}
+
 std::pair<VkImageView, VkSampler> VulkanGPU::placeholderBindings() {
   if (placeholderTexture == nullptr || placeholderSampler == nullptr) {
-    TextureDescriptor textureDescriptor(1, 1, PixelFormat::RGBA_8888);
-    placeholderTexture = createTexture(textureDescriptor);
-    placeholderSampler =
-        createSampler(SamplerDescriptor(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
-                                        FilterMode::Linear, FilterMode::Linear, MipmapMode::None));
-    if (placeholderTexture == nullptr || placeholderSampler == nullptr) {
-      placeholderTexture = nullptr;
-      placeholderSampler = nullptr;
-      return {};
-    }
-    // A declared-but-unbound sampler is not sampled by the shader that permits it. Keep the
-    // placeholder deterministic anyway, so an unexpected read resolves to transparent black
-    // instead of undefined image contents.
-    const uint8_t transparent[4] = {0, 0, 0, 0};
-    queue()->writeTexture(placeholderTexture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
+    return {};
   }
   auto texture = std::static_pointer_cast<VulkanTexture>(placeholderTexture);
   auto sampler = std::static_pointer_cast<VulkanSampler>(placeholderSampler);

@@ -227,6 +227,10 @@ class ProgramBuilder {
 
   void emitAndInstallXferProc();
 
+  /// The chain tail the processor registry hands over, or the fallback when no chain emitted. A
+  /// missing fallback reads the literal constants the text route used.
+  ValueID resolveChainValue(ValueID chainTail, ValueID fallback);
+
   std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
                                                 const TextDialect& dialect) const;
 

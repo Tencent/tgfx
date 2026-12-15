@@ -33,6 +33,13 @@
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
+namespace {
+
+bool CatalogEntryNameLess(const CatalogEntry* left, const CatalogEntry* right) {
+  return left->name < right->name;
+}
+
+}  // namespace
 
 bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withGLSL,
                           bool withMSL, bool withWgsl, bool withHlsl, bool withSpirv,
@@ -50,9 +57,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   for (const auto& entry : entries) {
     sorted.push_back(&entry);
   }
-  std::sort(sorted.begin(), sorted.end(), [](const CatalogEntry* left, const CatalogEntry* right) {
-    return left->name < right->name;
-  });
+  std::sort(sorted.begin(), sorted.end(), CatalogEntryNameLess);
 
   if (!CollectOperatorSignatures(entries, signatures, error)) {
     return false;

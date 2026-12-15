@@ -70,6 +70,11 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
   GaussianBlur1DFragmentProcessor(PlacementPtr<FragmentProcessor> processor, float sigma,
                                   GaussianBlurDirection direction, float stepLength, int maxSigma);
 
+  /// The kernel slot count the tap range can reach. It is what the emitted kernel weight guards
+  /// and what the program key carries, so two maxSigma values that reach the same slot count share
+  /// one program.
+  int kernelSlotCount() const;
+
   // The direction in which the blur is applied.
   GaussianBlurDirection direction = GaussianBlurDirection::Horizontal;
   // The pixel offset between adjacent samples.

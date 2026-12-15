@@ -18,13 +18,19 @@
 
 #include "UniformData.h"
 #include <algorithm>
-#include <cstdlib>
+#include <atomic>
 #include <cstring>
 #include "core/utils/Log.h"
 #include "gpu/ir/ProgramIR.h"
 
 namespace tgfx {
 namespace {
+
+#if DEBUG
+// Test seam: set through SetInjectWriteFailureForTesting and loaded once per upload, so the
+// per-draw path never reads the environment.
+std::atomic<bool> gInjectWriteFailure = {false};
+#endif
 
 bool UnwrittenMemberLess(const UniformData::UnwrittenMember& left,
                          const UniformData::UnwrittenMember& right) {
@@ -72,10 +78,7 @@ void UniformData::setBuffer(void* buffer) {
   uploadError = false;
   failureDetail.clear();
 #if DEBUG
-  // Test seam: TGFX_INJECT_UNIFORM_WRITE_FAILURE turns every store of this upload into a recorded
-  // failure, so the draw-skip behavior can be exercised on a program that is otherwise valid. Read
-  // once per upload rather than once per store.
-  injectWriteFailure = std::getenv("TGFX_INJECT_UNIFORM_WRITE_FAILURE") != nullptr;
+  injectWriteFailure = gInjectWriteFailure.load();
 #endif
   for (auto& [baseName, fields] : byBaseName) {
     for (auto& field : fields) {
@@ -83,6 +86,12 @@ void UniformData::setBuffer(void* buffer) {
     }
   }
 }
+
+#if DEBUG
+void UniformData::SetInjectWriteFailureForTesting(bool enabled) {
+  gInjectWriteFailure.store(enabled);
+}
+#endif
 
 bool UniformData::hasUnwrittenMembers() const {
   for (const auto& [baseName, fields] : byBaseName) {

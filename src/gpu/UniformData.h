@@ -43,10 +43,9 @@ struct InterfaceIR;
  * Every name a processor writes must be spelled exactly as the IR registers it: one spelling per
  * name, so the declaration and the upload can never drift apart.
  *
- * Two debug-only environment variables inject failures into the upload so the draw-skip path can
- * be exercised without a test API: TGFX_INJECT_UNIFORM_WRITE_FAILURE (read once per setBuffer)
- * fails every store of the upload, and TGFX_INJECT_UNIFORM_MAP_FAILURE (read per upload attempt in
- * ProgramInfo) fails the mapping itself. Neither is read in a release build.
+ * Debug builds carry two seams for the draw-skip path: SetInjectWriteFailureForTesting() fails
+ * every store of the following uploads, and the TGFX_INJECT_UNIFORM_MAP_FAILURE environment
+ * variable fails the mapping in ProgramInfo. Neither is read in a release build.
  */
 class UniformData {
  public:
@@ -56,6 +55,12 @@ class UniformData {
    * declares more than one, because the per-block name mapping does not exist yet.
    */
   static std::unique_ptr<UniformData> Make(const InterfaceIR& interface, ShaderStage stage);
+
+#if DEBUG
+  /// Test seam: turns every uniform store of the following uploads into a recorded failure, so the
+  /// draw-skip behavior can be exercised on a program that is otherwise valid.
+  static void SetInjectWriteFailureForTesting(bool enabled);
+#endif
 
   /**
    *

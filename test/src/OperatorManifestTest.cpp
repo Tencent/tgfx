@@ -48,12 +48,13 @@ TEST(OperatorManifestTest, ExposesKernelWeightSignature) {
   ASSERT_NE(desc, nullptr);
   EXPECT_EQ(desc->returnType, SLType::Float);
   // The manifest spells the weight function's exact signature: the 17 named kernel slots
-  // followed by the offset (no array crosses the module boundary).
-  ASSERT_EQ(desc->params.size(), 18u);
+  // followed by the offset and the slot count (no array crosses the module boundary).
+  ASSERT_EQ(desc->params.size(), 19u);
   EXPECT_EQ(desc->params[0].type, SLType::Float4);
   EXPECT_FALSE(desc->params[0].isArray);
   EXPECT_EQ(desc->params[16].type, SLType::Float4);
   EXPECT_EQ(desc->params[17].type, SLType::Float);
+  EXPECT_EQ(desc->params[18].type, SLType::Int);
 }
 
 TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
