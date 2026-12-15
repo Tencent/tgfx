@@ -738,7 +738,11 @@ jobs:
 
   # This gate deliberately restores and saves no cache. The other jobs may reuse dependency and
   # compiler caches for speed; this job proves that a fresh checkout, a fresh dependency sync and
-  # fresh build directories produce complete, deterministic bundles for every backend language.
+  # fresh build directories produce complete bundles, and that two runs on the same runner and
+  # toolchain produce byte-identical ones. The compressed payload depends on the runner's zlib, so
+  # this is a same-machine reproducibility check rather than a cross-platform one, and it builds the
+  # three backend bundles this runner can build (glsl, msl, spirv); the hlsl and wgsl sections are
+  # generated and verified by the tool matrix ctest above.
   shader-bundle-clean:
     name: shader bundle (clean)
     runs-on: macos-15
