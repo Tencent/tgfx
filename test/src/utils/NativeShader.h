@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <string>
 #include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/ShaderModule.h"
 #include "tgfx/gpu/ShaderStage.h"
@@ -53,6 +54,15 @@ struct NativeShaderStage {
   /// set/binding for SPIR-V, the `@binding(N)` index for WGSL, the `b{N}` register for HLSL.
   std::map<std::string, unsigned> uniformSlots;
 };
+
+/**
+ * The lines an OpenGL context requires ahead of a hand-written shader body: the version directive
+ * and, when the context needs precision modifiers (GLSL ES, whose fragment stage has no default
+ * float precision), the default float precision. Both come from the runtime's ShaderCaps, so a
+ * hand-written test shader never spells a directive of its own. Returns an empty string when the
+ * GPU is not an OpenGL one.
+ */
+std::string GLSLPrologue(GPU* gpu);
 
 /**
  * Fills `desc` for `stage` from the source that matches the GPU's backend. Returns false when

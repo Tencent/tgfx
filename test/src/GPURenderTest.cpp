@@ -285,13 +285,6 @@ struct VaryingOrderVertex {
   float y;
 };
 
-static std::string PrefixShaderVersion(const char* body, bool isDesktop) {
-  if (isDesktop) {
-    return std::string("#version 150\n\n") + body;
-  }
-  return std::string("#version 300 es\n\n") + body;
-}
-
 static std::shared_ptr<RenderPipeline> CreateVaryingOrderPipeline(GPU* gpu) {
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
@@ -597,11 +590,8 @@ static constexpr char MISMATCH_FRAGMENT_SHADER[] = R"(
     )";
 
 static std::shared_ptr<RenderPipeline> CreateMismatchedVaryingPipeline(GPU* gpu) {
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
-
   ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = PrefixShaderVersion(MISMATCH_VERTEX_SHADER, isDesktop);
+  vertexModule.code = GLSLPrologue(gpu) + MISMATCH_VERTEX_SHADER;
   vertexModule.stage = ShaderStage::Vertex;
   auto vertexShader = gpu->createShaderModule(vertexModule);
   if (vertexShader == nullptr) {
@@ -609,7 +599,7 @@ static std::shared_ptr<RenderPipeline> CreateMismatchedVaryingPipeline(GPU* gpu)
   }
 
   ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = PrefixShaderVersion(MISMATCH_FRAGMENT_SHADER, isDesktop);
+  fragmentModule.code = GLSLPrologue(gpu) + MISMATCH_FRAGMENT_SHADER;
   fragmentModule.stage = ShaderStage::Fragment;
   auto fragmentShader = gpu->createShaderModule(fragmentModule);
   if (fragmentShader == nullptr) {

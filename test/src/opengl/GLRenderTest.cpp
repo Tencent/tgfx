@@ -47,6 +47,7 @@
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/Typeface.h"
 #include "tgfx/gpu/opengl/GLDevice.h"
+#include "utils/NativeShader.h"
 #include "utils/TestUtils.h"
 #if !defined(TGFX_USE_SWIFTSHADER)
 #include "gpu/opengl/cgl/CGLHardwareTexture.h"
@@ -340,6 +341,14 @@ TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
   EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 
+// The prologue belongs to the context: an OpenGL ES context (the SwiftShader CI job) rejects a
+// desktop directive and needs a default float precision, while a desktop context rejects an ES
+// directive. The bodies below are valid GLSL for both, so the shared native-shader helper decides
+// which lines precede them.
+static std::string WithContextPrologue(Context* context, const std::string& body) {
+  return GLSLPrologue(context->gpu()) + body;
+}
+
 TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -350,18 +359,18 @@ TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
   ShaderModuleDescriptor vertexDescriptor = {};
   vertexDescriptor.stage = ShaderStage::Vertex;
   vertexDescriptor.code =
-      "#version 410\n"
-      "layout(location = 3) in vec2 shaderPosition;\n"
-      "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n";
+      WithContextPrologue(context,
+                          "layout(location = 3) in vec2 shaderPosition;\n"
+                          "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n");
   auto vertexModule = gpu->createShaderModule(vertexDescriptor);
   ASSERT_NE(vertexModule, nullptr);
 
   ShaderModuleDescriptor fragmentDescriptor = {};
   fragmentDescriptor.stage = ShaderStage::Fragment;
   fragmentDescriptor.code =
-      "#version 410\n"
-      "out vec4 fragmentColor;\n"
-      "void main() { fragmentColor = vec4(0.0, 1.0, 0.0, 1.0); }\n";
+      WithContextPrologue(context,
+                          "out vec4 fragmentColor;\n"
+                          "void main() { fragmentColor = vec4(0.0, 1.0, 0.0, 1.0); }\n");
   auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
   ASSERT_NE(fragmentModule, nullptr);
 
@@ -422,17 +431,16 @@ TGFX_TEST(GLRenderTest, RejectsAnAttributeLocationCountMismatch) {
   ShaderModuleDescriptor vertexDescriptor = {};
   vertexDescriptor.stage = ShaderStage::Vertex;
   vertexDescriptor.code =
-      "#version 150\n"
-      "in vec2 position;\n"
-      "void main() { gl_Position = vec4(position, 0.0, 1.0); }\n";
+      WithContextPrologue(context,
+                          "in vec2 position;\n"
+                          "void main() { gl_Position = vec4(position, 0.0, 1.0); }\n");
   auto vertexModule = gpu->createShaderModule(vertexDescriptor);
   ASSERT_NE(vertexModule, nullptr);
   ShaderModuleDescriptor fragmentDescriptor = {};
   fragmentDescriptor.stage = ShaderStage::Fragment;
-  fragmentDescriptor.code =
-      "#version 150\n"
-      "out vec4 fragmentColor;\n"
-      "void main() { fragmentColor = vec4(1.0); }\n";
+  fragmentDescriptor.code = WithContextPrologue(context,
+                                                "out vec4 fragmentColor;\n"
+                                                "void main() { fragmentColor = vec4(1.0); }\n");
   auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
   ASSERT_NE(fragmentModule, nullptr);
 

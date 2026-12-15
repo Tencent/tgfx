@@ -18,8 +18,23 @@
 
 #include "utils/NativeShader.h"
 #include <string>
+#include "gpu/ShaderCaps.h"
 
 namespace tgfx {
+
+std::string GLSLPrologue(GPU* gpu) {
+  if (gpu == nullptr || gpu->info()->backend != Backend::OpenGL) {
+    return {};
+  }
+  // ShaderCaps is the runtime's authority for both lines: reading it here keeps the tests from
+  // carrying a second pair of directives that could drift from what the printers emit.
+  const ShaderCaps caps(gpu);
+  std::string prologue = caps.versionDeclString + "\n";
+  if (caps.usesPrecisionModifiers) {
+    prologue += "precision highp float;\n";
+  }
+  return prologue + "\n";
+}
 
 bool FillNativeShaderDescriptor(GPU* gpu, ShaderStage stage, const NativeShaderStage& source,
                                 ShaderModuleDescriptor* desc) {
@@ -33,10 +48,8 @@ bool FillNativeShaderDescriptor(GPU* gpu, ShaderStage stage, const NativeShaderS
       if (source.glsl == nullptr) {
         return false;
       }
-      auto isDesktop = gpu->info()->version.find("OpenGL ES") == std::string::npos;
       desc->format = ShaderCodeFormat::GLSL;
-      desc->code = isDesktop ? "#version 150\n\n" + std::string(source.glsl)
-                             : "#version 300 es\n\n" + std::string(source.glsl);
+      desc->code = GLSLPrologue(gpu) + std::string(source.glsl);
       return true;
     }
     case Backend::Metal:
