@@ -37,22 +37,33 @@ namespace {
 #define TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES "glsl"
 #endif
 
-ShaderLibraryLanguage LanguageFromName(const std::string& name) {
+bool LanguageFromName(const std::string& name, ShaderLibraryLanguage* language) {
   if (name == "glsl") {
-    return ShaderLibraryLanguage::GLSL;
+    *language = ShaderLibraryLanguage::GLSL;
+    return true;
   }
   if (name == "msl") {
-    return ShaderLibraryLanguage::MSL;
+    *language = ShaderLibraryLanguage::MSL;
+    return true;
   }
   if (name == "hlsl") {
-    return ShaderLibraryLanguage::HLSL;
+    *language = ShaderLibraryLanguage::HLSL;
+    return true;
   }
   if (name == "wgsl") {
-    return ShaderLibraryLanguage::WGSL;
+    *language = ShaderLibraryLanguage::WGSL;
+    return true;
   }
-  return ShaderLibraryLanguage::SPIRV;
+  if (name == "spirv") {
+    *language = ShaderLibraryLanguage::SPIRV;
+    return true;
+  }
+  return false;
 }
 
+// A name the bundle has no section for fails the test: a typo in
+// TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES would otherwise read as "spirv" and make the section check
+// pass against the wrong expectation.
 std::vector<ShaderLibraryLanguage> ExpectedBundleLanguages() {
   std::vector<ShaderLibraryLanguage> languages = {};
   std::string names = TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES;
@@ -60,7 +71,14 @@ std::vector<ShaderLibraryLanguage> ExpectedBundleLanguages() {
   while (start <= names.size()) {
     const auto comma = names.find(',', start);
     const auto end = comma == std::string::npos ? names.size() : comma;
-    languages.push_back(LanguageFromName(names.substr(start, end - start)));
+    const auto name = names.substr(start, end - start);
+    ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
+    if (!LanguageFromName(name, &language)) {
+      ADD_FAILURE() << "TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES names the unknown language '" << name
+                    << "'";
+      return {};
+    }
+    languages.push_back(language);
     if (comma == std::string::npos) {
       break;
     }

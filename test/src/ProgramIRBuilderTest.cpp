@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <memory>
+#include "ProgramIRTestUtils.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/glsl/GLSLPrinter.h"
@@ -27,82 +28,12 @@
 #include "gpu/printers/BodyPlanner.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
 
-// Prints one program's fragment body in the GLSL spelling the desktop tests dump with. An item the
-// printer cannot spell prints nothing here.
-static std::string PrintFragmentBody(const ProgramIR& program) {
-  std::string vertexBody = {};
-  std::string fragmentBody = {};
-  if (!ProgramBodyPrinter::Print(program, GLSLPrinter::Dialect(false), &vertexBody,
-                                 &fragmentBody)) {
-    return {};
-  }
-  return fragmentBody;
-}
-
-static std::string PrintFragmentBody(const ProgramIR& program, const TextDialect& dialect) {
-  std::string vertexBody = {};
-  std::string fragmentBody = {};
-  if (!ProgramBodyPrinter::Print(program, dialect, &vertexBody, &fragmentBody)) {
-    return {};
-  }
-  return fragmentBody;
-}
-
-// The WGSL body spelling without linking the WebGPU shell into every native test target. The
-// component-store contract under test belongs to the shared body printer, not to the shell.
-static void AppendWGSLTestLocal(std::string* out, const char* indent, const char* name, SLType type,
-                                Precision, const char* initializer) {
-  out->append(indent);
-  out->append("var ");
-  out->append(name);
-  if (initializer == nullptr) {
-    out->append(": ");
-    out->append(ValueTypeName(ShaderLibraryLanguage::WGSL, type));
-    return;
-  }
-  out->append(" = ");
-  out->append(initializer);
-}
-
-static TextDialect WGSLTestDialect() {
-  TextDialect dialect = GLSLPrinter::Dialect(false);
-  dialect.language = ShaderLibraryLanguage::WGSL;
-  dialect.format = ShaderCodeFormat::WGSL;
-  dialect.supportsVectorSwizzleAssignment = false;
-  dialect.typedLocals = false;
-  dialect.localKeyword = "let ";
-  dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
-  dialect.appendLocalDeclaration = AppendWGSLTestLocal;
-  return dialect;
-}
-
-// A declared vec3 whose yz components receive one vec2 source, followed by a color output.
-static std::unique_ptr<ProgramIRBuilder> MakeComponentStoreProgram() {
-  auto builder = std::make_unique<ProgramIRBuilder>();
-  const auto zero = builder->CreateConstant(0.0f);
-  const auto yuv = builder->CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
-  builder->Assign({yuv}, builder->CreateConstruct(SLType::Float3, {zero, zero, zero}));
-  const auto chroma =
-      builder->CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "chroma");
-  builder->Assign({chroma}, builder->CreateConstruct(SLType::Float2, {zero, zero}));
-  SwizzleMask yz = {};
-  if (!builder->Failed() && ParseSwizzleMask("yz", &yz)) {
-    builder->Assign({yuv, yz}, chroma);
-  } else {
-    builder->MarkFailed("the component store test needs a yz selection");
-  }
-  const auto output =
-      builder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder->MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder->StoreOutput(output, builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-  return builder;
-}
-
-TEST(ProgramIRTest, BuildsTypedCallAndStore) {
+TEST(ProgramIRBuilderTest, BuildsTypedCallAndStore) {
   ProgramIRBuilder builder = {};
   const auto input =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "inputColor");
@@ -139,7 +70,7 @@ TEST(ProgramIRTest, BuildsTypedCallAndStore) {
   EXPECT_EQ(builder.IR().fragmentStatements[1].src, result);
 }
 
-TEST(ProgramIRTest, ReadsALocalAtThePointTheReadWasWritten) {
+TEST(ProgramIRBuilderTest, ReadsALocalAtThePointTheReadWasWritten) {
   // A read is one statement at its own position: the value it returns keeps what the slot carried
   // there, so a later write does not reach back into it. This is what makes a shader's arithmetic
   // readable without knowing how either backend schedules evaluation.
@@ -171,7 +102,7 @@ TEST(ProgramIRTest, ReadsALocalAtThePointTheReadWasWritten) {
   EXPECT_EQ(statements[3].src, ValueAccess::Id(slot.handle()));
 }
 
-TEST(ProgramIRTest, KeepsFloatConstantsAsBits) {
+TEST(ProgramIRBuilderTest, KeepsFloatConstantsAsBits) {
   ProgramIRBuilder builder = {};
   const auto value = builder.CreateConstant(0.1f);
   ASSERT_NE(value, INVALID_VALUE_ID);
@@ -180,7 +111,7 @@ TEST(ProgramIRTest, KeepsFloatConstantsAsBits) {
   EXPECT_EQ(ExprData<FloatConstantData>(builder.IR().exprs[0])->bits, FloatBits(0.1f));
 }
 
-TEST(ProgramIRTest, RecordsFieldAssignment) {
+TEST(ProgramIRBuilderTest, RecordsFieldAssignment) {
   ProgramIRBuilder builder = {};
   const auto yuv = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
   const auto sampler =
@@ -208,7 +139,7 @@ TEST(ProgramIRTest, RecordsFieldAssignment) {
   EXPECT_EQ(builder.IR().fragmentStatements[1].dst.swizzle.components[0], 0u);
 }
 
-TEST(ProgramIRTest, InternsInterfaceResources) {
+TEST(ProgramIRBuilderTest, InternsInterfaceResources) {
   ProgramIRBuilder builder = {};
   const auto attributeValue =
       builder.InternValue("position", SLType::Float2, Precision::High, IRValueKind::Attribute);
@@ -238,7 +169,7 @@ TEST(ProgramIRTest, InternsInterfaceResources) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, LaysOutUniformsWithStd140) {
+TEST(ProgramIRBuilderTest, LaysOutUniformsWithStd140) {
   ProgramIRBuilder builder = {};
   builder.AddUniform({"u0", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
   builder.AddUniform({"u1", SLType::Float, Precision::High, ShaderStage::Fragment, 1});
@@ -262,7 +193,7 @@ TEST(ProgramIRTest, LaysOutUniformsWithStd140) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, LaysOutUniformArraysWithStd140) {
+TEST(ProgramIRBuilderTest, LaysOutUniformArraysWithStd140) {
   ProgramIRBuilder builder = {};
   const auto id =
       builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
@@ -283,7 +214,7 @@ TEST(ProgramIRTest, LaysOutUniformArraysWithStd140) {
 
 // A scalar array after a four-byte member starts on the 16-byte array base alignment, not on the
 // member's own alignment.
-TEST(ProgramIRTest, LaysOutAScalarArrayAfterAScalar) {
+TEST(ProgramIRBuilderTest, LaysOutAScalarArrayAfterAScalar) {
   ProgramIRBuilder builder = {};
   builder.AddUniform({"a", SLType::Float, Precision::High, ShaderStage::Fragment, 1});
   builder.AddUniform({"ids", SLType::Float, Precision::High, ShaderStage::Fragment, 3});
@@ -297,7 +228,7 @@ TEST(ProgramIRTest, LaysOutAScalarArrayAfterAScalar) {
   EXPECT_EQ(builder.Interface().uniformBlocks[0].size, 64u);
 }
 
-TEST(ProgramIRTest, RecordsBuiltinReads) {
+TEST(ProgramIRBuilderTest, RecordsBuiltinReads) {
   ProgramIRBuilder builder = {};
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
   ASSERT_NE(fragCoord, INVALID_VALUE_ID);
@@ -311,7 +242,7 @@ TEST(ProgramIRTest, RecordsBuiltinReads) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
+TEST(ProgramIRBuilderTest, RecordsDeviceSpaceRead) {
   ProgramIRBuilder builder = {};
   const auto matrix =
       builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Uniform, "matrix");
@@ -346,231 +277,7 @@ TEST(ProgramIRTest, RecordsDeviceSpaceRead) {
   EXPECT_TRUE(foundRead);
 }
 
-TEST(ProgramIRTest, UniquifySeparatesValuesThatShareAName) {
-  ProgramIRBuilder builder = {};
-  const auto first =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "shared");
-  const auto second =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "shared");
-  ASSERT_NE(first, INVALID_VALUE_ID);
-  ASSERT_NE(second, INVALID_VALUE_ID);
-  const auto one = builder.CreateConstant(1.0f);
-  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  builder.Assign({first}, splat);
-  builder.Assign({second}, splat);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  // The shared source is read twice, so it lands in a local first; both locals that share a debug
-  // name then read it through generated names, so neither shadows the other.
-  EXPECT_NE(body.find("highp vec4 v0 = vec4(1.0);\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 v1 = v0;\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 v2 = v0;\n"), std::string::npos);
-  EXPECT_EQ(body.find("vec4 shared"), std::string::npos);
-}
-
-TEST(ProgramIRTest, UniquifySkipsANameAnotherValueKept) {
-  ProgramIRBuilder builder = {};
-  const auto kept = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "v0");
-  const auto nameless = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
-  ASSERT_NE(kept, INVALID_VALUE_ID);
-  ASSERT_NE(nameless, INVALID_VALUE_ID);
-  // Two distinct single-use sources, so neither expression is staged.
-  const auto one = builder.CreateConstant(1.0f);
-  const auto first = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  const auto two = builder.CreateConstant(2.0f);
-  const auto second = builder.CreateConstruct(SLType::Float4, {two, two, two, two});
-  builder.Assign({nameless}, first);
-  builder.Assign({kept}, second);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  // The later declaration keeps v0, so the earlier nameless local must skip it.
-  EXPECT_NE(body.find("highp vec4 v1 = vec4(1.0);\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 v0 = vec4(2.0);\n"), std::string::npos);
-  EXPECT_EQ(body.find("highp vec4 v0 ="), body.rfind("highp vec4 v0 ="));
-}
-
-TEST(ProgramIRTest, UniquifyNeverShadowsAnInterfaceName) {
-  ProgramIRBuilder builder = {};
-  const auto uniform =
-      builder.AddUniform({"size", SLType::Float4, Precision::Default, ShaderStage::Fragment, 1});
-  const auto local =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "size");
-  ASSERT_NE(uniform, INVALID_VALUE_ID);
-  ASSERT_NE(local, INVALID_VALUE_ID);
-  const auto one = builder.CreateConstant(1.0f);
-  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  builder.Assign({local}, splat);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec4 v0 = vec4(1.0);\n"), std::string::npos);
-  EXPECT_EQ(body.find("highp vec4 size"), std::string::npos);
-}
-
-TEST(ProgramIRTest, UniquifyKeepsAUniqueName) {
-  ProgramIRBuilder builder = {};
-  const auto local =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "alpha");
-  ASSERT_NE(local, INVALID_VALUE_ID);
-  const auto one = builder.CreateConstant(1.0f);
-  const auto splat = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  builder.Assign({local}, splat);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec4 alpha = vec4(1.0);\n"), std::string::npos);
-}
-
-// Two builds of one program that create the same independent sub-expressions in the opposite
-// order. The operand positions and the statement order are identical, so only the value ids differ.
-// The builder cannot be copied or moved, so each build owns one and prints through it in place.
-static std::string PrintCreationOrderProgram(bool rightFirst) {
-  ProgramIRBuilder builder = {};
-  const auto a = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "a");
-  const auto b = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "b");
-  const auto c = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "c");
-  const auto d = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "d");
-  const auto zero = builder.CreateConstant(0.0f);
-  for (const auto value : {a, b, c, d}) {
-    builder.Assign({value}, zero);
-  }
-  ValueID left = INVALID_VALUE_ID;
-  ValueID right = INVALID_VALUE_ID;
-  if (rightFirst) {
-    right = builder.CreateBinary(IRBinaryOp::Add, c, d);
-    left = builder.CreateBinary(IRBinaryOp::Add, a, b);
-  } else {
-    left = builder.CreateBinary(IRBinaryOp::Add, a, b);
-    right = builder.CreateBinary(IRBinaryOp::Add, c, d);
-  }
-  // Each operand is read twice, so both land in a local whatever their creation order.
-  const auto pair = builder.CreateConstruct(SLType::Float2, {left, right});
-  const auto swapped = builder.CreateConstruct(SLType::Float2, {right, left});
-  const auto first = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "p");
-  const auto second = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "q");
-  const auto one = builder.CreateConstant(1.0f);
-  const auto color = builder.CreateConstruct(SLType::Float4, {left, left, left, one});
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.Assign({first}, pair);
-  builder.Assign({second}, swapped);
-  builder.StoreOutput(output, color);
-  std::string error = {};
-  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  return PrintFragmentBody(builder.IR());
-}
-
-TEST(ProgramIRTest, BodyIgnoresTheExpressionCreationOrder) {
-  const auto leftFirst = PrintCreationOrderProgram(false);
-  const auto rightFirst = PrintCreationOrderProgram(true);
-  ASSERT_FALSE(leftFirst.empty());
-  ASSERT_FALSE(rightFirst.empty());
-  EXPECT_EQ(leftFirst, rightFirst);
-  // The first staged operand takes the first generated name whichever build created it first.
-  EXPECT_NE(leftFirst.find("highp float v0 = (a + b);\n"), std::string::npos);
-  EXPECT_NE(leftFirst.find("highp float v1 = (c + d);\n"), std::string::npos);
-}
-
-TEST(ProgramIRTest, AnInlineExpressionTakesNoName) {
-  ProgramIRBuilder builder = {};
-  const auto a = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "a");
-  const auto b = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "b");
-  const auto zero = builder.CreateConstant(0.0f);
-  builder.Assign({a}, zero);
-  builder.Assign({b}, zero);
-  const auto shared = builder.CreateBinary(IRBinaryOp::Add, a, b);
-  const auto pair = builder.CreateConstruct(SLType::Float2, {shared, shared});
-  const auto first = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "p");
-  const auto second = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local, "q");
-  // Read once, so this product expands in place and must not take a generated name.
-  const auto product = builder.CreateBinary(IRBinaryOp::Mul, a, b);
-  const auto withProduct = builder.CreateConstruct(SLType::Float2, {product, shared});
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.Assign({first}, pair);
-  builder.Assign({second}, withProduct);
-  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {a, b, a, b}));
-  std::string error = {};
-  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  // The shared sum is the only staged value: it is v0, and nothing else is numbered.
-  EXPECT_NE(body.find("highp float v0 = (a + b);\n"), std::string::npos);
-  EXPECT_EQ(body.find(" v1 "), std::string::npos);
-  // The single-use product stays inline.
-  EXPECT_NE(body.find("vec2((a * b), v0)"), std::string::npos);
-}
-
-TEST(ProgramIRTest, DeclaresALocalOnceAndAComponentWriteAfterItsBase) {
-  ProgramIRBuilder builder = {};
-  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  builder.Assign({sum}, zero4);
-  const auto yuv = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "yuv");
-  builder.Assign({yuv, SwizzleMask::X()}, zero);
-  const auto start = builder.CreateIntConstant(0);
-  const auto bound = builder.CreateIntConstant(2);
-  const auto step = builder.CreateIntConstant(1);
-  {
-    ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    // The accumulator was declared before the loop, so this is a plain assignment inside it.
-    builder.Assign({sum}, zero4);
-  }
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, sum);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  // The shared zero vector is staged ahead of its first reader; the accumulator is declared once.
-  EXPECT_NE(body.find("highp vec4 v0 = vec4(0.0);\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 sum = v0;\n"), std::string::npos);
-  EXPECT_EQ(body.find("highp vec4 sum ="), body.rfind("highp vec4 sum ="));
-  // A component write cannot declare through the whole-variable form.
-  EXPECT_NE(body.find("highp vec3 yuv;\n"), std::string::npos);
-  EXPECT_NE(body.find("yuv.x = 0.0;\n"), std::string::npos);
-  // The body writer indents every line one level, loop bodies included.
-  const std::string loopBody =
-      "for (int index = 0; index <= 2; ++index) {\n"
-      "  sum = v0;\n"
-      "  }\n";
-  EXPECT_NE(body.find(loopBody), std::string::npos);
-}
-
-TEST(ProgramIRTest, RebuildsTheWholeVectorWhenASwizzleCannotBeAssigned) {
-  const auto builder = MakeComponentStoreProgram();
-  ASSERT_FALSE(builder->Failed()) << builder->Failure();
-  const auto& program = builder->IR();
-  std::string error = {};
-  ASSERT_TRUE(ValidateProgramIR(program, &error)) << error;
-
-  const auto glsl = PrintFragmentBody(program);
-  ASSERT_FALSE(glsl.empty());
-  EXPECT_NE(glsl.find("yuv.yz = chroma;\n"), std::string::npos)
-      << "a language with assignable swizzles keeps the direct store";
-
-  const auto wgsl = PrintFragmentBody(program, WGSLTestDialect());
-  ASSERT_FALSE(wgsl.empty());
-  EXPECT_EQ(wgsl.find("yuv.yz ="), std::string::npos) << wgsl;
-  const auto sourceLocal = "var tgfxComponentSource0 = chroma;\n";
-  EXPECT_NE(wgsl.find(sourceLocal), std::string::npos) << wgsl;
-  EXPECT_EQ(wgsl.find(sourceLocal), wgsl.rfind(sourceLocal))
-      << "the component source must be evaluated once";
-  EXPECT_NE(wgsl.find("yuv = vec3<f32>(yuv.x, tgfxComponentSource0.x, "
-                      "tgfxComponentSource0.y);\n"),
-            std::string::npos)
-      << wgsl;
-}
-
-TEST(ProgramIRTest, RejectsAComponentStoreThatWritesOneComponentTwice) {
+TEST(ProgramIRBuilderTest, RejectsAComponentStoreThatWritesOneComponentTwice) {
   ProgramIRBuilder builder = {};
   const auto target =
       builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local, "target");
@@ -584,7 +291,7 @@ TEST(ProgramIRTest, RejectsAComponentStoreThatWritesOneComponentTwice) {
   EXPECT_NE(builder.Failure().find("writes one component twice"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAComponentStoreToAVarying) {
+TEST(ProgramIRBuilderTest, RejectsAComponentStoreToAVarying) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
@@ -598,75 +305,14 @@ TEST(ProgramIRTest, RejectsAComponentStoreToAVarying) {
   EXPECT_NE(builder.Failure().find("cannot write a component selection"), std::string::npos);
 }
 
-TEST(ProgramIRTest, PrintsTheLoopStepItWasGiven) {
-  ProgramIRBuilder builder = {};
-  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  builder.Assign({sum}, zero4);
-  const auto start = builder.CreateIntConstant(0);
-  const auto bound = builder.CreateIntConstant(4);
-  const auto step = builder.CreateIntConstant(2);
-  { ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index"); }
-  const auto output =
-      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, sum);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("index += 2"), std::string::npos);
-}
-
-TEST(ProgramIRTest, PrintsAStepOfOneAsTheShorthand) {
-  ProgramIRBuilder builder = {};
-  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  builder.Assign({sum}, zero4);
-  const auto start = builder.CreateIntConstant(0);
-  const auto bound = builder.CreateIntConstant(4);
-  const auto step = builder.CreateIntConstant(1);
-  { ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index"); }
-  const auto output =
-      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, sum);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("++index"), std::string::npos);
-  EXPECT_EQ(body.find("index += 1"), std::string::npos);
-}
-
-TEST(ProgramIRTest, PrintsAConditionalBreakInsideALoop) {
-  ProgramIRBuilder builder = {};
-  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  builder.Assign({sum}, zero4);
-  const auto start = builder.CreateIntConstant(0);
-  const auto bound = builder.CreateIntConstant(4);
-  const auto step = builder.CreateIntConstant(1);
-  {
-    ProgramIRBuilder::ForScope loop(&builder, start, bound, step, "index");
-    builder.CreateBreakWhen(zero);
-  }
-  const auto output =
-      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, sum);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("break;"), std::string::npos);
-}
-
-TEST(ProgramIRTest, RejectsABreakOutsideEveryLoop) {
+TEST(ProgramIRBuilderTest, RejectsABreakOutsideEveryLoop) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   builder.CreateBreakWhen(zero);
   EXPECT_TRUE(builder.Failed());
 }
 
-TEST(ProgramIRTest, RejectsANonScalarBreakTest) {
+TEST(ProgramIRBuilderTest, RejectsANonScalarBreakTest) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
@@ -680,7 +326,7 @@ TEST(ProgramIRTest, RejectsANonScalarBreakTest) {
   EXPECT_TRUE(builder.Failed());
 }
 
-TEST(ProgramIRTest, ReadsDestinationColorFollowsTheRole) {
+TEST(ProgramIRBuilderTest, ReadsDestinationColorFollowsTheRole) {
   ProgramIRBuilder builder = {};
   const auto output =
       builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
@@ -706,7 +352,7 @@ TEST(ProgramIRTest, ReadsDestinationColorFollowsTheRole) {
   (void)plain;
 }
 
-TEST(ProgramIRTest, RejectsBinaryOperandShapeMismatch) {
+TEST(ProgramIRBuilderTest, RejectsBinaryOperandShapeMismatch) {
   ProgramIRBuilder builder = {};
   const auto left = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
   const auto right = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local);
@@ -718,7 +364,7 @@ TEST(ProgramIRTest, RejectsBinaryOperandShapeMismatch) {
   EXPECT_TRUE(builder.IR().exprs.empty());
 }
 
-TEST(ProgramIRTest, RejectsBinaryMixOfIntegerAndFloat) {
+TEST(ProgramIRBuilderTest, RejectsBinaryMixOfIntegerAndFloat) {
   ProgramIRBuilder builder = {};
   const auto integer = builder.CreateIntConstant(1);
   const auto number = builder.CreateConstant(1.0f);
@@ -728,7 +374,7 @@ TEST(ProgramIRTest, RejectsBinaryMixOfIntegerAndFloat) {
   EXPECT_NE(builder.Failure().find("mixes an integer"), std::string::npos);
 }
 
-TEST(ProgramIRTest, DerivesTheSwizzleWidthFromItsMask) {
+TEST(ProgramIRBuilderTest, DerivesTheSwizzleWidthFromItsMask) {
   ProgramIRBuilder builder = {};
   const auto source = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
   const auto rgb = builder.CreateSwizzle(source, "xyz");
@@ -739,7 +385,7 @@ TEST(ProgramIRTest, DerivesTheSwizzleWidthFromItsMask) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RejectsAnOverlongSwizzle) {
+TEST(ProgramIRBuilderTest, RejectsAnOverlongSwizzle) {
   ProgramIRBuilder builder = {};
   const auto source = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
   const auto result = builder.CreateSwizzle(source, "xyzwx");
@@ -748,7 +394,7 @@ TEST(ProgramIRTest, RejectsAnOverlongSwizzle) {
   EXPECT_NE(builder.Failure().find("one to four components"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsSwizzleOfAMatrix) {
+TEST(ProgramIRBuilderTest, RejectsSwizzleOfAMatrix) {
   ProgramIRBuilder builder = {};
   const auto matrix = builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local);
   const auto result = builder.CreateSwizzle(matrix, "x");
@@ -757,7 +403,7 @@ TEST(ProgramIRTest, RejectsSwizzleOfAMatrix) {
   EXPECT_NE(builder.Failure().find("scalar or vector operand"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsIncompleteConstruct) {
+TEST(ProgramIRBuilderTest, RejectsIncompleteConstruct) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto two = builder.CreateConstant(2.0f);
@@ -767,7 +413,7 @@ TEST(ProgramIRTest, RejectsIncompleteConstruct) {
   EXPECT_NE(builder.Failure().find("operands supply 2"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsVertexTargetInFragmentStatement) {
+TEST(ProgramIRBuilderTest, RejectsVertexTargetInFragmentStatement) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto vertexLocal =
@@ -781,7 +427,7 @@ TEST(ProgramIRTest, RejectsVertexTargetInFragmentStatement) {
   EXPECT_NE(builder.Failure().find("reads the value 'position'"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsVertexReadOfFragmentValue) {
+TEST(ProgramIRBuilderTest, RejectsVertexReadOfFragmentValue) {
   ProgramIRBuilder builder = {};
   const auto fragmentLocal =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
@@ -794,7 +440,7 @@ TEST(ProgramIRTest, RejectsVertexReadOfFragmentValue) {
   EXPECT_NE(builder.Failure().find("reads the value 'color'"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsCrossStageExpressionArgument) {
+TEST(ProgramIRBuilderTest, RejectsCrossStageExpressionArgument) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto edge =
@@ -806,14 +452,14 @@ TEST(ProgramIRTest, RejectsCrossStageExpressionArgument) {
   EXPECT_NE(builder.Failure().find("reads the value 'edge'"), std::string::npos);
 }
 
-TEST(ProgramIRTest, KeepsTheFirstFailure) {
+TEST(ProgramIRBuilderTest, KeepsTheFirstFailure) {
   ProgramIRBuilder builder = {};
   builder.MarkFailed("the first failure");
   builder.MarkFailed("the second failure");
   EXPECT_EQ(builder.Failure(), "the first failure");
 }
 
-TEST(ProgramIRTest, RejectsAssignmentFamilyMismatch) {
+TEST(ProgramIRBuilderTest, RejectsAssignmentFamilyMismatch) {
   ProgramIRBuilder builder = {};
   const auto target = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local);
   const auto integer = builder.CreateIntConstant(3);
@@ -823,7 +469,7 @@ TEST(ProgramIRTest, RejectsAssignmentFamilyMismatch) {
   EXPECT_NE(builder.Failure().find("mixes an integer"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsSwizzledAssignmentOutsideTheBase) {
+TEST(ProgramIRBuilderTest, RejectsSwizzledAssignmentOutsideTheBase) {
   ProgramIRBuilder builder = {};
   const auto target = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
   const auto source = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local);
@@ -833,7 +479,7 @@ TEST(ProgramIRTest, RejectsSwizzledAssignmentOutsideTheBase) {
   EXPECT_NE(builder.Failure().find("a component the operand does not have"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsLoopHeaderFromTheOtherStage) {
+TEST(ProgramIRBuilderTest, RejectsLoopHeaderFromTheOtherStage) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto init = builder.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "start");
@@ -846,7 +492,7 @@ TEST(ProgramIRTest, RejectsLoopHeaderFromTheOtherStage) {
   EXPECT_NE(builder.Failure().find("reads the value 'start'"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsTextureReadWithoutASampler) {
+TEST(ProgramIRBuilderTest, RejectsTextureReadWithoutASampler) {
   ProgramIRBuilder builder = {};
   const auto notASampler = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
   const auto coordinate = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
@@ -857,7 +503,7 @@ TEST(ProgramIRTest, RejectsTextureReadWithoutASampler) {
   EXPECT_TRUE(builder.IR().exprs.empty());
 }
 
-TEST(ProgramIRTest, DerivesTheBinaryResultType) {
+TEST(ProgramIRBuilderTest, DerivesTheBinaryResultType) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto vector3 = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local);
@@ -873,7 +519,7 @@ TEST(ProgramIRTest, DerivesTheBinaryResultType) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, FixesTheBuiltinTypeAndStage) {
+TEST(ProgramIRBuilderTest, FixesTheBuiltinTypeAndStage) {
   ProgramIRBuilder builder = {};
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
   ASSERT_NE(fragCoord, INVALID_VALUE_ID);
@@ -886,7 +532,7 @@ TEST(ProgramIRTest, FixesTheBuiltinTypeAndStage) {
   EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
 }
 
-TEST(ProgramIRTest, DerivesTheSamplerTypeFromTheSamplerValue) {
+TEST(ProgramIRBuilderTest, DerivesTheSamplerTypeFromTheSamplerValue) {
   ProgramIRBuilder builder = {};
   const auto sampler = builder.AddSampler({"dst", SLType::Texture2DRectSampler, 0});
   const auto coordinate = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
@@ -899,7 +545,7 @@ TEST(ProgramIRTest, DerivesTheSamplerTypeFromTheSamplerValue) {
   EXPECT_EQ(builder.IR().values[sample].type, SLType::Float4);
 }
 
-TEST(ProgramIRTest, RejectsAZeroCountUniform) {
+TEST(ProgramIRBuilderTest, RejectsAZeroCountUniform) {
   ProgramIRBuilder builder = {};
   const auto id =
       builder.AddUniform({"empty", SLType::Float4, Precision::High, ShaderStage::Fragment, 0});
@@ -909,7 +555,7 @@ TEST(ProgramIRTest, RejectsAZeroCountUniform) {
   EXPECT_TRUE(builder.Interface().uniforms.empty());
 }
 
-TEST(ProgramIRTest, RejectsAnUnlayoutableUniform) {
+TEST(ProgramIRBuilderTest, RejectsAnUnlayoutableUniform) {
   ProgramIRBuilder builder = {};
   const auto id =
       builder.AddUniform({"half", SLType::Half4, Precision::High, ShaderStage::Fragment, 1});
@@ -919,7 +565,7 @@ TEST(ProgramIRTest, RejectsAnUnlayoutableUniform) {
   EXPECT_TRUE(builder.Interface().uniforms.empty());
 }
 
-TEST(ProgramIRTest, RejectsAUniformArrayThatOverflowsTheBlock) {
+TEST(ProgramIRBuilderTest, RejectsAUniformArrayThatOverflowsTheBlock) {
   ProgramIRBuilder builder = {};
   const auto id = builder.AddUniform(
       {"huge", SLType::Float4, Precision::High, ShaderStage::Fragment, 0xFFFFFFFFu});
@@ -928,7 +574,7 @@ TEST(ProgramIRTest, RejectsAUniformArrayThatOverflowsTheBlock) {
   EXPECT_NE(builder.Failure().find("larger than a block"), std::string::npos);
 }
 
-TEST(ProgramIRTest, IndexesAUniformArrayElement) {
+TEST(ProgramIRBuilderTest, IndexesAUniformArrayElement) {
   ProgramIRBuilder builder = {};
   const auto array =
       builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
@@ -941,7 +587,7 @@ TEST(ProgramIRTest, IndexesAUniformArrayElement) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RejectsAnIndexOutsideTheArray) {
+TEST(ProgramIRBuilderTest, RejectsAnIndexOutsideTheArray) {
   ProgramIRBuilder builder = {};
   const auto array =
       builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
@@ -952,7 +598,7 @@ TEST(ProgramIRTest, RejectsAnIndexOutsideTheArray) {
   EXPECT_NE(builder.Failure().find("outside the uniform array"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAnIndexOnANonArray) {
+TEST(ProgramIRBuilderTest, RejectsAnIndexOnANonArray) {
   ProgramIRBuilder builder = {};
   const auto scalar =
       builder.AddUniform({"size", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
@@ -962,7 +608,7 @@ TEST(ProgramIRTest, RejectsAnIndexOnANonArray) {
   EXPECT_NE(builder.Failure().find("not a uniform array"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsANonIntegerIndex) {
+TEST(ProgramIRBuilderTest, RejectsANonIntegerIndex) {
   ProgramIRBuilder builder = {};
   const auto array =
       builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
@@ -972,7 +618,7 @@ TEST(ProgramIRTest, RejectsANonIntegerIndex) {
   EXPECT_NE(builder.Failure().find("must be an int"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsCounterUseAfterTheLoop) {
+TEST(ProgramIRBuilderTest, RejectsCounterUseAfterTheLoop) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
@@ -989,7 +635,7 @@ TEST(ProgramIRTest, RejectsCounterUseAfterTheLoop) {
   EXPECT_NE(builder.Failure().find("outside the block that owns it"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsALoopBodyValueUsedAfterTheLoop) {
+TEST(ProgramIRBuilderTest, RejectsALoopBodyValueUsedAfterTheLoop) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
@@ -1009,7 +655,7 @@ TEST(ProgramIRTest, RejectsALoopBodyValueUsedAfterTheLoop) {
   EXPECT_EQ(builder.IR().fragmentStatements.size(), statementsBefore);
 }
 
-TEST(ProgramIRTest, AcceptsTheOuterCounterInANestedLoop) {
+TEST(ProgramIRBuilderTest, AcceptsTheOuterCounterInANestedLoop) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
@@ -1034,7 +680,7 @@ TEST(ProgramIRTest, AcceptsTheOuterCounterInANestedLoop) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RejectsTheInnerCounterAfterTheInnerLoop) {
+TEST(ProgramIRBuilderTest, RejectsTheInnerCounterAfterTheInnerLoop) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
@@ -1053,7 +699,7 @@ TEST(ProgramIRTest, RejectsTheInnerCounterAfterTheInnerLoop) {
   EXPECT_NE(builder.Failure().find("outside the block that owns it"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsANonIntegerLoopBound) {
+TEST(ProgramIRBuilderTest, RejectsANonIntegerLoopBound) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateConstant(4.0f);
@@ -1065,26 +711,7 @@ TEST(ProgramIRTest, RejectsANonIntegerLoopBound) {
   EXPECT_TRUE(builder.IR().fragmentStatements.empty());
 }
 
-TEST(ProgramIRTest, PrintsTheCounterNameTheLoopOwns) {
-  ProgramIRBuilder builder = {};
-  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  const auto zero = builder.CreateIntConstant(0);
-  const auto bound = builder.CreateIntConstant(2);
-  const auto step = builder.CreateIntConstant(1);
-  {
-    ProgramIRBuilder::ForScope loop(&builder, zero, bound, step, "row");
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-  }
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, sum);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("for (int row = 0; row <= 2; ++row) {"), std::string::npos);
-}
-
-TEST(ProgramIRTest, DerivesTheStoreKindFromTheRole) {
+TEST(ProgramIRBuilderTest, DerivesTheStoreKindFromTheRole) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
@@ -1102,7 +729,7 @@ TEST(ProgramIRTest, DerivesTheStoreKindFromTheRole) {
   EXPECT_EQ(builder.IR().fragmentStatements[1].kind, IRStatementKind::StoreOutput);
 }
 
-TEST(ProgramIRTest, RejectsAFragmentProgramWithoutAColorOutput) {
+TEST(ProgramIRBuilderTest, RejectsAFragmentProgramWithoutAColorOutput) {
   ProgramIRBuilder builder = {};
   const auto local =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "tap");
@@ -1115,7 +742,7 @@ TEST(ProgramIRTest, RejectsAFragmentProgramWithoutAColorOutput) {
   EXPECT_NE(error.find("never stores the color output"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAnInterfaceTypeNoShellCanSpell) {
+TEST(ProgramIRBuilderTest, RejectsAnInterfaceTypeNoShellCanSpell) {
   // A shell used to fall back to a vec4 when a declaration's type had no spelling, which produced
   // a shader compiled against a type the upload never wrote. The validation now names the
   // declaration instead.
@@ -1134,7 +761,7 @@ TEST(ProgramIRTest, RejectsAnInterfaceTypeNoShellCanSpell) {
   EXPECT_NE(error.find("aPosition"), std::string::npos) << error;
 }
 
-TEST(ProgramIRTest, AcceptsAStencilPlaceholderOutput) {
+TEST(ProgramIRBuilderTest, AcceptsAStencilPlaceholderOutput) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
@@ -1147,7 +774,7 @@ TEST(ProgramIRTest, AcceptsAStencilPlaceholderOutput) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RejectsAUniformDeclaredInBothStages) {
+TEST(ProgramIRBuilderTest, RejectsAUniformDeclaredInBothStages) {
   ProgramIRBuilder builder = {};
   const auto vertex =
       builder.AddUniform({"M", SLType::Float3x3, Precision::High, ShaderStage::Vertex, 1});
@@ -1160,7 +787,7 @@ TEST(ProgramIRTest, RejectsAUniformDeclaredInBothStages) {
   EXPECT_EQ(builder.Interface().uniforms.size(), 1u);
 }
 
-TEST(ProgramIRTest, RejectsAnAttributeRedeclaredWithAnotherType) {
+TEST(ProgramIRBuilderTest, RejectsAnAttributeRedeclaredWithAnotherType) {
   ProgramIRBuilder builder = {};
   const auto first = builder.AddAttribute({"position", SLType::Float2, Precision::High, 0});
   ASSERT_NE(first, INVALID_VALUE_ID);
@@ -1171,7 +798,7 @@ TEST(ProgramIRTest, RejectsAnAttributeRedeclaredWithAnotherType) {
   EXPECT_EQ(builder.Interface().attributes.size(), 1u);
 }
 
-TEST(ProgramIRTest, ReusesOneSlotForASamplerDeclaredTwice) {
+TEST(ProgramIRBuilderTest, ReusesOneSlotForASamplerDeclaredTwice) {
   // One name is one sampler: the interface declares it once, so the binding the shader declares and
   // the binding the draw writes cannot drift apart on a repeat registration.
   ProgramIRBuilder builder = {};
@@ -1183,7 +810,7 @@ TEST(ProgramIRTest, ReusesOneSlotForASamplerDeclaredTwice) {
   EXPECT_EQ(builder.IR().interface.samplers[0].binding, 0u);
 }
 
-TEST(ProgramIRTest, RejectsASamplerRedeclaredWithAnotherType) {
+TEST(ProgramIRBuilderTest, RejectsASamplerRedeclaredWithAnotherType) {
   ProgramIRBuilder builder = {};
   const auto first = builder.AddSampler({"tex", SLType::Texture2DSampler, 0});
   ASSERT_NE(first, INVALID_VALUE_ID);
@@ -1193,7 +820,7 @@ TEST(ProgramIRTest, RejectsASamplerRedeclaredWithAnotherType) {
   EXPECT_NE(builder.Failure().find("declared twice with different types"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsANameThatBelongsToAnotherKind) {
+TEST(ProgramIRBuilderTest, RejectsANameThatBelongsToAnotherKind) {
   ProgramIRBuilder builder = {};
   const auto local =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "shared");
@@ -1205,7 +832,7 @@ TEST(ProgramIRTest, RejectsANameThatBelongsToAnotherKind) {
   EXPECT_NE(builder.Failure().find("another kind"), std::string::npos);
 }
 
-TEST(ProgramIRTest, KeepsTheDeclaredAttributePrecision) {
+TEST(ProgramIRBuilderTest, KeepsTheDeclaredAttributePrecision) {
   ProgramIRBuilder builder = {};
   const auto id = builder.AddAttribute({"position", SLType::Float2, Precision::Medium, 0});
   ASSERT_NE(id, INVALID_VALUE_ID);
@@ -1214,7 +841,7 @@ TEST(ProgramIRTest, KeepsTheDeclaredAttributePrecision) {
   EXPECT_EQ(builder.IR().values[id].precision, Precision::Medium);
 }
 
-TEST(ProgramIRTest, ReportsAMissingEmitterValue) {
+TEST(ProgramIRBuilderTest, ReportsAMissingEmitterValue) {
   ProgramIRBuilder builder = {};
   builder.ReportMissing("input value");
 
@@ -1222,203 +849,11 @@ TEST(ProgramIRTest, ReportsAMissingEmitterValue) {
   EXPECT_NE(builder.Failure().find("missing its input value"), std::string::npos);
 }
 
-TEST(ProgramIRTest, LayoutFollowsTheIRSlots) {
-  InterfaceIR interface = {};
-  interface.attributes.push_back({"position", SLType::Float2, Precision::High, 0, 0});
-  interface.attributes.push_back({"uv", SLType::Float2, Precision::High, 1, 1});
-  interface.samplers.push_back({"a", SLType::Texture2DSampler, 0, 2});
-  interface.samplers.push_back({"b", SLType::Texture2DSampler, 3, 3});
-
-  const auto layout = LayoutOf(interface);
-  ASSERT_EQ(layout.textureSamplers.size(), 2u);
-  EXPECT_EQ(layout.textureSamplers[1].second, 3u);
-}
-
-TEST(ProgramIRTest, AcceptsProductionExpressionShapes) {
-  ProgramIRBuilder builder = {};
-  const auto one = builder.CreateConstant(1.0f);
-  const auto vector2 = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
-  const auto vector3 = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local);
-  const auto matrix = builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local);
-  const auto integer0 = builder.CreateIntConstant(0);
-  const auto integer1 = builder.CreateIntConstant(1);
-  builder.CreateBinary(IRBinaryOp::Mul, matrix, vector3);
-  builder.CreateBinary(IRBinaryOp::Mul, vector3, one);
-  builder.CreateBinary(IRBinaryOp::Add, vector2, vector2);
-  builder.CreateBinary(IRBinaryOp::Add, integer0, integer1);
-  builder.CreateBinary(IRBinaryOp::Min, vector3, vector3);
-  builder.CreateConstruct(SLType::Float4, {vector3, one});
-  builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
-  builder.CreateSwizzle(vector3, "xy");
-  builder.CreateConvert(integer0, SLType::Float);
-
-  std::string error;
-  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-}
-
-TEST(ProgramIRTest, StagesARepeatedCallIntoOneLocal) {
-  ProgramIRBuilder builder = {};
-  const auto input =
-      builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
-  const auto kr = builder.InternValue("kr", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto kg = builder.InternValue("kg", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto kb = builder.InternValue("kb", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto luma = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
-  ASSERT_NE(luma, INVALID_VALUE_ID);
-  const auto first =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
-  const auto second =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.Assign({first}, luma);
-  builder.Assign({second}, luma);
-  builder.StoreOutput(output, first);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec4 v0 = tgfxApplyLuma(inputColor, kr, kg, kb);\n"),
-            std::string::npos);
-  EXPECT_NE(body.find("highp vec4 first = v0;\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 second = v0;\n"), std::string::npos);
-  EXPECT_EQ(body.find("tgfxApplyLuma("), body.rfind("tgfxApplyLuma("));
-}
-
-TEST(ProgramIRTest, StagesAShortExpressionWhenReadTwice) {
-  ProgramIRBuilder builder = {};
-  const auto color =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
-  const auto one = builder.CreateConstant(1.0f);
-  const auto channels = builder.CreateSwizzle(color, "rgb");
-  ASSERT_NE(channels, INVALID_VALUE_ID);
-  const auto first = builder.CreateConstruct(SLType::Float4, {channels, one});
-  const auto second = builder.CreateConstruct(SLType::Float4, {channels, one});
-  const auto firstLocal =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
-  const auto secondLocal =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.Assign({firstLocal}, first);
-  builder.Assign({secondLocal}, second);
-  builder.StoreOutput(output, firstLocal);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec3 v0 = color.xyz;\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 first = vec4(v0, 1.0);\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 second = vec4(v0, 1.0);\n"), std::string::npos);
-}
-
-TEST(ProgramIRTest, KeepsASingleUseExpressionInline) {
-  ProgramIRBuilder builder = {};
-  const auto color =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
-  const auto one = builder.CreateConstant(1.0f);
-  const auto channels = builder.CreateSwizzle(color, "rgb");
-  ASSERT_NE(channels, INVALID_VALUE_ID);
-  const auto first = builder.CreateConstruct(SLType::Float4, {channels, one});
-  const auto firstLocal =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.Assign({firstLocal}, first);
-  builder.StoreOutput(output, firstLocal);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("highp vec4 first = vec4(color.xyz, 1.0);\n"), std::string::npos);
-  EXPECT_EQ(body.find("= color.xyz;"), std::string::npos);
-}
-
-TEST(ProgramIRTest, PlansDeclarationsAheadOfTheStatementThatReadsThem) {
-  ProgramIRBuilder builder = {};
-  const auto input =
-      builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
-  const auto kr = builder.InternValue("kr", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto kg = builder.InternValue("kg", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto kb = builder.InternValue("kb", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto luma = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
-  ASSERT_NE(luma, INVALID_VALUE_ID);
-  const auto first =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
-  const auto second =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.Assign({first}, luma);
-  builder.Assign({second}, luma);
-  builder.StoreOutput(output, first);
-
-  const auto& dialect = GLSLPrinter::Dialect(false);
-  const auto staged = BodyPlanner::ComputeStaged(builder.IR());
-  // The call is anchored: its result is a local declared by the statement that reads the call, so
-  // the staging scan no longer has to predict it.
-  EXPECT_EQ(staged[luma], 0);
-  const auto items = BodyPlanner::Plan(builder.IR(), dialect, staged, ShaderStage::Fragment);
-  // A body-owned local is declared by its own first write, so it carries no separate declaration.
-  ASSERT_EQ(items.size(), 4u);
-  EXPECT_EQ(items[0].kind, BodyItemKind::DeclareLocal);
-  EXPECT_EQ(items[0].declared, luma);
-  EXPECT_EQ(items[0].statement.kind, IRStatementKind::Assign);
-  EXPECT_EQ(items[1].kind, BodyItemKind::DeclareLocal);
-  EXPECT_EQ(items[1].declared, first);
-  EXPECT_EQ(items[1].statement.src, luma);
-  EXPECT_EQ(items[2].kind, BodyItemKind::DeclareLocal);
-  EXPECT_EQ(items[2].declared, second);
-  EXPECT_EQ(items[2].statement.src, luma);
-  EXPECT_EQ(items[3].kind, BodyItemKind::StoreOutput);
-}
-
-TEST(ProgramIRTest, StagesALoopExpressionInsideTheLoop) {
-  ProgramIRBuilder builder = {};
-  const auto input =
-      builder.InternValue("inputColor", SLType::Float4, Precision::High, IRValueKind::Local);
-  const auto kr = builder.InternValue("kr", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto kg = builder.InternValue("kg", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto kb = builder.InternValue("kb", SLType::Float, Precision::High, IRValueKind::Uniform);
-  const auto zero = builder.CreateIntConstant(0);
-  const auto bound = builder.CreateIntConstant(2);
-  const auto step = builder.CreateIntConstant(1);
-  ValueID luma = INVALID_VALUE_ID;
-  {
-    ProgramIRBuilder::ForScope loop(&builder, zero, bound, step, "index");
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    luma = builder.CreateCall(OperatorID::Luma, {input, kr, kg, kb});
-    ASSERT_NE(luma, INVALID_VALUE_ID);
-    const auto first =
-        builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "first");
-    const auto second =
-        builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "second");
-    builder.Assign({first}, luma);
-    builder.Assign({second}, luma);
-  }
-  const auto one = builder.CreateConstant(1.0f);
-  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, color);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("for (int index = 0; index <= 2; ++index) {\n"
-                      "  highp vec4 v0 = tgfxApplyLuma(inputColor, kr, kg, kb);\n"),
-            std::string::npos);
-  EXPECT_NE(body.find("highp vec4 first = v0;\n"), std::string::npos);
-  EXPECT_NE(body.find("highp vec4 second = v0;\n"), std::string::npos);
-  EXPECT_EQ(body.find("tgfxApplyLuma("), body.rfind("tgfxApplyLuma("));
-}
-
 // The validator is the last line between a malformed emission and a shader that draws wrong or not
 // at all, so each rule below has a case that must be rejected. The builder rejects most of them
 // while recording; these tests read the validator's own messages, which fire on a tree the builder
 // could not produce.
-TEST(ProgramIRTest, RejectsAnAssignmentOfAnotherWidth) {
+TEST(ProgramIRBuilderTest, RejectsAnAssignmentOfAnotherWidth) {
   ProgramIRBuilder builder = {};
   const auto local =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "value");
@@ -1431,7 +866,7 @@ TEST(ProgramIRTest, RejectsAnAssignmentOfAnotherWidth) {
   EXPECT_NE(builder.Failure().find("components into"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAnOutputStoreOfAnotherType) {
+TEST(ProgramIRBuilderTest, RejectsAnOutputStoreOfAnotherType) {
   ProgramIRBuilder builder = {};
   const auto output =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "output");
@@ -1445,7 +880,7 @@ TEST(ProgramIRTest, RejectsAnOutputStoreOfAnotherType) {
   EXPECT_NE(builder.Failure().find("writes a value of another type"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAVaryingStoreThatTargetsALocal) {
+TEST(ProgramIRBuilderTest, RejectsAVaryingStoreThatTargetsALocal) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto local =
@@ -1459,7 +894,7 @@ TEST(ProgramIRTest, RejectsAVaryingStoreThatTargetsALocal) {
   EXPECT_NE(builder.Failure().find("not a varying"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsADiscardInTheVertexStage) {
+TEST(ProgramIRBuilderTest, RejectsADiscardInTheVertexStage) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto one = builder.CreateConstant(1.0f);
@@ -1471,7 +906,7 @@ TEST(ProgramIRTest, RejectsADiscardInTheVertexStage) {
   EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsADiscardWithANarrowCondition) {
+TEST(ProgramIRBuilderTest, RejectsADiscardWithANarrowCondition) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);
   const auto one = builder.CreateConstant(1.0f);
@@ -1483,26 +918,7 @@ TEST(ProgramIRTest, RejectsADiscardWithANarrowCondition) {
   EXPECT_NE(builder.Failure().find("three or four component"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RecordsAndPrintsAConditionalDiscard) {
-  ProgramIRBuilder builder = {};
-  builder.SetStage(ShaderStage::Fragment);
-  const auto test = builder.CreateConstant(1.0f);
-  builder.CreateDiscardWhen(test);
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  const auto zero = builder.CreateConstant(0.0f);
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-  ASSERT_FALSE(builder.Failed());
-
-  std::string error = {};
-  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("if (1.0 > 0.0) {\n"), std::string::npos) << body;
-  EXPECT_NE(body.find("discard;"), std::string::npos) << body;
-}
-
-TEST(ProgramIRTest, RejectsAConditionalDiscardInTheVertexStage) {
+TEST(ProgramIRBuilderTest, RejectsAConditionalDiscardInTheVertexStage) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   builder.CreateDiscardWhen(builder.CreateConstant(1.0f));
@@ -1511,7 +927,7 @@ TEST(ProgramIRTest, RejectsAConditionalDiscardInTheVertexStage) {
   EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAConditionalDiscardWithoutAScalarTest) {
+TEST(ProgramIRBuilderTest, RejectsAConditionalDiscardWithoutAScalarTest) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);
   const auto one = builder.CreateConstant(1.0f);
@@ -1521,7 +937,7 @@ TEST(ProgramIRTest, RejectsAConditionalDiscardWithoutAScalarTest) {
   EXPECT_NE(builder.Failure().find("one float value"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsASingleScalarMatrixConstructor) {
+TEST(ProgramIRBuilderTest, RejectsASingleScalarMatrixConstructor) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto matrix = builder.CreateConstruct(SLType::Float3x3, {one});
@@ -1530,7 +946,7 @@ TEST(ProgramIRTest, RejectsASingleScalarMatrixConstructor) {
   EXPECT_NE(builder.Failure().find("columns or one scalar per component"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAMixedMatrixConstructor) {
+TEST(ProgramIRBuilderTest, RejectsAMixedMatrixConstructor) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto column =
@@ -1541,7 +957,7 @@ TEST(ProgramIRTest, RejectsAMixedMatrixConstructor) {
   EXPECT_NE(builder.Failure().find("columns or one scalar per component"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsMatrixDivision) {
+TEST(ProgramIRBuilderTest, RejectsMatrixDivision) {
   ProgramIRBuilder builder = {};
   const auto matrix =
       builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local, "matrix");
@@ -1551,7 +967,7 @@ TEST(ProgramIRTest, RejectsMatrixDivision) {
   EXPECT_NE(builder.Failure().find("matrix takes no division"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAnImplicitLodTextureReadInTheVertexStage) {
+TEST(ProgramIRBuilderTest, RejectsAnImplicitLodTextureReadInTheVertexStage) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
@@ -1563,100 +979,7 @@ TEST(ProgramIRTest, RejectsAnImplicitLodTextureReadInTheVertexStage) {
   EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
-  const auto makeOutput = [](ProgramIRBuilder* builder) {
-    const auto zero = builder->CreateConstant(0.0f);
-    const auto output =
-        builder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-    builder->MarkStageRole(output, IRStageRole::FragmentOutput);
-    builder->StoreOutput(output,
-                         builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-  };
-  {
-    ProgramIRBuilder builder = {};
-    builder.AddAttribute({"matrix", SLType::Float3x3, Precision::High, 0});
-    makeOutput(&builder);
-    std::string error = {};
-    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
-  }
-  {
-    ProgramIRBuilder builder = {};
-    builder.AddVarying({"matrix", SLType::Float3x3, Precision::High, 0, false});
-    makeOutput(&builder);
-    std::string error = {};
-    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
-  }
-  {
-    ProgramIRBuilder builder = {};
-    builder.AddVarying({"index", SLType::Int, Precision::High, 0, false});
-    makeOutput(&builder);
-    std::string error = {};
-    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-    EXPECT_NE(error.find("must be flat"), std::string::npos) << error;
-  }
-  {
-    ProgramIRBuilder builder = {};
-    builder.AddUniform({"matrix", SLType::Float2x2, Precision::High, ShaderStage::Fragment, 1});
-    makeOutput(&builder);
-    std::string error = {};
-    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-    EXPECT_NE(error.find("std140 layout differs"), std::string::npos) << error;
-  }
-}
-
-TEST(ProgramIRTest, RejectsValueTypesTheBackendsDoNotAllLower) {
-  for (const auto type : {SLType::Half2, SLType::Int2, SLType::Int3, SLType::Int4}) {
-    ProgramIRBuilder builder = {};
-    builder.CreateValue(type, Precision::High, IRValueKind::Local, "unsupported");
-    const auto zero = builder.CreateConstant(0.0f);
-    const auto output =
-        builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-    builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-    builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-    std::string error = {};
-    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type);
-    EXPECT_NE(error.find("backends do not all lower"), std::string::npos) << error;
-  }
-}
-
-TEST(ProgramIRTest, StopsWritingAfterAFailure) {
-  ProgramIRBuilder builder = {};
-  builder.SetStage(ShaderStage::Fragment);
-  const auto one = builder.CreateConstant(1.0f);
-  const auto narrow = builder.CreateConstruct(SLType::Float2, {one, one});
-  ASSERT_NE(narrow, INVALID_VALUE_ID);
-  builder.CreateDiscard(narrow);
-  ASSERT_TRUE(builder.Failed());
-
-  const auto valueCount = builder.IR().values.size();
-  const auto statementCount = builder.IR().fragmentStatements.size();
-  EXPECT_EQ(builder.CreateConstant(2.0f), INVALID_VALUE_ID);
-  EXPECT_EQ(builder.IR().values.size(), valueCount);
-  EXPECT_EQ(builder.IR().fragmentStatements.size(), statementCount);
-}
-
-TEST(ProgramIRTest, DescribesEverySLType) {
-  for (size_t index = 0; index < SL_TYPE_COUNT; ++index) {
-    const auto& info = SL_TYPE_INFOS[index];
-    EXPECT_EQ(info.type, static_cast<SLType>(index));
-    EXPECT_EQ(&SLTypeInfoOf(info.type), &info);
-    EXPECT_EQ(SLTypeComponentCount(info.type), info.components);
-  }
-  // A body spells every numeric type, half included, once the precision prefix carries the
-  // narrowing on GLSL; the shells spell every type but void.
-  for (const auto& info : SL_TYPE_INFOS) {
-    const bool numeric = info.family != TypeFamily::None;
-    EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric)
-        << static_cast<int>(info.type);
-    EXPECT_EQ(ShellTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr,
-              info.type != SLType::Void)
-        << static_cast<int>(info.type);
-  }
-}
-
-TEST(ProgramIRTest, SwizzlesAHalfValueToItsFloatVector) {
+TEST(ProgramIRBuilderTest, SwizzlesAHalfValueToItsFloatVector) {
   ProgramIRBuilder builder = {};
   const auto halfValue =
       builder.InternValue("halfValue", SLType::Half2, Precision::High, IRValueKind::Local);
@@ -1666,26 +989,7 @@ TEST(ProgramIRTest, SwizzlesAHalfValueToItsFloatVector) {
   EXPECT_EQ(builder.IR().values[selected].type, SLType::Float2);
 }
 
-TEST(ProgramIRTest, DeclaresAHalfLocalTheBodyCanSpell) {
-  ProgramIRBuilder builder = {};
-  const auto half =
-      builder.CreateValue(SLType::Half2, Precision::High, IRValueKind::Local, "halfLocal");
-  ASSERT_NE(half, INVALID_VALUE_ID);
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto pair = builder.CreateConstruct(SLType::Half2, {zero, zero});
-  ASSERT_NE(pair, INVALID_VALUE_ID);
-  builder.Assign({half}, pair);
-  ASSERT_FALSE(builder.Failed());
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  // GLSL has no half type, so the local keeps its declaration under the precision prefix; the
-  // other languages spell the half type directly. The one-scalar constructor prints in its splat
-  // form, the shape the type rules admit.
-  EXPECT_NE(body.find("highp vec2 halfLocal = vec2(0.0);\n"), std::string::npos) << body;
-}
-
-TEST(ProgramIRTest, RejectsAStageSwitchInsideALoop) {
+TEST(ProgramIRBuilderTest, RejectsAStageSwitchInsideALoop) {
   // A loop lives in one stage's list, so a switch inside its body would leave the begin and the end
   // in different lists. The builder refuses the switch instead of policing the pairing later.
   ProgramIRBuilder builder = {};
@@ -1706,56 +1010,7 @@ TEST(ProgramIRTest, RejectsAStageSwitchInsideALoop) {
   EXPECT_TRUE(builder.IR().fragmentStatements.empty());
 }
 
-// A branch prints as an if statement around its body, with the test spelled as the comparison the
-// statement carries.
-TEST(ProgramIRTest, PrintsABranchOnANotEqualTest) {
-  ProgramIRBuilder builder = {};
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto one = builder.CreateConstant(1.0f);
-  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
-  builder.Assign({err}, one);
-  const auto color =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
-  builder.Assign({color}, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
-  {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
-    ASSERT_TRUE(branch.opened());
-    builder.Assign({color}, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-  }
-  const auto output =
-      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, color);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("if (err != 0.0) {\n"), std::string::npos) << body;
-  EXPECT_NE(body.find("color = vec4(0.0);\n  }\n"), std::string::npos) << body;
-}
-
-// A branch body keeps the one indentation every statement of the body carries, the way a loop
-// body and a conditional discard do, so a branch adds no level of its own.
-TEST(ProgramIRTest, KeepsTheBodyIndentationInsideABranch) {
-  ProgramIRBuilder builder = {};
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
-  builder.Assign({err}, zero);
-  {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, err, zero);
-    ASSERT_TRUE(branch.opened());
-    builder.CreateDiscardWhen(zero);
-  }
-  const auto output =
-      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("if (err != 0.0) {\n  if (0.0 > 0.0) {\n    discard;\n  }\n  }\n"),
-            std::string::npos)
-      << body;
-}
-
-TEST(ProgramIRTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
+TEST(ProgramIRBuilderTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
@@ -1772,7 +1027,7 @@ TEST(ProgramIRTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
 
 // A value created before the branch may be assigned inside it and read after it: that is how a
 // branch produces a result.
-TEST(ProgramIRTest, AllowsAssigningAnOuterValueInsideABranch) {
+TEST(ProgramIRBuilderTest, AllowsAssigningAnOuterValueInsideABranch) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto one = builder.CreateConstant(1.0f);
@@ -1792,7 +1047,7 @@ TEST(ProgramIRTest, AllowsAssigningAnOuterValueInsideABranch) {
 }
 
 // The test compares two values of one type; a scalar against a vector has no spelling.
-TEST(ProgramIRTest, RejectsABranchTestOnTwoTypes) {
+TEST(ProgramIRBuilderTest, RejectsABranchTestOnTwoTypes) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
@@ -1803,7 +1058,7 @@ TEST(ProgramIRTest, RejectsABranchTestOnTwoTypes) {
 }
 
 // A branch cannot span the two stage lists, for the reason a loop cannot.
-TEST(ProgramIRTest, RejectsAStageSwitchInsideABranch) {
+TEST(ProgramIRBuilderTest, RejectsAStageSwitchInsideABranch) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
@@ -1819,7 +1074,7 @@ TEST(ProgramIRTest, RejectsAStageSwitchInsideABranch) {
 
 // A break leaves a loop, so a branch inside a loop is a legal place for one and a branch on its
 // own is not.
-TEST(ProgramIRTest, ABreakInsideABranchNeedsALoopAroundIt) {
+TEST(ProgramIRBuilderTest, ABreakInsideABranchNeedsALoopAroundIt) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto start = builder.CreateIntConstant(0);
@@ -1846,7 +1101,7 @@ TEST(ProgramIRTest, ABreakInsideABranchNeedsALoopAroundIt) {
 
 // A loop and a branch may nest but never cross. The builder cannot produce the crossing, so the
 // validator is checked on a program edited by hand.
-TEST(ProgramIRTest, RejectsACrossedLoopAndBranch) {
+TEST(ProgramIRBuilderTest, RejectsACrossedLoopAndBranch) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
@@ -1888,7 +1143,7 @@ TEST(ProgramIRTest, RejectsACrossedLoopAndBranch) {
 }
 
 // A branch left open at the end of a stage is rejected, as an open loop is.
-TEST(ProgramIRTest, RejectsABranchWithoutAnEnd) {
+TEST(ProgramIRBuilderTest, RejectsABranchWithoutAnEnd) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto err = builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
@@ -1911,7 +1166,7 @@ TEST(ProgramIRTest, RejectsABranchWithoutAnEnd) {
   EXPECT_NE(error.find("no matching end"), std::string::npos) << error;
 }
 
-TEST(ProgramIRTest, RejectsAVaryingStoreFromTheFragmentStage) {
+TEST(ProgramIRBuilderTest, RejectsAVaryingStoreFromTheFragmentStage) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
@@ -1926,7 +1181,7 @@ TEST(ProgramIRTest, RejectsAVaryingStoreFromTheFragmentStage) {
   EXPECT_NE(builder.Failure().find("only written from the vertex stage"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAnAssignmentToTheDestinationColor) {
+TEST(ProgramIRBuilderTest, RejectsAnAssignmentToTheDestinationColor) {
   ProgramIRBuilder builder = {};
   const auto destination =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "destination");
@@ -1941,7 +1196,7 @@ TEST(ProgramIRTest, RejectsAnAssignmentToTheDestinationColor) {
   EXPECT_NE(builder.Failure().find("cannot write a stage output"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAnAssignmentToAUniform) {
+TEST(ProgramIRBuilderTest, RejectsAnAssignmentToAUniform) {
   ProgramIRBuilder builder = {};
   const auto uniform =
       builder.AddUniform({"size", SLType::Float4, Precision::Default, ShaderStage::Fragment, 1});
@@ -1955,7 +1210,7 @@ TEST(ProgramIRTest, RejectsAnAssignmentToAUniform) {
   EXPECT_NE(builder.Failure().find("not a local"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAStoreIntoTheDestinationColor) {
+TEST(ProgramIRBuilderTest, RejectsAStoreIntoTheDestinationColor) {
   ProgramIRBuilder builder = {};
   const auto destination =
       builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "destination");
@@ -1971,7 +1226,7 @@ TEST(ProgramIRTest, RejectsAStoreIntoTheDestinationColor) {
   EXPECT_NE(builder.Failure().find("read only"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAnAttributeReadInTheFragmentStage) {
+TEST(ProgramIRBuilderTest, RejectsAnAttributeReadInTheFragmentStage) {
   ProgramIRBuilder builder = {};
   const auto attribute = builder.AddAttribute({"inPosition", SLType::Float2, Precision::High, 0});
   ASSERT_NE(attribute, INVALID_VALUE_ID);
@@ -1983,7 +1238,7 @@ TEST(ProgramIRTest, RejectsAnAttributeReadInTheFragmentStage) {
   EXPECT_NE(builder.Failure().find("reads the value 'inPosition'"), std::string::npos);
 }
 
-TEST(ProgramIRTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {
+TEST(ProgramIRBuilderTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto matrix =
@@ -1999,7 +1254,7 @@ TEST(ProgramIRTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {
 
 // A fragment-stage operator called from the vertex stage names a function the vertex shell does
 // not carry, so the builder refuses the call instead of emitting a broken shader.
-TEST(ProgramIRTest, RejectsAFragmentOperatorInTheVertexStage) {
+TEST(ProgramIRBuilderTest, RejectsAFragmentOperatorInTheVertexStage) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto color = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
@@ -2011,7 +1266,7 @@ TEST(ProgramIRTest, RejectsAFragmentOperatorInTheVertexStage) {
       << builder.Failure();
 }
 
-TEST(ProgramIRTest, RejectsALoopHeaderThatReadsABodyWrittenValue) {
+TEST(ProgramIRBuilderTest, RejectsALoopHeaderThatReadsABodyWrittenValue) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);
   const auto intZero = builder.CreateIntConstant(0);
@@ -2037,7 +1292,7 @@ TEST(ProgramIRTest, RejectsALoopHeaderThatReadsABodyWrittenValue) {
   EXPECT_NE(error.find("the loop body writes"), std::string::npos) << error;
 }
 
-TEST(ProgramIRTest, AcceptsALoopHeaderThatReadsALocalWrittenBeforeTheLoop) {
+TEST(ProgramIRBuilderTest, AcceptsALoopHeaderThatReadsALocalWrittenBeforeTheLoop) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);
   const auto intZero = builder.CreateIntConstant(0);
@@ -2067,7 +1322,7 @@ TEST(ProgramIRTest, AcceptsALoopHeaderThatReadsALocalWrittenBeforeTheLoop) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRTest, RejectsAnOuterLoopHeaderThatReadsAnInnerWrittenValue) {
+TEST(ProgramIRBuilderTest, RejectsAnOuterLoopHeaderThatReadsAnInnerWrittenValue) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);
   const auto intZero = builder.CreateIntConstant(0);
@@ -2097,33 +1352,10 @@ TEST(ProgramIRTest, RejectsAnOuterLoopHeaderThatReadsAnInnerWrittenValue) {
   EXPECT_NE(error.find("the loop body writes"), std::string::npos) << error;
 }
 
-TEST(ProgramIRTest, PrintsAScalarMinAndMax) {
-  ProgramIRBuilder builder = {};
-  builder.SetStage(ShaderStage::Fragment);
-  const auto left = builder.CreateConstant(0.25f);
-  const auto right = builder.CreateConstant(0.75f);
-  const auto smaller = builder.CreateBinary(IRBinaryOp::Min, left, right);
-  const auto larger = builder.CreateBinary(IRBinaryOp::Max, left, right);
-  ASSERT_NE(smaller, INVALID_VALUE_ID);
-  ASSERT_NE(larger, INVALID_VALUE_ID);
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  const auto one = builder.CreateConstant(1.0f);
-  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {smaller, larger, one, one}));
-
-  std::string error;
-  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  EXPECT_NE(body.find("min(0.25, 0.75)"), std::string::npos);
-  EXPECT_NE(body.find("max(0.25, 0.75)"), std::string::npos);
-}
-
 // A shell binds one value per stage role, so the destination color and the clip-space position are
 // interned by name: a second read must land on the value the shell already declared instead of
 // adding a second local that the body planner would have to rename.
-TEST(ProgramIRTest, InternsTheDestinationColorNameInsteadOfAddingASecondValue) {
+TEST(ProgramIRBuilderTest, InternsTheDestinationColorNameInsteadOfAddingASecondValue) {
   ProgramIRBuilder builder = {};
   const auto first = builder.InternValue(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, Precision::High,
                                          IRValueKind::Local);
@@ -2135,7 +1367,7 @@ TEST(ProgramIRTest, InternsTheDestinationColorNameInsteadOfAddingASecondValue) {
   EXPECT_FALSE(builder.Failed());
 }
 
-TEST(ProgramIRTest, RejectsInterningOneNameWithAnotherType) {
+TEST(ProgramIRBuilderTest, RejectsInterningOneNameWithAnotherType) {
   ProgramIRBuilder builder = {};
   const auto first =
       builder.InternValue("coordinate", SLType::Float2, Precision::High, IRValueKind::Local);
@@ -2147,7 +1379,7 @@ TEST(ProgramIRTest, RejectsInterningOneNameWithAnotherType) {
 // The counter is the loop's own state: a body store to it would change the iteration count, and no
 // backend prints a phi for it, so the builder refuses the store instead of emitting a shader that
 // runs a different number of iterations per driver.
-TEST(ProgramIRTest, RejectsABodyStoreToTheLoopCounter) {
+TEST(ProgramIRBuilderTest, RejectsABodyStoreToTheLoopCounter) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);
   const auto intZero = builder.CreateIntConstant(0);
@@ -2163,7 +1395,7 @@ TEST(ProgramIRTest, RejectsABodyStoreToTheLoopCounter) {
 }
 
 // The header test is the only exit, so a step that never advances the counter never terminates.
-TEST(ProgramIRTest, RejectsAZeroLoopStep) {
+TEST(ProgramIRBuilderTest, RejectsAZeroLoopStep) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(2);
@@ -2177,7 +1409,7 @@ TEST(ProgramIRTest, RejectsAZeroLoopStep) {
 }
 
 // A step that comes from a uniform cannot be proven to terminate, so it is refused as well.
-TEST(ProgramIRTest, RejectsANonConstantLoopStep) {
+TEST(ProgramIRBuilderTest, RejectsANonConstantLoopStep) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(2);
@@ -2190,38 +1422,8 @@ TEST(ProgramIRTest, RejectsANonConstantLoopStep) {
   EXPECT_TRUE(builder.IR().fragmentStatements.empty());
 }
 
-// Every two-operand test spells its own comparison, so the printed test names both operands.
-TEST(ProgramIRTest, PrintsTheTwoOperandConditionalTests) {
-  ProgramIRBuilder builder = {};
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto weight =
-      builder.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "weight");
-  builder.Assign({weight}, zero);
-  const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  builder.Assign({sum}, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-  {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    builder.CreateBreakWhen(IRConditionOp::LessEqual, weight, zero);
-    builder.CreateBreakWhen(IRConditionOp::Equal, weight, zero);
-    builder.CreateBreakWhen(IRConditionOp::NotEqual, weight, zero);
-  }
-  const auto output =
-      builder.InternValue("fragmentOutput", SLType::Float4, Precision::High, IRValueKind::Local);
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, sum);
-  ASSERT_FALSE(builder.Failed()) << builder.Failure();
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find(" <= 0.0"), std::string::npos) << body;
-  EXPECT_NE(body.find(" == 0.0"), std::string::npos) << body;
-  EXPECT_NE(body.find(" != 0.0"), std::string::npos) << body;
-}
-
 // A two-operand test compares two values of one type; a scalar against a vector has no spelling.
-TEST(ProgramIRTest, RejectsATwoOperandBreakTestOnTwoTypes) {
+TEST(ProgramIRBuilderTest, RejectsATwoOperandBreakTestOnTwoTypes) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto zero4 = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
@@ -2238,7 +1440,7 @@ TEST(ProgramIRTest, RejectsATwoOperandBreakTestOnTwoTypes) {
 }
 
 // A hand-built conditional break is held to the test rule the builder applies when it records one.
-TEST(ProgramIRTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
+TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
@@ -2271,7 +1473,7 @@ TEST(ProgramIRTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
 
 // A hand-built loop header is held to the value table: the body planner and the printer index its
 // four ids directly, so a counter outside the table is refused before it can read past it.
-TEST(ProgramIRTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
+TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto sum = builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");

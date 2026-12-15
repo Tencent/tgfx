@@ -1,0 +1,163 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <algorithm>
+#include <memory>
+#include "ProgramIRTestUtils.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/emit/OpValue.h"
+#include "gpu/glsl/GLSLPrinter.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/ir/StageDeclarations.h"
+#include "gpu/printers/BodyPlanner.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/WGSLDialect.h"
+#include "gtest/gtest.h"
+
+namespace tgfx {
+
+TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
+  InterfaceIR interface = {};
+  interface.attributes.push_back({"position", SLType::Float2, Precision::High, 0, 0});
+  interface.attributes.push_back({"uv", SLType::Float2, Precision::High, 1, 1});
+  interface.samplers.push_back({"a", SLType::Texture2DSampler, 0, 2});
+  interface.samplers.push_back({"b", SLType::Texture2DSampler, 3, 3});
+
+  const auto layout = LayoutOf(interface);
+  ASSERT_EQ(layout.textureSamplers.size(), 2u);
+  EXPECT_EQ(layout.textureSamplers[1].second, 3u);
+}
+
+TEST(ProgramIRValidationTest, AcceptsProductionExpressionShapes) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto vector2 = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
+  const auto vector3 = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local);
+  const auto matrix = builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local);
+  const auto integer0 = builder.CreateIntConstant(0);
+  const auto integer1 = builder.CreateIntConstant(1);
+  builder.CreateBinary(IRBinaryOp::Mul, matrix, vector3);
+  builder.CreateBinary(IRBinaryOp::Mul, vector3, one);
+  builder.CreateBinary(IRBinaryOp::Add, vector2, vector2);
+  builder.CreateBinary(IRBinaryOp::Add, integer0, integer1);
+  builder.CreateBinary(IRBinaryOp::Min, vector3, vector3);
+  builder.CreateConstruct(SLType::Float4, {vector3, one});
+  builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  builder.CreateSwizzle(vector3, "xy");
+  builder.CreateConvert(integer0, SLType::Float);
+
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
+  const auto makeOutput = [](ProgramIRBuilder* builder) {
+    const auto zero = builder->CreateConstant(0.0f);
+    const auto output =
+        builder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+    builder->MarkStageRole(output, IRStageRole::FragmentOutput);
+    builder->StoreOutput(output,
+                         builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  };
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddAttribute({"matrix", SLType::Float3x3, Precision::High, 0});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddVarying({"matrix", SLType::Float3x3, Precision::High, 0, false});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddVarying({"index", SLType::Int, Precision::High, 0, false});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("must be flat"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddUniform({"matrix", SLType::Float2x2, Precision::High, ShaderStage::Fragment, 1});
+    makeOutput(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("std140 layout differs"), std::string::npos) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, RejectsValueTypesTheBackendsDoNotAllLower) {
+  for (const auto type : {SLType::Half2, SLType::Int2, SLType::Int3, SLType::Int4}) {
+    ProgramIRBuilder builder = {};
+    builder.CreateValue(type, Precision::High, IRValueKind::Local, "unsupported");
+    const auto zero = builder.CreateConstant(0.0f);
+    const auto output =
+        builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+    builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+    builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type);
+    EXPECT_NE(error.find("backends do not all lower"), std::string::npos) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, StopsWritingAfterAFailure) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto narrow = builder.CreateConstruct(SLType::Float2, {one, one});
+  ASSERT_NE(narrow, INVALID_VALUE_ID);
+  builder.CreateDiscard(narrow);
+  ASSERT_TRUE(builder.Failed());
+
+  const auto valueCount = builder.IR().values.size();
+  const auto statementCount = builder.IR().fragmentStatements.size();
+  EXPECT_EQ(builder.CreateConstant(2.0f), INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values.size(), valueCount);
+  EXPECT_EQ(builder.IR().fragmentStatements.size(), statementCount);
+}
+
+TEST(ProgramIRValidationTest, DescribesEverySLType) {
+  for (size_t index = 0; index < SL_TYPE_COUNT; ++index) {
+    const auto& info = SL_TYPE_INFOS[index];
+    EXPECT_EQ(info.type, static_cast<SLType>(index));
+    EXPECT_EQ(&SLTypeInfoOf(info.type), &info);
+    EXPECT_EQ(SLTypeComponentCount(info.type), info.components);
+  }
+  // A body spells every numeric type, half included, once the precision prefix carries the
+  // narrowing on GLSL; the shells spell every type but void.
+  for (const auto& info : SL_TYPE_INFOS) {
+    const bool numeric = info.family != TypeFamily::None;
+    EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric)
+        << static_cast<int>(info.type);
+    EXPECT_EQ(ShellTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr,
+              info.type != SLType::Void)
+        << static_cast<int>(info.type);
+  }
+}
+
+}  // namespace tgfx
