@@ -22,10 +22,15 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include "core/filters/NoiseCompositeImageFilter.h"
+#include "core/images/FilterImage.h"
+#include "core/images/NoiseFilterImage.h"
 #include "core/utils/Types.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/FilterEvaluationContext.h"
 #include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/NoiseCompositeFragmentProcessor.h"
+#include "gpu/processors/NoiseOverlayFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/Image.h"
@@ -100,6 +105,88 @@ std::shared_ptr<Image> MakeSolidPictureImage(int width, int height) {
   return Image::MakeFrom(recorder.finishRecordingAsPicture(), width, height);
 }
 
+class CountingImage : public Image {
+ public:
+  static std::shared_ptr<CountingImage> Make(std::shared_ptr<Image> source) {
+    auto image = std::shared_ptr<CountingImage>(new CountingImage(std::move(source)));
+    image->weakThis = image;
+    return image;
+  }
+
+  int asFragmentProcessorCount() const {
+    return count;
+  }
+
+  int width() const override {
+    return source->width();
+  }
+
+  int height() const override {
+    return source->height();
+  }
+
+  bool isAlphaOnly() const override {
+    return source->isAlphaOnly();
+  }
+
+  const std::shared_ptr<ColorSpace>& colorSpace() const override {
+    return source->colorSpace();
+  }
+
+ protected:
+  Type type() const override {
+    return Type::Buffer;
+  }
+
+  std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs&) const override {
+    return nullptr;
+  }
+
+  PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
+                                                      const SamplingArgs& samplingArgs,
+                                                      const Matrix* uvMatrix) const override {
+    ++count;
+    return FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+  }
+
+  std::shared_ptr<Image> onMakeMipmapped(bool) const override {
+    return nullptr;
+  }
+
+ private:
+  explicit CountingImage(std::shared_ptr<Image> source) : source(std::move(source)) {
+  }
+
+  std::shared_ptr<Image> source = nullptr;
+  mutable int count = 0;
+};
+
+class CountingEmitFragmentProcessor : public FragmentProcessor {
+ public:
+  static PlacementPtr<CountingEmitFragmentProcessor> Make(BlockAllocator* allocator, int* count) {
+    return allocator->make<CountingEmitFragmentProcessor>(count);
+  }
+
+  std::string name() const override {
+    return "CountingEmitFragmentProcessor";
+  }
+
+ protected:
+  DEFINE_PROCESSOR_CLASS_ID
+
+  explicit CountingEmitFragmentProcessor(int* count)
+      : FragmentProcessor(ClassID()), count(count) {
+  }
+
+  void emitCode(EmitArgs& args) const override {
+    ++(*count);
+    args.fragBuilder->codeAppendf("%s = vec4(0.5);", args.outputColor.c_str());
+  }
+
+ private:
+  int* count = nullptr;
+};
+
 TestImage ReadSurface(Surface* surface) {
   TestImage result = {};
   if (surface == nullptr) {
@@ -147,6 +234,29 @@ TestImage RenderFragment(Context* context, const std::shared_ptr<Image>& image,
   return ReadSurface(surface.get());
 }
 
+TestImage RenderProcessor(Context* context, PlacementPtr<FragmentProcessor> processor, int width,
+                          int height) {
+  if (context == nullptr || processor == nullptr) {
+    return {};
+  }
+  auto target = RenderTargetProxy::Make(context, width, height, false, 1, false,
+                                        ImageOrigin::TopLeft, BackingFit::Exact);
+  if (target == nullptr) {
+    return {};
+  }
+  if (!context->drawingManager()->fillRTWithFP(target, std::move(processor), 0) ||
+      !context->flushAndSubmit(true)) {
+    return {};
+  }
+  auto backing = target->getRenderTarget();
+  if (backing == nullptr) {
+    return {};
+  }
+  auto surface =
+      Surface::MakeFrom(context, backing->getBackendRenderTarget(), ImageOrigin::TopLeft);
+  return ReadSurface(surface.get());
+}
+
 TestImage RenderCanvasRegion(Context* context, const std::shared_ptr<Image>& image, float left,
                              float top, int width, int height) {
   auto surface = Surface::Make(context, width, height, false, 1, false, 0, image->colorSpace());
@@ -157,6 +267,21 @@ TestImage RenderCanvasRegion(Context* context, const std::shared_ptr<Image>& ima
   canvas->translate(-left, -top);
   canvas->drawImage(image, 0.0f, 0.0f, SamplingOptions(FilterMode::Linear, MipmapMode::None));
   return ReadSurface(surface.get());
+}
+
+std::shared_ptr<NoiseCompositeImageFilter> GetNoiseCompositeFilter(
+    const std::shared_ptr<Image>& image) {
+  if (image == nullptr || Types::Get(image.get()) != Types::ImageType::Rasterized) {
+    return nullptr;
+  }
+  std::shared_ptr<FilterImage> innerFilter = nullptr;
+  TGFX_PRIVATE_ACCESS({
+    innerFilter = static_cast<NoiseFilterImage*>(image.get())->filterImage;
+  })
+  if (innerFilter == nullptr || innerFilter->filter == nullptr) {
+    return nullptr;
+  }
+  return std::static_pointer_cast<NoiseCompositeImageFilter>(innerFilter->filter);
 }
 
 int CountVisiblePixels(const TestImage& image) {
@@ -430,6 +555,194 @@ TGFX_TEST(NoiseTextureWindowTest, NoiseTextureWindowMatchesFullWithBlurUpstream)
         RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight, nullptr);
     ASSERT_GT(CountVisiblePixels(full), 0);
     EXPECT_LE(MaxDifference(windowed, full), 4);
+  }
+}
+
+TGFX_TEST(NoiseTextureWindowTest, NoiseFragmentProcessorsEmitChildrenOnce) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  NoiseOverlayParams params = {};
+  params.darkLowerThreshold = 0.25f;
+  params.darkUpperThreshold = 0.75f;
+  int overlayNoiseEmits = 0;
+  auto overlayNoise = CountingEmitFragmentProcessor::Make(context->drawingAllocator(),
+                                                          &overlayNoiseEmits);
+  auto overlay = NoiseOverlayFragmentProcessor::Make(
+      context->drawingAllocator(), std::move(overlayNoise), params,
+      PMColor(0.5f, 0.25f, 0.25f, 0.5f), PMColor(0.2f, 0.2f, 0.4f, 0.4f));
+  ASSERT_NE(overlay, nullptr);
+  ASSERT_EQ(RenderProcessor(context, std::move(overlay), 1, 1).width, 1);
+  EXPECT_EQ(overlayNoiseEmits, 1);
+
+  int sourceEmits = 0;
+  int compositeNoiseEmits = 0;
+  auto source = CountingEmitFragmentProcessor::Make(context->drawingAllocator(), &sourceEmits);
+  auto noise = CountingEmitFragmentProcessor::Make(context->drawingAllocator(),
+                                                   &compositeNoiseEmits);
+  auto composite = NoiseCompositeFragmentProcessor::Make(
+      context->drawingAllocator(), std::move(source), std::move(noise), BlendMode::SrcOver);
+  ASSERT_NE(composite, nullptr);
+  ASSERT_EQ(RenderProcessor(context, std::move(composite), 1, 1).width, 1);
+  EXPECT_EQ(sourceEmits, 1);
+  EXPECT_EQ(compositeNoiseEmits, 1);
+}
+
+TGFX_TEST_PRIVATE(NoiseTextureWindowTest, NoiseFilterProductionGraphUsesSinglePerlin) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  constexpr int imageWidth = 256;
+  constexpr int imageHeight = 192;
+  auto picture = MakePatternImage(imageWidth, imageHeight);
+  ASSERT_NE(picture, nullptr);
+  auto bounds = Rect::MakeWH(static_cast<float>(imageWidth), static_cast<float>(imageHeight));
+  std::vector<std::shared_ptr<NoiseFilter>> filters = {
+      NoiseFilter::MakeMono(12.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220), 42.0f),
+      NoiseFilter::MakeDuo(12.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220),
+                           Color::FromRGBA(42, 118, 224, 180), 42.0f),
+      NoiseFilter::MakeMulti(12.0f, 0.5f, 0.5f, 42.0f, BlendMode::Overlay)};
+  for (size_t index = 0; index < filters.size(); ++index) {
+    SCOPED_TRACE(index);
+    auto source = CountingImage::Make(picture);
+    ASSERT_NE(source, nullptr);
+    Point offset = {};
+    auto image = filters[index]->filterImage(source, 1.0f, bounds, &offset);
+    ASSERT_NE(image, nullptr);
+    auto composite = GetNoiseCompositeFilter(image);
+    ASSERT_NE(composite, nullptr);
+
+    FPArgs args(context, 0, bounds, 1.0f);
+    PlacementPtr<FragmentProcessor> fused = nullptr;
+    TGFX_PRIVATE_ACCESS({
+      fused = composite->asFragmentProcessor(source, args, SamplingOptions(),
+                                             SrcRectConstraint::Fast, nullptr);
+    })
+    ASSERT_NE(fused, nullptr);
+    EXPECT_EQ(source->asFragmentProcessorCount(), 1);
+
+    int perlinCount = 0;
+    size_t samplerCount = 0;
+    FragmentProcessor::Iter iter(fused.get());
+    while (const auto* child = iter.next()) {
+      perlinCount += child->name() == "PerlinNoiseFragmentProcessor" ? 1 : 0;
+      samplerCount += child->numTextureSamplers();
+    }
+    EXPECT_EQ(perlinCount, 1);
+    // One source sampler plus the two Perlin lookup textures.
+    EXPECT_EQ(samplerCount, 3U);
+
+    // Non-default sampling must still take the legacy path and keep both source samples.
+    auto beforeFallback = source->asFragmentProcessorCount();
+    PlacementPtr<FragmentProcessor> fallback = nullptr;
+    TGFX_PRIVATE_ACCESS({
+      fallback = composite->asFragmentProcessor(
+          source, args, SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+          SrcRectConstraint::Fast, nullptr);
+    })
+    ASSERT_NE(fallback, nullptr);
+    EXPECT_EQ(source->asFragmentProcessorCount(), beforeFallback + 2);
+  }
+}
+
+TGFX_TEST(NoiseTextureWindowTest, NoiseFilterEvaluatesSourceOnce) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  constexpr int imageWidth = 256;
+  constexpr int imageHeight = 192;
+  auto picture = MakePatternImage(imageWidth, imageHeight);
+  ASSERT_NE(picture, nullptr);
+  auto bounds = Rect::MakeWH(static_cast<float>(imageWidth), static_cast<float>(imageHeight));
+
+  std::vector<std::shared_ptr<NoiseFilter>> filters = {
+      NoiseFilter::MakeMono(12.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220), 42.0f),
+      NoiseFilter::MakeDuo(12.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220),
+                           Color::FromRGBA(42, 118, 224, 180), 42.0f),
+      NoiseFilter::MakeMulti(12.0f, 0.5f, 0.5f, 42.0f, BlendMode::Overlay)};
+  for (size_t index = 0; index < filters.size(); ++index) {
+    SCOPED_TRACE(index);
+    auto source = CountingImage::Make(picture);
+    ASSERT_NE(source, nullptr);
+    Point offset = {};
+    auto noiseImage = filters[index]->filterImage(source, 1.0f, bounds, &offset);
+    ASSERT_NE(noiseImage, nullptr);
+
+    FilterEvaluationContext evaluation = {};
+    FPArgs args = {context, 0, Rect::MakeXYWH(64.0f, 48.0f, 96.0f, 72.0f), 1.0f};
+    args.filterContext = &evaluation;
+    auto fragment = FragmentProcessor::Make(
+        noiseImage, args, SamplingOptions(FilterMode::Linear, MipmapMode::None));
+    ASSERT_NE(fragment, nullptr);
+    EXPECT_FALSE(evaluation.hasError());
+    EXPECT_EQ(source->asFragmentProcessorCount(), 1);
+  }
+}
+
+TGFX_TEST_PRIVATE(NoiseTextureWindowTest, NoiseCompositeMatchesLegacyBlendPipeline) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  constexpr int width = 96;
+  constexpr int height = 72;
+  auto source = MakePatternImage(width, height);
+  ASSERT_NE(source, nullptr);
+  auto bounds = Rect::MakeWH(static_cast<float>(width), static_cast<float>(height));
+  FPArgs args(context, 0, bounds, 1.0f);
+
+  auto bareProcessor =
+      FragmentProcessor::Make(source, args, SamplingOptions(), SrcRectConstraint::Fast, nullptr);
+  auto bare = RenderProcessor(context, std::move(bareProcessor), width, height);
+  ASSERT_GT(CountVisiblePixels(bare), 0);
+
+  const std::vector<BlendMode> modes = {
+      BlendMode::Clear,   BlendMode::Src,      BlendMode::Dst,      BlendMode::SrcOver,
+      BlendMode::DstOver, BlendMode::SrcIn,    BlendMode::DstIn,    BlendMode::SrcOut,
+      BlendMode::DstOut,  BlendMode::SrcATop,  BlendMode::DstATop,  BlendMode::Xor,
+      BlendMode::PlusLighter, BlendMode::Modulate, BlendMode::Overlay, BlendMode::Hue,
+      BlendMode::Luminosity};
+  for (auto blendMode : modes) {
+    SCOPED_TRACE(static_cast<int>(blendMode));
+    auto noiseFilter = NoiseFilter::MakeMono(12.0f, 0.65f,
+                                             Color::FromRGBA(255, 170, 36, 220), 42.0f,
+                                             blendMode);
+    ASSERT_NE(noiseFilter, nullptr);
+    Point offset = {};
+    auto image = noiseFilter->filterImage(source, 1.0f, bounds, &offset);
+    ASSERT_NE(image, nullptr);
+    auto composite = GetNoiseCompositeFilter(image);
+    ASSERT_NE(composite, nullptr);
+
+    PlacementPtr<FragmentProcessor> fusedProcessor = nullptr;
+    PlacementPtr<FragmentProcessor> legacyProcessor = nullptr;
+    TGFX_PRIVATE_ACCESS({
+      fusedProcessor = composite->asFragmentProcessor(source, args, SamplingOptions(),
+                                                      SrcRectConstraint::Fast, nullptr);
+      legacyProcessor = composite->BlendImageFilter::asFragmentProcessor(
+          source, args, SamplingOptions(), SrcRectConstraint::Fast, nullptr);
+    })
+    ASSERT_NE(fusedProcessor, nullptr);
+    ASSERT_NE(legacyProcessor, nullptr);
+    auto fused = RenderProcessor(context, std::move(fusedProcessor), width, height);
+    auto legacy = RenderProcessor(context, std::move(legacyProcessor), width, height);
+    ASSERT_EQ(fused.width, width);
+    ASSERT_EQ(fused.height, height);
+    ASSERT_EQ(legacy.width, width);
+    ASSERT_EQ(legacy.height, height);
+    EXPECT_LE(MaxDifference(fused, legacy), 1);
+
+    if (blendMode == BlendMode::Clear) {
+      EXPECT_EQ(CountVisiblePixels(fused), 0);
+      EXPECT_EQ(CountVisiblePixels(legacy), 0);
+    } else if (blendMode == BlendMode::Src) {
+      EXPECT_GT(CountPixelsOverFour(fused, bare), 32);
+    } else if (blendMode == BlendMode::Dst) {
+      EXPECT_LE(MaxDifference(fused, bare), 1);
+    }
   }
 }
 

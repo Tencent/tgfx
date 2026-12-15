@@ -218,6 +218,7 @@ class Shader {
   friend class ColorFilterShader;
   friend class BlendShader;
   friend class MatrixShader;
+  friend class NoiseOverlayShader;
   friend class FragmentProcessor;
   friend class Types;
 };

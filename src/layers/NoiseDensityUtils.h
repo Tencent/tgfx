@@ -39,6 +39,12 @@ std::pair<int, int> ComputeDarkBandBuckets(float density);
 
 std::pair<int, int> ComputeBrightBandBuckets(float density);
 
+std::pair<float, float> ComputeBandThresholds(int lowerBucket, int upperBucket);
+
+std::pair<float, float> ComputeDarkBandThresholds(float density);
+
+std::pair<float, float> ComputeBrightBandThresholds(float density);
+
 std::shared_ptr<ColorFilter> MakeLumaAlphaThresholdFilter(float threshold);
 
 std::shared_ptr<Shader> MakeDensityBandShader(std::shared_ptr<Shader> noiseShader, int lowerBucket,

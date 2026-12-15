@@ -230,21 +230,12 @@ class DuoNoiseFilter : public NoiseFilter {
 
   std::shared_ptr<Shader> onBuildBaseShader(float scale) override;
 
-  std::shared_ptr<Shader> buildAtShift(float scale, const Point& shift) override;
-
-  void onInvalidateFilter() override;
-
  private:
   DuoNoiseFilter(float size, float density, const Color& firstColor, const Color& secondColor,
                  float seed, BlendMode blendMode);
 
   Color _firstColor = Color::Black();
   Color _secondColor = Color::White();
-
-  std::shared_ptr<Shader> cachedDarkBase = nullptr;
-  std::shared_ptr<Shader> cachedBrightBase = nullptr;
-  float cachedDuoScale = -1.0f;
-  bool duoDirty = true;
 
   friend class NoiseFilter;
 };
