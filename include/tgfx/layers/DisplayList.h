@@ -19,6 +19,7 @@
 #pragma once
 
 #include <deque>
+#include <unordered_map>
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/Layer.h"
 
@@ -434,10 +435,18 @@ class DisplayList {
     // Set when the tile was drawn with subtree caches of other sizes: the redraw has to rasterize
     // it exactly, or the same tile would borrow again on every following frame.
     bool requiresExactCaches = false;
+    // True for a patch that fixes a dirty region and must run before optional tile work.
+    bool mandatory = false;
   };
   std::vector<DeferredPatch> deferredPatches = {};
   // The budget of the tiles being rasterized this frame; null when the frame draws none.
   RenderBudget* renderBudget = nullptr;
+  // Consecutive frames in which optional tile work was selected but the budget skipped all of it.
+  int budgetStarveFrames = 0;
+  // Last measured capture time of each raster scale, and of the most recent capture, used to skip
+  // a capture that cannot fit the frame.
+  std::unordered_map<float, double> captureCostMs = {};
+  double lastCaptureMs = 0.0;
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
   std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
@@ -477,7 +486,8 @@ class DisplayList {
                                            std::vector<Rect>* skippedRects);
 
   size_t rasterizeTreeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
-                            TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks);
+                            TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
+                            bool mandatory = false);
 
   std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
 
@@ -518,8 +528,8 @@ class DisplayList {
    * up duplicate tasks. A patch already queued keeps the stronger of the two exact-cache
    * requirements.
    */
-  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale,
-                      bool requiresExactCaches);
+  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale, bool requiresExactCaches,
+                      bool mandatory = false);
 
   /**
    * Appends the patches deferred earlier to tileTasks, dropping the ones whose tiles the pool no
