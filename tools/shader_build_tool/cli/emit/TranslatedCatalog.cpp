@@ -21,12 +21,12 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "cli/emit/BlockName.h"
 #include "cli/emit/FunctionModule.h"
 #include "cli/emit/HlslBlocks.h"
 #include "cli/emit/MslBlocks.h"
-#include "cli/emit/WordMatch.h"
 #include "compile/StageCompiler.h"
+#include "core/BlockName.h"
+#include "core/WordMatch.h"
 
 namespace tgfx {
 

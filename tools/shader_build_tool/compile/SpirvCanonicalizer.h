@@ -4,15 +4,15 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -24,17 +24,9 @@
 
 namespace tgfx {
 
-enum class ShaderStageType { Vertex, Fragment };
-
-// The compiler primitives (CompileGLSL, TranslateToMSL, CompileGLSLToWGSL)
-// moved to compile/StageCompiler.h: they are private to the compile sublayer, and StageCompiler
-// is their only caller.
-
-/// Runs the standard GLSL preprocessor (shaderc) over the source: macros are expanded, every
-/// conditional block is resolved, comments are dropped, and the #line directives it emits are
-/// removed. #version, #extension and #pragma lines are kept. Returns an empty string and sets
-/// error on failure.
-std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std::string* error);
+// The canonical form a catalog module is in before any backend reads it. Every language path
+// passes its compiled module through this layer, so a rule added here holds for every section at
+// once. The optimizer is the first rule; the module-shape rules join it as they appear.
 
 /**
  * Cleans a module up before a translator reads it. Tint and SPIRV-Cross write what the module

@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <vector>
-#include "compile/SPIRVLibrary.h"
+#include "compile/SpirvExport.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {

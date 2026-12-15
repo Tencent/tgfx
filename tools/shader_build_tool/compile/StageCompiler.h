@@ -4,15 +4,15 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  Unless required by applicable law or agreed to in writing, software distributed under
-//  the license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-//  KIND, either express or implied. see the license for the specific language governing
-//  permissions and limitations under the license.
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -22,19 +22,21 @@
 #include <map>
 #include <string>
 #include <vector>
-#include "compile/ShaderCompiler.h"
+#include "compile/ShaderStage.h"
 
 namespace tgfx {
 
 // The compile sublayer of the tool. StageCompiler owns every cache of compiled stages for one
-// build and is the only place that calls the compiler primitives below, so a stage is compiled
-// exactly once per run however many consumers it has:
+// build and is the only place that calls the compiler primitives, so a stage is compiled exactly
+// once per run however many consumers it has. Each primitive lives in its own module:
 //
 //                  cli
 //                   |
 //           StageCompiler (this layer)
-//            /              \
-//   ShaderCompiler        (the vendors sit below ShaderCompiler)
+//     /        |           |             \            \
+//  GlslCompiler MslTranslator HlslTranslator WgslTranslator SpirvCanonicalizer
+//
+// Every module above sits inside compile/, below the vendors it wraps.
 
 /// A compiled SPIR-V stage: spirv holds the module words on success, error names the failure.
 struct SpirvStage {
@@ -50,36 +52,6 @@ struct TextStage {
   std::string text;
   std::string error;
 };
-
-// The compiler primitives, defined in ShaderCompiler.cpp and private to this layer: nothing
-// outside it can compile anything, which is what keeps the caching single-sourced. Each returns
-// an empty result on failure and names the failed step through *error.
-
-/// Compiles GLSL source (already with #defines prepended) to SPIR-V using shaderc.
-std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
-                                  const std::string& shaderName, uint32_t variantIndex,
-                                  std::string* error);
-
-/// Translates SPIR-V binary to Metal Shading Language via spirv-cross.
-std::string TranslateToMSL(const std::vector<uint32_t>& spirv, ShaderStageType stage,
-                           std::string* error);
-
-/// Translates SPIR-V binary to Direct3D HLSL (shader model 5.0) via spirv-cross. The result keeps
-/// the tgfx binding contract the D3D12 backend expects: each uniform block binds register(bN) with
-/// N equal to its logical binding point, and each combined sampler i binds register(t{i}) with
-/// register(s{i}) pinned to the same index. The clip-space y axis is flipped, as Direct3D and
-/// Metal need.
-std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType stage,
-                            std::string* error);
-
-/// Converts #define-expanded template GLSL to WGSL: preprocess into Vulkan GLSL with
-/// separated texture/sampler bindings, compile to SPIR-V via shaderc, then translate to
-/// WGSL via tint. Binding contract (must match WebGPURenderPipeline and the runtime JIT
-/// path in WebGPUShaderModule): group 0; binding 0/1 = vertex/fragment uniform blocks;
-/// per sampler i (declaration order): texture binding = 2+2i, sampler binding = 3+2i.
-std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
-                              const std::string& shaderName, uint32_t variantIndex,
-                              std::string* error);
 
 /// Owns the reuse of compiled stages of one build. Every expensive compilation (GLSL to SPIR-V,
 /// GLSL to WGSL, SPIR-V to MSL, SPIR-V to HLSL) is looked up by a key built from everything that

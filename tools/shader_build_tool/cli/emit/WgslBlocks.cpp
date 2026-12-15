@@ -19,7 +19,7 @@
 #include "cli/emit/WgslBlocks.h"
 #include <string>
 #include <vector>
-#include "cli/emit/BlockName.h"
+#include "core/BlockName.h"
 
 namespace tgfx {
 namespace {

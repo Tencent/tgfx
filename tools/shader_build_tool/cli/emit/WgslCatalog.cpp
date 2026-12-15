@@ -20,13 +20,13 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "cli/emit/BlockName.h"
 #include "cli/emit/FunctionModule.h"
 #include "cli/emit/WgslBlocks.h"
 #include "cli/emit/WgslDeclaration.h"
 #include "cli/emit/WgslMutable.h"
 #include "cli/emit/WgslRewrite.h"
 #include "compile/StageCompiler.h"
+#include "core/BlockName.h"
 
 namespace tgfx {
 

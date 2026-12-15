@@ -20,6 +20,11 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "compile/GlslCompiler.h"
+#include "compile/HlslTranslator.h"
+#include "compile/MslTranslator.h"
+#include "compile/SpirvCanonicalizer.h"
+#include "compile/WgslTranslator.h"
 
 namespace tgfx {
 namespace {

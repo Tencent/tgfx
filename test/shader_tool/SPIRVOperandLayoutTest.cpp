@@ -20,7 +20,7 @@
 #include <regex>
 #include <string>
 #include <vector>
-#include "compile/SPIRVLibrary.h"
+#include "compile/SpirvExport.h"
 #include "gpu/spirv/SPIRVOperandLayout.h"
 #include "gtest/gtest.h"
 

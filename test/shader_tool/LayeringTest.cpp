@@ -388,13 +388,15 @@ TEST(LayeringTest, MainIsTheOnlyModuleNothingElseIncludes) {
 
 TEST(LayeringTest, TheStageCompilerDependsOnlyOnTheCompilePrimitives) {
   // StageCompiler owns the caches and is the only caller of the compiler primitives, so its
-  // dependencies stop at the primitives — anything else and the compile layer has grown a side
-  // door.
+  // dependencies stop inside compile/ — anything else and the compile layer has grown a side door.
+  std::set<std::string> compileModules;
+  for (const auto& file : FilesIn(ToolDir() + "/compile", {".cpp", ".h"})) {
+    compileModules.insert(std::filesystem::path(file).stem().string());
+  }
   auto graph = ToolModuleGraph();
   ASSERT_EQ(graph.count("StageCompiler"), 1u);
-  const std::set<std::string> allowed = {"ShaderCompiler"};
   for (const auto& dependency : graph["StageCompiler"]) {
-    EXPECT_EQ(allowed.count(dependency), 1u)
+    EXPECT_EQ(compileModules.count(dependency), 1u)
         << "StageCompiler depends on " << dependency << ", which is not part of the compile layer";
   }
 }

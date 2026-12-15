@@ -27,7 +27,7 @@ namespace tgfx {
  * combined image samplers split into separate texture and sampler declarations with sequential
  * bindings, texture() lookups rewritten to the split form, and sampler-typed call arguments
  * expanded at every call site. Pure text: no SPIR-V, no tint — kept apart from the shaderc,
- * SPIRV-Cross and platform-toolchain code in ShaderCompiler.cpp, which is a different job.
+ * SPIRV-Cross and platform-toolchain code in the compiler primitives, which is a different job.
  */
 std::string RewriteSamplerLayoutForWGSL(const std::string& source);
 

@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "compile/SPIRVLibrary.h"
+#include "compile/SpirvExport.h"
 #include <cstring>
 #include <set>
 #include <unordered_map>

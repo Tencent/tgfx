@@ -99,7 +99,7 @@ if (SHADER_TOOL_STATIC_VENDORS)
     target_link_libraries(shader_build_tool_core PUBLIC ${SHADER_TOOL_VENDOR_LIBS})
 endif ()
 if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
-    # Defined exactly when the translation layer is linked; the tool's ShaderCompiler turns the
+    # Defined exactly when the translation layer is linked; the compile primitives turn the
     # translation entry points into loud failures otherwise.
     target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)
     # The SPIR-V section optimizes its exported modules. The optimizer travels inside the shaderc

@@ -18,7 +18,7 @@
 
 #include "cli/emit/WgslDeclaration.h"
 #include <cctype>
-#include "cli/emit/WordMatch.h"
+#include "core/WordMatch.h"
 
 namespace tgfx {
 

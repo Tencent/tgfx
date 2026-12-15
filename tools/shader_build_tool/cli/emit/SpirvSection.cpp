@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 #include "compile/GlslTypeTable.h"
-#include "compile/SPIRVLibrary.h"
+#include "compile/SpirvExport.h"
 #include "core/ShaderSources.h"
 
 namespace tgfx {
