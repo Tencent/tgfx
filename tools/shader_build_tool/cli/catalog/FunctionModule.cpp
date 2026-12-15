@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/emit/FunctionModule.h"
+#include "cli/catalog/FunctionModule.h"
 #include <set>
 #include <string>
 #include <vector>

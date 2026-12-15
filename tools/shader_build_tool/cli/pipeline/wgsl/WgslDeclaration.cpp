@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/emit/WgslDeclaration.h"
+#include "cli/pipeline/wgsl/WgslDeclaration.h"
 #include <cctype>
 #include "core/WordMatch.h"
 

@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <string>
-#include "cli/emit/WgslRewrite.h"
+#include "cli/pipeline/wgsl/WgslRewrite.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {

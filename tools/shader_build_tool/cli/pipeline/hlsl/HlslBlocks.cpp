@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/emit/HlslBlocks.h"
+#include "cli/pipeline/hlsl/HlslBlocks.h"
 #include <cctype>
 #include <string>
 #include <vector>

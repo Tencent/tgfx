@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/emit/MslBlocks.h"
+#include "cli/pipeline/msl/MslBlocks.h"
 #include <cctype>
 #include <string>
 #include <vector>

@@ -16,12 +16,12 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/emit/WgslMutable.h"
+#include "cli/pipeline/wgsl/WgslMutable.h"
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
-#include "cli/emit/WgslRewrite.h"
+#include "cli/pipeline/wgsl/WgslRewrite.h"
 
 namespace tgfx {
 namespace {

@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/emit/WgslRewrite.h"
+#include "cli/pipeline/wgsl/WgslRewrite.h"
 #include <cctype>
 #include <map>
 #include <set>

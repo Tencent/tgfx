@@ -1,0 +1,64 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <map>
+#include <string>
+#include <vector>
+#include "cli/catalog/CatalogEntry.h"
+#include "cli/pipeline/TextLanguagePlan.h"
+
+namespace tgfx {
+
+/// One text language's linked entries: the text by name, beside the comma-separated requires list
+/// that says which other entries each one pulls in.
+struct LinkedSection {
+  std::map<std::string, std::string> entries = {};
+  std::map<std::string, std::string>
+  requires = {};
+};
+
+/**
+ * Runs the text-language pipeline over the catalog. Every operator of the catalog is compiled and
+ * translated in one module, so every shared helper and constant appears once and two entries never
+ * disagree about a name. The translated text is cut into top-level blocks, each block becomes an
+ * entry named after the declaration it carries, and each entry lists the entries its text
+ * mentions. Entries the runtime never reaches are dropped, and every catalog operator must have
+ * become an entry.
+ */
+class CatalogPipeline {
+ public:
+  explicit CatalogPipeline(StageCompiler* compiler);
+
+  /**
+   * Builds one text language's linked section.
+   * @param entries  Every catalog entry.
+   * @param plan     The language plan: translation, splitting, adapters and naming.
+   * @param section  Receives the linked entries and their requires lists.
+   * @param error    Receives the failure reason.
+   * @return         True when every catalog function became an entry.
+   */
+  bool run(const std::vector<CatalogEntry>& entries, const TextLanguagePlan& plan,
+           LinkedSection* section, std::string* error);
+
+ private:
+  StageCompiler* compiler = nullptr;
+};
+
+}  // namespace tgfx

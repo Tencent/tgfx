@@ -4,15 +4,15 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
 //  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
-//  either express or implied. See the license for the specific language governing permissions
-//  and limitations under the license.
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -26,10 +26,11 @@
 #include "cli/catalog/CatalogSource.h"
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/OperatorSignature.h"
-#include "cli/emit/HlslCatalog.h"
-#include "cli/emit/MslCatalog.h"
 #include "cli/emit/SpirvSection.h"
-#include "cli/emit/WgslCatalog.h"
+#include "cli/pipeline/CatalogPipeline.h"
+#include "cli/pipeline/HlslLanguagePlan.h"
+#include "cli/pipeline/MslLanguagePlan.h"
+#include "cli/pipeline/WgslLanguagePlan.h"
 #include "cli/verify/SectionSelfCheck.h"
 #include "compile/StageCompiler.h"
 
@@ -38,6 +39,53 @@ namespace {
 
 bool CatalogEntryNameLess(const CatalogEntry* left, const CatalogEntry* right) {
   return left->name < right->name;
+}
+
+/// Builds one text language's section: links the catalog through the plan, appends the plan's
+/// constant entry when it carries one, and runs the self-consistency gate over the section. A
+/// shader that pulls one entry receives everything that entry mentions and nothing else; the gate
+/// fails the build if that ever stops holding.
+bool BuildTextLanguageSection(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
+                              const TextLanguagePlan& plan,
+                              const std::set<std::string>& catalogNames, LibrarySection* section,
+                              std::string* error) {
+  if (compiler == nullptr) {
+    *error = std::string("the ") + plan.section + " needs the stage compiler";
+    return false;
+  }
+  CatalogPipeline pipeline(compiler);
+  LinkedSection linked = {};
+  if (!pipeline.run(entries, plan, &linked, error)) {
+    return false;
+  }
+  section->language = plan.language;
+  const bool hasConstantEntry = plan.constantEntryName != nullptr;
+  section->entries.reserve(linked.entries.size() + (hasConstantEntry ? 1 : 0));
+  for (const auto& [name, text] : linked.entries) {
+    const auto requires = linked.requires.find(name);
+    const std::string list = requires == linked.requires.end() ? std::string() : requires->second;
+    if (!AppendLibraryEntry(section, name, text, list, error)) {
+      return false;
+    }
+  }
+  if (hasConstantEntry) {
+    // The constant entry sits outside the requires graph: the assembling printer, not a function,
+    // is what pulls it (MSL's array wrapper, for a stage whose uniform block declares an array).
+    if (!AppendLibraryEntry(section, plan.constantEntryName, plan.constantEntryText, "", error)) {
+      return false;
+    }
+  }
+  std::set<std::string> roots = catalogNames;
+  if (hasConstantEntry) {
+    roots.insert(plan.constantEntryName);
+  }
+  std::vector<SectionSelfCheckIssue> issues = {};
+  if (!CheckSectionSelfConsistency(*section, roots, &issues)) {
+    *error = std::string("the ") + plan.section +
+             " is not self-contained: " + issues.front().entry + " " + issues.front().detail;
+    return false;
+  }
+  return true;
 }
 
 }  // namespace
@@ -63,6 +111,10 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   if (!CollectOperatorSignatures(entries, signatures, error)) {
     return false;
   }
+  std::set<std::string> catalogNames = {};
+  for (const auto& entry : entries) {
+    catalogNames.insert(entry.name);
+  }
 
   LibrarySection glsl = {};
   if (withGLSL) {
@@ -77,73 +129,25 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   }
 
   LibrarySection msl = {};
-  msl.language = ShaderLibraryLanguage::MSL;
   if (withMSL) {
-    std::map<std::string, std::string> mslByName = {};
-    std::map<std::string, std::string> mslRequires = {};
-    std::string arraySupport = {};
-    if (!BuildCatalogMsl(entries, compiler, &mslByName, &mslRequires, &arraySupport, error)) {
-      return false;
-    }
-    msl.entries.reserve(mslByName.size() + 1);
-    for (const auto& [name, text] : mslByName) {
-      const auto requires = mslRequires.find(name);
-      if (!AppendLibraryEntry(&msl, name, text,
-                              requires == mslRequires.end() ? std::string() : requires->second,
-                              error)) {
-        return false;
-      }
-    }
-    // The array wrapper precedes the struct that declares an array uniform, so the assembling
-    // printer pulls this entry itself and no function requires it.
-    if (!AppendLibraryEntry(&msl, "__msl_array_support__", arraySupport, "", error)) {
-      return false;
-    }
-    std::set<std::string> roots = {};
-    for (const auto& entry : entries) {
-      roots.insert(entry.name);
-    }
-    roots.insert("__msl_array_support__");
-    std::vector<SectionSelfCheckIssue> issues = {};
-    if (!CheckSectionSelfConsistency(msl, roots, &issues)) {
-      *error = "the MSL section is not self-contained: " + issues.front().entry + " " +
-               issues.front().detail;
+    if (!BuildTextLanguageSection(entries, compiler, MslLanguagePlan(), catalogNames, &msl,
+                                  error)) {
       return false;
     }
   }
 
   LibrarySection wgsl = {};
-  wgsl.language = ShaderLibraryLanguage::WGSL;
   if (withWgsl) {
-    if (compiler == nullptr) {
-      *error = "the WGSL section needs the stage compiler";
+    if (!BuildTextLanguageSection(entries, compiler, WgslLanguagePlan(), catalogNames, &wgsl,
+                                  error)) {
       return false;
     }
-    std::map<std::string, std::string> wgslByName = {};
-    std::map<std::string, std::string> wgslRequires = {};
-    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &wgslRequires, error)) {
-      return false;
-    }
-    wgsl.entries.reserve(wgslByName.size());
-    for (const auto& [name, text] : wgslByName) {
-      const auto requires = wgslRequires.find(name);
-      if (!AppendLibraryEntry(&wgsl, name, text,
-                              requires == wgslRequires.end() ? std::string() : requires->second,
-                              error)) {
-        return false;
-      }
-    }
-    // The section is self-contained by construction: a shader that pulls one entry receives
-    // everything that entry mentions and nothing else. The check fails the build if that ever stops
-    // holding, instead of leaving a shader to compile against a name it does not carry.
-    std::set<std::string> catalogNames = {};
-    for (const auto& entry : entries) {
-      catalogNames.insert(entry.name);
-    }
-    std::vector<SectionSelfCheckIssue> issues = {};
-    if (!CheckSectionSelfConsistency(wgsl, catalogNames, &issues)) {
-      *error = "the WGSL section is not self-contained: " + issues.front().entry + " " +
-               issues.front().detail;
+  }
+
+  LibrarySection hlsl = {};
+  if (withHlsl) {
+    if (!BuildTextLanguageSection(entries, compiler, HlslLanguagePlan(), catalogNames, &hlsl,
+                                  error)) {
       return false;
     }
   }
@@ -156,39 +160,6 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
       return false;
     }
     if (!AppendSpirvSection(shaderDir, compiler, *signatures, &spirv, error)) {
-      return false;
-    }
-  }
-
-  LibrarySection hlsl = {};
-  hlsl.language = ShaderLibraryLanguage::HLSL;
-  if (withHlsl) {
-    if (compiler == nullptr) {
-      *error = "the HLSL section needs the stage compiler";
-      return false;
-    }
-    std::map<std::string, std::string> hlslByName = {};
-    std::map<std::string, std::string> hlslRequires = {};
-    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslRequires, error)) {
-      return false;
-    }
-    hlsl.entries.reserve(hlslByName.size());
-    for (const auto& [name, text] : hlslByName) {
-      const auto requires = hlslRequires.find(name);
-      if (!AppendLibraryEntry(&hlsl, name, text,
-                              requires == hlslRequires.end() ? std::string() : requires->second,
-                              error)) {
-        return false;
-      }
-    }
-    std::set<std::string> roots = {};
-    for (const auto& entry : entries) {
-      roots.insert(entry.name);
-    }
-    std::vector<SectionSelfCheckIssue> issues = {};
-    if (!CheckSectionSelfConsistency(hlsl, roots, &issues)) {
-      *error = "the HLSL section is not self-contained: " + issues.front().entry + " " +
-               issues.front().detail;
       return false;
     }
   }

@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/emit/WgslBlocks.h"
+#include "cli/pipeline/wgsl/WgslBlocks.h"
 #include <string>
 #include <vector>
 #include "core/BlockName.h"
