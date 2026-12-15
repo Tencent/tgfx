@@ -171,6 +171,7 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
       *text += "\"";
     }
     *text += "}, ";
+    // CollectOperatorSignatures is the only producer and closes the domain to these two values.
     *text += signature->stage == "vertex" ? "OperatorStage::Vertex" : "OperatorStage::Fragment";
     *text += "},\n";
   }

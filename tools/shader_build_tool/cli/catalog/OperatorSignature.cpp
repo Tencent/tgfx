@@ -78,6 +78,14 @@ bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
     signature.opLine = entry.opLine;
     signature.functionName = entry.name;
     signature.stage = entry.opStage;
+    // The generated table spells the stage as an enum and the glue header quotes it verbatim, so
+    // these two values are the whole domain: anything else would silently become a fragment
+    // operator.
+    if (signature.stage != "vertex" && signature.stage != "fragment") {
+      *error =
+          entry.name + ": the stage must be 'vertex' or 'fragment', not '" + signature.stage + "'";
+      return false;
+    }
     if (!DeriveOperatorParams(entry, &signature.returnType, &signature.params, error)) {
       return false;
     }

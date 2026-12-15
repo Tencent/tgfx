@@ -160,4 +160,55 @@ TEST(ProgramIRValidationTest, DescribesEverySLType) {
   }
 }
 
+// std140 packs the member behind a vec3 at +12, while MSL and WGSL give float3 an alignment of 16
+// and start it at +16. The validator refuses the packed layout and keeps the aligned one, so both
+// sides need a case: a rule that only looked at the type would reject the second, and a rule that
+// never looked at the offset would accept the first.
+TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"vector3", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"scalar", SLType::Float, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 2u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[1].offset, 12u);
+
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("packed at +12"), std::string::npos) << error;
+}
+
+TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"vector3", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"vector4", SLType::Float4, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 2u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[1].offset, 16u);
+
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto output =
+      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
+  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
+  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+
+  std::string error = {};
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
 }  // namespace tgfx

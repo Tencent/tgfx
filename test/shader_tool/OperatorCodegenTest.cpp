@@ -128,6 +128,22 @@ TEST_F(OperatorCodegenTest, DefaultsAnOperatorWithoutAStageLineToFragment) {
   EXPECT_EQ(signatures[0].functionName, "pmDefaulted");
 }
 
+TEST_F(OperatorCodegenTest, RejectsAStageOutsideTheTwoStages) {
+  // The generated table turns the stage into an enum and the glue header quotes it verbatim, so a
+  // value outside the two stages must fail here instead of silently becoming a fragment operator.
+  WriteInc("op_stage.inc",
+           "//@op Staged\n"
+           "vec4 pmStaged(vec4 color) { return color; }\n");
+  std::vector<CatalogEntry> entries = {};
+  std::string error = {};
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  ASSERT_EQ(entries.size(), 1u);
+  entries[0].opStage = "compute";
+  std::vector<OperatorSignature> signatures = {};
+  EXPECT_FALSE(CollectOperatorSignatures(entries, &signatures, &error));
+  EXPECT_NE(error.find("must be 'vertex' or 'fragment'"), std::string::npos) << error;
+}
+
 TEST_F(OperatorCodegenTest, TheOptionalFunctionAnnotationCrossChecksTheSignature) {
   // A matching //@function name passes and keeps feeding the legacy prefix form.
   WriteInc("op_checked.inc",
