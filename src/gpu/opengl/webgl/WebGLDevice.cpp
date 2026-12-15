@@ -194,6 +194,7 @@ bool WebGLDevice::onLockContext() {
   auto result = emscripten_webgl_make_context_current(context);
   if (result != EMSCRIPTEN_RESULT_SUCCESS) {
     LOGE("WebGLDevice::onLockContext failure result = %d", result);
+    notifyContextLost();
     return false;
   }
   return true;

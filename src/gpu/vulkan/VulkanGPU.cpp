@@ -178,6 +178,12 @@ VulkanGPU::VulkanGPU() {
 }
 
 VulkanGPU::~VulkanGPU() {
+  for (auto& submission : inflightSubmissions) {
+    if (submission.fenceLease != nullptr) {
+      submission.fenceLease->gpu = nullptr;
+      submission.fenceLease.reset();
+    }
+  }
   DEBUG_ASSERT(returnQueue == nullptr);
   DEBUG_ASSERT(resources.empty());
 }
@@ -1165,6 +1171,10 @@ void VulkanGPU::releaseAll(bool releaseGPU) {
   }
   if (!swapchainsReclaimed || !acquisitionsReclaimed || !inflightSubmissions.empty()) {
     LOGE("VulkanGPU::releaseAll: could not confirm completion of all device operations.");
+  }
+  // Release any remaining fence leases while the device and fence pool are still alive.
+  for (auto& submission : inflightSubmissions) {
+    submission.fenceLease.reset();
   }
 
   // 3. Destroy fence pool. Fences are no longer needed after all submissions are reclaimed.

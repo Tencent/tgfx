@@ -47,6 +47,11 @@ class GLCommandQueue : public CommandQueue {
 
   void waitUntilCompleted() override;
 
+  /**
+   * Ends all pending completion notifications without calling GL functions.
+   */
+  void abandonCompletions();
+
  private:
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
                                     RecordingCallback callback) override;

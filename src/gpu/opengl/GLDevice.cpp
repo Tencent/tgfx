@@ -65,10 +65,18 @@ GLDevice::~GLDevice() {
 void GLDevice::MarkAllContextsLost() {
   auto devices = Device::GetAllNative();
   for (auto& device : devices) {
-    static_cast<GLDevice*>(device.get())->_contextLost = true;
+    static_cast<GLDevice*>(device.get())->notifyContextLost();
   }
   LOGE("GLDevice::MarkAllContextsLost() All %zu GL contexts have been marked as lost.",
        devices.size());
+}
+
+void GLDevice::notifyContextLost() {
+  if (_contextLost.exchange(true)) {
+    return;
+  }
+  auto commandQueue = static_cast<GLCommandQueue*>(static_cast<GLGPU*>(_gpu)->queue());
+  commandQueue->abandonCompletions();
 }
 
 void GLDevice::releaseAll() {

@@ -116,7 +116,7 @@ std::shared_ptr<Semaphore> GLCommandQueue::insertSemaphore() {
 
 std::shared_ptr<GLSemaphore> GLCommandQueue::makeFence() {
   auto gl = gpu->functions();
-  if (gl->fenceSync == nullptr) {
+  if (gl->fenceSync == nullptr || gl->clientWaitSync == nullptr || gl->deleteSync == nullptr) {
     return nullptr;
   }
   auto sync = gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -142,6 +142,12 @@ void GLCommandQueue::waitUntilCompleted() {
   auto gl = gpu->functions();
   gl->finish();
   pollCompletions();
+}
+
+void GLCommandQueue::abandonCompletions() {
+  std::deque<PendingCompletion> pending;
+  pending.swap(pendingCompletions);
+  pending.clear();
 }
 
 void GLCommandQueue::pollCompletion() {

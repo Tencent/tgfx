@@ -257,13 +257,12 @@ TGFX_TEST(RecordingTest, CompletionInvokesCallbackOnce) {
   auto waiter = std::make_shared<RecordingCompletionWaiter>();
   ASSERT_TRUE(context->submit(std::move(recording), false, nullptr,
                               std::bind(&RecordingCompletionWaiter::operator(), waiter)));
-  if (backend == Backend::OpenGL) {
-    EXPECT_EQ(waiter->count(), 0);
+  if (backend == Backend::OpenGL && waiter->count() == 0) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (waiter->count() == 0 && std::chrono::steady_clock::now() < deadline) {
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
       emscripten_sleep(0);
-#else
+#elif !defined(__EMSCRIPTEN__)
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
 #endif
       context->checkAsyncWorkCompletion();
@@ -277,7 +276,7 @@ TGFX_TEST(RecordingTest, CompletionInvokesCallbackOnce) {
 }
 
 #ifdef TGFX_D3D12_TEST_HOOKS
-TGFX_TEST(RecordingTest, D3D12CompletionWaitsForFrameFenceRecovery) {
+TGFX_TEST(RecordingTest, D3D12CompletionEndsWhenFrameSignalFails) {
   auto device = D3D12Device::MakeWarp();
   if (device == nullptr) {
     GTEST_SKIP() << "D3D12 WARP not available";
@@ -308,14 +307,11 @@ TGFX_TEST(RecordingTest, D3D12CompletionWaitsForFrameFenceRecovery) {
   EXPECT_TRUE(gpu->isContextLost());
   EXPECT_TRUE(SUCCEEDED(gpu->device()->GetDeviceRemovedReason()));
   EXPECT_LT(fence->GetCompletedValue(), targetValue);
-  EXPECT_EQ(waiter->count(), 0);
+  EXPECT_EQ(waiter->count(), 1);
 
   gpu->queue()->waitUntilCompleted();
   EXPECT_TRUE(SUCCEEDED(gpu->device()->GetDeviceRemovedReason()));
   EXPECT_GE(fence->GetCompletedValue(), targetValue);
-  EXPECT_TRUE(waiter->wait(std::chrono::seconds(2)));
-  EXPECT_EQ(waiter->count(), 1);
-  gpu->queue()->waitUntilCompleted();
   EXPECT_EQ(waiter->count(), 1);
 }
 #endif

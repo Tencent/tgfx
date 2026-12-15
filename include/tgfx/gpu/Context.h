@@ -186,6 +186,8 @@ class Context {
    * notification is abandoned (for example, the Device is destroyed or the GPU context is lost).
    * The callback carries no execution status; use the return value to check whether the target
    * batch was submitted, and rely on backend logging or context-lost state for execution errors.
+   * Receiving the callback does not guarantee the GPU has finished executing the batch or that its
+   * resources are safe to reuse; it only means tracking of the batch has ended.
    * It does not report on earlier pending batches. The callback may run before submit() returns.
    *
    * Metal invokes the callback on a completion thread; Vulkan and D3D12 use a dedicated worker

@@ -363,6 +363,11 @@ CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
   if (!completion || result == SubmitResult::Failed) {
     return result;
   }
+  if (result == SubmitResult::SubmittedWithoutOutputs) {
+    // The frame fence value cannot be tracked, so the notification ends without waiting for it.
+    LOGE("D3D12CommandQueue::submitWithCompletion: the submitted batch cannot be tracked.");
+    return result;
+  }
   auto fence = gpu->frameFence();
   auto device = gpu->device();
   auto value = gpu->lastSignalledFenceValue();

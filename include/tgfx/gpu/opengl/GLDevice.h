@@ -71,8 +71,10 @@ class GLDevice : public Device {
 
  private:
   static void MarkAllContextsLost();
+  void notifyContextLost();
 
   friend class EGLDevice;
   friend class GLContext;
+  friend class WebGLDevice;
 };
 }  // namespace tgfx
