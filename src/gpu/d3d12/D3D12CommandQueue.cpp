@@ -364,8 +364,8 @@ CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
     return result;
   }
   if (result == SubmitResult::SubmittedWithoutOutputs) {
-    // The frame fence value cannot be tracked, so the notification ends without waiting for it.
-    LOGE("D3D12CommandQueue::submitWithCompletion: the submitted batch cannot be tracked.");
+    // Retirement still owns the submitted resources, even if the frame signal could not be queued.
+    LOGE("D3D12CommandQueue::submitWithCompletion: abandoning the completion notification.");
     return result;
   }
   auto fence = gpu->frameFence();

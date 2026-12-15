@@ -19,6 +19,7 @@
 #pragma once
 
 #include <deque>
+#include <mutex>
 #include "gpu/CompletionCallback.h"
 #include "tgfx/gpu/CommandQueue.h"
 
@@ -67,6 +68,8 @@ class GLCommandQueue : public CommandQueue {
   GLGPU* gpu = nullptr;
   std::chrono::steady_clock::time_point completedTime = {};
   std::chrono::steady_clock::time_point lastSubmittedFrameTime = {};
+  std::mutex completionMutex;
   std::deque<PendingCompletion> pendingCompletions = {};
+  bool completionsAbandoned = false;
 };
 }  // namespace tgfx

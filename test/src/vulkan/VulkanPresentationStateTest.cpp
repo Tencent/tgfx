@@ -27,6 +27,7 @@
 #include "gpu/vulkan/VulkanTexture.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/gpu/vulkan/VulkanDevice.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -275,6 +276,63 @@ TGFX_TEST(VulkanPresentationStateTest, RejectedSubmissionNotifiesCallbackOnce) {
   auto calls = std::make_shared<std::atomic<int>>(0);
   auto result = queue->submitWithCompletion(nullptr, CountVulkanRecordingCallbacks{calls});
   EXPECT_EQ(result, CommandQueue::SubmitResult::Failed);
+  EXPECT_EQ(calls->load(), 1);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL RejectCloseFenceWait(VkDevice, uint32_t, const VkFence*,
+                                                           VkBool32, uint64_t timeout) {
+  return timeout == UINT64_MAX ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_TIMEOUT;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL RejectCloseDeviceWait(VkDevice) {
+  return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+TGFX_TEST(VulkanPresentationStateTest, CloseRetainsInflightWorkUntilRetrySucceeds) {
+  auto device = VulkanDevice::Make();
+  if (device == nullptr) {
+    GTEST_SKIP() << "Vulkan backend not available";
+  }
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto surface = Surface::Make(context, 16, 16);
+  if (surface == nullptr) {
+    device->unlock();
+    FAIL() << "Could not create a render surface";
+  }
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  auto waitFences = std::exchange(vkWaitForFences, RejectCloseFenceWait);
+  auto submitted =
+      context->submit(std::move(recording), false, nullptr, CountVulkanRecordingCallbacks{calls});
+  surface.reset();
+  device->unlock();
+
+  auto waitIdle = std::exchange(vkDeviceWaitIdle, RejectCloseDeviceWait);
+  auto closed = device->close();
+  vkDeviceWaitIdle = waitIdle;
+  vkWaitForFences = waitFences;
+
+  EXPECT_TRUE(submitted);
+  ASSERT_FALSE(closed);
+  EXPECT_EQ(calls->load(), 1);
+  EXPECT_NE(gpu->device(), VK_NULL_HANDLE);
+  ASSERT_EQ(gpu->inflightSubmissions.size(), 1u);
+  const auto& active = gpu->inflightSubmissions.front();
+  ASSERT_NE(active.fenceLease, nullptr);
+  EXPECT_EQ(active.fenceLease->fence, active.fence);
+  for (auto fence : gpu->fencePool) {
+    EXPECT_NE(fence, active.fence);
+  }
+  auto reopened = device->lockContext();
+  EXPECT_EQ(reopened, nullptr);
+  if (reopened != nullptr) {
+    device->unlock();
+  }
+  EXPECT_TRUE(device->close());
+  EXPECT_TRUE(device->close());
   EXPECT_EQ(calls->load(), 1);
 }
 #endif

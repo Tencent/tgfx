@@ -173,7 +173,9 @@ class VulkanGPU : public GPU {
   }
 
   void processUnreferencedResources();
-  void releaseAll(bool releaseGPU);
+
+  /** Attempts shutdown, retaining resources whose GPU use cannot be confirmed to have ended. */
+  bool releaseAll();
 
   // Submission (used by VulkanCommandQueue)
   // VulkanCommandQueue assembles a SubmitRequest from pending uploads, render commands, and

@@ -83,11 +83,19 @@ CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
   CompletionCallback completion(std::move(callback));
   pollCompletions();
   gpu->processUnreferencedResources();
+  auto gl = gpu->functions();
   std::shared_ptr<GLSemaphore> fence = nullptr;
   if (commandBuffer != nullptr && completion) {
-    fence = makeFence();
+    std::lock_guard<std::mutex> lock(completionMutex);
+    if (!completionsAbandoned) {
+      if (gl->clientWaitSync != nullptr) {
+        fence = makeFence();
+      }
+      if (fence == nullptr) {
+        LOGE("GLCommandQueue::submit() Failed to create a completion fence.");
+      }
+    }
   }
-  auto gl = gpu->functions();
   gl->flush();
   // OpenGL commands execute in order after glFlush(). Once glFlush() returns, all previously
   // submitted commands are guaranteed to be ahead in the GPU pipeline. So the frame submitted
@@ -96,10 +104,9 @@ CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
   lastSubmittedFrameTime = _frameTime;
   // Reset GL state every frame to avoid interference with external GL calls.
   gpu->resetGLState();
-  if (completion && commandBuffer != nullptr) {
-    if (fence == nullptr) {
-      LOGE("GLCommandQueue::submit() Failed to create a completion fence.");
-    } else {
+  if (fence != nullptr) {
+    std::lock_guard<std::mutex> lock(completionMutex);
+    if (!completionsAbandoned) {
       pendingCompletions.push_back({std::move(fence), std::move(completion)});
     }
   }
@@ -111,12 +118,15 @@ std::chrono::steady_clock::time_point GLCommandQueue::completedFrameTime() const
 }
 
 std::shared_ptr<Semaphore> GLCommandQueue::insertSemaphore() {
+  if (gpu->functions()->waitSync == nullptr) {
+    return nullptr;
+  }
   return makeFence();
 }
 
 std::shared_ptr<GLSemaphore> GLCommandQueue::makeFence() {
   auto gl = gpu->functions();
-  if (gl->fenceSync == nullptr || gl->clientWaitSync == nullptr || gl->deleteSync == nullptr) {
+  if (gl->fenceSync == nullptr || gl->deleteSync == nullptr) {
     return nullptr;
   }
   auto sync = gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -129,6 +139,9 @@ void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
   }
   auto gl = gpu->functions();
   auto glSync = std::static_pointer_cast<GLSemaphore>(semaphore)->glSync();
+  if (glSync == nullptr || gl->waitSync == nullptr) {
+    return;
+  }
 #if defined(__EMSCRIPTEN__)
   auto timeoutLo = static_cast<uint32_t>(GL_TIMEOUT_IGNORED & 0xFFFFFFFFull);
   auto timeoutHi = static_cast<uint32_t>(GL_TIMEOUT_IGNORED >> 32);
@@ -146,7 +159,11 @@ void GLCommandQueue::waitUntilCompleted() {
 
 void GLCommandQueue::abandonCompletions() {
   std::deque<PendingCompletion> pending;
-  pending.swap(pendingCompletions);
+  {
+    std::lock_guard<std::mutex> lock(completionMutex);
+    completionsAbandoned = true;
+    pending.swap(pendingCompletions);
+  }
   pending.clear();
 }
 
@@ -156,32 +173,32 @@ void GLCommandQueue::pollCompletion() {
 }
 
 void GLCommandQueue::pollCompletions() {
-  if (pendingCompletions.empty()) {
-    return;
-  }
   auto gl = gpu->functions();
-  while (!pendingCompletions.empty()) {
-    auto& pending = pendingCompletions.front();
-    auto sync = pending.fence->glSync();
-    if (sync == nullptr) {
-      auto completion = std::move(pending.callback);
-      pendingCompletions.pop_front();
-      completion.invoke();
-      continue;
-    }
+  while (true) {
+    CompletionCallback completion;
+    {
+      std::lock_guard<std::mutex> lock(completionMutex);
+      if (pendingCompletions.empty()) {
+        return;
+      }
+      auto& pending = pendingCompletions.front();
+      if (auto sync = pending.fence->glSync()) {
 #if defined(__EMSCRIPTEN__)
-    auto status = gl->clientWaitSync(sync, 0, 0, 0);
+        auto status = gl->clientWaitSync(sync, 0, 0, 0);
 #else
-    auto status = gl->clientWaitSync(sync, 0, 0);
+        auto status = gl->clientWaitSync(sync, 0, 0);
 #endif
-    if (status == GL_TIMEOUT_EXPIRED) {
-      break;
+        if (status == GL_TIMEOUT_EXPIRED) {
+          return;
+        }
+        if (status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED) {
+          LOGE("GLCommandQueue::pollCompletions() wait failed: 0x%X",
+               static_cast<unsigned>(status));
+        }
+      }
+      completion = std::move(pending.callback);
+      pendingCompletions.pop_front();
     }
-    if (status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED) {
-      LOGE("GLCommandQueue::pollCompletions() wait failed: 0x%X", static_cast<unsigned>(status));
-    }
-    auto completion = std::move(pending.callback);
-    pendingCompletions.pop_front();
     completion.invoke();
   }
 }

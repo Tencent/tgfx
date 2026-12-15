@@ -39,6 +39,7 @@
 #include "tgfx/gpu/RenderPipeline.h"
 #include "tgfx/gpu/RuntimeEffect.h"
 #include "tgfx/gpu/Sampler.h"
+#include "tgfx/gpu/webgpu/WebGPUDevice.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -315,6 +316,34 @@ TGFX_TEST(WebGPURecordingCompletionTest, NotifiesAfterValidationFailure) {
   while (calls->load() == 0 && std::chrono::steady_clock::now() < deadline) {
     emscripten_sleep(0);
   }
+  EXPECT_EQ(calls->load(), 1);
+}
+
+EM_ASYNC_JS(void, WaitForPreinitializedWebGPUQueue, (),
+            { await Module['preinitializedWebGPUDevice'].queue.onSubmittedWorkDone(); });
+
+TGFX_TEST(WebGPURecordingCompletionTest, LateBrowserNotificationDoesNotRepeatCallback) {
+  auto device = WebGPUDevice::Make();
+  ASSERT_NE(device, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 16, 16);
+  if (surface == nullptr) {
+    device->unlock();
+    FAIL() << "Could not create a render surface";
+  }
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  EXPECT_TRUE(
+      context->submit(std::move(recording), false, nullptr, CountWebGPURecordingCallbacks{calls}));
+  EXPECT_EQ(calls->load(), 0);
+  surface.reset();
+  device->unlock();
+  device.reset();
+  EXPECT_EQ(calls->load(), 1);
+
+  WaitForPreinitializedWebGPUQueue();
   EXPECT_EQ(calls->load(), 1);
 }
 

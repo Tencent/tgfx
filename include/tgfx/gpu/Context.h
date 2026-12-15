@@ -186,20 +186,21 @@ class Context {
    * notification is abandoned (for example, the Device is destroyed or the GPU context is lost).
    * The callback carries no execution status; use the return value to check whether the target
    * batch was submitted, and rely on backend logging or context-lost state for execution errors.
-   * Receiving the callback does not guarantee the GPU has finished executing the batch or that its
-   * resources are safe to reuse; it only means tracking of the batch has ended.
-   * It does not report on earlier pending batches. The callback may run before submit() returns.
+   * Receiving the callback does not guarantee that the GPU has finished executing the batch or
+   * that its resources are safe to reuse. Abandoning the notification does not cancel GPU work or
+   * change how the backend retains its resources. The callback does not report on earlier batches.
    *
-   * Metal invokes the callback on a completion thread; Vulkan and D3D12 use a dedicated worker
-   * thread; WebGPU notifies on the browser event loop. OpenGL and WebGL deliver callbacks on the
-   * thread that owns the context during a subsequent submission, waitUntilCompleted(),
-   * checkAsyncWorkCompletion(), or destruction. On WebGL, the browser event loop has to run for a
-   * fence to make progress.
+   * Metal normally notifies on a completion thread, Vulkan and D3D12 on a worker thread, and
+   * WebGPU through the browser event loop. OpenGL and WebGL normally notify when the context
+   * thread submits, waits, or calls checkAsyncWorkCompletion(). WebGL needs the browser event
+   * loop to make fence progress. A callback may run before submit() returns, or on the thread
+   * that detects context loss or destroys the device. A terminated browser runtime cannot
+   * deliver callbacks.
    *
    * Do not access this Context, lock or destroy its Device, or wait for GPU work on the same queue
-   * from the callback. Dispatch work that needs the Context to the thread that locks it. The
-   * callback does not change semaphore ownership, and the semaphore may not be signaled if
-   * execution fails.
+   * from the callback. Dispatch work that needs the Context to the thread that locks it. Do not
+   * read the semaphore output until submit() returns. The callback does not change semaphore
+   * ownership, and the semaphore may not be signaled if execution fails.
    *
    * @param recording The target recording, which also submits earlier pending batches in order.
    * @param syncCpu Whether to wait for submitted work to complete before returning.

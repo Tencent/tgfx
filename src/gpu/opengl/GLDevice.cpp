@@ -86,7 +86,7 @@ void GLDevice::releaseAll() {
     static_cast<GLGPU*>(_gpu)->releaseAll(false);
     return;
   }
-  auto releaseGPU = onLockContext();
+  auto releaseGPU = !_contextLost && onLockContext();
   static_cast<GLGPU*>(_gpu)->releaseAll(releaseGPU);
   if (releaseGPU) {
     onUnlockContext();
