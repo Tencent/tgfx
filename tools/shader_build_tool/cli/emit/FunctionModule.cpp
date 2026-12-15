@@ -85,35 +85,6 @@ bool BuildDummyCall(const CatalogEntry& entry, const std::string& samplerPrefix,
 
 }  // namespace
 
-std::string BuildFunctionModuleGLSL(const CatalogEntry& entry,
-                                    const std::vector<const CatalogEntry*>& ordered,
-                                    const std::string& defines, std::string* error) {
-  std::vector<std::string> samplers = {};
-  std::vector<std::string> locals = {};
-  std::string arguments = {};
-  std::string returnType = {};
-  if (!BuildDummyCall(entry, "", &samplers, &locals, &arguments, &returnType, error)) {
-    return "";
-  }
-  std::string text = "#version 450\n";
-  text += defines;
-  for (size_t index = 0; index < samplers.size(); ++index) {
-    text += "layout(set = 2, binding = " + std::to_string(index) + ") uniform sampler2D " +
-            samplers[index] + ";\n";
-  }
-  for (const auto* dependency : ordered) {
-    text += dependency->source;
-    text += "\n";
-  }
-  text += "\nlayout(location = 0) out vec4 tgfxDummyOut;\nvoid main() {\n";
-  for (const auto& local : locals) {
-    text += "  " + local + "\n";
-  }
-  text += DummyCallStatement(returnType, entry.name, arguments);
-  text += "}\n";
-  return text;
-}
-
 std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
                                    const std::string& defines, std::string* error) {
   // One dependency order for the whole catalog: every source appears once, callees before callers.

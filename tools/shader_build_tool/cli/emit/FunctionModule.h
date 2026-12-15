@@ -24,14 +24,6 @@
 
 namespace tgfx {
 
-/// One function's whole GLSL module: the dependency closure, the function and a main that calls
-/// it, so the compiler keeps the function and the translator sees everything it reaches. The
-/// defines are prepended after the version line, so a caller can select a conditional branch the
-/// catalog sources carry before the translator preprocesses them.
-std::string BuildFunctionModuleGLSL(const CatalogEntry& entry,
-                                    const std::vector<const CatalogEntry*>& ordered,
-                                    const std::string& defines, std::string* error);
-
 /**
  * The one module the whole catalog is translated in: every source once in dependency order, the
  * dummy samplers the calls need, and a main that calls each function inside its own block. A single

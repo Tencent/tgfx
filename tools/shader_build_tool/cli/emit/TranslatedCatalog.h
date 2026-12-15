@@ -30,25 +30,14 @@ namespace tgfx {
 class StageCompiler;
 
 /// What one translated catalog section needs from the shared walk: which language's translator
-/// and block collector run, the prefix its errors carry, and the two MSL-only rules.
+/// and block collector run, the prefix its errors carry, and the MSL-only array-wrapper rule.
 struct CatalogOptions {
   ShaderLibraryLanguage language = ShaderLibraryLanguage::MSL;
   /// The prefix every error of this section carries.
   const char* section = "";
-  /// A block the section always carries ahead of its functions; null when it has none.
-  const char* seedBlock = nullptr;
   /// Whether a translated function that references the array wrapper is an error.
   bool rejectArrayWrapperReference = false;
 };
-
-/// Translates every catalog function through SPIR-V and keys the result by name. Both the MSL and
-/// the HLSL section run this walk, so a change to the dependency order, the module naming or the
-/// coverage check lands in one place and the two sections cannot drift apart.
-bool BuildTranslatedCatalog(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                            const CatalogOptions& options,
-                            std::map<std::string, std::string>* byName, std::string* seedSupport,
-                            std::string* helperSupport, std::set<std::string>* helperUsers,
-                            std::string* error);
 
 /**
  * Translates the whole catalog in one module and splits the result into entries: every top-level
