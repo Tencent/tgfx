@@ -20,14 +20,14 @@
 #include <cstring>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "compile/GlslTypeTable.h"
+#include "compile/SpirvInstructions.h"
+#include "compile/SpirvOptimizer.h"
 #include "compile/StageCompiler.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/spirv/SPIRVOperandLayout.h"
-#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
-#include "spirv-tools/optimizer.hpp"
-#endif
 
 namespace tgfx {
 
@@ -164,38 +164,6 @@ constexpr uint16_t DECORATION_DESCRIPTOR_SET = 34;
 constexpr uint16_t DECORATION_LINKAGE_ATTRIBUTES = 41;
 constexpr uint16_t LINKAGE_TYPE_EXPORT = 0;
 
-struct Instruction {
-  uint16_t opcode = 0;
-  size_t offset = 0;
-  size_t wordCount = 0;
-};
-
-constexpr uint32_t SPIRV_MAGIC_NUMBER = 0x07230203u;
-
-// Walks the module's instructions, skipping the five-word header. An unparseable word count ends
-// the walk with an empty result, which the caller treats as a failure. The header is checked
-// first: the surgery indexes words[4] as the schema word and treats everything after it as
-// instructions, so a non-SPIR-V byte blob must not be walked at all.
-std::vector<Instruction> Parse(const std::vector<uint32_t>& words) {
-  std::vector<Instruction> instructions = {};
-  if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {
-    return instructions;
-  }
-  size_t offset = 5;
-  while (offset < words.size()) {
-    Instruction instruction = {};
-    instruction.opcode = static_cast<uint16_t>(words[offset] & 0xFFFFu);
-    instruction.wordCount = words[offset] >> 16;
-    instruction.offset = offset;
-    if (instruction.wordCount == 0 || offset + instruction.wordCount > words.size()) {
-      return {};
-    }
-    instructions.push_back(instruction);
-    offset += instruction.wordCount;
-  }
-  return instructions;
-}
-
 // The NUL-terminated literal string in one instruction's operand range. A string that runs past the
 // instruction or carries no terminator is malformed SPIR-V, not a name to recover from later words.
 bool LiteralStringAt(const std::vector<uint32_t>& words, size_t begin, size_t end,
@@ -268,7 +236,7 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
     }
     return {};
   }
-  const auto instructions = Parse(words);
+  const auto instructions = ParseSpirvInstructions(words);
   if (instructions.empty()) {
     *error = "the module's instructions do not parse";
     return {};
@@ -370,7 +338,7 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
   out.insert(out.begin(), words.begin(), words.begin() + 5);
   // The result must still frame as instructions; a mis-sliced word count would otherwise leave a
   // module the runtime linker could only reject with a message that points nowhere.
-  if (Parse(out).empty()) {
+  if (ParseSpirvInstructions(out).empty()) {
     *error = "the patched module no longer parses as SPIR-V instructions";
     return {};
   }
@@ -386,7 +354,7 @@ namespace {
 // as a link failure instead of a build error.
 std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, bool expectsDummy,
                                         std::string* error) {
-  const auto instructions = Parse(words);
+  const auto instructions = ParseSpirvInstructions(words);
   if (instructions.empty()) {
     *error = "the module's instructions do not parse";
     return {};
@@ -442,33 +410,6 @@ std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, bool
   }
   return out;
 }
-
-#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
-/// Optimizes one exported library module. The dummy entry point is already gone, so the inliner
-/// has nothing to inline into and the exported function survives the dead-function pass; the
-/// caller reflects its signature afterwards, which fails the build if that ever stops holding.
-std::vector<uint32_t> OptimizeLibraryModule(const std::vector<uint32_t>& words,
-                                            std::string* error) {
-  // An exported library module carries OpCapability Linkage, which a Vulkan target environment
-  // refuses. The runtime validates the linked result against Vulkan 1.0 instead, so the library
-  // module is optimized and validated as universal SPIR-V here.
-  spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_0);
-  std::string diagnostic = {};
-  optimizer.SetMessageConsumer(
-      [&diagnostic](spv_message_level_t, const char*, const spv_position_t&, const char* message) {
-        if (message != nullptr) {
-          diagnostic = message;
-        }
-      });
-  optimizer.RegisterPerformancePasses();
-  std::vector<uint32_t> optimized = {};
-  if (!optimizer.Run(words.data(), words.size(), &optimized) || optimized.empty()) {
-    *error = diagnostic.empty() ? "the exported module failed to optimize" : diagnostic;
-    return {};
-  }
-  return optimized;
-}
-#endif
 
 }  // namespace
 
@@ -538,14 +479,16 @@ std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
     *error = patchError;
     return {};
   }
-#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
-  std::string optimizeError;
-  module = OptimizeLibraryModule(module, &optimizeError);
-  if (module.empty()) {
+  // The dummy entry point is already gone, so the inliner has nothing to inline into and the
+  // exported function survives the dead-function pass; the caller reflects its signature
+  // afterwards, which fails the build if that ever stops holding.
+  std::string optimizeError = {};
+  std::vector<uint32_t> optimized = {};
+  if (!OptimizeSpirvModule(module, SpirvPassSet::Performance, &optimized, &optimizeError)) {
     *error = optimizeError;
     return {};
   }
-#endif
+  module = std::move(optimized);
   std::string checkError;
   if (!CheckLinkableModule(module, &checkError)) {
     *error = checkError;
@@ -560,7 +503,7 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
   if (error == nullptr) {
     return {};
   }
-  const auto instructions = Parse(words);
+  const auto instructions = ParseSpirvInstructions(words);
   if (instructions.empty()) {
     *error = "the module's instructions do not parse";
     return {};

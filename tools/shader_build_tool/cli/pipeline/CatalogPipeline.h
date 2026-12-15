@@ -34,6 +34,9 @@ namespace tgfx {
  * entry named after the declaration it carries, and each entry lists the entries its text
  * mentions. Entries the runtime never reaches are dropped, and every catalog operator must have
  * become an entry.
+ *
+ * The assembled module and its canonical SPIR-V are kept per define set, so the languages that
+ * compile the same source (MSL and HLSL) assemble, compile and canonicalize once.
  */
 class CatalogPipeline {
  public:
@@ -52,6 +55,8 @@ class CatalogPipeline {
 
  private:
   StageCompiler* compiler = nullptr;
+  std::map<std::string, std::string> modules = {};
+  std::map<std::string, std::vector<uint32_t>> canonicalModules = {};
 };
 
 }  // namespace tgfx

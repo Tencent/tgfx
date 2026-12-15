@@ -23,15 +23,12 @@
 #include <string>
 #include <utility>
 #include <vector>
-#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
-#include <spirv-tools/optimizer.hpp>
-#endif
-#include "gpu/spirv/SPIRVOperandLayout.h"
+#include "compile/SpirvInstructions.h"
+#include "compile/SpirvOptimizer.h"
 
 namespace tgfx {
 namespace {
 
-constexpr uint32_t SPIRV_MAGIC_NUMBER = 0x07230203u;
 constexpr uint16_t OP_TYPE_POINTER = 32;
 constexpr uint16_t OP_FUNCTION = 54;
 constexpr uint16_t OP_FUNCTION_PARAMETER = 55;
@@ -45,173 +42,32 @@ constexpr uint16_t OP_COPY_OBJECT = 83;
 constexpr uint16_t OP_LABEL = 248;
 constexpr uint32_t STORAGE_CLASS_FUNCTION = 7;
 
-struct Instruction {
-  uint16_t opcode = 0;
-  size_t offset = 0;
-  size_t wordCount = 0;
-};
-
-// Walks the module's instructions, skipping the five-word header. An unparseable word count ends
-// the walk with an empty result, which the caller treats as a failure.
-std::vector<Instruction> ParseInstructions(const std::vector<uint32_t>& words) {
-  std::vector<Instruction> instructions = {};
-  if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER) {
-    return instructions;
-  }
-  size_t offset = 5;
-  while (offset < words.size()) {
-    Instruction instruction = {};
-    instruction.opcode = static_cast<uint16_t>(words[offset] & 0xFFFFu);
-    instruction.wordCount = words[offset] >> 16;
-    instruction.offset = offset;
-    if (instruction.wordCount == 0 || offset + instruction.wordCount > words.size()) {
-      return {};
-    }
-    instructions.push_back(instruction);
-    offset += instruction.wordCount;
-  }
-  return instructions;
-}
-
-// Appends one instruction's words to the rebuilt module.
-void AppendInstruction(const std::vector<uint32_t>& words, const Instruction& instruction,
-                       std::vector<uint32_t>* output) {
-  const uint32_t* first = words.data() + instruction.offset;
-  const uint32_t* last = first + instruction.wordCount;
-  output->insert(output->end(), first, last);
-}
-
-bool HasZeroByte(uint32_t word) {
-  return (word & 0x000000FFu) == 0 || (word & 0x0000FF00u) == 0 || (word & 0x00FF0000u) == 0 ||
-         (word & 0xFF000000u) == 0;
-}
-
-// Replaces every id operand that names a rewritten parameter. The grammar's operand layout decides
-// which operand positions hold ids: a literal is never touched even when it happens to equal a
-// parameter's id.
-bool ReplaceParameterIds(std::vector<uint32_t>* words, const Instruction& instruction,
-                         const std::map<uint32_t, uint32_t>& replacements, std::string* error) {
-  const auto* layout = spirv::FindOperandLayout(instruction.opcode);
-  if (layout == nullptr) {
-    *error = "the grammar defines no layout for opcode " + std::to_string(instruction.opcode);
-    return false;
-  }
+// Rewrites every id operand that names a rewritten parameter to its local. The grammar's layout
+// decides which operand positions hold ids, so a literal that happens to equal a parameter's id is
+// never touched.
+bool ReplaceParameterIds(std::vector<uint32_t>* words, const SpirvInstruction& instruction,
+                         const std::map<uint32_t, uint32_t>& replacements,
+                         std::vector<uint32_t>* idPositions, std::string* error) {
   uint32_t* operands = words->data() + instruction.offset + 1;
-  const uint32_t count = static_cast<uint32_t>(instruction.wordCount - 1);
-  uint32_t position = 0;
-  size_t consumed = 0;
-  size_t total = layout->count;
-  const uint8_t* bytes = layout->operands;
-  while (consumed < total) {
-    const auto byte = bytes[consumed];
-    const auto kind = spirv::KindOf(byte);
-    const auto quantifier = spirv::QuantifierOf(byte);
-    ++consumed;
-    if (quantifier == spirv::OperandQuantifier::Optional && position >= count) {
-      continue;
-    }
-    if (kind == spirv::OperandKind::String) {
-      while (position < count) {
-        const auto word = operands[position++];
-        if (HasZeroByte(word)) {
-          break;
-        }
-      }
-      continue;
-    }
-    if (kind == spirv::OperandKind::Enumerant) {
-      *error = "opcode " + std::to_string(instruction.opcode) +
-               " carries an enumerant inside a function";
-      return false;
-    }
-    const bool repeated = quantifier == spirv::OperandQuantifier::Repeat;
-    const bool paired = kind == spirv::OperandKind::PairRefRef ||
-                        kind == spirv::OperandKind::PairLitRef ||
-                        kind == spirv::OperandKind::PairRefLit;
-    do {
-      if (position >= count) {
-        if (repeated) {
-          break;
-        }
-        *error = "the operands of opcode " + std::to_string(instruction.opcode) +
-                 " are shorter than its layout";
-        return false;
-      }
-      const uint32_t wordsInPair = paired ? 2u : 1u;
-      for (uint32_t index = 0; index < wordsInPair; ++index) {
-        if (position >= count) {
-          *error =
-              "the operands of opcode " + std::to_string(instruction.opcode) + " end inside a pair";
-          return false;
-        }
-        const uint32_t word = operands[position];
-        if (kind == spirv::OperandKind::EnumMask && word != 0) {
-          *error = "opcode " + std::to_string(instruction.opcode) +
-                   " carries a bit mask this canonicalizer does not read";
-          return false;
-        }
-        bool isId = kind == spirv::OperandKind::Result || kind == spirv::OperandKind::ResultType ||
-                    kind == spirv::OperandKind::Ref;
-        if (paired) {
-          isId = index == 0 ? kind != spirv::OperandKind::PairLitRef
-                            : kind != spirv::OperandKind::PairRefLit;
-        }
-        if (isId) {
-          const auto found = replacements.find(word);
-          if (found != replacements.end()) {
-            operands[position] = found->second;
-          }
-        }
-        ++position;
-      }
-    } while (repeated && position < count);
-  }
-  return true;
-}
-
-#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
-// The pass set every translated catalog module is cleaned up with. Inlining and dead-function
-// elimination stay out: the dummy entry calls the operators, and each function has to survive as
-// the bundle's unit.
-bool OptimizeCatalogModule(std::vector<uint32_t>* spirv, std::string* error) {
-  spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_0);
-  std::string diagnostic = {};
-  optimizer.SetMessageConsumer(
-      [&diagnostic](spv_message_level_t, const char*, const spv_position_t&, const char* message) {
-        if (message != nullptr) {
-          diagnostic = message;
-        }
-      });
-  optimizer.RegisterPass(spvtools::CreateDeadBranchElimPass())
-      .RegisterPass(spvtools::CreateMergeReturnPass())
-      .RegisterPass(spvtools::CreateAggressiveDCEPass())
-      .RegisterPass(spvtools::CreatePrivateToLocalPass())
-      .RegisterPass(spvtools::CreateLocalSingleBlockLoadStoreElimPass())
-      .RegisterPass(spvtools::CreateLocalSingleStoreElimPass())
-      .RegisterPass(spvtools::CreateScalarReplacementPass())
-      .RegisterPass(spvtools::CreateLocalAccessChainConvertPass())
-      .RegisterPass(spvtools::CreateLocalMultiStoreElimPass())
-      .RegisterPass(spvtools::CreateCCPPass())
-      .RegisterPass(spvtools::CreateRedundancyEliminationPass())
-      .RegisterPass(spvtools::CreateSimplificationPass())
-      .RegisterPass(spvtools::CreateBlockMergePass())
-      .RegisterPass(spvtools::CreateAggressiveDCEPass());
-  std::vector<uint32_t> optimized = {};
-  if (!optimizer.Run(spirv->data(), spirv->size(), &optimized) || optimized.empty()) {
-    *error = diagnostic.empty() ? "the module failed to optimize before translation" : diagnostic;
+  const auto operandCount = static_cast<uint32_t>(instruction.wordCount - 1);
+  if (!FindSpirvIdOperands(instruction.opcode, operands, operandCount, idPositions, error)) {
     return false;
   }
-  *spirv = std::move(optimized);
+  for (const auto position : *idPositions) {
+    const auto found = replacements.find(operands[position]);
+    if (found != replacements.end()) {
+      operands[position] = found->second;
+    }
+  }
   return true;
 }
-#endif
 
 // Copies every parameter a function writes into a function-local variable at the entry block and
 // redirects the body's references to that variable, so no function writes its parameters. The
 // function keeps its pointer-typed signature (callers unchanged); the body's writes land on its own
 // copy, which is the GLSL value-parameter semantics the sources were written against.
 bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) {
-  const auto instructions = ParseInstructions(*words);
+  const auto instructions = ParseSpirvInstructions(*words);
   if (instructions.empty()) {
     *error = "the module's instructions do not parse";
     return false;
@@ -229,11 +85,12 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
     output.push_back((*words)[index]);
   }
   uint32_t bound = (*words)[3];
+  std::vector<uint32_t> idPositions = {};
   size_t position = 0;
   while (position < instructions.size()) {
     const auto& instruction = instructions[position];
     if (instruction.opcode != OP_FUNCTION) {
-      AppendInstruction(*words, instruction, &output);
+      AppendSpirvInstruction(*words, instruction, &output);
       ++position;
       continue;
     }
@@ -270,8 +127,9 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
     std::set<uint32_t> written = {};
     for (size_t k = label; k < end; ++k) {
       const auto& candidate = instructions[k];
-      if (candidate.opcode == OP_ACCESS_CHAIN || candidate.opcode == OP_IN_BOUNDS_ACCESS_CHAIN ||
-          candidate.opcode == OP_COPY_OBJECT) {
+      if ((candidate.opcode == OP_ACCESS_CHAIN || candidate.opcode == OP_IN_BOUNDS_ACCESS_CHAIN ||
+           candidate.opcode == OP_COPY_OBJECT) &&
+          candidate.wordCount >= 4) {
         const uint32_t base = (*words)[candidate.offset + 3];
         const auto found = owners.find(base);
         if (found != owners.end()) {
@@ -287,12 +145,12 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
 
     // Copy OpFunction, its parameters and the entry label.
     for (size_t k = position; k <= label; ++k) {
-      AppendInstruction(*words, instructions[k], &output);
+      AppendSpirvInstruction(*words, instructions[k], &output);
     }
     // Copy the entry block's leading variable declarations.
     size_t bodyStart = label + 1;
     while (bodyStart < end && instructions[bodyStart].opcode == OP_VARIABLE) {
-      AppendInstruction(*words, instructions[bodyStart], &output);
+      AppendSpirvInstruction(*words, instructions[bodyStart], &output);
       ++bodyStart;
     }
 
@@ -319,8 +177,7 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
       replacements[copy.paramId] = copy.localId;
     }
     for (const auto& copy : copies) {
-      const auto operand = pointerPointee.find(copy.typeId);
-      if (operand == pointerPointee.end()) {
+      if (pointerPointee.find(copy.typeId) == pointerPointee.end()) {
         *error = "a parameter pointer type is not declared";
         return false;
       }
@@ -345,10 +202,10 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
     for (size_t k = bodyStart; k <= end; ++k) {
       const auto& body = instructions[k];
       const size_t outOffset = output.size();
-      AppendInstruction(*words, body, &output);
+      AppendSpirvInstruction(*words, body, &output);
       if (!replacements.empty()) {
-        const Instruction rewritten = {body.opcode, outOffset, body.wordCount};
-        if (!ReplaceParameterIds(&output, rewritten, replacements, error)) {
+        const SpirvInstruction rewritten = {body.opcode, outOffset, body.wordCount};
+        if (!ReplaceParameterIds(&output, rewritten, replacements, &idPositions, error)) {
           return false;
         }
       }
@@ -363,48 +220,41 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
 }  // namespace
 
 bool CheckCatalogModule(const std::vector<uint32_t>& words, std::string* error) {
-  if (words.size() <= 5 || words[0] != SPIRV_MAGIC_NUMBER) {
-    *error = "the module is too small to hold instructions";
+  const auto instructions = ParseSpirvInstructions(words);
+  if (instructions.empty()) {
+    *error = "the module's instructions do not parse";
     return false;
   }
   std::set<uint32_t> owners = {};
-  size_t offset = 5;
-  while (offset < words.size()) {
-    const auto wordCount = words[offset] >> 16;
-    const auto opcode = static_cast<uint16_t>(words[offset] & 0xFFFFu);
-    if (wordCount == 0 || offset + wordCount > words.size()) {
-      *error = "the module's instructions do not parse";
-      return false;
-    }
+  for (const auto& instruction : instructions) {
+    const auto opcode = instruction.opcode;
     if (opcode == OP_FUNCTION) {
       owners.clear();
-    } else if (opcode == OP_FUNCTION_PARAMETER && wordCount >= 3) {
-      owners.insert(words[offset + 2]);
+    } else if (opcode == OP_FUNCTION_PARAMETER && instruction.wordCount >= 3) {
+      owners.insert(words[instruction.offset + 2]);
     } else if ((opcode == OP_ACCESS_CHAIN || opcode == OP_IN_BOUNDS_ACCESS_CHAIN ||
                 opcode == OP_COPY_OBJECT) &&
-               wordCount >= 4) {
-      if (owners.count(words[offset + 3]) != 0) {
-        owners.insert(words[offset + 2]);
+               instruction.wordCount >= 4) {
+      if (owners.count(words[instruction.offset + 3]) != 0) {
+        owners.insert(words[instruction.offset + 2]);
       }
-    } else if (opcode == OP_STORE && wordCount >= 3 && owners.count(words[offset + 1]) != 0) {
+    } else if (opcode == OP_STORE && instruction.wordCount >= 3 &&
+               owners.count(words[instruction.offset + 1]) != 0) {
       *error = "a function writes to its own parameter";
       return false;
     } else if (opcode == OP_FUNCTION_END) {
       owners.clear();
     }
-    offset += wordCount;
   }
   return true;
 }
 
 bool CanonicalizeCatalogModule(std::vector<uint32_t>* spirv, std::string* error) {
-#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
-  if (!OptimizeCatalogModule(spirv, error)) {
+  std::vector<uint32_t> optimized = {};
+  if (!OptimizeSpirvModule(*spirv, SpirvPassSet::Translation, &optimized, error)) {
     return false;
   }
-#else
-  // Without a translator nothing reaches a translation, so the module stays as it is.
-#endif
+  *spirv = std::move(optimized);
   if (!NormalizeParameterWrites(spirv, error)) {
     return false;
   }

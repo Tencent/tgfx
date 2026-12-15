@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/pipeline/WgslLanguagePlan.h"
+#include <cctype>
+#include <cstdlib>
 #include <map>
 #include <set>
 #include <string>
@@ -31,6 +33,53 @@
 namespace tgfx {
 namespace {
 
+// The preprocessed text carries no #line, so a compiler diagnostic's line number points into the
+// assembled source rather than the .inc it came from. Return the diagnostic with the named line and
+// its neighbours annotated, so the reader does not have to count includes by hand.
+std::string WithSourceContext(const std::string& source, const std::string& diagnostic) {
+  long line = -1;
+  size_t position = 0;
+  while ((position = diagnostic.find(':', position)) != std::string::npos) {
+    const size_t digitsStart = position + 1;
+    size_t digitsEnd = digitsStart;
+    while (digitsEnd < diagnostic.size() &&
+           std::isdigit(static_cast<unsigned char>(diagnostic[digitsEnd])) != 0) {
+      ++digitsEnd;
+    }
+    if (digitsEnd > digitsStart && digitsEnd < diagnostic.size() && diagnostic[digitsEnd] == ':') {
+      line =
+          std::strtol(diagnostic.substr(digitsStart, digitsEnd - digitsStart).c_str(), nullptr, 10);
+      break;
+    }
+    ++position;
+  }
+  if (line <= 0) {
+    return diagnostic;
+  }
+  std::vector<std::string> lines;
+  size_t start = 0;
+  while (start <= source.size()) {
+    const size_t newline = source.find('\n', start);
+    lines.push_back(
+        source.substr(start, newline == std::string::npos ? std::string::npos : newline - start));
+    if (newline == std::string::npos) {
+      break;
+    }
+    start = newline + 1;
+  }
+  const size_t target = static_cast<size_t>(line) - 1;
+  if (target >= lines.size()) {
+    return diagnostic;
+  }
+  const size_t first = target > 2 ? target - 2 : 0;
+  const size_t last = target + 2 < lines.size() ? target + 2 : lines.size() - 1;
+  std::string context;
+  for (size_t index = first; index <= last; ++index) {
+    context += std::to_string(index + 1) + " | " + lines[index] + "\n";
+  }
+  return diagnostic + "\n" + context;
+}
+
 bool CompileCatalogModule(StageCompiler* compiler, const std::string& module,
                           std::vector<uint32_t>* spirv, std::string* error) {
   // WGSL requires implicit-lod reads in uniform control flow, so the WebGPU section selects the
@@ -42,7 +91,7 @@ bool CompileCatalogModule(StageCompiler* compiler, const std::string& module,
   const auto& stage =
       compiler->compileSpirv(prepared, ShaderStageType::Fragment, "catalog_wgsl", 0);
   if (!stage.success) {
-    *error = "GLSL to SPIR-V: " + stage.error;
+    *error = "GLSL to SPIR-V: " + WithSourceContext(prepared, stage.error);
     return false;
   }
   *spirv = stage.spirv;

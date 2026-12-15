@@ -46,16 +46,15 @@ bool CatalogEntryNameLess(const CatalogEntry* left, const CatalogEntry* right) {
 /// shader that pulls one entry receives everything that entry mentions and nothing else; the gate
 /// fails the build if that ever stops holding.
 bool BuildTextLanguageSection(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                              const TextLanguagePlan& plan,
+                              CatalogPipeline* pipeline, const TextLanguagePlan& plan,
                               const std::set<std::string>& catalogNames, LibrarySection* section,
                               std::string* error) {
   if (compiler == nullptr) {
     *error = std::string("the ") + plan.section + " needs the stage compiler";
     return false;
   }
-  CatalogPipeline pipeline(compiler);
   LinkedSection linked = {};
-  if (!pipeline.run(entries, plan, &linked, error)) {
+  if (!pipeline->run(entries, plan, &linked, error)) {
     return false;
   }
   section->language = plan.language;
@@ -115,6 +114,9 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
   }
+  // One pipeline for every text section: the languages that share a define set also share the
+  // assembled module and its canonical SPIR-V.
+  CatalogPipeline pipeline(compiler);
 
   LibrarySection glsl = {};
   if (withGLSL) {
@@ -130,24 +132,24 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
 
   LibrarySection msl = {};
   if (withMSL) {
-    if (!BuildTextLanguageSection(entries, compiler, MslLanguagePlan(), catalogNames, &msl,
-                                  error)) {
+    if (!BuildTextLanguageSection(entries, compiler, &pipeline, MslLanguagePlan(), catalogNames,
+                                  &msl, error)) {
       return false;
     }
   }
 
   LibrarySection wgsl = {};
   if (withWgsl) {
-    if (!BuildTextLanguageSection(entries, compiler, WgslLanguagePlan(), catalogNames, &wgsl,
-                                  error)) {
+    if (!BuildTextLanguageSection(entries, compiler, &pipeline, WgslLanguagePlan(), catalogNames,
+                                  &wgsl, error)) {
       return false;
     }
   }
 
   LibrarySection hlsl = {};
   if (withHlsl) {
-    if (!BuildTextLanguageSection(entries, compiler, HlslLanguagePlan(), catalogNames, &hlsl,
-                                  error)) {
+    if (!BuildTextLanguageSection(entries, compiler, &pipeline, HlslLanguagePlan(), catalogNames,
+                                  &hlsl, error)) {
       return false;
     }
   }

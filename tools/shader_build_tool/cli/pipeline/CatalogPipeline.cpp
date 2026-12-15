@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/pipeline/CatalogPipeline.h"
+#include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include "cli/catalog/FunctionModule.h"
 #include "cli/pipeline/BlockLinker.h"
@@ -40,28 +42,38 @@ bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLa
 
   // (1) The one module the whole catalog is translated in: every source once in dependency order,
   // so each shared helper and constant exists once and every temporary shares one numbering space.
-  std::string moduleError = {};
-  const std::string module = BuildCatalogModuleGLSL(entries, plan.defines, &moduleError);
-  if (module.empty()) {
-    *error = prefix + moduleError;
-    return false;
+  // Languages that compile the same source share the module and its canonical SPIR-V.
+  const std::string defines = plan.defines;
+  auto moduleIt = modules.find(defines);
+  if (moduleIt == modules.end()) {
+    std::string moduleError = {};
+    auto module = BuildCatalogModuleGLSL(entries, defines, &moduleError);
+    if (module.empty()) {
+      *error = prefix + moduleError;
+      return false;
+    }
+    moduleIt = modules.emplace(defines, std::move(module)).first;
   }
 
-  // (2) Compiled to raw SPIR-V; the stage compiler caches the module per input.
-  std::vector<uint32_t> spirv = {};
-  std::string compileError = {};
-  if (!plan.compile(compiler, module, &spirv, &compileError)) {
-    *error = prefix + compileError;
-    return false;
+  // (2) Compiled to raw SPIR-V, then (3) canonicalized: the contract every translator relies on
+  // (cleanup without inlining, no function writes a parameter, the module parses). Placing it here
+  // holds every language to the same form, and the canonical module is kept per define set.
+  auto canonicalIt = canonicalModules.find(defines);
+  if (canonicalIt == canonicalModules.end()) {
+    std::vector<uint32_t> spirv = {};
+    std::string compileError = {};
+    if (!plan.compile(compiler, moduleIt->second, &spirv, &compileError)) {
+      *error = prefix + compileError;
+      return false;
+    }
+    std::string canonicalizeError = {};
+    if (!CanonicalizeCatalogModule(&spirv, &canonicalizeError)) {
+      *error = prefix + canonicalizeError;
+      return false;
+    }
+    canonicalIt = canonicalModules.emplace(defines, std::move(spirv)).first;
   }
-
-  // (3) Canonicalized and checked: the contract every backend relies on (clean passes, accepted
-  // opcodes). Placing it here holds every language to the same form.
-  std::string canonicalizeError = {};
-  if (!CanonicalizeCatalogModule(&spirv, &canonicalizeError)) {
-    *error = prefix + canonicalizeError;
-    return false;
-  }
+  const std::vector<uint32_t>& spirv = canonicalIt->second;
 
   // (4) Translated from the canonical module into the language's text.
   std::string text = {};
