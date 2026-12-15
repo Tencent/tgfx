@@ -17,11 +17,165 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/emit/WgslMutable.h"
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
+#include "cli/emit/WgslRewrite.h"
 
 namespace tgfx {
 namespace {
+
+/// The reserved words of WGSL. A GLSL parameter may be spelled with one of them, and the copy this
+/// pass adds would then declare a name the language refuses.
+bool IsWgslReservedWord(const std::string& name) {
+  static const std::set<std::string> reserved = {"NULL",
+                                                 "Self",
+                                                 "abstract",
+                                                 "active",
+                                                 "alignas",
+                                                 "alignof",
+                                                 "as",
+                                                 "asm",
+                                                 "asm_fragment",
+                                                 "async",
+                                                 "attribute",
+                                                 "auto",
+                                                 "await",
+                                                 "become",
+                                                 "binding_array",
+                                                 "cast",
+                                                 "catch",
+                                                 "class",
+                                                 "co_await",
+                                                 "co_return",
+                                                 "co_yield",
+                                                 "coherent",
+                                                 "column_major",
+                                                 "common",
+                                                 "compile",
+                                                 "compile_fragment",
+                                                 "concept",
+                                                 "const_cast",
+                                                 "consteval",
+                                                 "constexpr",
+                                                 "constinit",
+                                                 "crate",
+                                                 "debugger",
+                                                 "decltype",
+                                                 "delete",
+                                                 "demote",
+                                                 "demote_to_helper",
+                                                 "do",
+                                                 "dynamic_cast",
+                                                 "enum",
+                                                 "explicit",
+                                                 "export",
+                                                 "extends",
+                                                 "extern",
+                                                 "external",
+                                                 "fallthrough",
+                                                 "filter",
+                                                 "final",
+                                                 "finally",
+                                                 "friend",
+                                                 "from",
+                                                 "fxgroup",
+                                                 "get",
+                                                 "goto",
+                                                 "groupshared",
+                                                 "highp",
+                                                 "impl",
+                                                 "implements",
+                                                 "import",
+                                                 "inline",
+                                                 "instanceof",
+                                                 "interface",
+                                                 "layout",
+                                                 "lowp",
+                                                 "macro",
+                                                 "macro_rules",
+                                                 "match",
+                                                 "mediump",
+                                                 "meta",
+                                                 "mod",
+                                                 "module",
+                                                 "move",
+                                                 "mut",
+                                                 "mutable",
+                                                 "namespace",
+                                                 "new",
+                                                 "nil",
+                                                 "noexcept",
+                                                 "noinline",
+                                                 "nointerpolation",
+                                                 "noperspective",
+                                                 "null",
+                                                 "nullptr",
+                                                 "of",
+                                                 "operator",
+                                                 "package",
+                                                 "packoffset",
+                                                 "partition",
+                                                 "pass",
+                                                 "patch",
+                                                 "pixelfragment",
+                                                 "precise",
+                                                 "precision",
+                                                 "premerge",
+                                                 "priv",
+                                                 "protected",
+                                                 "pub",
+                                                 "public",
+                                                 "readonly",
+                                                 "ref",
+                                                 "regardless",
+                                                 "register",
+                                                 "reinterpret_cast",
+                                                 "require",
+                                                 "resource",
+                                                 "restrict",
+                                                 "self",
+                                                 "set",
+                                                 "shared",
+                                                 "sizeof",
+                                                 "smooth",
+                                                 "snorm",
+                                                 "static",
+                                                 "static_assert",
+                                                 "static_cast",
+                                                 "std",
+                                                 "subroutine",
+                                                 "super",
+                                                 "target",
+                                                 "template",
+                                                 "this",
+                                                 "thread_local",
+                                                 "throw",
+                                                 "trait",
+                                                 "try",
+                                                 "type",
+                                                 "typedef",
+                                                 "typeid",
+                                                 "typename",
+                                                 "typeof",
+                                                 "union",
+                                                 "unless",
+                                                 "unorm",
+                                                 "unsafe",
+                                                 "unsized",
+                                                 "use",
+                                                 "using",
+                                                 "varying",
+                                                 "virtual",
+                                                 "volatile",
+                                                 "wgsl",
+                                                 "where",
+                                                 "with",
+                                                 "writeonly",
+                                                 "yield"};
+  return reserved.count(name) != 0;
+}
 
 std::vector<std::string> SplitWgslArguments(const std::string& arguments) {
   std::vector<std::string> result = {};
@@ -67,6 +221,7 @@ void MakeWgslParametersMutable(std::string* block) {
   const auto arguments = SplitWgslArguments(block->substr(open + 1, close - open - 1));
   std::string signature;
   std::string copies;
+  std::map<std::string, std::string> renames = {};
   for (size_t index = 0; index < arguments.size(); ++index) {
     const std::string argument = TrimWgsl(arguments[index]);
     const size_t colon = argument.find(':');
@@ -79,8 +234,14 @@ void MakeWgslParametersMutable(std::string* block) {
           type.find("sampler") != std::string::npos) {
         signature += argument;
       } else {
+        // A parameter spelled with a reserved word cannot become a local, so the copy and every
+        // read of it in the body take a name the language accepts.
+        const std::string local = IsWgslReservedWord(name) ? name + "_" : name;
         signature += name + "_param : " + type;
-        copies += "  var " + name + " = " + name + "_param;\n";
+        copies += "  var " + local + " = " + name + "_param;\n";
+        if (local != name) {
+          renames[name] = local;
+        }
       }
     }
     if (index + 1 < arguments.size()) {
@@ -96,6 +257,9 @@ void MakeWgslParametersMutable(std::string* block) {
     return;
   }
   block->insert(brace + 1, "\n" + copies);
+  if (!renames.empty()) {
+    RenameWgslWords(block, renames);
+  }
 }
 
 }  // namespace tgfx

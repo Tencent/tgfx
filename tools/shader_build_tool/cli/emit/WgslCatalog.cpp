@@ -39,6 +39,7 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
     catalogNames.insert(entry.name);
   }
   std::set<std::string> supportSeen = {};
+  std::set<std::string> supportFunctionNames = {};
   uint32_t moduleIndex = 0;
   for (const auto& entry : entries) {
     std::set<std::string> done = {};
@@ -106,8 +107,12 @@ bool BuildCatalogWgsl(const std::vector<CatalogEntry>& entries, StageCompiler* c
         if (name == entry.name) {
           found = true;
         }
-      } else if (supportSeen.insert(function).second) {
-        *support += function;
+      } else if (supportFunctionNames.insert(name).second) {
+        // Two entries translate the same helper with different temporaries, so the texts differ
+        // while the name repeats; a second declaration would be a redeclaration in WGSL.
+        if (supportSeen.insert(function).second) {
+          *support += function;
+        }
       }
     }
     if (!found) {
