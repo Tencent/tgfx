@@ -235,6 +235,10 @@ constexpr size_t ArrayUniformScalarCount(uint32_t count) {
  *     (Float1, antiAlias)
  *     (Float4, kernelSlot, 17))
  *
+ * A three-component member (Float3/Int3) is laid out as std140 does, so the member after it starts
+ * on its own alignment; the validator refuses a program where that next member would land on +12,
+ * because MSL and WGSL place it on +16. Put a four-component member or padding after a vec3.
+ *
  * expands to a struct with one plain field per element, a Handles struct with one typed handle per
  * element (an array uniform gets one handle per element, each an Index() of the declared array),
  * declare() which registers them in order, and upload() which writes every field by name. A

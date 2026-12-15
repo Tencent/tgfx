@@ -281,6 +281,22 @@ TEST(ProgramIRTest, LaysOutUniformArraysWithStd140) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
+// A scalar array after a four-byte member starts on the 16-byte array base alignment, not on the
+// member's own alignment.
+TEST(ProgramIRTest, LaysOutAScalarArrayAfterAScalar) {
+  ProgramIRBuilder builder = {};
+  builder.AddUniform({"a", SLType::Float, Precision::High, ShaderStage::Fragment, 1});
+  builder.AddUniform({"ids", SLType::Float, Precision::High, ShaderStage::Fragment, 3});
+  const auto& uniforms = builder.Interface().uniforms;
+  ASSERT_EQ(uniforms.size(), 2u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[1].offset, 16u);
+  EXPECT_EQ(uniforms[1].arrayStride, 16u);
+  EXPECT_EQ(uniforms[1].size, 48u);
+  ASSERT_EQ(builder.Interface().uniformBlocks.size(), 1u);
+  EXPECT_EQ(builder.Interface().uniformBlocks[0].size, 64u);
+}
+
 TEST(ProgramIRTest, RecordsBuiltinReads) {
   ProgramIRBuilder builder = {};
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);

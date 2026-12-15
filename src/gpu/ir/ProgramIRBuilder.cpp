@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/ProgramIRBuilder.h"
+#include <algorithm>
 #include <limits>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
@@ -264,7 +265,11 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
       uniform.stage == ShaderStage::Vertex ? VERTEX_UBO_BINDING_POINT : FRAGMENT_UBO_BINDING_POINT;
   auto& cursor = uniform.stage == ShaderStage::Vertex ? vertexUniformCursor : fragmentUniformCursor;
   const auto limit = std::numeric_limits<uint32_t>::max();
-  const auto alignment = layout.alignment == 0 ? 1u : layout.alignment;
+  // std140 aligns an array's base to max(element alignment, 16), the same rule its 16-byte stride
+  // follows. A scalar array declared after a four-byte member would otherwise land on offset 4
+  // while the GLSL compiler places it on 16.
+  const auto elementAlignment = layout.alignment == 0 ? 1u : layout.alignment;
+  const auto alignment = uniform.count > 1 ? std::max(elementAlignment, 16u) : elementAlignment;
   if (uniform.count > 1 && layout.arrayStride > limit / uniform.count) {
     MarkFailed("the uniform array '" + uniform.name + "' is larger than a block can hold");
     return INVALID_VALUE_ID;
