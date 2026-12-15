@@ -68,7 +68,7 @@ void D3D12CommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bu
 
 void D3D12CommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Rect& rect,
                                      const void* pixels, size_t rowBytes) {
-  if (!texture || !pixels) {
+  if (!texture || !pixels || gpu->isContextLost()) {
     return;
   }
   auto d3d12Tex = std::static_pointer_cast<D3D12Texture>(texture);
@@ -211,7 +211,7 @@ void D3D12CommandQueue::flushUploads(ID3D12GraphicsCommandList* commandList,
     }
     auto current = tex->currentState();
     enterBatch.addTransition(tex->d3d12Resource(), current, D3D12_RESOURCE_STATE_COPY_DEST);
-    // Snapshot the CPU-tracked state on first touch so reclaimAbandonedSession can roll back
+    // Snapshot the CPU-tracked state on first touch so ReclaimAbandonedSession can roll back
     // if these copies never reach the GPU. emplace() preserves the earliest snapshot.
     session.initialTextureStates.emplace(tex, current);
     tex->setCurrentState(D3D12_RESOURCE_STATE_COPY_DEST);
@@ -316,21 +316,19 @@ CommandQueue::SubmitResult D3D12CommandQueue::submit(std::shared_ptr<CommandBuff
   request.session = std::move(session);
   request.uploads = std::move(pendingUploads);
   request.signalSemaphore = std::move(pendingSignalSemaphore);
-  request.waitSemaphore = std::move(pendingWaitSemaphore);
-  // Capture _frameTime here (CommandQueue base class member). The GPU stamps the inflight
-  // submission with this value and later publishes it as _lastFenceSignalTime so the resource
-  // cache can decide which scratch resources the GPU is done reading.
-  request.frameTime = _frameTime;
   pendingUploads.clear();
   pendingFootprints.clear();
-  pendingSignalSemaphore = nullptr;
-  pendingWaitSemaphore = nullptr;
+  return submitRequest(std::move(request));
+}
 
-  bool signalFailed = false;
-  if (!gpu->executeSubmission(std::move(request), &signalFailed)) {
-    return SubmitResult::Failed;
+CommandQueue::SubmitResult D3D12CommandQueue::submitRequest(D3D12GPU::SubmitRequest request) {
+  request.frameTime = _frameTime;
+  request.waitSemaphores = pendingWaitSemaphores;
+  auto result = gpu->executeSubmission(std::move(request));
+  if (result != SubmitResult::Failed || gpu->isContextLost()) {
+    pendingWaitSemaphores.clear();
   }
-  return signalFailed ? SubmitResult::SubmittedWithoutSignal : SubmitResult::Submitted;
+  return result;
 }
 
 std::shared_ptr<Semaphore> D3D12CommandQueue::insertSemaphore() {
@@ -346,13 +344,13 @@ void D3D12CommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
   if (semaphore == nullptr) {
     return;
   }
-  pendingWaitSemaphore = std::static_pointer_cast<D3D12Semaphore>(semaphore);
+  pendingWaitSemaphores.push_back(std::static_pointer_cast<D3D12Semaphore>(std::move(semaphore)));
 }
 
 void D3D12CommandQueue::waitUntilCompleted() {
   // Flush any pending uploads even if the application did not submit a command buffer between
   // writeTexture() and waitUntilCompleted().
-  if (!pendingUploads.empty()) {
+  if (!pendingUploads.empty() && !gpu->isContextLost()) {
     auto entry = gpu->commandListPool().acquire(gpu->device());
     if (entry.valid()) {
       D3D12GPU::SubmitRequest request = {};
@@ -372,10 +370,9 @@ void D3D12CommandQueue::waitUntilCompleted() {
         request.session.auxAllocators.push_back(std::move(entry.allocator));
         request.session.auxCommandLists.push_back(std::move(entry.commandList));
         request.uploads = std::move(pendingUploads);
-        request.frameTime = _frameTime;
         pendingUploads.clear();
         pendingFootprints.clear();
-        gpu->executeSubmission(std::move(request));
+        submitRequest(std::move(request));
       }
     } else {
       LOGE(

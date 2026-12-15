@@ -79,11 +79,12 @@ void D3D12Buffer::onRelease(D3D12GPU*) {
     resource->Unmap(0, nullptr);
     mappedPointer = nullptr;
   }
+  readbackFence = nullptr;
   resource = nullptr;
 }
 
 void* D3D12Buffer::map(size_t offset, size_t size) {
-  if (resource == nullptr || mappedPointer != nullptr) {
+  if (mappedPointer != nullptr || !isReady()) {
     return nullptr;
   }
   if (size == 0) {
@@ -128,8 +129,23 @@ void D3D12Buffer::unmap() {
   mappedPointer = nullptr;
 }
 
+void D3D12Buffer::setReadbackFence(ID3D12Fence* fence, uint64_t value) {
+  readbackFence = fence;
+  readbackValue = value;
+}
+
 bool D3D12Buffer::isReady() const {
-  return resource != nullptr;
+  if (resource == nullptr) {
+    return false;
+  }
+  if (!(_usage & GPUBufferUsage::READBACK)) {
+    return true;
+  }
+  if (readbackFence == nullptr) {
+    return false;
+  }
+  auto completed = readbackFence->GetCompletedValue();
+  return completed != UINT64_MAX && completed >= readbackValue;
 }
 
 }  // namespace tgfx

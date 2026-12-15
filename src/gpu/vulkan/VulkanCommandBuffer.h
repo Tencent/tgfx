@@ -52,14 +52,6 @@ class VulkanCommandBuffer : public CommandBuffer {
     return session;
   }
 
-  VkCommandBuffer vulkanCommandBuffer() const {
-    return session.commandBuffer;
-  }
-
-  VkCommandPool vulkanCommandPool() const {
-    return session.commandPool;
-  }
-
  private:
   VulkanGPU* _gpu = nullptr;
   FrameSession session;

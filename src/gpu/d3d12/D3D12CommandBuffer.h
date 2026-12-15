@@ -23,8 +23,6 @@
 
 namespace tgfx {
 
-class D3D12GPU;
-
 /**
  * Transport container that carries a D3D12FrameSession from encoding to submission.
  *
@@ -32,16 +30,11 @@ class D3D12GPU;
  * D3D12CommandQueue::submit() which moves the session into D3D12GPU's InflightSubmission. After
  * submit(), this object is empty and may be discarded.
  *
- * If the CommandBuffer is abandoned (created but never submitted), the destructor reclaims all
- * session resources via D3D12GPU::reclaimAbandonedSession(). This matches the abandon safety
- * guarantee provided by D3D12CommandEncoder::onRelease() — both use the same unified cleanup path
- * in D3D12GPU, ensuring no D3D12 objects are leaked regardless of where the pipeline is
- * interrupted.
+ * Discarding an unsubmitted buffer restores its tracked texture states without accessing the GPU.
  */
 class D3D12CommandBuffer : public CommandBuffer {
  public:
-  D3D12CommandBuffer(D3D12GPU* gpu, D3D12FrameSession session)
-      : _gpu(gpu), session(std::move(session)) {
+  explicit D3D12CommandBuffer(D3D12FrameSession session) : session(std::move(session)) {
   }
 
   ~D3D12CommandBuffer() override;
@@ -51,7 +44,6 @@ class D3D12CommandBuffer : public CommandBuffer {
   }
 
  private:
-  D3D12GPU* _gpu = nullptr;
   D3D12FrameSession session;
 };
 

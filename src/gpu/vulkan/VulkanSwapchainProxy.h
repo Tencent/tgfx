@@ -50,13 +50,6 @@ class VulkanSwapchainProxy : public RenderTargetProxy {
   bool hasPendingFrame() const;
 
   /**
-   * Makes the next submission wait for the frame acquisition. Done once per frame.
-   */
-  void attachAcquireWait();
-
-  void releaseFrame();
-
-  /**
    * Waits for the frame acquisition without presenting the frame.
    */
   void onAttachSubmission(Context* context) override;
@@ -77,6 +70,9 @@ class VulkanSwapchainProxy : public RenderTargetProxy {
   void onDiscardFrame(Context* context) override;
 
  private:
+  void attachAcquireWait();
+  void releaseFrame();
+
   Context* _context = nullptr;
   VulkanGPU* _gpu = nullptr;
   VkSwapchainKHR _swapchain = VK_NULL_HANDLE;
@@ -91,8 +87,7 @@ class VulkanSwapchainProxy : public RenderTargetProxy {
 
   mutable uint32_t _currentImageIndex = 0;
   mutable std::shared_ptr<RenderTarget> _renderTarget = nullptr;
-  // The acquire semaphore of the pending frame, released with the submission's fence.
-  mutable VkSemaphore _pendingImageAvailableSemaphore = VK_NULL_HANDLE;
+  mutable VulkanAcquireSync _pendingAcquire;
 };
 
 }  // namespace tgfx

@@ -71,11 +71,6 @@ class MetalCommandQueue : public CommandQueue {
   void waitUntilCompleted() override;
 
   /**
-   * Encodes the pending wait semaphore into the given command buffer and clears it.
-   */
-  void encodePendingWait(id<MTLCommandBuffer> commandBuffer);
-
-  /**
    * Schedules a drawable to be presented with the next committed command buffer.
    */
   void schedulePresent(id<CAMetalDrawable> drawable);
@@ -91,6 +86,9 @@ class MetalCommandQueue : public CommandQueue {
   };
 
   bool ensureTextureUploadEncoder();
+  bool flushPendingWaits();
+  void encodePendingWaits(id<MTLCommandBuffer> commandBuffer);
+  void discardSubmission();
   void reserveTextureUploadBytes(size_t bytes);
   void collectCompletedTextureUploads();
   void waitForTextureUploads();
@@ -105,7 +103,7 @@ class MetalCommandQueue : public CommandQueue {
   size_t inFlightUploadBytes = 0;
   std::deque<TextureUploadSubmission> uploadSubmissions = {};
   std::shared_ptr<MetalSemaphore> pendingSignalSemaphore = nullptr;
-  std::shared_ptr<MetalSemaphore> pendingWaitSemaphore = nullptr;
+  std::vector<std::shared_ptr<MetalSemaphore>> pendingWaitSemaphores;
   std::vector<id<CAMetalDrawable>> pendingDrawables = {};
   std::atomic<int64_t> _completedFrameTime = {0};
 };

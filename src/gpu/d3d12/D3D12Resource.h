@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <list>
 #include "core/utils/ReturnQueue.h"
 
 namespace tgfx {
@@ -26,21 +25,18 @@ namespace tgfx {
 class D3D12GPU;
 
 /**
- * Base class for D3D12 GPU resources. Subclasses must implement the onRelease() method to free all
- * underlying GPU resources. No D3D12 API calls should be made during destruction since the resource
- * may be destroyed on any thread.
+ * Base class for D3D12 GPU resources. The GPU calls onRelease() on unreferenced resources while
+ * the context is active. During or after shutdown, their destructors must release all owned
+ * resources without accessing the GPU or changing the state of any other resource.
  */
 class D3D12Resource : public ReturnNode {
  protected:
   /**
-   * Overridden to free the underlying D3D12 resources. After calling this method, the D3D12Resource
-   * must not be used, as doing so may lead to undefined behavior.
+   * Frees the underlying D3D12 resources and performs any cleanup that requires a live GPU.
    */
   virtual void onRelease(D3D12GPU* gpu) = 0;
 
  private:
-  std::list<D3D12Resource*>::iterator cachedPosition;
-
   friend class D3D12GPU;
 };
 
