@@ -236,7 +236,7 @@
         "TileClear_PartialTileWithNewLayer": "bf48e614"
     },
     "LayerFilterTest": {
-        "AnchorStability": "870fe22c8",
+        "AnchorStability": "7a693a34d",
         "BasicMonoDuoMulti": "570d433bb",
         "BlendMode": "570d433bb",
         "ChainedMonoNoise": "570d433bb",
@@ -254,7 +254,7 @@
         "ScaledRectWithInnerShadow": "2ce762fb",
         "ShapeLayerContourWithDropShadow": "351c4df9",
         "ShapeLayerNoStyleWithDropShadow": "351c4df9",
-        "WithBlurAndShadow": "870fe22c8",
+        "WithBlurAndShadow": "7a693a34d",
         "dropShadow": "351c4df9",
         "filterClip": "bf48e614",
         "filterTest": "351c4df9",
@@ -381,7 +381,7 @@
     },
     "PDFExportTest": {
         "DuoNoiseImage": "570d433bb",
-        "NoiseEffects": "870fe22c8",
+        "NoiseEffects": "7a693a34d",
         "ShapeNoiseStyle": "570d433bb",
         "TextInnerShadow": "9f1da371b",
         "TextLayerStyleAlignment": "9f1da371b",
@@ -420,7 +420,7 @@
         "LayerLinearGradient": "bf721f63",
         "LayerRadialGradient": "bf721f63",
         "LinearGradientWhiteAlpha": "bf721f63",
-        "NoiseEffects": "870fe22c8",
+        "NoiseEffects": "7a693a34d",
         "NonRegularBlendMode": "bf721f63",
         "PendingRasterFlushOnPoll": "3b1fa4fa",
         "PendingRasterPlaceholder": "3b1fa4fa",
@@ -696,8 +696,14 @@
         "text_shape": "bf48e614"
     },
     "TextureLayerIntegrationTest": {
-        "ClipComposition": "f418d3bc",
-        "EffectComposition": "f418d3bc"
+        "ClipComposition": "7a693a34d",
+        "EffectComposition": "7a693a34d",
+        "TiledPanNoise": "7a693a34d",
+        "TiledPanTexture": "7a693a34d",
+        "TiledTextureBackgroundBlur": "7a693a34d",
+        "TiledTextureGlass": "7a693a34d",
+        "TiledTextureNoiseTexture": "7a693a34d",
+        "TiledTextureShapeTexture": "7a693a34d"
     },
     "TypefaceTest": {
         "CustomImageTypeface": "5a810d0b",

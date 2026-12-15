@@ -1117,10 +1117,6 @@ std::optional<StyledShape> Layer::onGetContentShape() {
   return std::nullopt;
 }
 
-std::optional<Size> Layer::onGetFilterContentSize() const {
-  return std::nullopt;
-}
-
 void Layer::onAttachToRoot(RootLayer* rootLayer) {
   _root = rootLayer;
   for (auto& child : _children) {
@@ -1200,10 +1196,7 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
   if (!image || _filters.empty()) {
     return image;
   }
-  // Each filter may shift the output image origin by filterOffset. Subsequent filters receive an
-  // image in the shifted coordinate system, so contentBounds must be translated by -filterOffset
-  // before being passed to the next filter, otherwise geometry-anchored filters would sample in a
-  // stale coordinate system.
+  // Translate contentBounds after each image offset so every filter samples one layer anchor.
   Rect currentContentBounds = contentBounds;
   for (const auto& layerFilter : _filters) {
     DEBUG_ASSERT(layerFilter != nullptr);
@@ -1222,15 +1215,9 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 }
 
 Rect Layer::getScaledContentBounds(float scale) {
-  auto contentSize = onGetFilterContentSize();
-  if (!contentSize) {
-    auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
-    contentSize = Size::Make(layerBounds.width(), layerBounds.height());
-  }
-  // Procedural filters anchor to the logical content size, not to how the current input image was
-  // clipped or tiled. applyFilters() translates this rectangle after a preceding filter shifts the
-  // image, which is the only origin change that must affect the anchor.
-  return Rect::MakeWH(contentSize->width * scale, contentSize->height * scale);
+  auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
+  layerBounds.scale(scale, scale);
+  return layerBounds;
 }
 
 Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
@@ -1579,6 +1566,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   if (!_filters.empty()) {
     Point filterOffset = {};
     auto contentBounds = getScaledContentBounds(contentScale);
+    contentBounds.offset(-offset.x, -offset.y);
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
     offset += filterOffset;
   }

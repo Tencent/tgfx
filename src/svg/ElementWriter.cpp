@@ -82,7 +82,7 @@ uint32_t ToSVGTextureSeed(uint32_t seed) {
 void WriteTextureImageFilter(XMLWriter* writer, const TextureImageFilter* filter,
                              const Rect& sourceBounds, float userScale) {
   const auto& params = filter->getParams();
-  auto totalScale = params.pixelsPerLocalUnit * userScale;
+  auto totalScale = params.sourcePixelsPerLayerUnit * userScale;
   auto baseFrequencyX = params.frequencyX / totalScale;
   auto baseFrequencyY = params.frequencyY / totalScale;
   auto displacementScale = 2.0f * std::abs(params.radius) * totalScale;
