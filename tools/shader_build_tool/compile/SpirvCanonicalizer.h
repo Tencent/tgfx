@@ -29,23 +29,29 @@ namespace tgfx {
 // result, so a rule added here holds for every section at once.
 
 /**
- * Brings a compiled catalog module into the canonical form every translator relies on: the module
- * is cleaned up with the translation pass set (inlining and dead-function elimination stay out:
- * the dummy entry calls the operators, and each function has to survive as the bundle's unit),
- * and the result still parses. The runtime's opcode table is a separate matter: only the modules
- * that reach the runtime linker are checked against it (CheckLinkableModule), because the WGSL
- * translation deliberately compiles combined sampler constructors the runtime never sees.
+ * Brings a compiled catalog module into the canonical form every translator relies on:
+ *  - the module is cleaned up with the translation pass set (inlining and dead-function
+ *    elimination stay out: the dummy entry calls the operators, and each function has to survive
+ *    as the bundle's unit);
+ *  - no function writes to its parameters: a written parameter is copied into a function-local
+ *    variable at the entry block and the body redirects to it, so the GLSL sources stay free to
+ *    assign to their `in` parameters while every backend sees read-only parameters;
+ *  - the result parses. The runtime's opcode table is a separate matter: only the modules that
+ *    reach the runtime linker are checked against it (CheckLinkableModule), because the WGSL
+ *    translation deliberately compiles combined sampler constructors the runtime never sees.
  * @param spirv  The module; replaced by its canonical form.
  * @param error  Receives the failure reason.
- * @return       True when the module was optimized and parses, or when no translator is built in.
+ * @return       True when the module was optimized and satisfies the contract, or when no
+ *               translator is built in.
  */
 bool CanonicalizeCatalogModule(std::vector<uint32_t>* spirv, std::string* error);
 
 /**
- * Fails unless the module parses. Every catalog module passes this before it is translated.
+ * Fails unless the module parses and no function stores into one of its own parameters. Every
+ * catalog module passes this before it is translated and before any section accepts it.
  * @param words  The module to check.
  * @param error  Receives the failure reason.
- * @return       True when the module's instructions parse.
+ * @return       True when the module parses and no parameter is written.
  */
 bool CheckCatalogModule(const std::vector<uint32_t>& words, std::string* error);
 

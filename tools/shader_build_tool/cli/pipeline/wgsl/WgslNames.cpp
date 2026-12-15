@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "cli/pipeline/wgsl/WgslMutable.h"
+#include "cli/pipeline/wgsl/WgslNames.h"
 #include <map>
 #include <set>
 #include <string>
@@ -26,8 +26,8 @@
 namespace tgfx {
 namespace {
 
-/// The reserved words of WGSL. A GLSL parameter may be spelled with one of them, and the copy this
-/// pass adds would then declare a name the language refuses.
+/// The reserved words of WGSL. A GLSL parameter may be spelled with one of them, and the signature
+/// would then declare a name the language refuses.
 bool IsWgslReservedWord(const std::string& name) {
   static const std::set<std::string> reserved = {"NULL",
                                                  "Self",
@@ -208,7 +208,7 @@ std::string TrimWgsl(const std::string& text) {
 
 }  // namespace
 
-void MakeWgslParametersMutable(std::string* block) {
+void RenameWgslReservedParameters(std::string* block) {
   const size_t functionAt = block->find("fn ");
   if (functionAt == std::string::npos) {
     return;
@@ -220,7 +220,6 @@ void MakeWgslParametersMutable(std::string* block) {
   }
   const auto arguments = SplitWgslArguments(block->substr(open + 1, close - open - 1));
   std::string signature;
-  std::string copies;
   std::map<std::string, std::string> renames = {};
   for (size_t index = 0; index < arguments.size(); ++index) {
     const std::string argument = TrimWgsl(arguments[index]);
@@ -231,17 +230,14 @@ void MakeWgslParametersMutable(std::string* block) {
       const std::string name = TrimWgsl(argument.substr(0, colon));
       const std::string type = TrimWgsl(argument.substr(colon + 1));
       if (name.empty() || type.find("texture_") != std::string::npos ||
-          type.find("sampler") != std::string::npos) {
+          type.find("sampler") != std::string::npos || !IsWgslReservedWord(name)) {
         signature += argument;
       } else {
-        // A parameter spelled with a reserved word cannot become a local, so the copy and every
-        // read of it in the body take a name the language accepts.
-        const std::string local = IsWgslReservedWord(name) ? name + "_" : name;
-        signature += name + "_param : " + type;
-        copies += "  var " + local + " = " + name + "_param;\n";
-        if (local != name) {
-          renames[name] = local;
-        }
+        // The parameter keeps its type but takes a name the language accepts; the body's reads
+        // follow the same spelling. Parameters are immutable, so no copy is needed.
+        const std::string local = name + "_";
+        signature += local + " : " + type;
+        renames[name] = local;
       }
     }
     if (index + 1 < arguments.size()) {
@@ -249,14 +245,6 @@ void MakeWgslParametersMutable(std::string* block) {
     }
   }
   block->replace(open + 1, close - open - 1, signature);
-  if (copies.empty()) {
-    return;
-  }
-  const size_t brace = block->find('{', open + signature.size());
-  if (brace == std::string::npos) {
-    return;
-  }
-  block->insert(brace + 1, "\n" + copies);
   if (!renames.empty()) {
     RenameWgslWords(block, renames);
   }

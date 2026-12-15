@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 #include "cli/pipeline/wgsl/WgslBlocks.h"
-#include "cli/pipeline/wgsl/WgslMutable.h"
+#include "cli/pipeline/wgsl/WgslNames.h"
 #include "cli/pipeline/wgsl/WgslRewrite.h"
 #include "compile/StageCompiler.h"
 #include "compile/WgslTranslator.h"
@@ -77,14 +77,14 @@ bool AdaptWgslBlocks(const std::set<std::string>& catalogNames, TranslatedBlocks
     if (!StripWgslPointers(&function, error)) {
       return false;
     }
-    MakeWgslParametersMutable(&function);
+    RenameWgslReservedParameters(&function);
   }
   for (auto& block : blocks->declarations) {
     RenameWgslWords(&block, renames);
     if (!StripWgslPointers(&block, error)) {
       return false;
     }
-    MakeWgslParametersMutable(&block);
+    RenameWgslReservedParameters(&block);
   }
   return true;
 }

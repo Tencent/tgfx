@@ -22,7 +22,6 @@
 #include <unordered_map>
 #include <vector>
 #include "compile/GlslTypeTable.h"
-#include "compile/SpirvCanonicalizer.h"
 #include "compile/StageCompiler.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/spirv/SPIRVOperandLayout.h"
@@ -474,7 +473,8 @@ std::vector<uint32_t> OptimizeLibraryModule(const std::vector<uint32_t>& words,
 }  // namespace
 
 bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error) {
-  if (!CheckCatalogModule(words, error)) {
+  if (words.size() <= 5 || words[0] != SPIRV_MAGIC_NUMBER) {
+    *error = "the module is too small to hold instructions";
     return false;
   }
   size_t functions = 0;
@@ -482,6 +482,10 @@ bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error)
   while (offset < words.size()) {
     const auto wordCount = words[offset] >> 16;
     const auto opcode = words[offset] & 0xFFFFu;
+    if (wordCount == 0 || offset + wordCount > words.size()) {
+      *error = "the module's instructions do not parse";
+      return false;
+    }
     if (!spirv::IsSupportedOpcode(opcode)) {
       *error = "the module uses opcode " + std::to_string(opcode) +
                ", which the runtime linker does not accept";

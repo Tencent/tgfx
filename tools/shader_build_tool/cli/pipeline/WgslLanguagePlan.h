@@ -23,7 +23,7 @@
 namespace tgfx {
 
 /// The WGSL plan: compiles the catalog module with the WebGPU conditional branch selected,
-/// translates it with Tint, strips the pointer wrappers and makes value parameters mutable.
+/// translates it with Tint, strips the pointer wrappers and renames reserved-word parameters.
 TextLanguagePlan WgslLanguagePlan();
 
 }  // namespace tgfx
