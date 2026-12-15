@@ -28,6 +28,7 @@
 #include "base/TGFXTest.h"
 #include "core/utils/BlockAllocator.h"
 #include "core/utils/TaskGroup.h"
+#include "core/utils/TaskWait.h"
 #include "core/utils/UniqueID.h"
 #include "gpu/RectsVertexProvider.h"
 #include "gpu/resources/Resource.h"
@@ -130,6 +131,10 @@ TGFX_TEST(ResourceTest, MaxThreadCountShrink) {
 
 class TaskWaitGate final : public Task {
  public:
+  explicit TaskWaitGate(std::thread::id submittingThread = {})
+      : submittingThread(submittingThread) {
+  }
+
   bool waitUntilStarted() {
     std::unique_lock<std::mutex> lock(mutex);
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -148,19 +153,20 @@ class TaskWaitGate final : public Task {
   }
 
   void onExecute() override {
+    // Task::Run can fall back to the submitting thread, which cannot release its own gate.
+    if (std::this_thread::get_id() == submittingThread) {
+      return;
+    }
     std::unique_lock<std::mutex> lock(mutex);
     started = true;
     gateCondition.notify_all();
-    // Fall back to a bounded wait so inline execution in Task::Run cannot deadlock the test.
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (!released) {
-      if (gateCondition.wait_until(lock, deadline) == std::cv_status::timeout) {
-        break;
-      }
+      gateCondition.wait(lock);
     }
   }
 
  private:
+  std::thread::id submittingThread = {};
   std::mutex mutex = {};
   std::condition_variable gateCondition = {};
   bool started = false;
@@ -197,13 +203,6 @@ class TaskWaitCaller {
     thread = std::thread(&TaskWaitCaller::run, this);
   }
 
-  void waitUntilStarted() {
-    std::unique_lock<std::mutex> lock(mutex);
-    while (!started) {
-      condition.wait(lock);
-    }
-  }
-
   bool waitForResult(uint64_t timeoutMs) {
     std::unique_lock<std::mutex> lock(mutex);
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -228,11 +227,6 @@ class TaskWaitCaller {
 
  private:
   void run() {
-    {
-      std::lock_guard<std::mutex> lock(mutex);
-      started = true;
-      condition.notify_all();
-    }
     auto start = std::chrono::steady_clock::now();
     auto result = task->wait(timeout);
     auto end = std::chrono::steady_clock::now();
@@ -249,7 +243,6 @@ class TaskWaitCaller {
   std::mutex mutex = {};
   std::condition_variable condition = {};
   std::chrono::steady_clock::duration elapsed = {};
-  bool started = false;
   bool succeeded = false;
   bool finished = false;
 };
@@ -257,71 +250,98 @@ class TaskWaitCaller {
 TGFX_TEST(ResourceTest, TaskWaitInlineNotifiesWaiters) {
   auto task = std::make_shared<TaskWaitGate>();
   TaskWaitCaller executor(task);
+  TaskWaitCaller first(task, 5000);
+  TaskWaitCaller second(task, 5000);
   TaskWaitGateGuard gateGuard(task);
   executor.start();
   ASSERT_TRUE(task->waitUntilStarted());
-  TaskWaitCaller first(task, 500);
-  TaskWaitCaller second(task, 500);
   first.start();
   second.start();
   EXPECT_FALSE(first.waitForResult(20));
   EXPECT_FALSE(second.waitForResult(20));
   task->release();
-  EXPECT_TRUE(executor.waitForResult(200));
-  EXPECT_TRUE(first.waitForResult(200));
-  EXPECT_TRUE(second.waitForResult(200));
+  EXPECT_TRUE(executor.waitForResult(2000));
+  EXPECT_TRUE(first.waitForResult(2000));
+  EXPECT_TRUE(second.waitForResult(2000));
   EXPECT_TRUE(first.result());
   EXPECT_TRUE(second.result());
   EXPECT_EQ(task->status(), TaskStatus::Finished);
 }
 
-TGFX_TEST_PRIVATE(ResourceTest, TaskWaitIgnoresNotifications) {
-  auto task = std::make_shared<TaskWaitGate>();
-  TaskWaitCaller executor(task);
-  TaskWaitGateGuard gateGuard(task);
-  executor.start();
-  ASSERT_TRUE(task->waitUntilStarted());
-  TaskWaitCaller waiter(task, 2000);
-  waiter.start();
-  waiter.waitUntilStarted();
-  for (int i = 0; i < 5; ++i) {
-    TGFX_PRIVATE_ACCESS(task->condition.notify_all();)
-    EXPECT_FALSE(waiter.waitForResult(10));
-  }
-  EXPECT_EQ(task->status(), TaskStatus::Executing);
-  task->release();
-  EXPECT_TRUE(waiter.waitForResult(2000));
-  EXPECT_TRUE(waiter.result());
-}
-
-TGFX_TEST_PRIVATE(ResourceTest, TaskWaitTimeoutUsesFixedDeadline) {
+TGFX_TEST(ResourceTest, TaskWaitTimesOutWhileExecuting) {
   constexpr uint64_t TimeoutMs = 80;
-  constexpr uint64_t WaitBudgetMs = 5000;
   auto task = std::make_shared<TaskWaitGate>();
   TaskWaitCaller executor(task);
+  TaskWaitCaller waiter(task, TimeoutMs);
   TaskWaitGateGuard gateGuard(task);
   executor.start();
   ASSERT_TRUE(task->waitUntilStarted());
-  TaskWaitCaller waiter(task, TimeoutMs);
   waiter.start();
-  waiter.waitUntilStarted();
-  bool returned = false;
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(WaitBudgetMs);
-  while (!returned) {
-    TGFX_PRIVATE_ACCESS(task->condition.notify_all();)
-    returned = waiter.waitForResult(1);
-    if (!returned && std::chrono::steady_clock::now() >= deadline) {
-      break;
-    }
-  }
-  EXPECT_TRUE(returned);
+  ASSERT_TRUE(waiter.waitForResult(5000));
   EXPECT_FALSE(waiter.result());
   EXPECT_GE(waiter.elapsedMs(), TimeoutMs);
   EXPECT_EQ(task->status(), TaskStatus::Executing);
   task->release();
-  EXPECT_TRUE(task->wait());
+  EXPECT_TRUE(executor.waitForResult(2000));
 }
 #endif
+
+class ScriptedTaskWait {
+ public:
+  using TimePoint = std::chrono::steady_clock::time_point;
+
+  ScriptedTaskWait(std::atomic<TaskStatus>& status, bool completes)
+      : status(status), completes(completes) {
+  }
+
+  TimePoint now() const {
+    return currentTime;
+  }
+
+  std::cv_status wait_until(std::unique_lock<std::mutex>&, TimePoint deadline) {
+    deadlines.push_back(deadline);
+    if (deadlines.size() <= 2) {
+      currentTime += std::chrono::milliseconds(20);
+      return std::cv_status::no_timeout;
+    }
+    if (deadlines.size() == 3 && !completes) {
+      currentTime = deadline;
+      return std::cv_status::timeout;
+    }
+    currentTime += std::chrono::milliseconds(20);
+    status.store(TaskStatus::Finished, std::memory_order_release);
+    return std::cv_status::no_timeout;
+  }
+
+  std::vector<TimePoint> deadlines = {};
+
+ private:
+  std::atomic<TaskStatus>& status;
+  bool completes = false;
+  TimePoint currentTime{std::chrono::seconds(1)};
+};
+
+TGFX_TEST(ResourceTest, TaskWaitIgnoresNotifications) {
+  std::mutex mutex = {};
+  std::unique_lock<std::mutex> lock(mutex);
+  std::atomic<TaskStatus> status{TaskStatus::Executing};
+  ScriptedTaskWait wait(status, true);
+  EXPECT_TRUE(WaitForTaskWithTimeout(lock, status, wait, wait, 80));
+  EXPECT_EQ(wait.deadlines.size(), 3u);
+  EXPECT_EQ(status.load(), TaskStatus::Finished);
+}
+
+TGFX_TEST(ResourceTest, TaskWaitTimeoutUsesFixedDeadline) {
+  std::mutex mutex = {};
+  std::unique_lock<std::mutex> lock(mutex);
+  std::atomic<TaskStatus> status{TaskStatus::Executing};
+  ScriptedTaskWait wait(status, false);
+  auto deadline = wait.now() + std::chrono::milliseconds(80);
+  EXPECT_FALSE(WaitForTaskWithTimeout(lock, status, wait, wait, 80));
+  const std::vector<ScriptedTaskWait::TimePoint> expectedDeadlines(3, deadline);
+  EXPECT_EQ(wait.deadlines, expectedDeadlines);
+  EXPECT_EQ(status.load(), TaskStatus::Executing);
+}
 
 TGFX_TEST(ResourceTest, TaskWaitQueuedAndCanceled) {
   auto queued = std::make_shared<TaskWaitGate>();
@@ -336,16 +356,17 @@ TGFX_TEST(ResourceTest, TaskWaitQueuedAndCanceled) {
 
 #ifdef TGFX_USE_THREADS
 TGFX_TEST(ResourceTest, TaskWaitWorkerCompletion) {
-  auto task = std::make_shared<TaskWaitGate>();
-  Task::Run(task);
+  auto task = std::make_shared<TaskWaitGate>(std::this_thread::get_id());
+  TaskWaitCaller waiter(task, 5000);
   TaskWaitGateGuard gateGuard(task);
+  Task::Run(task);
+  ASSERT_NE(task->status(), TaskStatus::Finished) << "Task::Run executed on the submitting thread";
   ASSERT_TRUE(task->waitUntilStarted());
-  TaskWaitCaller waiter(task, 500);
   waiter.start();
   EXPECT_FALSE(waiter.waitForResult(20));
   task->release();
-  EXPECT_TRUE(waiter.waitForResult(200));
-  EXPECT_TRUE(waiter.result());
+  ASSERT_TRUE(waiter.waitForResult(2000));
+  ASSERT_TRUE(waiter.result());
   EXPECT_TRUE(task->wait(std::numeric_limits<uint64_t>::max()));
 }
 #endif

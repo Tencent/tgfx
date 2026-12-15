@@ -19,6 +19,7 @@
 #include "tgfx/core/Task.h"
 #include <chrono>
 #include "core/utils/TaskGroup.h"
+#include "core/utils/TaskWait.h"
 
 namespace tgfx {
 class BlockTask : public Task {
@@ -86,19 +87,7 @@ bool Task::wait(uint64_t timeout) {
     }
     return true;
   }
-  auto now = std::chrono::steady_clock::now();
-  auto maxDeadline = std::chrono::steady_clock::time_point::max();
-  auto maxTimeout =
-      std::chrono::duration_cast<std::chrono::milliseconds>(maxDeadline - now).count();
-  auto deadline = timeout >= static_cast<uint64_t>(maxTimeout)
-                      ? maxDeadline
-                      : now + std::chrono::milliseconds(timeout);
-  while (_status.load(std::memory_order_acquire) == TaskStatus::Executing) {
-    if (condition.wait_until(autoLock, deadline) == std::cv_status::timeout) {
-      return _status.load(std::memory_order_acquire) != TaskStatus::Executing;
-    }
-  }
-  return true;
+  return WaitForTaskWithTimeout(autoLock, _status, condition, std::chrono::steady_clock{}, timeout);
 }
 
 void Task::execute() {
