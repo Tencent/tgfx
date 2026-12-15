@@ -62,6 +62,68 @@ bool SupportsWholeImageEncoding(EncodedFormat format) {
       return false;
   }
 }
+
+bool IsJpegSofMarker(uint8_t marker) {
+  switch (marker) {
+    case 0xC0:
+    case 0xC1:
+    case 0xC2:
+    case 0xC3:
+    case 0xC5:
+    case 0xC6:
+    case 0xC7:
+    case 0xC9:
+    case 0xCA:
+    case 0xCB:
+    case 0xCD:
+    case 0xCE:
+    case 0xCF:
+      return true;
+    default:
+      return false;
+  }
+}
+
+uint8_t JpegFirstComponentSampling(const std::shared_ptr<Data>& data) {
+  if (data == nullptr || data->size() < 4) {
+    return 0;
+  }
+  const auto* bytes = data->bytes();
+  const auto size = data->size();
+  size_t offset = 2;
+  while (offset + 3 < size) {
+    if (bytes[offset] != 0xFF) {
+      return 0;
+    }
+    while (offset < size && bytes[offset] == 0xFF) {
+      ++offset;
+    }
+    if (offset >= size) {
+      return 0;
+    }
+    const auto marker = bytes[offset++];
+    if (marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+      continue;
+    }
+    if (offset + 1 >= size) {
+      return 0;
+    }
+    const auto segmentLength = (static_cast<size_t>(bytes[offset]) << 8) | bytes[offset + 1];
+    if (segmentLength < 2 || offset + segmentLength > size) {
+      return 0;
+    }
+    if (IsJpegSofMarker(marker)) {
+      // SOF payload layout: precision(1), height(2), width(2), component count(1), then each
+      // component's id(1) and sampling factor(1).
+      if (segmentLength < 10 || bytes[offset + 7] == 0) {
+        return 0;
+      }
+      return bytes[offset + 9];
+    }
+    offset += segmentLength;
+  }
+  return 0;
+}
 }  // namespace
 
 TEST(ImageEncoderTest, StreamingAndWholeImageAgree) {
@@ -309,6 +371,63 @@ TEST(ImageEncoderTest, WholeImageEntriesAgree) {
   Pixmap emptyPixmap;
   EXPECT_EQ(ImageEncoder::Encode(emptyPixmap, EncodedFormat::PNG, 100), nullptr);
   EXPECT_EQ(ImageCodec::Encode(emptyPixmap, EncodedFormat::PNG, 100), nullptr);
+}
+
+TEST(ImageEncoderTest, JpegChromaSubsampling) {
+  if (!SupportsWholeImageEncoding(EncodedFormat::JPEG)) {
+    GTEST_SKIP() << "JPEG encoding is disabled";
+  }
+  constexpr int width = 16;
+  constexpr int height = 16;
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Opaque);
+  std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
+  for (int row = 0; row < height; ++row) {
+    for (int column = 0; column < width; ++column) {
+      auto* pixel =
+          pixels.data() +
+          (static_cast<size_t>(row) * static_cast<size_t>(width) + static_cast<size_t>(column)) * 4;
+      pixel[0] = static_cast<uint8_t>(column * 16);
+      pixel[1] = static_cast<uint8_t>(row * 16);
+      pixel[2] = 128;
+      pixel[3] = 255;
+    }
+  }
+  Pixmap pixmap(info, pixels.data());
+
+  auto encodedDefault = ImageEncoder::Encode(pixmap, EncodedFormat::JPEG, 100);
+  auto encodedDefault420 =
+      ImageEncoder::Encode(pixmap, EncodedFormat::JPEG, 100, JpegChromaSubsampling::Default420);
+  auto encodedFull444 =
+      ImageEncoder::Encode(pixmap, EncodedFormat::JPEG, 100, JpegChromaSubsampling::Full444);
+  auto compatibleFull444 =
+      ImageCodec::Encode(pixmap, EncodedFormat::JPEG, 100, JpegChromaSubsampling::Full444);
+  ASSERT_NE(encodedDefault, nullptr);
+  ASSERT_NE(encodedDefault420, nullptr);
+  ASSERT_NE(encodedFull444, nullptr);
+  ASSERT_NE(compatibleFull444, nullptr);
+  EXPECT_EQ(JpegFirstComponentSampling(encodedDefault), 0x22);
+  EXPECT_EQ(JpegFirstComponentSampling(encodedDefault420), 0x22);
+  EXPECT_EQ(JpegFirstComponentSampling(encodedFull444), 0x11);
+  EXPECT_EQ(JpegFirstComponentSampling(compatibleFull444), 0x11);
+  ASSERT_EQ(compatibleFull444->size(), encodedFull444->size());
+  EXPECT_EQ(
+      std::memcmp(compatibleFull444->bytes(), encodedFull444->bytes(), encodedFull444->size()), 0);
+
+  for (auto format : {EncodedFormat::PNG, EncodedFormat::WEBP}) {
+    SCOPED_TRACE(static_cast<int>(format));
+    auto preferred = ImageEncoder::Encode(pixmap, format, 100, JpegChromaSubsampling::Full444);
+    auto compatible = ImageCodec::Encode(pixmap, format, 100, JpegChromaSubsampling::Full444);
+    if (!SupportsWholeImageEncoding(format)) {
+      EXPECT_EQ(preferred, nullptr);
+      EXPECT_EQ(compatible, nullptr);
+      continue;
+    }
+    ASSERT_NE(preferred, nullptr);
+    ASSERT_NE(compatible, nullptr);
+    EXPECT_GT(preferred->size(), 0u);
+    ASSERT_EQ(preferred->size(), compatible->size());
+    EXPECT_EQ(std::memcmp(preferred->bytes(), compatible->bytes(), preferred->size()), 0);
+  }
 }
 
 TEST(ImageEncoderTest, WholeImageClampsQuality) {

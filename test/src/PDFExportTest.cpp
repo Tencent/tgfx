@@ -20,7 +20,6 @@
 #include <hb.h>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <sstream>
 #include <vector>
 #include "base/TGFXTest.h"
@@ -129,7 +128,7 @@ std::shared_ptr<Typeface> MakePathTypeface(const std::shared_ptr<Typeface>& sour
   return builder.detach();
 }
 
-// Builds a single run with one glyph per code point so ActualText maps one-to-one. The path
+// Builds a single run with one glyph per code point so the run text maps one-to-one. The path
 // typeface assigns glyph IDs in the order the glyphs were added.
 std::shared_ptr<TextBlob> MakeActualTextLine(const std::shared_ptr<Typeface>& typeface,
                                              const std::string& text, float fontSize, float x,
@@ -150,7 +149,7 @@ std::shared_ptr<TextBlob> MakeActualTextLine(const std::shared_ptr<Typeface>& ty
   for (size_t index = 0; index < unicodes.size(); ++index) {
     buffer.glyphs[index] = static_cast<GlyphID>(index + 1);
   }
-  builder.setActualText(text);
+  buffer.text->assign(text);
   return builder.build();
 }
 
@@ -356,7 +355,7 @@ TGFX_TEST(PDFExportTest, TextActualTextSingleGlyph) {
   // text layer silently drops the glyph.
   const auto& buffer = blobBuilder.allocRun(font, 1, 32.f, 160.f);
   buffer.glyphs[0] = glyphID;
-  blobBuilder.setActualText("A");
+  buffer.text->assign("A");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
 
@@ -426,7 +425,7 @@ TGFX_TEST(PDFExportTest, TextActualTextBatchedTj) {
   for (size_t index = 0; index < 5; index++) {
     buffer.glyphs[index] = glyphID;
   }
-  blobBuilder.setActualText("AAAAA");
+  buffer.text->assign("AAAAA");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
 
@@ -492,7 +491,7 @@ TGFX_TEST(PDFExportTest, TextActualTextTdFallback) {
   buffer.positions[3] = 172.f;
   buffer.positions[4] = 104.f;
   buffer.positions[5] = 184.f;
-  blobBuilder.setActualText("AAA");
+  buffer.text->assign("AAA");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
 
@@ -565,11 +564,6 @@ TGFX_TEST(PDFExportTest, TextActualTextEmptyCharProcs) {
   auto data = PDFStream->readData();
   ASSERT_TRUE(data != nullptr);
   auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  // Probe artifact for manual Preview selection checks; other platforms may lack /tmp.
-  std::ofstream out("/tmp/cocraft_empty_charprocs.pdf", std::ios::binary | std::ios::trunc);
-  if (out.is_open()) {
-    out.write(pdf.data(), static_cast<std::streamsize>(pdf.size()));
-  }
 
   EXPECT_EQ(pdf.find("3 Tr"), std::string::npos);
   EXPECT_EQ(pdf.find(" TJ"), std::string::npos);
@@ -630,7 +624,7 @@ TGFX_TEST(PDFExportTest, TextActualTextSparseChunkCodes) {
   buffer.glyphs[3] = 256;
   buffer.glyphs[4] = 257;
   // One code point per glyph; U+20BB7 is outside the BMP and takes one surrogate pair in the CMap.
-  blobBuilder.setActualText("A𠮷ABC");
+  buffer.text->assign("A𠮷ABC");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
 
@@ -696,25 +690,25 @@ TGFX_TEST(PDFExportTest, TextActualTextFallback) {
   TextBlobBuilder blobBuilder;
   const auto& bufferA = blobBuilder.allocRun(font, 1, 32.f, 160.f);
   bufferA.glyphs[0] = glyphID;
-  blobBuilder.setActualText("A");
+  bufferA.text->assign("A");
   auto firstBlob = blobBuilder.build();
   ASSERT_TRUE(firstBlob != nullptr);
 
   const auto& bufferB = blobBuilder.allocRun(font, 1, 32.f, 180.f);
   bufferB.glyphs[0] = glyphID;
-  blobBuilder.setActualText("B");
+  bufferB.text->assign("B");
   auto conflictBlob = blobBuilder.build();
   ASSERT_TRUE(conflictBlob != nullptr);
 
   const auto& bufferAB = blobBuilder.allocRun(font, 1, 32.f, 200.f);
   bufferAB.glyphs[0] = glyphID;
-  blobBuilder.setActualText("AB");
+  bufferAB.text->assign("AB");
   auto mismatchBlob = blobBuilder.build();
   ASSERT_TRUE(mismatchBlob != nullptr);
 
   const auto& bufferInvalid = blobBuilder.allocRun(font, 1, 32.f, 220.f);
   bufferInvalid.glyphs[0] = glyphID;
-  blobBuilder.setActualText(std::string("A\x80", 2));
+  bufferInvalid.text->assign(std::string("A\x80", 2));
   auto invalidBlob = blobBuilder.build();
   ASSERT_TRUE(invalidBlob != nullptr);
 
@@ -763,19 +757,26 @@ TGFX_TEST(PDFExportTest, TextActualTextMultiRunSplit) {
   TextBlobBuilder blobBuilder;
   const auto& firstBuffer = blobBuilder.allocRun(firstFont, 1, 32.f, 160.f);
   firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  // A supplementary code point followed by a BMP code point exercises multi-byte split boundaries.
+  firstBuffer.text->assign("𠮷");
   const auto& secondBuffer = blobBuilder.allocRun(secondFont, 1, 132.f, 160.f);
   secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  // A supplementary code point followed by a BMP code point exercises multi-byte split boundaries.
-  blobBuilder.setActualText("𠮷B");
+  secondBuffer.text->assign("B");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "𠮷B");
 
   size_t runCount = 0;
+  std::vector<std::string> runTexts;
   for (auto run : *textBlob) {
     EXPECT_GT(run.glyphCount, 0u);
+    runTexts.push_back(std::string(run.text));
     ++runCount;
   }
   ASSERT_EQ(runCount, 2u);
+  ASSERT_EQ(runTexts.size(), 2u);
+  EXPECT_EQ(runTexts[0], "𠮷");
+  EXPECT_EQ(runTexts[1], "B");
 
   auto PDFStream = MemoryWriteStream::Make();
   PDFMetadata metadata;
@@ -817,11 +818,12 @@ TGFX_TEST(PDFExportTest, TextActualTextColorRun) {
   TextBlobBuilder blobBuilder;
   const auto& buffer = blobBuilder.allocRun(font, 1, 64.f, 320.f);
   buffer.glyphs[0] = glyphID;
-  // ActualText differs from the glyph's native emoji mapping so the output proves the blob text
-  // reaches the image run's text layer.
-  blobBuilder.setActualText("🏎");
+  // The run text differs from the glyph's native emoji mapping so the output proves it reaches the
+  // image run's text layer.
+  buffer.text->assign("🏎");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "🏎");
 
   auto PDFStream = MemoryWriteStream::Make();
   PDFMetadata metadata;
@@ -844,6 +846,66 @@ TGFX_TEST(PDFExportTest, TextActualTextColorRun) {
   EXPECT_NE(pdf.find("BT\n"), std::string::npos);
   EXPECT_NE(pdf.find("> Tj"), std::string::npos);
   EXPECT_NE(pdf.find("D83CDFCE"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextBlobRunTextAndMerge) {
+  auto typeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 16.f);
+  TextBlobBuilder builder;
+  const auto& firstBuffer = builder.allocRunPosH(font, 1, 0.f);
+  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  firstBuffer.positions[0] = 0.f;
+  firstBuffer.text->assign("A");
+  const auto& secondBuffer = builder.allocRunPosH(font, 1, 0.f);
+  secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  secondBuffer.positions[0] = 10.f;
+  *secondBuffer.text = "B";
+  const auto& thirdBuffer = builder.allocRunPosH(font, 1, 20.f);
+  thirdBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  thirdBuffer.positions[0] = 0.f;
+  thirdBuffer.text->assign("C");
+  const auto& emptyBuffer = builder.allocRun(font, 0, 0.f, 0.f);
+  EXPECT_EQ(emptyBuffer.text, nullptr);
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+
+  EXPECT_EQ(blob->text(), "ABC");
+  std::vector<std::string> runTexts;
+  for (auto run : *blob) {
+    runTexts.push_back(std::string(run.text));
+  }
+  ASSERT_EQ(runTexts.size(), 2u);
+  EXPECT_EQ(runTexts[0], "AB");
+  EXPECT_EQ(runTexts[1], "C");
+
+  auto iterator = blob->begin();
+  auto copy = iterator;
+  ASSERT_TRUE(iterator != blob->end());
+  EXPECT_EQ(std::string((*copy).text), "AB");
+  ++iterator;
+  ASSERT_TRUE(iterator != blob->end());
+  EXPECT_EQ(std::string((*iterator).text), "C");
+  EXPECT_EQ(std::string((*copy).text), "AB");
+}
+
+TGFX_TEST(PDFExportTest, TextBlobMakeFromRunText) {
+  auto typeface =
+      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoSerifSC-Regular.otf"));
+  ASSERT_TRUE(typeface != nullptr);
+
+  const std::string text = "TGFX 腾讯";
+  auto blob = TextBlob::MakeFrom(text, Font(typeface, 24.f));
+  ASSERT_TRUE(blob != nullptr);
+  EXPECT_EQ(blob->text(), text);
+
+  size_t runCount = 0;
+  for (auto run : *blob) {
+    EXPECT_EQ(std::string(run.text), text);
+    ++runCount;
+  }
+  EXPECT_EQ(runCount, 1u);
 }
 
 TGFX_TEST(PDFExportTest, TextSetTextBlobNull) {

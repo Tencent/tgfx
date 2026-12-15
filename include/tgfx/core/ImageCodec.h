@@ -21,6 +21,7 @@
 #include <utility>
 #include "tgfx/core/Data.h"
 #include "tgfx/core/EncodedFormat.h"
+#include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/ImageGenerator.h"
 #include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Orientation.h"
@@ -30,12 +31,6 @@
 namespace tgfx {
 
 class ImageBuffer;
-
-/**
- * Chroma subsampling used when encoding JPEG images. Default420 keeps libjpeg's default 2x2
- * subsampling; Full444 keeps full chroma resolution, matching the highest JPEG quality tier.
- */
-enum class JpegChromaSubsampling { Default420 = 0, Full444 = 1 };
 
 /**
  * ImageCodec is an abstract class that defines the interface for decoding images.
@@ -73,9 +68,8 @@ class ImageCodec : public ImageGenerator {
 
   /**
    * Encodes the specified Pixmap into a binary image format. Returns nullptr if encoding fails.
-   * sampling applies only to JPEG encoding and is ignored by other formats.
-   * Kept for compatibility; it forwards to ImageEncoder::Encode(), which is the preferred entry
-   * for whole-image encoding.
+   * sampling applies only to JPEG encoding and is ignored by other formats. Forwards to
+   * ImageEncoder::Encode().
    */
   static std::shared_ptr<Data> Encode(
       const Pixmap& pixmap, EncodedFormat format, int quality,

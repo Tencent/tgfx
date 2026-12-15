@@ -30,6 +30,12 @@ class ScanlineEncoder;
 class WriteStream;
 
 /**
+ * Chroma subsampling used when encoding JPEG images. Default420 keeps libjpeg's default 2x2
+ * subsampling; Full444 keeps full chroma resolution, matching the highest JPEG quality tier.
+ */
+enum class JpegChromaSubsampling { Default420 = 0, Full444 = 1 };
+
+/**
  * Encodes complete images or streams a file from consecutive, full-width bands in top-to-bottom
  * order. The streaming encoder does not retain the supplied pixels. Serialize calls on each
  * streaming encoder instance.
@@ -46,9 +52,12 @@ class ImageEncoder {
    * @param quality A platform and format specific metric trading off size and encoding error.
    * Values outside 0-100 are clamped. When used, quality equaling 100 encodes with the least
    * error. quality may be ignored by the encoder.
+   * @param sampling Chroma subsampling used for JPEG encoding; ignored by other formats.
    * @return The encoded data, or nullptr if encoding fails.
    */
-  static std::shared_ptr<Data> Encode(const Pixmap& pixmap, EncodedFormat format, int quality);
+  static std::shared_ptr<Data> Encode(
+      const Pixmap& pixmap, EncodedFormat format, int quality,
+      JpegChromaSubsampling sampling = JpegChromaSubsampling::Default420);
 
   /**
    * Creates a streaming encoder for the specified image. Returns nullptr for invalid input, a

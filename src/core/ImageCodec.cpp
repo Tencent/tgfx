@@ -35,7 +35,7 @@
 #include "core/codecs/png/PngCodec.h"
 #endif
 
-#if defined(TGFX_USE_JPEG_DECODE) || defined(TGFX_USE_JPEG_ENCODE)
+#ifdef TGFX_USE_JPEG_DECODE
 #include "core/codecs/jpeg/JpegCodec.h"
 #endif
 
@@ -122,23 +122,7 @@ std::shared_ptr<ImageCodec> ImageCodec::MakeFrom(std::shared_ptr<Data> imageByte
 
 std::shared_ptr<Data> ImageCodec::Encode(const Pixmap& pixmap, EncodedFormat format, int quality,
                                          JpegChromaSubsampling sampling) {
-  if (format == EncodedFormat::JPEG) {
-#ifdef TGFX_USE_JPEG_ENCODE
-    if (pixmap.isEmpty()) {
-      return nullptr;
-    }
-    if (quality > 100) {
-      quality = 100;
-    }
-    if (quality < 0) {
-      quality = 0;
-    }
-    return JpegCodec::Encode(pixmap, quality, sampling);
-#else
-    (void)sampling;
-#endif
-  }
-  return ImageEncoder::Encode(pixmap, format, quality);
+  return ImageEncoder::Encode(pixmap, format, quality, sampling);
 }
 
 std::pair<int, int> ImageCodec::getScaledDimensions(float scale) const {

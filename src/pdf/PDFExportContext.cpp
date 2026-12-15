@@ -506,33 +506,6 @@ bool ParseActualUnicodes(const std::string& actualText, size_t glyphCount,
   return true;
 }
 
-size_t CountVisibleGlyphs(const GlyphRun& glyphRun) {
-  size_t count = 0;
-  for (size_t index = 0; index < glyphRun.glyphCount; ++index) {
-    if (glyphRun.glyphs[index] != 0) {
-      ++count;
-    }
-  }
-  return count;
-}
-
-bool DecodeActualTextCodepoints(const std::string& actualText,
-                                std::vector<std::string>& codepoints) {
-  codepoints.clear();
-  const char* textPtr = actualText.data();
-  const char* textEnd = textPtr + actualText.size();
-  while (textPtr < textEnd) {
-    const char* codepointStart = textPtr;
-    auto unicode = UTF::NextUTF8(&textPtr, textEnd);
-    if (unicode < 0 || !PDFFont::IsUnicodeScalar(unicode)) {
-      codepoints.clear();
-      return false;
-    }
-    codepoints.emplace_back(codepointStart, static_cast<size_t>(textPtr - codepointStart));
-  }
-  return true;
-}
-
 bool RecordType3Unicode(PDFFont* font, Unichar nativeUnicode, GlyphID encodedGlyph,
                         Unichar actualUnicode) {
   if (!PDFFont::IsUnicodeScalar(actualUnicode)) {
@@ -587,58 +560,13 @@ void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Ma
   if (textBlob == nullptr) {
     return;
   }
-  const auto& actualText = textBlob->actualText();
-  const std::string* blobActualText = actualText.empty() ? nullptr : &actualText;
-
-  size_t runCount = 0;
-  for (auto iterator = textBlob->begin(); iterator != textBlob->end(); ++iterator) {
-    ++runCount;
-  }
-  if (runCount == 1) {
-    for (auto glyphRun : *textBlob) {
-      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, blobActualText);
-    }
-    return;
-  }
-
-  // actualText covers only rendered glyphs, so each run takes the code points matching its visible
-  // glyphs and zero glyphs consume none.
-  std::vector<std::string> codepoints;
-  bool splitActualText = false;
-  if (blobActualText != nullptr) {
-    size_t totalVisibleGlyphs = 0;
-    for (auto glyphRun : *textBlob) {
-      totalVisibleGlyphs += CountVisibleGlyphs(glyphRun);
-    }
-    splitActualText = DecodeActualTextCodepoints(actualText, codepoints) &&
-                      totalVisibleGlyphs == codepoints.size();
-  }
-  if (splitActualText) {
-    size_t codepointIndex = 0;
-    for (auto glyphRun : *textBlob) {
-      const auto visibleGlyphCount = CountVisibleGlyphs(glyphRun);
-      const std::string* runActualText = nullptr;
-      std::string segment;
-      if (visibleGlyphCount > 0) {
-        for (size_t index = 0; index < visibleGlyphCount; ++index) {
-          segment += codepoints[codepointIndex + index];
-        }
-        codepointIndex += visibleGlyphCount;
-        runActualText = &segment;
-      }
-      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, runActualText);
-    }
-    return;
-  }
-
-  const std::string* remainingActualText = blobActualText;
   for (auto glyphRun : *textBlob) {
-    const std::string* runActualText = nullptr;
-    if (remainingActualText != nullptr && glyphRun.glyphCount > 0 && !glyphRun.font.hasColor()) {
-      runActualText = remainingActualText;
-      remainingActualText = nullptr;
+    if (glyphRun.text.empty()) {
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, nullptr);
+    } else {
+      std::string runText(glyphRun.text);
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, &runText);
     }
-    onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, runActualText);
   }
 }
 
@@ -669,6 +597,15 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
 
   auto typeface = pdfStrike->strikeSpec.typeface;
   auto textSize = pdfStrike->strikeSpec.textSize;
+  const auto numGlyphs = typeface->glyphsCount();
+  if (numGlyphs == 0) {
+    return;
+  }
+  // Custom typefaces use 1-based glyph IDs where glyphsCount() is the maximum ID; system fonts are
+  // 0-based and keep glyph 0.
+  const bool isCustom = typeface->isCustom();
+  const GlyphID lastGlyph =
+      isCustom ? static_cast<GlyphID>(numGlyphs) : static_cast<GlyphID>(numGlyphs - 1);
 
   const auto advancedInfo = PDFFont::GetAdvancedInfo(typeface, textSize, document);
   if (!advancedInfo) {
@@ -720,7 +657,6 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
     Matrix pageXform = matrix;
     pageXform.postConcat(document->currentPageTransform());
 
-    const auto numGlyphs = typeface->glyphsCount();
     auto offset = GetGlyphPosition(glyphRun, 0);
     GlyphPositioner glyphPositioner(textOut, glyphRunFont.getMetrics().leading, offset);
     glyphPositioner.setTrustAdvances(actualText != nullptr);
@@ -733,8 +669,7 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
 
     for (size_t index = 0; index < glyphRun.glyphCount; ++index) {
       auto glyphID = glyphRun.glyphs[index];
-      // Path/ImageUserTypeface: 1-based glyph IDs, glyphsCount() is max; system fonts are 0-based.
-      if (glyphID == 0 || glyphID > numGlyphs) {
+      if (glyphID > lastGlyph || (isCustom && glyphID == 0)) {
         continue;
       }
       auto xy = GetGlyphPosition(glyphRun, index);
