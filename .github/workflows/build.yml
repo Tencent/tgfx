@@ -9,6 +9,7 @@ on:
 jobs:
   ios:
     runs-on: macos-latest
+    timeout-minutes: 180
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -63,6 +64,7 @@ jobs:
   android-opengles:
     name: android (opengles)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -113,6 +115,7 @@ jobs:
   android-vulkan:
     name: android (vulkan)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -163,6 +166,7 @@ jobs:
   web-webgl:
     name: web (webgl)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -245,6 +249,7 @@ jobs:
     # Actions Linux runners lack GPU hardware and headless Chrome WebGPU support is unreliable in CI.
     name: web (webgpu)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -324,6 +329,7 @@ jobs:
 
   win:
     runs-on: windows-latest
+    timeout-minutes: 120
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -364,6 +370,7 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -412,6 +419,7 @@ jobs:
 
   qt:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -469,6 +477,7 @@ jobs:
   ohos-opengles:
     name: ohos (opengles)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -604,6 +613,7 @@ jobs:
   ohos-vulkan:
     name: ohos (vulkan)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4

@@ -851,6 +851,11 @@ endif ()
 # result is an Android or iOS executable that cannot run here, a wasm tool cannot shell out to
 # host compilers, and the Android NDK builds without exceptions, which the tool needs. A cross
 # build therefore builds it for the host on demand (tgfx_host_shader_tool below).
+# A cross build normally builds the host tool on demand in a sub-build below. When the host binary
+# is already available (another job built it, or CI cached it), point this at it and the cross build
+# skips that sub-build and the shaderc / SPIRV-Cross / tint build it drags in.
+set(TGFX_HOST_SHADER_TOOL "" CACHE FILEPATH
+        "A prebuilt host shader_build_tool binary a cross build reuses instead of building its own")
 set(TGFX_SHADER_TOOL_FROM_HOST OFF)
 if (CMAKE_CROSSCOMPILING)
   set(TGFX_SHADER_TOOL_FROM_HOST ON)
@@ -944,6 +949,12 @@ endif ()
   list(APPEND TGFX_SHADER_SOURCES
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ir/OperatorManifest.h")
   if (TGFX_SHADER_TOOL_FROM_HOST)
+        if (TGFX_HOST_SHADER_TOOL AND EXISTS "${TGFX_HOST_SHADER_TOOL}")
+          # The tool is pure host code, so a prebuilt binary serves the cross build as well as a
+          # local one. Its file is the stamp dependency, so relinking it still reruns the bundle.
+          set(TGFX_SHADER_TOOL_COMMAND "${TGFX_HOST_SHADER_TOOL}")
+          set(TGFX_SHADER_TOOL_DEPENDS "${TGFX_HOST_SHADER_TOOL}")
+        else ()
           # Configures tools/shader_build_tool for the machine running the build, with no toolchain
           # file, and builds only shader_build_tool there. The sub-build configures the tool's own
           # project, so it needs neither a tgfx backend nor any GPU library; it builds the tool's
@@ -1021,6 +1032,7 @@ endif ()
                   BUILD_ALWAYS ON
                   BUILD_BYPRODUCTS "${TGFX_SHADER_TOOL_COMMAND}")
           set(TGFX_SHADER_TOOL_DEPENDS tgfx_host_shader_tool "${TGFX_SHADER_TOOL_COMMAND}")
+        endif ()
       else ()
           # The wrapper runs the tool through execute_process(), so it needs the resolved executable
           # path rather than the target name CMake would expand in a direct COMMAND position.
