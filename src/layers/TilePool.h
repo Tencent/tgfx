@@ -197,6 +197,10 @@ class TilePool {
     return lru.size();
   }
 
+  // TEMP: what the evictions since the last reset walked past. Remove with the probes.
+  size_t evictScanned = 0;
+  size_t evictHeld = 0;
+
   /**
    * Returns the keys ordered from the most to the least recently used.
    */

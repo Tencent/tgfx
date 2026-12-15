@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <deque>
 #include <unordered_map>
 #include "tgfx/core/Surface.h"
@@ -319,6 +320,39 @@ class DisplayList {
   void setMinFallbackScale(float scale);
 
   /**
+   * The viewport of one rendered frame, with the counters the tiled path measured for it.
+   */
+  struct ViewportFrame {
+    int64_t zoomScaleInt = 0;
+    float offsetX = 0.0f;
+    float offsetY = 0.0f;
+    // Whether the layer tree produced dirty regions before the frame was rendered.
+    bool contentChanged = false;
+    // The counters of the frame, as the tiled path reports them.
+    std::string counters;
+  };
+
+  /**
+   * Records the viewport and the tiled counters of every frame rendered until
+   * stopViewportRecording().
+   */
+  void startViewportRecording();
+
+  /**
+   * Stops recording and returns the frames, one per line: the zoom scale, the content offset, whether
+   * the content changed, and the counters of the frame.
+   */
+  std::string stopViewportRecording();
+
+  /**
+   * Replays the frames returned by stopViewportRecording(): every render() applies the next one
+   * instead of the viewport set on the display list, which is ignored until stopViewportReplay().
+   */
+  void startViewportReplay(const std::string& frames);
+
+  void stopViewportReplay();
+
+  /**
    * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
    * Zero means no limit. The default value is 0.
    */
@@ -424,29 +458,34 @@ class DisplayList {
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
   int treeLevelCount = 0;
+  std::vector<ViewportFrame> recordedFrames = {};
+  std::vector<ViewportFrame> replayFrames = {};
+  size_t replayIndex = 0;
+  bool recordingViewport = false;
+  bool replayingViewport = false;
+  // The counters of the frame rendered last, kept for the recording.
+  std::string lastFrameCounters;
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
-  // A tile the time budget left from an earlier frame, with the raster scale it was drawn at.
-  struct DeferredPatch {
+  // Cells whose coarsest base tile the budget dropped last frame, so the next zoom-in does not keep
+  // forcing a coarse redraw that cannot fit the frame.
+  std::vector<std::pair<int, int>> droppedBaseCells = {};
+  int droppedBaseLevel = -1;
+  // Tiles drawn with subtree caches borrowed after the budget ran out; they are redrawn exactly
+  // next frame while the screen keeps showing the borrowed result.
+  struct ExactRedraw {
     std::shared_ptr<Tile> tile = nullptr;
     float rasterScale = 0.0f;
-    // Set when the tile was drawn with subtree caches of other sizes: the redraw has to rasterize
-    // it exactly, or the same tile would borrow again on every following frame.
-    bool requiresExactCaches = false;
-    // True for a patch that fixes a dirty region and must run before optional tile work.
-    bool mandatory = false;
   };
-  std::vector<DeferredPatch> deferredPatches = {};
-  // The budget of the tiles being rasterized this frame; null when the frame draws none.
+  std::vector<ExactRedraw> pendingExactRedraws = {};
+  // The budget of the tile being rasterized this frame; null when the frame draws none.
   RenderBudget* renderBudget = nullptr;
   // Consecutive frames in which optional tile work was selected but the budget skipped all of it.
   int budgetStarveFrames = 0;
-  // Last measured capture time of each raster scale, and of the most recent capture, used to skip
-  // a capture that cannot fit the frame.
-  std::unordered_map<float, double> captureCostMs = {};
-  double lastCaptureMs = 0.0;
+  // Last measured cost of a base tile at each tree level, used to estimate the next one.
+  std::unordered_map<int, double> baseCostMs = {};
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
   std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
@@ -468,6 +507,11 @@ class DisplayList {
    */
   int fallbackLevelCount() const;
 
+  /**
+   * Applies the next recorded frame to the viewport, or the last one once the frames run out.
+   */
+  void applyNextViewportFrame();
+
   void checkTileCount(Surface* renderSurface);
 
   std::vector<DrawTask> invalidateTiles(const std::vector<Rect>& dirtyRegions,
@@ -482,12 +526,14 @@ class DisplayList {
 
   void recycleBlankTiles(const DrawTask& task);
 
-  std::vector<DrawTask> collectScreenTasks(const Surface* surface, std::vector<DrawTask>* tileTasks,
+  std::vector<DrawTask> collectScreenTasks(const Surface* surface,
+                                           const std::vector<Rect>& dirtyRegions,
+                                           std::vector<DrawTask>* tileTasks,
                                            std::vector<Rect>* skippedRects);
 
   size_t rasterizeTreeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
                             TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
-                            bool mandatory = false);
+                            bool base = false, bool required = false);
 
   std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
 
@@ -514,35 +560,16 @@ class DisplayList {
                                                          float rasterScale) const;
 
   std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks, Surface* surface,
-                                  float zoomScale, double budgetSeconds, std::vector<bool>* drawn);
-
-  /**
-   * Leaves the tasks the budget did not reach to a later frame. Their tiles stay in the pool: a
-   * patch keeps the content it already holds, and a new tile is rasterized by a later frame.
-   */
-  void deferTileTasks(const std::vector<DrawTask>& tileTasks, const std::vector<bool>& drawn);
-
-  /**
-   * Queues a patch for the given tile, unless one is queued already. A tile is queued at most once
-   * per frame: taking it back then yields one task, so a tile the budget keeps missing cannot pile
-   * up duplicate tasks. A patch already queued keeps the stronger of the two exact-cache
-   * requirements.
-   */
-  void deferTilePatch(const std::shared_ptr<Tile>& tile, float rasterScale, bool requiresExactCaches,
-                      bool mandatory = false);
-
-  /**
-   * Appends the patches deferred earlier to tileTasks, dropping the ones whose tiles the pool no
-   * longer holds.
-   */
-  void takeDeferredPatches(std::vector<DrawTask>* tileTasks);
+                                  float zoomScale, double budgetMs,
+                                  std::chrono::steady_clock::time_point budgetStart,
+                                  const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
+                                  std::vector<DrawTask>* droppedTasks);
 
   /**
    * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
-   * or the finest coarser level still cached. Used after the budget deferred part of the frame.
+   * or the finest coarser level still cached. Used after the budget dropped part of the frame.
    */
-  std::vector<DrawTask> collectDisplayTasks(const Surface* surface,
-                                            std::vector<Rect>* skippedRects);
+  std::vector<DrawTask> assembleScreenTasks(const Surface* surface, std::vector<Rect>* skippedRects);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;
