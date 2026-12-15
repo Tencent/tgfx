@@ -395,28 +395,57 @@ TEST(ImageEncoderTest, JpegChromaSubsampling) {
   Pixmap pixmap(info, pixels.data());
 
   auto encodedDefault = ImageEncoder::Encode(pixmap, EncodedFormat::JPEG, 100);
-  auto encodedDefault420 =
-      ImageEncoder::Encode(pixmap, EncodedFormat::JPEG, 100, JpegChromaSubsampling::Default420);
-  auto encodedFull444 =
-      ImageEncoder::Encode(pixmap, EncodedFormat::JPEG, 100, JpegChromaSubsampling::Full444);
-  auto compatibleFull444 =
-      ImageCodec::Encode(pixmap, EncodedFormat::JPEG, 100, JpegChromaSubsampling::Full444);
+  auto compatibleDefault = ImageCodec::Encode(pixmap, EncodedFormat::JPEG, 100);
+  auto jpegDefault = ImageEncoder::EncodeJpeg(pixmap, 100);
+  auto jpegExplicit420 = ImageEncoder::EncodeJpeg(pixmap, 100, JpegChromaSubsampling::Default420);
+  auto jpeg444 = ImageEncoder::EncodeJpeg(pixmap, 100, JpegChromaSubsampling::Full444);
   ASSERT_NE(encodedDefault, nullptr);
-  ASSERT_NE(encodedDefault420, nullptr);
-  ASSERT_NE(encodedFull444, nullptr);
-  ASSERT_NE(compatibleFull444, nullptr);
+  ASSERT_NE(compatibleDefault, nullptr);
+  ASSERT_NE(jpegDefault, nullptr);
+  ASSERT_NE(jpegExplicit420, nullptr);
+  ASSERT_NE(jpeg444, nullptr);
   EXPECT_EQ(JpegFirstComponentSampling(encodedDefault), 0x22);
-  EXPECT_EQ(JpegFirstComponentSampling(encodedDefault420), 0x22);
-  EXPECT_EQ(JpegFirstComponentSampling(encodedFull444), 0x11);
-  EXPECT_EQ(JpegFirstComponentSampling(compatibleFull444), 0x11);
-  ASSERT_EQ(compatibleFull444->size(), encodedFull444->size());
+  EXPECT_EQ(JpegFirstComponentSampling(compatibleDefault), 0x22);
+  EXPECT_EQ(JpegFirstComponentSampling(jpegDefault), 0x22);
+  EXPECT_EQ(JpegFirstComponentSampling(jpegExplicit420), 0x22);
+  EXPECT_EQ(JpegFirstComponentSampling(jpeg444), 0x11);
+  ASSERT_EQ(encodedDefault->size(), compatibleDefault->size());
   EXPECT_EQ(
-      std::memcmp(compatibleFull444->bytes(), encodedFull444->bytes(), encodedFull444->size()), 0);
+      std::memcmp(encodedDefault->bytes(), compatibleDefault->bytes(), encodedDefault->size()), 0);
+  ASSERT_EQ(jpegDefault->size(), encodedDefault->size());
+  EXPECT_EQ(std::memcmp(jpegDefault->bytes(), encodedDefault->bytes(), jpegDefault->size()), 0);
+  ASSERT_EQ(jpegExplicit420->size(), encodedDefault->size());
+  EXPECT_EQ(std::memcmp(jpegExplicit420->bytes(), encodedDefault->bytes(), jpegExplicit420->size()),
+            0);
+
+  Pixmap emptyPixmap;
+  EXPECT_EQ(ImageEncoder::EncodeJpeg(emptyPixmap, 100), nullptr);
+  EXPECT_EQ(ImageEncoder::EncodeJpeg(emptyPixmap, 100, JpegChromaSubsampling::Full444), nullptr);
+
+  struct QualityPair {
+    int outOfRange;
+    int boundary;
+  };
+  constexpr QualityPair qualities[] = {{-5, 0}, {200, 100}};
+  const JpegChromaSubsampling samplings[] = {JpegChromaSubsampling::Default420,
+                                             JpegChromaSubsampling::Full444};
+  for (auto sampling : samplings) {
+    for (auto quality : qualities) {
+      SCOPED_TRACE(static_cast<int>(sampling) * 1000 + quality.outOfRange);
+      auto clamped = ImageEncoder::EncodeJpeg(pixmap, quality.outOfRange, sampling);
+      auto boundary = ImageEncoder::EncodeJpeg(pixmap, quality.boundary, sampling);
+      ASSERT_NE(clamped, nullptr);
+      ASSERT_NE(boundary, nullptr);
+      ASSERT_GT(boundary->size(), 0u);
+      ASSERT_EQ(clamped->size(), boundary->size());
+      EXPECT_EQ(std::memcmp(clamped->bytes(), boundary->bytes(), boundary->size()), 0);
+    }
+  }
 
   for (auto format : {EncodedFormat::PNG, EncodedFormat::WEBP}) {
     SCOPED_TRACE(static_cast<int>(format));
-    auto preferred = ImageEncoder::Encode(pixmap, format, 100, JpegChromaSubsampling::Full444);
-    auto compatible = ImageCodec::Encode(pixmap, format, 100, JpegChromaSubsampling::Full444);
+    auto preferred = ImageEncoder::Encode(pixmap, format, 100);
+    auto compatible = ImageCodec::Encode(pixmap, format, 100);
     if (!SupportsWholeImageEncoding(format)) {
       EXPECT_EQ(preferred, nullptr);
       EXPECT_EQ(compatible, nullptr);

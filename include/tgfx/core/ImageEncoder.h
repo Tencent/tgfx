@@ -52,11 +52,20 @@ class ImageEncoder {
    * @param quality A platform and format specific metric trading off size and encoding error.
    * Values outside 0-100 are clamped. When used, quality equaling 100 encodes with the least
    * error. quality may be ignored by the encoder.
-   * @param sampling Chroma subsampling used for JPEG encoding; ignored by other formats.
    * @return The encoded data, or nullptr if encoding fails.
    */
-  static std::shared_ptr<Data> Encode(
-      const Pixmap& pixmap, EncodedFormat format, int quality,
+  static std::shared_ptr<Data> Encode(const Pixmap& pixmap, EncodedFormat format, int quality);
+
+  /**
+   * Encodes an entire Pixmap as a JPEG image with explicit chroma subsampling. Returns nullptr if
+   * the pixmap is empty, JPEG encoding is disabled in the current build, or encoding fails.
+   * @param pixmap The pixels to encode.
+   * @param quality JPEG quality; values outside 0-100 are clamped.
+   * @param sampling Chroma subsampling: Default420 encodes 4:2:0 and Full444 encodes 4:4:4.
+   * @return The encoded data, or nullptr if encoding fails.
+   */
+  static std::shared_ptr<Data> EncodeJpeg(
+      const Pixmap& pixmap, int quality,
       JpegChromaSubsampling sampling = JpegChromaSubsampling::Default420);
 
   /**

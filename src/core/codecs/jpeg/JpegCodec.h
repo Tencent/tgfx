@@ -19,6 +19,7 @@
 #pragma once
 
 #include "tgfx/core/ImageCodec.h"
+#include "tgfx/core/ImageEncoder.h"
 
 namespace tgfx {
 class ScanlineEncoder;

@@ -120,9 +120,8 @@ std::shared_ptr<ImageCodec> ImageCodec::MakeFrom(std::shared_ptr<Data> imageByte
   return codec;
 }
 
-std::shared_ptr<Data> ImageCodec::Encode(const Pixmap& pixmap, EncodedFormat format, int quality,
-                                         JpegChromaSubsampling sampling) {
-  return ImageEncoder::Encode(pixmap, format, quality, sampling);
+std::shared_ptr<Data> ImageCodec::Encode(const Pixmap& pixmap, EncodedFormat format, int quality) {
+  return ImageEncoder::Encode(pixmap, format, quality);
 }
 
 std::pair<int, int> ImageCodec::getScaledDimensions(float scale) const {

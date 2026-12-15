@@ -21,7 +21,6 @@
 #include <utility>
 #include "tgfx/core/Data.h"
 #include "tgfx/core/EncodedFormat.h"
-#include "tgfx/core/ImageEncoder.h"
 #include "tgfx/core/ImageGenerator.h"
 #include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Orientation.h"
@@ -68,12 +67,9 @@ class ImageCodec : public ImageGenerator {
 
   /**
    * Encodes the specified Pixmap into a binary image format. Returns nullptr if encoding fails.
-   * sampling applies only to JPEG encoding and is ignored by other formats. Forwards to
-   * ImageEncoder::Encode().
+   * Forwards to ImageEncoder::Encode().
    */
-  static std::shared_ptr<Data> Encode(
-      const Pixmap& pixmap, EncodedFormat format, int quality,
-      JpegChromaSubsampling sampling = JpegChromaSubsampling::Default420);
+  static std::shared_ptr<Data> Encode(const Pixmap& pixmap, EncodedFormat format, int quality);
 
   /**
    * Returns the orientation of the target image.
