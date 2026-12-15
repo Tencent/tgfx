@@ -40,7 +40,7 @@ PerlinNoiseFragmentProcessor::PerlinNoiseFragmentProcessor(
 }
 
 std::shared_ptr<Texture> PerlinNoiseFragmentProcessor::onTextureAt(size_t index) const {
-  if (index == kPermSlot) {
+  if (index == PERM_SLOT) {
     return permutationsView->getTexture();
   }
   return noiseView->getTexture();
@@ -99,8 +99,8 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
 
 Value<Float4> PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  const auto permSampler = ctx.sampler<Texture2D>(kPermSlot);
-  const auto noiseSampler = ctx.sampler<Texture2D>(kNoiseSlot);
+  const auto permSampler = ctx.sampler<Texture2D>(PERM_SLOT);
+  const auto noiseSampler = ctx.sampler<Texture2D>(NOISE_SLOT);
   const auto coord = ctx.perspCoord(0);
   // The text route appends the stitch math and the turbulence abs() only for the forms that need
   // them, so each combination is its own operator and an unstitched form never reads the stitch

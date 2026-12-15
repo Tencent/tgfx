@@ -29,11 +29,11 @@
 namespace tgfx {
 namespace {
 
-constexpr size_t kStageReserve = 4096;
-constexpr ShaderLibraryLanguage kLanguage = ShaderLibraryLanguage::MSL;
+constexpr size_t STAGE_RESERVE = 4096;
+constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::MSL;
 
 const char* TypeName(SLType type) {
-  const char* name = ShellTypeName(kLanguage, type);
+  const char* name = ShellTypeName(LANGUAGE, type);
   // The translator's array wrapper and the shell types cover the set a shell declares. The
   // interface validation rejects a type outside that set, so the fallback is unreachable.
   DEBUG_ASSERT(name != nullptr);
@@ -80,7 +80,7 @@ void AppendSample(std::string* out, const std::string& sampler, const std::strin
 
 TextDialect MakeDialect() {
   TextDialect dialect = {};
-  dialect.language = kLanguage;
+  dialect.language = LANGUAGE;
   dialect.format = ShaderCodeFormat::MSL;
   dialect.uniformSlots[0] = 0;
   dialect.uniformSlots[1] = 0;
@@ -157,7 +157,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
       isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
 
   std::string out = {};
-  out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
+  out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   out.append("#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\n");
   // The array wrapper the translator emits for an array uniform has to precede the struct that
   // declares it, so this stage pulls it here and only when its uniform block declares one. The
@@ -167,7 +167,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   std::set<std::string> emitted = {};
   if (AnyUniformIsArray(uniforms)) {
     std::string arraySupport = {};
-    if (!ShaderLibraryBundle::Get().appendFunction(kLanguage, "__msl_array_support__", &emitted,
+    if (!ShaderLibraryBundle::Get().appendFunction(LANGUAGE, "__msl_array_support__", &emitted,
                                                    &arraySupport)) {
       // The wrapper precedes every struct that declares an array uniform; a missing entry would
       // surface as a driver error inside the generated text.

@@ -32,7 +32,7 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
   // Rows follow the SLType declaration order and the columns the [GLSL, MSL, WGSL, HLSL] order:
   // a new language appends a column instead of a branch at every call site. The HLSL column
   // matches the MSL spellings and serves the D3D12 route.
-  constexpr const char* kTypeSpellings[19][4] = {
+  constexpr const char* TYPE_SPELLINGS[19][4] = {
       {nullptr, nullptr, nullptr, nullptr},  // Void
       {"float", "float", "f32", "float"},
       {"vec2", "float2", "vec2<f32>", "float2"},
@@ -76,7 +76,7 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
     default:
       break;
   }
-  return kTypeSpellings[row][column];
+  return TYPE_SPELLINGS[row][column];
 }
 
 /// The language's spelling of a builtin value: GLSL keeps the builtin's own name, while MSL,
@@ -104,7 +104,7 @@ inline const char* ValueBuiltinName(ShaderLibraryLanguage language, IRBuiltin bu
 /// table above; the rows below cover half precision and the sampler textures. A sampler is
 /// shell-only, but a half value is not, so both tables spell it.
 inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
-  constexpr const char* kShellSpellings[7][4] = {
+  constexpr const char* SHELL_SPELLINGS[7][4] = {
       {"float", "half", "f32", "half"},
       {"vec2", "half2", "vec2<f32>", "half2"},
       {"vec3", "half3", "vec3<f32>", "half3"},
@@ -153,7 +153,7 @@ inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
     default:
       break;
   }
-  return kShellSpellings[row][column];
+  return SHELL_SPELLINGS[row][column];
 }
 
 /// The declaration's precision prefix. Only GLSL carries one; MSL's precision is the type itself.

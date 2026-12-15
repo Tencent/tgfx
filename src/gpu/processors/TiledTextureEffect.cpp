@@ -271,7 +271,7 @@ int AxisModeOf(TiledTextureEffect::ShaderMode mode) {
 }
 
 // The axis mode that carries the mipmap seam and reads a second tap per axis.
-constexpr int kAxisModeMipmapSeam = 2;
+constexpr int AXIS_MODE_MIPMAP_SEAM = 2;
 
 template <size_t N>
 Value<Float1> Component(Value<Float4> value, const char (&channel)[N]) {
@@ -360,11 +360,11 @@ Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const Ti
   // The mipmap seam (axis mode 2) reads a second tap at the seam center, clamped like the primary
   // one.
   auto extraX = axes.axisX.y();
-  if (modeX == kAxisModeMipmapSeam && useClamp[0]) {
+  if (modeX == AXIS_MODE_MIPMAP_SEAM && useClamp[0]) {
     extraX = TiledAxisClampOp::Emit(ctx, extraX, Component(clamp, "x"), Component(clamp, "z"));
   }
   auto extraY = axes.axisY.y();
-  if (modeY == kAxisModeMipmapSeam && useClamp[1]) {
+  if (modeY == AXIS_MODE_MIPMAP_SEAM && useClamp[1]) {
     extraY = TiledAxisClampOp::Emit(ctx, extraY, Component(clamp, "y"), Component(clamp, "w"));
   }
   const auto weightX = axes.axisX.z();
@@ -373,7 +373,7 @@ Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const Ti
   auto color = base;
   const auto clampedXValue = axes.clamped.x();
   const auto clampedYValue = axes.clamped.y();
-  if (modeX == kAxisModeMipmapSeam && modeY == kAxisModeMipmapSeam) {
+  if (modeX == AXIS_MODE_MIPMAP_SEAM && modeY == AXIS_MODE_MIPMAP_SEAM) {
     const auto tapX =
         ScaledByDimensions(ctx.construct<Float2>(extraX, clampedYValue), dimensions, hasDimensions);
     const auto tapY =
@@ -383,11 +383,11 @@ Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const Ti
     color =
         TiledBlend4Op::Emit(ctx, base, TiledTap(ctx, sampler, tapX), TiledTap(ctx, sampler, tapY),
                             TiledTap(ctx, sampler, tapXY), weightX, weightY);
-  } else if (modeX == kAxisModeMipmapSeam) {
+  } else if (modeX == AXIS_MODE_MIPMAP_SEAM) {
     const auto tapX =
         ScaledByDimensions(ctx.construct<Float2>(extraX, clampedYValue), dimensions, hasDimensions);
     color = TiledBlend2Op::Emit(ctx, base, TiledTap(ctx, sampler, tapX), weightX);
-  } else if (modeY == kAxisModeMipmapSeam) {
+  } else if (modeY == AXIS_MODE_MIPMAP_SEAM) {
     const auto tapY =
         ScaledByDimensions(ctx.construct<Float2>(clampedXValue, extraY), dimensions, hasDimensions);
     color = TiledBlend2Op::Emit(ctx, base, TiledTap(ctx, sampler, tapY), weightY);

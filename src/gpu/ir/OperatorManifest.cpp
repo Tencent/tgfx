@@ -30,8 +30,8 @@ namespace {
 // on the first lookup, not during static initialization: the table lives in another translation
 // unit, so a global checker could read it before its vectors are constructed.
 bool TableIsDense() {
-  for (uint32_t index = 0; index < kGeneratedOperatorDescCount; ++index) {
-    if (static_cast<uint32_t>(kGeneratedOperatorDescs[index].id) != index) {
+  for (uint32_t index = 0; index < GENERATED_OPERATOR_DESC_COUNT; ++index) {
+    if (static_cast<uint32_t>(GENERATED_OPERATOR_DESCS[index].id) != index) {
       return false;
     }
   }
@@ -48,15 +48,15 @@ const OperatorDesc* FindOperator(OperatorID id) {
     return nullptr;
   }
   const auto index = static_cast<uint32_t>(id);
-  return index < kGeneratedOperatorDescCount ? &kGeneratedOperatorDescs[index] : nullptr;
+  return index < GENERATED_OPERATOR_DESC_COUNT ? &GENERATED_OPERATOR_DESCS[index] : nullptr;
 }
 
 size_t OperatorCount() {
-  return kGeneratedOperatorDescCount;
+  return GENERATED_OPERATOR_DESC_COUNT;
 }
 
 const OperatorDesc* OperatorAt(size_t index) {
-  return index < kGeneratedOperatorDescCount ? &kGeneratedOperatorDescs[index] : nullptr;
+  return index < GENERATED_OPERATOR_DESC_COUNT ? &GENERATED_OPERATOR_DESCS[index] : nullptr;
 }
 
 }  // namespace tgfx

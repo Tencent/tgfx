@@ -139,7 +139,7 @@ fragment float4 main0(VertexOut in [[stage_in]]) {
 }
 )";
 
-static const uint32_t kOrderVertexSpirv[] = {
+static const uint32_t ORDER_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000021, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x000a000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x0000001c,
@@ -168,7 +168,7 @@ static const uint32_t kOrderVertexSpirv[] = {
     0x0000001e, 0x0003003e, 0x0000001f, 0x00000020, 0x000100fd, 0x00010038,
 };
 
-static const uint32_t kOrderFragmentSpirv[] = {
+static const uint32_t ORDER_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000013, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0009000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000b, 0x0000000d,
@@ -263,19 +263,19 @@ float4 main(PSIn input) : SV_Target {
 }
 )";
 
-static const NativeShaderStage kOrderVertexSource = {VARYING_ORDER_VERTEX_SHADER,
-                                                     ORDER_MSL_VERTEX_SHADER,
-                                                     kOrderVertexSpirv,
-                                                     sizeof(kOrderVertexSpirv) / sizeof(uint32_t),
-                                                     ORDER_WGSL_VERTEX_SHADER,
-                                                     ORDER_HLSL_VERTEX_SHADER,
-                                                     {}};
+static const NativeShaderStage ORDER_VERTEX_SOURCE = {VARYING_ORDER_VERTEX_SHADER,
+                                                      ORDER_MSL_VERTEX_SHADER,
+                                                      ORDER_VERTEX_SPIRV,
+                                                      sizeof(ORDER_VERTEX_SPIRV) / sizeof(uint32_t),
+                                                      ORDER_WGSL_VERTEX_SHADER,
+                                                      ORDER_HLSL_VERTEX_SHADER,
+                                                      {}};
 
-static const NativeShaderStage kOrderFragmentSource = {
+static const NativeShaderStage ORDER_FRAGMENT_SOURCE = {
     VARYING_ORDER_FRAGMENT_SHADER,
     ORDER_MSL_FRAGMENT_SHADER,
-    kOrderFragmentSpirv,
-    sizeof(kOrderFragmentSpirv) / sizeof(uint32_t),
+    ORDER_FRAGMENT_SPIRV,
+    sizeof(ORDER_FRAGMENT_SPIRV) / sizeof(uint32_t),
     ORDER_WGSL_FRAGMENT_SHADER,
     ORDER_HLSL_FRAGMENT_SHADER,
     {}};
@@ -295,7 +295,7 @@ static std::string PrefixShaderVersion(const char* body, bool isDesktop) {
 static std::shared_ptr<RenderPipeline> CreateVaryingOrderPipeline(GPU* gpu) {
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
-  if (!CreateNativeShaderModules(gpu, kOrderVertexSource, kOrderFragmentSource, &vertexShader,
+  if (!CreateNativeShaderModules(gpu, ORDER_VERTEX_SOURCE, ORDER_FRAGMENT_SOURCE, &vertexShader,
                                  &fragmentShader)) {
     return nullptr;
   }
@@ -394,7 +394,7 @@ fragment float4 main0(constant FragmentArgs& args [[buffer(0)]]) {
 }
 )";
 
-static const uint32_t kUboVertexSpirv[] = {
+static const uint32_t UBO_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000023, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0007000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x00030047,
@@ -425,7 +425,7 @@ static const uint32_t kUboVertexSpirv[] = {
 
 };
 
-static const uint32_t kUboFragmentSpirv[] = {
+static const uint32_t UBO_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000012, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0006000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00030010, 0x00000004,
@@ -497,21 +497,21 @@ float4 main() : SV_Target {
 }
 )";
 
-static const NativeShaderStage kUboVertexSource = {UNIFORM_BUFFER_BINDING_VERTEX_SHADER,
-                                                   UBO_MSL_VERTEX_SHADER,
-                                                   kUboVertexSpirv,
-                                                   sizeof(kUboVertexSpirv) / sizeof(uint32_t),
-                                                   UBO_WGSL_VERTEX_SHADER,
-                                                   UBO_HLSL_VERTEX_SHADER,
-                                                   {{"VertexArgs", 0}}};
+static const NativeShaderStage UBO_VERTEX_SOURCE = {UNIFORM_BUFFER_BINDING_VERTEX_SHADER,
+                                                    UBO_MSL_VERTEX_SHADER,
+                                                    UBO_VERTEX_SPIRV,
+                                                    sizeof(UBO_VERTEX_SPIRV) / sizeof(uint32_t),
+                                                    UBO_WGSL_VERTEX_SHADER,
+                                                    UBO_HLSL_VERTEX_SHADER,
+                                                    {{"VertexArgs", 0}}};
 
-static const NativeShaderStage kUboFragmentSource = {UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER,
-                                                     UBO_MSL_FRAGMENT_SHADER,
-                                                     kUboFragmentSpirv,
-                                                     sizeof(kUboFragmentSpirv) / sizeof(uint32_t),
-                                                     UBO_WGSL_FRAGMENT_SHADER,
-                                                     UBO_HLSL_FRAGMENT_SHADER,
-                                                     {{"FragmentArgs", 0}}};
+static const NativeShaderStage UBO_FRAGMENT_SOURCE = {UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER,
+                                                      UBO_MSL_FRAGMENT_SHADER,
+                                                      UBO_FRAGMENT_SPIRV,
+                                                      sizeof(UBO_FRAGMENT_SPIRV) / sizeof(uint32_t),
+                                                      UBO_WGSL_FRAGMENT_SHADER,
+                                                      UBO_HLSL_FRAGMENT_SHADER,
+                                                      {{"FragmentArgs", 0}}};
 
 struct UniformBufferBindingVertex {
   float x;
@@ -534,7 +534,7 @@ struct UniformBufferBindingFragmentArgs {
 
 static bool CreateUniformBindingShaders(GPU* gpu, std::shared_ptr<ShaderModule>* vertexShader,
                                         std::shared_ptr<ShaderModule>* fragmentShader) {
-  return CreateNativeShaderModules(gpu, kUboVertexSource, kUboFragmentSource, vertexShader,
+  return CreateNativeShaderModules(gpu, UBO_VERTEX_SOURCE, UBO_FRAGMENT_SOURCE, vertexShader,
                                    fragmentShader);
 }
 
@@ -1495,7 +1495,7 @@ fragment float4 main0(constant SharedArgs& sharedArgs [[buffer(0)]]) {
 }
 )";
 
-static const uint32_t kStaggeredVertexSpirv[] = {
+static const uint32_t STAGGERED_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x0000002a, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0007000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x00030047,
@@ -1532,7 +1532,7 @@ static const uint32_t kStaggeredVertexSpirv[] = {
 
 };
 
-static const uint32_t kStaggeredFragmentSpirv[] = {
+static const uint32_t STAGGERED_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000012, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0006000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00030010, 0x00000004,
@@ -1619,20 +1619,20 @@ float4 main() : SV_Target {
 }
 )";
 
-static const NativeShaderStage kStaggeredVertexSource = {
+static const NativeShaderStage STAGGERED_VERTEX_SOURCE = {
     SHARED_STAGGERED_VERTEX_SHADER,
     STAGGERED_MSL_VERTEX_SHADER,
-    kStaggeredVertexSpirv,
-    sizeof(kStaggeredVertexSpirv) / sizeof(uint32_t),
+    STAGGERED_VERTEX_SPIRV,
+    sizeof(STAGGERED_VERTEX_SPIRV) / sizeof(uint32_t),
     STAGGERED_WGSL_VERTEX_SHADER,
     STAGGERED_HLSL_VERTEX_SHADER,
     {{"PreArgs", 0}, {"SharedArgs", 1}}};
 
-static const NativeShaderStage kStaggeredFragmentSource = {
+static const NativeShaderStage STAGGERED_FRAGMENT_SOURCE = {
     SHARED_STAGGERED_FRAGMENT_SHADER,
     STAGGERED_MSL_FRAGMENT_SHADER,
-    kStaggeredFragmentSpirv,
-    sizeof(kStaggeredFragmentSpirv) / sizeof(uint32_t),
+    STAGGERED_FRAGMENT_SPIRV,
+    sizeof(STAGGERED_FRAGMENT_SPIRV) / sizeof(uint32_t),
     STAGGERED_WGSL_FRAGMENT_SHADER,
     STAGGERED_HLSL_FRAGMENT_SHADER,
     {{"SharedArgs", 0}}};
@@ -1671,7 +1671,7 @@ TGFX_TEST(GPURenderTest, UniformBufferSharedLayoutStaggeredSlots) {
 
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
-  ASSERT_TRUE(CreateNativeShaderModules(gpu, kStaggeredVertexSource, kStaggeredFragmentSource,
+  ASSERT_TRUE(CreateNativeShaderModules(gpu, STAGGERED_VERTEX_SOURCE, STAGGERED_FRAGMENT_SOURCE,
                                         &vertexShader, &fragmentShader));
 
   RenderPipelineDescriptor descriptor = {};
@@ -1910,7 +1910,7 @@ TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
 
 // SPIR-V for the Vulkan case: vulkan1.1 target, entry `main`, one uniform block at set 0 /
 // binding 0, vertex attributes at locations 0 and 1.
-static const uint32_t kSmokeVertexSpirv[] = {
+static const uint32_t SMOKE_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000026, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0009000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x0000001b,
@@ -1942,7 +1942,7 @@ static const uint32_t kSmokeVertexSpirv[] = {
     0x00000025, 0x0000001e, 0x00000024, 0x0003003e, 0x0000001b, 0x00000025, 0x000100fd, 0x00010038,
 };
 
-static const uint32_t kSmokeFragmentSpirv[] = {
+static const uint32_t SMOKE_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0007000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000b, 0x00030010,
@@ -2072,16 +2072,16 @@ TGFX_TEST(GPURenderTest, VulkanSpirvSourceModule) {
   vertexDesc.format = ShaderCodeFormat::SPIRV;
   vertexDesc.stage = ShaderStage::Vertex;
   vertexDesc.binaryData.assign(
-      reinterpret_cast<const uint8_t*>(kSmokeVertexSpirv),
-      reinterpret_cast<const uint8_t*>(kSmokeVertexSpirv) + sizeof(kSmokeVertexSpirv));
+      reinterpret_cast<const uint8_t*>(SMOKE_VERTEX_SPIRV),
+      reinterpret_cast<const uint8_t*>(SMOKE_VERTEX_SPIRV) + sizeof(SMOKE_VERTEX_SPIRV));
   vertexDesc.uniformSlots = {{"VertexArgs", 0}};
 
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
   fragmentDesc.stage = ShaderStage::Fragment;
   fragmentDesc.binaryData.assign(
-      reinterpret_cast<const uint8_t*>(kSmokeFragmentSpirv),
-      reinterpret_cast<const uint8_t*>(kSmokeFragmentSpirv) + sizeof(kSmokeFragmentSpirv));
+      reinterpret_cast<const uint8_t*>(SMOKE_FRAGMENT_SPIRV),
+      reinterpret_cast<const uint8_t*>(SMOKE_FRAGMENT_SPIRV) + sizeof(SMOKE_FRAGMENT_SPIRV));
 
   uint32_t centrePixel = 0;
   ASSERT_TRUE(RenderTintedFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc,

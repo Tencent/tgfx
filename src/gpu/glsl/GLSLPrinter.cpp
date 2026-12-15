@@ -28,9 +28,9 @@
 namespace tgfx {
 namespace {
 
-constexpr const char* kBlockIndent = "    ";
-constexpr size_t kStageReserve = 4096;
-constexpr ShaderLibraryLanguage kLanguage = ShaderLibraryLanguage::GLSL;
+constexpr const char* BLOCK_INDENT = "    ";
+constexpr size_t STAGE_RESERVE = 4096;
+constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::GLSL;
 
 // The precision qualifier of a declared type on a device that uses them.
 const char* TypePrecision(SLType type) {
@@ -92,9 +92,9 @@ void AppendUniformBlockOpen(std::string* out, const char* blockName, int) {
 }
 
 void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
-  out->append(kBlockIndent);
+  out->append(BLOCK_INDENT);
   AppendPrecision(out, dialect, uniform.type);
-  StageText::AppendParts(out, {ShellTypeName(kLanguage, uniform.type), " ", uniform.name});
+  StageText::AppendParts(out, {ShellTypeName(LANGUAGE, uniform.type), " ", uniform.name});
   if (uniform.count > 1) {
     out->append("[");
     out->append(std::to_string(uniform.count));
@@ -104,13 +104,13 @@ void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextD
 }
 
 std::string ArrayTypeName(SLType type, uint32_t count) {
-  return std::string(ShellTypeName(kLanguage, type)) + "[" + std::to_string(count) + "]";
+  return std::string(ShellTypeName(LANGUAGE, type)) + "[" + std::to_string(count) + "]";
 }
 
 void AppendLocalDeclaration(std::string* out, const char* indent, const char* name, SLType type,
                             Precision precision, const char* initializer) {
-  StageText::AppendParts(out, {indent, ValuePrecisionPrefix(kLanguage, precision),
-                               ShellTypeName(kLanguage, type), " ", name});
+  StageText::AppendParts(out, {indent, ValuePrecisionPrefix(LANGUAGE, precision),
+                               ShellTypeName(LANGUAGE, type), " ", name});
   if (initializer == nullptr) {
     return;
   }
@@ -132,7 +132,7 @@ void AppendSample(std::string* out, const std::string& sampler, const std::strin
 
 TextDialect MakeDialect(bool precisionModifiers) {
   TextDialect dialect = {};
-  dialect.language = kLanguage;
+  dialect.language = LANGUAGE;
   dialect.format = ShaderCodeFormat::GLSL;
   dialect.attributeBinding = AttributeBinding::ByName;
   dialect.dumpName = "opengl";
@@ -163,7 +163,7 @@ void AppendGlobal(std::string* out, const TextDialect& dialect, const std::strin
     out->append(" ");
   }
   AppendPrecision(out, dialect, type);
-  StageText::AppendParts(out, {ShellTypeName(kLanguage, type), " ", name, ";\n"});
+  StageText::AppendParts(out, {ShellTypeName(LANGUAGE, type), " ", name, ";\n"});
 }
 
 }  // namespace
@@ -210,7 +210,7 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   }
 
   std::string out = {};
-  out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
+  out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   if (inputs.glslFacts != nullptr) {
     StageText::AppendSection(&out, inputs.glslFacts->versionDecl);
     StageText::AppendSection(&out, inputs.glslFacts->extensions);

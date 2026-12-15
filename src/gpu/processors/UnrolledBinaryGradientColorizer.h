@@ -31,7 +31,7 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static constexpr int MaxColorCount = 16;
   /// The per-interval slot count: eight vec4 slots each pack two intervals' scales (or biases).
-  static constexpr int kSlotCount = 8;
+  static constexpr int SLOT_COUNT = 8;
 
   static PlacementPtr<UnrolledBinaryGradientColorizer> Make(BlockAllocator* allocator,
                                                             const Color* colors,
@@ -48,7 +48,7 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
   // Copies the piecewise-linear segments as scale/bias pairs plus the search thresholds.
   void getSegments(Color* outScales, Color* outBiases, Rect* outThresholds1_7,
                    Rect* outThresholds9_13) const {
-    for (int i = 0; i < kSlotCount; ++i) {
+    for (int i = 0; i < SLOT_COUNT; ++i) {
       outScales[i] = scales[i];
       outBiases[i] = biases[i];
     }
@@ -62,15 +62,15 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
       : FragmentProcessor(ClassID()), intervalCount(intervalCount), thresholds1_7(thresholds1_7),
         thresholds9_13(thresholds9_13) {
     // The slots live in arrays: declaration, upload and segment export all index one layout.
-    for (int i = 0; i < kSlotCount; ++i) {
+    for (int i = 0; i < SLOT_COUNT; ++i) {
       scales[i] = inScales[i];
       biases[i] = inBiases[i];
     }
   }
 
   int intervalCount;
-  Color scales[kSlotCount];
-  Color biases[kSlotCount];
+  Color scales[SLOT_COUNT];
+  Color biases[SLOT_COUNT];
   Rect thresholds1_7;
   Rect thresholds9_13;
 
@@ -83,8 +83,8 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
   TGFX_UNIFORM_STRUCT(FParameters,
                       (Float4, thresholds1_7),
                       (Float4, thresholds9_13),
-                      (Float4, scaleSlots, UnrolledBinaryGradientColorizer::kSlotCount),
-                      (Float4, biasSlots, UnrolledBinaryGradientColorizer::kSlotCount))
+                      (Float4, scaleSlots, UnrolledBinaryGradientColorizer::SLOT_COUNT),
+                      (Float4, biasSlots, UnrolledBinaryGradientColorizer::SLOT_COUNT))
   // clang-format on
 };
 }  // namespace tgfx

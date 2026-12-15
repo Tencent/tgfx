@@ -61,7 +61,7 @@ int CountDecorations(const std::vector<uint32_t>& words, uint32_t decoration) {
     if (wordCount == 0) {
       break;
     }
-    if ((instruction & 0xFFFFu) == spirv::kOpDecorate && wordCount >= 3 &&
+    if ((instruction & 0xFFFFu) == spirv::OP_DECORATE && wordCount >= 3 &&
         words[index + 2] == decoration) {
       ++count;
     }
@@ -95,7 +95,7 @@ uint32_t FindFloatConstantId(const std::vector<uint32_t>& words, float value) {
     if (wordCount == 0) {
       break;
     }
-    if ((instruction & 0xFFFFu) == spirv::kOpConstant && wordCount == 4 &&
+    if ((instruction & 0xFFFFu) == spirv::OP_CONSTANT && wordCount == 4 &&
         words[index + 3] == bits) {
       return words[index + 2];
     }
@@ -239,10 +239,10 @@ TEST(SPIRVShaderBuilderTest, EmitsConstantsConstructAndStore) {
   EXPECT_EQ(words[0], 0x07230203u);
   EXPECT_EQ(words[1], 0x00010000u);
   EXPECT_GT(words[3], 5u);
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpEntryPoint));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFunction));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFunctionEnd));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpStore));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_ENTRY_POINT));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_FUNCTION));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_FUNCTION_END));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_STORE));
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsSwizzleAndBinary) {
@@ -260,9 +260,9 @@ TEST(SPIRVShaderBuilderTest, EmitsSwizzleAndBinary) {
   ASSERT_TRUE(builder.EmitValue(program.IR(), output, &valueId, &error)) << error;
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpVectorShuffle));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFMul));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpCompositeConstruct));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VECTOR_SHUFFLE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_MUL));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_COMPOSITE_CONSTRUCT));
 }
 
 TEST(SPIRVShaderBuilderTest, OrdersMinAndMaxOperandsLikeGLSL) {
@@ -274,8 +274,8 @@ TEST(SPIRVShaderBuilderTest, OrdersMinAndMaxOperandsLikeGLSL) {
     uint16_t comparisonOpcode;
     const char* name;
   };
-  const Case cases[] = {{IRBinaryOp::Min, spirv::kOpFOrdLessThan, "min"},
-                        {IRBinaryOp::Max, spirv::kOpFOrdGreaterThan, "max"}};
+  const Case cases[] = {{IRBinaryOp::Min, spirv::OP_F_ORD_LESS_THAN, "min"},
+                        {IRBinaryOp::Max, spirv::OP_F_ORD_GREATER_THAN, "max"}};
   for (const auto& testCase : cases) {
     ProgramIRBuilder program = {};
     const auto one = program.CreateConstant(1.0f);
@@ -305,7 +305,7 @@ TEST(SPIRVShaderBuilderTest, OrdersMinAndMaxOperandsLikeGLSL) {
     EXPECT_EQ(operands[1], oneId) << testCase.name;
 
     operands.clear();
-    ASSERT_TRUE(FindInstructionOperands(words, spirv::kOpSelect, &operands)) << testCase.name;
+    ASSERT_TRUE(FindInstructionOperands(words, spirv::OP_SELECT, &operands)) << testCase.name;
     ASSERT_EQ(operands.size(), 3u) << testCase.name;
     EXPECT_EQ(operands[1], twoId) << testCase.name << " selects the second operand when it wins";
     EXPECT_EQ(operands[2], oneId) << testCase.name;
@@ -329,9 +329,9 @@ TEST(SPIRVShaderBuilderTest, EmitsBuiltinFragCoord) {
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpVariable));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpVectorShuffle));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VARIABLE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VECTOR_SHUFFLE));
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsLocalLoadAndAssign) {
@@ -354,9 +354,9 @@ TEST(SPIRVShaderBuilderTest, EmitsLocalLoadAndAssign) {
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpVariable));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpStore));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VARIABLE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_STORE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
@@ -379,9 +379,9 @@ TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpImageSampleImplicitLod));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpVariable));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpDecorate));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_IMAGE_SAMPLE_IMPLICIT_LOD));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VARIABLE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_DECORATE));
 }
 
 TEST(SPIRVShaderBuilderTest, NamesTheSamplerTypeTheVulkanPathCannotSample) {
@@ -421,10 +421,10 @@ TEST(SPIRVShaderBuilderTest, EmitsUniformBlockLoad) {
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpTypeStruct));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpMemberDecorate));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpAccessChain));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_TYPE_STRUCT));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_MEMBER_DECORATE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_ACCESS_CHAIN));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
 }
 
 TEST(SPIRVShaderBuilderTest, RejectsAWholeArrayUniformRead) {
@@ -456,9 +456,9 @@ TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpTypeArray));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpAccessChain));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoad));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_TYPE_ARRAY));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_ACCESS_CHAIN));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
 }
 
 TEST(SPIRVShaderBuilderTest, LoadsADynamicArrayIndexBeforeTheAccessChain) {
@@ -491,9 +491,9 @@ TEST(SPIRVShaderBuilderTest, LoadsADynamicArrayIndexBeforeTheAccessChain) {
   ASSERT_FALSE(words.empty()) << error;
 
   std::vector<uint32_t> operands = {};
-  ASSERT_TRUE(FindInstructionOperands(words, spirv::kOpAccessChain, &operands));
+  ASSERT_TRUE(FindInstructionOperands(words, spirv::OP_ACCESS_CHAIN, &operands));
   ASSERT_FALSE(operands.empty());
-  EXPECT_TRUE(IsResultOfOpcode(words, operands.back(), spirv::kOpLoad))
+  EXPECT_TRUE(IsResultOfOpcode(words, operands.back(), spirv::OP_LOAD))
       << "the loop counter must be loaded to an integer value before OpAccessChain";
 }
 
@@ -528,14 +528,14 @@ TEST(SPIRVShaderBuilderTest, ReloadsASamplerAfterItsLoop) {
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
-  const auto samples = FindAllInstructionOperands(words, spirv::kOpImageSampleImplicitLod);
+  const auto samples = FindAllInstructionOperands(words, spirv::OP_IMAGE_SAMPLE_IMPLICIT_LOD);
   ASSERT_EQ(samples.size(), 2u);
   ASSERT_FALSE(samples[0].empty());
   ASSERT_FALSE(samples[1].empty());
   EXPECT_NE(samples[0][0], samples[1][0])
       << "the read after the loop must not reuse a sampled-image load minted inside it";
-  EXPECT_TRUE(IsResultOfOpcode(words, samples[0][0], spirv::kOpLoad));
-  EXPECT_TRUE(IsResultOfOpcode(words, samples[1][0], spirv::kOpLoad));
+  EXPECT_TRUE(IsResultOfOpcode(words, samples[0][0], spirv::OP_LOAD));
+  EXPECT_TRUE(IsResultOfOpcode(words, samples[1][0], spirv::OP_LOAD));
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsAConditionalDiscard) {
@@ -555,10 +555,10 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalDiscard) {
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdGreaterThan));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpSelectionMerge));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpKill));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_GREATER_THAN));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_SELECTION_MERGE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_BRANCH_CONDITIONAL));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_KILL));
 }
 
 // A branch is a structured selection: the not-equal test, the merge the body continues into and
@@ -588,9 +588,9 @@ TEST(SPIRVShaderBuilderTest, EmitsABranch) {
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFUnordNotEqual));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpSelectionMerge));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_UNORD_NOT_EQUAL));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_SELECTION_MERGE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_BRANCH_CONDITIONAL));
 }
 
 // An integer test compares with the integer opcode.
@@ -621,8 +621,8 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpINotEqual));
-  EXPECT_FALSE(ContainsOpcode(words, spirv::kOpFUnordNotEqual));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_I_NOT_EQUAL));
+  EXPECT_FALSE(ContainsOpcode(words, spirv::OP_F_UNORD_NOT_EQUAL));
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
@@ -650,9 +650,9 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpLoopMerge));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdGreaterThan));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpBranchConditional));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOOP_MERGE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_GREATER_THAN));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_BRANCH_CONDITIONAL));
 }
 
 // An import whose module the bundle never carried used to declare the function anyway, so the
@@ -691,9 +691,9 @@ TEST(SPIRVShaderBuilderTest, EmitsVertexPosition) {
   ASSERT_FALSE(words.empty()) << error;
   WriteIfRequested(words);
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpEntryPoint));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpDecorate));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpStore));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_ENTRY_POINT));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_DECORATE));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_STORE));
 }
 
 // The flat flag travels in the interface, and every backend has to spell it: GLSL writes
@@ -726,8 +726,8 @@ TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
-  EXPECT_EQ(CountDecorations(words, spirv::kDecorationFlat), 1);
-  EXPECT_EQ(CountDecorations(words, spirv::kDecorationLocation), 2);
+  EXPECT_EQ(CountDecorations(words, spirv::DECORATION_FLAT), 1);
+  EXPECT_EQ(CountDecorations(words, spirv::DECORATION_LOCATION), 2);
 }
 
 TEST(SPIRVShaderBuilderTest, RejectsUnsupportedExpressions) {
@@ -1214,7 +1214,7 @@ TEST(SPIRVShaderBuilderTest, BroadcastsASingleScalarInAConstruct) {
   ASSERT_FALSE(words.empty()) << error;
 
   std::vector<uint32_t> operands = {};
-  ASSERT_TRUE(FindInstructionOperands(words, spirv::kOpCompositeConstruct, &operands));
+  ASSERT_TRUE(FindInstructionOperands(words, spirv::OP_COMPOSITE_CONSTRUCT, &operands));
   EXPECT_EQ(operands.size(), 4u);
 }
 
@@ -1249,8 +1249,8 @@ TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBreakTests) {
   const auto words = builder.Finish(&error);
   ASSERT_FALSE(words.empty()) << error;
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdLessThanEqual));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::kOpFOrdEqual));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_LESS_THAN_EQUAL));
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_EQUAL));
 }
 
 }  // namespace tgfx

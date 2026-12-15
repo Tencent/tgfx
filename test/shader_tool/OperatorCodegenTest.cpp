@@ -213,7 +213,7 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   EXPECT_NE(source.find("OperatorID::GlueLuma,"), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyLuma\""), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyConstColor\""), std::string::npos);
-  EXPECT_NE(source.find("const uint32_t kGeneratedOperatorDescCount = 2;"), std::string::npos);
+  EXPECT_NE(source.find("const uint32_t GENERATED_OPERATOR_DESC_COUNT = 2;"), std::string::npos);
   EXPECT_EQ(source.find("::Emit("), std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
   EXPECT_EQ(source.find("setData"), std::string::npos);
@@ -261,11 +261,11 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   std::ifstream opsFile(opsPath);
   std::string ops((std::istreambuf_iterator<char>(opsFile)), std::istreambuf_iterator<char>());
   EXPECT_NE(ops.find("struct GlueOp {"), std::string::npos);
-  EXPECT_NE(ops.find("static constexpr OperatorID kId = OperatorID::Glue;"), std::string::npos);
+  EXPECT_NE(ops.find("static constexpr OperatorID ID = OperatorID::Glue;"), std::string::npos);
   // The header carries no parameter-name table: a processor spells a uniform through its
   // TGFX_UNIFORM_STRUCT table, and nothing reads per-operator names.
   EXPECT_EQ(ops.find("static constexpr char color[]"), std::string::npos);
-  EXPECT_EQ(ops.find("kParams"), std::string::npos);
+  EXPECT_EQ(ops.find("PARAMS"), std::string::npos);
   // The source reference carries the operator's own line, so a reader opens the file at it.
   EXPECT_NE(ops.find("/// Source: "), std::string::npos);
   EXPECT_NE(ops.find("op_glue.inc:1"), std::string::npos);
@@ -319,7 +319,7 @@ TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   std::ifstream sourceFile(sourcePath);
   std::string source((std::istreambuf_iterator<char>(sourceFile)),
                      std::istreambuf_iterator<char>());
-  EXPECT_NE(source.find("const uint32_t kGeneratedOperatorDescCount = 0;"), std::string::npos);
+  EXPECT_NE(source.find("const uint32_t GENERATED_OPERATOR_DESC_COUNT = 0;"), std::string::npos);
 }
 
 }  // namespace

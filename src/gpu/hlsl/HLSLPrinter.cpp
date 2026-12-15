@@ -29,11 +29,11 @@
 namespace tgfx {
 namespace {
 
-constexpr size_t kStageReserve = 4096;
-constexpr ShaderLibraryLanguage kLanguage = ShaderLibraryLanguage::HLSL;
+constexpr size_t STAGE_RESERVE = 4096;
+constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::HLSL;
 
 const char* TypeName(SLType type) {
-  const char* name = ShellTypeName(kLanguage, type);
+  const char* name = ShellTypeName(LANGUAGE, type);
   // The interface validation rejects a type no shell can spell, so the fallback is unreachable.
   DEBUG_ASSERT(name != nullptr);
   return name != nullptr ? name : "float4";
@@ -105,7 +105,7 @@ void AppendSample(std::string* out, const std::string& sampler, const std::strin
 
 TextDialect MakeDialect() {
   TextDialect dialect = {};
-  dialect.language = kLanguage;
+  dialect.language = LANGUAGE;
   dialect.format = ShaderCodeFormat::HLSL;
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;
@@ -167,11 +167,11 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
       isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
 
   std::string out = {};
-  out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
+  out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   // The support types the translator emitted travel once, ahead of the functions that use them.
   std::set<std::string> emitted = {};
   std::string supportText = {};
-  if (!ShaderLibraryBundle::Get().appendFunction(kLanguage, "__hlsl_support__", &emitted,
+  if (!ShaderLibraryBundle::Get().appendFunction(LANGUAGE, "__hlsl_support__", &emitted,
                                                  &supportText)) {
     // The support types precede every function that uses them; a missing entry would surface as a
     // driver error inside the generated text.

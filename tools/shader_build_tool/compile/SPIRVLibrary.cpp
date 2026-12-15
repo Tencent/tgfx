@@ -138,31 +138,31 @@ std::string BuildOperatorWrapperSource(const char* symbol, SLType returnType,
 namespace {
 
 // The opcodes the surgery touches.
-constexpr uint16_t kOpTypeVoid = 19;
-constexpr uint16_t kOpEntryPoint = 15;
-constexpr uint16_t kOpExecutionMode = 16;
-constexpr uint16_t kOpName = 5;
-constexpr uint16_t kOpMemberName = 6;
-constexpr uint16_t kOpDecorate = 71;
-constexpr uint16_t kOpCapability = 17;
-constexpr uint16_t kOpFunction = 54;
-constexpr uint16_t kOpVariable = 59;
-constexpr uint16_t kOpTypeInt = 21;
-constexpr uint16_t kOpTypeFloat = 22;
-constexpr uint16_t kOpTypeVector = 23;
-constexpr uint16_t kOpTypeMatrix = 24;
-constexpr uint16_t kOpTypeImage = 25;
-constexpr uint16_t kOpTypeSampledImage = 27;
-constexpr uint16_t kOpTypeArray = 28;
-constexpr uint16_t kOpTypePointer = 32;
-constexpr uint16_t kOpTypeFunction = 33;
-constexpr uint16_t kOpFunctionCall = 57;
-constexpr uint16_t kOpFunctionEnd = 56;
-constexpr uint16_t kCapabilityLinkage = 5;
-constexpr uint16_t kDecorationBinding = 33;
-constexpr uint16_t kDecorationDescriptorSet = 34;
-constexpr uint16_t kDecorationLinkageAttributes = 41;
-constexpr uint16_t kLinkageTypeExport = 0;
+constexpr uint16_t OP_TYPE_VOID = 19;
+constexpr uint16_t OP_ENTRY_POINT = 15;
+constexpr uint16_t OP_EXECUTION_MODE = 16;
+constexpr uint16_t OP_NAME = 5;
+constexpr uint16_t OP_MEMBER_NAME = 6;
+constexpr uint16_t OP_DECORATE = 71;
+constexpr uint16_t OP_CAPABILITY = 17;
+constexpr uint16_t OP_FUNCTION = 54;
+constexpr uint16_t OP_VARIABLE = 59;
+constexpr uint16_t OP_TYPE_INT = 21;
+constexpr uint16_t OP_TYPE_FLOAT = 22;
+constexpr uint16_t OP_TYPE_VECTOR = 23;
+constexpr uint16_t OP_TYPE_MATRIX = 24;
+constexpr uint16_t OP_TYPE_IMAGE = 25;
+constexpr uint16_t OP_TYPE_SAMPLED_IMAGE = 27;
+constexpr uint16_t OP_TYPE_ARRAY = 28;
+constexpr uint16_t OP_TYPE_POINTER = 32;
+constexpr uint16_t OP_TYPE_FUNCTION = 33;
+constexpr uint16_t OP_FUNCTION_CALL = 57;
+constexpr uint16_t OP_FUNCTION_END = 56;
+constexpr uint16_t CAPABILITY_LINKAGE = 5;
+constexpr uint16_t DECORATION_BINDING = 33;
+constexpr uint16_t DECORATION_DESCRIPTOR_SET = 34;
+constexpr uint16_t DECORATION_LINKAGE_ATTRIBUTES = 41;
+constexpr uint16_t LINKAGE_TYPE_EXPORT = 0;
 
 struct Instruction {
   uint16_t opcode = 0;
@@ -170,7 +170,7 @@ struct Instruction {
   size_t wordCount = 0;
 };
 
-constexpr uint32_t kSpirvMagicNumber = 0x07230203u;
+constexpr uint32_t SPIRV_MAGIC_NUMBER = 0x07230203u;
 
 // Walks the module's instructions, skipping the five-word header. An unparseable word count ends
 // the walk with an empty result, which the caller treats as a failure. The header is checked
@@ -178,7 +178,7 @@ constexpr uint32_t kSpirvMagicNumber = 0x07230203u;
 // instructions, so a non-SPIR-V byte blob must not be walked at all.
 std::vector<Instruction> Parse(const std::vector<uint32_t>& words) {
   std::vector<Instruction> instructions = {};
-  if (words.size() < 5 || words[0] != kSpirvMagicNumber || words[4] != 0) {
+  if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {
     return instructions;
   }
   size_t offset = 5;
@@ -220,19 +220,19 @@ bool LiteralStringAt(const std::vector<uint32_t>& words, size_t begin, size_t en
 // instruction word. Every operand access below is guarded by this table.
 size_t MinimumTypeWordCount(uint16_t opcode) {
   switch (opcode) {
-    case kOpTypeInt:
+    case OP_TYPE_INT:
       return 4;
-    case kOpTypeFloat:
+    case OP_TYPE_FLOAT:
       return 3;
-    case kOpTypeVector:
-    case kOpTypeMatrix:
-    case kOpTypeArray:
-    case kOpTypePointer:
+    case OP_TYPE_VECTOR:
+    case OP_TYPE_MATRIX:
+    case OP_TYPE_ARRAY:
+    case OP_TYPE_POINTER:
       return 4;
-    case kOpTypeImage:
+    case OP_TYPE_IMAGE:
       return 9;
-    case kOpTypeSampledImage:
-    case kOpTypeFunction:
+    case OP_TYPE_SAMPLED_IMAGE:
+    case OP_TYPE_FUNCTION:
       return 3;
     default:
       return 0;
@@ -278,7 +278,7 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
   // helpers are called from inside the operator, not from the entry).
   uint32_t entryId = 0;
   for (const auto& instruction : instructions) {
-    if (instruction.opcode == kOpEntryPoint && instruction.wordCount >= 3) {
+    if (instruction.opcode == OP_ENTRY_POINT && instruction.wordCount >= 3) {
       entryId = words[instruction.offset + 2];
       break;
     }
@@ -291,7 +291,7 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
   size_t entryFunctionEnd = 0;
   std::set<uint32_t> callees = {};
   for (const auto& instruction : instructions) {
-    if (instruction.opcode != kOpFunction || instruction.wordCount < 3 ||
+    if (instruction.opcode != OP_FUNCTION || instruction.wordCount < 3 ||
         words[instruction.offset + 2] != entryId) {
       continue;
     }
@@ -300,11 +300,11 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
       if (rest.offset < entryFunctionOffset) {
         continue;
       }
-      if (rest.opcode == kOpFunctionCall && rest.wordCount >= 4) {
+      if (rest.opcode == OP_FUNCTION_CALL && rest.wordCount >= 4) {
         // OpFunctionCall: result type, result id, then the callee.
         callees.insert(words[rest.offset + 3]);
       }
-      if (rest.opcode == kOpFunctionEnd) {
+      if (rest.opcode == OP_FUNCTION_END) {
         entryFunctionEnd = rest.offset + rest.wordCount;
         break;
       }
@@ -332,32 +332,32 @@ std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>&
     // The entry point, its execution mode and its body leave; every OpName goes with them — the
     // names are debug-only, and the ones the body defined would dangle (linkage matches on the
     // LinkageAttributes string, never on a name).
-    if (insideEntry || instruction.opcode == kOpEntryPoint ||
-        instruction.opcode == kOpExecutionMode || instruction.opcode == kOpName ||
-        instruction.opcode == kOpMemberName) {
+    if (insideEntry || instruction.opcode == OP_ENTRY_POINT ||
+        instruction.opcode == OP_EXECUTION_MODE || instruction.opcode == OP_NAME ||
+        instruction.opcode == OP_MEMBER_NAME) {
       continue;
     }
-    if (instruction.opcode == kOpCapability) {
+    if (instruction.opcode == OP_CAPABILITY) {
       AppendWords(&out, words, instruction.offset, instruction.wordCount);
       if (!linkageCapabilityAdded) {
         linkageCapabilityAdded = true;
         // OpCapability carries the capability as its one operand: two words.
-        const uint32_t linkage[] = {(2u << 16) | kOpCapability, kCapabilityLinkage};
+        const uint32_t linkage[] = {(2u << 16) | OP_CAPABILITY, CAPABILITY_LINKAGE};
         out.insert(out.end(), linkage, linkage + 2);
       }
       continue;
     }
     if (!exportDecorationAdded &&
-        (instruction.opcode == kOpDecorate || instruction.opcode == kOpTypeVoid)) {
+        (instruction.opcode == OP_DECORATE || instruction.opcode == OP_TYPE_VOID)) {
       // The annotation section's start (or the type section, when nothing is decorated): the
       // export decoration joins its own kind there.
       exportDecorationAdded = true;
       const std::vector<uint32_t> nameWords = EncodeStringWords(functionName);
-      out.push_back(static_cast<uint32_t>((3 + nameWords.size() + 1) << 16 | kOpDecorate));
+      out.push_back(static_cast<uint32_t>((3 + nameWords.size() + 1) << 16 | OP_DECORATE));
       out.push_back(exportId);
-      out.push_back(kDecorationLinkageAttributes);
+      out.push_back(DECORATION_LINKAGE_ATTRIBUTES);
       out.insert(out.end(), nameWords.begin(), nameWords.end());
-      out.push_back(kLinkageTypeExport);
+      out.push_back(LINKAGE_TYPE_EXPORT);
     }
     AppendWords(&out, words, instruction.offset, instruction.wordCount);
   }
@@ -394,15 +394,15 @@ std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, bool
   std::unordered_map<uint32_t, uint32_t> bindings = {};
   std::unordered_map<uint32_t, uint32_t> sets = {};
   for (const auto& instruction : instructions) {
-    if (instruction.opcode != kOpDecorate || instruction.wordCount < 4) {
+    if (instruction.opcode != OP_DECORATE || instruction.wordCount < 4) {
       continue;
     }
     const uint32_t targetId = words[instruction.offset + 1];
     const uint32_t decoration = words[instruction.offset + 2];
     const uint32_t value = words[instruction.offset + 3];
-    if (decoration == kDecorationBinding) {
+    if (decoration == DECORATION_BINDING) {
       bindings[targetId] = value;
-    } else if (decoration == kDecorationDescriptorSet) {
+    } else if (decoration == DECORATION_DESCRIPTOR_SET) {
       sets[targetId] = value;
     }
   }
@@ -428,13 +428,13 @@ std::vector<uint32_t> DropDummySamplers(const std::vector<uint32_t>& words, bool
   out.insert(out.end(), words.begin(), words.begin() + 5);
   for (const auto& instruction : instructions) {
     const uint32_t firstOperand = instruction.wordCount >= 2 ? words[instruction.offset + 1] : 0;
-    if (instruction.opcode == kOpVariable) {
+    if (instruction.opcode == OP_VARIABLE) {
       const uint32_t resultId = instruction.wordCount >= 3 ? words[instruction.offset + 2] : 0;
       if (drop.count(resultId) != 0) {
         continue;
       }
     }
-    if ((instruction.opcode == kOpDecorate || instruction.opcode == kOpName) &&
+    if ((instruction.opcode == OP_DECORATE || instruction.opcode == OP_NAME) &&
         drop.count(firstOperand) != 0) {
       continue;
     }
@@ -473,7 +473,7 @@ std::vector<uint32_t> OptimizeLibraryModule(const std::vector<uint32_t>& words,
 }  // namespace
 
 bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error) {
-  if (words.size() <= 5 || words[0] != kSpirvMagicNumber) {
+  if (words.size() <= 5 || words[0] != SPIRV_MAGIC_NUMBER) {
     *error = "the module is too small to hold instructions";
     return false;
   }
@@ -491,9 +491,9 @@ bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error)
                ", which the runtime linker does not accept";
       return false;
     }
-    if (opcode == kOpFunction) {
+    if (opcode == OP_FUNCTION) {
       ++functions;
-    } else if (opcode == kOpEntryPoint || opcode == kOpExecutionMode) {
+    } else if (opcode == OP_ENTRY_POINT || opcode == OP_EXECUTION_MODE) {
       *error = "the module carries an entry point, which a library module must not";
       return false;
     }
@@ -573,9 +573,9 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
   uint32_t targetId = 0;
   for (const auto& instruction : instructions) {
     const uint16_t opcode = instruction.opcode;
-    if (opcode == kOpTypeInt || opcode == kOpTypeFloat || opcode == kOpTypeVector ||
-        opcode == kOpTypeMatrix || opcode == kOpTypeImage || opcode == kOpTypeSampledImage ||
-        opcode == kOpTypeArray || opcode == kOpTypePointer || opcode == kOpTypeFunction) {
+    if (opcode == OP_TYPE_INT || opcode == OP_TYPE_FLOAT || opcode == OP_TYPE_VECTOR ||
+        opcode == OP_TYPE_MATRIX || opcode == OP_TYPE_IMAGE || opcode == OP_TYPE_SAMPLED_IMAGE ||
+        opcode == OP_TYPE_ARRAY || opcode == OP_TYPE_POINTER || opcode == OP_TYPE_FUNCTION) {
       if (instruction.wordCount < MinimumTypeWordCount(opcode)) {
         *error = "a type instruction is truncated and declares too few operands";
         return {};
@@ -586,8 +586,8 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         info.operands.push_back(words[instruction.offset + word]);
       }
       types[info.operands[0]] = std::move(info);
-    } else if (opcode == kOpDecorate && instruction.wordCount >= 4 &&
-               words[instruction.offset + 2] == kDecorationLinkageAttributes) {
+    } else if (opcode == OP_DECORATE && instruction.wordCount >= 4 &&
+               words[instruction.offset + 2] == DECORATION_LINKAGE_ATTRIBUTES) {
       std::string decoration = {};
       if (!LiteralStringAt(words, instruction.offset + 3,
                            instruction.offset + instruction.wordCount, &decoration)) {
@@ -605,13 +605,13 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
   }
   uint32_t functionTypeId = 0;
   for (const auto& instruction : instructions) {
-    if (instruction.opcode == kOpFunction && instruction.wordCount >= 5 &&
+    if (instruction.opcode == OP_FUNCTION && instruction.wordCount >= 5 &&
         words[instruction.offset + 2] == targetId) {
       functionTypeId = words[instruction.offset + 4];
     }
   }
   const auto functionType = types.find(functionTypeId);
-  if (functionType == types.end() || functionType->second.opcode != kOpTypeFunction) {
+  if (functionType == types.end() || functionType->second.opcode != OP_TYPE_FUNCTION) {
     *error = "the exported function's type is missing";
     return {};
   }
@@ -620,7 +620,7 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
   for (size_t index = 2; index < functionType->second.operands.size(); ++index) {
     uint32_t typeId = functionType->second.operands[index];
     const auto pointer = types.find(typeId);
-    if (pointer != types.end() && pointer->second.opcode == kOpTypePointer) {
+    if (pointer != types.end() && pointer->second.opcode == OP_TYPE_POINTER) {
       typeId = pointer->second.operands[2];
     }
     const auto type = types.find(typeId);
@@ -629,10 +629,10 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
       return {};
     }
     switch (type->second.opcode) {
-      case kOpTypeFloat:
+      case OP_TYPE_FLOAT:
         reflected.push_back(OperatorABIType::Float);
         break;
-      case kOpTypeInt:
+      case OP_TYPE_INT:
         // OpTypeInt carries its signedness; an unsigned parameter has no SLType to lower to, so it
         // is rejected here rather than silently read as a signed int.
         if (type->second.operands.size() > 2 && type->second.operands[2] == 0) {
@@ -641,12 +641,12 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         }
         reflected.push_back(OperatorABIType::Int);
         break;
-      case kOpTypeVector: {
+      case OP_TYPE_VECTOR: {
         const uint32_t component = type->second.operands[1];
         const uint32_t count = type->second.operands[2];
         const auto componentType = types.find(component);
         const bool isFloat =
-            componentType != types.end() && componentType->second.opcode == kOpTypeFloat;
+            componentType != types.end() && componentType->second.opcode == OP_TYPE_FLOAT;
         if (!isFloat) {
           if (count == 2) {
             reflected.push_back(OperatorABIType::IVec2);
@@ -672,16 +672,16 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         }
         break;
       }
-      case kOpTypeArray: {
+      case OP_TYPE_ARRAY: {
         // An array of float vec4s is the table's Vec4Array8 (the only array parameter form).
         const uint32_t elementTypeId = type->second.operands[1];
         const auto elementType = types.find(elementTypeId);
-        if (elementType != types.end() && elementType->second.opcode == kOpTypeVector) {
+        if (elementType != types.end() && elementType->second.opcode == OP_TYPE_VECTOR) {
           const uint32_t component = elementType->second.operands[1];
           const uint32_t componentCount = elementType->second.operands[2];
           const auto componentType = types.find(component);
           const bool isFloat =
-              componentType != types.end() && componentType->second.opcode == kOpTypeFloat;
+              componentType != types.end() && componentType->second.opcode == OP_TYPE_FLOAT;
           if (isFloat && componentCount == 4) {
             reflected.push_back(OperatorABIType::Vec4Array8);
             break;
@@ -690,7 +690,7 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         *error = "an unsupported array parameter";
         return {};
       }
-      case kOpTypeMatrix: {
+      case OP_TYPE_MATRIX: {
         const uint32_t column = type->second.operands[1];
         const uint32_t count = type->second.operands[2];
         if (count == 2) {
@@ -706,8 +706,8 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         (void)column;
         break;
       }
-      case kOpTypeSampledImage:
-      case kOpTypeImage:
+      case OP_TYPE_SAMPLED_IMAGE:
+      case OP_TYPE_IMAGE:
         reflected.push_back(OperatorABIType::SampledImage);
         break;
       default:

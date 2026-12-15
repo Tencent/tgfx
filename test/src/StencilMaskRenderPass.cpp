@@ -97,7 +97,7 @@ fragment float4 main0(constant Args& args [[buffer(0)]]) {
 }
 )";
 
-static const uint32_t kStencilVertexSpirv[] = {
+static const uint32_t STENCIL_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x0000001b, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0007000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x00030047,
@@ -120,7 +120,7 @@ static const uint32_t kStencilVertexSpirv[] = {
     0x0000000f, 0x0003003e, 0x0000001a, 0x00000018, 0x000100fd, 0x00010038,
 };
 
-static const uint32_t kStencilMaskFragmentSpirv[] = {
+static const uint32_t STENCIL_MASK_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0006000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00030010, 0x00000004,
@@ -133,7 +133,7 @@ static const uint32_t kStencilMaskFragmentSpirv[] = {
     0x00000009, 0x0000000c, 0x000100fd, 0x00010038,
 };
 
-static const uint32_t kStencilCoverFragmentSpirv[] = {
+static const uint32_t STENCIL_COVER_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000012, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0006000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00030010, 0x00000004,
@@ -207,28 +207,28 @@ float4 main() : SV_Target {
 }
 )";
 
-static const NativeShaderStage kVertexSource = {VERTEX_SHADER,
+static const NativeShaderStage VERTEX_SOURCE = {VERTEX_SHADER,
                                                 MSL_VERTEX_SHADER,
-                                                kStencilVertexSpirv,
-                                                sizeof(kStencilVertexSpirv) / sizeof(uint32_t),
+                                                STENCIL_VERTEX_SPIRV,
+                                                sizeof(STENCIL_VERTEX_SPIRV) / sizeof(uint32_t),
                                                 WGSL_VERTEX_SHADER,
                                                 HLSL_VERTEX_SHADER,
                                                 {}};
 
-static const NativeShaderStage kMaskFragmentSource = {
+static const NativeShaderStage MASK_FRAGMENT_SOURCE = {
     MASK_FRAGMENT_SHADER,
     MSL_MASK_FRAGMENT_SHADER,
-    kStencilMaskFragmentSpirv,
-    sizeof(kStencilMaskFragmentSpirv) / sizeof(uint32_t),
+    STENCIL_MASK_FRAGMENT_SPIRV,
+    sizeof(STENCIL_MASK_FRAGMENT_SPIRV) / sizeof(uint32_t),
     WGSL_MASK_FRAGMENT_SHADER,
     HLSL_MASK_FRAGMENT_SHADER,
     {}};
 
-static const NativeShaderStage kCoverFragmentSource = {
+static const NativeShaderStage COVER_FRAGMENT_SOURCE = {
     COVER_FRAGMENT_SHADER,
     MSL_COVER_FRAGMENT_SHADER,
-    kStencilCoverFragmentSpirv,
-    sizeof(kStencilCoverFragmentSpirv) / sizeof(uint32_t),
+    STENCIL_COVER_FRAGMENT_SPIRV,
+    sizeof(STENCIL_COVER_FRAGMENT_SPIRV) / sizeof(uint32_t),
     WGSL_COVER_FRAGMENT_SHADER,
     HLSL_COVER_FRAGMENT_SHADER,
     {{"Args", 0}}};
@@ -256,7 +256,7 @@ struct CompiledShaders {
 
 static CompiledShaders CompileShaders(GPU* gpu, const NativeShaderStage& fragmentSource) {
   CompiledShaders shaders = {};
-  if (!CreateNativeShaderModules(gpu, kVertexSource, fragmentSource, &shaders.vertex,
+  if (!CreateNativeShaderModules(gpu, VERTEX_SOURCE, fragmentSource, &shaders.vertex,
                                  &shaders.fragment)) {
     return {};
   }
@@ -276,7 +276,7 @@ StencilMaskRenderPass::StencilMaskRenderPass(PMColor color)
 // previously the GL stencil-state factory dropped this case via a `compare==Always` shortcut,
 // so reaching this code path end-to-end exercises the fix that A introduces.
 std::shared_ptr<RenderPipeline> StencilMaskRenderPass::createMaskPipeline(GPU* gpu) const {
-  auto shaders = CompileShaders(gpu, kMaskFragmentSource);
+  auto shaders = CompileShaders(gpu, MASK_FRAGMENT_SOURCE);
   if (shaders.vertex == nullptr || shaders.fragment == nullptr) {
     return nullptr;
   }
@@ -314,7 +314,7 @@ std::shared_ptr<RenderPipeline> StencilMaskRenderPass::createMaskPipeline(GPU* g
 // covered by pass 1 survive; passOp=Keep so the cover pass does not modify the stencil any
 // further (in case the same buffer is re-used elsewhere).
 std::shared_ptr<RenderPipeline> StencilMaskRenderPass::createCoverPipeline(GPU* gpu) const {
-  auto shaders = CompileShaders(gpu, kCoverFragmentSource);
+  auto shaders = CompileShaders(gpu, COVER_FRAGMENT_SOURCE);
   if (shaders.vertex == nullptr || shaders.fragment == nullptr) {
     return nullptr;
   }

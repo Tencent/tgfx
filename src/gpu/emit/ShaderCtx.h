@@ -54,7 +54,7 @@ struct ConstructOperand {
 template <typename Tag>
 struct ConstructOperand<Value<Tag>> {
   static constexpr bool IS_VALUE = true;
-  static constexpr size_t WIDTH = SLTypeComponentCount(TagTraits<Tag>::kType);
+  static constexpr size_t WIDTH = SLTypeComponentCount(TagTraits<Tag>::TYPE);
 };
 
 /// One emission's typed surface. A processor that reads its inputs through the accessors below and
@@ -105,7 +105,7 @@ class ShaderCtx {
       return {};
     }
     auto declared = Value<Tag>::Make(
-        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::kType, Precision::High, 0, isFlat}));
+        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::TYPE, Precision::High, 0, isFlat}));
     if (!declared.valid()) {
       return {};
     }
@@ -124,7 +124,7 @@ class ShaderCtx {
       return {};
     }
     return Value<Tag>::Make(
-        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::kType, Precision::High, 0, isFlat}));
+        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::TYPE, Precision::High, 0, isFlat}));
   }
 
   /// Stores a source into the varying the caller declared. The tag constrains both ends, so a
@@ -145,7 +145,7 @@ class ShaderCtx {
     if (rawCoordSink == nullptr) {
       return;
     }
-    rawCoordSink->push_back({name, TagTraits<Tag>::kType, ValueAccess::Id(value)});
+    rawCoordSink->push_back({name, TagTraits<Tag>::TYPE, ValueAccess::Id(value)});
   }
 
   /// Publishes the strict subset a geometry processor computed, for the fragment stage to read.
@@ -176,7 +176,7 @@ class ShaderCtx {
     if (ir == nullptr) {
       return {};
     }
-    return Value<Tag>::Make(ir, ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Vertex));
+    return Value<Tag>::Make(ir, ir->AddOpUniform(name, TagTraits<Tag>::TYPE, ShaderStage::Vertex));
   }
 
   /// A fragment-stage uniform of the tag's type this processor declares under its own context.
@@ -186,7 +186,7 @@ class ShaderCtx {
       return {};
     }
     return Value<Tag>::Make(ir,
-                            ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment));
+                            ir->AddOpUniform(name, TagTraits<Tag>::TYPE, ShaderStage::Fragment));
   }
 
   /// A fragment-stage array uniform of the tag's type, one handle per element at a compile-time
@@ -198,7 +198,7 @@ class ShaderCtx {
     if (ir == nullptr) {
       return handles;
     }
-    const auto array = ir->AddOpUniform(name, TagTraits<Tag>::kType, ShaderStage::Fragment,
+    const auto array = ir->AddOpUniform(name, TagTraits<Tag>::TYPE, ShaderStage::Fragment,
                                         static_cast<uint32_t>(N));
     for (size_t index = 0; index < N; ++index) {
       handles[index] = Value<Tag>::Make(
@@ -256,7 +256,7 @@ class ShaderCtx {
       ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
       return {};
     }
-    if (var.type() != TagTraits<Tag>::kType) {
+    if (var.type() != TagTraits<Tag>::TYPE) {
       ir->MarkFailed("the attribute '" + var.name() + "' is not the declared width");
       return {};
     }
@@ -283,9 +283,9 @@ class ShaderCtx {
   /// type, so a call site that samples a rect or an external texture says so in one place.
   template <typename Tag>
   Value<Tag> sampler(size_t index) const {
-    static_assert(TagTraits<Tag>::kType == SLType::Texture2DSampler ||
-                      TagTraits<Tag>::kType == SLType::Texture2DRectSampler ||
-                      TagTraits<Tag>::kType == SLType::TextureExternalSampler,
+    static_assert(TagTraits<Tag>::TYPE == SLType::Texture2DSampler ||
+                      TagTraits<Tag>::TYPE == SLType::Texture2DRectSampler ||
+                      TagTraits<Tag>::TYPE == SLType::TextureExternalSampler,
                   "a sampler handle carries one of the three texture sampler types");
     if (ir == nullptr) {
       return {};
@@ -484,16 +484,16 @@ class ShaderCtx {
     static_assert((ConstructOperand<Parts>::IS_VALUE && ...),
                   "a construct operand is a typed value");
     static_assert(
-        (ConstructOperand<Parts>::WIDTH + ... + 0) == SLTypeComponentCount(TagTraits<Tag>::kType),
+        (ConstructOperand<Parts>::WIDTH + ... + 0) == SLTypeComponentCount(TagTraits<Tag>::TYPE),
         "the operands must supply exactly the tag's component count");
-    static_assert(SLTypeComponentCount(TagTraits<Tag>::kType) >= 1 &&
-                      SLTypeComponentCount(TagTraits<Tag>::kType) <= 4,
+    static_assert(SLTypeComponentCount(TagTraits<Tag>::TYPE) >= 1 &&
+                      SLTypeComponentCount(TagTraits<Tag>::TYPE) <= 4,
                   "a construct assembles a scalar or a vector, never a matrix or a sampler");
     if (ir == nullptr) {
       return {};
     }
-    return Value<Tag>::Make(
-        ir, ir->CreateConstruct(TagTraits<Tag>::kType, {ValueAccess::Id(parts)...}));
+    return Value<Tag>::Make(ir,
+                            ir->CreateConstruct(TagTraits<Tag>::TYPE, {ValueAccess::Id(parts)...}));
   }
 
   /// The tag's vector or matrix with the scalar in every component. A null builder yields the
@@ -503,9 +503,9 @@ class ShaderCtx {
     if (ir == nullptr) {
       return {};
     }
-    const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
+    const size_t width = SLTypeComponentCount(TagTraits<Tag>::TYPE);
     std::vector<ValueID> operands(width, ValueAccess::Id(scalar));
-    return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));
+    return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::TYPE, operands));
   }
 
   // ── Outputs ────────────────────────────────────────────────────────────────────────────────

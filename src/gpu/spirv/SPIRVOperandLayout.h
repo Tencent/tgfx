@@ -48,7 +48,7 @@ enum class OperandKind : uint8_t {
   /// A (value, literal) pair.
   PairRefLit = 9,
   /// A decoration or an execution mode: an enumerant whose value selects the layout of the
-  /// parameters that follow it from kDecorationLayouts or kExecutionModeLayouts.
+  /// parameters that follow it from DECORATION_LAYOUTS or EXECUTION_MODE_LAYOUTS.
   Enumerant = 10,
 };
 
@@ -82,7 +82,7 @@ struct ExecutionModeLayout {
 // The tables are generated and already aligned, so the formatter leaves them alone.
 // clang-format off
 // 794 instructions, sorted by opcode.
-inline constexpr OperandLayout kOperandLayouts[] = {
+inline constexpr OperandLayout OPERAND_LAYOUTS[] = {
     {0, 0, {}},                                                                                                    // OpNop (none)
     {1, 2, {0x00, 0x01}},                                                                                          // OpUndef R r
     {2, 1, {0x04}},                                                                                                // OpSourceContinued S
@@ -880,7 +880,7 @@ inline constexpr OperandLayout kOperandLayouts[] = {
 };
 
 // 142 decorations, sorted by value.
-inline constexpr DecorationLayout kDecorationLayouts[] = {
+inline constexpr DecorationLayout DECORATION_LAYOUTS[] = {
     {0, 0, {}},                     // RelaxedPrecision (none)
     {1, 1, {0x03}},                 // SpecId L
     {2, 0, {}},                     // Block (none)
@@ -1026,7 +1026,7 @@ inline constexpr DecorationLayout kDecorationLayouts[] = {
 };
 
 // 96 execution modes, sorted by value.
-inline constexpr ExecutionModeLayout kExecutionModeLayouts[] = {
+inline constexpr ExecutionModeLayout EXECUTION_MODE_LAYOUTS[] = {
     {0, 1, {0x03}},                 // Invocations L
     {1, 0, {}},                     // SpacingEqual (none)
     {2, 0, {}},                     // SpacingFractionalEven (none)
@@ -1126,7 +1126,7 @@ inline constexpr ExecutionModeLayout kExecutionModeLayouts[] = {
 };
 
 // The 91 opcodes a linker accepts, sorted.
-inline constexpr uint16_t kSupportedOpcodes[] = {
+inline constexpr uint16_t SUPPORTED_OPCODES[] = {
     1,    // OpUndef
     3,    // OpSource
     4,    // OpSourceExtension
@@ -1232,12 +1232,12 @@ inline OperandQuantifier QuantifierOf(uint8_t operand) {
 /// Returns the layout of the opcode, or null when the grammar defines no such opcode.
 inline const OperandLayout* FindOperandLayout(uint32_t opcode) {
   size_t begin = 0;
-  size_t end = sizeof(kOperandLayouts) / sizeof(kOperandLayouts[0]);
+  size_t end = sizeof(OPERAND_LAYOUTS) / sizeof(OPERAND_LAYOUTS[0]);
   while (begin < end) {
     const size_t middle = begin + (end - begin) / 2;
-    const auto candidate = static_cast<uint32_t>(kOperandLayouts[middle].opcode);
+    const auto candidate = static_cast<uint32_t>(OPERAND_LAYOUTS[middle].opcode);
     if (candidate == opcode) {
-      return &kOperandLayouts[middle];
+      return &OPERAND_LAYOUTS[middle];
     }
     if (candidate < opcode) {
       begin = middle + 1;
@@ -1252,12 +1252,12 @@ inline const OperandLayout* FindOperandLayout(uint32_t opcode) {
 /// decoration.
 inline const DecorationLayout* FindDecorationLayout(uint32_t decoration) {
   size_t begin = 0;
-  size_t end = sizeof(kDecorationLayouts) / sizeof(kDecorationLayouts[0]);
+  size_t end = sizeof(DECORATION_LAYOUTS) / sizeof(DECORATION_LAYOUTS[0]);
   while (begin < end) {
     const size_t middle = begin + (end - begin) / 2;
-    const auto candidate = static_cast<uint32_t>(kDecorationLayouts[middle].decoration);
+    const auto candidate = static_cast<uint32_t>(DECORATION_LAYOUTS[middle].decoration);
     if (candidate == decoration) {
-      return &kDecorationLayouts[middle];
+      return &DECORATION_LAYOUTS[middle];
     }
     if (candidate < decoration) {
       begin = middle + 1;
@@ -1272,12 +1272,12 @@ inline const DecorationLayout* FindDecorationLayout(uint32_t decoration) {
 /// mode.
 inline const ExecutionModeLayout* FindExecutionModeLayout(uint32_t mode) {
   size_t begin = 0;
-  size_t end = sizeof(kExecutionModeLayouts) / sizeof(kExecutionModeLayouts[0]);
+  size_t end = sizeof(EXECUTION_MODE_LAYOUTS) / sizeof(EXECUTION_MODE_LAYOUTS[0]);
   while (begin < end) {
     const size_t middle = begin + (end - begin) / 2;
-    const auto candidate = static_cast<uint32_t>(kExecutionModeLayouts[middle].mode);
+    const auto candidate = static_cast<uint32_t>(EXECUTION_MODE_LAYOUTS[middle].mode);
     if (candidate == mode) {
-      return &kExecutionModeLayouts[middle];
+      return &EXECUTION_MODE_LAYOUTS[middle];
     }
     if (candidate < mode) {
       begin = middle + 1;
@@ -1291,10 +1291,10 @@ inline const ExecutionModeLayout* FindExecutionModeLayout(uint32_t mode) {
 /// Whether a linker accepts the opcode.
 inline bool IsSupportedOpcode(uint32_t opcode) {
   size_t begin = 0;
-  size_t end = sizeof(kSupportedOpcodes) / sizeof(kSupportedOpcodes[0]);
+  size_t end = sizeof(SUPPORTED_OPCODES) / sizeof(SUPPORTED_OPCODES[0]);
   while (begin < end) {
     const size_t middle = begin + (end - begin) / 2;
-    const auto candidate = static_cast<uint32_t>(kSupportedOpcodes[middle]);
+    const auto candidate = static_cast<uint32_t>(SUPPORTED_OPCODES[middle]);
     if (candidate == opcode) {
       return true;
     }

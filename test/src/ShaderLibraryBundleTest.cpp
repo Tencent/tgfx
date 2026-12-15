@@ -185,12 +185,12 @@ std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t source
                                  const char* magic = SHADER_LIBRARY_BUNDLE_MAGIC,
                                  uint32_t version = SHADER_LIBRARY_BUNDLE_VERSION,
                                  bool mismatchLanguageMask = false) {
-  constexpr uint32_t kPoolOffset = SHADER_LIBRARY_BUNDLE_HEADER_SIZE +
+  constexpr uint32_t POOL_OFFSET = SHADER_LIBRARY_BUNDLE_HEADER_SIZE +
                                    SHADER_LIBRARY_BUNDLE_SECTION_SIZE +
                                    SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
-  constexpr uint32_t kPoolSize = 8;
-  constexpr size_t kTotalBytes = kPoolOffset + kPoolSize;
-  std::vector<uint32_t> words(kTotalBytes / sizeof(uint32_t), 0);
+  constexpr uint32_t POOL_SIZE = 8;
+  constexpr size_t TOTAL_BYTES = POOL_OFFSET + POOL_SIZE;
+  std::vector<uint32_t> words(TOTAL_BYTES / sizeof(uint32_t), 0);
   auto* bytes = reinterpret_cast<uint8_t*>(words.data());
   std::memcpy(bytes, magic, 8);
   PutU32(&words, 8, version);
@@ -201,19 +201,19 @@ std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t source
   PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 4, 1);
   PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 8,
          SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE);
-  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 12, kPoolOffset);
-  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 16, kPoolSize);
-  std::memcpy(bytes + kPoolOffset, "fn", 2);
-  PutU32(&words, kPoolOffset + 4, 0x07230203u);
-  constexpr uint32_t kEntryOffset =
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 12, POOL_OFFSET);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 16, POOL_SIZE);
+  std::memcpy(bytes + POOL_OFFSET, "fn", 2);
+  PutU32(&words, POOL_OFFSET + 4, 0x07230203u);
+  constexpr uint32_t ENTRY_OFFSET =
       SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
-  PutU32(&words, kEntryOffset + 0, 0);
-  PutU32(&words, kEntryOffset + 4, sourceOffset);
-  PutU32(&words, kEntryOffset + 8, sourceSize);
-  PutU32(&words, kEntryOffset + 12, 3);
+  PutU32(&words, ENTRY_OFFSET + 0, 0);
+  PutU32(&words, ENTRY_OFFSET + 4, sourceOffset);
+  PutU32(&words, ENTRY_OFFSET + 8, sourceSize);
+  PutU32(&words, ENTRY_OFFSET + 12, 3);
   uint64_t digest = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS;
   const size_t digestEnd = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET + SHADER_LIBRARY_BUNDLE_DIGEST_SIZE;
-  for (size_t index = 0; index < kTotalBytes; ++index) {
+  for (size_t index = 0; index < TOTAL_BYTES; ++index) {
     if (index >= SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET && index < digestEnd) {
       continue;
     }

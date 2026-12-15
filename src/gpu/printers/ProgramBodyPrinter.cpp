@@ -30,11 +30,11 @@
 namespace tgfx {
 namespace {
 
-constexpr size_t kBodyReserve = 1024;
+constexpr size_t BODY_RESERVE = 1024;
 
 const char* ComponentName(size_t component) {
-  static const char* const kNames[] = {"x", "y", "z", "w"};
-  return component < 4 ? kNames[component] : "?";
+  static const char* const NAMES[] = {"x", "y", "z", "w"};
+  return component < 4 ? NAMES[component] : "?";
 }
 
 /// Writes the items of one stage. Every decision about what to declare and where was made by the
@@ -47,7 +47,7 @@ class StageBodyWriter {
   }
 
   bool write(const std::vector<BodyItem>& items) {
-    out->reserve(out->size() + kBodyReserve);
+    out->reserve(out->size() + BODY_RESERVE);
     for (const auto& item : items) {
       switch (item.kind) {
         case BodyItemKind::DeclareExpr:

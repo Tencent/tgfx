@@ -110,7 +110,7 @@ uint32_t SPIRVShaderBuilder::BoolTypeId(std::string* error) {
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   boolTypeId = writer.NewId();
-  writer.Inst(spirv::kOpTypeBool, {boolTypeId});
+  writer.Inst(spirv::OP_TYPE_BOOL, {boolTypeId});
   writer.Sink(saved);
   if (boolTypeId == 0 && error != nullptr) {
     *error = "the SPIR-V bool type could not be declared";
@@ -130,7 +130,7 @@ uint32_t SPIRVShaderBuilder::BoolVectorTypeId(uint32_t components, std::string* 
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpTypeVector, {id, scalar, components});
+  writer.Inst(spirv::OP_TYPE_VECTOR, {id, scalar, components});
   writer.Sink(saved);
   boolVectorTypeIds.emplace(components, id);
   return id;
@@ -148,17 +148,17 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
   switch (type) {
     case SLType::Void: {
       id = writer.NewId();
-      writer.Inst(spirv::kOpTypeVoid, {id});
+      writer.Inst(spirv::OP_TYPE_VOID, {id});
       break;
     }
     case SLType::Float: {
       id = writer.NewId();
-      writer.Inst(spirv::kOpTypeFloat, {id, 32});
+      writer.Inst(spirv::OP_TYPE_FLOAT, {id, 32});
       break;
     }
     case SLType::Int: {
       id = writer.NewId();
-      writer.Inst(spirv::kOpTypeInt, {id, 32, 1});
+      writer.Inst(spirv::OP_TYPE_INT, {id, 32, 1});
       break;
     }
     case SLType::Float2:
@@ -171,7 +171,7 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
       }
       const uint32_t count = type == SLType::Float2 ? 2 : (type == SLType::Float3 ? 3 : 4);
       id = writer.NewId();
-      writer.Inst(spirv::kOpTypeVector, {id, component, count});
+      writer.Inst(spirv::OP_TYPE_VECTOR, {id, component, count});
       break;
     }
     case SLType::Float2x2:
@@ -187,7 +187,7 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
       }
       const uint32_t count = type == SLType::Float2x2 ? 2 : (type == SLType::Float3x3 ? 3 : 4);
       id = writer.NewId();
-      writer.Inst(spirv::kOpTypeMatrix, {id, column, count});
+      writer.Inst(spirv::OP_TYPE_MATRIX, {id, column, count});
       break;
     }
     case SLType::Texture2DSampler: {
@@ -198,10 +198,10 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
           return 0;
         }
         imageTypeId = writer.NewId();
-        writer.Inst(spirv::kOpTypeImage,
-                    {imageTypeId, floatType, spirv::kImageDim2D, 0, 0, 0, 1, 0});
+        writer.Inst(spirv::OP_TYPE_IMAGE,
+                    {imageTypeId, floatType, spirv::IMAGE_DIM2_D, 0, 0, 0, 1, 0});
         sampledImageTypeId = writer.NewId();
-        writer.Inst(spirv::kOpTypeSampledImage, {sampledImageTypeId, imageTypeId});
+        writer.Inst(spirv::OP_TYPE_SAMPLED_IMAGE, {sampledImageTypeId, imageTypeId});
       }
       id = sampledImageTypeId;
       break;
@@ -229,7 +229,7 @@ uint32_t SPIRVShaderBuilder::PointerTypeId(SLType type, uint32_t storageClass, s
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpTypePointer, {id, storageClass, valueType});
+  writer.Inst(spirv::OP_TYPE_POINTER, {id, storageClass, valueType});
   writer.Sink(saved);
   pointerTypeIds.emplace(key, id);
   return id;
@@ -244,7 +244,7 @@ uint32_t SPIRVShaderBuilder::PointerTypeIdFor(uint32_t pointeeType, uint32_t sto
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpTypePointer, {id, storageClass, pointeeType});
+  writer.Inst(spirv::OP_TYPE_POINTER, {id, storageClass, pointeeType});
   writer.Sink(saved);
   return id;
 }
@@ -278,7 +278,7 @@ uint32_t SPIRVShaderBuilder::ConstantId(const IRExpr& expr, std::string* error) 
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpConstant, {type, id, ConstantBits(expr)});
+  writer.Inst(spirv::OP_CONSTANT, {type, id, ConstantBits(expr)});
   writer.Sink(saved);
   constantIds.emplace(key, id);
   return id;
@@ -292,7 +292,7 @@ void SPIRVShaderBuilder::AddEntryPointInterface(uint32_t id) {
     if (wordCount == 0) {
       return;
     }
-    if (opcode == spirv::kOpEntryPoint) {
+    if (opcode == spirv::OP_ENTRY_POINT) {
       writer.mode.insert(writer.mode.begin() + static_cast<ptrdiff_t>(index + wordCount), id);
       writer.mode[index] = ((wordCount + 1) << 16) | opcode;
       return;
@@ -315,19 +315,19 @@ uint32_t SPIRVShaderBuilder::EnsureAttribute(const ProgramIR& program, const IRV
     return 0;
   }
   const auto typeId = TypeId(value.type, error);
-  const auto pointer = PointerTypeId(value.type, spirv::kStorageInput, error);
+  const auto pointer = PointerTypeId(value.type, spirv::STORAGE_INPUT, error);
   if (typeId == 0 || pointer == 0) {
     return 0;
   }
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto variableId = writer.NewId();
-  writer.Inst(spirv::kOpVariable, {pointer, variableId, spirv::kStorageInput});
+  writer.Inst(spirv::OP_VARIABLE, {pointer, variableId, spirv::STORAGE_INPUT});
   writer.Sink(&writer.ann);
-  writer.Inst(spirv::kOpDecorate, {variableId, spirv::kDecorationLocation, attribute->location});
+  writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_LOCATION, attribute->location});
   writer.Sink(&writer.func);
   const auto loadId = writer.NewId();
-  writer.Inst(spirv::kOpLoad, {typeId, loadId, variableId});
+  writer.Inst(spirv::OP_LOAD, {typeId, loadId, variableId});
   writer.Sink(saved);
   AddEntryPointInterface(variableId);
   return loadId;
@@ -351,7 +351,7 @@ uint32_t SPIRVShaderBuilder::EnsureVarying(const ProgramIR& program, const IRVal
     return 0;
   }
   const uint32_t storage =
-      stage == ShaderStage::Vertex ? spirv::kStorageOutput : spirv::kStorageInput;
+      stage == ShaderStage::Vertex ? spirv::STORAGE_OUTPUT : spirv::STORAGE_INPUT;
   const auto typeId = TypeId(value.type, error);
   const auto pointer = PointerTypeId(value.type, storage, error);
   if (typeId == 0 || pointer == 0) {
@@ -360,13 +360,13 @@ uint32_t SPIRVShaderBuilder::EnsureVarying(const ProgramIR& program, const IRVal
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto variableId = writer.NewId();
-  writer.Inst(spirv::kOpVariable, {pointer, variableId, storage});
+  writer.Inst(spirv::OP_VARIABLE, {pointer, variableId, storage});
   writer.Sink(&writer.ann);
-  writer.Inst(spirv::kOpDecorate, {variableId, spirv::kDecorationLocation, varying->location});
+  writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_LOCATION, varying->location});
   // A flat varying must say so in both stages: without the decoration SPIR-V interpolates the
   // value, while the GLSL, Metal and WGSL bodies all read the provoking vertex alone.
   if (varying->flat) {
-    writer.Inst(spirv::kOpDecorate, {variableId, spirv::kDecorationFlat});
+    writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_FLAT});
   }
   writer.Sink(saved);
   AddEntryPointInterface(variableId);
@@ -395,7 +395,7 @@ bool SPIRVShaderBuilder::StoreVarying(const ProgramIR& program, const LValue& ds
     return false;
   }
   writer.Sink(&writer.func);
-  writer.Inst(spirv::kOpStore, {variable, source});
+  writer.Inst(spirv::OP_STORE, {variable, source});
   return true;
 }
 
@@ -412,7 +412,7 @@ bool SPIRVShaderBuilder::LoadCallArgument(const ProgramIR& program, ValueID valu
     }
     writer.Sink(&writer.func);
     const auto loaded = writer.NewId();
-    writer.Inst(spirv::kOpLoad, {type, loaded, *id});
+    writer.Inst(spirv::OP_LOAD, {type, loaded, *id});
     *id = loaded;
   }
   return true;
@@ -435,7 +435,7 @@ uint32_t SPIRVShaderBuilder::EmitValueAsValue(const ProgramIR& program, ValueID 
     }
     writer.Sink(&writer.func);
     const auto loaded = writer.NewId();
-    writer.Inst(spirv::kOpLoad, {type, loaded, id});
+    writer.Inst(spirv::OP_LOAD, {type, loaded, id});
     return loaded;
   }
   return id;
@@ -461,18 +461,18 @@ uint32_t SPIRVShaderBuilder::EnsureSamplerVariable(const ProgramIR& program, con
     return 0;
   }
   const auto pointer =
-      PointerTypeId(SLType::Texture2DSampler, spirv::kStorageUniformConstant, error);
+      PointerTypeId(SLType::Texture2DSampler, spirv::STORAGE_UNIFORM_CONSTANT, error);
   if (pointer == 0) {
     return 0;
   }
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto variableId = writer.NewId();
-  writer.Inst(spirv::kOpVariable, {pointer, variableId, spirv::kStorageUniformConstant});
+  writer.Inst(spirv::OP_VARIABLE, {pointer, variableId, spirv::STORAGE_UNIFORM_CONSTANT});
   writer.Sink(&writer.ann);
-  writer.Inst(spirv::kOpDecorate,
-              {variableId, spirv::kDecorationDescriptorSet, SPIRVInterfaceLayout::SamplerSet()});
-  writer.Inst(spirv::kOpDecorate, {variableId, spirv::kDecorationBinding, binding});
+  writer.Inst(spirv::OP_DECORATE,
+              {variableId, spirv::DECORATION_DESCRIPTOR_SET, SPIRVInterfaceLayout::SamplerSet()});
+  writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_BINDING, binding});
   writer.Sink(saved);
   samplerVariables.emplace(value.id, variableId);
   return variableId;
@@ -508,7 +508,7 @@ uint32_t SPIRVShaderBuilder::LoadSampler(const ProgramIR& program, ValueID sampl
   // valid here.
   writer.Sink(&writer.func);
   const auto loadId = writer.NewId();
-  writer.Inst(spirv::kOpLoad, {sampledType, loadId, variableId});
+  writer.Inst(spirv::OP_LOAD, {sampledType, loadId, variableId});
   return loadId;
 }
 
@@ -530,10 +530,10 @@ uint32_t SPIRVShaderBuilder::ArrayTypeId(SLType elementType, uint32_t count, uin
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpTypeArray, {id, elementTypeId, lengthId});
+  writer.Inst(spirv::OP_TYPE_ARRAY, {id, elementTypeId, lengthId});
   if (decorateStride) {
     writer.Sink(&writer.ann);
-    writer.Inst(spirv::kOpDecorate, {id, spirv::kDecorationArrayStride, stride});
+    writer.Inst(spirv::OP_DECORATE, {id, spirv::DECORATION_ARRAY_STRIDE, stride});
   }
   writer.Sink(saved);
   return id;
@@ -545,7 +545,7 @@ uint32_t SPIRVShaderBuilder::FunctionParamTypeId(const OperatorParam& param, std
   // pointer for every plain value. The declared types must match the module's exports word for
   // word or the linker reports a type mismatch on the symbol.
   if (param.type == SLType::Texture2DSampler) {
-    return PointerTypeId(param.type, spirv::kStorageUniformConstant, error);
+    return PointerTypeId(param.type, spirv::STORAGE_UNIFORM_CONSTANT, error);
   }
   if (param.type == SLType::Texture2DRectSampler || param.type == SLType::TextureExternalSampler) {
     Fail(error, std::string("the Vulkan path declares every image as a 2D image, so an operator "
@@ -558,7 +558,7 @@ uint32_t SPIRVShaderBuilder::FunctionParamTypeId(const OperatorParam& param, std
   if (valueType == 0) {
     return 0;
   }
-  return PointerTypeIdFor(valueType, spirv::kStorageFunction, error);
+  return PointerTypeIdFor(valueType, spirv::STORAGE_FUNCTION, error);
 }
 
 void SPIRVShaderBuilder::EnsureLinkageCapability() {
@@ -567,8 +567,8 @@ void SPIRVShaderBuilder::EnsureLinkageCapability() {
   }
   linkageCapabilityAdded = true;
   // OpCapability Shader occupies the first two words; keep the capability before the memory model.
-  const uint32_t instruction = (2u << 16) | spirv::kOpCapability;
-  writer.pre.insert(writer.pre.begin() + 2, {instruction, spirv::kCapabilityLinkage});
+  const uint32_t instruction = (2u << 16) | spirv::OP_CAPABILITY;
+  writer.pre.insert(writer.pre.begin() + 2, {instruction, spirv::CAPABILITY_LINKAGE});
 }
 
 bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::string* error) {
@@ -630,33 +630,33 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
   uniformBlockTypeId = writer.NewId();
   std::vector<uint32_t> structOperands = {uniformBlockTypeId};
   structOperands.insert(structOperands.end(), memberTypes.begin(), memberTypes.end());
-  writer.Inst(spirv::kOpTypeStruct, structOperands);
+  writer.Inst(spirv::OP_TYPE_STRUCT, structOperands);
   uniformBlockPointerId = writer.NewId();
-  writer.Inst(spirv::kOpTypePointer,
-              {uniformBlockPointerId, spirv::kStorageUniform, uniformBlockTypeId});
+  writer.Inst(spirv::OP_TYPE_POINTER,
+              {uniformBlockPointerId, spirv::STORAGE_UNIFORM, uniformBlockTypeId});
   uniformBlockVariableId = writer.NewId();
-  writer.Inst(spirv::kOpVariable,
-              {uniformBlockPointerId, uniformBlockVariableId, spirv::kStorageUniform});
+  writer.Inst(spirv::OP_VARIABLE,
+              {uniformBlockPointerId, uniformBlockVariableId, spirv::STORAGE_UNIFORM});
 
   const uint32_t descriptorSet = SPIRVInterfaceLayout::UniformSet(stage);
   writer.Sink(&writer.ann);
-  writer.Inst(spirv::kOpDecorate, {uniformBlockTypeId, spirv::kDecorationBlock});
-  writer.Inst(spirv::kOpDecorate,
-              {uniformBlockVariableId, spirv::kDecorationDescriptorSet, descriptorSet});
-  writer.Inst(spirv::kOpDecorate,
-              {uniformBlockVariableId, spirv::kDecorationBinding, block->binding});
+  writer.Inst(spirv::OP_DECORATE, {uniformBlockTypeId, spirv::DECORATION_BLOCK});
+  writer.Inst(spirv::OP_DECORATE,
+              {uniformBlockVariableId, spirv::DECORATION_DESCRIPTOR_SET, descriptorSet});
+  writer.Inst(spirv::OP_DECORATE,
+              {uniformBlockVariableId, spirv::DECORATION_BINDING, block->binding});
   for (size_t index = 0; index < members.size(); ++index) {
     const auto& member = members[index];
     const uint32_t offset = member.uniform->offset;
-    writer.Inst(spirv::kOpMemberDecorate, {uniformBlockTypeId, static_cast<uint32_t>(index),
-                                           spirv::kDecorationOffset, offset});
+    writer.Inst(spirv::OP_MEMBER_DECORATE, {uniformBlockTypeId, static_cast<uint32_t>(index),
+                                            spirv::DECORATION_OFFSET, offset});
     if (member.uniform != nullptr &&
         (member.uniform->type == SLType::Float2x2 || member.uniform->type == SLType::Float3x3 ||
          member.uniform->type == SLType::Float4x4)) {
-      writer.Inst(spirv::kOpMemberDecorate, {uniformBlockTypeId, static_cast<uint32_t>(index),
-                                             spirv::kDecorationMatrixStride, 16});
-      writer.Inst(spirv::kOpMemberDecorate,
-                  {uniformBlockTypeId, static_cast<uint32_t>(index), spirv::kDecorationColMajor});
+      writer.Inst(spirv::OP_MEMBER_DECORATE, {uniformBlockTypeId, static_cast<uint32_t>(index),
+                                              spirv::DECORATION_MATRIX_STRIDE, 16});
+      writer.Inst(spirv::OP_MEMBER_DECORATE,
+                  {uniformBlockTypeId, static_cast<uint32_t>(index), spirv::DECORATION_COL_MAJOR});
     }
   }
   writer.Sink(saved);
@@ -674,7 +674,7 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
     return 0;
   }
   const auto typeId = TypeId(value.type, error);
-  const auto pointer = PointerTypeId(value.type, spirv::kStorageUniform, error);
+  const auto pointer = PointerTypeId(value.type, spirv::STORAGE_UNIFORM, error);
   if (typeId == 0 || pointer == 0) {
     return 0;
   }
@@ -693,9 +693,9 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, const IR
   const auto accessId = writer.NewId();
   std::vector<uint32_t> access = {pointer, accessId};
   access.insert(access.end(), indices.begin(), indices.end());
-  writer.Inst(spirv::kOpAccessChain, access);
+  writer.Inst(spirv::OP_ACCESS_CHAIN, access);
   const auto loadId = writer.NewId();
-  writer.Inst(spirv::kOpLoad, {typeId, loadId, accessId});
+  writer.Inst(spirv::OP_LOAD, {typeId, loadId, accessId});
   return loadId;
 }
 
@@ -734,20 +734,20 @@ bool SPIRVShaderBuilder::BeginForLoop(const ProgramIR& program, const IRStatemen
     return false;
   }
   writer.Sink(&writer.func);
-  writer.Inst(spirv::kOpStore, {counterVariable, initId});
+  writer.Inst(spirv::OP_STORE, {counterVariable, initId});
   const auto headerLabel = writer.NewId();
   const auto bodyLabel = writer.NewId();
   const auto continueLabel = writer.NewId();
   const auto exitLabel = writer.NewId();
-  writer.Inst(spirv::kOpBranch, {headerLabel});
-  writer.Inst(spirv::kOpLabel, {headerLabel});
+  writer.Inst(spirv::OP_BRANCH, {headerLabel});
+  writer.Inst(spirv::OP_LABEL, {headerLabel});
   const auto counter = writer.NewId();
-  writer.Inst(spirv::kOpLoad, {intType, counter, counterVariable});
+  writer.Inst(spirv::OP_LOAD, {intType, counter, counterVariable});
   const auto guard = writer.NewId();
-  writer.Inst(spirv::kOpSLessThanEqual, {boolType, guard, counter, boundId});
-  writer.Inst(spirv::kOpLoopMerge, {exitLabel, continueLabel, 0});
-  writer.Inst(spirv::kOpBranchConditional, {guard, bodyLabel, exitLabel});
-  writer.Inst(spirv::kOpLabel, {bodyLabel});
+  writer.Inst(spirv::OP_S_LESS_THAN_EQUAL, {boolType, guard, counter, boundId});
+  writer.Inst(spirv::OP_LOOP_MERGE, {exitLabel, continueLabel, 0});
+  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {guard, bodyLabel, exitLabel});
+  writer.Inst(spirv::OP_LABEL, {bodyLabel});
   loopStack.push_back({headerLabel, continueLabel, exitLabel, counterVariable, stepId});
   return true;
 }
@@ -763,15 +763,15 @@ bool SPIRVShaderBuilder::EndForLoop(std::string* error) {
   }
   // The increment belongs to its own continue block: a back edge that sits in the body does not
   // post-dominate a continue target that can still branch straight to the merge block.
-  writer.Inst(spirv::kOpBranch, {loop.continueLabel});
-  writer.Inst(spirv::kOpLabel, {loop.continueLabel});
+  writer.Inst(spirv::OP_BRANCH, {loop.continueLabel});
+  writer.Inst(spirv::OP_LABEL, {loop.continueLabel});
   const auto counter = writer.NewId();
-  writer.Inst(spirv::kOpLoad, {intType, counter, loop.counterVariable});
+  writer.Inst(spirv::OP_LOAD, {intType, counter, loop.counterVariable});
   const auto next = writer.NewId();
-  writer.Inst(spirv::kOpIAdd, {intType, next, counter, loop.stepId});
-  writer.Inst(spirv::kOpStore, {loop.counterVariable, next});
-  writer.Inst(spirv::kOpBranch, {loop.headerLabel});
-  writer.Inst(spirv::kOpLabel, {loop.exitLabel});
+  writer.Inst(spirv::OP_I_ADD, {intType, next, counter, loop.stepId});
+  writer.Inst(spirv::OP_STORE, {loop.counterVariable, next});
+  writer.Inst(spirv::OP_BRANCH, {loop.headerLabel});
+  writer.Inst(spirv::OP_LABEL, {loop.exitLabel});
   // The loop's blocks are closed: the ids they defined stop dominating anything after them, so
   // the cache drops them and a later read re-emits at its own position.
   for (const auto value : loopStack.back().emittedValues) {
@@ -791,8 +791,8 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
   const bool fragment = stage == ShaderStage::Fragment;
 
   writer.Sink(&writer.pre);
-  writer.Inst(spirv::kOpCapability, {spirv::kCapabilityShader});
-  writer.Inst(spirv::kOpMemoryModel, {0, 1});
+  writer.Inst(spirv::OP_CAPABILITY, {spirv::CAPABILITY_SHADER});
+  writer.Inst(spirv::OP_MEMORY_MODEL, {0, 1});
 
   mainId = writer.NewId();
   outputId = writer.NewId();
@@ -802,17 +802,17 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
   writer.Sink(&writer.mode);
   {
     auto operands = std::vector<uint32_t>{
-        fragment ? spirv::kExecutionModelFragment : spirv::kExecutionModelVertex, mainId};
+        fragment ? spirv::EXECUTION_MODEL_FRAGMENT : spirv::EXECUTION_MODEL_VERTEX, mainId};
     const auto name = spirv::NameWords("main");
     operands.insert(operands.end(), name.begin(), name.end());
     operands.push_back(outputId);
     if (fragment) {
       operands.push_back(fragCoordId);
     }
-    writer.Inst(spirv::kOpEntryPoint, operands);
+    writer.Inst(spirv::OP_ENTRY_POINT, operands);
   }
   if (fragment) {
-    writer.Inst(spirv::kOpExecutionMode, {mainId, spirv::kExecutionModeOriginUpperLeft});
+    writer.Inst(spirv::OP_EXECUTION_MODE, {mainId, spirv::EXECUTION_MODE_ORIGIN_UPPER_LEFT});
   }
 
   writer.Sink(&writer.debug);
@@ -820,22 +820,23 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
     auto operands = std::vector<uint32_t>{mainId};
     const auto name = spirv::NameWords("main");
     operands.insert(operands.end(), name.begin(), name.end());
-    writer.Inst(spirv::kOpName, operands);
+    writer.Inst(spirv::OP_NAME, operands);
   }
   {
     auto operands = std::vector<uint32_t>{outputId};
     const auto name = spirv::NameWords(fragment ? "outputColor" : "gl_Position");
     operands.insert(operands.end(), name.begin(), name.end());
-    writer.Inst(spirv::kOpName, operands);
+    writer.Inst(spirv::OP_NAME, operands);
   }
 
   writer.Sink(&writer.ann);
   if (fragment) {
-    writer.Inst(spirv::kOpDecorate, {outputId, spirv::kDecorationLocation, 0});
-    writer.Inst(spirv::kOpDecorate,
-                {fragCoordId, spirv::kDecorationBuiltIn, spirv::kBuiltInFragCoord});
+    writer.Inst(spirv::OP_DECORATE, {outputId, spirv::DECORATION_LOCATION, 0});
+    writer.Inst(spirv::OP_DECORATE,
+                {fragCoordId, spirv::DECORATION_BUILT_IN, spirv::BUILT_IN_FRAG_COORD});
   } else {
-    writer.Inst(spirv::kOpDecorate, {outputId, spirv::kDecorationBuiltIn, spirv::kBuiltInPosition});
+    writer.Inst(spirv::OP_DECORATE,
+                {outputId, spirv::DECORATION_BUILT_IN, spirv::BUILT_IN_POSITION});
   }
 
   writer.Sink(&writer.decl);
@@ -844,26 +845,26 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
   if (voidType == 0 || float4 == 0) {
     return false;
   }
-  const auto outputPointer = PointerTypeId(SLType::Float4, spirv::kStorageOutput, error);
+  const auto outputPointer = PointerTypeId(SLType::Float4, spirv::STORAGE_OUTPUT, error);
   if (outputPointer == 0) {
     return false;
   }
-  writer.Inst(spirv::kOpVariable, {outputPointer, outputId, spirv::kStorageOutput});
+  writer.Inst(spirv::OP_VARIABLE, {outputPointer, outputId, spirv::STORAGE_OUTPUT});
   if (fragment) {
-    const auto inputPointer = PointerTypeId(SLType::Float4, spirv::kStorageInput, error);
+    const auto inputPointer = PointerTypeId(SLType::Float4, spirv::STORAGE_INPUT, error);
     if (inputPointer == 0) {
       return false;
     }
-    writer.Inst(spirv::kOpVariable, {inputPointer, fragCoordId, spirv::kStorageInput});
+    writer.Inst(spirv::OP_VARIABLE, {inputPointer, fragCoordId, spirv::STORAGE_INPUT});
   }
   outputPointerId = outputId;
   const auto functionType = writer.NewId();
-  writer.Inst(spirv::kOpTypeFunction, {functionType, voidType});
+  writer.Inst(spirv::OP_TYPE_FUNCTION, {functionType, voidType});
 
   writer.Sink(&writer.func);
-  writer.Inst(spirv::kOpFunction, {voidType, mainId, 0, functionType});
+  writer.Inst(spirv::OP_FUNCTION, {voidType, mainId, 0, functionType});
   labelId = writer.NewId();
-  writer.Inst(spirv::kOpLabel, {labelId});
+  writer.Inst(spirv::OP_LABEL, {labelId});
   begun = true;
   return true;
 }
@@ -879,13 +880,13 @@ bool SPIRVShaderBuilder::DeclareLocals(const ProgramIR& program, std::string* er
         value.stage != stage || valueIds.find(value.id) != valueIds.end()) {
       continue;
     }
-    const auto pointer = PointerTypeId(value.type, spirv::kStorageFunction, error);
+    const auto pointer = PointerTypeId(value.type, spirv::STORAGE_FUNCTION, error);
     if (pointer == 0) {
       return false;
     }
     const auto variableId = writer.NewId();
     entryVariables.push_back(
-        {(4u << 16) | spirv::kOpVariable, pointer, variableId, spirv::kStorageFunction});
+        {(4u << 16) | spirv::OP_VARIABLE, pointer, variableId, spirv::STORAGE_FUNCTION});
     valueIds[value.id] = variableId;
   }
   return true;
@@ -908,7 +909,7 @@ bool SPIRVShaderBuilder::Assign(const ProgramIR& program, const LValue& dst, Val
     return false;
   }
   writer.Sink(&writer.func);
-  writer.Inst(spirv::kOpStore, {target, source});
+  writer.Inst(spirv::OP_STORE, {target, source});
   return true;
 }
 
@@ -933,7 +934,7 @@ bool SPIRVShaderBuilder::AssignSwizzled(const ProgramIR& program, const LValue& 
   }
   writer.Sink(&writer.func);
   const auto loaded = writer.NewId();
-  writer.Inst(spirv::kOpLoad, {baseType, loaded, target});
+  writer.Inst(spirv::OP_LOAD, {baseType, loaded, target});
   uint32_t composite = loaded;
   for (size_t index = 0; index < dst.swizzle.count; ++index) {
     const auto componentIndex = dst.swizzle.components[index];
@@ -944,15 +945,15 @@ bool SPIRVShaderBuilder::AssignSwizzled(const ProgramIR& program, const LValue& 
         return false;
       }
       component = writer.NewId();
-      writer.Inst(spirv::kOpCompositeExtract,
+      writer.Inst(spirv::OP_COMPOSITE_EXTRACT,
                   {floatType, component, source, static_cast<uint32_t>(index)});
     }
     const auto updated = writer.NewId();
-    writer.Inst(spirv::kOpCompositeInsert,
+    writer.Inst(spirv::OP_COMPOSITE_INSERT,
                 {baseType, updated, component, composite, componentIndex});
     composite = updated;
   }
-  writer.Inst(spirv::kOpStore, {target, composite});
+  writer.Inst(spirv::OP_STORE, {target, composite});
   return true;
 }
 
@@ -984,25 +985,25 @@ bool SPIRVShaderBuilder::EmitDiscard(const ProgramIR& program, ValueID condition
   uint32_t allChannelsClear = 0;
   for (size_t component = 0; component < 3; ++component) {
     const auto channel = writer.NewId();
-    writer.Inst(spirv::kOpCompositeExtract,
+    writer.Inst(spirv::OP_COMPOSITE_EXTRACT,
                 {floatType, channel, coverage, static_cast<uint32_t>(component)});
     const auto clear = writer.NewId();
-    writer.Inst(spirv::kOpFOrdLessThanEqual, {boolType, clear, channel, zero});
+    writer.Inst(spirv::OP_F_ORD_LESS_THAN_EQUAL, {boolType, clear, channel, zero});
     if (allChannelsClear == 0) {
       allChannelsClear = clear;
       continue;
     }
     const auto combined = writer.NewId();
-    writer.Inst(spirv::kOpLogicalAnd, {boolType, combined, allChannelsClear, clear});
+    writer.Inst(spirv::OP_LOGICAL_AND, {boolType, combined, allChannelsClear, clear});
     allChannelsClear = combined;
   }
   const auto killLabel = writer.NewId();
   const auto mergeLabel = writer.NewId();
-  writer.Inst(spirv::kOpSelectionMerge, {mergeLabel, 0});
-  writer.Inst(spirv::kOpBranchConditional, {allChannelsClear, killLabel, mergeLabel});
-  writer.Inst(spirv::kOpLabel, {killLabel});
-  writer.Inst(spirv::kOpKill);
-  writer.Inst(spirv::kOpLabel, {mergeLabel});
+  writer.Inst(spirv::OP_SELECTION_MERGE, {mergeLabel, 0});
+  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {allChannelsClear, killLabel, mergeLabel});
+  writer.Inst(spirv::OP_LABEL, {killLabel});
+  writer.Inst(spirv::OP_KILL);
+  writer.Inst(spirv::OP_LABEL, {mergeLabel});
   return true;
 }
 
@@ -1021,7 +1022,7 @@ bool SPIRVShaderBuilder::EmitTest(const ProgramIR& program, const IRStatement& s
     }
     leftId = EmitValueAsValue(program, left, error);
     rightId = FloatConstantId(0.0f, error);
-    opcode = spirv::kOpFOrdGreaterThan;
+    opcode = spirv::OP_F_ORD_GREATER_THAN;
   } else {
     const auto right = statement.condRight;
     if (right == INVALID_VALUE_ID || right >= program.values.size()) {
@@ -1032,13 +1033,13 @@ bool SPIRVShaderBuilder::EmitTest(const ProgramIR& program, const IRStatement& s
     rightId = EmitValueAsValue(program, right, error);
     switch (statement.condOp) {
       case IRConditionOp::Equal:
-        opcode = integer ? spirv::kOpIEqual : spirv::kOpFOrdEqual;
+        opcode = integer ? spirv::OP_I_EQUAL : spirv::OP_F_ORD_EQUAL;
         break;
       case IRConditionOp::NotEqual:
-        opcode = integer ? spirv::kOpINotEqual : spirv::kOpFUnordNotEqual;
+        opcode = integer ? spirv::OP_I_NOT_EQUAL : spirv::OP_F_UNORD_NOT_EQUAL;
         break;
       case IRConditionOp::LessEqual:
-        opcode = integer ? spirv::kOpSLessThanEqual : spirv::kOpFOrdLessThanEqual;
+        opcode = integer ? spirv::OP_S_LESS_THAN_EQUAL : spirv::OP_F_ORD_LESS_THAN_EQUAL;
         break;
       case IRConditionOp::GreaterThanZero:
         break;
@@ -1069,11 +1070,11 @@ bool SPIRVShaderBuilder::EmitDiscardWhen(const ProgramIR& program, const IRState
   writer.Sink(&writer.func);
   const auto killLabel = writer.NewId();
   const auto mergeLabel = writer.NewId();
-  writer.Inst(spirv::kOpSelectionMerge, {mergeLabel, 0});
-  writer.Inst(spirv::kOpBranchConditional, {kill, killLabel, mergeLabel});
-  writer.Inst(spirv::kOpLabel, {killLabel});
-  writer.Inst(spirv::kOpKill);
-  writer.Inst(spirv::kOpLabel, {mergeLabel});
+  writer.Inst(spirv::OP_SELECTION_MERGE, {mergeLabel, 0});
+  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {kill, killLabel, mergeLabel});
+  writer.Inst(spirv::OP_LABEL, {killLabel});
+  writer.Inst(spirv::OP_KILL);
+  writer.Inst(spirv::OP_LABEL, {mergeLabel});
   return true;
 }
 
@@ -1091,9 +1092,9 @@ bool SPIRVShaderBuilder::BeginIf(const ProgramIR& program, const IRStatement& st
   const auto mergeLabel = writer.NewId();
   // A structured selection: the merge block is named ahead of the branch, and the false edge goes
   // straight to it, which is the path a skipped body takes.
-  writer.Inst(spirv::kOpSelectionMerge, {mergeLabel, 0});
-  writer.Inst(spirv::kOpBranchConditional, {test, bodyLabel, mergeLabel});
-  writer.Inst(spirv::kOpLabel, {bodyLabel});
+  writer.Inst(spirv::OP_SELECTION_MERGE, {mergeLabel, 0});
+  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {test, bodyLabel, mergeLabel});
+  writer.Inst(spirv::OP_LABEL, {bodyLabel});
   branchStack.push_back({mergeLabel});
   return true;
 }
@@ -1106,8 +1107,8 @@ bool SPIRVShaderBuilder::EndIf(std::string* error) {
     return Fail(error, "a branch end has no matching begin");
   }
   writer.Sink(&writer.func);
-  writer.Inst(spirv::kOpBranch, {branchStack.back().mergeLabel});
-  writer.Inst(spirv::kOpLabel, {branchStack.back().mergeLabel});
+  writer.Inst(spirv::OP_BRANCH, {branchStack.back().mergeLabel});
+  writer.Inst(spirv::OP_LABEL, {branchStack.back().mergeLabel});
   // The body's blocks are closed: the ids they defined do not dominate the merge block, so the
   // cache drops them and a later read re-emits at its own position.
   for (const auto value : branchStack.back().emittedValues) {
@@ -1135,8 +1136,8 @@ bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const IRStateme
   // merge of its own. The false edge continues into a fresh block, because a block ends in exactly
   // one terminator and the statements after the break still have to emit.
   const auto nextLabel = writer.NewId();
-  writer.Inst(spirv::kOpBranchConditional, {leave, loop.exitLabel, nextLabel});
-  writer.Inst(spirv::kOpLabel, {nextLabel});
+  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {leave, loop.exitLabel, nextLabel});
+  writer.Inst(spirv::OP_LABEL, {nextLabel});
   return true;
 }
 
@@ -1169,7 +1170,7 @@ uint32_t SPIRVShaderBuilder::SplatScalar(uint32_t scalar, SLType type, std::stri
   for (size_t index = 0; index < components; ++index) {
     operands.push_back(scalar);
   }
-  writer.Inst(spirv::kOpCompositeConstruct, operands);
+  writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, operands);
   return id;
 }
 
@@ -1206,10 +1207,11 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(SLType resultType, IRBinaryOp compa
   // SPIR-V routes would disagree on the pixels.
   writer.Sink(&writer.func);
   const auto comparison = writer.NewId();
-  writer.Inst(comparisonOp == IRBinaryOp::Min ? spirv::kOpFOrdLessThan : spirv::kOpFOrdGreaterThan,
-              {conditionType, comparison, right, left});
+  writer.Inst(
+      comparisonOp == IRBinaryOp::Min ? spirv::OP_F_ORD_LESS_THAN : spirv::OP_F_ORD_GREATER_THAN,
+      {conditionType, comparison, right, left});
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpSelect, {type, id, comparison, right, left});
+  writer.Inst(spirv::OP_SELECT, {type, id, comparison, right, left});
   return id;
 }
 
@@ -1227,10 +1229,10 @@ uint32_t SPIRVShaderBuilder::EmitIntMinMax(IRBinaryOp comparisonOp, uint32_t lef
   // so min(a, b) yields b when b < a and a otherwise.
   writer.Sink(&writer.func);
   const auto comparison = writer.NewId();
-  writer.Inst(comparisonOp == IRBinaryOp::Min ? spirv::kOpSLessThan : spirv::kOpSGreaterThan,
+  writer.Inst(comparisonOp == IRBinaryOp::Min ? spirv::OP_S_LESS_THAN : spirv::OP_S_GREATER_THAN,
               {conditionType, comparison, right, left});
   const auto id = writer.NewId();
-  writer.Inst(spirv::kOpSelect, {type, id, comparison, right, left});
+  writer.Inst(spirv::OP_SELECT, {type, id, comparison, right, left});
   return id;
 }
 
@@ -1261,9 +1263,9 @@ struct SPIRVPayloadEmitter {
     }
     uint16_t opcode = 0;
     if (sourceType == SLType::Int && expr.type == SLType::Float) {
-      opcode = spirv::kOpConvertSToF;
+      opcode = spirv::OP_CONVERT_S_TO_F;
     } else if (sourceType == SLType::Float && expr.type == SLType::Int) {
-      opcode = spirv::kOpConvertFToS;
+      opcode = spirv::OP_CONVERT_F_TO_S;
     }
     if (opcode == 0) {
       Fail(error, "the conversion is not supported by the SPIR-V builder yet");
@@ -1295,7 +1297,7 @@ struct SPIRVPayloadEmitter {
     }
     const auto memberId = self->IntConstantId(static_cast<int32_t>(member->second), error);
     const auto elementType = self->TypeId(expr.type, error);
-    const auto elementPointer = self->PointerTypeId(expr.type, spirv::kStorageUniform, error);
+    const auto elementPointer = self->PointerTypeId(expr.type, spirv::STORAGE_UNIFORM, error);
     if (memberId == 0 || elementType == 0 || elementPointer == 0) {
       return 0;
     }
@@ -1307,10 +1309,10 @@ struct SPIRVPayloadEmitter {
     }
     self->writer.Sink(&self->writer.func);
     const auto accessId = self->writer.NewId();
-    self->writer.Inst(spirv::kOpAccessChain,
+    self->writer.Inst(spirv::OP_ACCESS_CHAIN,
                       {elementPointer, accessId, self->uniformBlockVariableId, memberId, indexId});
     const auto loadId = self->writer.NewId();
-    self->writer.Inst(spirv::kOpLoad, {elementType, loadId, accessId});
+    self->writer.Inst(spirv::OP_LOAD, {elementType, loadId, accessId});
     return loadId;
   }
 
@@ -1325,7 +1327,7 @@ struct SPIRVPayloadEmitter {
     }
     self->writer.Sink(&self->writer.func);
     const auto id = self->writer.NewId();
-    self->writer.Inst(spirv::kOpLoad, {type, id, self->fragCoordId});
+    self->writer.Inst(spirv::OP_LOAD, {type, id, self->fragCoordId});
     return id;
   }
 
@@ -1348,7 +1350,7 @@ struct SPIRVPayloadEmitter {
       }
       self->writer.Sink(&self->writer.func);
       const auto loaded = self->writer.NewId();
-      self->writer.Inst(spirv::kOpLoad, {coordinateType, loaded, coordinate});
+      self->writer.Inst(spirv::OP_LOAD, {coordinateType, loaded, coordinate});
       coordinate = loaded;
     }
     const auto type = self->TypeId(expr.type, error);
@@ -1357,7 +1359,7 @@ struct SPIRVPayloadEmitter {
     }
     self->writer.Sink(&self->writer.func);
     const auto id = self->writer.NewId();
-    self->writer.Inst(spirv::kOpImageSampleImplicitLod, {type, id, sampledImage, coordinate});
+    self->writer.Inst(spirv::OP_IMAGE_SAMPLE_IMPLICIT_LOD, {type, id, sampledImage, coordinate});
     return id;
   }
 
@@ -1425,13 +1427,13 @@ struct SPIRVPayloadEmitter {
         for (size_t row = 0; row < dimension; ++row) {
           columnOperands.push_back(args[column * dimension + row]);
         }
-        self->writer.Inst(spirv::kOpCompositeConstruct, columnOperands);
+        self->writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, columnOperands);
         columns.push_back(columnId);
       }
       const auto matrixId = self->writer.NewId();
       std::vector<uint32_t> matrixOperands = {type, matrixId};
       matrixOperands.insert(matrixOperands.end(), columns.begin(), columns.end());
-      self->writer.Inst(spirv::kOpCompositeConstruct, matrixOperands);
+      self->writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, matrixOperands);
       return matrixId;
     }
     const auto width = SLTypeComponentCount(expr.type);
@@ -1444,7 +1446,7 @@ struct SPIRVPayloadEmitter {
     const auto id = self->writer.NewId();
     std::vector<uint32_t> operands = {type, id};
     operands.insert(operands.end(), args.begin(), args.end());
-    self->writer.Inst(spirv::kOpCompositeConstruct, operands);
+    self->writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, operands);
     return id;
   }
 
@@ -1477,11 +1479,11 @@ struct SPIRVPayloadEmitter {
         Fail(error, "a scalar swizzle must select one component");
         return 0;
       }
-      self->writer.Inst(spirv::kOpCompositeExtract, {type, id, source, indices[0]});
+      self->writer.Inst(spirv::OP_COMPOSITE_EXTRACT, {type, id, source, indices[0]});
     } else {
       std::vector<uint32_t> operands = {type, id, source, source};
       operands.insert(operands.end(), indices.begin(), indices.end());
-      self->writer.Inst(spirv::kOpVectorShuffle, operands);
+      self->writer.Inst(spirv::OP_VECTOR_SHUFFLE, operands);
     }
     return id;
   }
@@ -1520,26 +1522,26 @@ struct SPIRVPayloadEmitter {
     if (leftType == SLType::Int && rightType == SLType::Int && expr.type == SLType::Int) {
       switch (data.op) {
         case IRBinaryOp::Add:
-          opcode = spirv::kOpIAdd;
+          opcode = spirv::OP_I_ADD;
           break;
         case IRBinaryOp::Sub:
-          opcode = spirv::kOpISub;
+          opcode = spirv::OP_I_SUB;
           break;
         case IRBinaryOp::Mul:
-          opcode = spirv::kOpIMul;
+          opcode = spirv::OP_I_MUL;
           break;
         case IRBinaryOp::Div:
-          opcode = spirv::kOpSDiv;
+          opcode = spirv::OP_S_DIV;
           break;
         default:
           break;
       }
     } else if (data.op == IRBinaryOp::Mul && IsFloatVectorType(leftType) &&
                rightType == SLType::Float) {
-      opcode = spirv::kOpVectorTimesScalar;
+      opcode = spirv::OP_VECTOR_TIMES_SCALAR;
     } else if (data.op == IRBinaryOp::Mul && leftType == SLType::Float &&
                IsFloatVectorType(rightType)) {
-      opcode = spirv::kOpVectorTimesScalar;
+      opcode = spirv::OP_VECTOR_TIMES_SCALAR;
       vectorOperand = right;
       scalarOperand = left;
     } else if (MatrixDimension(leftType) != 0 && MatrixDimension(rightType) != 0) {
@@ -1552,13 +1554,13 @@ struct SPIRVPayloadEmitter {
       }
       switch (data.op) {
         case IRBinaryOp::Add:
-          opcode = spirv::kOpFAdd;
+          opcode = spirv::OP_F_ADD;
           break;
         case IRBinaryOp::Sub:
-          opcode = spirv::kOpFSub;
+          opcode = spirv::OP_F_SUB;
           break;
         case IRBinaryOp::Mul:
-          opcode = spirv::kOpMatrixTimesMatrix;
+          opcode = spirv::OP_MATRIX_TIMES_MATRIX;
           break;
         default:
           Fail(error, "a matrix division is not supported");
@@ -1566,12 +1568,12 @@ struct SPIRVPayloadEmitter {
       }
     } else if (MatrixDimension(leftType) != 0 && data.op == IRBinaryOp::Mul &&
                rightType == SLType::Float) {
-      opcode = spirv::kOpMatrixTimesScalar;
+      opcode = spirv::OP_MATRIX_TIMES_SCALAR;
     } else if (data.op == IRBinaryOp::Mul && leftType == SLType::Float &&
                MatrixDimension(rightType) != 0) {
       // scalar * matrix: SPIR-V spells the product matrix times scalar, so the operands swap. The
       // IR allows the form the text languages print, so the builder lowers it instead of failing.
-      opcode = spirv::kOpMatrixTimesScalar;
+      opcode = spirv::OP_MATRIX_TIMES_SCALAR;
       leftOperand = right;
       rightOperand = left;
     } else if (MatrixDimension(leftType) != 0 && IsFloatVectorType(rightType)) {
@@ -1584,7 +1586,7 @@ struct SPIRVPayloadEmitter {
         Fail(error, "a matrix times a vector needs matching dimensions");
         return 0;
       }
-      opcode = spirv::kOpMatrixTimesVector;
+      opcode = spirv::OP_MATRIX_TIMES_VECTOR;
     } else if (IsFloatVectorType(leftType) && MatrixDimension(rightType) != 0) {
       if (data.op != IRBinaryOp::Mul) {
         Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
@@ -1594,7 +1596,7 @@ struct SPIRVPayloadEmitter {
         Fail(error, "a vector times a matrix needs matching dimensions");
         return 0;
       }
-      opcode = spirv::kOpVectorTimesMatrix;
+      opcode = spirv::OP_VECTOR_TIMES_MATRIX;
     } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
       if (leftType != rightType) {
         if (expr.type == leftType && rightType == SLType::Float) {
@@ -1614,16 +1616,16 @@ struct SPIRVPayloadEmitter {
       }
       switch (data.op) {
         case IRBinaryOp::Add:
-          opcode = spirv::kOpFAdd;
+          opcode = spirv::OP_F_ADD;
           break;
         case IRBinaryOp::Sub:
-          opcode = spirv::kOpFSub;
+          opcode = spirv::OP_F_SUB;
           break;
         case IRBinaryOp::Mul:
-          opcode = spirv::kOpFMul;
+          opcode = spirv::OP_F_MUL;
           break;
         case IRBinaryOp::Div:
-          opcode = spirv::kOpFDiv;
+          opcode = spirv::OP_F_DIV;
           break;
         default:
           break;
@@ -1635,7 +1637,7 @@ struct SPIRVPayloadEmitter {
     }
     self->writer.Sink(&self->writer.func);
     const auto id = self->writer.NewId();
-    if (opcode == spirv::kOpVectorTimesScalar) {
+    if (opcode == spirv::OP_VECTOR_TIMES_SCALAR) {
       self->writer.Inst(opcode, {type, id, vectorOperand, scalarOperand});
     } else {
       self->writer.Inst(opcode, {type, id, leftOperand, rightOperand});
@@ -1692,7 +1694,7 @@ bool SPIRVShaderBuilder::EmitValue(const ProgramIR& program, ValueID value, uint
     }
     writer.Sink(&writer.func);
     const auto id = writer.NewId();
-    writer.Inst(spirv::kOpLoad, {typeId, id, variable});
+    writer.Inst(spirv::OP_LOAD, {typeId, id, variable});
     CacheValueId(program, value, id);
     *resultId = id;
     return true;
@@ -1769,7 +1771,7 @@ bool SPIRVShaderBuilder::StoreOutput(const ProgramIR& program, ValueID dst, Valu
     }
   }
   writer.Sink(&writer.func);
-  writer.Inst(spirv::kOpStore, {target, source});
+  writer.Inst(spirv::OP_STORE, {target, source});
   return true;
 }
 
@@ -1815,7 +1817,7 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
   std::vector<uint32_t> functionTypeOperands = {imported.functionType, imported.returnTypeId};
   functionTypeOperands.insert(functionTypeOperands.end(), imported.paramTypeIds.begin(),
                               imported.paramTypeIds.end());
-  writer.Inst(spirv::kOpTypeFunction, functionTypeOperands);
+  writer.Inst(spirv::OP_TYPE_FUNCTION, functionTypeOperands);
   imported.id = writer.NewId();
   writer.Sink(saved);
   importedFunctions.push_back(std::move(imported));
@@ -1863,15 +1865,15 @@ uint32_t SPIRVShaderBuilder::EmitFunctionCall(ValueID result, SLType returnType,
     // block at Finish instead of here: inserting it per call shifted the whole function body
     // once per parameter.
     const auto variableId = writer.NewId();
-    entryVariables.push_back({(4u << 16) | spirv::kOpVariable, imported->paramTypeIds[index],
-                              variableId, spirv::kStorageFunction});
-    writer.Inst(spirv::kOpStore, {variableId, args[index]});
+    entryVariables.push_back({(4u << 16) | spirv::OP_VARIABLE, imported->paramTypeIds[index],
+                              variableId, spirv::STORAGE_FUNCTION});
+    writer.Inst(spirv::OP_STORE, {variableId, args[index]});
     callArgs.push_back(variableId);
   }
   const auto resultId = writer.NewId();
   std::vector<uint32_t> operands = {typeId, resultId, functionId};
   operands.insert(operands.end(), callArgs.begin(), callArgs.end());
-  writer.Inst(spirv::kOpFunctionCall, operands);
+  writer.Inst(spirv::OP_FUNCTION_CALL, operands);
   valueIds[result] = resultId;
   return resultId;
 }
@@ -1892,8 +1894,8 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
     return {};
   }
   writer.Sink(&writer.func);
-  writer.Inst(spirv::kOpReturn, {});
-  writer.Inst(spirv::kOpFunctionEnd, {});
+  writer.Inst(spirv::OP_RETURN, {});
+  writer.Inst(spirv::OP_FUNCTION_END, {});
   auto mainFunction = std::move(writer.func);
   writer.func.clear();
   // A local no instruction names is storage the module does not need. The scan marks every word
@@ -1919,7 +1921,7 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
       if (wordCount == 0) {
         break;
       }
-      if ((instruction & 0xFFFFu) == spirv::kOpLabel) {
+      if ((instruction & 0xFFFFu) == spirv::OP_LABEL) {
         std::vector<uint32_t> block = {};
         for (auto variable = entryVariables.rbegin(); variable != entryVariables.rend();
              ++variable) {
@@ -1935,19 +1937,19 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
 
   for (const auto& imported : importedFunctions) {
     writer.Sink(&writer.ann);
-    std::vector<uint32_t> decoration = {imported.id, spirv::kDecorationLinkageAttributes};
+    std::vector<uint32_t> decoration = {imported.id, spirv::DECORATION_LINKAGE_ATTRIBUTES};
     const auto name = spirv::NameWords(imported.symbol.c_str());
     decoration.insert(decoration.end(), name.begin(), name.end());
-    decoration.push_back(spirv::kLinkageTypeImport);
-    writer.Inst(spirv::kOpDecorate, decoration);
+    decoration.push_back(spirv::LINKAGE_TYPE_IMPORT);
+    writer.Inst(spirv::OP_DECORATE, decoration);
 
     writer.Sink(&writer.func);
-    writer.Inst(spirv::kOpFunction, {imported.returnTypeId, imported.id, 0, imported.functionType});
+    writer.Inst(spirv::OP_FUNCTION, {imported.returnTypeId, imported.id, 0, imported.functionType});
     for (const auto paramType : imported.paramTypeIds) {
       const auto parameterId = writer.NewId();
-      writer.Inst(spirv::kOpFunctionParameter, {paramType, parameterId});
+      writer.Inst(spirv::OP_FUNCTION_PARAMETER, {paramType, parameterId});
     }
-    writer.Inst(spirv::kOpFunctionEnd, {});
+    writer.Inst(spirv::OP_FUNCTION_END, {});
   }
   writer.func.insert(writer.func.end(), mainFunction.begin(), mainFunction.end());
 

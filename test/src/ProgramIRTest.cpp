@@ -1638,15 +1638,15 @@ TEST(ProgramIRTest, StopsWritingAfterAFailure) {
 }
 
 TEST(ProgramIRTest, DescribesEverySLType) {
-  for (size_t index = 0; index < kSLTypeCount; ++index) {
-    const auto& info = kSLTypeInfos[index];
+  for (size_t index = 0; index < SL_TYPE_COUNT; ++index) {
+    const auto& info = SL_TYPE_INFOS[index];
     EXPECT_EQ(info.type, static_cast<SLType>(index));
     EXPECT_EQ(&SLTypeInfoOf(info.type), &info);
     EXPECT_EQ(SLTypeComponentCount(info.type), info.components);
   }
   // A body spells every numeric type, half included, once the precision prefix carries the
   // narrowing on GLSL; the shells spell every type but void.
-  for (const auto& info : kSLTypeInfos) {
+  for (const auto& info : SL_TYPE_INFOS) {
     const bool numeric = info.family != TypeFamily::None;
     EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric)
         << static_cast<int>(info.type);

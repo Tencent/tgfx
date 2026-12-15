@@ -95,7 +95,7 @@ fragment float4 main0(VertexOut in [[stage_in]]) {
 }
 )";
 
-static const uint32_t kInstancedGridVertexSpirv[] = {
+static const uint32_t INSTANCED_GRID_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000033, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x000a000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000b, 0x0000000d, 0x00000026,
@@ -132,7 +132,7 @@ static const uint32_t kInstancedGridVertexSpirv[] = {
     0x0003003e, 0x0000002e, 0x00000031, 0x000100fd, 0x00010038,
 };
 
-static const uint32_t kInstancedGridFragmentSpirv[] = {
+static const uint32_t INSTANCED_GRID_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0007000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000b, 0x00030010,
@@ -224,20 +224,20 @@ float4 main(PSIn input) : SV_Target {
 }
 )";
 
-static const NativeShaderStage kVertexSource = {
+static const NativeShaderStage VERTEX_SOURCE = {
     VERTEX_SHADER,
     MSL_VERTEX_SHADER,
-    kInstancedGridVertexSpirv,
-    sizeof(kInstancedGridVertexSpirv) / sizeof(uint32_t),
+    INSTANCED_GRID_VERTEX_SPIRV,
+    sizeof(INSTANCED_GRID_VERTEX_SPIRV) / sizeof(uint32_t),
     WGSL_VERTEX_SHADER,
     HLSL_VERTEX_SHADER,
     {{"Args", 0}}};
 
-static const NativeShaderStage kFragmentSource = {
+static const NativeShaderStage FRAGMENT_SOURCE = {
     FRAGMENT_SHADER,
     MSL_FRAGMENT_SHADER,
-    kInstancedGridFragmentSpirv,
-    sizeof(kInstancedGridFragmentSpirv) / sizeof(uint32_t),
+    INSTANCED_GRID_FRAGMENT_SPIRV,
+    sizeof(INSTANCED_GRID_FRAGMENT_SPIRV) / sizeof(uint32_t),
     WGSL_FRAGMENT_SHADER,
     HLSL_FRAGMENT_SHADER,
     {}};
@@ -276,7 +276,7 @@ InstancedGridRenderPass::InstancedGridRenderPass(uint32_t rows, uint32_t columns
 std::shared_ptr<RenderPipeline> InstancedGridRenderPass::createPipeline(GPU* gpu) const {
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
-  if (!CreateNativeShaderModules(gpu, kVertexSource, kFragmentSource, &vertexShader,
+  if (!CreateNativeShaderModules(gpu, VERTEX_SOURCE, FRAGMENT_SOURCE, &vertexShader,
                                  &fragmentShader)) {
     return nullptr;
   }

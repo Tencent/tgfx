@@ -117,8 +117,8 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
       if (!notes.empty()) {
         fragmentBody = notes + fragmentBody;
       }
-      static const DumpIdentity kNoIdentity = {};
-      const DumpIdentity& identity = dumpIdentity != nullptr ? *dumpIdentity : kNoIdentity;
+      static const DumpIdentity NO_IDENTITY = {};
+      const DumpIdentity& identity = dumpIdentity != nullptr ? *dumpIdentity : NO_IDENTITY;
       ShaderDump::DumpShader(identity, "vulkan", ShaderStage::Vertex, "glsl", vertexBody.data(),
                              vertexBody.size(), true);
       ShaderDump::DumpShader(identity, "vulkan", ShaderStage::Fragment, "glsl", fragmentBody.data(),

@@ -134,6 +134,13 @@ if [ ${#files[@]} -eq 0 ]; then
   exit 1
 fi
 
+# The comparison files live in a private directory: a fixed /tmp name is shared with every other
+# user and every concurrent run, and a symlink planted there would make the `git show` redirect
+# truncate someone else's file. The trap removes the directory on every exit path, including
+# Ctrl-C.
+CODEFORMAT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/codeformat.XXXXXX")
+trap 'rm -rf "$CODEFORMAT_TMP"' EXIT
+
 # Counts the formatting hunks clang-format would change in one source text. $1 is the text to read
 # and $2 the name clang-format must assume for it: a base version lands in a temporary file whose
 # own name carries no language, so without $2 the base would be measured as a language clang-format
@@ -150,14 +157,14 @@ if [ -n "$CHANGED_BASE" ]; then
   # violation it ever carried is blamed on the rename.
   # git diff -M reports a rename as "R<score><TAB>old<TAB>new"; the lookup below greps that list
   # rather than a bash associative array, which bash 3.2 on macOS does not have.
-  git diff --name-status -M "$MERGE_BASE" HEAD | grep '^R' >/tmp/codeformat-renames || true
+  git diff --name-status -M "$MERGE_BASE" HEAD | grep '^R' >"$CODEFORMAT_TMP/renames" || true
   added=()
   for file in "${files[@]}"; do
     current=$(count_hunks "$file" "$file")
-    base_path=$(awk -F'\t' -v new="$file" '$3 == new { print $2; exit }' /tmp/codeformat-renames)
+    base_path=$(awk -F'\t' -v new="$file" '$3 == new { print $2; exit }' "$CODEFORMAT_TMP/renames")
     [ -n "$base_path" ] || base_path="$file"
-    if git show "$MERGE_BASE:$base_path" >/tmp/codeformat-base 2>/dev/null; then
-      base=$(count_hunks /tmp/codeformat-base "$file")
+    if git show "$MERGE_BASE:$base_path" >"$CODEFORMAT_TMP/base" 2>/dev/null; then
+      base=$(count_hunks "$CODEFORMAT_TMP/base" "$file")
     else
       base=0  # a new file has no reference, so every hunk in it is this work's
     fi
@@ -166,7 +173,6 @@ if [ -n "$CHANGED_BASE" ]; then
       "$CLANG_FORMAT" "$file" | diff "$file" - | head -n 20
     fi
   done
-  rm -f /tmp/codeformat-base /tmp/codeformat-renames
   if [ ${#added[@]} -eq 0 ]; then
     echo "----Complete the code format check-----"
     exit 0

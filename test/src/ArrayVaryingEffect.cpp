@@ -99,7 +99,7 @@ fragment float4 main0(VertexOut in [[stage_in]]) {
 }
 )";
 
-static const uint32_t kArrayVaryingVertexSpirv[] = {
+static const uint32_t ARRAY_VARYING_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000026, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0009000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000012, 0x0000001e,
@@ -131,7 +131,7 @@ static const uint32_t kArrayVaryingVertexSpirv[] = {
     0x0003003e, 0x00000023, 0x00000022, 0x0003003e, 0x00000024, 0x00000025, 0x000100fd, 0x00010038,
 };
 
-static const uint32_t kArrayVaryingFragmentSpirv[] = {
+static const uint32_t ARRAY_VARYING_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0007000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000b, 0x00030010,
@@ -215,19 +215,20 @@ float4 main(PSIn input) : SV_Target {
 }
 )";
 
-static const NativeShaderStage kVertexSource = {VERTEX_SHADER,
-                                                MSL_VERTEX_SHADER,
-                                                kArrayVaryingVertexSpirv,
-                                                sizeof(kArrayVaryingVertexSpirv) / sizeof(uint32_t),
-                                                WGSL_VERTEX_SHADER,
-                                                HLSL_VERTEX_SHADER,
-                                                {}};
+static const NativeShaderStage VERTEX_SOURCE = {
+    VERTEX_SHADER,
+    MSL_VERTEX_SHADER,
+    ARRAY_VARYING_VERTEX_SPIRV,
+    sizeof(ARRAY_VARYING_VERTEX_SPIRV) / sizeof(uint32_t),
+    WGSL_VERTEX_SHADER,
+    HLSL_VERTEX_SHADER,
+    {}};
 
-static const NativeShaderStage kFragmentSource = {
+static const NativeShaderStage FRAGMENT_SOURCE = {
     FRAGMENT_SHADER,
     MSL_FRAGMENT_SHADER,
-    kArrayVaryingFragmentSpirv,
-    sizeof(kArrayVaryingFragmentSpirv) / sizeof(uint32_t),
+    ARRAY_VARYING_FRAGMENT_SPIRV,
+    sizeof(ARRAY_VARYING_FRAGMENT_SPIRV) / sizeof(uint32_t),
     WGSL_FRAGMENT_SHADER,
     HLSL_FRAGMENT_SHADER,
     {}};
@@ -247,7 +248,7 @@ Rect ArrayVaryingEffect::filterBounds(const Rect& srcRect, MapDirection mapDirec
 std::shared_ptr<RenderPipeline> ArrayVaryingEffect::createPipeline(GPU* gpu) const {
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
-  if (!CreateNativeShaderModules(gpu, kVertexSource, kFragmentSource, &vertexShader,
+  if (!CreateNativeShaderModules(gpu, VERTEX_SOURCE, FRAGMENT_SOURCE, &vertexShader,
                                  &fragmentShader)) {
     return nullptr;
   }

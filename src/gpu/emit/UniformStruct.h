@@ -37,7 +37,7 @@ namespace tgfx {
  * uniform whose upload type is spelled separately is exactly how a float reached an int uniform
  * without a diagnostic -- both are four bytes.
  *
- * Scalar and kComponents describe the same field for an array uniform, whose data is every element
+ * Scalar and COMPONENTS describe the same field for an array uniform, whose data is every element
  * padded to its std140 stride: the array's bytes are exactly the uniform's size, which
  * ArrayUniformScalarCount below derives from the layout table instead of restating it.
  */
@@ -47,25 +47,25 @@ template <>
 struct UniformField<Float1> {
   using Type = float;
   using Scalar = float;
-  static constexpr size_t kComponents = 1;
+  static constexpr size_t COMPONENTS = 1;
 };
 template <>
 struct UniformField<Float2> {
   using Type = std::array<float, 2>;
   using Scalar = float;
-  static constexpr size_t kComponents = 2;
+  static constexpr size_t COMPONENTS = 2;
 };
 template <>
 struct UniformField<Float3> {
   using Type = std::array<float, 3>;
   using Scalar = float;
-  static constexpr size_t kComponents = 3;
+  static constexpr size_t COMPONENTS = 3;
 };
 template <>
 struct UniformField<Float4> {
   using Type = std::array<float, 4>;
   using Scalar = float;
-  static constexpr size_t kComponents = 4;
+  static constexpr size_t COMPONENTS = 4;
 };
 template <>
 struct UniformField<Float3x3> {
@@ -73,19 +73,19 @@ struct UniformField<Float3x3> {
   // floats would pass the byte-size check and land the second column three floats early.
   using Type = Matrix;
   using Scalar = float;
-  static constexpr size_t kComponents = 9;
+  static constexpr size_t COMPONENTS = 9;
 };
 template <>
 struct UniformField<Float4x4> {
   using Type = std::array<float, 16>;
   using Scalar = float;
-  static constexpr size_t kComponents = 16;
+  static constexpr size_t COMPONENTS = 16;
 };
 template <>
 struct UniformField<Int1> {
   using Type = int32_t;
   using Scalar = int32_t;
-  static constexpr size_t kComponents = 1;
+  static constexpr size_t COMPONENTS = 1;
 };
 
 /// The scalar count an array uniform's field needs: every element occupies its std140 stride, so
@@ -93,13 +93,13 @@ struct UniformField<Int1> {
 /// stride; a type with no std140 row has none and cannot appear as an array uniform.
 template <typename Tag>
 constexpr size_t ArrayUniformScalarCount(uint32_t count) {
-  static_assert(Std140LayoutOf(TagTraits<Tag>::kType).arrayStride != 0,
+  static_assert(Std140LayoutOf(TagTraits<Tag>::TYPE).arrayStride != 0,
                 "no std140 row covers this uniform type, so it cannot be an array uniform");
-  static_assert(Std140LayoutOf(TagTraits<Tag>::kType).arrayStride %
+  static_assert(Std140LayoutOf(TagTraits<Tag>::TYPE).arrayStride %
                         sizeof(typename UniformField<Tag>::Scalar) ==
                     0,
                 "the std140 stride must hold whole scalars of the field type");
-  return Std140LayoutOf(TagTraits<Tag>::kType).arrayStride /
+  return Std140LayoutOf(TagTraits<Tag>::TYPE).arrayStride /
          sizeof(typename UniformField<Tag>::Scalar) * count;
 }
 

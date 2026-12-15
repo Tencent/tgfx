@@ -87,7 +87,7 @@ TEST(SPIRVOperandLayoutTest, AcceptsEveryOpcodeTheFrameEmittersMayProduce) {
   // that nobody added there would only fail when a draw links it.
   std::ifstream header(std::string(TGFX_SOURCE_DIR) + "/src/gpu/spirv/SPIRVWriter.h");
   ASSERT_TRUE(header.is_open());
-  const std::regex opcode(R"(^\s+kOp\w+ = (\d+),)");
+  const std::regex opcode(R"(^\s+OP\w+ = (\d+),)");
   std::string line = {};
   size_t checked = 0;
   while (std::getline(header, line)) {

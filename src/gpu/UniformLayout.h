@@ -43,7 +43,7 @@ struct Std140Row {
 
 // Indexed by the format's pinned value (see the static_assert in Uniform.h): one row per
 // enumerator, in enumeration order. Adding a format means adding a row here.
-inline constexpr Std140Row kStd140Rows[] = {
+inline constexpr Std140Row STD140_ROWS[] = {
     {SLType::Float, {4, 4, 16}},           // Float
     {SLType::Float2, {8, 8, 16}},          // Float2
     {SLType::Float3, {12, 16, 16}},        // Float3
@@ -60,14 +60,14 @@ inline constexpr Std140Row kStd140Rows[] = {
     {SLType::Texture2DRectSampler, {}},    // Texture2DRectSampler
 };
 
-inline constexpr size_t kStd140RowCount = sizeof(kStd140Rows) / sizeof(kStd140Rows[0]);
+inline constexpr size_t STD140_ROW_COUNT = sizeof(STD140_ROWS) / sizeof(STD140_ROWS[0]);
 
 }  // namespace layout_detail
 
 /// The one layout table. A type without a block footprint (Void, Half, a sampler) returns a zero
 /// row; callers treat size == 0 as "this type is not a uniform member".
 constexpr Std140Layout Std140LayoutOf(SLType type) {
-  for (const auto& row : layout_detail::kStd140Rows) {
+  for (const auto& row : layout_detail::STD140_ROWS) {
     if (row.type == type) {
       return row.layout;
     }

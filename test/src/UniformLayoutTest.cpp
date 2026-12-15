@@ -36,7 +36,7 @@ struct Expectation {
   uint32_t stride;
 };
 
-constexpr Expectation kExpected[] = {
+constexpr Expectation EXPECTED[] = {
     {UniformFormat::Float, SLType::Float, 4, 4, 16},
     {UniformFormat::Float2, SLType::Float2, 8, 8, 16},
     {UniformFormat::Float3, SLType::Float3, 12, 16, 16},
@@ -56,7 +56,7 @@ constexpr Expectation kExpected[] = {
 }  // namespace
 
 TEST(UniformLayoutTest, MatchesTheStd140Table) {
-  for (const auto& expected : kExpected) {
+  for (const auto& expected : EXPECTED) {
     const auto layout = Std140LayoutOf(expected.format);
     const auto label = static_cast<int>(expected.format);
     EXPECT_EQ(layout.size, expected.size) << label;
@@ -66,7 +66,7 @@ TEST(UniformLayoutTest, MatchesTheStd140Table) {
 }
 
 TEST(UniformLayoutTest, TheFormatAndTypeViewsAgree) {
-  for (const auto& expected : kExpected) {
+  for (const auto& expected : EXPECTED) {
     const auto label = static_cast<int>(expected.format);
     EXPECT_EQ(SLTypeOf(expected.format), expected.type) << label;
     const auto byFormat = Std140LayoutOf(expected.format);

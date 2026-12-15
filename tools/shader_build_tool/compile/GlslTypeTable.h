@@ -44,7 +44,7 @@ struct GlslTypeInfo {
   const char* cppArgType;
 };
 
-constexpr GlslTypeInfo kGlslTypeInfos[] = {
+constexpr GlslTypeInfo GLSL_TYPE_INFOS[] = {
     // clang-format off
     {"float",              "Float",                  SLType::Float,                  OperatorABIType::Float,        "Float1",          "Value<Float1>"},
     {"int",                "Int",                    SLType::Int,                    OperatorABIType::Int,          "Int1",            "int"},
@@ -66,7 +66,7 @@ constexpr GlslTypeInfo kGlslTypeInfos[] = {
 
 /// The row of a spelling, or null when the table does not carry it.
 inline const GlslTypeInfo* FindGlslType(const std::string& spelling) {
-  for (const auto& info : kGlslTypeInfos) {
+  for (const auto& info : GLSL_TYPE_INFOS) {
     if (spelling == info.spelling) {
       return &info;
     }
@@ -83,7 +83,7 @@ inline SLType SLTypeFromName(const std::string& spelling) {
 /// The ABI class of a type. Aliases (mat3row) share their type with the canonical spelling, so the
 /// first row that carries the type answers for all of them.
 inline OperatorABIType AbiTypeOf(SLType type) {
-  for (const auto& info : kGlslTypeInfos) {
+  for (const auto& info : GLSL_TYPE_INFOS) {
     if (info.type == type) {
       return info.abi;
     }
@@ -99,13 +99,13 @@ inline const char* UnsupportedGlslTypeReason(const std::string& spelling) {
     const char* spelling;
     const char* reason;
   };
-  constexpr UnsupportedType kUnsupported[] = {
+  constexpr UnsupportedType UNSUPPORTED[] = {
       {"uint", "the Vulkan path has no unsigned integer parameter"},
       {"bool", "the Vulkan path has no boolean parameter"},
       {"sampler3D", "the offline SPIR-V modules declare 2D images only"},
       {"samplerCube", "the offline SPIR-V modules declare 2D images only"},
   };
-  for (const auto& entry : kUnsupported) {
+  for (const auto& entry : UNSUPPORTED) {
     if (spelling == entry.spelling) {
       return entry.reason;
     }

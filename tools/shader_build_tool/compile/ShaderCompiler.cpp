@@ -61,32 +61,38 @@ namespace {
 // a higher version here would let a translation rely on what that validator rejects.
 constexpr auto SPIRV_TARGET_ENV = shaderc_env_version_vulkan_1_0;
 
+// One GLSL to SPIR-V compile with the options every translated section shares: zero optimization
+// (the library slices the module by function) and the Vulkan 1.0 target the runtime validates
+// against. Returns the words, or an empty vector with the compiler's raw diagnostic.
+std::vector<uint32_t> CompileGLSLToSPIRV(const std::string& source, ShaderStageType stage,
+                                         const std::string& filename, std::string* diagnostic) {
+  shaderc::Compiler compiler;
+  shaderc::CompileOptions options;
+  options.SetOptimizationLevel(shaderc_optimization_level_zero);
+  options.SetTargetEnvironment(shaderc_target_env_vulkan, SPIRV_TARGET_ENV);
+  auto shaderKind =
+      (stage == ShaderStageType::Vertex) ? shaderc_vertex_shader : shaderc_fragment_shader;
+  auto spvResult = compiler.CompileGlslToSpv(source, shaderKind, filename.c_str(), "main", options);
+  if (spvResult.GetCompilationStatus() != shaderc_compilation_status_success) {
+    *diagnostic = spvResult.GetErrorMessage();
+    return {};
+  }
+  return {spvResult.cbegin(), spvResult.cend()};
+}
+
 }  // namespace
 
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
                                   const std::string& shaderName, uint32_t variantIndex,
                                   std::string* error) {
-  shaderc::Compiler compiler;
-  shaderc::CompileOptions options;
-  // The library bundle slices the translation by function; an optimized module inlines the catalog
-  // function into the dummy entry and the slice loses its name. Zero keeps every function as
-  // written, which both the library slicing and the runtime call sites rely on.
-  options.SetOptimizationLevel(shaderc_optimization_level_zero);
-  options.SetTargetEnvironment(shaderc_target_env_vulkan, SPIRV_TARGET_ENV);
-
-  auto shaderKind =
-      (stage == ShaderStageType::Vertex) ? shaderc_vertex_shader : shaderc_fragment_shader;
-  std::string filename = shaderName + "_variant_" + std::to_string(variantIndex);
-
-  auto spvResult = compiler.CompileGlslToSpv(source, shaderKind, filename.c_str(), "main", options);
-
-  if (spvResult.GetCompilationStatus() != shaderc_compilation_status_success) {
-    *error = "[" + shaderName + " variant " + std::to_string(variantIndex) + "] " +
-             spvResult.GetErrorMessage();
+  std::string diagnostic = {};
+  auto words = CompileGLSLToSPIRV(
+      source, stage, shaderName + "_variant_" + std::to_string(variantIndex), &diagnostic);
+  if (words.empty()) {
+    *error = "[" + shaderName + " variant " + std::to_string(variantIndex) + "] " + diagnostic;
     return {};
   }
-
-  return {spvResult.cbegin(), spvResult.cend()};
+  return words;
 }
 
 std::string TranslateToMSL(const std::vector<uint32_t>& spirv, ShaderStageType stage,
@@ -298,28 +304,19 @@ std::string ExtractSourceContext(const std::string& source, const std::string& d
   return context;
 }
 
-}  // namespace
-
-static std::vector<uint32_t> compileSPIRVForWGSL(const std::string& source, ShaderStageType stage,
-                                                 std::string* error) {
-  shaderc::Compiler compiler;
-  shaderc::CompileOptions options;
-  // The library bundle slices the translation by function; an optimized module inlines the
-  // catalog function into the dummy entry and the slice loses its name. Zero keeps every
-  // function as written, which both the library slicing and the runtime call sites rely on.
-  options.SetOptimizationLevel(shaderc_optimization_level_zero);
-  options.SetTargetEnvironment(shaderc_target_env_vulkan, SPIRV_TARGET_ENV);
-  auto shaderKind =
-      (stage == ShaderStageType::Vertex) ? shaderc_vertex_shader : shaderc_fragment_shader;
-  auto spvResult = compiler.CompileGlslToSpv(source, shaderKind, "shader", "main", options);
-  if (spvResult.GetCompilationStatus() != shaderc_compilation_status_success) {
-    const std::string diagnostic = spvResult.GetErrorMessage();
+std::vector<uint32_t> CompileSPIRVForWGSL(const std::string& source, ShaderStageType stage,
+                                          std::string* error) {
+  std::string diagnostic = {};
+  auto words = CompileGLSLToSPIRV(source, stage, "shader", &diagnostic);
+  if (words.empty()) {
     const auto context = ExtractSourceContext(source, diagnostic);
     *error = context.empty() ? diagnostic : diagnostic + "\n" + context;
     return {};
   }
-  return {spvResult.cbegin(), spvResult.cend()};
+  return words;
 }
+
+}  // namespace
 #endif
 
 std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
@@ -337,7 +334,7 @@ std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
     return {};
   }
   auto vulkanGLSL = RewriteSamplerLayoutForWGSL(expandedSource);
-  auto spirv = compileSPIRVForWGSL(vulkanGLSL, stage, &compileError);
+  auto spirv = CompileSPIRVForWGSL(vulkanGLSL, stage, &compileError);
   if (spirv.empty()) {
     *error = errorPrefix + "GLSL to SPIR-V: " + compileError;
     return {};

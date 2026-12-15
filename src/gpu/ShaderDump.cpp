@@ -362,9 +362,9 @@ void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
       LOGE("ShaderDump: format %d has no dump name", static_cast<int>(descriptor.format));
       return;
   }
-  static const DumpIdentity kNoIdentity = {};
+  static const DumpIdentity NO_IDENTITY = {};
   const DumpIdentity& identity =
-      gCurrentDumpIdentity != nullptr ? *gCurrentDumpIdentity : kNoIdentity;
+      gCurrentDumpIdentity != nullptr ? *gCurrentDumpIdentity : NO_IDENTITY;
   if (!descriptor.binaryData.empty()) {
     ShaderDump::DumpShader(identity, backend, descriptor.stage, extension,
                            descriptor.binaryData.data(), descriptor.binaryData.size(), false);

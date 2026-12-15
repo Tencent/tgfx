@@ -130,7 +130,7 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
   *text += "static_assert(offsetof(OperatorDesc, returnType) ==\n";
   *text += "                  offsetof(OperatorDesc, glslSymbol) + sizeof(const char*),\n";
   *text += "              \"the generated table initializes returnType after glslSymbol\");\n";
-  *text += "const OperatorDesc kGeneratedOperatorDescs[] = {\n";
+  *text += "const OperatorDesc GENERATED_OPERATOR_DESCS[] = {\n";
   for (const OperatorSignature* signature : sorted) {
     *text += "    {OperatorID::";
     *text += signature->opName;
@@ -181,7 +181,7 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
   }
   *text += "};\n";
   *text += "\n";
-  *text += "const uint32_t kGeneratedOperatorDescCount = ";
+  *text += "const uint32_t GENERATED_OPERATOR_DESC_COUNT = ";
   *text += std::to_string(sorted.size());
   *text += ";\n";
   *text += "\n";
@@ -223,6 +223,49 @@ const char* CppArgTypeOf(const std::string& glslType) {
   return info != nullptr ? info->cppArgType : nullptr;
 }
 
+/// Which spelling a writer needs from a GLSL type: the manifest's SLType name or the glue's tag.
+enum class TypeSpelling { SLType, Tag };
+
+/// Validates every signature against the spelling the caller generates and returns them sorted by
+/// op name with no duplicates. Both writers share it, so the manifest and the glue accept exactly
+/// the same set and a new rule lands in one place.
+bool CollectSortedSignatures(const std::vector<OperatorSignature>& signatures,
+                             TypeSpelling spelling, std::vector<const OperatorSignature*>* sorted,
+                             std::string* error) {
+  sorted->clear();
+  const char* (*nameOf)(const std::string&) =
+      spelling == TypeSpelling::SLType ? SLTypeNameOf : TagNameOf;
+  const char* kind =
+      spelling == TypeSpelling::SLType ? "SLType mapping" : "typed tag the glue can spell";
+  for (const auto& signature : signatures) {
+    if (!IsPascalIdentifier(signature.opName)) {
+      *error = "the operator name must be a Pascal-case identifier: " + signature.opName;
+      return false;
+    }
+    if (nameOf(signature.returnType) == nullptr) {
+      *error = signature.opName + ": the return type '" + signature.returnType + "' has no " + kind;
+      return false;
+    }
+    for (const auto& param : signature.params) {
+      // Every parameter travels as one value argument, so its type must have a spelling.
+      if (nameOf(param.type) == nullptr) {
+        *error = signature.opName + ": the parameter '" + param.name + "' has type '" + param.type +
+                 "' with no " + kind;
+        return false;
+      }
+    }
+    sorted->push_back(&signature);
+  }
+  std::sort(sorted->begin(), sorted->end(), OperatorNameLess);
+  for (size_t index = 1; index < sorted->size(); ++index) {
+    if ((*sorted)[index]->opName == (*sorted)[index - 1]->opName) {
+      *error = "the operator name is declared twice: " + (*sorted)[index]->opName;
+      return false;
+    }
+  }
+  return true;
+}
+
 /// One operator's typed glue: the Emit that records the call, headed by the source it was
 /// generated from.
 ///
@@ -254,7 +297,7 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
   *text += "struct ";
   *text += signature.opName;
   *text += "Op {\n";
-  *text += "  static constexpr OperatorID kId = OperatorID::";
+  *text += "  static constexpr OperatorID ID = OperatorID::";
   *text += signature.opName;
   *text += ";\n\n";
   const auto* returnTag = TagNameOf(signature.returnType);
@@ -270,7 +313,7 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
   *text += ") {\n";
   *text += "    return ctx.op<";
   *text += returnTag;
-  *text += ">(kId, {";
+  *text += ">(ID, {";
   for (size_t index = 0; index < signature.params.size(); ++index) {
     if (index > 0) {
       *text += ", ";
@@ -318,32 +361,8 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
                              const std::string& outSource, const std::string& outIdsHeader,
                              const std::string& outManifestHeader, std::string* error) {
   std::vector<const OperatorSignature*> sorted = {};
-  for (const auto& signature : signatures) {
-    if (!IsPascalIdentifier(signature.opName)) {
-      *error = "the operator name must be a Pascal-case identifier: " + signature.opName;
-      return false;
-    }
-    if (SLTypeNameOf(signature.returnType) == nullptr) {
-      *error = signature.opName + ": the return type '" + signature.returnType +
-               "' has no SLType mapping";
-      return false;
-    }
-    for (const auto& param : signature.params) {
-      // Every parameter travels as one value argument, so its type must have an SLType spelling.
-      if (SLTypeNameOf(param.type) == nullptr) {
-        *error = signature.opName + ": the parameter '" + param.name + "' has type '" + param.type +
-                 "' with no SLType mapping";
-        return false;
-      }
-    }
-    sorted.push_back(&signature);
-  }
-  std::sort(sorted.begin(), sorted.end(), OperatorNameLess);
-  for (size_t index = 1; index < sorted.size(); ++index) {
-    if (sorted[index]->opName == sorted[index - 1]->opName) {
-      *error = "the operator name is declared twice: " + sorted[index]->opName;
-      return false;
-    }
+  if (!CollectSortedSignatures(signatures, TypeSpelling::SLType, &sorted, error)) {
+    return false;
   }
 
   std::vector<std::string> names = {};
@@ -361,8 +380,8 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
   manifestHeader +=
       "/// come from GeneratedOperatorIDs.h, generated from the same set, so the table and the\n";
   manifestHeader += "/// enum cannot disagree.\n";
-  manifestHeader += "extern const OperatorDesc kGeneratedOperatorDescs[];\n";
-  manifestHeader += "extern const uint32_t kGeneratedOperatorDescCount;\n";
+  manifestHeader += "extern const OperatorDesc GENERATED_OPERATOR_DESCS[];\n";
+  manifestHeader += "extern const uint32_t GENERATED_OPERATOR_DESC_COUNT;\n";
   manifestHeader += "\n";
   manifestHeader += HeaderEpilogue;
 
@@ -378,31 +397,8 @@ bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
 bool WriteGeneratedOpsHeader(const std::vector<OperatorSignature>& signatures,
                              const std::string& outHeader, std::string* error) {
   std::vector<const OperatorSignature*> sorted = {};
-  for (const auto& signature : signatures) {
-    if (!IsPascalIdentifier(signature.opName)) {
-      *error = "the operator name must be a Pascal-case identifier: " + signature.opName;
-      return false;
-    }
-    if (TagNameOf(signature.returnType) == nullptr) {
-      *error = signature.opName + ": the return type '" + signature.returnType +
-               "' has no typed tag the glue can spell";
-      return false;
-    }
-    for (const auto& param : signature.params) {
-      if (TagNameOf(param.type) == nullptr) {
-        *error = signature.opName + ": the parameter '" + param.name + "' has type '" + param.type +
-                 "' with no typed tag the glue can spell";
-        return false;
-      }
-    }
-    sorted.push_back(&signature);
-  }
-  std::sort(sorted.begin(), sorted.end(), OperatorNameLess);
-  for (size_t index = 1; index < sorted.size(); ++index) {
-    if (sorted[index]->opName == sorted[index - 1]->opName) {
-      *error = "the operator name is declared twice: " + sorted[index]->opName;
-      return false;
-    }
+  if (!CollectSortedSignatures(signatures, TypeSpelling::Tag, &sorted, error)) {
+    return false;
   }
   std::string header = {};
   AppendOpsHeader(sorted, &header);

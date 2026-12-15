@@ -66,10 +66,10 @@ const char* LanguageName(ShaderLibraryLanguage language) {
 }
 
 bool LanguageFromName(const std::string& name, ShaderLibraryLanguage* language) {
-  static const ShaderLibraryLanguage kLanguages[] = {
+  static const ShaderLibraryLanguage LANGUAGES[] = {
       ShaderLibraryLanguage::GLSL, ShaderLibraryLanguage::MSL, ShaderLibraryLanguage::HLSL,
       ShaderLibraryLanguage::WGSL, ShaderLibraryLanguage::SPIRV};
-  for (const auto candidate : kLanguages) {
+  for (const auto candidate : LANGUAGES) {
     if (name == LanguageName(candidate)) {
       *language = candidate;
       return true;

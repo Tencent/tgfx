@@ -88,7 +88,7 @@ fragment float4 main0(VertexOut in [[stage_in]], texture2d<float> sTexture [[tex
 }
 )";
 
-static const uint32_t kCornerPinVertexSpirv[] = {
+static const uint32_t CORNER_PIN_VERTEX_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x00000028, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0009000f, 0x00000000, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000c, 0x00000018, 0x00000024,
@@ -116,7 +116,7 @@ static const uint32_t kCornerPinVertexSpirv[] = {
     0x00000027, 0x000100fd, 0x00010038,
 };
 
-static const uint32_t kCornerPinFragmentSpirv[] = {
+static const uint32_t CORNER_PIN_FRAGMENT_SPIRV[] = {
     0x07230203, 0x00010300, 0x000d000b, 0x0000001d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0007000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00000011, 0x00030010,
@@ -210,19 +210,19 @@ float4 main(PSIn input) : SV_Target {
 }
 )";
 
-static const NativeShaderStage kVertexSource = {CORNER_PIN_VERTEX_SHADER,
+static const NativeShaderStage VERTEX_SOURCE = {CORNER_PIN_VERTEX_SHADER,
                                                 CORNER_PIN_MSL_VERTEX_SHADER,
-                                                kCornerPinVertexSpirv,
-                                                sizeof(kCornerPinVertexSpirv) / sizeof(uint32_t),
+                                                CORNER_PIN_VERTEX_SPIRV,
+                                                sizeof(CORNER_PIN_VERTEX_SPIRV) / sizeof(uint32_t),
                                                 CORNER_PIN_WGSL_VERTEX_SHADER,
                                                 CORNER_PIN_HLSL_VERTEX_SHADER,
                                                 {}};
 
-static const NativeShaderStage kFragmentSource = {
+static const NativeShaderStage FRAGMENT_SOURCE = {
     CORNER_PIN_FRAGMENT_SHADER,
     CORNER_PIN_MSL_FRAGMENT_SHADER,
-    kCornerPinFragmentSpirv,
-    sizeof(kCornerPinFragmentSpirv) / sizeof(uint32_t),
+    CORNER_PIN_FRAGMENT_SPIRV,
+    sizeof(CORNER_PIN_FRAGMENT_SPIRV) / sizeof(uint32_t),
     CORNER_PIN_WGSL_FRAGMENT_SHADER,
     CORNER_PIN_HLSL_FRAGMENT_SHADER,
     {}};
@@ -265,7 +265,7 @@ Rect CornerPinEffect::filterBounds(const Rect&, MapDirection mapDirection) const
 std::shared_ptr<RenderPipeline> CornerPinEffect::createPipeline(GPU* gpu) const {
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
-  if (!CreateNativeShaderModules(gpu, kVertexSource, kFragmentSource, &vertexShader,
+  if (!CreateNativeShaderModules(gpu, VERTEX_SOURCE, FRAGMENT_SOURCE, &vertexShader,
                                  &fragmentShader)) {
     return nullptr;
   }

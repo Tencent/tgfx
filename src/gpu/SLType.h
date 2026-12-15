@@ -67,7 +67,7 @@ struct SLTypeInfo {
   bool sampler;
 };
 
-constexpr SLTypeInfo kSLTypeInfos[] = {
+constexpr SLTypeInfo SL_TYPE_INFOS[] = {
     // clang-format off
     {SLType::Void,                    0, 0, TypeFamily::None,  false},
     {SLType::Float,                   1, 0, TypeFamily::Float, false},
@@ -92,13 +92,13 @@ constexpr SLTypeInfo kSLTypeInfos[] = {
 };
 
 /// The number of SLType values; the info table and every sibling table must cover all of them.
-constexpr size_t kSLTypeCount = 19;
-static_assert(sizeof(kSLTypeInfos) / sizeof(kSLTypeInfos[0]) == kSLTypeCount,
+constexpr size_t SL_TYPE_COUNT = 19;
+static_assert(sizeof(SL_TYPE_INFOS) / sizeof(SL_TYPE_INFOS[0]) == SL_TYPE_COUNT,
               "the SLType set changed; add the new row and extend the sibling tables");
 
-/// The type's spelling, for diagnostics and dumps. The table sits beside kSLTypeInfos so the same
+/// The type's spelling, for diagnostics and dumps. The table sits beside SL_TYPE_INFOS so the same
 /// count check keeps it covering the whole enum.
-constexpr const char* kSLTypeNames[] = {
+constexpr const char* SL_TYPE_NAMES[] = {
     // clang-format off
     "Void", "Float", "Float2", "Float3", "Float4",
     "Float2x2", "Float3x3", "Float4x4",
@@ -107,16 +107,16 @@ constexpr const char* kSLTypeNames[] = {
     "Texture2DSampler", "TextureExternalSampler", "Texture2DRectSampler",
     // clang-format on
 };
-static_assert(sizeof(kSLTypeNames) / sizeof(kSLTypeNames[0]) == kSLTypeCount,
+static_assert(sizeof(SL_TYPE_NAMES) / sizeof(SL_TYPE_NAMES[0]) == SL_TYPE_COUNT,
               "the SLType set changed; add the new row and extend the sibling tables");
 
 constexpr const char* SLTypeName(SLType type) {
-  return kSLTypeNames[static_cast<size_t>(type)];
+  return SL_TYPE_NAMES[static_cast<size_t>(type)];
 }
 
 /// The one description of a type. The table is ordered like the enum, so the lookup is the index.
 constexpr const SLTypeInfo& SLTypeInfoOf(SLType type) {
-  return kSLTypeInfos[static_cast<size_t>(type)];
+  return SL_TYPE_INFOS[static_cast<size_t>(type)];
 }
 
 /// The component count of a scalar/vector type; 0 for the types the shader stages never index

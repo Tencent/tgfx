@@ -26,7 +26,7 @@
 namespace tgfx {
 namespace {
 
-constexpr size_t kFloatTextSize = 32;
+constexpr size_t FLOAT_TEXT_SIZE = 32;
 
 bool Fail(std::string* error, const char* message) {
   if (error != nullptr) {
@@ -45,7 +45,7 @@ bool IsMatrix(SLType type) {
 
 /// Appends the IEEE-754 value with enough digits to read back exactly.
 void AppendFloat(std::string* out, float value) {
-  char buffer[kFloatTextSize] = {};
+  char buffer[FLOAT_TEXT_SIZE] = {};
   std::snprintf(buffer, sizeof(buffer), "%.9g", value);
   const auto start = out->size();
   // snprintf follows LC_NUMERIC, so a locale whose decimal separator is not a dot spells a literal

@@ -30,7 +30,7 @@ void UnrolledBinaryGradientColorizer::onComputeProcessorKey(BytesKey* bytesKey) 
 
 ;
 
-static constexpr int MaxIntervals = UnrolledBinaryGradientColorizer::kSlotCount;
+static constexpr int MaxIntervals = UnrolledBinaryGradientColorizer::SLOT_COUNT;
 
 // The scale and bias slots are two vec4 arrays; one uniform name each, so the declaration and the
 // upload cannot drift apart the way a per-slot name spelled in two loops could.
@@ -119,7 +119,7 @@ void UnrolledBinaryGradientColorizer::onSetData(UniformData* /*vertexUniformData
   FParameters p = {};
   auto& packedScales = p.scaleSlots;
   auto& packedBiases = p.biasSlots;
-  for (int i = 0; i < intervalCount && i < kSlotCount; ++i) {
+  for (int i = 0; i < intervalCount && i < SLOT_COUNT; ++i) {
     const auto& scale = scales[i];
     const auto& bias = biases[i];
     const size_t offset = static_cast<size_t>(i) * 4;

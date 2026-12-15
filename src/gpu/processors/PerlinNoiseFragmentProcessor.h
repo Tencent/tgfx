@@ -65,7 +65,7 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
   }
 
   /// The sampler slot order onTextureAt serves; emitCode indexes the same constants.
-  enum SamplerSlot : size_t { kPermSlot = 0, kNoiseSlot = 1 };
+  enum SamplerSlot : size_t { PERM_SLOT = 0, NOISE_SLOT = 1 };
 
   size_t onCountTextureSamplers() const override {
     return 2;

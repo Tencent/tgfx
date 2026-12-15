@@ -63,7 +63,7 @@ if test $? -eq 0; then
   echo "~~~~~~~~~~~~~~~~~~~CMakeLists OK~~~~~~~~~~~~~~~~~~"
 else
   echo "~~~~~~~~~~~~~~~~~~~CMakeLists error~~~~~~~~~~~~~~~~~~"
-  exit
+  exit 1
 fi
 
 cmake --build . --target TGFXFullTest_${TARGET_SUFFIX} -- -j 12

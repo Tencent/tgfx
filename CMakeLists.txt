@@ -846,7 +846,8 @@ endif ()
 # generates its own, and there is no runtime file lookup or published-bundle fallback.
 #
 # Where the bundle comes from. It is generated during the build by shader_build_tool, which reuses
-# everything that is still up to date and compiles what is not. The tool runs on the build host
+# the stages it already compiled within one run and compiles the rest; a generation whose inputs
+# did not change is skipped by the CMake stamp rule, not by the tool. The tool runs on the build host
 # only. A cross build (Android, iOS, OHOS, Web) must not compile it with the target toolchain: the
 # result is an Android or iOS executable that cannot run here, a wasm tool cannot shell out to
 # host compilers, and the Android NDK builds without exceptions, which the tool needs. A cross

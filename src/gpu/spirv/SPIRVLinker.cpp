@@ -27,34 +27,34 @@ namespace {
 using spirv::OperandKind;
 using spirv::OperandQuantifier;
 
-constexpr uint32_t kSpirvMagic = 0x07230203u;
-constexpr uint16_t kOpUndef = 1;
-constexpr uint16_t kOpSource = 3;
-constexpr uint16_t kOpSourceExtension = 4;
-constexpr uint16_t kOpName = 5;
-constexpr uint16_t kOpMemberName = 6;
-constexpr uint16_t kOpExtension = 10;
-constexpr uint16_t kOpExtInstImport = 11;
-constexpr uint16_t kOpMemoryModel = 14;
-constexpr uint16_t kOpEntryPoint = 15;
-constexpr uint16_t kOpExecutionMode = 16;
-constexpr uint16_t kOpCapability = 17;
-constexpr uint16_t kOpTypeFirst = 19;
-constexpr uint16_t kOpTypeLast = 39;
-constexpr uint16_t kOpConstantTrue = 41;
-constexpr uint16_t kOpConstantFalse = 42;
-constexpr uint16_t kOpConstant = 43;
-constexpr uint16_t kOpConstantComposite = 44;
-constexpr uint16_t kOpFunction = 54;
-constexpr uint16_t kOpFunctionEnd = 56;
-constexpr uint16_t kOpFunctionCall = 57;
-constexpr uint16_t kOpVariable = 59;
-constexpr uint16_t kOpDecorate = 71;
-constexpr uint16_t kOpMemberDecorate = 72;
-constexpr uint32_t kDecorationLinkageAttributes = 41;
-constexpr uint32_t kLinkageTypeExport = 0;
-constexpr uint32_t kLinkageTypeImport = 1;
-constexpr uint32_t kCapabilityLinkage = 5;
+constexpr uint32_t SPIRV_MAGIC = 0x07230203u;
+constexpr uint16_t OP_UNDEF = 1;
+constexpr uint16_t OP_SOURCE = 3;
+constexpr uint16_t OP_SOURCE_EXTENSION = 4;
+constexpr uint16_t OP_NAME = 5;
+constexpr uint16_t OP_MEMBER_NAME = 6;
+constexpr uint16_t OP_EXTENSION = 10;
+constexpr uint16_t OP_EXT_INST_IMPORT = 11;
+constexpr uint16_t OP_MEMORY_MODEL = 14;
+constexpr uint16_t OP_ENTRY_POINT = 15;
+constexpr uint16_t OP_EXECUTION_MODE = 16;
+constexpr uint16_t OP_CAPABILITY = 17;
+constexpr uint16_t OP_TYPE_FIRST = 19;
+constexpr uint16_t OP_TYPE_LAST = 39;
+constexpr uint16_t OP_CONSTANT_TRUE = 41;
+constexpr uint16_t OP_CONSTANT_FALSE = 42;
+constexpr uint16_t OP_CONSTANT = 43;
+constexpr uint16_t OP_CONSTANT_COMPOSITE = 44;
+constexpr uint16_t OP_FUNCTION = 54;
+constexpr uint16_t OP_FUNCTION_END = 56;
+constexpr uint16_t OP_FUNCTION_CALL = 57;
+constexpr uint16_t OP_VARIABLE = 59;
+constexpr uint16_t OP_DECORATE = 71;
+constexpr uint16_t OP_MEMBER_DECORATE = 72;
+constexpr uint32_t DECORATION_LINKAGE_ATTRIBUTES = 41;
+constexpr uint32_t LINKAGE_TYPE_EXPORT = 0;
+constexpr uint32_t LINKAGE_TYPE_IMPORT = 1;
+constexpr uint32_t CAPABILITY_LINKAGE = 5;
 
 /// One instruction of a module, borrowed from its words.
 struct InstructionView {
@@ -81,19 +81,19 @@ struct KeyHash {
 };
 
 bool IsTypeOpcode(uint16_t opcode) {
-  return opcode >= kOpTypeFirst && opcode <= kOpTypeLast;
+  return opcode >= OP_TYPE_FIRST && opcode <= OP_TYPE_LAST;
 }
 
 bool IsConstantOpcode(uint16_t opcode) {
-  return opcode == kOpConstantTrue || opcode == kOpConstantFalse || opcode == kOpConstant ||
-         opcode == kOpConstantComposite;
+  return opcode == OP_CONSTANT_TRUE || opcode == OP_CONSTANT_FALSE || opcode == OP_CONSTANT ||
+         opcode == OP_CONSTANT_COMPOSITE;
 }
 
 /// A declaration that carries no decoration and whose operands only name earlier declarations, so
 /// two modules that spell it the same way may share one id. A global variable is a declaration
 /// too, but the linker keeps it as it is.
 bool IsShareableDeclaration(uint16_t opcode) {
-  return opcode == kOpExtInstImport || IsTypeOpcode(opcode) || IsConstantOpcode(opcode);
+  return opcode == OP_EXT_INST_IMPORT || IsTypeOpcode(opcode) || IsConstantOpcode(opcode);
 }
 
 /// Reads the next instruction; false means the stream ended or the word count is malformed, which
@@ -304,7 +304,7 @@ bool Linker::AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t
     }
     const auto fresh = nextId++;
     idMap[localId] = fresh;
-    if (opcode == kOpFunction) {
+    if (opcode == OP_FUNCTION) {
       // The linkage decoration of a function names it before the module declares it, so the
       // function's type is recorded here where the id is assigned.
       if (instruction.count < 4) {
@@ -382,7 +382,7 @@ bool Linker::Rewrite(uint16_t opcode, const uint32_t* operands, uint32_t count,
       const auto value = operands[position];
       rewritten->push_back(value);
       ++position;
-      if (opcode == kOpExecutionMode) {
+      if (opcode == OP_EXECUTION_MODE) {
         const auto* mode = spirv::FindExecutionModeLayout(value);
         if (mode == nullptr) {
           *error = "the execution mode " + std::to_string(value) + " is not in the grammar";
@@ -458,7 +458,7 @@ bool Linker::Rewrite(uint16_t opcode, const uint32_t* operands, uint32_t count,
 }
 
 bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
-  if (module.words == nullptr || module.count <= 5 || module.words[0] != kSpirvMagic) {
+  if (module.words == nullptr || module.count <= 5 || module.words[0] != SPIRV_MAGIC) {
     *error = "the module is too small to hold instructions";
     return false;
   }
@@ -470,7 +470,7 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
   auto offset = size_t{5};
   InstructionView instruction = {};
   while (NextInstruction(module, &offset, &instruction)) {
-    if (instruction.opcode == kOpDecorate || instruction.opcode == kOpMemberDecorate) {
+    if (instruction.opcode == OP_DECORATE || instruction.opcode == OP_MEMBER_DECORATE) {
       if (instruction.count == 0) {
         *error = "a decoration names no target";
         return false;
@@ -497,23 +497,23 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
       return false;
     }
     switch (opcode) {
-      case kOpCapability:
-        if (rewritten[0] != kCapabilityLinkage && capabilities.insert(rewritten[0]).second) {
+      case OP_CAPABILITY:
+        if (rewritten[0] != CAPABILITY_LINKAGE && capabilities.insert(rewritten[0]).second) {
           Emit(&capabilityWords, opcode, rewritten);
         }
         break;
-      case kOpExtension:
-      case kOpSourceExtension:
+      case OP_EXTENSION:
+      case OP_SOURCE_EXTENSION:
         if (extensions.insert(DecodeString(rewritten, 0)).second) {
-          Emit(opcode == kOpExtension ? &extensionWords : &sourceWords, opcode, rewritten);
+          Emit(opcode == OP_EXTENSION ? &extensionWords : &sourceWords, opcode, rewritten);
         }
         break;
-      case kOpSource:
+      case OP_SOURCE:
         if (frame) {
           Emit(&sourceWords, opcode, rewritten);
         }
         break;
-      case kOpMemoryModel:
+      case OP_MEMORY_MODEL:
         if (frame) {
           memoryModelWords.clear();
           Emit(&memoryModelWords, opcode, rewritten);
@@ -523,33 +523,33 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
           return false;
         }
         break;
-      case kOpEntryPoint:
+      case OP_ENTRY_POINT:
         if (!frame) {
           *error = "an operator module carries an entry point";
           return false;
         }
         Emit(&entryPointWords, opcode, rewritten);
         break;
-      case kOpExecutionMode:
+      case OP_EXECUTION_MODE:
         if (!frame) {
           *error = "an operator module carries an execution mode";
           return false;
         }
         Emit(&executionModeWords, opcode, rewritten);
         break;
-      case kOpName:
-      case kOpMemberName:
+      case OP_NAME:
+      case OP_MEMBER_NAME:
         Emit(&nameWords, opcode, rewritten);
         break;
-      case kOpDecorate:
-      case kOpMemberDecorate: {
+      case OP_DECORATE:
+      case OP_MEMBER_DECORATE: {
         const auto target = rewritten[0];
-        const auto decoration = rewritten[opcode == kOpDecorate ? 1 : 2];
-        if (decoration != kDecorationLinkageAttributes) {
+        const auto decoration = rewritten[opcode == OP_DECORATE ? 1 : 2];
+        if (decoration != DECORATION_LINKAGE_ATTRIBUTES) {
           Emit(&annotationWords, opcode, rewritten);
           break;
         }
-        if (opcode == kOpMemberDecorate) {
+        if (opcode == OP_MEMBER_DECORATE) {
           *error = "a linkage decoration names a struct member";
           return false;
         }
@@ -560,9 +560,9 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
           return false;
         }
         LinkageSymbol record = {DecodeString(rewritten, 2), target, type->second};
-        if (rewritten.back() == kLinkageTypeImport) {
+        if (rewritten.back() == LINKAGE_TYPE_IMPORT) {
           imports.push_back(std::move(record));
-        } else if (rewritten.back() == kLinkageTypeExport) {
+        } else if (rewritten.back() == LINKAGE_TYPE_EXPORT) {
           exports.push_back(std::move(record));
         } else {
           *error = "a linkage decoration names an unknown linkage type";
@@ -570,25 +570,25 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
         }
         break;
       }
-      case kOpFunction:
+      case OP_FUNCTION:
         inFunction = true;
         Emit(&functionWords, opcode, rewritten);
         break;
-      case kOpFunctionEnd:
+      case OP_FUNCTION_END:
         inFunction = false;
         Emit(&functionWords, opcode, rewritten);
         break;
       default:
-        if (opcode == kOpVariable && !inFunction) {
+        if (opcode == OP_VARIABLE && !inFunction) {
           Emit(&declarationWords, opcode, rewritten);
         } else if (inFunction) {
           Emit(&functionWords, opcode, rewritten);
         } else if (IsShareableDeclaration(opcode)) {
           if (reused.count(result.localId) == 0) {
-            Emit(opcode == kOpExtInstImport ? &extInstImportWords : &declarationWords, opcode,
+            Emit(opcode == OP_EXT_INST_IMPORT ? &extInstImportWords : &declarationWords, opcode,
                  rewritten);
           }
-        } else if (opcode == kOpUndef) {
+        } else if (opcode == OP_UNDEF) {
           // An undefined value may sit in the global section as well as inside a function.
           Emit(&declarationWords, opcode, rewritten);
         } else {
@@ -640,7 +640,7 @@ bool Linker::ResolveImports(std::string* error) {
       *error = "the linked functions do not parse";
       return false;
     }
-    if (opcode == kOpFunction && stubs.count(functionWords[offset + 2]) != 0) {
+    if (opcode == OP_FUNCTION && stubs.count(functionWords[offset + 2]) != 0) {
       offset += wordCount;
       while (offset < functionWords.size()) {
         const auto inner = functionWords[offset];
@@ -650,7 +650,7 @@ bool Linker::ResolveImports(std::string* error) {
           return false;
         }
         offset += innerCount;
-        if ((inner & 0xFFFFu) == kOpFunctionEnd) {
+        if ((inner & 0xFFFFu) == OP_FUNCTION_END) {
           break;
         }
       }
@@ -658,7 +658,7 @@ bool Linker::ResolveImports(std::string* error) {
     }
     for (auto index = size_t{0}; index < wordCount; ++index) {
       auto word = functionWords[offset + index];
-      if (opcode == kOpFunctionCall && index == 3) {
+      if (opcode == OP_FUNCTION_CALL && index == 3) {
         const auto found = redirect.find(word);
         if (found != redirect.end()) {
           word = found->second;
@@ -678,7 +678,7 @@ void Linker::Finish(std::vector<uint32_t>* out) const {
                memoryModelWords.size() + entryPointWords.size() + executionModeWords.size() +
                sourceWords.size() + nameWords.size() + annotationWords.size() +
                declarationWords.size() + functionWords.size());
-  out->push_back(kSpirvMagic);
+  out->push_back(SPIRV_MAGIC);
   out->push_back(0x00010000u);
   out->push_back(0u);
   out->push_back(nextId);

@@ -48,43 +48,43 @@ template <typename Tag>
 struct TagTraits;
 template <>
 struct TagTraits<Float1> {
-  static constexpr SLType kType = SLType::Float;
+  static constexpr SLType TYPE = SLType::Float;
 };
 template <>
 struct TagTraits<Float2> {
-  static constexpr SLType kType = SLType::Float2;
+  static constexpr SLType TYPE = SLType::Float2;
 };
 template <>
 struct TagTraits<Float3> {
-  static constexpr SLType kType = SLType::Float3;
+  static constexpr SLType TYPE = SLType::Float3;
 };
 template <>
 struct TagTraits<Float4> {
-  static constexpr SLType kType = SLType::Float4;
+  static constexpr SLType TYPE = SLType::Float4;
 };
 template <>
 struct TagTraits<Float3x3> {
-  static constexpr SLType kType = SLType::Float3x3;
+  static constexpr SLType TYPE = SLType::Float3x3;
 };
 template <>
 struct TagTraits<Float4x4> {
-  static constexpr SLType kType = SLType::Float4x4;
+  static constexpr SLType TYPE = SLType::Float4x4;
 };
 template <>
 struct TagTraits<Int1> {
-  static constexpr SLType kType = SLType::Int;
+  static constexpr SLType TYPE = SLType::Int;
 };
 template <>
 struct TagTraits<Texture2D> {
-  static constexpr SLType kType = SLType::Texture2DSampler;
+  static constexpr SLType TYPE = SLType::Texture2DSampler;
 };
 template <>
 struct TagTraits<Texture2DRect> {
-  static constexpr SLType kType = SLType::Texture2DRectSampler;
+  static constexpr SLType TYPE = SLType::Texture2DRectSampler;
 };
 template <>
 struct TagTraits<TextureExternal> {
-  static constexpr SLType kType = SLType::TextureExternalSampler;
+  static constexpr SLType TYPE = SLType::TextureExternalSampler;
 };
 
 template <typename Tag>
@@ -119,7 +119,7 @@ class Value {
       ir->MarkFailed("a typed value names an id outside the IR value table");
       return Value();
     }
-    if (ir->IR().values[id].type != TagTraits<Tag>::kType) {
+    if (ir->IR().values[id].type != TagTraits<Tag>::TYPE) {
       ir->MarkFailed("a typed value does not match its tag's SLType");
       return Value();
     }
@@ -177,7 +177,7 @@ class Value {
     static_assert(N >= 2 && N <= 5, "a swizzle spelling selects one to four of x y z w r g b a");
     // The spelling carries its terminating NUL, so N - 1 is the component count. A mask narrower
     // or wider than the result tag is a type error, not a failure the builder reports at run time.
-    static_assert(N - 1 == SLTypeComponentCount(TagTraits<ResultTag>::kType),
+    static_assert(N - 1 == SLTypeComponentCount(TagTraits<ResultTag>::TYPE),
                   "the swizzle spelling and the result tag select a different component count");
     if (builder_ == nullptr) {
       return Value<ResultTag>();
@@ -557,7 +557,7 @@ class Local {
   Local(ProgramIRBuilder* ir, const char* name)
       : ir_(ir),
         value_(ir != nullptr
-                   ? Value<Tag>::Make(ir, ir->CreateValue(TagTraits<Tag>::kType, Precision::High,
+                   ? Value<Tag>::Make(ir, ir->CreateValue(TagTraits<Tag>::TYPE, Precision::High,
                                                           IRValueKind::Local, name))
                    : Value<Tag>()) {
   }
@@ -609,7 +609,7 @@ class Local {
     if (ir_ == nullptr || !value_.valid()) {
       return Value<Tag>();
     }
-    const auto read = ir_->CreateValue(TagTraits<Tag>::kType, Precision::High, IRValueKind::Local);
+    const auto read = ir_->CreateValue(TagTraits<Tag>::TYPE, Precision::High, IRValueKind::Local);
     if (read == INVALID_VALUE_ID) {
       return Value<Tag>();
     }

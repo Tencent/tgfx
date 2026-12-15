@@ -27,17 +27,17 @@ namespace tgfx {
 
 namespace {
 
-constexpr uint16_t kOpFunction = 54;
-constexpr uint16_t kOpFunctionEnd = 56;
-constexpr uint16_t kOpFunctionCall = 57;
-constexpr uint16_t kOpLabel = 248;
-constexpr uint16_t kOpCapability = 17;
-constexpr uint16_t kOpEntryPoint = 15;
-constexpr uint16_t kOpTypeFloat = 22;
-constexpr uint16_t kOpTypePointer = 32;
-constexpr uint16_t kOpDecorate = 71;
-constexpr uint32_t kCapabilityLinkage = 5;
-constexpr uint32_t kDecorationLinkageAttributes = 41;
+constexpr uint16_t OP_FUNCTION = 54;
+constexpr uint16_t OP_FUNCTION_END = 56;
+constexpr uint16_t OP_FUNCTION_CALL = 57;
+constexpr uint16_t OP_LABEL = 248;
+constexpr uint16_t OP_CAPABILITY = 17;
+constexpr uint16_t OP_ENTRY_POINT = 15;
+constexpr uint16_t OP_TYPE_FLOAT = 22;
+constexpr uint16_t OP_TYPE_POINTER = 32;
+constexpr uint16_t OP_DECORATE = 71;
+constexpr uint32_t CAPABILITY_LINKAGE = 5;
+constexpr uint32_t DECORATION_LINKAGE_ATTRIBUTES = 41;
 
 void Append(std::vector<uint32_t>* words, uint16_t opcode, const std::vector<uint32_t>& operands) {
   words->push_back((static_cast<uint32_t>(operands.size() + 1) << 16) | opcode);
@@ -137,7 +137,7 @@ bool HasDecoration(const std::vector<uint32_t>& words, uint32_t decoration) {
     if (wordCount == 0) {
       break;
     }
-    if ((header & 0xFFFFu) == kOpDecorate && wordCount > 2 && words[offset + 2] == decoration) {
+    if ((header & 0xFFFFu) == OP_DECORATE && wordCount > 2 && words[offset + 2] == decoration) {
       return true;
     }
     offset += wordCount;
@@ -153,7 +153,7 @@ uint32_t CallCallee(const std::vector<uint32_t>& words) {
     if (wordCount == 0) {
       break;
     }
-    if ((header & 0xFFFFu) == kOpFunctionCall) {
+    if ((header & 0xFFFFu) == OP_FUNCTION_CALL) {
       return words[offset + 3];
     }
     offset += wordCount;
@@ -175,7 +175,7 @@ Functions CollectFunctions(const std::vector<uint32_t>& words) {
     if (wordCount == 0) {
       break;
     }
-    if ((header & 0xFFFFu) != kOpFunction) {
+    if ((header & 0xFFFFu) != OP_FUNCTION) {
       offset += wordCount;
       continue;
     }
@@ -188,11 +188,11 @@ Functions CollectFunctions(const std::vector<uint32_t>& words) {
       if (innerCount == 0) {
         break;
       }
-      if ((innerHeader & 0xFFFFu) == kOpLabel) {
+      if ((innerHeader & 0xFFFFu) == OP_LABEL) {
         hasBody = true;
       }
       inner += innerCount;
-      if ((innerHeader & 0xFFFFu) == kOpFunctionEnd) {
+      if ((innerHeader & 0xFFFFu) == OP_FUNCTION_END) {
         break;
       }
     }
@@ -218,12 +218,12 @@ TEST(SPIRVLinkerTest, ReplacesTheImportWithTheExportedFunction) {
   const auto functions = CollectFunctions(linked);
   EXPECT_EQ(functions.withBody.size(), 2u);    // main and the exported body
   EXPECT_TRUE(functions.withoutBody.empty());  // the import declaration is gone
-  EXPECT_EQ(CountOpcode(linked, kOpFunctionCall), 1u);
+  EXPECT_EQ(CountOpcode(linked, OP_FUNCTION_CALL), 1u);
   const auto callee = CallCallee(linked);
   EXPECT_NE(callee, 0u);
   EXPECT_NE(std::find(functions.withBody.begin(), functions.withBody.end(), callee),
             functions.withBody.end());
-  EXPECT_EQ(CountOpcode(linked, kOpEntryPoint), 1u);
+  EXPECT_EQ(CountOpcode(linked, OP_ENTRY_POINT), 1u);
 }
 
 TEST(SPIRVLinkerTest, DropsEveryLinkageTrace) {
@@ -233,16 +233,16 @@ TEST(SPIRVLinkerTest, DropsEveryLinkageTrace) {
   std::string error = {};
   ASSERT_TRUE(LinkSPIRVModules(ViewOf(frame), {ViewOf(library)}, &linked, &error)) << error;
 
-  EXPECT_FALSE(HasDecoration(linked, kDecorationLinkageAttributes));
-  EXPECT_EQ(CountOpcode(linked, kOpCapability), 1u);  // Shader alone: Linkage is gone
+  EXPECT_FALSE(HasDecoration(linked, DECORATION_LINKAGE_ATTRIBUTES));
+  EXPECT_EQ(CountOpcode(linked, OP_CAPABILITY), 1u);  // Shader alone: Linkage is gone
   for (size_t offset = 5; offset < linked.size();) {
     const auto header = linked[offset];
     const auto wordCount = header >> 16;
     if (wordCount == 0) {
       break;
     }
-    if ((header & 0xFFFFu) == kOpCapability) {
-      EXPECT_NE(linked[offset + 1], kCapabilityLinkage);
+    if ((header & 0xFFFFu) == OP_CAPABILITY) {
+      EXPECT_NE(linked[offset + 1], CAPABILITY_LINKAGE);
     }
     offset += wordCount;
   }
@@ -255,8 +255,8 @@ TEST(SPIRVLinkerTest, SharesTheTypesBothModulesDeclare) {
   std::string error = {};
   ASSERT_TRUE(LinkSPIRVModules(ViewOf(frame), {ViewOf(library)}, &linked, &error)) << error;
 
-  EXPECT_EQ(CountOpcode(linked, kOpTypeFloat), 1u);    // both modules declared one float
-  EXPECT_EQ(CountOpcode(linked, kOpTypePointer), 2u);  // output and function pointers, shared
+  EXPECT_EQ(CountOpcode(linked, OP_TYPE_FLOAT), 1u);    // both modules declared one float
+  EXPECT_EQ(CountOpcode(linked, OP_TYPE_POINTER), 2u);  // output and function pointers, shared
 }
 
 TEST(SPIRVLinkerTest, RejectsAnImportNoModuleExports) {

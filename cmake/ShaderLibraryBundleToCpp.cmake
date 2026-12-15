@@ -65,7 +65,7 @@ namespace {
 
 // The loader reads the SPIR-V modules as uint32_t words in place, so the array's base address is
 // the alignment the linker depends on; the module offsets inside are already word aligned.
-alignas(4) const uint8_t kShaderLibraryBundleData[] = {${ARRAY_CONTENT}
+alignas(4) const uint8_t SHADER_LIBRARY_BUNDLE_DATA[] = {${ARRAY_CONTENT}
 };
 
 }  // namespace
@@ -74,7 +74,7 @@ const uint8_t* GetEmbeddedShaderLibraryBundle(size_t* size) {
   if (size != nullptr) {
     *size = ${BYTE_COUNT};
   }
-  return kShaderLibraryBundleData;
+  return SHADER_LIBRARY_BUNDLE_DATA;
 }
 
 }  // namespace tgfx
