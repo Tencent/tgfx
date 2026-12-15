@@ -709,8 +709,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   std::shared_ptr<ContourInputSource> getContentContourSource(const DrawArgs& args,
                                                               float contentScale,
-                                                              bool* contourMatchesContent,
-                                                              const Rect* clipBounds = nullptr);
+                                                              bool* contourMatchesContent);
 
   // Records the layer's geometry, not what it paints: the contour keeps the geometries no paint
   // captured and the painters with alpha=0. The returned source pairs that one recording's raster
