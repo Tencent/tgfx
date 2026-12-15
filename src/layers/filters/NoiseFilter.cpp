@@ -136,11 +136,11 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (input == nullptr) {
     return nullptr;
   }
-  // The renderer maps the stable layer anchor into the current source image.
-  auto shift = Point::Make(contentBounds.centerX(), contentBounds.centerY());
   if (_density == 0.0f) {
     return input;
   }
+  // The renderer maps the stable layer anchor into the current source image.
+  auto shift = Point::Make(contentBounds.centerX(), contentBounds.centerY());
   auto noiseShader = buildAtShift(scale, shift);
   if (noiseShader == nullptr) {
     return input;

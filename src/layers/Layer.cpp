@@ -1156,10 +1156,9 @@ Rect Layer::getScaledContentBounds(float scale) {
 
 Rect Layer::mapOutputBoundsToInput(const Rect& srcRect, float contentScale) {
   auto bounds = srcRect;
-  for (size_t index = _filters.size(); index > 0; --index) {
-    const auto& filter = _filters[index - 1];
-    DEBUG_ASSERT(filter != nullptr);
-    bounds = filter->filterBounds(bounds, contentScale, MapDirection::Reverse);
+  for (auto it = _filters.rbegin(); it != _filters.rend(); ++it) {
+    DEBUG_ASSERT(*it != nullptr);
+    bounds = (*it)->filterBounds(bounds, contentScale, MapDirection::Reverse);
   }
   return bounds;
 }

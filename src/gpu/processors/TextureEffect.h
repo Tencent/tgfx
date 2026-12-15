@@ -60,9 +60,6 @@ class TextureEffect : public FragmentProcessor {
     return samplerState;
   }
 
-  PlacementPtr<FragmentProcessor> makeTextureSampler(BlockAllocator* allocator,
-                                                     const SamplingArgs& args) const override;
-
   TextureView* getTextureView() const;
 
   YUVTextureView* getYUVTexture() const;

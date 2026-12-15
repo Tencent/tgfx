@@ -22,8 +22,6 @@
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
-class ClipStack;
-
 /**
  * PictureImage is an image that draws a Picture.
  */
@@ -57,14 +55,6 @@ class PictureImage : public Image {
 
   std::shared_ptr<Picture> picture = nullptr;
   Matrix* matrix = nullptr;
-
-  /**
-   * Draws the picture with an explicit clip already mapped into the render target's coordinates.
-   * A true result means the draw commands were recorded and flushed, not that the GPU executed them
-   * successfully.
-   */
-  bool drawPictureWithClip(std::shared_ptr<RenderTargetProxy> renderTarget, uint32_t renderFlags,
-                           const Matrix* extraMatrix, const ClipStack& clip) const;
 
  protected:
   Type type() const override {

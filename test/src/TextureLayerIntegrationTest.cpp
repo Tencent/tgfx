@@ -1087,6 +1087,83 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage)
       [backgroundImage] { return MakeTilePhaseImageLayer(backgroundImage, std::nullopt); });
 }
 
+TGFX_TEST(TextureLayerIntegrationTest, FilteredChildrenStayInSamplingWindowAcrossTiles) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto makeLayer = [] {
+    auto layer = ShapeLayer::Make();
+    Path background = {};
+    background.addRect(Rect::MakeWH(100.0f, 100.0f));
+    layer->setPath(background);
+    layer->setFillStyle(ShapeStyle::Make(Color::FromRGBA(20, 60, 200)));
+
+    auto makeBar = [](float top, float bottom, const Color& color) {
+      auto bar = ShapeLayer::Make();
+      Path path = {};
+      path.addRect(Rect::MakeLTRB(0.0f, top, 100.0f, bottom));
+      bar->setPath(path);
+      bar->setFillStyle(ShapeStyle::Make(color));
+      return bar;
+    };
+    layer->addChild(makeBar(0.0f, 40.0f, Color::FromRGBA(255, 40, 40)));
+    layer->addChild(makeBar(56.0f, 100.0f, Color::FromRGBA(40, 255, 40)));
+    layer->setFilters({TextureFilter::Make(32.0f, 32.0f, 24.0f, 3491U, true)});
+    return layer;
+  };
+
+  constexpr int DirectSize = 800;
+  auto directSurface = Surface::Make(context, DirectSize, DirectSize);
+  ASSERT_TRUE(directSurface != nullptr);
+  {
+    DisplayList displayList;
+    displayList.setRenderMode(RenderMode::Direct);
+    displayList.setBackgroundColor(Color::White());
+    displayList.setZoomScale(8.0f);
+    displayList.root()->addChild(makeLayer());
+    displayList.render(directSurface.get());
+  }
+  auto direct = ReadScene(directSurface);
+
+  constexpr int TiledSize = 128;
+  auto tiledSurface = Surface::Make(context, TiledSize, TiledSize);
+  ASSERT_TRUE(tiledSurface != nullptr);
+  {
+    DisplayList displayList;
+    displayList.setRenderMode(RenderMode::Tiled);
+    displayList.setTileSize(64);
+    displayList.setTileUpdateMode(TileUpdateMode::Immediate);
+    displayList.setBackgroundColor(Color::White());
+    displayList.setZoomScale(8.0f);
+    displayList.setContentOffset(-256.0f, -320.0f);
+    displayList.root()->addChild(makeLayer());
+    displayList.render(tiledSurface.get());
+  }
+  auto tiled = ReadScene(tiledSurface);
+
+  RenderedScene directCrop = {};
+  directCrop.width = TiledSize;
+  directCrop.height = TiledSize;
+  directCrop.pixels.resize(static_cast<size_t>(TiledSize) * static_cast<size_t>(TiledSize) * 4);
+  constexpr int CropX = 256;
+  constexpr int CropY = 320;
+  for (int y = 0; y < TiledSize; ++y) {
+    auto sourceOffset = (static_cast<size_t>(y + CropY) * static_cast<size_t>(DirectSize) +
+                         static_cast<size_t>(CropX)) *
+                        4;
+    auto targetOffset = static_cast<size_t>(y) * static_cast<size_t>(TiledSize) * 4;
+    std::copy_n(direct.pixels.begin() + static_cast<std::ptrdiff_t>(sourceOffset),
+                static_cast<size_t>(TiledSize) * 4,
+                directCrop.pixels.begin() + static_cast<std::ptrdiff_t>(targetOffset));
+  }
+
+  ASSERT_TRUE(HasRenderedContent(directCrop));
+  ASSERT_TRUE(HasRenderedContent(tiled));
+  auto difference = CompareScenes(directCrop, tiled);
+  EXPECT_LE(difference.max, 2);
+}
+
 TGFX_TEST(TextureLayerIntegrationTest, ExtremeZoomPreservesContent) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -1225,8 +1302,6 @@ TGFX_TEST(TextureLayerIntegrationTest, PictureTextureGridKeepsStableOrigin) {
   path.lineTo(-2000.0f, 2000.0f);
   path.close();
   pictureCanvas->drawPath(path, paint);
-  // A single draw may be simplified to a non-Picture Image, so keep this fixture on PictureImage.
-  pictureCanvas->drawPath(path, paint);
   auto picture = recorder.finishRecordingAsPicture();
   ASSERT_TRUE(picture != nullptr);
 
@@ -1272,6 +1347,40 @@ TGFX_TEST(TextureLayerIntegrationTest, PictureTextureGridKeepsStableOrigin) {
   EXPECT_GT(CompareScenes(reference, control).max, 0);
   EXPECT_LE(CompareScenes(reference, aligned).max, 4);
   EXPECT_LE(CompareScenes(reference, shifted).max, 4);
+}
+
+TGFX_TEST(TextureLayerIntegrationTest, DirectDrawFilteredGroupKeepsChildren) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  const auto makeFilteredGroup = [] {
+    auto group = Layer::Make();
+    auto child = ShapeLayer::Make();
+    Path path = {};
+    path.addRect(Rect::MakeWH(100.0f, 100.0f));
+    child->setPath(path);
+    child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 0, 0)));
+    group->addChild(child);
+    group->setFilters({TextureFilter::Make(24.0f, 24.0f, 12.0f, 3491, false)});
+    return group;
+  };
+
+  auto displaySurface = Surface::Make(context, 100, 100);
+  ASSERT_TRUE(displaySurface != nullptr);
+  DisplayList displayList;
+  displayList.root()->addChild(makeFilteredGroup());
+  displayList.render(displaySurface.get());
+  auto displayColor = displaySurface->getColor(50, 50);
+  ASSERT_GT(displayColor.alpha, 0.9f);
+
+  auto directSurface = Surface::Make(context, 100, 100);
+  ASSERT_TRUE(directSurface != nullptr);
+  auto directGroup = makeFilteredGroup();
+  directGroup->draw(directSurface->getCanvas());
+  auto directColor = directSurface->getColor(50, 50);
+  EXPECT_GT(directColor.alpha, 0.9f);
+  EXPECT_GT(directColor.red, 0.9f);
 }
 
 }  // namespace tgfx

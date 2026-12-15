@@ -107,6 +107,9 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   } else {
     rect.scale(args.drawScale, args.drawScale);
     rect.round();
+    // Align PictureImage behavior with BufferImage and CodecImage when processing args.drawScale,
+    // which may produce different scaleX and scaleY values to ensure pixel range stays within
+    // the PictureImage bounds.
     scaleX = rect.width() / clipRect.width();
     scaleY = rect.height() / clipRect.height();
   }
@@ -158,12 +161,6 @@ std::shared_ptr<TextureProxy> PictureImage::lockTextureProxy(const TPArgs& args)
 
 bool PictureImage::drawPicture(std::shared_ptr<RenderTargetProxy> renderTarget,
                                uint32_t renderFlags, const Matrix* extraMatrix) const {
-  return drawPictureWithClip(std::move(renderTarget), renderFlags, extraMatrix, ClipStack());
-}
-
-bool PictureImage::drawPictureWithClip(std::shared_ptr<RenderTargetProxy> renderTarget,
-                                       uint32_t renderFlags, const Matrix* extraMatrix,
-                                       const ClipStack& clip) const {
   if (renderTarget == nullptr) {
     return false;
   }
@@ -175,7 +172,7 @@ bool PictureImage::drawPictureWithClip(std::shared_ptr<RenderTargetProxy> render
   if (matrix) {
     totalMatrix.preConcat(*matrix);
   }
-  picture->playback(&renderContext, totalMatrix, clip);
+  picture->playback(&renderContext, totalMatrix, ClipStack());
   renderContext.flush();
   return true;
 }

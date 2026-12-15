@@ -24,7 +24,6 @@
 #include <optional>
 #include "core/ClipStack.h"
 #include "core/filters/ComposeImageFilter.h"
-#include "core/images/FilterImage.h"
 #include "core/images/PictureImage.h"
 #include "core/images/TextureImage.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
@@ -32,7 +31,7 @@
 #include "core/utils/MathExtra.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
-#include "gpu/DrawingManager.h"
+#include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
@@ -373,8 +372,10 @@ bool AlignTextureGridCrop(Rect* crop, float requestedScale, const Point& center,
       first = std::floor(static_cast<double>(low));
       last = std::ceil(static_cast<double>(high));
     } else {
+      // Anchor the grid at the layer center in source coordinates so all tiles at the same scale
+      // share one source lattice, independent of their individual crop bounds.
       auto step = 1.0 / static_cast<double>(scale);
-      auto boundary = static_cast<double>(center) - step * 0.5;
+      auto boundary = static_cast<double>(center);
       first = std::floor((static_cast<double>(low) - boundary) / step);
       last = std::ceil((static_cast<double>(high) - boundary) / step);
     }
@@ -393,7 +394,7 @@ bool AlignTextureGridCrop(Rect* crop, float requestedScale, const Point& center,
       *alignedHigh = static_cast<float>(lastIndex);
     } else {
       auto step = 1.0 / static_cast<double>(scale);
-      auto boundary = static_cast<double>(center) - step * 0.5;
+      auto boundary = static_cast<double>(center);
       *alignedLow = static_cast<float>(boundary + static_cast<double>(firstIndex) * step);
       *alignedHigh = static_cast<float>(boundary + static_cast<double>(lastIndex) * step);
     }
@@ -429,10 +430,21 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(
   }
   auto rasterScale = NormalizeSourceRasterScale(scale);
   auto margin = std::max(1.0f, 1.0f / rasterScale);
-  auto sourceRect = Rect::MakeLTRB(drawSourceBounds.left + envelope.minDx - margin,
-                                   drawSourceBounds.top + envelope.minDy - margin,
-                                   drawSourceBounds.right + envelope.maxDx + margin,
-                                   drawSourceBounds.bottom + envelope.maxDy + margin);
+  auto minDx = envelope.minDx;
+  auto maxDx = envelope.maxDx;
+  auto minDy = envelope.minDy;
+  auto maxDy = envelope.maxDy;
+  if (params.preserveInputAlpha) {
+    // The attenuated sample moves continuously between the original position and the full
+    // displacement, so include both endpoints in the source window.
+    minDx = std::min(minDx, 0.0f);
+    maxDx = std::max(maxDx, 0.0f);
+    minDy = std::min(minDy, 0.0f);
+    maxDy = std::max(maxDy, 0.0f);
+  }
+  auto sourceRect = Rect::MakeLTRB(
+      drawSourceBounds.left + minDx - margin, drawSourceBounds.top + minDy - margin,
+      drawSourceBounds.right + maxDx + margin, drawSourceBounds.bottom + maxDy + margin);
   if (!std::isfinite(sourceRect.left) || !std::isfinite(sourceRect.top) ||
       !std::isfinite(sourceRect.right) || !std::isfinite(sourceRect.bottom)) {
     return TextureSourceWindowStatus::Invalid;
@@ -475,14 +487,14 @@ struct FixedGridRaster {
 };
 
 FixedGridRaster MakeFixedGridRaster(const std::shared_ptr<Image>& source, const FPArgs& args,
-                                    const TextureSourceWindow& window) {
+                                    const TextureSourceWindow& window, bool mipmapped) {
   FixedGridRaster result = {};
   if (source == nullptr || args.context == nullptr || window.rasterWidth <= 0 ||
       window.rasterHeight <= 0) {
     return result;
   }
   result.target = RenderTargetProxy::Make(args.context, window.rasterWidth, window.rasterHeight,
-                                          source->isAlphaOnly(), 1, false, ImageOrigin::TopLeft,
+                                          source->isAlphaOnly(), 1, mipmapped, ImageOrigin::TopLeft,
                                           BackingFit::Exact);
   if (result.target == nullptr) {
     return result;
@@ -500,7 +512,7 @@ std::shared_ptr<TextureProxy> MakePictureTextureProxy(const std::shared_ptr<Imag
   if (pictureImage == nullptr) {
     return nullptr;
   }
-  auto raster = MakeFixedGridRaster(source, args, window);
+  auto raster = MakeFixedGridRaster(source, args, window, false);
   if (raster.target == nullptr) {
     LOGE("TextureImageFilter failed to create picture window %dx%d", window.rasterWidth,
          window.rasterHeight);
@@ -508,15 +520,18 @@ std::shared_ptr<TextureProxy> MakePictureTextureProxy(const std::shared_ptr<Imag
   }
   // The target texel centers and the source lattice use this single affine transform. The clip
   // only removes content outside the real input image; the target's transparent margin remains
-  // part of the lattice.
+  // part of the lattice. Rounding the clip outward preserves partially covered edge texels.
+  auto clipRect = raster.sourceToTarget.mapRect(window.recordedRect);
+  clipRect.roundOut();
   ClipStack clip = {};
-  clip.clipRect(window.recordedRect, raster.sourceToTarget, false);
-  if (!pictureImage->drawPictureWithClip(raster.target, args.renderFlags, &raster.sourceToTarget,
-                                         clip)) {
-    LOGE("TextureImageFilter failed to replay picture window %dx%d", window.rasterWidth,
-         window.rasterHeight);
-    return nullptr;
+  clip.clipRect(clipRect, Matrix::I(), false);
+  RenderContext renderContext(raster.target, args.renderFlags, true, nullptr, source->colorSpace());
+  Matrix totalMatrix = raster.sourceToTarget;
+  if (pictureImage->matrix != nullptr) {
+    totalMatrix.preConcat(*pictureImage->matrix);
   }
+  renderContext.drawPicture(pictureImage->picture, totalMatrix, clip);
+  renderContext.flush();
   return raster.target->asTextureProxy();
 }
 
@@ -532,55 +547,32 @@ bool IsPlanarYUVTexture(const std::shared_ptr<Image>& source) {
 
 std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Image>& source,
                                                         const FPArgs& args,
+                                                        const SamplingOptions& sampling,
                                                         const TextureSourceWindow& window) {
-  auto raster = MakeFixedGridRaster(source, args, window);
+  auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
+  auto raster = MakeFixedGridRaster(source, args, window, mipmapped);
   if (raster.target == nullptr) {
     LOGE("TextureImageFilter failed to create source window %dx%d", window.rasterWidth,
          window.rasterHeight);
     return nullptr;
   }
   auto copyFilterMode =
-      FloatNearlyEqual(window.scale, 1.0f) ? FilterMode::Nearest : FilterMode::Linear;
+      FloatNearlyEqual(window.scale, 1.0f) ? FilterMode::Nearest : sampling.minFilterMode;
   auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
-  auto sourceMatrix = raster.sourceToTarget;
-  if (!sourceMatrix.invert(&sourceMatrix)) {
-    return nullptr;
-  }
   auto targetBounds = Rect::MakeWH(raster.target->width(), raster.target->height());
-  // Fill only the real source domain so the aligned grid margin stays transparent.
-  auto fillBounds = raster.sourceToTarget.mapRect(window.recordedRect);
-  fillBounds.roundOut();
-  if (!fillBounds.intersect(targetBounds)) {
+  // The target is cleared to transparent and the draw is clipped to the real source domain.
+  auto clipRect = raster.sourceToTarget.mapRect(window.recordedRect);
+  clipRect.roundOut();
+  if (!clipRect.intersect(targetBounds)) {
     return nullptr;
   }
-  FPArgs sourceArgs(args.context, args.renderFlags, targetBounds, window.scale);
-  auto copySource = source;
-  auto textureLimit = args.context->gpu()->limits()->maxTextureDimension2D;
-  if (Types::Get(source.get()) == Types::ImageType::Filter && source->width() <= textureLimit &&
-      source->height() <= textureLimit) {
-    auto materialized = source->makeTextureImage(args.context);
-    if (materialized != nullptr) {
-      copySource = std::move(materialized);
-    }
-  }
-  auto processor = FragmentProcessor::Make(copySource, sourceArgs, TileMode::Clamp, TileMode::Clamp,
-                                           copySampling, SrcRectConstraint::Fast, &sourceMatrix);
-  if (processor == nullptr || processor->numCoordTransforms() != 1) {
-    LOGE("TextureImageFilter failed to create source copy processor type=%d inner=%d %dx%d",
-         static_cast<int>(Types::Get(source.get())),
-         Types::Get(source.get()) == Types::ImageType::Filter
-             ? static_cast<int>(Types::Get(static_cast<FilterImage*>(source.get())->filter.get()))
-             : -1,
-         window.rasterWidth, window.rasterHeight);
-    return nullptr;
-  }
-  auto filled = args.context->drawingManager()->fillRTWithFP(raster.target, std::move(processor),
-                                                             args.renderFlags, fillBounds);
-  if (!filled) {
-    LOGE("TextureImageFilter failed to fill source window %dx%d", window.rasterWidth,
-         window.rasterHeight);
-    return nullptr;
-  }
+  ClipStack clip = {};
+  clip.clipRect(clipRect, Matrix::I(), false);
+  RenderContext renderContext(raster.target, args.renderFlags, true, nullptr, source->colorSpace());
+  // Keep antialiasing at fractional source edges, matching normal Image drawing.
+  Brush brush = {{}, BlendMode::Src};
+  renderContext.drawImage(source, copySampling, raster.sourceToTarget, clip, brush);
+  renderContext.flush();
   return raster.target->asTextureProxy();
 }
 
@@ -709,9 +701,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto allocator = args.context->drawingAllocator();
   auto makeOriginalSourceFragment = [&]() {
     auto fragment = FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
-    return fragment != nullptr && fragment->numCoordTransforms() == 1
-               ? std::move(fragment)
-               : PlacementPtr<FragmentProcessor>(nullptr);
+    return fragment != nullptr ? std::move(fragment) : PlacementPtr<FragmentProcessor>(nullptr);
   };
   auto finishProcessor = [&](PlacementPtr<FragmentProcessor> displacedSourceFragment,
                              PlacementPtr<FragmentProcessor> unshiftedSourceFragment,
@@ -742,8 +732,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
       if (params.preserveInputAlpha) {
         unshiftedSourceFragment = makeOriginalSourceFragment();
-        attenuatedSourceFragment =
-            displacedSourceFragment->makeTextureSampler(allocator, samplingArgs);
+        attenuatedSourceFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
       }
       auto result =
           finishProcessor(std::move(displacedSourceFragment), std::move(unshiftedSourceFragment),
@@ -767,7 +756,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   if (sourceType == Types::ImageType::Picture) {
     sourceProxy = MakePictureTextureProxy(source, args, window);
   } else {
-    sourceProxy = MakeFixedGridTextureProxy(source, args, window);
+    sourceProxy = MakeFixedGridTextureProxy(source, args, sampling, window);
   }
   if (sourceProxy == nullptr) {
     LOGE("TextureImageFilter failed to allocate source window %dx%d (GPU limit %d)",
@@ -790,10 +779,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
   if (params.preserveInputAlpha) {
     unshiftedSourceFragment = makeOriginalSourceFragment();
-    attenuatedSourceFragment = displacedSourceFragment->makeTextureSampler(allocator, samplingArgs);
-    if (attenuatedSourceFragment == nullptr) {
-      attenuatedSourceFragment = makeProxyFragment();
-    }
+    attenuatedSourceFragment = makeProxyFragment();
     if (unshiftedSourceFragment == nullptr || attenuatedSourceFragment == nullptr) {
       LOGE("TextureImageFilter could not sample the original source alpha");
       return nullptr;

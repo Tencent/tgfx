@@ -104,9 +104,9 @@ void GLSLTextureGrainFragmentProcessor::emitCode(EmitArgs& args) const {
       "float textureGrainVisibility = "
       "smoothstep(0.0, textureGrainOriginalAlpha, %s.a);"
       "vec3 textureGrainOriginalColor = %s.rgb / textureGrainOriginalAlpha;"
-      "vec3 textureGrainDisplacedColor = %s.rgb / max(%s.a, 0.000001);"
+      "vec3 textureGrainAttenuatedColor = %s.rgb / max(%s.a, 0.000001);"
       "vec3 textureGrainFinalColor = "
-      "mix(textureGrainOriginalColor, textureGrainDisplacedColor, textureGrainVisibility);"
+      "mix(textureGrainOriginalColor, textureGrainAttenuatedColor, textureGrainVisibility);"
       "vec3 textureGrainFinalPremul = min(textureGrainFinalColor * %s.a, vec3(%s.a));"
       "vec4 textureGrainFinal = vec4(textureGrainFinalPremul, %s.a);",
       unshiftedColor.c_str(), attenuatedColor.c_str(), unshiftedColor.c_str(),

@@ -47,7 +47,6 @@ class FPArgs {
   Context* context = nullptr;
   uint32_t renderFlags = 0;
   Rect drawRect = {};
-  // Maximum recommended scale for producers that can only choose one quality level.
   float drawScale = 1.0f;
 };
 
@@ -123,16 +122,6 @@ class FragmentProcessor : public Processor {
 
   SamplerState samplerStateAt(size_t i) const {
     return onSamplerStateAt(i);
-  }
-
-  /**
-   * Creates another processor for the same texture and coordinate transform with new sampling
-   * arguments. The original sample area remains in effect. Returns nullptr for processors that do
-   * not represent one reusable texture sample or cannot honor the requested sampling.
-   */
-  virtual PlacementPtr<FragmentProcessor> makeTextureSampler(BlockAllocator*,
-                                                             const SamplingArgs&) const {
-    return nullptr;
   }
 
   void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;

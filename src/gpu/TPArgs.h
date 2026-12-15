@@ -23,8 +23,6 @@
 #include "tgfx/core/SamplingOptions.h"
 
 namespace tgfx {
-class Context;
-
 /**
  * Arguments passed to create a TextureProxy.
  */
@@ -60,7 +58,7 @@ class TPArgs {
   BackingFit backingFit = BackingFit::Approx;
 
   /**
-   * Maximum recommended scale for producers that can only choose one quality level.
+   * Recommended scales for creating the TextureProxy.
    */
   float drawScale = 1.0f;
 };

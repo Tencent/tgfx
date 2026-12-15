@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/OffscreenRenderer.h"
+#include <vector>
 #include "core/utils/PictureUtils.h"
 #include "layers/BackgroundHandler.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -61,6 +62,19 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
   }
 
   bool hasFilter = !args.excludeEffects && !layer->filters().empty();
+  DrawArgs contentArgs = args;
+  std::vector<Rect> filterRenderRects = {};
+  if (hasFilter) {
+    // A filter can sample content outside the visible render rects. Keep the filter input region
+    // visible to descendant culling while preserving nullptr/empty as "no culling".
+    auto filterInputRect = layer->getGlobalMatrix().asMatrix().mapRect(*inputBounds);
+    filterInputRect.roundOut();
+    if (args.renderRects != nullptr && !args.renderRects->empty()) {
+      filterRenderRects = *args.renderRects;
+      filterRenderRects.push_back(filterInputRect);
+      contentArgs.renderRects = &filterRenderRects;
+    }
+  }
 
   // With filters active, force an isotropic scale so blur / drop-shadow operate in pixel space;
   // otherwise keep the full contentMatrix to preserve rotation/skew fidelity.
@@ -83,13 +97,13 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
         Surface::Make(args.context, static_cast<int>(imageClip.width()),
                       static_cast<int>(imageClip.height()), false, 1, false, 0, args.dstColorSpace);
     if (surface != nullptr) {
-      result = RenderContentOnSurface(layer, args, std::move(surface), density, imageClip,
+      result = RenderContentOnSurface(layer, contentArgs, std::move(surface), density, imageClip,
                                       *inputBounds, contentMatrix);
     } else {
-      result = RenderContentOnPicture(layer, args, density, imageClip, contentMatrix);
+      result = RenderContentOnPicture(layer, contentArgs, density, imageClip, contentMatrix);
     }
   } else {
-    result = RenderContentOnPicture(layer, args, density, imageClip, contentMatrix);
+    result = RenderContentOnPicture(layer, contentArgs, density, imageClip, contentMatrix);
   }
 
   if (result.image == nullptr || !hasFilter) {
