@@ -17,21 +17,70 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/emit/WgslDeclaration.h"
-#include <regex>
+#include <cctype>
 #include "cli/emit/WordMatch.h"
 
 namespace tgfx {
 
+namespace {
+
+bool isSpaceChar(char character) {
+  return std::isspace(static_cast<unsigned char>(character)) != 0;
+}
+
+bool isIdentChar(char character) {
+  return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
+}
+
+}  // namespace
+
 std::string WgslDeclaredName(const std::string& block) {
-  static const std::regex declaration(R"(^\s*(?:fn|const|var(?:<[^>]*>)?|struct)\s+(\w+))");
   size_t offset = 0;
   while (offset <= block.size()) {
     const auto end = block.find('\n', offset);
     const auto stop = end == std::string::npos ? block.size() : end;
-    std::smatch match = {};
-    if (std::regex_search(block.begin() + static_cast<std::ptrdiff_t>(offset),
-                          block.begin() + static_cast<std::ptrdiff_t>(stop), match, declaration)) {
-      return match[1].str();
+    size_t pos = offset;
+    while (pos < stop && isSpaceChar(block[pos])) {
+      ++pos;
+    }
+    bool matched = false;
+    if (pos + 2 <= stop && block.compare(pos, 2, "fn") == 0) {
+      pos += 2;
+      matched = true;
+    } else if (pos + 5 <= stop && block.compare(pos, 5, "const") == 0) {
+      pos += 5;
+      matched = true;
+    } else if (pos + 6 <= stop && block.compare(pos, 6, "struct") == 0) {
+      pos += 6;
+      matched = true;
+    } else if (pos + 3 <= stop && block.compare(pos, 3, "var") == 0) {
+      pos += 3;
+      if (pos < stop && block[pos] == '<') {
+        const size_t close = block.find('>', pos);
+        if (close == std::string::npos || close >= stop) {
+          matched = false;
+        } else {
+          pos = close + 1;
+          matched = true;
+        }
+      } else {
+        matched = true;
+      }
+    }
+    if (matched) {
+      const size_t keywordsEnd = pos;
+      while (pos < stop && isSpaceChar(block[pos])) {
+        ++pos;
+      }
+      if (pos > keywordsEnd) {
+        const size_t nameStart = pos;
+        while (pos < stop && isIdentChar(block[pos])) {
+          ++pos;
+        }
+        if (pos > nameStart) {
+          return block.substr(nameStart, pos - nameStart);
+        }
+      }
     }
     if (end == std::string::npos) {
       break;

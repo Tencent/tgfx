@@ -4,22 +4,22 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
 //
-//      https://opensource.org/licenses/BSD-3-Clause
+//      https://opensource.org/licenses/BSD-3.0
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
-//  either express or implied. See the License for the specific language governing permissions
-//  and limitations under the License.
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "compile/WebGPUDialect.h"
 #include <algorithm>
 #include <cctype>
-#include <regex>
+#include <set>
 #include <string>
 #include <vector>
 #include "gpu/ShaderBindingContract.h"
@@ -28,73 +28,209 @@ namespace tgfx {
 
 #ifdef TGFX_SHADER_TOOL_HAS_TINT
 
-// Rebuilds a string by applying a regex-driven replacer over successive matches, passing a
-// mutable counter so replacers can allocate sequential binding numbers.
-using MatchReplacer = std::string (*)(const std::smatch&, int&);
+namespace {
 
-static std::string replaceAllMatches(const std::string& source, const std::regex& pattern,
-                                     MatchReplacer replacer, int& counter) {
-  std::smatch match;
-  std::string::const_iterator searchStart(source.cbegin());
-  std::string result;
-  size_t lastPos = 0;
-  while (std::regex_search(searchStart, source.cend(), match, pattern)) {
-    auto matchPos = static_cast<size_t>(match.position(0));
-    auto iterOffset = static_cast<size_t>(searchStart - source.cbegin());
-    size_t matchStart = matchPos + iterOffset;
-    result += source.substr(lastPos, matchStart - lastPos);
-    result += replacer(match, counter);
-    lastPos = matchStart + static_cast<size_t>(match.length(0));
-    searchStart = match.suffix().first;
+bool isIdentChar(char character) {
+  return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
+}
+
+bool isSpaceChar(char character) {
+  return std::isspace(static_cast<unsigned char>(character)) != 0;
+}
+
+// Moves past any whitespace; returns the new position.
+size_t skipSpaces(const std::string& text, size_t position) {
+  while (position < text.size() && isSpaceChar(text[position])) {
+    ++position;
   }
-  result += source.substr(lastPos);
-  return result;
+  return position;
 }
 
-// Template shaders declare combined image samplers in the contract's texture set (the
-// TGFX_TEXTURE_SET macro, expanded by the preprocessor before this pass runs). The binding
-// expression may be a literal, a preprocessor macro, or a parenthesized macro expansion like
-// "(4 + 1)", so it must tolerate one level of nested parentheses. The original numbers are
-// ignored: bindings are reassigned in declaration order (the SamplerBinding packing), mirroring
-// the runtime JIT path (WebGPUShaderModule::preprocessGLSL) and the WebGPURenderPipeline
-// bind-group expansion.
-static std::string WebGPUSamplerDeclPattern() {
-  return R"(layout\s*\(\s*set\s*=\s*)" + std::to_string(TEXTURE_DESCRIPTOR_SET) +
-         R"(\s*,\s*binding\s*=\s*(?:[^()]|\([^)]*\))*\s*\)\s*uniform\s+(?:sampler2D|CHAIN_LEAF_SAMPLER)\s+(\w+)\s*;)";
+bool matchesAt(const std::string& text, size_t position, const char* literal) {
+  return text.compare(position, std::char_traits<char>::length(literal), literal) == 0;
 }
 
-static std::vector<std::string> collectSamplerNames(const std::string& source) {
-  static const std::regex samplerRegex(WebGPUSamplerDeclPattern());
+/// One matched `layout(set = TEXTURE_DESCRIPTOR_SET, binding = ...) uniform sampler2D|CHAIN_LEAF_SAMPLER
+/// <name>;` declaration: the text span and the sampler name.
+struct SamplerDeclMatch {
+  size_t start = 0;
+  size_t end = 0;
+  std::string name = {};
+};
+
+// Matches the declaration at `start`: the set number is the contract's texture set, the binding
+// expression tolerates one level of parentheses (a preprocessor macro or "(4 + 1)"), and the type
+// is one of the two combined-sampler spellings the sources use.
+bool matchSamplerDecl(const std::string& source, size_t start, SamplerDeclMatch* match) {
+  if (!matchesAt(source, start, "layout")) {
+    return false;
+  }
+  size_t pos = skipSpaces(source, start + 6);
+  if (pos >= source.size() || source[pos] != '(') {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 1);
+  if (!matchesAt(source, pos, "set")) {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 3);
+  if (pos >= source.size() || source[pos] != '=') {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 1);
+  const std::string set = std::to_string(TEXTURE_DESCRIPTOR_SET);
+  if (source.compare(pos, set.size(), set) != 0) {
+    return false;
+  }
+  pos = skipSpaces(source, pos + set.size());
+  if (pos >= source.size() || source[pos] != ',') {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 1);
+  if (!matchesAt(source, pos, "binding")) {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 7);
+  if (pos >= source.size() || source[pos] != '=') {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 1);
+  // The binding expression runs to the parenthesis that closes the layout: a parenthesized group
+  // counts as one unit, everything else is copied until the closing paren.
+  while (pos < source.size()) {
+    if (source[pos] == '(') {
+      const size_t close = source.find(')', pos + 1);
+      if (close == std::string::npos) {
+        return false;
+      }
+      pos = close + 1;
+    } else if (source[pos] == ')') {
+      break;
+    } else {
+      ++pos;
+    }
+  }
+  if (pos >= source.size() || source[pos] != ')') {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 1);
+  if (!matchesAt(source, pos, "uniform")) {
+    return false;
+  }
+  pos = skipSpaces(source, pos + 7);
+  if (pos >= source.size() || !isSpaceChar(source[pos - 1])) {
+    // `uniform\s+`: the word must be followed by whitespace, which skipSpaces above may have eaten.
+    return false;
+  }
+  if (matchesAt(source, pos, "sampler2D")) {
+    pos += 9;
+  } else if (matchesAt(source, pos, "CHAIN_LEAF_SAMPLER")) {
+    pos += 18;
+  } else {
+    return false;
+  }
+  const size_t nameStart = skipSpaces(source, pos);
+  if (nameStart == pos) {
+    return false;
+  }
+  size_t nameEnd = nameStart;
+  while (nameEnd < source.size() && isIdentChar(source[nameEnd])) {
+    ++nameEnd;
+  }
+  if (nameEnd == nameStart) {
+    return false;
+  }
+  pos = skipSpaces(source, nameEnd);
+  if (pos >= source.size() || source[pos] != ';') {
+    return false;
+  }
+  match->start = start;
+  match->end = pos + 1;
+  match->name = source.substr(nameStart, nameEnd - nameStart);
+  return true;
+}
+
+// Finds the next declaration at or after `from`; returns its end position or npos. A failed
+// attempt advances one character, the same leftmost-first rule a pattern matcher applies.
+size_t findNextSamplerDecl(const std::string& source, size_t from, SamplerDeclMatch* match) {
+  size_t pos = from;
+  while ((pos = source.find("layout", pos)) != std::string::npos) {
+    if (matchSamplerDecl(source, pos, match)) {
+      return match->end;
+    }
+    ++pos;
+  }
+  return std::string::npos;
+}
+
+std::vector<std::string> collectSamplerNames(const std::string& source) {
   std::vector<std::string> names = {};
-  std::smatch match;
-  std::string::const_iterator searchStart(source.cbegin());
-  while (std::regex_search(searchStart, source.cend(), match, samplerRegex)) {
-    names.push_back(match[1].str());
-    searchStart = match.suffix().first;
+  size_t position = 0;
+  SamplerDeclMatch match = {};
+  while (findNextSamplerDecl(source, position, &match) != std::string::npos) {
+    names.push_back(match.name);
+    position = match.end;
   }
   return names;
 }
 
-static std::string replaceSeparatedSampler(const std::smatch& match, int& counter) {
-  const auto& name = match[1].str();
-  auto set = std::to_string(TEXTURE_DESCRIPTOR_SET);
-  auto textureDecl = "layout(set = " + set + ", binding = " + std::to_string(counter++) +
-                     ") uniform texture2D " + name + ";";
-  auto samplerDecl = "\nlayout(set = " + set + ", binding = " + std::to_string(counter++) +
-                     ") uniform sampler " + name + "_Sampler;";
-  return textureDecl + samplerDecl;
+// Rewrites each combined-sampler declaration into the separated texture and sampler declarations
+// the Vulkan GLSL dialect takes, reassigning bindings in declaration order (the SamplerBinding
+// packing), mirroring the runtime JIT path (WebGPUShaderModule::preprocessGLSL) and the
+// WebGPURenderPipeline bind-group expansion.
+std::string replaceSamplerDecls(const std::string& source, int* binding) {
+  std::string result = {};
+  result.reserve(source.size() + 64);
+  const std::string set = std::to_string(TEXTURE_DESCRIPTOR_SET);
+  size_t last = 0;
+  size_t position = 0;
+  SamplerDeclMatch match = {};
+  while (findNextSamplerDecl(source, position, &match) != std::string::npos) {
+    result.append(source, last, match.start - last);
+    const std::string textureDecl = "layout(set = " + set +
+                                    ", binding = " + std::to_string((*binding)++) +
+                                    ") uniform texture2D " + match.name + ";";
+    const std::string samplerDecl = "\nlayout(set = " + set +
+                                    ", binding = " + std::to_string((*binding)++) +
+                                    ") uniform sampler " + match.name + "_Sampler;";
+    result += textureDecl + samplerDecl;
+    last = position = match.end;
+  }
+  result.append(source, last, source.size() - last);
+  return result;
 }
 
-// Rewrites combined-sampler lookups to construct the combined sampler from its separated
-// texture and sampler resources, which Vulkan GLSL supports directly.
-static std::string rewriteTextureLookups(const std::string& source,
-                                         const std::vector<std::string>& samplerNames) {
-  auto result = source;
-  for (const auto& name : samplerNames) {
-    std::regex lookupRegex("texture\\(\\s*" + name + "\\s*,");
-    result = std::regex_replace(result, lookupRegex,
-                                "texture(sampler2D(" + name + ", " + name + "_Sampler),");
+// Rewrites combined-sampler lookups to construct the combined sampler from its separated texture
+// and sampler resources, which Vulkan GLSL supports directly. One pass over the text: the
+// identifier after `texture(` names which sampler (if any) the lookup reads.
+std::string rewriteTextureLookups(const std::string& source,
+                                  const std::vector<std::string>& samplerNames) {
+  const std::set<std::string> known(samplerNames.begin(), samplerNames.end());
+  std::string result = {};
+  result.reserve(source.size());
+  size_t position = 0;
+  while (position < source.size()) {
+    const size_t hit = source.find("texture(", position);
+    if (hit == std::string::npos) {
+      break;
+    }
+    const size_t nameStart = skipSpaces(source, hit + 8);
+    size_t nameEnd = nameStart;
+    while (nameEnd < source.size() && isIdentChar(source[nameEnd])) {
+      ++nameEnd;
+    }
+    const std::string name = source.substr(nameStart, nameEnd - nameStart);
+    const size_t comma = skipSpaces(source, nameEnd);
+    if (!name.empty() && known.count(name) != 0 && comma < source.size() && source[comma] == ',') {
+      result.append(source, position, hit - position);
+      result += "texture(sampler2D(" + name + ", " + name + "_Sampler),";
+      position = comma + 1;
+    } else {
+      result.append(source, position, hit + 8 - position);
+      position = hit + 8;
+    }
   }
+  result.append(source, position, source.size() - position);
   return result;
 }
 
@@ -109,7 +245,7 @@ struct SamplerParamFunction {
   std::vector<std::string> samplerNames = {};
 };
 
-static std::vector<std::string> splitArguments(const std::string& arguments) {
+std::vector<std::string> splitArguments(const std::string& arguments) {
   std::vector<std::string> result = {};
   std::string current = {};
   int depth = 0;
@@ -132,7 +268,7 @@ static std::vector<std::string> splitArguments(const std::string& arguments) {
   return result;
 }
 
-static std::string lastWord(const std::string& text) {
+std::string lastWord(const std::string& text) {
   size_t end = text.size();
   while (end > 0 && !std::isalnum(static_cast<unsigned char>(text[end - 1])) &&
          text[end - 1] != '_') {
@@ -146,15 +282,68 @@ static std::string lastWord(const std::string& text) {
   return text.substr(begin, end - begin);
 }
 
-static std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string& source) {
-  static std::regex sigRegex(R"(\w+\s+(\w+)\s*\(([^)]*)\)\s*\{)");
+/// The head of one function definition: `type name(arguments) {`.
+struct FunctionHead {
+  size_t end = 0;
+  std::string name = {};
+  std::string arguments = {};
+};
+
+bool matchFunctionHead(const std::string& source, size_t start, FunctionHead* head) {
+  size_t pos = start;
+  if (pos >= source.size() || !isIdentChar(source[pos])) {
+    return false;
+  }
+  while (pos < source.size() && isIdentChar(source[pos])) {
+    ++pos;
+  }
+  const size_t afterSpaces = skipSpaces(source, pos);
+  if (afterSpaces == pos) {
+    return false;
+  }
+  pos = afterSpaces;
+  if (pos >= source.size() || !isIdentChar(source[pos])) {
+    return false;
+  }
+  const size_t nameStart = pos;
+  while (pos < source.size() && isIdentChar(source[pos])) {
+    ++pos;
+  }
+  const size_t nameEnd = pos;
+  pos = skipSpaces(source, pos);
+  if (pos >= source.size() || source[pos] != '(') {
+    return false;
+  }
+  const size_t close = source.find(')', pos + 1);
+  if (close == std::string::npos) {
+    return false;
+  }
+  head->arguments = source.substr(pos + 1, close - pos - 1);
+  pos = skipSpaces(source, close + 1);
+  if (pos >= source.size() || source[pos] != '{') {
+    return false;
+  }
+  head->name = source.substr(nameStart, nameEnd - nameStart);
+  head->end = pos + 1;
+  return true;
+}
+
+std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string& source) {
   std::vector<SamplerParamFunction> functions = {};
-  std::smatch match;
-  std::string::const_iterator searchStart(source.cbegin());
-  while (std::regex_search(searchStart, source.cend(), match, sigRegex)) {
-    const auto arguments = splitArguments(match[2].str());
+  size_t position = 0;
+  while (position < source.size()) {
+    if (!isIdentChar(source[position])) {
+      ++position;
+      continue;
+    }
+    FunctionHead head = {};
+    if (!matchFunctionHead(source, position, &head)) {
+      ++position;
+      continue;
+    }
+    const auto arguments = splitArguments(head.arguments);
     SamplerParamFunction function = {};
-    function.funcName = match[1].str();
+    function.funcName = head.name;
     for (size_t index = 0; index < arguments.size(); ++index) {
       if (arguments[index].find("sampler2D") == std::string::npos &&
           arguments[index].find("CHAIN_LEAF_SAMPLER") == std::string::npos) {
@@ -170,26 +359,72 @@ static std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std:
     if (!function.samplerIndices.empty()) {
       functions.push_back(std::move(function));
     }
-    searchStart = match.suffix().first;
+    position = head.end;
   }
   return functions;
 }
 
-static std::string replaceSplitSamplerParam(const std::smatch& match, int& /*counter*/) {
-  const auto& name = match[1].str();
-  return "texture2D " + name + ", sampler " + name + "_Sampler" + match[2].str();
+// The leftmost combined-sampler type keyword at or after `from`, or npos.
+size_t findNextSamplerType(const std::string& source, size_t from) {
+  const size_t sampler = source.find("sampler2D", from);
+  const size_t chain = source.find("CHAIN_LEAF_SAMPLER", from);
+  if (sampler == std::string::npos) {
+    return chain;
+  }
+  if (chain == std::string::npos) {
+    return sampler;
+  }
+  return std::min(sampler, chain);
 }
 
-static std::string splitSamplerParamSignatures(const std::string& source) {
-  static std::regex paramRegex(R"((?:CHAIN_LEAF_SAMPLER|sampler2D)\s+(\w+)(\s*(?:,|\))))");
-  int unused = 0;
-  return replaceAllMatches(source, paramRegex, replaceSplitSamplerParam, unused);
+// Splits every combined-sampler parameter (`sampler2D name,` or `sampler2D name)`) into a texture
+// parameter followed by a sampler parameter.
+std::string splitSamplerParamSignatures(const std::string& source) {
+  std::string result = {};
+  result.reserve(source.size());
+  size_t last = 0;
+  size_t position = 0;
+  while (position < source.size()) {
+    const size_t hit = findNextSamplerType(source, position);
+    if (hit == std::string::npos) {
+      break;
+    }
+    const bool chain = matchesAt(source, hit, "CHAIN_LEAF_SAMPLER");
+    size_t pos = hit + (chain ? 18 : 9);
+    const size_t afterSpaces = skipSpaces(source, pos);
+    if (afterSpaces == pos) {
+      position = hit + 1;
+      continue;
+    }
+    pos = afterSpaces;
+    const size_t nameStart = pos;
+    while (pos < source.size() && isIdentChar(source[pos])) {
+      ++pos;
+    }
+    if (pos == nameStart) {
+      position = hit + 1;
+      continue;
+    }
+    const std::string name = source.substr(nameStart, pos - nameStart);
+    const size_t separator = skipSpaces(source, pos);
+    if (separator >= source.size() || (source[separator] != ',' && source[separator] != ')')) {
+      position = hit + 1;
+      continue;
+    }
+    result.append(source, last, hit - last);
+    result += "texture2D " + name + ", sampler " + name + "_Sampler";
+    // The whitespace between the name and the separator belongs to the match; keep the separator.
+    result.append(source, pos, separator + 1 - pos);
+    last = position = separator + 1;
+  }
+  result.append(source, last, source.size() - last);
+  return result;
 }
 
 // Expands the leading combined-sampler argument at call sites of sampler-param functions:
 // "func(Tex, ..." becomes "func(Tex, Tex_Sampler, ...". The argument name must already refer to
 // a known combined sampler (a top-level uniform or another sampler function parameter).
-static bool isSamplerIndex(const SamplerParamFunction& function, size_t index) {
+bool isSamplerIndex(const SamplerParamFunction& function, size_t index) {
   for (const auto samplerIndex : function.samplerIndices) {
     if (samplerIndex == index) {
       return true;
@@ -198,15 +433,15 @@ static bool isSamplerIndex(const SamplerParamFunction& function, size_t index) {
   return false;
 }
 
-static bool isKnownName(const std::vector<std::string>& names, const std::string& name) {
+bool isKnownName(const std::vector<std::string>& names, const std::string& name) {
   return std::find(names.begin(), names.end(), name) != names.end();
 }
 
 // Expands the combined-sampler argument at its own position in each call site: a known sampler
 // name at a sampler parameter index gains the matching "_Sampler" argument right after it.
-static std::string expandSamplerCallArgs(const std::string& source,
-                                         const std::vector<SamplerParamFunction>& functions,
-                                         const std::vector<std::string>& combinedNames) {
+std::string expandSamplerCallArgs(const std::string& source,
+                                  const std::vector<SamplerParamFunction>& functions,
+                                  const std::vector<std::string>& combinedNames) {
   auto result = source;
   for (const auto& function : functions) {
     const std::string call = function.funcName + "(";
@@ -252,9 +487,9 @@ static std::string expandSamplerCallArgs(const std::string& source,
   return result;
 }
 
-static std::string preprocessWebGPU(const std::string& source) {
-  auto samplerNames = collectSamplerNames(source);
-  auto samplerParamFunctions = collectSamplerParamFunctions(source);
+std::string preprocessWebGPU(const std::string& source) {
+  const auto samplerNames = collectSamplerNames(source);
+  const auto samplerParamFunctions = collectSamplerParamFunctions(source);
   auto result = splitSamplerParamSignatures(source);
   // Function bodies index the combined sampler through the parameter name, so parameter names
   // join the uniform names for texture() rewriting.
@@ -263,12 +498,13 @@ static std::string preprocessWebGPU(const std::string& source) {
     lookupNames.insert(lookupNames.end(), function.samplerNames.begin(),
                        function.samplerNames.end());
   }
-  static const std::regex samplerDeclRegex(WebGPUSamplerDeclPattern());
   int binding = WEBGPU_TEXTURE_BINDING_START;
-  result = replaceAllMatches(result, samplerDeclRegex, replaceSeparatedSampler, binding);
+  result = replaceSamplerDecls(result, &binding);
   result = rewriteTextureLookups(result, lookupNames);
   return expandSamplerCallArgs(result, samplerParamFunctions, lookupNames);
 }
+
+}  // namespace
 
 std::string RewriteSamplerLayoutForWGSL(const std::string& source) {
   return preprocessWebGPU(source);

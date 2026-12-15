@@ -19,7 +19,6 @@
 #include "cli/emit/WgslRewrite.h"
 #include <cctype>
 #include <map>
-#include <regex>
 #include <set>
 #include <string>
 
@@ -51,6 +50,113 @@ void ReplaceWgslWord(std::string* text, const std::string& from, const std::stri
   }
 }
 
+/// Rewrites every `name : ptr<function, T>` parameter to `name : T`. Tint spells every parameter as
+/// a function pointer while the runtime calls pass values, so the wrapper goes.
+std::string StripParameterPointers(const std::string& text) {
+  static constexpr const char* POINTER = "ptr<function,";
+  const size_t pointerLength = std::char_traits<char>::length(POINTER);
+  std::string result = {};
+  result.reserve(text.size());
+  size_t position = 0;
+  while (position < text.size()) {
+    const size_t hit = text.find(POINTER, position);
+    if (hit == std::string::npos) {
+      break;
+    }
+    const size_t afterPointer = hit + pointerLength;
+    // `name :` sits before the keyword, with whitespace allowed on either side of the colon.
+    size_t colon = hit;
+    while (colon > position && std::isspace(static_cast<unsigned char>(text[colon - 1])) != 0) {
+      --colon;
+    }
+    if (colon == position || text[colon - 1] != ':') {
+      result.append(text, position, afterPointer - position);
+      position = afterPointer;
+      continue;
+    }
+    size_t nameEnd = colon - 1;
+    while (nameEnd > position && std::isspace(static_cast<unsigned char>(text[nameEnd - 1])) != 0) {
+      --nameEnd;
+    }
+    size_t nameStart = nameEnd;
+    while (nameStart > position && IsWgslWordChar(text[nameStart - 1])) {
+      --nameStart;
+    }
+    size_t typeStart = afterPointer;
+    while (typeStart < text.size() &&
+           std::isspace(static_cast<unsigned char>(text[typeStart])) != 0) {
+      ++typeStart;
+    }
+    const size_t typeEnd = text.find('>', typeStart);
+    if (nameStart == nameEnd || typeEnd == std::string::npos || typeEnd == typeStart) {
+      result.append(text, position, afterPointer - position);
+      position = afterPointer;
+      continue;
+    }
+    result.append(text, position, nameStart - position);
+    result.append(text, nameStart, nameEnd - nameStart);
+    result += " : ";
+    result.append(text, typeStart, typeEnd - typeStart);
+    position = typeEnd + 1;
+  }
+  result.append(text, position, text.size() - position);
+  return result;
+}
+
+/// Turns the translator's dereference forms back into plain reads: `(*(x))` becomes `(x)` and
+/// `*(x)` becomes `x`.
+std::string StripDereferences(const std::string& text) {
+  std::string parenthesized = {};
+  parenthesized.reserve(text.size());
+  size_t position = 0;
+  while (position < text.size()) {
+    const size_t hit = text.find("(*(", position);
+    if (hit == std::string::npos) {
+      break;
+    }
+    const size_t nameStart = hit + 3;
+    size_t nameEnd = nameStart;
+    while (nameEnd < text.size() && IsWgslWordChar(text[nameEnd])) {
+      ++nameEnd;
+    }
+    if (nameEnd > nameStart && text.compare(nameEnd, 2, "))") == 0) {
+      parenthesized.append(text, position, hit - position);
+      parenthesized += '(';
+      parenthesized.append(text, nameStart, nameEnd - nameStart);
+      parenthesized += ')';
+      position = nameEnd + 2;
+    } else {
+      parenthesized.append(text, position, hit + 3 - position);
+      position = hit + 3;
+    }
+  }
+  parenthesized.append(text, position, text.size() - position);
+  std::string result = {};
+  result.reserve(parenthesized.size());
+  position = 0;
+  while (position < parenthesized.size()) {
+    const size_t hit = parenthesized.find("*(", position);
+    if (hit == std::string::npos) {
+      break;
+    }
+    const size_t nameStart = hit + 2;
+    size_t nameEnd = nameStart;
+    while (nameEnd < parenthesized.size() && IsWgslWordChar(parenthesized[nameEnd])) {
+      ++nameEnd;
+    }
+    if (nameEnd > nameStart && nameEnd < parenthesized.size() && parenthesized[nameEnd] == ')') {
+      result.append(parenthesized, position, hit - position);
+      result.append(parenthesized, nameStart, nameEnd - nameStart);
+      position = nameEnd + 1;
+    } else {
+      result.append(parenthesized, position, hit + 2 - position);
+      position = hit + 2;
+    }
+  }
+  result.append(parenthesized, position, parenthesized.size() - position);
+  return result;
+}
+
 }  // namespace
 
 std::string WgslBaseName(const std::string& raw, const std::set<std::string>& known) {
@@ -74,12 +180,8 @@ void RenameWgslWords(std::string* text, const std::map<std::string, std::string>
 }
 
 bool StripWgslPointers(std::string* text, std::string* error) {
-  static const std::regex parameterRegex(R"((\w+)\s*:\s*ptr<function,\s*([^>]+)>)");
-  *text = std::regex_replace(*text, parameterRegex, "$1 : $2");
-  static const std::regex parenthesizedDereference(R"(\(\*\((\w+)\)\))");
-  *text = std::regex_replace(*text, parenthesizedDereference, "($1)");
-  static const std::regex dereferenceRegex(R"(\*\((\w+)\))");
-  *text = std::regex_replace(*text, dereferenceRegex, "$1");
+  *text = StripParameterPointers(*text);
+  *text = StripDereferences(*text);
   std::string stripped;
   for (size_t index = 0; index < text->size(); ++index) {
     const char character = (*text)[index];

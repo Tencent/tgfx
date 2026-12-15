@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "compile/ShaderCompiler.h"
+#include <cctype>
 #include <cstdlib>
-#include <regex>
 #include <string>
 #include <vector>
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
@@ -49,10 +49,36 @@ std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std
   }
   std::string result{preprocessed.cbegin(), preprocessed.cend()};
   // The #line directives can sit between a layout qualifier and its declaration, which breaks
-  // the line-oriented rewrites that consume this text.
-  static std::regex lineRegex(R"((^|\n)[ \t]*#[ \t]*line[^\n]*)");
-  result = std::regex_replace(result, lineRegex, "$1");
-  return result;
+  // the line-oriented rewrites that consume this text. Walking the lines drops every directive
+  // line while keeping the newline that ends it.
+  std::string cleaned = {};
+  cleaned.reserve(result.size());
+  size_t lineStart = 0;
+  while (lineStart < result.size()) {
+    const size_t newline = result.find('\n', lineStart);
+    const size_t lineEnd = newline == std::string::npos ? result.size() : newline;
+    size_t position = lineStart;
+    while (position < lineEnd && (result[position] == ' ' || result[position] == '\t')) {
+      ++position;
+    }
+    bool directive = false;
+    if (position < lineEnd && result[position] == '#') {
+      ++position;
+      while (position < lineEnd && (result[position] == ' ' || result[position] == '\t')) {
+        ++position;
+      }
+      directive = result.compare(position, 4, "line") == 0;
+    }
+    if (!directive) {
+      cleaned.append(result, lineStart, lineEnd - lineStart);
+    }
+    if (newline == std::string::npos) {
+      break;
+    }
+    cleaned += '\n';
+    lineStart = newline + 1;
+  }
+  return cleaned;
 }
 
 namespace {
@@ -272,12 +298,22 @@ namespace {
 /// assembled source rather than the .inc it came from. Return the named line with its neighbours,
 /// annotated, so the reader does not have to count includes by hand.
 std::string ExtractSourceContext(const std::string& source, const std::string& diagnostic) {
-  static const std::regex linePattern(R"(:(\d+):)");
-  std::smatch match;
-  if (!std::regex_search(diagnostic, match, linePattern)) {
-    return {};
+  long line = -1;
+  size_t position = 0;
+  while ((position = diagnostic.find(':', position)) != std::string::npos) {
+    const size_t digitsStart = position + 1;
+    size_t digitsEnd = digitsStart;
+    while (digitsEnd < diagnostic.size() &&
+           std::isdigit(static_cast<unsigned char>(diagnostic[digitsEnd])) != 0) {
+      ++digitsEnd;
+    }
+    if (digitsEnd > digitsStart && digitsEnd < diagnostic.size() && diagnostic[digitsEnd] == ':') {
+      line =
+          std::strtol(diagnostic.substr(digitsStart, digitsEnd - digitsStart).c_str(), nullptr, 10);
+      break;
+    }
+    ++position;
   }
-  const long line = std::strtol(match[1].str().c_str(), nullptr, 10);
   if (line <= 0) {
     return {};
   }
