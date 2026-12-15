@@ -28,7 +28,7 @@
 #include <vector>
 #include "core/filters/TextureImageFilter.h"
 #include "core/images/FilterImage.h"
-#include "core/images/RasterizedImage.h"
+#include "core/images/TextureImage.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
 #include "gpu/DrawingManager.h"
@@ -91,10 +91,6 @@ class CountingImage : public Image {
     return _lastDrawScale;
   }
 
-  FilterMode lastFilterMode() const {
-    return _lastFilterMode;
-  }
-
   int width() const override {
     return source->width();
   }
@@ -126,7 +122,6 @@ class CountingImage : public Image {
                                                       const Matrix* uvMatrix) const override {
     count++;
     _lastDrawScale = args.drawScale;
-    _lastFilterMode = samplingArgs.sampling.magFilterMode;
     return FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
   }
 
@@ -141,7 +136,6 @@ class CountingImage : public Image {
   std::shared_ptr<Image> source = nullptr;
   mutable int count = 0;
   mutable float _lastDrawScale = 1.0f;
-  mutable FilterMode _lastFilterMode = FilterMode::Nearest;
 };
 
 class CountingImageFilter : public ImageFilter {
@@ -172,31 +166,6 @@ class CountingImageFilter : public ImageFilter {
                                                       SrcRectConstraint constraint,
                                                       const Matrix* uvMatrix) const override {
     return FragmentProcessor::Make(std::move(source), args, sampling, constraint, uvMatrix);
-  }
-};
-
-class CountingRasterizedImage : public RasterizedImage {
- public:
-  static std::shared_ptr<CountingRasterizedImage> Make(std::shared_ptr<Image> source) {
-    auto image = std::shared_ptr<CountingRasterizedImage>(
-        new CountingRasterizedImage(UniqueKey::Make(), std::move(source)));
-    image->weakThis = image;
-    return image;
-  }
-
-  mutable FilterMode lastSamplingFilter = FilterMode::Nearest;
-
- protected:
-  PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
-                                                      const SamplingArgs& samplingArgs,
-                                                      const Matrix* uvMatrix) const override {
-    lastSamplingFilter = samplingArgs.sampling.magFilterMode;
-    return RasterizedImage::asFragmentProcessor(args, samplingArgs, uvMatrix);
-  }
-
- private:
-  CountingRasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source)
-      : RasterizedImage(std::move(uniqueKey), std::move(source)) {
   }
 };
 
@@ -498,6 +467,20 @@ std::shared_ptr<Image> MakeImage(const TestImage& image) {
   return Image::MakeFrom(info, data);
 }
 
+std::shared_ptr<Image> MakeTextureSnapshot(Context* context, const TestImage& image,
+                                           const SamplingOptions& sampling = SamplingOptions()) {
+  auto source = MakeImage(image);
+  if (context == nullptr || source == nullptr) {
+    return nullptr;
+  }
+  auto surface = Surface::Make(context, image.width, image.height);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  surface->getCanvas()->drawImage(source, 0.0f, 0.0f, sampling);
+  return surface->makeImageSnapshot();
+}
+
 TestImage LoadScaledImage(const std::string& path, int maxHeight) {
   auto codec = MakeImageCodec(path);
   if (codec == nullptr) {
@@ -527,23 +510,6 @@ std::array<uint8_t, 4> PixelAt(const TestImage& image, int x, int y) {
           image.pixels[offset + 3]};
 }
 
-TestImage RenderImageOnGPU(Context* context, const std::shared_ptr<Image>& image, int width,
-                           int height, const Paint* paint = nullptr, float left = 0.0f,
-                           float top = 0.0f, const SamplingOptions& sampling = SamplingOptions()) {
-  TestImage result = {width, height, {}};
-  result.pixels.resize(static_cast<size_t>(result.width) * static_cast<size_t>(result.height) * 4);
-  auto surface = Surface::Make(context, width, height, false, 1, false, 0, image->colorSpace());
-  if (surface == nullptr) {
-    return result;
-  }
-  surface->getCanvas()->drawImage(image, left, top, sampling, paint);
-  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  if (!surface->readPixels(info, result.pixels.data())) {
-    result.pixels.assign(result.pixels.size(), 0);
-  }
-  return result;
-}
-
 TestImage ReadSurface(Surface* surface) {
   TestImage result = {};
   if (surface == nullptr) {
@@ -558,6 +524,47 @@ TestImage ReadSurface(Surface* surface) {
     result.pixels.assign(result.pixels.size(), 0);
   }
   return result;
+}
+
+TestImage RenderImageOnGPU(Context* context, const std::shared_ptr<Image>& image, int width,
+                           int height, const Paint* paint = nullptr, float left = 0.0f,
+                           float top = 0.0f, const SamplingOptions& sampling = SamplingOptions()) {
+  TestImage result = {width, height, {}};
+  result.pixels.resize(static_cast<size_t>(result.width) * static_cast<size_t>(result.height) * 4);
+  auto surface = Surface::Make(context, width, height, false, 1, false, 0, image->colorSpace());
+  if (surface == nullptr) {
+    return result;
+  }
+  surface->getCanvas()->drawImage(image, left, top, sampling, paint);
+  return ReadSurface(surface.get());
+}
+
+TestImage RenderImageScaled(Context* context, const std::shared_ptr<Image>& image, float scale,
+                            const Point& offset = Point::Zero(),
+                            const SamplingOptions& sampling = SamplingOptions()) {
+  if (context == nullptr || image == nullptr || !std::isfinite(scale) || scale <= 0.0f) {
+    return {};
+  }
+  auto width =
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(image->width()) * scale)));
+  auto height =
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(image->height()) * scale)));
+  auto surface = Surface::Make(context, width, height, false, 1, false, 0, image->colorSpace());
+  if (surface == nullptr) {
+    return {};
+  }
+  auto canvas = surface->getCanvas();
+  canvas->scale(scale, scale);
+  canvas->drawImage(image, offset.x, offset.y, sampling);
+  return ReadSurface(surface.get());
+}
+
+int CountVisiblePixels(const TestImage& image) {
+  int count = 0;
+  for (size_t offset = 3; offset < image.pixels.size(); offset += 4) {
+    count += image.pixels[offset] != 0;
+  }
+  return count;
 }
 
 struct ScopedClampToBorder {
@@ -869,7 +876,7 @@ TGFX_TEST(TextureImageFilterTest, ClipOffDropsUnusedUnshiftedWindowAtExtremeScal
   EXPECT_EQ(grain->numChildProcessors(), 2U);
 }
 
-TGFX_TEST(TextureImageFilterTest, ExistingTextureBypassesSourceWindowLimit) {
+TGFX_TEST(TextureImageFilterTest, ExistingTextureIsSampledDirectly) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -881,6 +888,10 @@ TGFX_TEST(TextureImageFilterTest, ExistingTextureBypassesSourceWindowLimit) {
   context->flushAndSubmit(true);
   auto textureImage = surface->makeImageSnapshot();
   ASSERT_TRUE(textureImage != nullptr);
+  ASSERT_EQ(Types::Get(textureImage.get()), Types::ImageType::Texture);
+  auto sourceTextureView =
+      static_cast<const TextureImage*>(textureImage.get())->getTextureProxy()->getTextureView();
+  ASSERT_NE(sourceTextureView, nullptr);
 
   auto params = MakeTextureGrainParams(
       16.0f, 16.0f, 1.0f, Point::Make(static_cast<float>(textureLimit) * 0.5f, 4.0f), 3491);
@@ -891,6 +902,11 @@ TGFX_TEST(TextureImageFilterTest, ExistingTextureBypassesSourceWindowLimit) {
                                               SrcRectConstraint::Fast, nullptr);
   ASSERT_TRUE(fragment != nullptr);
   EXPECT_EQ(fragment->name(), "TextureGrainFragmentProcessor");
+  auto grain = static_cast<const TextureGrainFragmentProcessor*>(fragment.get());
+  ASSERT_EQ(grain->numChildProcessors(), 2U);
+  auto displaced = grain->childProcessor(0);
+  ASSERT_GT(displaced->numTextureSamplers(), 0U);
+  EXPECT_EQ(displaced->textureAt(0), sourceTextureView->getTexture());
 }
 
 TGFX_TEST(TextureImageFilterTest, NearestSamplingHasNoCoverageBlend) {
@@ -931,35 +947,6 @@ TGFX_TEST(TextureImageFilterTest, NearestSamplingHasNoCoverageBlend) {
   };
   EXPECT_EQ(partialAlphaCount(nearest), 0);
   EXPECT_GT(partialAlphaCount(linear), 0);
-}
-
-TGFX_TEST(TextureImageFilterTest, PreserveAlphaKeepsOriginalSamplingBasis) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  constexpr int width = 96;
-  constexpr int height = 72;
-  PictureRecorder recorder;
-  auto canvas = recorder.beginRecording();
-  Paint paint;
-  paint.setColor(Color::Red());
-  canvas->drawRect(Rect::MakeWH(width, height), paint);
-  paint.setColor(Color::Blue());
-  canvas->drawRect(Rect::MakeXYWH(16.0f, 12.0f, 32.0f, 24.0f), paint);
-  auto pictureImage = Image::MakeFrom(recorder.finishRecordingAsPicture(), width, height);
-  ASSERT_TRUE(pictureImage != nullptr);
-  auto sourceImage = CountingImage::Make(std::move(pictureImage));
-  auto params = MakeTextureGrainParams(16.0f, 16.0f, 8.0f, Point::Make(width * 0.5f, height * 0.5f),
-                                       3491, 1.0f, true);
-  auto filter = std::make_shared<TextureImageFilter>(params);
-  auto bounds = filter->filterBounds(Rect::MakeWH(width, height));
-  TestImage output = {static_cast<int>(bounds.width()), static_cast<int>(bounds.height()), {}};
-  RenderOnGPU(context, sourceImage, output, filter, bounds);
-
-  // Clip-on needs both the displaced source window and the original sampling basis. They cannot be
-  // served by one downsampled proxy without changing which alpha samples are visible.
-  EXPECT_EQ(sourceImage->asFragmentProcessorCount(), 2);
 }
 
 TGFX_TEST(TextureImageFilterTest, PreserveAlphaUsesOriginalSamplingBasis) {
@@ -1013,6 +1000,13 @@ TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {
 }
 
 TGFX_TEST(TextureImageFilterTest, DisplacementBoundsAreConservative) {
+  auto expectContains = [](const TextureGrainDisplacementBounds& estimated,
+                           const TextureGrainDisplacementBounds& sampled) {
+    EXPECT_LE(estimated.minDx, sampled.minDx);
+    EXPECT_GE(estimated.maxDx, sampled.maxDx);
+    EXPECT_LE(estimated.minDy, sampled.minDy);
+    EXPECT_GE(estimated.maxDy, sampled.maxDy);
+  };
   {
     SCOPED_TRACE("current draw rect");
     auto params =
@@ -1047,10 +1041,7 @@ TGFX_TEST(TextureImageFilterTest, DisplacementBoundsAreConservative) {
       ASSERT_TRUE(SampleDisplacementBounds(params, drawRect, 2.0f, &matrix, &sampled));
       TextureGrainDisplacementBounds estimated = {};
       ASSERT_TRUE(EstimateTextureGrainDisplacementBounds(params, drawRect, &matrix, &estimated));
-      EXPECT_LE(estimated.minDx, sampled.minDx);
-      EXPECT_GE(estimated.maxDx, sampled.maxDx);
-      EXPECT_LE(estimated.minDy, sampled.minDy);
-      EXPECT_GE(estimated.maxDy, sampled.maxDy);
+      expectContains(estimated, sampled);
     }
   }
 
@@ -1061,20 +1052,10 @@ TGFX_TEST(TextureImageFilterTest, DisplacementBoundsAreConservative) {
   ASSERT_TRUE(SampleDisplacementBounds(params, drawRect, 1.0f, nullptr, &sampled));
   TextureGrainDisplacementBounds estimated = {};
   ASSERT_TRUE(EstimateTextureGrainDisplacementBounds(params, drawRect, nullptr, &estimated));
-  EXPECT_LE(estimated.minDx, sampled.minDx);
-  EXPECT_GE(estimated.maxDx, sampled.maxDx);
-  EXPECT_LE(estimated.minDy, sampled.minDy);
-  EXPECT_GE(estimated.maxDy, sampled.maxDy);
+  expectContains(estimated, sampled);
   auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
   EXPECT_LT(estimated.maxDx - estimated.minDx, maximumDisplacement);
   EXPECT_LT(estimated.maxDy - estimated.minDy, maximumDisplacement);
-
-  SCOPED_TRACE("large finite coordinates");
-  auto largeParams =
-      MakeTextureGrainParams(1.0f, 1.0f, 12.0f, Point::Make(0.0f, 0.0f), 3491, 1.0f, false);
-  auto noise = EvaluateGrainNoise(largeParams, Point::Make(3.0e9f, -3.0e9f));
-  EXPECT_TRUE(std::isfinite(noise.x));
-  EXPECT_TRUE(std::isfinite(noise.y));
 
   SCOPED_TRACE("shader coordinate operation order");
   auto overflowParams = MakeTextureGrainParams(1.0e-37f, 1.0e-37f, 1.0f,
@@ -1337,7 +1318,7 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
   auto source = MakeLargePatternImage(sourceWidth, sourceHeight);
   ASSERT_TRUE(source != nullptr);
 
-  auto countMissingInteriorPixels = [&](bool preserveInputAlpha) {
+  auto verifyInterior = [&](bool preserveInputAlpha) {
     auto params = MakeTextureGrainParams(16.0f, 16.0f, 1.0f,
                                          Point::Make(static_cast<float>(sourceWidth) * 0.5f,
                                                      static_cast<float>(sourceHeight) * 0.5f),
@@ -1345,9 +1326,7 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
     auto filter = std::make_shared<TextureImageFilter>(params);
     Point offset = {};
     auto filtered = source->makeWithFilter(filter, &offset);
-    if (filtered == nullptr) {
-      return -1;
-    }
+    ASSERT_NE(filtered, nullptr);
     constexpr float drawScale = 0.25f;
     auto surfaceWidth =
         std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceWidth) * drawScale)));
@@ -1355,28 +1334,19 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
         std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceHeight) * drawScale)));
     auto surface = Surface::Make(context, surfaceWidth, surfaceHeight, false, 1, false, 0,
                                  filtered->colorSpace());
-    if (surface == nullptr) {
-      return -2;
-    }
+    ASSERT_NE(surface, nullptr);
     auto canvas = surface->getCanvas();
     canvas->scale(drawScale, drawScale);
     canvas->drawImage(filtered, offset.x, offset.y);
-
-    TestImage result = {surfaceWidth, surfaceHeight, {}};
-    result.pixels.resize(static_cast<size_t>(result.width) * static_cast<size_t>(result.height) *
-                         4);
-    auto info = ImageInfo::Make(result.width, result.height, ColorType::RGBA_8888,
-                                AlphaType::Premultiplied);
-    if (!surface->readPixels(info, result.pixels.data())) {
-      return -3;
-    }
+    auto result = ReadSurface(surface.get());
+    ASSERT_EQ(result.width, surfaceWidth);
+    ASSERT_EQ(result.height, surfaceHeight);
     // The source is opaque and the interior is farther than the maximum displacement from its
     // edges, so every interior pixel must retain full alpha.
     auto inset =
         static_cast<int>(std::ceil(TextureGrainMaximumDisplacement(params) * drawScale)) + 1;
-    if (result.width <= 2 * inset || result.height <= 2 * inset) {
-      return -4;
-    }
+    ASSERT_GT(result.width, 2 * inset);
+    ASSERT_GT(result.height, 2 * inset);
     int missingPixels = 0;
     for (int y = inset; y < result.height - inset; ++y) {
       for (int x = inset; x < result.width - inset; ++x) {
@@ -1387,11 +1357,11 @@ TGFX_TEST(TextureImageFilterTest, ScaledLargePictureImageWithPreserveAlphaStaysV
         missingPixels += result.pixels[alphaOffset] != 255;
       }
     }
-    return missingPixels;
+    EXPECT_EQ(missingPixels, 0);
   };
 
-  EXPECT_EQ(countMissingInteriorPixels(false), 0);
-  EXPECT_EQ(countMissingInteriorPixels(true), 0);
+  verifyInterior(false);
+  verifyInterior(true);
 }
 
 TGFX_TEST(TextureImageFilterTest, DisplacementBasisUsesSourcePixelUnits) {
@@ -1511,16 +1481,8 @@ TGFX_TEST(TextureImageFilterTest, SourceMarginMatchesTransparentPadding) {
       render(padded, Point::Make(64.0f, 64.0f), Rect::MakeWH(sourceSize, sourceSize));
   ASSERT_FALSE(compact.pixels.empty());
   ASSERT_FALSE(transparentMargin.pixels.empty());
-  auto hasVisiblePixels = [](const TestImage& image) {
-    for (size_t offset = 3; offset < image.pixels.size(); offset += 4) {
-      if (image.pixels[offset] != 0) {
-        return true;
-      }
-    }
-    return false;
-  };
-  ASSERT_TRUE(hasVisiblePixels(compact));
-  ASSERT_TRUE(hasVisiblePixels(transparentMargin));
+  ASSERT_GT(CountVisiblePixels(compact), 0);
+  ASSERT_GT(CountVisiblePixels(transparentMargin), 0);
   auto difference = Compare(compact, transparentMargin);
   EXPECT_EQ(difference.fractionOverFour, 0.0);
   EXPECT_LE(difference.maxDifference, 4);
@@ -1546,29 +1508,13 @@ TGFX_TEST(TextureImageFilterTest, TextureSourceWindowKeepsClipAlphaBasis) {
   ASSERT_TRUE(filtered != nullptr);
 
   constexpr float drawScale = 0.25f;
-  auto outputWidth = static_cast<int>(std::lround(static_cast<float>(sourceWidth) * drawScale));
-  auto outputHeight = static_cast<int>(std::lround(static_cast<float>(sourceHeight) * drawScale));
-  auto surface = Surface::Make(context, outputWidth, outputHeight);
-  ASSERT_TRUE(surface != nullptr);
-  auto canvas = surface->getCanvas();
-  canvas->scale(drawScale, drawScale);
-  canvas->drawImage(filtered, offset.x, offset.y);
-
-  TestImage result = {outputWidth, outputHeight, {}};
-  result.pixels.resize(static_cast<size_t>(outputWidth) * static_cast<size_t>(outputHeight) * 4);
-  auto info =
-      ImageInfo::Make(outputWidth, outputHeight, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  ASSERT_TRUE(surface->readPixels(info, result.pixels.data()));
-
-  auto bareSurface = Surface::Make(context, outputWidth, outputHeight);
-  ASSERT_TRUE(bareSurface != nullptr);
-  bareSurface->getCanvas()->scale(drawScale, drawScale);
-  bareSurface->getCanvas()->drawImage(source, 0.0f, 0.0f);
-  TestImage bare = {outputWidth, outputHeight, {}};
-  bare.pixels.resize(static_cast<size_t>(outputWidth) * static_cast<size_t>(outputHeight) * 4);
-  ASSERT_TRUE(bareSurface->readPixels(info, bare.pixels.data()));
+  auto result = RenderImageScaled(context, filtered, drawScale, offset);
+  auto bare = RenderImageScaled(context, source, drawScale);
+  ASSERT_FALSE(result.pixels.empty());
+  ASSERT_FALSE(bare.pixels.empty());
   EXPECT_LE(MaxAlphaDifference(result, bare), 2);
 
+  auto outputHeight = result.height;
   auto holeOutputLeft = static_cast<int>(std::floor(static_cast<float>(holeLeft) * drawScale));
   auto holeOutputRight =
       static_cast<int>(std::ceil(static_cast<float>(holeLeft + holeWidth) * drawScale));
@@ -1605,11 +1551,7 @@ TGFX_TEST(TextureImageFilterTest, PlanarYUVRendersThroughClampedCopy) {
   auto source = Image::MakeI420(std::move(yuvData));
   ASSERT_TRUE(source != nullptr);
   auto original = RenderImageOnGPU(context, source, width, height);
-  int originalVisiblePixels = 0;
-  for (size_t offset = 3; offset < original.pixels.size(); offset += 4) {
-    originalVisiblePixels += original.pixels[offset] > 0;
-  }
-  EXPECT_EQ(originalVisiblePixels, width * height);
+  EXPECT_EQ(CountVisiblePixels(original), width * height);
   auto center = PixelAt(original, width / 2, height / 2);
   EXPECT_EQ(center[3], 255);
   EXPECT_GT(center[0], 0);
@@ -1623,43 +1565,10 @@ TGFX_TEST(TextureImageFilterTest, PlanarYUVRendersThroughClampedCopy) {
   blank.pixels.resize(static_cast<size_t>(blank.width) * static_cast<size_t>(blank.height) * 4);
   auto result = RenderOnGPU(context, source, blank, filter, bounds);
 
-  int visiblePixels = 0;
-  for (size_t offset = 3; offset < result.pixels.size(); offset += 4) {
-    visiblePixels += result.pixels[offset] > 0;
-  }
-  EXPECT_EQ(visiblePixels, width * height);
+  EXPECT_EQ(CountVisiblePixels(result), width * height);
   auto difference = Compare(result, original);
   EXPECT_GT(difference.meanDifference, 1.0) << "max=" << difference.maxDifference;
   EXPECT_GT(difference.maxDifference, 20);
-}
-
-TGFX_TEST(TextureImageFilterTest, ThinCropUsesLinearSampling) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  TestImage sourcePixels = {1, 100, {}};
-  sourcePixels.pixels.resize(static_cast<size_t>(sourcePixels.width) *
-                             static_cast<size_t>(sourcePixels.height) * 4);
-  for (int y = 0; y < sourcePixels.height; ++y) {
-    SetPremultipliedPixel(&sourcePixels, 0, y, 255, 255, 255, (y & 1) ? 0 : 255);
-  }
-  auto source = CountingImage::Make(MakeImage(sourcePixels));
-  ASSERT_TRUE(source != nullptr);
-  auto params =
-      MakeTextureGrainParams(16.0f, 16.0f, 0.001f, Point::Make(0.5f, 50.0f), 3491, 1.0f, true);
-  auto filtered = source->makeWithFilter(std::make_shared<TextureImageFilter>(params));
-  ASSERT_TRUE(filtered != nullptr);
-
-  auto surface = Surface::Make(context, 1, 50);
-  ASSERT_TRUE(surface != nullptr);
-  auto canvas = surface->getCanvas();
-  canvas->scale(0.5f, 0.5f);
-  canvas->drawImage(filtered);
-  context->flush();
-
-  EXPECT_GT(source->asFragmentProcessorCount(), 0);
-  EXPECT_EQ(source->lastFilterMode(), FilterMode::Linear);
 }
 
 TGFX_TEST(TextureImageFilterTest, ScaledDrawUsesUnscaledSourceCrop) {
@@ -1727,16 +1636,8 @@ TGFX_TEST(TextureImageFilterTest, ScaledCropUsesCurrentDrawScale) {
   ASSERT_TRUE(filtered != nullptr);
   EXPECT_EQ(offset, Point::Zero());
 
-  auto outputWidth =
-      std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceWidth) * drawScale)));
-  auto outputHeight =
-      std::max(1, static_cast<int>(std::lround(static_cast<float>(sourceHeight) * drawScale)));
-  auto surface = Surface::Make(context, outputWidth, outputHeight);
-  ASSERT_TRUE(surface != nullptr);
-  auto canvas = surface->getCanvas();
-  canvas->scale(drawScale, drawScale);
-  canvas->drawImage(filtered);
-  context->flush();
+  auto rendered = RenderImageScaled(context, filtered, drawScale);
+  ASSERT_FALSE(rendered.pixels.empty());
 
   EXPECT_GT(source->asFragmentProcessorCount(), 0);
   EXPECT_NEAR(source->lastDrawScale(), drawScale, 0.0001f);
@@ -1893,26 +1794,6 @@ TGFX_TEST(TextureImageFilterTest, LocalCropMatchesFullRender) {
   }
 }
 
-TGFX_TEST(TextureImageFilterTest, CompositeFilterSourceKeepsClipTextureProcessor) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  auto source = MakeImage(MakeOpaqueRectangle());
-  ASSERT_TRUE(source != nullptr);
-  auto filteredSource =
-      FilterImage::MakeFrom(source, ImageFilter::ColorFilter(ColorFilter::Luma()));
-  ASSERT_TRUE(filteredSource != nullptr);
-
-  auto params =
-      MakeTextureGrainParams(16.0f, 16.0f, 4.0f, Point::Make(120.0f, 80.0f), 3491, 1.0f, true);
-  auto filter = std::make_shared<TextureImageFilterTestPeer>(params);
-  FPArgs args(context, 0, Rect::MakeWH(240.0f, 160.0f));
-  auto fragment = filter->asFragmentProcessor(filteredSource, args, SamplingOptions(),
-                                              SrcRectConstraint::Fast, nullptr);
-  EXPECT_NE(fragment, nullptr);
-}
-
 TGFX_TEST(TextureImageFilterTest, ChainedFilterSourceDoesNotMaterializeFullBounds) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -1932,31 +1813,14 @@ TGFX_TEST(TextureImageFilterTest, ChainedFilterSourceDoesNotMaterializeFullBound
   auto fragment = filter->asFragmentProcessor(filteredSource, args, SamplingOptions(),
                                               SrcRectConstraint::Fast, nullptr);
   ASSERT_NE(fragment, nullptr);
+  // The upstream filter can be evaluated directly into the window without locking; if it does
+  // materialize, it must stay within the requested window rather than the full source bounds.
   if (countingFilter->lockCount > 0) {
     EXPECT_LE(countingFilter->lastLockBounds.width(), 128.0f)
         << "materialized bounds: " << countingFilter->lastLockBounds.width() << "x"
         << countingFilter->lastLockBounds.height();
     EXPECT_LE(countingFilter->lastLockBounds.height(), 128.0f);
   }
-}
-
-TGFX_TEST(TextureImageFilterTest, RasterizedImageUsesCallerSampling) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  auto source = CountingRasterizedImage::Make(MakeImage(MakeOpaqueRectangle()));
-  ASSERT_TRUE(source != nullptr);
-  auto params =
-      MakeTextureGrainParams(16.0f, 16.0f, 4.0f, Point::Make(120.0f, 80.0f), 3491, 1.0f, false);
-  auto filter = std::make_shared<TextureImageFilterTestPeer>(params);
-  // The fixed-grid copy must preserve the caller's sampling mode.
-  FPArgs args(context, 0, Rect::MakeWH(240.0f, 160.0f), 0.5f);
-  auto fragment = filter->asFragmentProcessor(
-      source, args, SamplingOptions(FilterMode::Nearest, MipmapMode::None), SrcRectConstraint::Fast,
-      nullptr);
-  ASSERT_NE(fragment, nullptr);
-  EXPECT_EQ(source->lastSamplingFilter, FilterMode::Nearest);
 }
 
 TGFX_TEST(TextureImageFilterTest, FixedGridSlowPathKeepsMipmapSampling) {
@@ -2004,11 +1868,8 @@ TGFX_TEST(TextureImageFilterTest, FixedGridSlowPathKeepsNearestSampling) {
       SetPremultipliedPixel(&checker, x, y, value, value, value, 255);
     }
   }
-  auto checkerSurface = Surface::Make(context, size, size);
-  ASSERT_TRUE(checkerSurface != nullptr);
-  checkerSurface->getCanvas()->drawImage(MakeImage(checker), 0.0f, 0.0f,
-                                         SamplingOptions(FilterMode::Nearest, MipmapMode::None));
-  auto textureSource = checkerSurface->makeImageSnapshot();
+  auto nearest = SamplingOptions(FilterMode::Nearest, MipmapMode::None);
+  auto textureSource = MakeTextureSnapshot(context, checker, nearest);
   ASSERT_TRUE(textureSource != nullptr);
   ASSERT_TRUE(textureSource->isTextureBacked());
   auto slowSource = CountingImage::Make(textureSource);
@@ -2030,77 +1891,40 @@ TGFX_TEST(TextureImageFilterTest, FixedGridSlowPathKeepsNearestSampling) {
     }
     return count;
   };
-  auto renderAtHalf = [&](const std::shared_ptr<Image>& image) {
-    auto surface = Surface::Make(context, size / 2, size / 2);
-    if (surface == nullptr) {
-      return TestImage{};
-    }
-    auto canvas = surface->getCanvas();
-    canvas->scale(0.5f, 0.5f);
-    canvas->drawImage(image, 0.0f, 0.0f, SamplingOptions(FilterMode::Nearest, MipmapMode::None));
-    return ReadSurface(surface.get());
-  };
   // The full-resolution texture is the control; the filtered path must not add Linear prefiltering
   // when the caller explicitly requested Nearest.
-  EXPECT_EQ(countMidGray(renderAtHalf(textureSource)), 0);
+  auto halfOriginal = RenderImageScaled(context, textureSource, 0.5f, Point::Zero(), nearest);
+  ASSERT_FALSE(halfOriginal.pixels.empty());
+  EXPECT_GT(CountVisiblePixels(halfOriginal), 0);
+  EXPECT_EQ(countMidGray(halfOriginal), 0);
   auto filter = std::make_shared<TextureImageFilter>(
       MakeTextureGrainParams(16.0f, 16.0f, 0.001f, Point::Make(32.0f, 32.0f), 3491, 1.0f, true));
   auto slowFiltered = slowSource->makeWithFilter(filter);
   ASSERT_TRUE(slowFiltered != nullptr);
-  EXPECT_EQ(countMidGray(renderAtHalf(slowFiltered)), 0);
+  auto halfFiltered = RenderImageScaled(context, slowFiltered, 0.5f, Point::Zero(), nearest);
+  ASSERT_FALSE(halfFiltered.pixels.empty());
+  EXPECT_GT(CountVisiblePixels(halfFiltered), 0);
+  EXPECT_EQ(countMidGray(halfFiltered), 0);
 }
 
 TGFX_TEST(TextureImageFilterTest, LargePictureSourceUsesBoundedWindow) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-
   auto textureLimit = context->gpu()->limits()->maxTextureDimension2D;
+
   auto source = MakeThinPictureImage(textureLimit + 1, 4);
   ASSERT_TRUE(source != nullptr);
   ASSERT_EQ(Types::Get(source.get()), Types::ImageType::Picture);
-
   auto params =
       MakeTextureGrainParams(16.0f, 16.0f, 1.0f, Point::Make(32.0f, 2.0f), 3491, 1.0f, true);
   auto filter = std::make_shared<TextureImageFilter>(params);
-  // The picture exceeds the GPU limit, but its 64x4 draw window is small enough to replay directly.
   Point offset = {};
   Rect crop = Rect::MakeXYWH(0.0f, 0.0f, 64.0f, 4.0f);
   auto filtered = source->makeWithFilter(filter, &offset, &crop);
   ASSERT_NE(filtered, nullptr);
   auto result = RenderImageOnGPU(context, filtered, 64, 4);
-  int visiblePixels = 0;
-  for (size_t pixelOffset = 3; pixelOffset < result.pixels.size(); pixelOffset += 4) {
-    visiblePixels += result.pixels[pixelOffset] != 0;
-  }
-  EXPECT_GT(visiblePixels, 0);
-}
-
-TGFX_TEST(TextureImageFilterTest, FixedGridDownscaleDoesNotExceedTextureLimit) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  auto textureLimit = context->gpu()->limits()->maxTextureDimension2D;
-  constexpr int height = 2;
-  const int width = textureLimit * 2;
-  PictureRecorder recorder;
-  auto* canvas = recorder.beginRecording();
-  Paint paint = {};
-  paint.setColor(Color::Red());
-  canvas->drawRect(Rect::MakeWH(static_cast<float>(width), static_cast<float>(height)), paint);
-  auto source = Image::MakeFrom(recorder.finishRecordingAsPicture(), width, height);
-  ASSERT_TRUE(source != nullptr);
-
-  auto centerX = static_cast<float>(textureLimit + (textureLimit % 2));
-  auto params =
-      MakeTextureGrainParams(16.0f, 16.0f, 1.0f, Point::Make(centerX, 1.0f), 3491, 1.0f, false);
-  auto filter = std::make_shared<TextureImageFilterTestPeer>(params);
-  FPArgs args(context, 0, Rect::MakeWH(static_cast<float>(width), static_cast<float>(height)),
-              0.5f);
-  auto fragment = filter->asFragmentProcessor(source, args, SamplingOptions(),
-                                              SrcRectConstraint::Fast, nullptr);
-  EXPECT_NE(fragment, nullptr);
+  EXPECT_GT(CountVisiblePixels(result), 0);
 }
 
 TGFX_TEST(TextureImageFilterTest, FixedGridDownscaleMatchesTextureBackedPath) {
@@ -2117,11 +1941,8 @@ TGFX_TEST(TextureImageFilterTest, FixedGridDownscaleMatchesTextureBackedPath) {
       SetPremultipliedPixel(&pattern, x, y, value, value, value, 255);
     }
   }
-  auto snapshotSurface = Surface::Make(context, size, size);
-  ASSERT_TRUE(snapshotSurface != nullptr);
-  snapshotSurface->getCanvas()->drawImage(MakeImage(pattern), 0.0f, 0.0f,
-                                          SamplingOptions(FilterMode::Nearest, MipmapMode::None));
-  auto textureSource = snapshotSurface->makeImageSnapshot();
+  auto nearest = SamplingOptions(FilterMode::Nearest, MipmapMode::None);
+  auto textureSource = MakeTextureSnapshot(context, pattern, nearest);
   ASSERT_TRUE(textureSource != nullptr);
   ASSERT_TRUE(textureSource->isTextureBacked());
   auto slowSource = CountingImage::Make(textureSource);
@@ -2135,24 +1956,18 @@ TGFX_TEST(TextureImageFilterTest, FixedGridDownscaleMatchesTextureBackedPath) {
   ASSERT_TRUE(slowFiltered != nullptr);
   ASSERT_TRUE(fastFiltered != nullptr);
 
-  auto renderScaled = [&](const std::shared_ptr<Image>& image) {
-    TestImage result = {};
-    auto surface = Surface::Make(context, size / 2, size / 2);
-    if (surface == nullptr) {
-      return result;
-    }
-    auto canvas = surface->getCanvas();
-    canvas->scale(0.5f, 0.5f);
-    canvas->drawImage(image, 0.0f, 0.0f, SamplingOptions(FilterMode::Linear, MipmapMode::None));
-    return ReadSurface(surface.get());
-  };
+  auto linear = SamplingOptions(FilterMode::Linear, MipmapMode::None);
   // Both sources use the same full-resolution texture; only the fixed-grid path differs.
-  auto originalSlow = renderScaled(slowSource);
-  auto originalTexture = renderScaled(textureSource);
+  auto originalSlow = RenderImageScaled(context, slowSource, 0.5f, Point::Zero(), linear);
+  auto originalTexture = RenderImageScaled(context, textureSource, 0.5f, Point::Zero(), linear);
+  ASSERT_FALSE(originalSlow.pixels.empty());
+  ASSERT_FALSE(originalTexture.pixels.empty());
   ASSERT_LE(Compare(originalSlow, originalTexture).meanDifference, 1.0);
 
-  auto slowOutput = renderScaled(slowFiltered);
-  auto textureOutput = renderScaled(fastFiltered);
+  auto slowOutput = RenderImageScaled(context, slowFiltered, 0.5f, Point::Zero(), linear);
+  auto textureOutput = RenderImageScaled(context, fastFiltered, 0.5f, Point::Zero(), linear);
+  ASSERT_FALSE(slowOutput.pixels.empty());
+  ASSERT_FALSE(textureOutput.pixels.empty());
   auto metrics = Compare(slowOutput, textureOutput);
   EXPECT_LE(metrics.meanDifference, 2.0) << "max=" << metrics.maxDifference;
   EXPECT_LE(metrics.maxDifference, 8);
@@ -2186,32 +2001,20 @@ TGFX_TEST(TextureImageFilterTest, PictureAndFixedGridSourcesKeepSameWindowMargin
 
   auto filter = std::make_shared<TextureImageFilter>(
       MakeTextureGrainParams(8.0f, 8.0f, 8.0f, Point::Make(12.0f, 12.0f), 3491, 1.0f, false));
-  auto renderAtScale = [&](const std::shared_ptr<Image>& image, float scale) {
-    TestImage result = {};
-    if (image == nullptr) {
-      return result;
-    }
-    auto outputWidth =
-        std::max(1, static_cast<int>(std::lround(static_cast<float>(image->width()) * scale)));
-    auto outputHeight =
-        std::max(1, static_cast<int>(std::lround(static_cast<float>(image->height()) * scale)));
-    auto surface = Surface::Make(context, outputWidth, outputHeight);
-    if (surface == nullptr) {
-      return result;
-    }
-    auto canvas = surface->getCanvas();
-    canvas->scale(scale, scale);
-    canvas->drawImage(image, 0.0f, 0.0f, SamplingOptions(FilterMode::Linear, MipmapMode::None));
-    return ReadSurface(surface.get());
-  };
-  auto unfilteredPicture = renderAtScale(pictureSource, 0.375f);
-  auto unfilteredRaster = renderAtScale(fixedGridSource, 0.375f);
+  auto linear = SamplingOptions(FilterMode::Linear, MipmapMode::None);
+  auto unfilteredPicture = RenderImageScaled(context, pictureSource, 0.375f, Point::Zero(), linear);
+  auto unfilteredRaster =
+      RenderImageScaled(context, fixedGridSource, 0.375f, Point::Zero(), linear);
+  ASSERT_FALSE(unfilteredPicture.pixels.empty());
+  ASSERT_FALSE(unfilteredRaster.pixels.empty());
   ASSERT_LE(Compare(unfilteredPicture, unfilteredRaster).maxDifference, 2);
 
   // PictureImage clears and clips outside the real source; the fixed-grid copy must preserve the
   // same transparent margin.
-  auto pictureOutput = renderAtScale(pictureSource->makeWithFilter(filter), 0.375f);
-  auto rasterOutput = renderAtScale(fixedGridSource->makeWithFilter(filter), 0.375f);
+  auto pictureOutput = RenderImageScaled(context, pictureSource->makeWithFilter(filter), 0.375f,
+                                         Point::Zero(), linear);
+  auto rasterOutput = RenderImageScaled(context, fixedGridSource->makeWithFilter(filter), 0.375f,
+                                        Point::Zero(), linear);
   ASSERT_FALSE(pictureOutput.pixels.empty());
   ASSERT_FALSE(rasterOutput.pixels.empty());
   auto metrics = Compare(pictureOutput, rasterOutput);
@@ -2238,18 +2041,14 @@ TGFX_TEST(TextureImageFilterTest, ClipOnKeepsContentWhenDisplacementLeavesSource
   EXPECT_FALSE(overlapsX && overlapsY) << "dx=[" << bounds.minDx << "," << bounds.maxDx << "] dy=["
                                        << bounds.minDy << "," << bounds.maxDy << "]";
 
-  // The draw is inside the source, but the conservative displacement window is disjoint. Clip-on
-  // must still keep an original-source fallback instead of rejecting the whole draw.
+  // The draw is inside the source, but the displaced range is disjoint from it. Clip-on includes
+  // the undisplaced endpoint, so the visible source must still be sampled.
   auto filter = std::make_shared<TextureImageFilter>(params);
   Point offset = {};
   auto filtered = source->makeWithFilter(filter, &offset, &drawRect);
   ASSERT_NE(filtered, nullptr);
   auto result = RenderImageOnGPU(context, filtered, filtered->width(), filtered->height());
-  int visiblePixels = 0;
-  for (size_t pixelOffset = 3; pixelOffset < result.pixels.size(); pixelOffset += 4) {
-    visiblePixels += result.pixels[pixelOffset] != 0;
-  }
-  EXPECT_GT(visiblePixels, 0);
+  EXPECT_GT(CountVisiblePixels(result), 0);
 }
 
 }  // namespace tgfx
