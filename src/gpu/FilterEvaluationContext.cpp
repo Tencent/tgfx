@@ -19,6 +19,9 @@
 #include "gpu/FilterEvaluationContext.h"
 #include <utility>
 #include "core/utils/Log.h"
+#include "gpu/TPArgs.h"
+#include "tgfx/core/Image.h"
+#include "tgfx/gpu/Context.h"
 
 namespace tgfx {
 
@@ -27,7 +30,7 @@ bool FilterWindowKey::operator==(const FilterWindowKey& other) const {
          recordedRect == other.recordedRect && width == other.width && height == other.height &&
          scale == other.scale && mipmapped == other.mipmapped && alphaOnly == other.alphaOnly &&
          colorSpace == other.colorSpace && renderFlags == other.renderFlags &&
-         copyFilterMode == other.copyFilterMode;
+         copyFilterMode == other.copyFilterMode && backingFit == other.backingFit;
 }
 
 std::shared_ptr<TextureProxy> FilterEvaluationContext::findTexture(
@@ -55,6 +58,23 @@ void FilterEvaluationContext::reportError(const std::string& message) {
   }
   failed = true;
   LOGE("%s", message.c_str());
+}
+
+FilterWindowKey MakeImageFilterWindowKey(const void* producer, const Image* source,
+                                         const Rect& renderBounds, const TPArgs& args) {
+  FilterWindowKey key = {};
+  key.producer = producer;
+  key.source = source;
+  key.sourceRect = renderBounds;
+  key.recordedRect = renderBounds;
+  key.scale = args.drawScale;
+  key.mipmapped = args.mipmapped;
+  key.alphaOnly = source != nullptr && source->isAlphaOnly();
+  key.colorSpace = source != nullptr ? source->colorSpace().get() : nullptr;
+  key.renderFlags = args.renderFlags;
+  key.copyFilterMode = FilterMode::Nearest;
+  key.backingFit = args.backingFit;
+  return key;
 }
 
 void ReportFilterError(FilterEvaluationContext* context, const std::string& message) {

@@ -22,17 +22,20 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "gpu/BackingFit.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/FilterMode.h"
 
 namespace tgfx {
 class ColorSpace;
+class Image;
 class TextureProxy;
+class TPArgs;
 
 /**
- * Identifies a finite filter output window that can be shared within one root evaluation request.
- * producer identifies the immutable filter instance or result image, while the rect and scale
- * describe the exact output grid.
+ * Identifies a finite filter output window that can be shared within one evaluation request or
+ * frame-local tile group. producer identifies the immutable filter instance or result image, while
+ * the rect and scale describe the exact output grid.
  */
 struct FilterWindowKey {
   // Raw pointers identify immutable objects that remain alive for the short-lived context.
@@ -48,6 +51,7 @@ struct FilterWindowKey {
   const ColorSpace* colorSpace = nullptr;
   uint32_t renderFlags = 0;
   FilterMode copyFilterMode = FilterMode::Nearest;
+  BackingFit backingFit = BackingFit::Approx;
 
   bool operator==(const FilterWindowKey& other) const;
   bool operator!=(const FilterWindowKey& other) const {
@@ -56,8 +60,9 @@ struct FilterWindowKey {
 };
 
 /**
- * Holds temporary window textures for one root fragment processor graph construction. The context
- * is stack-scoped by the caller and is never retained by GPU processors or images.
+ * Holds temporary window textures for one fragment processor group. A shared frame image may retain
+ * the context until the group's draw ops are built, but GPU processors and persistent caches never
+ * own it.
  */
 class FilterEvaluationContext {
  public:
@@ -67,8 +72,16 @@ class FilterEvaluationContext {
 
   void reportError(const std::string& message);
 
+  void markFallback() {
+    fallbackRequired = true;
+  }
+
   bool hasError() const {
     return failed;
+  }
+
+  bool shouldFallback() const {
+    return fallbackRequired;
   }
 
   int materializationCount() const {
@@ -87,7 +100,14 @@ class FilterEvaluationContext {
 
   std::vector<Entry> entries = {};
   bool failed = false;
+  bool fallbackRequired = false;
 };
+
+/**
+ * Identifies a materialized filter output for sharing within a FilterEvaluationContext.
+ */
+FilterWindowKey MakeImageFilterWindowKey(const void* producer, const Image* source,
+                                         const Rect& renderBounds, const TPArgs& args);
 
 void ReportFilterError(FilterEvaluationContext* context, const std::string& message);
 

@@ -20,16 +20,28 @@
 
 namespace tgfx {
 
+namespace {
+constexpr uint32_t FusedCoordinateFlag = 1u << 8;
+}
+
 NoiseCompositeFragmentProcessor::NoiseCompositeFragmentProcessor(
     PlacementPtr<FragmentProcessor> source, PlacementPtr<FragmentProcessor> noise,
-    BlendMode blendMode)
+    BlendMode blendMode, const CoordTransform* outerTransform)
     : FragmentProcessor(ClassID()), blendMode(blendMode) {
+  if (outerTransform != nullptr) {
+    this->outerTransform = *outerTransform;
+    addCoordTransform(&this->outerTransform);
+  }
   registerChildProcessor(std::move(source));
   registerChildProcessor(std::move(noise));
 }
 
 void NoiseCompositeFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
-  bytesKey->write(static_cast<uint32_t>(blendMode));
+  auto flags = static_cast<uint32_t>(blendMode);
+  if (numCoordTransforms() > 0) {
+    flags |= FusedCoordinateFlag;
+  }
+  bytesKey->write(flags);
 }
 
 }  // namespace tgfx

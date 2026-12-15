@@ -53,25 +53,42 @@ void ReportWindowLimitError(FilterEvaluationContext* context, int width, int hei
 
 }  // namespace
 
-std::shared_ptr<NoiseFilterImage> NoiseFilterImage::Make(std::shared_ptr<FilterImage> filterImage) {
+std::shared_ptr<NoiseFilterImage> NoiseFilterImage::Make(std::shared_ptr<FilterImage> filterImage,
+                                                         std::shared_ptr<Shader> noiseOverlayShader,
+                                                         BlendMode blendMode) {
   if (filterImage == nullptr) {
     return nullptr;
   }
-  auto image = std::shared_ptr<NoiseFilterImage>(new NoiseFilterImage(std::move(filterImage)));
+  auto image = std::shared_ptr<NoiseFilterImage>(
+      new NoiseFilterImage(std::move(filterImage), std::move(noiseOverlayShader), blendMode));
   image->weakThis = image;
   return image;
 }
 
-NoiseFilterImage::NoiseFilterImage(std::shared_ptr<FilterImage> filterImage)
-    : RasterizedImage(UniqueKey::Make(), filterImage), filterImage(std::move(filterImage)) {
+NoiseFilterImage::NoiseFilterImage(std::shared_ptr<FilterImage> filterImage,
+                                   std::shared_ptr<Shader> noiseOverlayShader, BlendMode blendMode)
+    : RasterizedImage(UniqueKey::Make(), filterImage), filterImage(std::move(filterImage)),
+      noiseOverlayShader(std::move(noiseOverlayShader)), blendMode(blendMode) {
 }
 
 std::shared_ptr<Image> NoiseFilterImage::makeRasterized() const {
   return filterImage->makeRasterized();
 }
 
-std::shared_ptr<TextureProxy> NoiseFilterImage::LockWindowTextureProxy(
-    const Rect& windowRect, const FPArgs& args) const {
+bool NoiseFilterImage::getNoiseCompositeSource(NoiseCompositeSource* source) const {
+  if (source == nullptr || filterImage == nullptr || filterImage->source == nullptr ||
+      noiseOverlayShader == nullptr || !FloatNearlyEqual(filterImage->bounds.x(), 0.0f) ||
+      !FloatNearlyEqual(filterImage->bounds.y(), 0.0f)) {
+    return false;
+  }
+  source->source = filterImage->source;
+  source->noiseOverlayShader = noiseOverlayShader;
+  source->blendMode = blendMode;
+  return true;
+}
+
+std::shared_ptr<TextureProxy> NoiseFilterImage::LockWindowTextureProxy(const Rect& windowRect,
+                                                                       const FPArgs& args) const {
   if (args.context == nullptr || args.filterContext == nullptr || filterImage == nullptr ||
       windowRect.isEmpty() || hasMipmaps()) {
     return nullptr;
@@ -142,7 +159,7 @@ std::shared_ptr<TextureProxy> NoiseFilterImage::lockTextureProxyForWindow(
     return nullptr;
   }
   auto imageBounds = Rect::MakeWH(static_cast<float>(width()), static_cast<float>(height()));
-  if (windowRect == imageBounds) {
+  if (windowRect == imageBounds && args.materializationRect.isEmpty()) {
     auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
     if (width() > maximumTextureDimension || height() > maximumTextureDimension) {
       ReportWindowLimitError(args.filterContext, width(), height(), maximumTextureDimension);
@@ -152,8 +169,7 @@ std::shared_ptr<TextureProxy> NoiseFilterImage::lockTextureProxyForWindow(
     tpArgs.filterContext = args.filterContext;
     auto textureProxy = RasterizedImage::lockTextureProxy(tpArgs);
     if (textureProxy == nullptr && !args.filterContext->hasError()) {
-      ReportFilterError(args.filterContext,
-                        "Noise filter failed to materialize its full texture.");
+      ReportFilterError(args.filterContext, "Noise filter failed to materialize its full texture.");
     }
     return textureProxy;
   }
@@ -206,16 +222,35 @@ PlacementPtr<FragmentProcessor> NoiseFilterImage::asFragmentProcessor(
   if (!CanUseWindow(args, samplingArgs, uvMatrix)) {
     return MakeFullProcessor(args, samplingArgs, uvMatrix);
   }
-  auto mappedRect = args.drawRect;
+  auto tileRect = args.drawRect;
   if (uvMatrix != nullptr) {
-    mappedRect = uvMatrix->mapRect(mappedRect);
+    tileRect = uvMatrix->mapRect(tileRect);
   }
-  if (mappedRect.isEmpty() || !IsFiniteRect(mappedRect)) {
-    if (mappedRect.isEmpty()) {
+  if (tileRect.isEmpty() || !IsFiniteRect(tileRect)) {
+    if (tileRect.isEmpty()) {
       return MakeFullProcessor(args, samplingArgs, uvMatrix);
     }
     ReportFilterError(args.filterContext, "Noise filter window mapping is not finite.");
     return nullptr;
+  }
+  auto imageBounds = Rect::MakeWH(static_cast<float>(width()), static_cast<float>(height()));
+  auto visibleExpandedRect = tileRect;
+  visibleExpandedRect.outset(WindowSamplingHalo, WindowSamplingHalo);
+  if (!visibleExpandedRect.intersect(imageBounds)) {
+    if (samplingArgs.tileModeX == TileMode::Decal && samplingArgs.tileModeY == TileMode::Decal) {
+      return nullptr;
+    }
+    return MakeFullProcessor(args, samplingArgs, uvMatrix);
+  }
+  auto mappedRect = tileRect;
+  if (!args.materializationRect.isEmpty()) {
+    mappedRect = args.materializationRect;
+    if (uvMatrix != nullptr) {
+      mappedRect = uvMatrix->mapRect(mappedRect);
+    }
+  }
+  if (mappedRect.isEmpty() || !IsFiniteRect(mappedRect)) {
+    mappedRect = tileRect;
   }
   auto expandedRect = mappedRect;
   expandedRect.outset(WindowSamplingHalo, WindowSamplingHalo);
@@ -223,12 +258,19 @@ PlacementPtr<FragmentProcessor> NoiseFilterImage::asFragmentProcessor(
     ReportFilterError(args.filterContext, "Noise filter sampling window is not finite.");
     return nullptr;
   }
-  auto imageBounds = Rect::MakeWH(static_cast<float>(width()), static_cast<float>(height()));
   if (!expandedRect.intersect(imageBounds)) {
-    if (samplingArgs.tileModeX == TileMode::Decal && samplingArgs.tileModeY == TileMode::Decal) {
-      return nullptr;
+    if (!args.materializationRect.isEmpty() && args.filterContext != nullptr) {
+      args.filterContext->markFallback();
     }
-    return MakeFullProcessor(args, samplingArgs, uvMatrix);
+    mappedRect = tileRect;
+    expandedRect = mappedRect;
+    expandedRect.outset(WindowSamplingHalo, WindowSamplingHalo);
+    if (!expandedRect.intersect(imageBounds)) {
+      if (samplingArgs.tileModeX == TileMode::Decal && samplingArgs.tileModeY == TileMode::Decal) {
+        return nullptr;
+      }
+      return MakeFullProcessor(args, samplingArgs, uvMatrix);
+    }
   }
   auto leftIndex = std::floor(static_cast<double>(expandedRect.left));
   auto topIndex = std::floor(static_cast<double>(expandedRect.top));
@@ -243,7 +285,7 @@ PlacementPtr<FragmentProcessor> NoiseFilterImage::asFragmentProcessor(
   }
   auto windowRect = Rect::MakeLTRB(static_cast<float>(left), static_cast<float>(top),
                                    static_cast<float>(right), static_cast<float>(bottom));
-  if (windowRect == imageBounds) {
+  if (windowRect == imageBounds && args.materializationRect.isEmpty()) {
     return MakeFullProcessor(args, samplingArgs, uvMatrix);
   }
 

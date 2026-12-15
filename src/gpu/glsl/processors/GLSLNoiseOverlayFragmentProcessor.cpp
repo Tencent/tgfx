@@ -69,7 +69,7 @@ void GLSLNoiseOverlayFragmentProcessor::emitCode(EmitArgs& args) const {
   const std::string coverage = "vec4(1.0)";
 
   std::string noiseColor = "noiseSample";
-  emitChild(noiseIndex, &noiseColor, args);
+  emitChild(noiseIndex, &noiseColor, args, args.coordFunc);
   std::string lumaColor = "noiseLuma";
   emitChild(lumaIndex, noiseColor, &lumaColor, args);
 

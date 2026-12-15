@@ -23,18 +23,20 @@ namespace tgfx {
 
 PlacementPtr<NoiseCompositeFragmentProcessor> NoiseCompositeFragmentProcessor::Make(
     BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
-    PlacementPtr<FragmentProcessor> noise, BlendMode blendMode) {
+    PlacementPtr<FragmentProcessor> noise, BlendMode blendMode,
+    const CoordTransform* outerTransform) {
   if (allocator == nullptr || source == nullptr || noise == nullptr) {
     return nullptr;
   }
   return allocator->make<GLSLNoiseCompositeFragmentProcessor>(std::move(source), std::move(noise),
-                                                              blendMode);
+                                                              blendMode, outerTransform);
 }
 
 GLSLNoiseCompositeFragmentProcessor::GLSLNoiseCompositeFragmentProcessor(
     PlacementPtr<FragmentProcessor> source, PlacementPtr<FragmentProcessor> noise,
-    BlendMode blendMode)
-    : NoiseCompositeFragmentProcessor(std::move(source), std::move(noise), blendMode) {
+    BlendMode blendMode, const CoordTransform* outerTransform)
+    : NoiseCompositeFragmentProcessor(std::move(source), std::move(noise), blendMode,
+                                      outerTransform) {
 }
 
 void GLSLNoiseCompositeFragmentProcessor::emitCode(EmitArgs& args) const {
@@ -45,8 +47,28 @@ void GLSLNoiseCompositeFragmentProcessor::emitCode(EmitArgs& args) const {
                            args.inputColor.c_str());
   std::string sourceColor = "noiseCompositeSource";
   std::string noiseColor = "noiseCompositeOverlay";
-  emitChild(0, childInput, &sourceColor, args);
-  emitChild(1, childInput, &noiseColor, args);
+  if (numCoordTransforms() > 0) {
+    auto outerCoord = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+    std::string sourceCoordName = "noiseCompositeSourceCoord";
+    if (args.coordFunc) {
+      fragBuilder->codeAppendf("highp vec2 %s = %s;", sourceCoordName.c_str(),
+                               args.coordFunc(outerCoord).c_str());
+    } else {
+      fragBuilder->codeAppendf("highp vec2 %s = %s;", sourceCoordName.c_str(), outerCoord.c_str());
+    }
+    auto noiseMatrixName = args.uniformHandler->addUniform(
+        "NoiseCompositeNoiseMatrix", UniformFormat::Float3x3, ShaderStage::Fragment);
+    std::string noiseCoordName = "noiseCompositeNoiseCoord";
+    fragBuilder->codeAppendf("highp vec2 %s = (%s * vec3(%s, 1.0)).xy;", noiseCoordName.c_str(),
+                             noiseMatrixName.c_str(), sourceCoordName.c_str());
+    auto sourceCoordFunc = [&sourceCoordName](std::string_view) { return sourceCoordName; };
+    auto noiseCoordFunc = [&noiseCoordName](std::string_view) { return noiseCoordName; };
+    emitChild(0, childInput, &sourceColor, args, sourceCoordFunc);
+    emitChild(1, childInput, &noiseColor, args, noiseCoordFunc);
+  } else {
+    emitChild(0, childInput, &sourceColor, args);
+    emitChild(1, childInput, &noiseColor, args);
+  }
 
   std::string clippedColor = "noiseCompositeClipped";
   fragBuilder->codeAppendf("// Compose Xfer Mode: SrcIn\n");
@@ -66,6 +88,31 @@ void GLSLNoiseCompositeFragmentProcessor::emitCode(EmitArgs& args) const {
   AppendMode(fragBuilder, clippedColor, coverage, sourceColor, args.outputColor, blendMode, false);
   fragBuilder->codeAppend("}");
   fragBuilder->codeAppendf("%s *= %s.a;", args.outputColor.c_str(), args.inputColor.c_str());
+}
+
+void GLSLNoiseCompositeFragmentProcessor::onSetData(UniformData*,
+                                                    UniformData* fragmentUniformData) const {
+  if (numCoordTransforms() == 0) {
+    return;
+  }
+  auto outerMatrix = coordTransform(0)->getTotalMatrix();
+  Matrix inverseOuter = {};
+  Matrix noiseFromOuter = Matrix::I();
+  if (outerMatrix.invert(&inverseOuter)) {
+    const FragmentProcessor* noiseCoordProcessor = nullptr;
+    FragmentProcessor::Iter iter(childProcessor(1));
+    while (const auto* processor = iter.next()) {
+      if (processor->numCoordTransforms() > 0) {
+        noiseCoordProcessor = processor;
+        break;
+      }
+    }
+    if (noiseCoordProcessor != nullptr) {
+      auto noiseMatrix = noiseCoordProcessor->coordTransform(0)->getTotalMatrix();
+      noiseFromOuter.setConcat(noiseMatrix, inverseOuter);
+    }
+  }
+  fragmentUniformData->setData("NoiseCompositeNoiseMatrix", noiseFromOuter);
 }
 
 }  // namespace tgfx

@@ -25,9 +25,14 @@ namespace tgfx {
 class GLSLNoiseCompositeFragmentProcessor : public NoiseCompositeFragmentProcessor {
  public:
   GLSLNoiseCompositeFragmentProcessor(PlacementPtr<FragmentProcessor> source,
-                                      PlacementPtr<FragmentProcessor> noise, BlendMode blendMode);
+                                      PlacementPtr<FragmentProcessor> noise, BlendMode blendMode,
+                                      const CoordTransform* outerTransform);
 
   void emitCode(EmitArgs& args) const override;
+
+ private:
+  void onSetData(UniformData* vertexUniformData,
+                 UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx

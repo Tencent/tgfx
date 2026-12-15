@@ -89,7 +89,19 @@ std::shared_ptr<Image> PictureImage::onMakeMipmapped(bool enabled) const {
 PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& args,
                                                                   const SamplingArgs& samplingArgs,
                                                                   const Matrix* uvMatrix) const {
-  auto drawBounds = args.drawRect;
+  auto context = args.filterContext;
+  if (context != nullptr && context->hasError()) {
+    return nullptr;
+  }
+  auto tileBounds = args.drawRect;
+  if (uvMatrix) {
+    tileBounds = uvMatrix->mapRect(tileBounds);
+  }
+  auto visibleRect = Rect::MakeWH(width(), height());
+  if (!visibleRect.intersect(tileBounds)) {
+    return nullptr;
+  }
+  auto drawBounds = GetMaterializationRect(args);
   if (uvMatrix) {
     drawBounds = uvMatrix->mapRect(drawBounds);
   }
@@ -127,7 +139,11 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   }
   auto textureWidth = FloatSaturateToInt(rect.width());
   auto textureHeight = FloatSaturateToInt(rect.height());
-  auto context = args.filterContext;
+  if (textureWidth <= 0 || textureHeight <= 0) {
+    // A subpixel window can round to an empty target. Treat it as an empty sample rather than a
+    // materialization failure so filter chains can still render their other regions.
+    return nullptr;
+  }
   FilterWindowKey key = {};
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   if (context != nullptr) {

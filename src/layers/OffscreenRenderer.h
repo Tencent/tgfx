@@ -62,6 +62,10 @@ class OffscreenRenderer {
                                                 const Matrix& density, const Rect& imageClip,
                                                 const Matrix& contentMatrix);
 
+  // Reuses one filtered layer evaluation for tiles at the same raster scale within a frame.
+  static bool TryRenderSharedContent(Layer* layer, const DrawArgs& args,
+                                     const Matrix& contentMatrix, OffscreenResult* result);
+
   // Two backing variants for renderPassThrough. Same split rationale as renderContent; both
   // seed the parent backdrop first so the pass-through subtree composes on top.
   static OffscreenResult RenderPassThroughOnSurface(Layer* layer, const DrawArgs& args,

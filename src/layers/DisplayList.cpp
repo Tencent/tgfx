@@ -33,6 +33,7 @@
 #include "layers/CaptureCulling.h"
 #include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
+#include "layers/FrameRenderCache.h"
 #include "layers/RootLayer.h"
 #include "layers/TilePool.h"
 #include "tgfx/gpu/GPU.h"
@@ -863,8 +864,24 @@ std::vector<Rect> DisplayList::drawTileTasks(const std::vector<DrawTask>& tileTa
                                              float zoomScale) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
+  std::unordered_map<float, std::unique_ptr<FrameRenderCache>> frameCaches = {};
+  for (const auto& task : tileTasks) {
+    auto rasterScale = task.rasterScale();
+    if (rasterScale <= 0.0f) {
+      continue;
+    }
+    auto& cache = frameCaches[rasterScale];
+    if (cache == nullptr) {
+      cache = std::make_unique<FrameRenderCache>();
+    }
+    auto worldRect = task.tileRect();
+    worldRect.scale(1.0f / rasterScale, 1.0f / rasterScale);
+    cache->addTileRect(worldRect);
+  }
   for (auto& task : tileTasks) {
-    auto hasContent = drawTileTask(task, crossPassCache);
+    auto cache = frameCaches.find(task.rasterScale());
+    auto* frameCache = cache == frameCaches.end() ? nullptr : cache->second.get();
+    auto hasContent = drawTileTask(task, crossPassCache, frameCache);
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
     }
@@ -1509,7 +1526,8 @@ int DisplayList::getMaxTileCountPerAtlas(Context* context) const {
   return (maxTextureSize / _tileSize) * (maxTextureSize / _tileSize);
 }
 
-bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const {
+bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
+                               FrameRenderCache* frameRenderCache) const {
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -1524,7 +1542,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCa
   viewMatrix.postTranslate(offsetX, offsetY);
   auto clipRect = tileRect;
   clipRect.offset(offsetX, offsetY);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache, frameRenderCache);
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -1631,7 +1649,8 @@ void DisplayList::resetCaches() {
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, CrossPassCache* crossPassCache) const {
+                                bool autoClear, CrossPassCache* crossPassCache,
+                                FrameRenderCache* frameRenderCache) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -1646,6 +1665,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   }
   canvas->setMatrix(viewMatrix);
   DrawArgs args(context);
+  args.frameRenderCache = frameRenderCache;
   DEBUG_ASSERT(viewMatrix.invertible());
   Matrix inverse = Matrix::I();
   viewMatrix.invert(&inverse);

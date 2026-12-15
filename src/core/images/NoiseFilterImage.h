@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "core/images/NoiseCompositeSource.h"
 #include "core/images/RasterizedImage.h"
 
 namespace tgfx {
@@ -29,7 +30,9 @@ class FilterImage;
  */
 class NoiseFilterImage : public RasterizedImage {
  public:
-  static std::shared_ptr<NoiseFilterImage> Make(std::shared_ptr<FilterImage> filterImage);
+  static std::shared_ptr<NoiseFilterImage> Make(std::shared_ptr<FilterImage> filterImage,
+                                                std::shared_ptr<Shader> noiseOverlayShader,
+                                                BlendMode blendMode);
 
   // Explicit snapshot requests must bypass windowed evaluation and return a full RasterizedImage.
   std::shared_ptr<Image> makeRasterized() const override;
@@ -42,13 +45,16 @@ class NoiseFilterImage : public RasterizedImage {
     return true;
   }
 
+  bool getNoiseCompositeSource(NoiseCompositeSource* source) const override;
+
  protected:
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                       const SamplingArgs& samplingArgs,
                                                       const Matrix* uvMatrix) const override;
 
  private:
-  explicit NoiseFilterImage(std::shared_ptr<FilterImage> filterImage);
+  NoiseFilterImage(std::shared_ptr<FilterImage> filterImage,
+                   std::shared_ptr<Shader> noiseOverlayShader, BlendMode blendMode);
 
   bool CanUseWindow(const FPArgs& args, const SamplingArgs& samplingArgs,
                     const Matrix* uvMatrix) const;
@@ -61,5 +67,7 @@ class NoiseFilterImage : public RasterizedImage {
                                                        const FPArgs& args) const;
 
   std::shared_ptr<FilterImage> filterImage = nullptr;
+  std::shared_ptr<Shader> noiseOverlayShader = nullptr;
+  BlendMode blendMode = BlendMode::SrcOver;
 };
 }  // namespace tgfx

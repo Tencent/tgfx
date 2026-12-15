@@ -24,6 +24,7 @@
 
 namespace tgfx {
 class FilterEvaluationContext;
+class Context;
 
 /**
  * Arguments passed to create a TextureProxy.

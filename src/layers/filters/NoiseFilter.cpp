@@ -156,14 +156,14 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
     return input;
   }
   auto compositeFilter = std::make_shared<NoiseCompositeImageFilter>(
-      _blendMode, std::move(noiseImageShader), std::move(noiseShader));
+      _blendMode, std::move(noiseImageShader), noiseShader);
   auto result =
       FilterImage::MakeFrom(std::move(input), std::move(compositeFilter), offset, nullptr);
   if (result == nullptr) {
     return nullptr;
   }
   auto filterImage = std::static_pointer_cast<FilterImage>(result);
-  return NoiseFilterImage::Make(std::move(filterImage));
+  return NoiseFilterImage::Make(std::move(filterImage), std::move(noiseShader), _blendMode);
 }
 
 // --- MonoNoiseFilter ---

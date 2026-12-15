@@ -80,6 +80,9 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   }
 
   auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
+  if (args.coordFunc) {
+    texCoordName = args.coordFunc(texCoordName);
+  }
 
   // tgfx feeds the fragment shader transformedCoords sitting on the pixel centre (X+0.5, Y+0.5).
   // Multiplying by baseFrequency directly would shift every pixel onto a noise lattice point

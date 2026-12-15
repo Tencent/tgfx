@@ -22,6 +22,8 @@
 #include "gpu/resources/ResourceKey.h"
 
 namespace tgfx {
+struct NoiseCompositeSource;
+
 /**
  * RasterizedImage is an image that rasterizes another image and stores the result as a GPU texture
  * for repeated rendering.
@@ -72,6 +74,12 @@ class RasterizedImage : public Image {
    * whose output depends on the requested window.
    */
   virtual bool isWindowSamplingInvariant() const;
+
+  /**
+   * If this image is a deferred Noise composite, returns the unfiltered source, overlay shader,
+   * and blend mode so a consumer can evaluate it directly over a shared source window.
+   */
+  virtual bool getNoiseCompositeSource(NoiseCompositeSource* source) const;
 
  protected:
   Type type() const override {

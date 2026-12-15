@@ -38,6 +38,10 @@ bool RasterizedImage::isWindowSamplingInvariant() const {
   return false;
 }
 
+bool RasterizedImage::getNoiseCompositeSource(NoiseCompositeSource*) const {
+  return false;
+}
+
 std::shared_ptr<Image> RasterizedImage::makeRasterized() const {
   return weakThis.lock();
 }

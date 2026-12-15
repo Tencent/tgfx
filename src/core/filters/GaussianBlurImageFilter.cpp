@@ -124,8 +124,9 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
   blurDstScaleX = blurDstWidth / srcSampleBounds.width();
   blurDstScaleY = blurDstHeight / srcSampleBounds.height();
 
-  PlacementPtr<FragmentProcessor> sourceFragment = getSourceFragmentProcessor(
-      source, args.context, args.renderFlags, srcSampleBounds, Point(blurDstScaleX, blurDstScaleY));
+  PlacementPtr<FragmentProcessor> sourceFragment =
+      getSourceFragmentProcessor(source, args.context, args.renderFlags, srcSampleBounds,
+                                 Point(blurDstScaleX, blurDstScaleY), args.filterContext);
   const auto isAlphaOnly = source->isAlphaOnly();
   const bool isBlurDstScaled = (!FloatNearlyEqual(blurDstWidth, dstDrawWidth) ||
                                 !FloatNearlyEqual(blurDstHeight, dstDrawHeight));
@@ -235,7 +236,7 @@ PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::asFragmentProcessor(
 
 PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::getSourceFragmentProcessor(
     std::shared_ptr<Image> source, Context* context, uint32_t renderFlags, const Rect& drawRect,
-    const Point& scales) const {
+    const Point& scales, FilterEvaluationContext* filterContext) const {
   Matrix uvMatrix = Matrix::MakeScale(1 / scales.x, 1 / scales.y);
   uvMatrix.postTranslate(drawRect.left, drawRect.top);
   auto scaledDrawRect = drawRect;
@@ -244,6 +245,7 @@ PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::getSourceFragmentProces
   FPArgs args =
       FPArgs(context, renderFlags, Rect::MakeWH(scaledDrawRect.width(), scaledDrawRect.height()),
              std::max(scales.x, scales.y));
+  args.filterContext = filterContext;
 
   SamplingArgs samplingArgs = {};
   samplingArgs.tileModeX = tileMode;

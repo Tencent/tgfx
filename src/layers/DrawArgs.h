@@ -27,6 +27,7 @@
 namespace tgfx {
 class BackgroundHandler;
 class FragmentSequenceCache;
+class FrameRenderCache;
 class OpaqueContext;
 
 /**
@@ -84,5 +85,9 @@ class DrawArgs {
   // Fragment sequence cache for the active raster-scale capture. Null when the current pass takes
   // no part in fragment reuse, in which case each 3D subtree rebuilds locally.
   FragmentSequenceCache* fragmentSequences = nullptr;
+
+  // Temporary frame-local cache shared by tile draws at the same raster scale. It is only set for
+  // live surface draws and is cleared for intermediate recordings.
+  FrameRenderCache* frameRenderCache = nullptr;
 };
 }  // namespace tgfx

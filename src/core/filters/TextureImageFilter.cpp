@@ -25,6 +25,7 @@
 #include <optional>
 #include "core/ClipStack.h"
 #include "core/filters/ComposeImageFilter.h"
+#include "core/images/NoiseCompositeSource.h"
 #include "core/images/PictureImage.h"
 #include "core/images/RasterizedImage.h"
 #include "core/images/TextureImage.h"
@@ -35,6 +36,7 @@
 #include "gpu/FilterEvaluationContext.h"
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
+#include "gpu/processors/NoiseCompositeFragmentProcessor.h"
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/TextureProxy.h"
@@ -54,6 +56,8 @@ constexpr float GradientNoiseComponentBound =
 constexpr int MaxIntervalCellsPerOctave = 4096;
 // Beyond this range double cannot represent every integer cell index exactly.
 constexpr double MaxSafeIntervalCellIndex = 9.0e15;
+// Clip-on samples the composited source at unshifted, displaced, and attenuated coordinates.
+constexpr double ClipOnNoiseSampleCount = 3.0;
 static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
                   TextureGrainWeightSum() <
               TextureGrainDisplacementScale);
@@ -763,11 +767,12 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     return FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
   }
 
+  auto effectiveArgs = args;
   auto scale = std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
   auto samplingArgs = SamplingArgs(TileMode::Decal, TileMode::Decal, sampling, constraint);
   auto allocator = args.context->drawingAllocator();
   auto makeOriginalSourceFragment = [&]() {
-    auto fragment = FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
+    auto fragment = FragmentProcessor::Make(source, effectiveArgs, sampling, constraint, uvMatrix);
     return fragment != nullptr ? std::move(fragment) : PlacementPtr<FragmentProcessor>(nullptr);
   };
   auto finishProcessor = [&](PlacementPtr<FragmentProcessor> displacedSourceFragment,
@@ -777,7 +782,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     auto noiseShader = TextureGrainNoiseShader::Make(params);
     auto noiseFragment = noiseShader == nullptr
                              ? PlacementPtr<FragmentProcessor>(nullptr)
-                             : FragmentProcessor::Make(noiseShader, args, uvMatrix);
+                             : FragmentProcessor::Make(noiseShader, effectiveArgs, uvMatrix);
     if (displacedSourceFragment == nullptr || noiseFragment == nullptr ||
         (params.preserveInputAlpha &&
          (unshiftedSourceFragment == nullptr || attenuatedSourceFragment == nullptr))) {
@@ -791,7 +796,8 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto sourceFitsTextureLimit =
       source->width() <= maximumTextureDimension && source->height() <= maximumTextureDimension;
   if (sourceFitsTextureLimit && source->isTextureBacked() && !IsPlanarYUVTexture(source)) {
-    auto displacedSourceFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+    auto displacedSourceFragment =
+        FragmentProcessor::Make(source, effectiveArgs, samplingArgs, uvMatrix);
     // Texture proxies may still be lazy here. Planar YUV was rejected above because Tiled
     // sampling cannot represent Decal reads through a planar texture view.
     if (displacedSourceFragment != nullptr && displacedSourceFragment->numCoordTransforms() == 1) {
@@ -799,7 +805,8 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
       if (params.preserveInputAlpha) {
         unshiftedSourceFragment = makeOriginalSourceFragment();
-        attenuatedSourceFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
+        attenuatedSourceFragment =
+            FragmentProcessor::Make(source, effectiveArgs, samplingArgs, uvMatrix);
       }
       auto result =
           finishProcessor(std::move(displacedSourceFragment), std::move(unshiftedSourceFragment),
@@ -813,15 +820,134 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto sourceBounds =
       Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height()));
   TextureSourceWindow window = {};
-  auto status = ComputeTextureSourceWindow(params, args.drawRect, scale, uvMatrix, sourceBounds,
+  auto windowRect = args.materializationRect.isEmpty() ? args.drawRect : args.materializationRect;
+  auto status = ComputeTextureSourceWindow(params, windowRect, scale, uvMatrix, sourceBounds,
                                            maximumTextureDimension, &window);
+  if (status != TextureSourceWindowStatus::Success && windowRect != args.drawRect) {
+    // The shared group window is optional. Keep the per-tile sampling window when it cannot be
+    // represented or would exceed the device limit.
+    if (args.filterContext != nullptr) {
+      args.filterContext->markFallback();
+    }
+    windowRect = args.drawRect;
+    effectiveArgs.materializationRect = {};
+    status = ComputeTextureSourceWindow(params, windowRect, scale, uvMatrix, sourceBounds,
+                                        maximumTextureDimension, &window);
+  }
   if (status != TextureSourceWindowStatus::Success) {
     if (status != TextureSourceWindowStatus::Empty) {
-      ReportTextureSourceWindowFailure(status, args.drawRect, scale, window,
-                                       maximumTextureDimension, args.filterContext);
+      ReportTextureSourceWindowFailure(status, windowRect, scale, window, maximumTextureDimension,
+                                       args.filterContext);
     }
     return nullptr;
   }
+
+  // Fold an upstream pixel-local Noise composite into the Texture sampling shader. The raw source
+  // still needs the same fixed-grid window, but Noise is evaluated only at the output samples
+  // instead of being rasterized over the entire reverse-expanded window first.
+  NoiseCompositeSource noiseSource = {};
+  bool canFuseNoise = false;
+  if (sourceType == Types::ImageType::Rasterized) {
+    canFuseNoise =
+        static_cast<const RasterizedImage*>(source.get())->getNoiseCompositeSource(&noiseSource);
+  }
+  if (canFuseNoise) {
+    auto outputSourceRect = windowRect;
+    if (uvMatrix != nullptr) {
+      outputSourceRect = uvMatrix->mapRect(outputSourceRect);
+    }
+    auto outputArea = static_cast<double>(std::max(0.0f, outputSourceRect.width())) *
+                      static_cast<double>(std::max(0.0f, outputSourceRect.height()));
+    auto windowArea = static_cast<double>(window.rasterWidth) *
+                      static_cast<double>(window.rasterHeight);
+    // Clip-on evaluates Noise at the unshifted, displaced, and attenuated samples, three times per
+    // output pixel. The precomputed path evaluates Noise once per source-window pixel, so a single
+    // draw fuses only when the reverse-expanded window is larger than the work it replaces.
+    // Shared tile groups already reuse one source window across tiles; keep them on one stable
+    // program so zooming does not switch pipelines and trigger a shader compile mid-interaction.
+    bool usesSharedTileWindow = !effectiveArgs.materializationRect.isEmpty();
+    bool savesNoiseWork =
+        usesSharedTileWindow ||
+        (outputArea > 0.0 &&
+         (params.preserveInputAlpha ? windowArea > ClipOnNoiseSampleCount * outputArea
+                                    : windowArea >= outputArea));
+    canFuseNoise = noiseSource.isValid() && noiseSource.blendMode != BlendMode::Clear &&
+                   noiseSource.blendMode != BlendMode::Dst && !source->isAlphaOnly() &&
+                   !source->hasMipmaps() && noiseSource.source->width() == source->width() &&
+                   noiseSource.source->height() == source->height() &&
+                   FloatNearlyEqual(window.scale, 1.0f) &&
+                   (uvMatrix == nullptr || !uvMatrix->hasPerspective()) && savesNoiseWork;
+  }
+  if (canFuseNoise) {
+    std::shared_ptr<TextureProxy> rawSourceProxy = nullptr;
+    if (Types::Get(noiseSource.source.get()) == Types::ImageType::Picture) {
+      rawSourceProxy = MakePictureTextureProxy(noiseSource.source, args, window, this);
+    } else {
+      rawSourceProxy = MakeFixedGridTextureProxy(noiseSource.source, args, sampling, window, this);
+    }
+    if (rawSourceProxy != nullptr) {
+      auto rawSourceToTarget = window.sourceToTarget;
+      if (uvMatrix != nullptr) {
+        rawSourceToTarget.preConcat(*uvMatrix);
+      }
+      auto makeOverlayFragment = [&]() {
+        return FragmentProcessor::Make(noiseSource.noiseOverlayShader, effectiveArgs, uvMatrix);
+      };
+      auto makeOffsettableSource = [&]() -> PlacementPtr<FragmentProcessor> {
+        auto rawFragment = TiledTextureEffect::Make(allocator, rawSourceProxy, samplingArgs,
+                                                    &rawSourceToTarget,
+                                                    noiseSource.source->isAlphaOnly());
+        auto overlayFragment = makeOverlayFragment();
+        if (rawFragment == nullptr || overlayFragment == nullptr) {
+          return nullptr;
+        }
+        CoordTransform outerTransform(rawSourceToTarget, rawSourceProxy.get());
+        return NoiseCompositeFragmentProcessor::Make(
+            allocator, std::move(rawFragment), std::move(overlayFragment),
+            noiseSource.blendMode, &outerTransform);
+      };
+      auto displacedSourceFragment = makeOffsettableSource();
+      PlacementPtr<FragmentProcessor> unshiftedSourceFragment = nullptr;
+      PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
+      if (displacedSourceFragment != nullptr && params.preserveInputAlpha) {
+        bool reusesRawWindowForOriginalSampling =
+            window.scale == 1.0f && window.sourceRect == window.recordedRect &&
+            FloatNearlyEqual(window.sourceRect.width(), static_cast<float>(window.rasterWidth)) &&
+            FloatNearlyEqual(window.sourceRect.height(), static_cast<float>(window.rasterHeight)) &&
+            constraint == SrcRectConstraint::Fast;
+        auto rawFragment = reusesRawWindowForOriginalSampling
+                               ? TiledTextureEffect::Make(
+                                     allocator, rawSourceProxy,
+                                     SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling,
+                                                  constraint),
+                                     &rawSourceToTarget, noiseSource.source->isAlphaOnly())
+                               : FragmentProcessor::Make(noiseSource.source, effectiveArgs,
+                                                         sampling, constraint, uvMatrix);
+        auto overlayFragment = makeOverlayFragment();
+        if (rawFragment != nullptr && overlayFragment != nullptr) {
+          unshiftedSourceFragment = NoiseCompositeFragmentProcessor::Make(
+              allocator, std::move(rawFragment), std::move(overlayFragment),
+              noiseSource.blendMode);
+        }
+        attenuatedSourceFragment = makeOffsettableSource();
+      }
+      if (displacedSourceFragment != nullptr &&
+          (!params.preserveInputAlpha ||
+           (unshiftedSourceFragment != nullptr && attenuatedSourceFragment != nullptr))) {
+        auto result =
+            finishProcessor(std::move(displacedSourceFragment),
+                            std::move(unshiftedSourceFragment),
+                            std::move(attenuatedSourceFragment));
+        if (result != nullptr && (args.filterContext == nullptr || !args.filterContext->hasError())) {
+          return result;
+        }
+      }
+    }
+    if (args.filterContext != nullptr && args.filterContext->hasError()) {
+      return nullptr;
+    }
+  }
+
   std::shared_ptr<TextureProxy> sourceProxy = nullptr;
   bool reusesWindowForOriginalSampling = false;
   if (args.filterContext != nullptr && window.scale == 1.0f &&
@@ -835,8 +961,8 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       if (args.filterContext->hasError()) {
         return nullptr;
       }
-      reusesWindowForOriginalSampling = sourceProxy != nullptr &&
-                                        constraint == SrcRectConstraint::Fast;
+      reusesWindowForOriginalSampling =
+          sourceProxy != nullptr && constraint == SrcRectConstraint::Fast;
     }
   }
   if (sourceProxy == nullptr && sourceType == Types::ImageType::Picture) {
@@ -873,9 +999,8 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       if (uvMatrix != nullptr) {
         originalToTarget.preConcat(*uvMatrix);
       }
-      unshiftedSourceFragment =
-          TiledTextureEffect::Make(allocator, sourceProxy, originalSamplingArgs, &originalToTarget,
-                                   source->isAlphaOnly());
+      unshiftedSourceFragment = TiledTextureEffect::Make(
+          allocator, sourceProxy, originalSamplingArgs, &originalToTarget, source->isAlphaOnly());
     } else {
       unshiftedSourceFragment = makeOriginalSourceFragment();
     }

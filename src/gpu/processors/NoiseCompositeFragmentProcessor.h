@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/CoordTransform.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/BlendMode.h"
 
@@ -29,9 +30,16 @@ namespace tgfx {
  */
 class NoiseCompositeFragmentProcessor : public FragmentProcessor {
  public:
+  /**
+   * When outerTransform is provided, this processor declares the source child's transformed
+   * coordinate space as its own; outerTransform must match the source child's transformed
+   * coordinate space. Parent coord offsets are then applied consistently to both the source child
+   * and the noise overlay, including their different coordinate transforms.
+   */
   static PlacementPtr<NoiseCompositeFragmentProcessor> Make(
       BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
-      PlacementPtr<FragmentProcessor> noise, BlendMode blendMode);
+      PlacementPtr<FragmentProcessor> noise, BlendMode blendMode,
+      const CoordTransform* outerTransform = nullptr);
 
   std::string name() const override {
     return "NoiseCompositeFragmentProcessor";
@@ -43,9 +51,11 @@ class NoiseCompositeFragmentProcessor : public FragmentProcessor {
   DEFINE_PROCESSOR_CLASS_ID
 
   NoiseCompositeFragmentProcessor(PlacementPtr<FragmentProcessor> source,
-                                  PlacementPtr<FragmentProcessor> noise, BlendMode blendMode);
+                                  PlacementPtr<FragmentProcessor> noise, BlendMode blendMode,
+                                  const CoordTransform* outerTransform);
 
   BlendMode blendMode = BlendMode::SrcOver;
+  CoordTransform outerTransform = {};
 };
 
 }  // namespace tgfx

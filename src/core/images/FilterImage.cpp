@@ -21,6 +21,7 @@
 #include "core/images/ScaledImage.h"
 #include "core/images/SubsetImage.h"
 #include "core/utils/AddressOf.h"
+#include "gpu/FilterEvaluationContext.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -129,14 +130,24 @@ std::shared_ptr<TextureProxy> FilterImage::lockTextureProxy(const TPArgs& args) 
 PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& args,
                                                                  const SamplingArgs& samplingArgs,
                                                                  const Matrix* uvMatrix) const {
+  auto context = args.filterContext;
+  if (context != nullptr && context->hasError()) {
+    return nullptr;
+  }
   auto fpMatrix = concatUVMatrix(uvMatrix);
   auto inputBounds = Rect::MakeWH(source->width(), source->height());
   auto drawBounds = args.drawRect;
+  auto materializationBounds = GetMaterializationRect(args);
   if (fpMatrix) {
     drawBounds = fpMatrix->mapRect(drawBounds);
+    materializationBounds = fpMatrix->mapRect(materializationBounds);
+  }
+  auto visibleBounds = bounds;
+  if (!visibleBounds.intersect(drawBounds)) {
+    return nullptr;
   }
   auto clipBounds = bounds;
-  if (!clipBounds.intersect(drawBounds)) {
+  if (!clipBounds.intersect(materializationBounds)) {
     return nullptr;
   }
   Rect dstBounds = {};
@@ -144,26 +155,65 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
     return nullptr;
   }
   auto sampling = samplingArgs.sampling;
-  if (dstBounds.contains(drawBounds)) {
-    return filter->asFragmentProcessor(source, args, sampling, samplingArgs.constraint,
-                                       AddressOf(fpMatrix));
+  if (dstBounds.contains(materializationBounds)) {
+    auto processor = filter->asFragmentProcessor(source, args, sampling, samplingArgs.constraint,
+                                                 AddressOf(fpMatrix));
+    return context != nullptr && context->hasError() ? PlacementPtr<FragmentProcessor>(nullptr)
+                                                     : std::move(processor);
   }
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
-  tpArgs.filterContext = args.filterContext;
-  auto textureProxy = filter->lockTextureProxy(source, dstBounds, tpArgs);
+  tpArgs.filterContext = context;
+  auto makeSampledProxy = [&](const std::shared_ptr<TextureProxy>& textureProxy,
+                              const Rect& bounds) {
+    auto matrix = Matrix::MakeTrans(-bounds.x(), -bounds.y());
+    matrix.postScale(static_cast<float>(textureProxy->width()) / bounds.width(),
+                     static_cast<float>(textureProxy->height()) / bounds.height());
+    if (fpMatrix) {
+      matrix.preConcat(*fpMatrix);
+    }
+    auto allocator = args.context->drawingAllocator();
+    return TiledTextureEffect::Make(allocator, textureProxy, samplingArgs, &matrix,
+                                    source->isAlphaOnly());
+  };
+  FilterWindowKey key = {};
+  std::shared_ptr<TextureProxy> textureProxy = nullptr;
+  if (context != nullptr) {
+    key = MakeImageFilterWindowKey(filter.get(), source.get(), dstBounds, tpArgs);
+    textureProxy = context->findTexture(key);
+  }
   if (textureProxy == nullptr) {
+    textureProxy = filter->lockTextureProxy(source, dstBounds, tpArgs);
+    if (textureProxy != nullptr && context != nullptr) {
+      if (context->hasError()) {
+        textureProxy = nullptr;
+      } else {
+        context->addTexture(key, textureProxy);
+      }
+    }
+  }
+  if (textureProxy != nullptr) {
+    return makeSampledProxy(textureProxy, dstBounds);
+  }
+  if (args.materializationRect.isEmpty()) {
     return nullptr;
   }
-  auto matrix = Matrix::MakeTrans(-dstBounds.x(), -dstBounds.y());
-  matrix.postScale(static_cast<float>(textureProxy->width()) / dstBounds.width(),
-                   static_cast<float>(textureProxy->height()) / dstBounds.height());
-  if (fpMatrix) {
-    matrix.preConcat(*fpMatrix);
+  if (context != nullptr) {
+    context->markFallback();
   }
-  auto allocator = args.context->drawingAllocator();
-  return TiledTextureEffect::Make(allocator, textureProxy, samplingArgs, &matrix,
-                                  source->isAlphaOnly());
+  Rect tileDstBounds = {};
+  if (!filter->applyCropRect(inputBounds, &tileDstBounds, &visibleBounds) ||
+      tileDstBounds == dstBounds) {
+    return nullptr;
+  }
+  FilterEvaluationContext localContext = {};
+  TPArgs tileArgs = tpArgs;
+  tileArgs.filterContext = &localContext;
+  auto tileProxy = filter->lockTextureProxy(source, tileDstBounds, tileArgs);
+  if (tileProxy == nullptr || localContext.hasError()) {
+    return nullptr;
+  }
+  return makeSampledProxy(tileProxy, tileDstBounds);
 }
 
 std::shared_ptr<TextureProxy> FilterImage::lockTextureProxyForLocalBounds(
