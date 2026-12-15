@@ -66,10 +66,6 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
     return stepLength;
   }
 
-  int kernelLoopUpperBound() const override {
-    return 4 * maxSigma;
-  }
-
  protected:
   GaussianBlur1DFragmentProcessor(PlacementPtr<FragmentProcessor> processor, float sigma,
                                   GaussianBlurDirection direction, float stepLength, int maxSigma);

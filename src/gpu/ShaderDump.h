@@ -117,14 +117,6 @@ class ShaderDump {
 /// builds and a user's RuntimeEffect alike.
 void DumpShaderModule(const ShaderModuleDescriptor& descriptor);
 
-/// Writes one stage's source text for a caller that names the backend itself.
-void DumpShaderStage(const char* backend, ShaderStage stage, const char* extension,
-                     const std::string& text);
-
-/// Writes one binary artifact (a linked SPIR-V module, a metallib or DXBC bytecode).
-void DumpShaderBinary(const char* backend, ShaderStage stage, const char* extension,
-                      const void* data, size_t size);
-
 #else  // TGFX_SHADER_DUMP
 
 // The dump is off in this build. Every hook is an inline no-op, so the call sites and the
@@ -168,12 +160,6 @@ class ShaderDump {
 };
 
 inline void DumpShaderModule(const ShaderModuleDescriptor&) {
-}
-
-inline void DumpShaderStage(const char*, ShaderStage, const char*, const std::string&) {
-}
-
-inline void DumpShaderBinary(const char*, ShaderStage, const char*, const void*, size_t) {
 }
 
 #endif  // TGFX_SHADER_DUMP

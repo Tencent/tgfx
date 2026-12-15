@@ -114,8 +114,6 @@ struct TextDialect {
   const char* breakStatement = "break;";
   /// The declaration a loop counter takes: "int " in the C-style languages, "var " in WGSL.
   const char* loopCounterPrefix = "int ";
-  /// Whether the loop increment is spelled after the counter (i++) rather than before (++i).
-  bool postfixIncrement = false;
   /// Whether the language has the ++ operator at all. WGSL removed increment and decrement, so
   /// its loop update falls back to the compound assignment every language here accepts.
   bool incrementShorthand = true;

@@ -86,12 +86,13 @@ void AppendLocalHead(std::string* out, const TextDialect& dialect, const char* n
 }
 
 void AppendUniformBlock(std::string* out, const TextDialect& dialect, const char* blockName,
-                        int slot, const std::vector<UniformIR>& uniforms) {
+                        ShaderStage stage, const std::vector<UniformIR>& uniforms) {
   if (uniforms.empty()) {
     return;
   }
   out->reserve(out->size() + uniforms.size() * 48);
-  dialect.openUniformBlock(out, blockName, slot);
+  dialect.openUniformBlock(out, blockName,
+                           dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1]);
   for (const auto& uniform : uniforms) {
     dialect.appendUniformMember(out, uniform, dialect);
   }

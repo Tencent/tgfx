@@ -410,9 +410,6 @@ class StageBodyWriter {
       out->append(counter);
       out->append(" += ");
       out->append(step);
-    } else if (dialect.postfixIncrement) {
-      out->append(counter);
-      out->append("++");
     } else {
       out->append("++");
       out->append(counter);

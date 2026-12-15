@@ -152,11 +152,11 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   std::string out = {};
   out.reserve(kStageReserve + inputs.body.size() + inputs.functions.size());
   StageText::AppendSection(&out, inputs.functions);
-  StageText::AppendUniformBlock(&out, dialect, blockName, 0, uniforms);
+  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
   if (isVertex) {
     if (!uniforms.empty()) {
       StageText::AppendParts(&out, {"@group(", std::to_string(VERTEX_UBO_DESCRIPTOR_SET),
-                                    ") @binding(", std::to_string(VERTEX_UBO_BINDING_POINT),
+                                    ") @binding(", std::to_string(dialect.uniformSlots[0]),
                                     ") var<uniform> vb: ", blockName, ";\n\n"});
     }
     if (!declarations.attributes.empty()) {
@@ -189,9 +189,9 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     return out;
   }
   if (!uniforms.empty()) {
-    StageText::AppendParts(&out, {"@group(", std::to_string(FRAGMENT_UBO_DESCRIPTOR_SET),
-                                  ") @binding(", std::to_string(FRAGMENT_UBO_BINDING_POINT),
-                                  ") var<uniform> fb: ", blockName, ";\n\n"});
+    StageText::AppendParts(
+        &out, {"@group(", std::to_string(FRAGMENT_UBO_DESCRIPTOR_SET), ") @binding(",
+               std::to_string(dialect.uniformSlots[1]), ") var<uniform> fb: ", blockName, ";\n\n"});
   }
   AppendSamplers(&out, declarations.samplers);
   out.append("struct FragmentIn {\n");

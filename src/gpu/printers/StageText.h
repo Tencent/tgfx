@@ -60,9 +60,10 @@ void AppendArrayType(std::string* out, const TextDialect& dialect, SLType type, 
 void AppendLocalHead(std::string* out, const TextDialect& dialect, const char* name, SLType type,
                      uint32_t count);
 
-/// Appends the stage's uniform block. Nothing is written for an empty block.
+/// Appends the stage's uniform block. Nothing is written for an empty block. The slot the dialect
+/// opens the block with is the stage's entry in TextDialect::uniformSlots.
 void AppendUniformBlock(std::string* out, const TextDialect& dialect, const char* blockName,
-                        int slot, const std::vector<UniformIR>& uniforms);
+                        ShaderStage stage, const std::vector<UniformIR>& uniforms);
 
 /// Appends one local per uniform, copied from `source` (the block parameter or the prefixed
 /// global) so the operator library can take it as a plain argument.

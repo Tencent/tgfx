@@ -20,7 +20,6 @@
 #include <set>
 #include <string_view>
 #include <vector>
-#include "ProgramBuilder.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/ir/OperatorManifest.h"
@@ -66,13 +65,9 @@ std::string CollectOperatorNotes(const ProgramIR& ir) {
   return notes;
 }
 
-ProgramAssembler::ProgramAssembler(ProgramBuilder* builder) : builder(builder) {
-}
-
 bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
                                 std::string* vertexBody, std::string* fragmentBody,
                                 std::string* functions, std::string* vertexFunctions) {
-  builder->finalizeShaders();
   // Each shell owns its own de-duplication: the same helper may be needed by both stages, and its
   // text has to appear in both modules.
   std::set<std::string> emittedFunctions = {};

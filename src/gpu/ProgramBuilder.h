@@ -243,7 +243,6 @@ class ProgramBuilder {
 
   void syncProcessorScope();
 
-  friend class ProgramAssembler;
   friend class ShaderCtx;
   friend class ProcessorGuard;
 };

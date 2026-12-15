@@ -23,7 +23,6 @@
 #include "gpu/printers/TextDialect.h"
 
 namespace tgfx {
-class ProgramBuilder;
 
 /**
  * The first half of the text route: pulls the operator sources the program calls and prints both
@@ -39,8 +38,6 @@ std::string CollectOperatorNotes(const ProgramIR& ir);
 
 class ProgramAssembler {
  public:
-  explicit ProgramAssembler(ProgramBuilder* builder);
-
   /**
    * Assembles both stage bodies and the library texts. The text carries the operator sources in
    * the dialect's language, split by the stage each operator declares: the vertex shell may not
@@ -54,8 +51,5 @@ class ProgramAssembler {
    */
   bool assemble(const ProgramIR& ir, const TextDialect& dialect, std::string* vertexBody,
                 std::string* fragmentBody, std::string* functions, std::string* vertexFunctions);
-
- private:
-  ProgramBuilder* builder = nullptr;
 };
 }  // namespace tgfx

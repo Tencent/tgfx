@@ -496,9 +496,13 @@ class ShaderCtx {
         ir, ir->CreateConstruct(TagTraits<Tag>::kType, {ValueAccess::Id(parts)...}));
   }
 
-  /// The tag's vector or matrix with the scalar in every component.
+  /// The tag's vector or matrix with the scalar in every component. A null builder yields the
+  /// invalid handle instead of dereferencing it.
   template <typename Tag>
   Value<Tag> splat(Value<Float1> scalar) const {
+    if (ir == nullptr) {
+      return {};
+    }
     const size_t width = SLTypeComponentCount(TagTraits<Tag>::kType);
     std::vector<ValueID> operands(width, ValueAccess::Id(scalar));
     return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::kType, operands));

@@ -71,10 +71,6 @@ inline ValueID ClampToSubsetsIR(ProgramIRBuilder* ir, ValueID coordValue, ValueI
     return INVALID_VALUE_ID;
   }
   const std::string out = "clampedCoord" + std::to_string(ir->NextCoordIndex());
-  const auto outValue = ir->InternValue(out, SLType::Float2, Precision::High, IRValueKind::Local);
-  if (outValue == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
   ValueID current = coordValue;
   if (strictSubset != INVALID_VALUE_ID) {
     current = ir->CreateCall(OperatorID::ClampSubset, {current, strictSubset}, out);
@@ -82,8 +78,7 @@ inline ValueID ClampToSubsetsIR(ProgramIRBuilder* ir, ValueID coordValue, ValueI
   if (drawSubset != INVALID_VALUE_ID) {
     current = ir->CreateCall(OperatorID::ClampSubset, {current, drawSubset}, out);
   }
-  ir->Assign({outValue}, current);
-  return outValue;
+  return current;
 }
 
 }  // namespace tgfx

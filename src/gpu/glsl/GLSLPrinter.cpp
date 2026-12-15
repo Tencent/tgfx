@@ -184,7 +184,7 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
 
   std::string uniforms = {};
-  StageText::AppendUniformBlock(&uniforms, dialect, blockName, -1, declarations.uniforms);
+  StageText::AppendUniformBlock(&uniforms, dialect, blockName, inputs.stage, declarations.uniforms);
   for (const auto& sampler : declarations.samplers) {
     AppendGlobal(&uniforms, dialect, sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform,
                  inputs.stage);

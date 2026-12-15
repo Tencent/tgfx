@@ -175,7 +175,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     }
     StageText::AppendSection(&out, arraySupport);
   }
-  StageText::AppendUniformBlock(&out, dialect, blockName, 0, uniforms);
+  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
   if (isVertex) {
     if (!declarations.attributes.empty()) {
       StageText::AppendParts(&out, {"struct VertexAttributes {\n"});
@@ -208,8 +208,9 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
       out.append("VertexAttributes in [[stage_in]]");
     }
     if (!uniforms.empty()) {
-      StageText::AppendParts(&out, {declarations.attributes.empty() ? "" : ", ", "constant ",
-                                    blockName, "& vb [[buffer(0)]]"});
+      StageText::AppendParts(&out,
+                             {declarations.attributes.empty() ? "" : ", ", "constant ", blockName,
+                              "& vb [[buffer(", std::to_string(dialect.uniformSlots[0]), ")]]"});
     }
     out.append(") {\n");
     StageText::AppendParts(&out, {dialect.indent, "VertexOut out = {};\n"});
@@ -237,7 +238,8 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     out.append(", ");
   }
   if (!uniforms.empty()) {
-    StageText::AppendParts(&out, {"constant ", blockName, "& fb [[buffer(0)]]"});
+    StageText::AppendParts(&out, {"constant ", blockName, "& fb [[buffer(",
+                                  std::to_string(dialect.uniformSlots[1]), ")]]"});
     if (!declarations.samplers.empty()) {
       out.append(", ");
     }

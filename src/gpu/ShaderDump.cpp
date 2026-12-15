@@ -55,6 +55,7 @@ thread_local const DumpIdentity* gCurrentDumpIdentity = nullptr;
 constexpr size_t MAX_LABEL_LENGTH = 64;
 constexpr size_t MAX_SUMMARY_LENGTH = 40;
 constexpr size_t MAX_BACKEND_LENGTH = 16;
+constexpr size_t MAX_EXTENSION_LENGTH = 16;
 constexpr size_t MAX_SUMMARY_NAMES = 8;
 
 const char* ReadDirectory(const char* name) {
@@ -251,15 +252,17 @@ void WritePayload(const DumpIdentity& identity, const char* root, const char* ba
   const char* stageName = stage == ShaderStage::Fragment ? "frag" : "vert";
   const std::string label = SanitizeSegment(ContextLabel(), MAX_LABEL_LENGTH);
   const std::string backendName = SanitizeSegment(backend, MAX_BACKEND_LENGTH);
-  if (label.empty() || backendName.empty()) {
+  const std::string extensionName = SanitizeSegment(extension, MAX_EXTENSION_LENGTH);
+  if (label.empty() || backendName.empty() || extensionName.empty()) {
     return;
   }
   const std::string hash = HashOf(identity, data, size);
   auto directory = std::filesystem::path(root) / backendName / label;
-  auto path = directory / (SummaryOf(identity) + "_" + hash + "_" + stageName + "." + extension);
+  auto path =
+      directory / (SummaryOf(identity) + "_" + hash + "_" + stageName + "." + extensionName);
   std::string payload = {};
   if (isText) {
-    payload = HeaderOf(identity, backend, stageName, extension, label);
+    payload = HeaderOf(identity, backend, stageName, extensionName.c_str(), label);
     payload.append(static_cast<const char*>(data), size);
   } else {
     payload.assign(static_cast<const char*>(data), size);
@@ -369,18 +372,6 @@ void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
   }
   ShaderDump::DumpShader(identity, backend, descriptor.stage, extension, descriptor.code.data(),
                          descriptor.code.size(), true);
-}
-
-void DumpShaderStage(const char* backend, ShaderStage stage, const char* extension,
-                     const std::string& text) {
-  static const DumpIdentity kNoIdentity = {};
-  ShaderDump::DumpShader(kNoIdentity, backend, stage, extension, text.data(), text.size(), true);
-}
-
-void DumpShaderBinary(const char* backend, ShaderStage stage, const char* extension,
-                      const void* data, size_t size) {
-  static const DumpIdentity kNoIdentity = {};
-  ShaderDump::DumpShader(kNoIdentity, backend, stage, extension, data, size, false);
 }
 
 #endif  // TGFX_SHADER_DUMP

@@ -67,10 +67,6 @@ class Blur1DFragmentProcessor : public FragmentProcessor {
    */
   virtual void computeKernel(float strength) = 0;
 
-  // The compile-time upper bound of the shader sampling loop. It determines the generated shader
-  // code, so subclasses must include the loop bound in the processor key.
-  virtual int kernelLoopUpperBound() const = 0;
-
   // The single-sided radius of the kernel.
   int kernelRadius = 0;
   // The normalized half-kernel weights. kernel[0] is the center weight; kernel[i] is the shared

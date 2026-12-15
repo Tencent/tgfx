@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <cstring>
 #include <string>
 #include "gpu/SLType.h"
 #include "gpu/ir/ProgramIR.h"
@@ -172,32 +171,9 @@ inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precisio
   }
 }
 
-/// The language's spelling of an operator call name. Most symbols keep their GLSL name across
-/// the text languages; only the builtins a language spells differently translate here. The HLSL
-/// entries serve the D3D12 route.
-inline const char* CallSymbolName(ShaderLibraryLanguage language, const char* glslSymbol) {
-  if (glslSymbol == nullptr) {
-    return nullptr;
-  }
-  if (language != ShaderLibraryLanguage::HLSL) {
-    return glslSymbol;
-  }
-  // The unambiguous renames only: atan keeps its name because Direct3D shares it for the
-  // single-argument form, and mod rides a support shim the HLSL section would define.
-  struct BuiltinSpelling {
-    const char* glsl;
-    const char* hlsl;
-  };
-  constexpr BuiltinSpelling kHlslBuiltins[] = {
-      {"mix", "lerp"},
-      {"fract", "frac"},
-      {"inversesqrt", "rsqrt"},
-  };
-  for (const auto& spelling : kHlslBuiltins) {
-    if (std::strcmp(glslSymbol, spelling.glsl) == 0) {
-      return spelling.hlsl;
-    }
-  }
+/// The language's spelling of an operator call name: every library section stores the function
+/// under the symbol the manifest names, so a call site spells it as-is in every language.
+inline const char* CallSymbolName(ShaderLibraryLanguage, const char* glslSymbol) {
   return glslSymbol;
 }
 

@@ -163,7 +163,6 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   }
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  const int blockRegister = isVertex ? VERTEX_UBO_BINDING_POINT : FRAGMENT_UBO_BINDING_POINT;
   const char* uniformSource =
       isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
 
@@ -179,7 +178,7 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     return {};
   }
   StageText::AppendSection(&out, supportText);
-  StageText::AppendUniformBlock(&out, dialect, blockName, blockRegister, uniforms);
+  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
   for (const auto& sampler : samplers) {
     const auto slot = std::to_string(sampler.binding);
     StageText::AppendParts(

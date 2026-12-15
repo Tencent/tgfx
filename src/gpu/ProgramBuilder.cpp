@@ -249,7 +249,8 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     glslFactsOf(ShaderStage::Fragment)
         .declareColorOutput(context->shaderCaps()->frameBufferFetchUsesSubpassInput);
   }
-  ProgramAssembler assembler(this);
+  finalizeShaders();
+  ProgramAssembler assembler;
   std::string vertexBody = {};
   std::string fragmentBody = {};
   std::string functions = {};
