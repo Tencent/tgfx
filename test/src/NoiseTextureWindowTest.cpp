@@ -33,6 +33,7 @@
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/filters/LayerFilter.h"
 #include "tgfx/layers/filters/NoiseFilter.h"
 #include "tgfx/layers/filters/TextureFilter.h"
@@ -117,7 +118,8 @@ TestImage ReadSurface(Surface* surface) {
 
 TestImage RenderFragment(Context* context, const std::shared_ptr<Image>& image,
                          const Matrix& uvMatrix, int width, int height,
-                         FilterEvaluationContext* filterContext) {
+                         FilterEvaluationContext* filterContext,
+                         SrcRectConstraint constraint = SrcRectConstraint::Fast) {
   auto target = RenderTargetProxy::Make(context, width, height, false, 1, false,
                                         ImageOrigin::TopLeft, BackingFit::Exact);
   if (target == nullptr) {
@@ -128,7 +130,7 @@ TestImage RenderFragment(Context* context, const std::shared_ptr<Image>& image,
   args.filterContext = filterContext;
   auto fragment =
       FragmentProcessor::Make(image, args, SamplingOptions(FilterMode::Linear, MipmapMode::None),
-                              SrcRectConstraint::Fast, &uvMatrix);
+                              constraint, &uvMatrix);
   if (fragment == nullptr) {
     return {};
   }
@@ -295,6 +297,139 @@ TGFX_TEST(NoiseTextureWindowTest, NoiseTexturePairsMatchFullSourceEvaluation) {
       EXPECT_LE(MaxDifference(canvasOutput, full), 2);
       EXPECT_GT(CountPixelsOverFour(windowed, bare), 64);
     }
+  }
+}
+
+TGFX_TEST(NoiseTextureWindowTest, NoiseTextureReusesRasterizedWindow) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  constexpr int imageWidth = 512;
+  constexpr int imageHeight = 384;
+  auto source = MakePatternImage(imageWidth, imageHeight);
+  ASSERT_NE(source, nullptr);
+  auto sourceBounds = Rect::MakeWH(static_cast<float>(imageWidth), static_cast<float>(imageHeight));
+  // Include the transparent hole in the pattern so clip-on alpha cannot pass by sampling a solid
+  // region.
+  auto uvMatrix = Matrix::MakeTrans(176.25f, 128.5f);
+  constexpr int outputWidth = 96;
+  constexpr int outputHeight = 72;
+
+  auto noiseFilter =
+      NoiseFilter::MakeMono(12.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220), 42.0f);
+
+  for (bool preserveInputAlpha : {false, true}) {
+    SCOPED_TRACE(preserveInputAlpha);
+    auto textureFilter = TextureFilter::Make(24.0f, 24.0f, 8.0f, 3491, preserveInputAlpha);
+    auto filtered = ApplyFilters(source, 1.0f, sourceBounds, {noiseFilter, textureFilter});
+    ASSERT_NE(filtered.image, nullptr);
+
+    FilterEvaluationContext evaluation = {};
+    auto windowed = RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight,
+                                   &evaluation);
+    ASSERT_GT(CountVisiblePixels(windowed), 0);
+    EXPECT_FALSE(evaluation.hasError());
+    if (preserveInputAlpha) {
+      EXPECT_LT(CountVisiblePixels(windowed), outputWidth * outputHeight);
+    }
+    // The Picture and Noise windows are the only intermediate rasterizations required when the
+    // Texture filter consumes the Noise window directly.
+    EXPECT_EQ(evaluation.materializationCount(), 2);
+    if (evaluation.materializationCount() == 2) {
+      const auto& first = evaluation.materializationKey(0);
+      const auto& second = evaluation.materializationKey(1);
+      EXPECT_EQ(first.sourceRect, second.sourceRect);
+      EXPECT_EQ(first.width, second.width);
+      EXPECT_EQ(first.height, second.height);
+    }
+
+    // Without a FilterEvaluationContext, TextureImageFilter keeps the full/fixed-grid reference
+    // path instead of reusing the upstream window.
+    auto full = RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight, nullptr);
+    ASSERT_GT(CountVisiblePixels(full), 0);
+    EXPECT_LE(MaxDifference(windowed, full), 2);
+
+    auto repeated = RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight,
+                                   &evaluation);
+    ASSERT_GT(CountVisiblePixels(repeated), 0);
+    EXPECT_FALSE(evaluation.hasError());
+    EXPECT_EQ(evaluation.materializationCount(), 2);
+    EXPECT_LE(MaxDifference(windowed, repeated), 0);
+  }
+
+  {
+    SCOPED_TRACE("Strict constraint");
+    auto textureFilter = TextureFilter::Make(24.0f, 24.0f, 8.0f, 3491, true);
+    auto filtered = ApplyFilters(source, 1.0f, sourceBounds, {noiseFilter, textureFilter});
+    ASSERT_NE(filtered.image, nullptr);
+
+    FilterEvaluationContext evaluation = {};
+    auto windowed = RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight,
+                                   &evaluation, SrcRectConstraint::Strict);
+    ASSERT_GT(CountVisiblePixels(windowed), 0);
+    EXPECT_FALSE(evaluation.hasError());
+    auto full = RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight,
+                               nullptr, SrcRectConstraint::Strict);
+    ASSERT_GT(CountVisiblePixels(full), 0);
+    EXPECT_LE(MaxDifference(windowed, full), 2);
+  }
+
+  {
+    SCOPED_TRACE("full image window");
+    auto smallSource = MakeSolidPictureImage(64, 48);
+    ASSERT_NE(smallSource, nullptr);
+    auto smallBounds = Rect::MakeWH(64.0f, 48.0f);
+    auto textureFilter = TextureFilter::Make(24.0f, 24.0f, 8.0f, 3491, true);
+    auto filtered =
+        ApplyFilters(smallSource, 1.0f, smallBounds, {noiseFilter, textureFilter});
+    ASSERT_NE(filtered.image, nullptr);
+
+    FilterEvaluationContext evaluation = {};
+    auto uvMatrix = Matrix::I();
+    auto windowed =
+        RenderFragment(context, filtered.image, uvMatrix, 64, 48, &evaluation);
+    ASSERT_GT(CountVisiblePixels(windowed), 0);
+    EXPECT_FALSE(evaluation.hasError());
+    auto full = RenderFragment(context, filtered.image, uvMatrix, 64, 48, nullptr);
+    ASSERT_GT(CountVisiblePixels(full), 0);
+    EXPECT_LE(MaxDifference(windowed, full), 2);
+  }
+}
+
+TGFX_TEST(NoiseTextureWindowTest, NoiseTextureWindowMatchesFullWithBlurUpstream) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  constexpr int imageWidth = 512;
+  constexpr int imageHeight = 384;
+  auto source = MakePatternImage(imageWidth, imageHeight);
+  ASSERT_NE(source, nullptr);
+  auto sourceBounds = Rect::MakeWH(static_cast<float>(imageWidth), static_cast<float>(imageHeight));
+  auto uvMatrix = Matrix::MakeTrans(176.25f, 128.5f);
+  constexpr int outputWidth = 96;
+  constexpr int outputHeight = 72;
+
+  auto blurFilter = BlurFilter::Make(9.0f, 7.0f, TileMode::Decal);
+  auto noiseFilter =
+      NoiseFilter::MakeMono(12.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220), 42.0f);
+  for (bool preserveInputAlpha : {false, true}) {
+    SCOPED_TRACE(preserveInputAlpha);
+    auto textureFilter = TextureFilter::Make(24.0f, 24.0f, 8.0f, 3491, preserveInputAlpha);
+    auto filtered = ApplyFilters(source, 1.0f, sourceBounds,
+                                 {blurFilter, noiseFilter, textureFilter});
+    ASSERT_NE(filtered.image, nullptr);
+
+    FilterEvaluationContext evaluation = {};
+    auto windowed = RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight,
+                                   &evaluation);
+    ASSERT_GT(CountVisiblePixels(windowed), 0);
+    EXPECT_FALSE(evaluation.hasError());
+    auto full =
+        RenderFragment(context, filtered.image, uvMatrix, outputWidth, outputHeight, nullptr);
+    ASSERT_GT(CountVisiblePixels(full), 0);
+    EXPECT_LE(MaxDifference(windowed, full), 4);
   }
 }
 

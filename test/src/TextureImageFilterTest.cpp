@@ -28,10 +28,12 @@
 #include <vector>
 #include "core/filters/TextureImageFilter.h"
 #include "core/images/FilterImage.h"
+#include "core/images/RasterizedImage.h"
 #include "core/images/TextureImage.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/FilterEvaluationContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/glsl/processors/GLSLConstColorProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
@@ -136,6 +138,31 @@ class CountingImage : public Image {
   std::shared_ptr<Image> source = nullptr;
   mutable int count = 0;
   mutable float _lastDrawScale = 1.0f;
+};
+
+class WindowRejectedRasterizedImage : public RasterizedImage {
+ public:
+  static std::shared_ptr<WindowRejectedRasterizedImage> Make(std::shared_ptr<Image> source,
+                                                             int* windowRequests) {
+    auto image = std::shared_ptr<WindowRejectedRasterizedImage>(
+        new WindowRejectedRasterizedImage(UniqueKey::Make(), std::move(source), windowRequests));
+    image->weakThis = image;
+    return image;
+  }
+
+  std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect&,
+                                                          const FPArgs&) const override {
+    ++(*windowRequests);
+    return nullptr;
+  }
+
+ private:
+  WindowRejectedRasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source,
+                                int* windowRequests)
+      : RasterizedImage(std::move(uniqueKey), std::move(source)), windowRequests(windowRequests) {
+  }
+
+  int* windowRequests = nullptr;
 };
 
 class CountingImageFilter : public ImageFilter {
@@ -983,6 +1010,32 @@ TGFX_TEST(TextureImageFilterTest, PreserveAlphaUsesOriginalSamplingBasis) {
   ASSERT_GT(attenuated->numTextureSamplers(), 0U);
   EXPECT_EQ(displaced->textureAt(0), attenuated->textureAt(0));
   EXPECT_NE(displaced->textureAt(0), unshifted->textureAt(0));
+}
+
+TGFX_TEST(TextureImageFilterTest, WindowReuseRequiresInvariantRasterizedSource) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  auto source = MakeImage(MakeOpaqueRectangle());
+  ASSERT_NE(source, nullptr);
+  int windowRequests = 0;
+  auto rasterized = WindowRejectedRasterizedImage::Make(source, &windowRequests);
+  ASSERT_NE(rasterized, nullptr);
+
+  auto params =
+      MakeTextureGrainParams(16.0f, 16.0f, 4.0f, Point::Make(120.0f, 80.0f), 3491, 1.0f, true);
+  auto filter = std::make_shared<TextureImageFilterTestPeer>(params);
+  FilterEvaluationContext evaluation = {};
+  FPArgs args(context, 0, Rect::MakeXYWH(64.0f, 48.0f, 64.0f, 48.0f), 1.0f);
+  args.filterContext = &evaluation;
+  auto fragment =
+      filter->asFragmentProcessor(rasterized, args,
+                                  SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                                  SrcRectConstraint::Fast, nullptr);
+  ASSERT_NE(fragment, nullptr);
+  EXPECT_FALSE(evaluation.hasError());
+  EXPECT_EQ(windowRequests, 0);
 }
 
 TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {

@@ -29,6 +29,15 @@ RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> sou
     : uniqueKey(std::move(uniqueKey)), source(std::move(source)) {
 }
 
+std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxyForWindow(const Rect&,
+                                                                          const FPArgs&) const {
+  return nullptr;
+}
+
+bool RasterizedImage::isWindowSamplingInvariant() const {
+  return false;
+}
+
 std::shared_ptr<Image> RasterizedImage::makeRasterized() const {
   return weakThis.lock();
 }

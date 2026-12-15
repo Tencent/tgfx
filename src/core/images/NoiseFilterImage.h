@@ -34,6 +34,14 @@ class NoiseFilterImage : public RasterizedImage {
   // Explicit snapshot requests must bypass windowed evaluation and return a full RasterizedImage.
   std::shared_ptr<Image> makeRasterized() const override;
 
+  std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
+                                                          const FPArgs& args) const override;
+
+  // Noise blends are pixel-local, so a 1:1 source-aligned window matches the full image.
+  bool isWindowSamplingInvariant() const override {
+    return true;
+  }
+
  protected:
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                       const SamplingArgs& samplingArgs,
@@ -48,6 +56,9 @@ class NoiseFilterImage : public RasterizedImage {
   PlacementPtr<FragmentProcessor> MakeFullProcessor(const FPArgs& args,
                                                     const SamplingArgs& samplingArgs,
                                                     const Matrix* uvMatrix) const;
+
+  std::shared_ptr<TextureProxy> LockWindowTextureProxy(const Rect& windowRect,
+                                                       const FPArgs& args) const;
 
   std::shared_ptr<FilterImage> filterImage = nullptr;
 };

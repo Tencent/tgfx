@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <utility>
 #include "core/images/FilterImage.h"
+#include "core/utils/MathExtra.h"
 #include "gpu/FilterEvaluationContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/TiledTextureEffect.h"
@@ -67,6 +68,96 @@ NoiseFilterImage::NoiseFilterImage(std::shared_ptr<FilterImage> filterImage)
 
 std::shared_ptr<Image> NoiseFilterImage::makeRasterized() const {
   return filterImage->makeRasterized();
+}
+
+std::shared_ptr<TextureProxy> NoiseFilterImage::LockWindowTextureProxy(
+    const Rect& windowRect, const FPArgs& args) const {
+  if (args.context == nullptr || args.filterContext == nullptr || filterImage == nullptr ||
+      windowRect.isEmpty() || hasMipmaps()) {
+    return nullptr;
+  }
+  auto imageBounds = Rect::MakeWH(static_cast<float>(width()), static_cast<float>(height()));
+  if (!IsFiniteRect(windowRect) || !IsInteger(windowRect.left) || !IsInteger(windowRect.top) ||
+      !IsInteger(windowRect.right) || !IsInteger(windowRect.bottom) ||
+      !imageBounds.contains(windowRect)) {
+    return nullptr;
+  }
+  auto textureWidth = static_cast<int>(windowRect.width());
+  auto textureHeight = static_cast<int>(windowRect.height());
+  if (textureWidth <= 0 || textureHeight <= 0) {
+    return nullptr;
+  }
+  if (args.filterContext->hasError()) {
+    return nullptr;
+  }
+  auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
+  if (textureWidth > maximumTextureDimension || textureHeight > maximumTextureDimension) {
+    ReportWindowLimitError(args.filterContext, textureWidth, textureHeight,
+                           maximumTextureDimension);
+    return nullptr;
+  }
+
+  FilterWindowKey key = {};
+  key.producer = this;
+  key.source = filterImage.get();
+  key.sourceRect = windowRect;
+  key.recordedRect = windowRect;
+  key.width = textureWidth;
+  key.height = textureHeight;
+  key.scale = 1.0f;
+  key.mipmapped = false;
+  key.alphaOnly = isAlphaOnly();
+  key.colorSpace = colorSpace().get();
+  key.renderFlags = args.renderFlags;
+  key.copyFilterMode = FilterMode::Nearest;
+  auto textureProxy = args.filterContext->findTexture(key);
+  if (textureProxy != nullptr) {
+    return textureProxy;
+  }
+
+  TPArgs tpArgs(args.context, args.renderFlags, false, 1.0f, BackingFit::Exact);
+  tpArgs.filterContext = args.filterContext;
+  textureProxy = filterImage->lockTextureProxyForLocalBounds(windowRect, tpArgs);
+  if (textureProxy == nullptr) {
+    if (!args.filterContext->hasError()) {
+      ReportFilterError(args.filterContext,
+                        "Noise filter failed to materialize its bounded output window.");
+    }
+    return nullptr;
+  }
+  args.filterContext->addTexture(key, textureProxy);
+  if (args.filterContext->hasError()) {
+    return nullptr;
+  }
+  return textureProxy;
+}
+
+std::shared_ptr<TextureProxy> NoiseFilterImage::lockTextureProxyForWindow(
+    const Rect& windowRect, const FPArgs& args) const {
+  if (args.context == nullptr || args.filterContext == nullptr || filterImage == nullptr ||
+      windowRect.isEmpty() || hasMipmaps()) {
+    return nullptr;
+  }
+  if (args.filterContext->hasError()) {
+    return nullptr;
+  }
+  auto imageBounds = Rect::MakeWH(static_cast<float>(width()), static_cast<float>(height()));
+  if (windowRect == imageBounds) {
+    auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
+    if (width() > maximumTextureDimension || height() > maximumTextureDimension) {
+      ReportWindowLimitError(args.filterContext, width(), height(), maximumTextureDimension);
+      return nullptr;
+    }
+    TPArgs tpArgs(args.context, args.renderFlags, false, 1.0f, BackingFit::Exact);
+    tpArgs.filterContext = args.filterContext;
+    auto textureProxy = RasterizedImage::lockTextureProxy(tpArgs);
+    if (textureProxy == nullptr && !args.filterContext->hasError()) {
+      ReportFilterError(args.filterContext,
+                        "Noise filter failed to materialize its full texture.");
+    }
+    return textureProxy;
+  }
+  return LockWindowTextureProxy(windowRect, args);
 }
 
 bool NoiseFilterImage::CanUseWindow(const FPArgs& args, const SamplingArgs& samplingArgs,
@@ -150,45 +241,19 @@ PlacementPtr<FragmentProcessor> NoiseFilterImage::asFragmentProcessor(
   if (left >= right || top >= bottom) {
     return MakeFullProcessor(args, samplingArgs, uvMatrix);
   }
-  auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
-  if (right - left > maximumTextureDimension || bottom - top > maximumTextureDimension) {
-    ReportWindowLimitError(args.filterContext, right - left, bottom - top, maximumTextureDimension);
-    return nullptr;
-  }
   auto windowRect = Rect::MakeLTRB(static_cast<float>(left), static_cast<float>(top),
                                    static_cast<float>(right), static_cast<float>(bottom));
   if (windowRect == imageBounds) {
     return MakeFullProcessor(args, samplingArgs, uvMatrix);
   }
 
-  FilterWindowKey key = {};
-  key.producer = this;
-  key.source = filterImage.get();
-  key.sourceRect = windowRect;
-  key.recordedRect = windowRect;
-  key.width = right - left;
-  key.height = bottom - top;
-  key.scale = 1.0f;
-  key.mipmapped = false;
-  key.alphaOnly = isAlphaOnly();
-  key.colorSpace = colorSpace().get();
-  key.renderFlags = args.renderFlags;
-  auto textureProxy = args.filterContext->findTexture(key);
+  auto textureProxy = LockWindowTextureProxy(windowRect, args);
   if (textureProxy == nullptr) {
-    TPArgs tpArgs(args.context, args.renderFlags, false, 1.0f, BackingFit::Exact);
-    tpArgs.filterContext = args.filterContext;
-    textureProxy = filterImage->lockTextureProxyForLocalBounds(windowRect, tpArgs);
-    if (textureProxy == nullptr) {
-      if (!args.filterContext->hasError()) {
-        ReportFilterError(args.filterContext,
-                          "Noise filter failed to materialize its bounded output window.");
-      }
-      return nullptr;
+    if (!args.filterContext->hasError()) {
+      ReportFilterError(args.filterContext,
+                        "Noise filter failed to materialize its bounded output window.");
     }
-    args.filterContext->addTexture(key, textureProxy);
-    if (args.filterContext->hasError()) {
-      return nullptr;
-    }
+    return nullptr;
   }
 
   auto samplerArgs = samplingArgs;

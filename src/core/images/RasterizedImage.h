@@ -56,6 +56,23 @@ class RasterizedImage : public Image {
 
   std::shared_ptr<Image> makeRasterized() const override;
 
+  /**
+   * Locks a texture containing this image at 1:1 source-pixel scale for windowRect. The returned
+   * texture origin corresponds to windowRect's top-left corner and its pixels must match sampling
+   * the full image at the same source coordinates. Returns nullptr when direct window
+   * materialization is unsupported or windowRect is not aligned to integer source pixels inside
+   * this image. Callers must only use this when isWindowSamplingInvariant() is true.
+   */
+  virtual std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
+                                                                  const FPArgs& args) const;
+
+  /**
+   * Returns true if sampling a 1:1 source-aligned window texture yields the same pixels as sampling
+   * the full image at those source coordinates. Callers must keep the default false for filters
+   * whose output depends on the requested window.
+   */
+  virtual bool isWindowSamplingInvariant() const;
+
  protected:
   Type type() const override {
     return Type::Rasterized;

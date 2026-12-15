@@ -26,6 +26,7 @@
 #include "core/ClipStack.h"
 #include "core/filters/ComposeImageFilter.h"
 #include "core/images/PictureImage.h"
+#include "core/images/RasterizedImage.h"
 #include "core/images/TextureImage.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
 #include "core/utils/MathExtra.h"
@@ -822,9 +823,25 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     return nullptr;
   }
   std::shared_ptr<TextureProxy> sourceProxy = nullptr;
-  if (sourceType == Types::ImageType::Picture) {
+  bool reusesWindowForOriginalSampling = false;
+  if (args.filterContext != nullptr && window.scale == 1.0f &&
+      window.sourceRect == window.recordedRect && sourceType == Types::ImageType::Rasterized &&
+      !source->hasMipmaps() &&
+      FloatNearlyEqual(window.sourceRect.width(), static_cast<float>(window.rasterWidth)) &&
+      FloatNearlyEqual(window.sourceRect.height(), static_cast<float>(window.rasterHeight))) {
+    auto rasterizedImage = static_cast<const RasterizedImage*>(source.get());
+    if (rasterizedImage->isWindowSamplingInvariant()) {
+      sourceProxy = rasterizedImage->lockTextureProxyForWindow(window.sourceRect, args);
+      if (args.filterContext->hasError()) {
+        return nullptr;
+      }
+      reusesWindowForOriginalSampling = sourceProxy != nullptr &&
+                                        constraint == SrcRectConstraint::Fast;
+    }
+  }
+  if (sourceProxy == nullptr && sourceType == Types::ImageType::Picture) {
     sourceProxy = MakePictureTextureProxy(source, args, window, this);
-  } else {
+  } else if (sourceProxy == nullptr) {
     sourceProxy = MakeFixedGridTextureProxy(source, args, sampling, window, this);
   }
   if (sourceProxy == nullptr) {
@@ -849,7 +866,19 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   PlacementPtr<FragmentProcessor> unshiftedSourceFragment = nullptr;
   PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
   if (params.preserveInputAlpha) {
-    unshiftedSourceFragment = makeOriginalSourceFragment();
+    if (reusesWindowForOriginalSampling) {
+      auto originalSamplingArgs =
+          SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling, constraint);
+      auto originalToTarget = window.sourceToTarget;
+      if (uvMatrix != nullptr) {
+        originalToTarget.preConcat(*uvMatrix);
+      }
+      unshiftedSourceFragment =
+          TiledTextureEffect::Make(allocator, sourceProxy, originalSamplingArgs, &originalToTarget,
+                                   source->isAlphaOnly());
+    } else {
+      unshiftedSourceFragment = makeOriginalSourceFragment();
+    }
     attenuatedSourceFragment = makeProxyFragment();
     if (unshiftedSourceFragment == nullptr || attenuatedSourceFragment == nullptr) {
       ReportFilterError(args.filterContext,
