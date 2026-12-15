@@ -127,10 +127,11 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   const auto repeatBlend = SourceOf(data, sections[1], "tgfxTiledRepeatBlendBoth");
   ASSERT_FALSE(repeatBlend.empty());
   EXPECT_NE(repeatBlend.find("tgfxTiledRepeatBlendBoth"), std::string::npos);
-  // The swizzle helper reaches the glass operators through the dependency closure.
+  // The swizzle helper reaches the glass operators through the dependency closure: the refraction
+  // operators read it through the shared sample helper, the UDF geometry reads it directly.
   const auto readSwizzle = SourceOf(data, sections[0], "tgfxReadSwizzle");
   ASSERT_FALSE(readSwizzle.empty());
-  EXPECT_NE(SourceOf(data, sections[0], "tgfxGlassRefractionUDFPlainLight").find("tgfxReadSwizzle"),
+  EXPECT_NE(SourceOf(data, sections[0], "tgfxGlassRefractionSample").find("tgfxReadSwizzle"),
             std::string::npos);
   EXPECT_NE(SourceOf(data, sections[0], "tgfxGlassUDFGeometry").find("tgfxReadSwizzle"),
             std::string::npos);

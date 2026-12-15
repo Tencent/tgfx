@@ -22,8 +22,8 @@ vec4 tgfxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
     return vec4(0.0);
   }
   float edgeDist = -outerSDF;
-  float edgeBand = max(1.0, GlassShapeP1.w);
-  float edgeWeight = smoothstep(-(edgeBand + 0.001), -0.2 * edgeBand, -edgeDist);
+  float edgeBand = tgfxGlassEdgeBand(GlassShapeP1.w);
+  float edgeWeight = tgfxGlassEdgeBandWeight(edgeDist, edgeBand);
   float rd = max(GlassShapeP0.w, 0.0001);
   float heightT = clamp((rd - edgeDist) / rd, 0.0, 1.0);
   float offsetDist = min(GlassShapeP1.x * rd * pow(heightT, 3.5), 0.999 * rd);
@@ -64,17 +64,14 @@ vec4 tgfxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   float lightQx = abs(px) - (halfW - lightCornerRadius);
   float lightQy = abs(py) - (halfH - lightCornerRadius);
   float faceMix = smoothstep(-0.5 * edgeBand, 0.5 * edgeBand, lightQx - lightQy);
-  float nDotX = dot(vec2(sign(px), 0.0), GlassLightDir);
-  float faceX = smoothstep(0.35, 1.0, nDotX) + 0.6 * smoothstep(0.35, 1.0, -nDotX);
-  float nDotY = dot(vec2(0.0, sign(py)), GlassLightDir);
-  float faceY = smoothstep(0.35, 1.0, nDotY) + 0.6 * smoothstep(0.35, 1.0, -nDotY);
+  float faceX = tgfxGlassFaceLight(vec2(sign(px), 0.0), GlassLightDir);
+  float faceY = tgfxGlassFaceLight(vec2(0.0, sign(py)), GlassLightDir);
   float faceResponse = faceMix * faceX + (1.0 - faceMix) * faceY;
   vec2 arcVec = sign(vec2(px, py)) * vec2(lightQx, lightQy);
   float arcLen = length(arcVec);
   float arcResponse = 0.0;
   if (arcLen > 0.000001) {
-    float nDotA = dot(arcVec / arcLen, GlassLightDir);
-    arcResponse = smoothstep(0.35, 1.0, nDotA) + 0.6 * smoothstep(0.35, 1.0, -nDotA);
+    arcResponse = tgfxGlassFaceLight(arcVec / arcLen, GlassLightDir);
   }
   float arcWeight =
       smoothstep(0.0, 0.5 * edgeBand, lightQx) * smoothstep(0.0, 0.5 * edgeBand, lightQy);

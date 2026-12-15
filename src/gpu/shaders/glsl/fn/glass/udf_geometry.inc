@@ -55,8 +55,8 @@ vec4 tgfxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inp
   float edgeDistance = max((edgeHeight - 0.5) / edgeGradientLength, 0.0);
   // The distance is in layer pixels, so the band is widened by the caller when the layer renders
   // at a reduced scale; without that the falloff collapses into a hard threshold.
-  float edgeBand = max(1.0, GlassShapeP1.w);
-  float edgeWeight = smoothstep(-(edgeBand + 0.001), -0.2 * edgeBand, -edgeDistance);
+  float edgeBand = tgfxGlassEdgeBand(GlassShapeP1.w);
+  float edgeWeight = tgfxGlassEdgeBandWeight(edgeDistance, edgeBand);
   vec4 outputColor = vec4(0.0);
   if (gradientLength > 0.000001 && gradientWeight > 0.000001) {
     vec2 gradientDir = gradient / gradientLength;
@@ -76,8 +76,7 @@ vec4 tgfxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inp
     float proximity = (1.0 - height * height) * (1.0 - height * height) * 1.2;
     // The face light rides the refraction direction here: the fine mask carries no normals, so
     // the flow direction is the only signal the band light can follow.
-    float nDotL = dot(-refractDir, GlassLightDir);
-    float faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
+    float faceLight = tgfxGlassFaceLight(-refractDir, GlassLightDir);
     float edgeLight = edgeWeight * faceLight;
     outputColor = vec4(refractDir, distance * proximity, edgeLight);
   }

@@ -301,21 +301,16 @@ Value<Float4> EmitAxisCoord(ShaderCtx& ctx, Value<Float1> coord, Value<Float1> l
                             TiledTextureEffect::ShaderMode mode) {
   switch (mode) {
     case TiledTextureEffect::ShaderMode::None:
-      return TiledAxisCoordNoneOp::Emit(ctx, coord);
     case TiledTextureEffect::ShaderMode::Clamp:
-      return TiledAxisCoordClampOp::Emit(ctx, coord);
     case TiledTextureEffect::ShaderMode::ClampToBorderNearest:
-      return TiledAxisCoordClampToBorderNearestOp::Emit(ctx, coord);
     case TiledTextureEffect::ShaderMode::ClampToBorderLinear:
-      return TiledAxisCoordClampToBorderLinearOp::Emit(ctx, coord);
+      return TiledAxisCoordPassThroughOp::Emit(ctx, coord);
     case TiledTextureEffect::ShaderMode::RepeatNearestNone:
-      return TiledAxisCoordRepeatNearestNoneOp::Emit(ctx, coord, lo, hi);
     case TiledTextureEffect::ShaderMode::RepeatLinearNone:
-      return TiledAxisCoordRepeatLinearNoneOp::Emit(ctx, coord, lo, hi);
+      return TiledAxisCoordRepeatNoneOp::Emit(ctx, coord, lo, hi);
     case TiledTextureEffect::ShaderMode::RepeatNearestMipmap:
-      return TiledAxisCoordRepeatNearestMipmapOp::Emit(ctx, coord, lo, hi);
     case TiledTextureEffect::ShaderMode::RepeatLinearMipmap:
-      return TiledAxisCoordRepeatLinearMipmapOp::Emit(ctx, coord, lo, hi);
+      return TiledAxisCoordRepeatMipmapOp::Emit(ctx, coord, lo, hi);
     case TiledTextureEffect::ShaderMode::MirrorRepeat:
       return TiledAxisCoordMirrorRepeatOp::Emit(ctx, coord, lo, hi);
   }

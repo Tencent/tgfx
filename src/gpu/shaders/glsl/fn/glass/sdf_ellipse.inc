@@ -23,8 +23,8 @@ vec4 tgfxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
     return vec4(0.0);
   }
   float edgeDist = -outerSDF;
-  float edgeBand = max(1.0, GlassShapeP1.w);
-  float edgeWeight = smoothstep(-(edgeBand + 0.001), -0.2 * edgeBand, -edgeDist);
+  float edgeBand = tgfxGlassEdgeBand(GlassShapeP1.w);
+  float edgeWeight = tgfxGlassEdgeBandWeight(edgeDist, edgeBand);
   float rd = max(GlassShapeP0.w, 0.0001);
   float heightT = clamp((rd - edgeDist) / rd, 0.0, 1.0);
   float offsetDist = min(GlassShapeP1.x * rd * pow(heightT, 3.5), 0.999 * rd);
@@ -49,8 +49,7 @@ vec4 tgfxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   float ellipseLen = length(ellipseNormal);
   float faceLight = 0.0;
   if (ellipseLen > 0.000001) {
-    float nDotL = dot(ellipseNormal / ellipseLen, GlassLightDir);
-    faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
+    faceLight = tgfxGlassFaceLight(ellipseNormal / ellipseLen, GlassLightDir);
   }
   float lightResponse =
       edgeWeight * faceLight + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;

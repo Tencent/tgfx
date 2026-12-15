@@ -59,11 +59,10 @@ TEST(OperatorManifestTest, ExposesKernelWeightSignature) {
 TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
   // The tiled read is a chain of small operators: the coordinate steps carry no sampler, so one
   // body serves every sampler type, and the seam blend is the only step that takes one.
-  // The axis transform is one operator per ShaderMode: the four pass-through modes take the
-  // coordinate alone, the five wrapping modes also take the subset bounds.
-  for (const auto op : {OperatorID::TiledAxisCoordNone, OperatorID::TiledAxisCoordClamp,
-                        OperatorID::TiledAxisCoordClampToBorderNearest,
-                        OperatorID::TiledAxisCoordClampToBorderLinear}) {
+  // The axis transform is one operator per coordinate step: the pass-through step (the modes whose
+  // clamp or border pass owns the arithmetic) takes the coordinate alone, the three wrapping steps
+  // also take the subset bounds.
+  for (const auto op : {OperatorID::TiledAxisCoordPassThrough}) {
     const auto* desc = FindOperator(op);
     ASSERT_NE(desc, nullptr);
     EXPECT_EQ(desc->returnType, SLType::Float4);
@@ -71,8 +70,7 @@ TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
     EXPECT_EQ(desc->params[0].type, SLType::Float);
   }
   for (const auto op :
-       {OperatorID::TiledAxisCoordRepeatNearestNone, OperatorID::TiledAxisCoordRepeatLinearNone,
-        OperatorID::TiledAxisCoordRepeatNearestMipmap, OperatorID::TiledAxisCoordRepeatLinearMipmap,
+       {OperatorID::TiledAxisCoordRepeatNone, OperatorID::TiledAxisCoordRepeatMipmap,
         OperatorID::TiledAxisCoordMirrorRepeat}) {
     const auto* desc = FindOperator(op);
     ASSERT_NE(desc, nullptr);
