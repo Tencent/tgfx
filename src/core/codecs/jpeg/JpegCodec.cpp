@@ -384,8 +384,18 @@ std::shared_ptr<Data> JpegCodec::getEncodedData() const {
 }
 
 #ifdef TGFX_USE_JPEG_ENCODE
-std::shared_ptr<Data> JpegCodec::Encode(const Pixmap& pixmap, int quality,
-                                        JpegChromaSubsampling sampling) {
+// Quality 100 keeps full chroma resolution (4:4:4); lower qualities keep libjpeg's default 2x2
+// luma subsampling (4:2:0).
+static void ApplyJpegSampling(jpeg_compress_struct* cinfo, int quality) {
+  auto clampedQuality = std::clamp(quality, 0, 100);
+  if (clampedQuality == 100 && cinfo->num_components >= 3) {
+    cinfo->comp_info[0].h_samp_factor = 1;
+    cinfo->comp_info[0].v_samp_factor = 1;
+  }
+  jpeg_set_quality(cinfo, clampedQuality, TRUE);
+}
+
+std::shared_ptr<Data> JpegCodec::Encode(const Pixmap& pixmap, int quality) {
   auto srcPixels = static_cast<uint8_t*>(const_cast<void*>(pixmap.pixels()));
   int srcRowBytes = static_cast<int>(pixmap.rowBytes());
   jpeg_compress_struct cinfo = {};
@@ -427,14 +437,8 @@ std::shared_ptr<Data> JpegCodec::Encode(const Pixmap& pixmap, int quality,
       break;
   }
   jpeg_set_defaults(&cinfo);
-  if (sampling == JpegChromaSubsampling::Full444) {
-    // libjpeg's YCbCr default is 2x2 chroma subsampling (4:2:0); 1x1 on the Y component keeps
-    // chroma at full resolution (4:4:4).
-    cinfo.comp_info[0].h_samp_factor = 1;
-    cinfo.comp_info[0].v_samp_factor = 1;
-  }
   cinfo.optimize_coding = TRUE;
-  jpeg_set_quality(&cinfo, quality, TRUE);
+  ApplyJpegSampling(&cinfo, quality);
   jpeg_start_compress(&cinfo, TRUE);
   if (pixmap.colorSpace()) {
     auto iccData = pixmap.colorSpace()->toICCProfile();
@@ -498,7 +502,7 @@ class JpegScanlineEncoder final : public ScanlineEncoder {
     // Optimizing the Huffman tables retains every coefficient of the image in memory, so the
     // streaming encoder keeps the single-pass default instead.
     jpeg.optimize_coding = FALSE;
-    jpeg_set_quality(&jpeg, std::clamp(quality, 0, 100), TRUE);
+    ApplyJpegSampling(&jpeg, quality);
     jpeg_start_compress(&jpeg, TRUE);
     if (profile && profile->size()) {
       jpeg_write_icc_profile(&jpeg, profile->bytes(), static_cast<unsigned int>(profile->size()));

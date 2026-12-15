@@ -67,26 +67,6 @@ std::shared_ptr<Data> ImageEncoder::Encode(const Pixmap& pixmap, EncodedFormat f
   return nullptr;
 }
 
-std::shared_ptr<Data> ImageEncoder::EncodeJpeg(const Pixmap& pixmap, int quality,
-                                               JpegChromaSubsampling sampling) {
-  if (pixmap.isEmpty()) {
-    return nullptr;
-  }
-#ifdef TGFX_USE_JPEG_ENCODE
-  if (quality > 100) {
-    quality = 100;
-  }
-  if (quality < 0) {
-    quality = 0;
-  }
-  return JpegCodec::Encode(pixmap, quality, sampling);
-#else
-  USE(quality);
-  USE(sampling);
-  return nullptr;
-#endif
-}
-
 std::unique_ptr<ScanlineEncoder> ScanlineEncoder::Make(WriteStream* stream, const ImageInfo& info,
                                                        EncodedFormat format, int quality) {
 #ifdef TGFX_USE_PNG_ENCODE

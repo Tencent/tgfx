@@ -19,7 +19,6 @@
 #pragma once
 
 #include "tgfx/core/ImageCodec.h"
-#include "tgfx/core/ImageEncoder.h"
 
 namespace tgfx {
 class ScanlineEncoder;
@@ -32,9 +31,7 @@ class JpegCodec : public ImageCodec {
   static bool IsJpeg(const std::shared_ptr<Data>& data);
 
 #ifdef TGFX_USE_JPEG_ENCODE
-  static std::shared_ptr<Data> Encode(
-      const Pixmap& pixmap, int quality,
-      JpegChromaSubsampling sampling = JpegChromaSubsampling::Default420);
+  static std::shared_ptr<Data> Encode(const Pixmap& pixmap, int quality);
 
   static std::unique_ptr<ScanlineEncoder> MakeEncoder(WriteStream* stream, const ImageInfo& info,
                                                       int quality);
