@@ -506,6 +506,33 @@ bool ParseActualUnicodes(const std::string& actualText, size_t glyphCount,
   return true;
 }
 
+size_t CountVisibleGlyphs(const GlyphRun& glyphRun) {
+  size_t count = 0;
+  for (size_t index = 0; index < glyphRun.glyphCount; ++index) {
+    if (glyphRun.glyphs[index] != 0) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+bool DecodeActualTextCodepoints(const std::string& actualText,
+                                std::vector<std::string>& codepoints) {
+  codepoints.clear();
+  const char* textPtr = actualText.data();
+  const char* textEnd = textPtr + actualText.size();
+  while (textPtr < textEnd) {
+    const char* codepointStart = textPtr;
+    auto unicode = UTF::NextUTF8(&textPtr, textEnd);
+    if (unicode < 0 || !PDFFont::IsUnicodeScalar(unicode)) {
+      codepoints.clear();
+      return false;
+    }
+    codepoints.emplace_back(codepointStart, static_cast<size_t>(textPtr - codepointStart));
+  }
+  return true;
+}
+
 bool RecordType3Unicode(PDFFont* font, Unichar nativeUnicode, GlyphID encodedGlyph,
                         Unichar actualUnicode) {
   if (!PDFFont::IsUnicodeScalar(actualUnicode)) {
@@ -557,8 +584,54 @@ bool NeedsNewFont(PDFFont* font, GlyphID glyphID, AdvancedTypefaceInfo::FontType
 void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
                                     const ClipStack& clip, const Brush& brush,
                                     const Stroke* stroke) {
+  if (textBlob == nullptr) {
+    return;
+  }
   const auto& actualText = textBlob->actualText();
-  const std::string* remainingActualText = actualText.empty() ? nullptr : &actualText;
+  const std::string* blobActualText = actualText.empty() ? nullptr : &actualText;
+
+  size_t runCount = 0;
+  for (auto iterator = textBlob->begin(); iterator != textBlob->end(); ++iterator) {
+    ++runCount;
+  }
+  if (runCount == 1) {
+    for (auto glyphRun : *textBlob) {
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, blobActualText);
+    }
+    return;
+  }
+
+  // actualText covers only rendered glyphs, so each run takes the code points matching its visible
+  // glyphs and zero glyphs consume none.
+  std::vector<std::string> codepoints;
+  bool splitActualText = false;
+  if (blobActualText != nullptr) {
+    size_t totalVisibleGlyphs = 0;
+    for (auto glyphRun : *textBlob) {
+      totalVisibleGlyphs += CountVisibleGlyphs(glyphRun);
+    }
+    splitActualText = DecodeActualTextCodepoints(actualText, codepoints) &&
+                      totalVisibleGlyphs == codepoints.size();
+  }
+  if (splitActualText) {
+    size_t codepointIndex = 0;
+    for (auto glyphRun : *textBlob) {
+      const auto visibleGlyphCount = CountVisibleGlyphs(glyphRun);
+      const std::string* runActualText = nullptr;
+      std::string segment;
+      if (visibleGlyphCount > 0) {
+        for (size_t index = 0; index < visibleGlyphCount; ++index) {
+          segment += codepoints[codepointIndex + index];
+        }
+        codepointIndex += visibleGlyphCount;
+        runActualText = &segment;
+      }
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, runActualText);
+    }
+    return;
+  }
+
+  const std::string* remainingActualText = blobActualText;
   for (auto glyphRun : *textBlob) {
     const std::string* runActualText = nullptr;
     if (remainingActualText != nullptr && glyphRun.glyphCount > 0 && !glyphRun.font.hasColor()) {
@@ -575,7 +648,7 @@ void PDFExportContext::onDrawGlyphRun(const GlyphRun& glyphRun, const Matrix& ma
 
   auto& font = glyphRun.font;
   if (font.hasColor()) {
-    exportGlyphRunAsImage(glyphRun, matrix, clip, brush);
+    exportGlyphRunAsImage(glyphRun, matrix, clip, brush, actualText);
   } else {
     exportGlyphRunAsPath(glyphRun, matrix, clip, brush, stroke, actualText);
   }
@@ -764,7 +837,8 @@ void PDFExportContext::exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matr
 }
 
 void PDFExportContext::exportGlyphRunAsImage(const GlyphRun& glyphRun, const Matrix& matrix,
-                                             const ClipStack& clip, const Brush& brush) {
+                                             const ClipStack& clip, const Brush& brush,
+                                             const std::string* actualText) {
   const auto& glyphFont = glyphRun.font;
   for (size_t i = 0; i < glyphRun.glyphCount; ++i) {
     auto glyphID = glyphRun.glyphs[i];
@@ -787,7 +861,7 @@ void PDFExportContext::exportGlyphRunAsImage(const GlyphRun& glyphRun, const Mat
   //TODO (YGaurora): maybe hasPerspective()
   Brush transparentBrush = brush;
   transparentBrush.color = Color::Transparent();
-  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, nullptr, false);
+  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, actualText, false);
 }
 
 void PDFExportContext::drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,

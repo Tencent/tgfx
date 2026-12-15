@@ -50,6 +50,9 @@ void Text::setPosition(const Point& value) {
 
 void Text::setTextBlob(std::shared_ptr<TextBlob> textBlob, std::vector<Point> anchors) {
   if (textBlob == nullptr) {
+    _textBlob = nullptr;
+    _anchors.clear();
+    invalidateContent();
     return;
   }
   size_t glyphCount = 0;

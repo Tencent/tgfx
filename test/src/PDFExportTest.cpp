@@ -64,6 +64,7 @@
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
+#include "tgfx/layers/vectors/Text.h"
 #include "tgfx/pdf/PDFDocument.h"
 #include "tgfx/pdf/PDFMetadata.h"
 #include "tgfx/svg/SVGPathParser.h"
@@ -164,6 +165,16 @@ std::shared_ptr<Typeface> MakeChunkedPathTypeface() {
     if (builder.addGlyph(glyphPath, advance) != glyphID) {
       return nullptr;
     }
+  }
+  return builder.detach();
+}
+
+std::shared_ptr<Typeface> MakeSingleGlyphPathTypeface() {
+  PathTypefaceBuilder builder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 80.f, 100.f));
+  if (builder.addGlyph(glyphPath, 100.f) != static_cast<GlyphID>(1)) {
+    return nullptr;
   }
   return builder.detach();
 }
@@ -735,6 +746,138 @@ TGFX_TEST(PDFExportTest, TextActualTextFallback) {
   EXPECT_NE(pdf.find("/Span<</ActualText (AB) >> BDC"), std::string::npos);
   EXPECT_NE(pdf.find("/Span<</ActualText <> >> BDC"), std::string::npos);
   EXPECT_EQ(pdf.find("/Span<</ActualText (A) >> BDC"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextMultiRunSplit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto firstTypeface = MakeSingleGlyphPathTypeface();
+  auto secondTypeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(firstTypeface != nullptr);
+  ASSERT_TRUE(secondTypeface != nullptr);
+
+  Font firstFont(firstTypeface, 1.f);
+  Font secondFont(secondTypeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& firstBuffer = blobBuilder.allocRun(firstFont, 1, 32.f, 160.f);
+  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  const auto& secondBuffer = blobBuilder.allocRun(secondFont, 1, 132.f, 160.f);
+  secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  // A supplementary code point followed by a BMP code point exercises multi-byte split boundaries.
+  blobBuilder.setActualText("𠮷B");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  size_t runCount = 0;
+  for (auto run : *textBlob) {
+    EXPECT_GT(run.glyphCount, 0u);
+    ++runCount;
+  }
+  ASSERT_EQ(runCount, 2u);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Each run keeps its own ActualText segment, so the second run stays selectable with its own
+  // Unicode mapping instead of being swallowed by the first run.
+  EXPECT_NE(pdf.find("<00> <D842DFB7>"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0042>"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 2u);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextColorRun) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto typeface =
+      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoColorEmoji.ttf"));
+  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_TRUE(typeface->hasColor());
+  Font font(typeface, 64.f);
+  auto glyphID = font.getGlyphID(0x1F600);
+  ASSERT_NE(glyphID, static_cast<GlyphID>(0));
+
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 1, 64.f, 320.f);
+  buffer.glyphs[0] = glyphID;
+  // ActualText differs from the glyph's native emoji mapping so the output proves the blob text
+  // reaches the image run's text layer.
+  blobBuilder.setActualText("🏎");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(512.f, 512.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // The color glyph is painted as an image and still emits a text layer carrying the UTF-16BE
+  // surrogate pair of U+1F3CE in ActualText or ToUnicode.
+  EXPECT_NE(pdf.find("BT\n"), std::string::npos);
+  EXPECT_NE(pdf.find("> Tj"), std::string::npos);
+  EXPECT_NE(pdf.find("D83CDFCE"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextSetTextBlobNull) {
+  auto typeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 16.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 1, 0.f, 0.f);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  auto blob = blobBuilder.build();
+  ASSERT_TRUE(blob != nullptr);
+
+  auto text = Text::Make(blob, {Point{1.f, 2.f}});
+  ASSERT_TRUE(text != nullptr);
+  ASSERT_EQ(text->textBlob(), blob);
+  ASSERT_EQ(text->anchors().size(), static_cast<size_t>(1));
+
+  text->setTextBlob(nullptr);
+  EXPECT_EQ(text->textBlob(), nullptr);
+  EXPECT_TRUE(text->anchors().empty());
+
+  const auto& replacementBuffer = blobBuilder.allocRun(font, 1, 10.f, 20.f);
+  replacementBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  auto replacement = blobBuilder.build();
+  ASSERT_TRUE(replacement != nullptr);
+  text->setTextBlob(replacement, {Point{3.f, 4.f}});
+  EXPECT_EQ(text->textBlob(), replacement);
+  ASSERT_EQ(text->anchors().size(), static_cast<size_t>(1));
+  EXPECT_EQ(text->anchors()[0], (Point{3.f, 4.f}));
+
+  text->setTextBlob(nullptr, {Point{5.f, 6.f}});
+  EXPECT_EQ(text->textBlob(), nullptr);
+  EXPECT_TRUE(text->anchors().empty());
 }
 
 TGFX_TEST(PDFExportTest, EmojiText) {
