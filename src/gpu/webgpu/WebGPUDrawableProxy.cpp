@@ -111,6 +111,10 @@ void WebGPUDrawableProxy::onPresentFrame(Context*) {
   releaseDrawable();
 }
 
+void WebGPUDrawableProxy::onDiscardFrame(Context*) {
+  releaseDrawable();
+}
+
 void WebGPUDrawableProxy::present() {
 #ifdef __EMSCRIPTEN__
   // On Web the browser presents the canvas itself, on the rendering update of the thread that owns

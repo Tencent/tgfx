@@ -24,25 +24,37 @@
 
 namespace tgfx {
 
-// Procedural frequency, radius, and anchor coordinates use layer-local units.
+// Procedural frequency and radius use layer-local units. The center is expressed in source-image
+// pixels so all sampling paths share one explicit coordinate contract.
 struct TextureGrainParams {
   float frequencyX = 0.04f;
   float frequencyY = 0.04f;
   float radius = 8.0f;
   uint32_t seed = 0;
-  Point nodeCenter = Point::Zero();
-  // Source-image pixels per layer-local unit.
-  float pixelsPerLocalUnit = 1.0f;
+  Point centerInSourcePixels = Point::Zero();
+  float sourcePixelsPerLayerUnit = 1.0f;
   bool preserveInputAlpha = false;
 };
 
-// Non-finite or non-positive pixelsPerLocalUnit is normalized to 1 by TextureImageFilter.
+struct TextureGrainDisplacementBounds {
+  float minDx = 0.0f;
+  float maxDx = 0.0f;
+  float minDy = 0.0f;
+  float maxDy = 0.0f;
+};
+
+// Non-finite or non-positive sourcePixelsPerLayerUnit is normalized to 1 by TextureImageFilter.
 TextureGrainParams MakeTextureGrainParams(float sizeX, float sizeY, float radius,
-                                          const Point& nodeCenter, uint32_t seed = 0,
-                                          float pixelsPerLocalUnit = 1.0f,
+                                          const Point& centerInSourcePixels, uint32_t seed = 0,
+                                          float sourcePixelsPerLayerUnit = 1.0f,
                                           bool preserveInputAlpha = false);
 
 float TextureGrainMaximumDisplacement(const TextureGrainParams& params);
+
+// Returns a conservative displacement envelope for the gradient-noise cells covered by drawRect.
+bool EstimateTextureGrainDisplacementBounds(const TextureGrainParams& params, const Rect& drawRect,
+                                            const Matrix* uvMatrix,
+                                            TextureGrainDisplacementBounds* bounds);
 
 bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& sourceBounds);
 
@@ -62,6 +74,10 @@ class TextureImageFilter : public ImageFilter {
   }
 
   Rect onFilterBounds(const Rect& rect, MapDirection mapDirection) const override;
+
+  std::shared_ptr<TextureProxy> lockTextureProxy(std::shared_ptr<Image> source,
+                                                 const Rect& renderBounds,
+                                                 const TPArgs& args) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(std::shared_ptr<Image> source,
                                                       const FPArgs& args,

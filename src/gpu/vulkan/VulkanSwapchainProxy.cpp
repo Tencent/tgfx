@@ -37,14 +37,7 @@ VulkanSwapchainProxy::VulkanSwapchainProxy(
 }
 
 VulkanSwapchainProxy::~VulkanSwapchainProxy() {
-  if (_renderTarget != nullptr && _outOfDate != nullptr) {
-    // An acquired image can only be reclaimed by presenting it, so rebuild the swapchain.
-    *_outOfDate = true;
-  }
-  if (_pendingImageAvailableSemaphore != VK_NULL_HANDLE) {
-    vkDestroySemaphore(_gpu->device(), _pendingImageAvailableSemaphore, nullptr);
-    _pendingImageAvailableSemaphore = VK_NULL_HANDLE;
-  }
+  onDiscardFrame(nullptr);
 }
 
 Context* VulkanSwapchainProxy::getContext() const {
@@ -88,25 +81,20 @@ std::shared_ptr<RenderTarget> VulkanSwapchainProxy::getRenderTarget() const {
   if (_renderTarget != nullptr) {
     return _renderTarget;
   }
-  if (*_swapchainGeneration != _generationValue) {
-    // The swapchain was rebuilt; a new Surface is required.
+  if (*_swapchainGeneration != _generationValue || *_outOfDate || _gpu->isContextLost()) {
     return nullptr;
   }
-  VkSemaphore imageAvailableSemaphore = VK_NULL_HANDLE;
-  VkSemaphoreCreateInfo semaphoreInfo = {};
-  semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-  if (vkCreateSemaphore(_gpu->device(), &semaphoreInfo, nullptr, &imageAvailableSemaphore) !=
-      VK_SUCCESS) {
-    *_outOfDate = true;
+  auto acquire = _gpu->makeAcquireSync();
+  if (acquire.semaphore == VK_NULL_HANDLE) {
     return nullptr;
   }
-  auto result = vkAcquireNextImageKHR(_gpu->device(), _swapchain, UINT64_MAX,
-                                      imageAvailableSemaphore, VK_NULL_HANDLE, &_currentImageIndex);
+  auto result = vkAcquireNextImageKHR(_gpu->device(), _swapchain, UINT64_MAX, acquire.semaphore,
+                                      acquire.fence, &_currentImageIndex);
   if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
     *_outOfDate = true;
   }
   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
-    vkDestroySemaphore(_gpu->device(), imageAvailableSemaphore, nullptr);
+    _gpu->releaseAcquireSync(acquire, false);
     return nullptr;
   }
 
@@ -114,29 +102,22 @@ std::shared_ptr<RenderTarget> VulkanSwapchainProxy::getRenderTarget() const {
   auto texture = VulkanTexture::MakeFrom(_gpu, _images[_currentImageIndex], _format, _width,
                                          _height, TextureUsage::RENDER_ATTACHMENT, false,
                                          *imageState->layout, imageState->layout);
-  if (texture == nullptr) {
-    vkDeviceWaitIdle(_gpu->device());
-    vkDestroySemaphore(_gpu->device(), imageAvailableSemaphore, nullptr);
-    *_outOfDate = true;
-    return nullptr;
+  if (texture != nullptr) {
+    _renderTarget =
+        TextureRenderTarget::MakeFrom(_context, std::move(texture), 1, ImageOrigin::TopLeft, true);
   }
-  _renderTarget =
-      TextureRenderTarget::MakeFrom(_context, std::move(texture), 1, ImageOrigin::TopLeft, true);
   if (_renderTarget == nullptr) {
-    vkDeviceWaitIdle(_gpu->device());
-    vkDestroySemaphore(_gpu->device(), imageAvailableSemaphore, nullptr);
+    _gpu->releaseAcquireSync(acquire, true);
     *_outOfDate = true;
     return nullptr;
   }
-
-  // Assign only after all failure paths so releaseFrame() never destroys it twice.
-  _pendingImageAvailableSemaphore = imageAvailableSemaphore;
+  _pendingAcquire = acquire;
   return _renderTarget;
 }
 
 void VulkanSwapchainProxy::attachAcquireWait() {
   // The first submission using the frame waits for its acquisition.
-  if (_renderTarget == nullptr || _pendingImageAvailableSemaphore == VK_NULL_HANDLE) {
+  if (_renderTarget == nullptr || _pendingAcquire.semaphore == VK_NULL_HANDLE) {
     return;
   }
   auto window = _presentingWindow.lock();
@@ -146,8 +127,8 @@ void VulkanSwapchainProxy::attachAcquireWait() {
     return;
   }
   auto queue = static_cast<VulkanCommandQueue*>(_context->gpu()->queue());
-  queue->scheduleAcquireWait(_pendingImageAvailableSemaphore, _outOfDate);
-  _pendingImageAvailableSemaphore = VK_NULL_HANDLE;
+  queue->scheduleAcquireWait(_pendingAcquire, _outOfDate);
+  _pendingAcquire = {};
 }
 
 void VulkanSwapchainProxy::onAttachSubmission(Context*) {
@@ -176,14 +157,22 @@ void VulkanSwapchainProxy::onPresentFrame(Context*) {
   releaseFrame();
 }
 
+void VulkanSwapchainProxy::onDiscardFrame(Context*) {
+  if (_renderTarget != nullptr) {
+    // An acquired image that will not be presented must be reclaimed by rebuilding the swapchain.
+    *_outOfDate = true;
+  }
+  releaseFrame();
+}
+
 bool VulkanSwapchainProxy::hasPendingFrame() const {
   return _renderTarget != nullptr;
 }
 
 void VulkanSwapchainProxy::releaseFrame() {
-  if (_pendingImageAvailableSemaphore != VK_NULL_HANDLE) {
-    vkDestroySemaphore(_gpu->device(), _pendingImageAvailableSemaphore, nullptr);
-    _pendingImageAvailableSemaphore = VK_NULL_HANDLE;
+  if (_pendingAcquire.semaphore != VK_NULL_HANDLE) {
+    _gpu->releaseAcquireSync(_pendingAcquire, true);
+    _pendingAcquire = {};
   }
   _renderTarget = nullptr;
 }

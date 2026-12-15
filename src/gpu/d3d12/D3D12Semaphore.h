@@ -38,7 +38,7 @@ class D3D12Semaphore : public Semaphore, public D3D12Resource {
   static std::shared_ptr<D3D12Semaphore> MakeFrom(D3D12GPU* gpu, ComPtr<ID3D12Fence> fence,
                                                   uint64_t value);
 
-  D3D12Semaphore(ComPtr<ID3D12Fence> fence, uint64_t value);
+  D3D12Semaphore(ComPtr<ID3D12Fence> fence, uint64_t value, bool adopted = false);
   ~D3D12Semaphore() override = default;
 
   ID3D12Fence* d3d12Fence() const {
@@ -59,12 +59,28 @@ class D3D12Semaphore : public Semaphore, public D3D12Resource {
 
   BackendSemaphore getBackendSemaphore() const override;
 
+  /**
+   * Transfers ownership of the fence to the caller. The semaphore no longer releases it.
+   */
+  void detachFence() {
+    _fence.Detach();
+    _adopted = true;
+  }
+
+  /**
+   * Returns whether this semaphore owns the native fence.
+   */
+  bool isOwned() const {
+    return !_adopted;
+  }
+
  protected:
   void onRelease(D3D12GPU* gpu) override;
 
  private:
   ComPtr<ID3D12Fence> _fence = nullptr;
   uint64_t _value = 0;
+  bool _adopted = false;
 
   friend class D3D12GPU;
 };

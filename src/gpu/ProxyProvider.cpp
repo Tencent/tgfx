@@ -36,7 +36,6 @@
 #include "gpu/tasks/GPUBufferUploadTask.h"
 #include "gpu/tasks/HairlineBufferUploadTask.h"
 #include "gpu/tasks/MeshBufferUploadTask.h"
-#include "gpu/tasks/ReadbackBufferCreateTask.h"
 #include "gpu/tasks/ShapeBufferUploadTask.h"
 #include "gpu/tasks/StencilCoverPathUploadTask.h"
 #include "gpu/tasks/TextureUploadTask.h"
@@ -68,14 +67,9 @@ std::shared_ptr<GPUBufferProxy> ProxyProvider::createIndexBufferProxy(
   return proxy;
 }
 
-std::shared_ptr<GPUBufferProxy> ProxyProvider::createReadbackBufferProxy(size_t size) {
-  if (size == 0) {
-    return nullptr;
-  }
+std::shared_ptr<GPUBufferProxy> ProxyProvider::createReadbackBufferProxy() {
   auto proxy = std::shared_ptr<GPUBufferProxy>(new GPUBufferProxy());
   addResourceProxy(proxy);
-  auto task = context->drawingAllocator()->make<ReadbackBufferCreateTask>(proxy, size);
-  context->drawingManager()->addResourceTask(std::move(task));
   return proxy;
 }
 

@@ -70,8 +70,8 @@ class TextureGrainNoiseFragmentProcessor : public FragmentProcessor {
   // clang-format off
   TGFX_UNIFORM_STRUCT(FParameters,
                       (Float4, Common),
-                      (Float2, Geometry),
-                      (Float1, PixelsPerLocalUnit),
+                      (Float2, CenterInSource),
+                      (Float1, SourcePixelsPerLayerUnit),
                       (Float4, Offsets01),
                       (Float4, Offsets2))
   // clang-format on

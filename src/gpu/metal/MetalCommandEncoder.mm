@@ -46,11 +46,10 @@ std::shared_ptr<MetalCommandEncoder> MetalCommandEncoder::Make(MetalGPU* gpu) {
   queue->flushTextureUploads();
   id<MTLCommandBuffer> commandBuffer = [queue->metalCommandQueue() commandBuffer];
   if (commandBuffer == nil) {
+    LOGE("MetalCommandEncoder::Make() Failed to create a Metal command buffer.");
     return nullptr;
   }
-  auto encoder = gpu->makeResource<MetalCommandEncoder>(gpu, commandBuffer);
-  queue->encodePendingWait(commandBuffer);
-  return encoder;
+  return gpu->makeResource<MetalCommandEncoder>(gpu, commandBuffer);
 }
 
 MetalCommandEncoder::MetalCommandEncoder(MetalGPU* gpu, id<MTLCommandBuffer> buffer)
@@ -106,12 +105,12 @@ void MetalCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcTextu
   [blitEncoder endEncoding];
 }
 
-void MetalCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
+bool MetalCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
                                               const Rect& srcRect,
                                               std::shared_ptr<GPUBuffer> dstBuffer,
                                               size_t dstOffset, size_t dstRowBytes) {
   if (!srcTexture || !dstBuffer) {
-    return;
+    return false;
   }
 
   auto metalSrcTexture = std::static_pointer_cast<MetalTexture>(srcTexture);
@@ -120,7 +119,7 @@ void MetalCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
   id<MTLBlitCommandEncoder> blitEncoder = [commandBuffer blitCommandEncoder];
   if (blitEncoder == nil) {
     LOGE("Failed to create blit command encoder for texture-to-buffer copy.");
-    return;
+    return false;
   }
 
   auto sourceOrigin = MakeMTLOrigin(srcRect);
@@ -146,6 +145,7 @@ void MetalCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
   [blitEncoder endEncoding];
 
   metalDstBuffer->insertReadbackFence(commandBuffer);
+  return true;
 }
 
 void MetalCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> texture) {

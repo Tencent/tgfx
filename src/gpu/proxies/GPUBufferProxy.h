@@ -38,5 +38,6 @@ class GPUBufferProxy : public ResourceProxy {
   GPUBufferProxy() = default;
 
   friend class ProxyProvider;
+  friend class TransferPixelsTask;
 };
 }  // namespace tgfx

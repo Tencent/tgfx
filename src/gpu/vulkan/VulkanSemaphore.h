@@ -57,6 +57,20 @@ class VulkanSemaphore : public Semaphore, public VulkanResource {
 
   BackendSemaphore getBackendSemaphore() const override;
 
+  /**
+   * Transfers ownership of the native semaphore to the caller. The semaphore no longer destroys it.
+   */
+  void detach() {
+    _adopted = true;
+  }
+
+  /**
+   * Returns whether this semaphore owns the native semaphore.
+   */
+  bool isOwned() const {
+    return !_adopted;
+  }
+
  protected:
   void onRelease(VulkanGPU* gpu) override;
 

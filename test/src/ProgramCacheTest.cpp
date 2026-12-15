@@ -90,7 +90,7 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner) {
 
     // Populate each owner the cleanup has to reach.
     ASSERT_TRUE(context->drawingAllocator() != nullptr);
-    auto proxy = context->proxyProvider()->createReadbackBufferProxy(16);
+    auto proxy = context->proxyProvider()->createReadbackBufferProxy();
     ASSERT_TRUE(proxy != nullptr);
     context->proxyProvider()->assignProxyUniqueKey(proxy, UniqueKey::Make());
     EXPECT_FALSE(context->proxyProvider()->proxyMap.empty());

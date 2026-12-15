@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <vector>
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanFrameSession.h"
@@ -60,7 +61,7 @@ class VulkanCommandEncoder : public CommandEncoder, public VulkanResource {
   void copyTextureToTexture(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                             std::shared_ptr<Texture> dstTexture, const Point& dstOffset) override;
 
-  void copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
+  bool copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                            std::shared_ptr<GPUBuffer> dstBuffer, size_t dstOffset = 0,
                            size_t dstRowBytes = 0) override;
 
@@ -108,6 +109,10 @@ class VulkanCommandEncoder : public CommandEncoder, public VulkanResource {
 #endif
     session.retainedResources.push_back(std::move(texture));
   }
+
+  VkImageLayout textureLayout(const VulkanTexture& texture) const;
+  void setTextureLayout(const VulkanTexture& texture, std::optional<VkImageLayout> initialLayout,
+                        VkImageLayout finalLayout);
 
   friend class VulkanGPU;
   friend class VulkanRenderPass;

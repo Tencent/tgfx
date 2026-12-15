@@ -56,6 +56,12 @@ BackendSemaphore MetalSemaphore::getBackendSemaphore() const {
   return BackendSemaphore(metalInfo);
 }
 
+id<MTLEvent> MetalSemaphore::detachEvent() {
+  auto event = _event;
+  _event = nil;
+  return event;
+}
+
 void MetalSemaphore::onRelease(MetalGPU*) {
   if (_event != nil) {
     [_event release];

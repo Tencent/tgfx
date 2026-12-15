@@ -323,13 +323,13 @@ std::shared_ptr<SurfaceReadback> Surface::asyncReadPixels(const Rect& rect) {
   }
   auto info = ImageInfo::Make(static_cast<int>(srcRect.width()), static_cast<int>(srcRect.height()),
                               colorType, AlphaType::Premultiplied, rowBytes, colorSpace());
-  auto readbackBuffer = context->proxyProvider()->createReadbackBufferProxy(info.byteSize());
-  if (readbackBuffer == nullptr) {
+  auto bufferSize = info.byteSize();
+  if (bufferSize == 0) {
     return nullptr;
   }
-  // Close drawing after creating the buffer to keep the resource task order unchanged.
+  auto readbackBuffer = context->proxyProvider()->createReadbackBufferProxy();
   closeDrawingForCopy(drawingManager, renderTarget);
-  drawingManager->addTransferPixelsTask(renderTarget, srcRect, readbackBuffer);
+  drawingManager->addTransferPixelsTask(renderTarget, srcRect, readbackBuffer, bufferSize);
   collectFrameUsage(drawingManager, renderTarget);
   return std::shared_ptr<SurfaceReadback>(new SurfaceReadback(info, std::move(readbackBuffer)));
 }

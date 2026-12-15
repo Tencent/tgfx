@@ -73,7 +73,7 @@ void GLCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Rect& 
   gl->pixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
-void GLCommandQueue::submit(std::shared_ptr<CommandBuffer>) {
+CommandQueue::SubmitResult GLCommandQueue::submit(std::shared_ptr<CommandBuffer>) {
   gpu->processUnreferencedResources();
   auto gl = gpu->functions();
   gl->flush();
@@ -84,6 +84,7 @@ void GLCommandQueue::submit(std::shared_ptr<CommandBuffer>) {
   lastSubmittedFrameTime = _frameTime;
   // Reset GL state every frame to avoid interference from external GL calls.
   gpu->resetGLState();
+  return SubmitResult::Submitted;
 }
 
 std::chrono::steady_clock::time_point GLCommandQueue::completedFrameTime() const {

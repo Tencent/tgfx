@@ -94,7 +94,7 @@ class DrawingManager {
                                std::shared_ptr<TextureProxy> dest, int srcX = 0, int srcY = 0);
 
   void addTransferPixelsTask(std::shared_ptr<RenderTargetProxy> source, const Rect& srcRect,
-                             std::shared_ptr<GPUBufferProxy> dest);
+                             std::shared_ptr<GPUBufferProxy> dest, size_t bufferSize);
 
   void addResourceTask(PlacementPtr<ResourceTask> resourceTask);
 

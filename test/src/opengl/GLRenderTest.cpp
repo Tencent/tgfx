@@ -345,8 +345,9 @@ TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
 // desktop directive and needs a default float precision, while a desktop context rejects an ES
 // directive. The bodies below are valid GLSL for both, so the shared native-shader helper decides
 // which lines precede them.
-static std::string WithContextPrologue(Context* context, const std::string& body) {
-  return GLSLPrologue(context->gpu()) + body;
+static std::string WithContextPrologue(Context* context, const std::string& body,
+                                       const char* desktopVersion = nullptr) {
+  return GLSLPrologue(context->gpu(), desktopVersion) + body;
 }
 
 TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
@@ -358,10 +359,13 @@ TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
 
   ShaderModuleDescriptor vertexDescriptor = {};
   vertexDescriptor.stage = ShaderStage::Vertex;
+  // An explicit attribute location needs a desktop version the driver's GLSL 1.50 front end
+  // accepts; the ES directive already carries it.
   vertexDescriptor.code =
       WithContextPrologue(context,
                           "layout(location = 3) in vec2 shaderPosition;\n"
-                          "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n");
+                          "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n",
+                          "#version 410");
   auto vertexModule = gpu->createShaderModule(vertexDescriptor);
   ASSERT_NE(vertexModule, nullptr);
 
@@ -370,7 +374,8 @@ TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
   fragmentDescriptor.code =
       WithContextPrologue(context,
                           "out vec4 fragmentColor;\n"
-                          "void main() { fragmentColor = vec4(0.0, 1.0, 0.0, 1.0); }\n");
+                          "void main() { fragmentColor = vec4(0.0, 1.0, 0.0, 1.0); }\n",
+                          "#version 410");
   auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
   ASSERT_NE(fragmentModule, nullptr);
 

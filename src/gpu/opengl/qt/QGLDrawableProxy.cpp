@@ -36,6 +36,12 @@ void QGLDrawableProxy::onPresentFrame(Context*) {
   _window->presentProxy(this);
 }
 
+void QGLDrawableProxy::onDiscardFrame(Context*) {
+  // A discarded batch still holds the texture slot acquired while rendering, and only the window
+  // can return it to the pool.
+  releaseTexture();
+}
+
 Context* QGLDrawableProxy::getContext() const {
   return _context;
 }

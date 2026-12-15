@@ -152,26 +152,35 @@ class Context {
   /**
    * Flushes all pending drawing operations for this context into a Recording object and returns it.
    * The flush fixes the batch, including its window presentations. A call to Context::submit is
-   * always required to ensure work is actually sent to the GPU. If signalSemaphore is not null, a
-   * new semaphore will be created and assigned to signalSemaphore. The caller is responsible for
-   * deleting the semaphore returned in signalSemaphore. Returns nullptr if there are no pending
-   * drawing operations. In that case, signalSemaphore will not be initialized, and the caller
-   * should not wait on it.
+   * always required to ensure work is actually sent to the GPU. Returns nullptr if there are no
+   * pending drawing operations.
    */
-  std::unique_ptr<Recording> flush(BackendSemaphore* signalSemaphore = nullptr);
+  std::unique_ptr<Recording> flush();
 
   /**
-   * Submit the provided recording object to the GPU for execution. The recording must have been
-   * created by this context via a call to Context::flush(). Window frames of each batch are
-   * presented after its commands. If the syncCpu flag is true, this function will return once the
-   * gpu has finished with all submitted work.
+   * Submits the provided recording object to the GPU for execution. The recording must have been
+   * created by this context via a call to Context::flush(). Batches recorded before the target
+   * recording are submitted first. Window frames of each batch are presented after its commands.
+   * A batch is discarded without presentation if it cannot be encoded or enqueued, or the backend
+   * detects that its outputs cannot be delivered.
+   *
+   * If signalSemaphore is not nullptr, a new semaphore is created and assigned to it only when the
+   * target batch was submitted and its signal was successfully encoded; the signal covers the
+   * target batch's commands. The caller owns the underlying native semaphore and must release it
+   * after waiting, and must not wait on it when the batch was not submitted or the signal could not
+   * be encoded.
+   * @param recording The recording to submit, which also submits earlier pending batches in order.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
+   * @param signalSemaphore Optional output for a semaphore signaled after the target batch.
+   * @return True if the target batch was submitted.
    */
-  void submit(std::unique_ptr<Recording> recording, bool syncCpu = false);
+  bool submit(std::unique_ptr<Recording> recording, bool syncCpu = false,
+              BackendSemaphore* signalSemaphore = nullptr);
 
   /**
-   * Call to ensure all drawing to the context has been flushed and submitted to the underlying 3D
-   * API. This is equivalent to calling Context::flush() followed by Context::submit().
-   * Returns false if there are no pending drawing operations and nothing was flushed to the GPU.
+   * Flushes pending drawing operations and submits the resulting batch to the GPU. Returns false
+   * if there are no pending operations or the resulting batch could not be encoded or submitted.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
    */
   bool flushAndSubmit(bool syncCpu = false);
 
@@ -210,6 +219,7 @@ class Context {
   void onDeviceLost();
 
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
+  bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore);
 
   Device* _device = nullptr;
   GPU* _gpu = nullptr;

@@ -47,7 +47,7 @@ class D3D12CommandQueue : public CommandQueue {
     return commandQueue.Get();
   }
 
-  void submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
+  SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) override;
 
   void writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset, const void* data,
                    size_t dataSize) override;
@@ -70,6 +70,8 @@ class D3D12CommandQueue : public CommandQueue {
   std::chrono::steady_clock::time_point completedFrameTime() const override;
 
  private:
+  SubmitResult submitRequest(D3D12GPU::SubmitRequest request);
+
   // Records the upload command list, retaining the staging buffer references inside `session` so
   // it can carry them through to the inflight submission and so an abandoned submit can roll
   // back any texture state changes the upload introduced.
@@ -99,7 +101,7 @@ class D3D12CommandQueue : public CommandQueue {
   std::vector<UploadFootprint> pendingFootprints;
 
   std::shared_ptr<D3D12Semaphore> pendingSignalSemaphore;
-  std::shared_ptr<D3D12Semaphore> pendingWaitSemaphore;
+  std::vector<std::shared_ptr<D3D12Semaphore>> pendingWaitSemaphores;
 };
 
 }  // namespace tgfx

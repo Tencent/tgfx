@@ -61,8 +61,12 @@ struct NativeShaderStage {
  * float precision), the default float precision. Both come from the runtime's ShaderCaps, so a
  * hand-written test shader never spells a directive of its own. Returns an empty string when the
  * GPU is not an OpenGL one.
+ *
+ * `desktopVersion` replaces the caps' desktop directive for a body that needs a feature the
+ * driver's GLSL 1.50 front end rejects (an explicit attribute location, for one); the ES directive
+ * already carries those, so an ES context ignores it.
  */
-std::string GLSLPrologue(GPU* gpu);
+std::string GLSLPrologue(GPU* gpu, const char* desktopVersion = nullptr);
 
 /**
  * Fills `desc` for `stage` from the source that matches the GPU's backend. Returns false when

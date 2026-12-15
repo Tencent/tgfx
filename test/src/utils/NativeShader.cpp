@@ -22,7 +22,7 @@
 
 namespace tgfx {
 
-std::string GLSLPrologue(GPU* gpu) {
+std::string GLSLPrologue(GPU* gpu, const char* desktopVersion) {
   if (gpu == nullptr || gpu->info()->backend != Backend::OpenGL) {
     return {};
   }
@@ -32,6 +32,10 @@ std::string GLSLPrologue(GPU* gpu) {
   std::string prologue = caps.versionDeclString + "\n";
   if (caps.usesPrecisionModifiers) {
     prologue += "precision highp float;\n";
+  } else if (desktopVersion != nullptr) {
+    // The runtime's own shaders bind attributes by name, so the caps' desktop directive is enough
+    // for them; a test body that declares an explicit location asks for a higher one.
+    prologue = std::string(desktopVersion) + "\n";
   }
   return prologue + "\n";
 }

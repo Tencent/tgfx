@@ -88,8 +88,11 @@ Value<Float4> TextureGrainNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const
   // The three noise operators read the gradient table, so the sampler travels through their
   // parameters rather than living in the emitted function bodies.
   const auto sampler = ctx.sampler<Texture2D>(0);
-  const auto localPoint = ctx.perspCoord(0) / p.PixelsPerLocalUnit;
-  const auto point = (localPoint - p.Geometry) * p.Common.xy();
+  // The operation order matches the text route's uniform arithmetic: (source - center) *
+  // (frequency / density), so a tiled source's large coordinates round the same way on every
+  // backend.
+  const auto point =
+      (ctx.perspCoord(0) - p.CenterInSource) * (p.Common.xy() / p.SourcePixelsPerLayerUnit);
   const auto value = TextureGrainFBMOp::Emit(ctx, sampler, point, p.Offsets01.xy(),
                                              p.Offsets01.zw(), p.Offsets2.xy());
   return ctx.construct<Float4>(value.x(), value.y(), ctx.constant(0.0f), ctx.constant(1.0f));
@@ -99,8 +102,8 @@ void TextureGrainNoiseFragmentProcessor::onSetData(UniformData*,
                                                    UniformData* fragmentUniformData) const {
   FParameters p = {};
   p.Common = {params.frequencyX, params.frequencyY, 0.0f, 0.0f};
-  p.Geometry = {params.nodeCenter.x, params.nodeCenter.y};
-  p.PixelsPerLocalUnit = params.pixelsPerLocalUnit;
+  p.CenterInSource = {params.centerInSourcePixels.x, params.centerInSourcePixels.y};
+  p.SourcePixelsPerLayerUnit = params.sourcePixelsPerLayerUnit;
   auto offset0 = TextureGrainSeedOffset(params.seed, 0);
   auto offset1 = TextureGrainSeedOffset(params.seed, 1);
   auto offset2 = TextureGrainSeedOffset(params.seed, 2);

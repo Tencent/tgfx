@@ -41,7 +41,7 @@ class D3D12Texture;
  *     keeps live references until the fence signals. Descriptor slots used during the session
  *     are sub-allocated from the GPU's descriptor ring and reclaimed by fence directly.
  *   - onFinish() Closes the command list and moves the entire session to D3D12CommandBuffer.
- *   - onRelease() (abandon path) reclaims the session via D3D12GPU::reclaimAbandonedSession().
+ *   - onRelease() (abandon path) reclaims the session via D3D12GPU::ReclaimAbandonedSession().
  */
 class D3D12CommandEncoder : public CommandEncoder, public D3D12Resource {
  public:
@@ -58,7 +58,7 @@ class D3D12CommandEncoder : public CommandEncoder, public D3D12Resource {
   void copyTextureToTexture(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                             std::shared_ptr<Texture> dstTexture, const Point& dstOffset) override;
 
-  void copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
+  bool copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                            std::shared_ptr<GPUBuffer> dstBuffer, size_t dstOffset = 0,
                            size_t dstRowBytes = 0) override;
 
@@ -84,7 +84,7 @@ class D3D12CommandEncoder : public CommandEncoder, public D3D12Resource {
   /**
    * Updates a D3D12Texture's CPU-tracked _currentState and, on the first call for this texture
    * within the current session, snapshots the original state into session.initialTextureStates
-   * so reclaimAbandonedSession() can roll it back if the encoder is destroyed before submit.
+   * so ReclaimAbandonedSession() can roll it back if the encoder is destroyed before submit.
    * Every D3D12 backend call site that previously did `tex->setCurrentState(newState)` must go
    * through this helper instead, otherwise an aborted encoder would leave _currentState ahead
    * of the GPU's real state and the next pass would emit a "Before state mismatch" barrier.

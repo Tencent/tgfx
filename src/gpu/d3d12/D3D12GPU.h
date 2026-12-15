@@ -21,7 +21,6 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
-#include <list>
 #include <map>
 #include <memory>
 #include <string>
@@ -51,6 +50,9 @@ class D3D12Texture;
 class D3D12GPU : public GPU {
  public:
   static std::unique_ptr<D3D12GPU> Make(ComPtr<ID3D12Device> device);
+
+  /** Takes ownership after the Context has been destroyed, deferring release if work is in flight. */
+  static void Retire(std::unique_ptr<D3D12GPU> gpu);
 
   ~D3D12GPU();
 
@@ -116,14 +118,8 @@ class D3D12GPU : public GPU {
 
   void processUnreferencedResources();
 
-  void releaseAll(bool releaseGPU);
-
-  /**
-   * Reclaims resources from a D3D12FrameSession that was created but never submitted (abandon
-   * path). Invoked by D3D12CommandBuffer's destructor and by D3D12CommandEncoder::onRelease(). This
-   * is the same unified cleanup path used after the GPU fence signals successful completion.
-   */
-  void reclaimAbandonedSession(D3D12FrameSession session);
+  /** Restores the tracked texture states of a session that was never submitted. */
+  static void ReclaimAbandonedSession(D3D12FrameSession session);
 
   // -- Submission lifecycle -------------------------------------------------------------------
   // The D3D12 backend mirrors the Vulkan FrameSession + InflightSubmission ownership model:
@@ -140,7 +136,7 @@ class D3D12GPU : public GPU {
     D3D12FrameSession session;
     std::vector<PendingUpload> uploads;
     std::shared_ptr<D3D12Semaphore> signalSemaphore;
-    std::shared_ptr<D3D12Semaphore> waitSemaphore;
+    std::vector<std::shared_ptr<D3D12Semaphore>> waitSemaphores;
     // Timestamp captured by D3D12CommandQueue::submit at the moment it hands the request to
     // executeSubmission(). The GPU stamps the matching InflightSubmission with this value and,
     // when the fence later signals, publishes it as _lastFenceSignalTime so the resource cache
@@ -154,11 +150,10 @@ class D3D12GPU : public GPU {
    * session/uploads into the inflight queue. Polls completed submissions before submitting and
    * applies backpressure if more than MAX_FRAMES_IN_FLIGHT submissions are outstanding.
    */
-  void executeSubmission(SubmitRequest request);
+  CommandQueue::SubmitResult executeSubmission(SubmitRequest request);
 
   /**
-   * Blocks until every outstanding submission's fence value has signalled, reclaiming each
-   * session along the way. Used by waitUntilCompleted() and releaseAll().
+   * Waits for outstanding submissions and reclaims only work known to have finished.
    */
   void waitAllInflightSubmissions();
 
@@ -173,9 +168,8 @@ class D3D12GPU : public GPU {
   std::chrono::steady_clock::time_point lastFenceSignalTime() const;
 
   /**
-   * Returns true once the GPU has reported a fatal error (e.g. DXGI_ERROR_DEVICE_REMOVED) or a
-   * fence wait has timed out. After the flag is set, every executeSubmission() / wait* call
-   * short-circuits and the device is considered unusable for the remainder of the process.
+   * Returns true once the context can no longer accept submissions. Existing submissions may
+   * still need to be drained if the device itself has not been removed.
    */
   bool isContextLost() const {
     return contextLost;
@@ -286,10 +280,13 @@ class D3D12GPU : public GPU {
   }
 
  private:
-  /// Single entry point for marking the context lost. Sets the flag, dumps DRED diagnostics on
-  /// the first transition (subsequent calls are silent), and short-circuits all wait paths.
   void markContextLost(const char* tag);
   explicit D3D12GPU(ComPtr<ID3D12Device> device, ComPtr<IDXGIAdapter1> adapter);
+
+  struct ResourceDeleter {
+    std::weak_ptr<ReturnQueue> queue;
+    void operator()(D3D12Resource* resource) const;
+  };
 
   std::shared_ptr<D3D12Resource> addResource(D3D12Resource* resource);
 
@@ -305,7 +302,7 @@ class D3D12GPU : public GPU {
   GPUFeatures _features = {};
   GPULimits _limits = {};
   std::unique_ptr<D3D12CommandQueue> commandQueue = nullptr;
-  std::list<D3D12Resource*> resources = {};
+  std::unique_ptr<shaderc::Compiler> compiler = nullptr;
   std::shared_ptr<ReturnQueue> returnQueue = ReturnQueue::Make();
   std::unordered_map<uint32_t, std::shared_ptr<Sampler>> samplerCache = {};
 
@@ -422,8 +419,16 @@ class D3D12GPU : public GPU {
     std::vector<PendingUpload> uploads;
   };
 
+  CommandQueue::SubmitResult trackSubmission(SubmitRequest& request, bool externalSignalFailed);
   void reclaimSubmission(InflightSubmission& submission);
   void pollCompletedSubmissions();
+  HRESULT retryCompletionSignal();
+  bool waitForFrameFence(uint64_t fenceValue);
+  bool pollRetirement();
+  void waitForRetirement();
+  static void CALLBACK CompleteRetirement(PTP_CALLBACK_INSTANCE callback, void* data,
+                                          PTP_TIMER timer);
+  void releaseAll();
 
   /**
    * Acquires every IDXGIKeyedMutex the session touched. If a mutex is still held by an earlier
@@ -450,11 +455,12 @@ class D3D12GPU : public GPU {
   // erased in reclaimSubmission only when the recorded fence matches the reclaimed submission — a
   // later acquire may have overwritten the entry with a higher fence, which must be preserved.
   std::unordered_map<IDXGIKeyedMutex*, uint64_t> mutexAcquireFenceValues;
-  // Sticky flag set when the device returns DXGI_ERROR_DEVICE_REMOVED or another fatal error.
-  // Once set, executeSubmission and waitAllInflightSubmissions stop blocking on the fence — the
-  // GPU will never signal again, and waiting INFINITE would hang the process. Submissions
-  // continue to clean up their resources locally so destruction terminates promptly.
   bool contextLost = false;
+  bool retiring = false;
+  // Closing the context does not retire work already accepted by a live device.
+  bool completionSignalMissing = false;
+  std::atomic<HMODULE> retirementModule{nullptr};
+  ULONGLONG retirementWarningTime = 0;
 };
 
 }  // namespace tgfx

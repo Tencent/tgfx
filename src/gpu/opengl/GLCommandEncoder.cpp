@@ -100,20 +100,20 @@ void GLCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcTexture,
   gl->copyTexSubImage2D(textureTarget, 0, offsetX, offsetY, x, y, width, height);
 }
 
-void GLCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
+bool GLCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, const Rect& srcRect,
                                            std::shared_ptr<GPUBuffer> dstBuffer, size_t dstOffset,
                                            size_t dstRowBytes) {
   if (srcTexture == nullptr || srcRect.isEmpty()) {
     LOGE("GLCommandEncoder::copyTextureToBuffer() source texture or rectangle is invalid!");
-    return;
+    return false;
   }
   if (dstBuffer == nullptr || !(dstBuffer->usage() & GPUBufferUsage::READBACK)) {
     LOGE("GLCommandEncoder::copyTextureToBuffer() destination buffer is invalid!");
-    return;
+    return false;
   }
   if (!_gpu->isFormatRenderable(srcTexture->format())) {
     LOGE("GLCommandEncoder::copyTextureToBuffer() source texture format is not copyable!");
-    return;
+    return false;
   }
   auto format = srcTexture->format();
   auto bytesPerPixel = PixelFormatBytesPerPixel(format);
@@ -122,12 +122,12 @@ void GLCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, 
     dstRowBytes = minRowBytes;
   } else if (dstRowBytes < minRowBytes) {
     LOGE("GLCommandEncoder::copyTextureToBuffer() dstRowBytes is too small!");
-    return;
+    return false;
   }
   auto requiredSize = dstOffset + static_cast<size_t>(srcRect.height()) * dstRowBytes;
   if (dstBuffer->size() < requiredSize) {
     LOGE("GLCommandEncoder::copyTextureToBuffer() destination buffer is too small!");
-    return;
+    return false;
   }
   auto caps = _gpu->caps();
   auto gl = _gpu->functions();
@@ -138,7 +138,7 @@ void GLCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, 
   } else if (!glTexture->checkFrameBuffer(_gpu)) {
     LOGE(
         "GLCommandEncoder::copyTextureToBuffer() failed to create framebuffer for source texture!");
-    return;
+    return false;
   }
   if (dstRowBytes != minRowBytes) {
     gl->pixelStorei(GL_PACK_ROW_LENGTH, static_cast<int>(dstRowBytes / bytesPerPixel));
@@ -157,6 +157,7 @@ void GLCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture, 
     gl->pixelStorei(GL_PACK_ROW_LENGTH, 0);
   }
   glBuffer->insertReadbackFence();
+  return true;
 }
 
 void GLCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> texture) {

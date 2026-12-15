@@ -36,9 +36,9 @@ class LayerFilter : public LayerProperty {
    * Applies this filter to the given input image at the specified scale factor.
    * @param input The source image to filter.
    * @param scale The scale factor to apply to scale-dependent filter parameters.
-   * @param contentBounds The scaled logical layer content size. Its origin is translated when a
-   * preceding filter moves the current image, but input clipping and tiling never move it. Filters
-   * that anchor to layer geometry use its center to keep sampling stable across all render paths.
+   * @param contentBounds The scaled logical layer content mapped into the current input image
+   * coordinate system. Its origin follows the actual input image origin and the offsets of
+   * preceding filters so geometry-anchored filters keep one layer-local anchor.
    * @param offset If non-null, receives the (x, y) translation of the filtered image relative to
    * the input image origin.
    * @return The filtered image, or nullptr on failure.
