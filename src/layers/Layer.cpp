@@ -1430,11 +1430,11 @@ std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArg
   bool allMatch = true;
   OpaqueContext opaqueContext;
   auto* contourCanvas = opaqueContext.beginRecording();
-  contourCanvas->scale(contentScale, contentScale);
   auto clipBounds = ComputeStyleSourceClip(getGlobalMatrix(), args, _layerStyles);
   if (!clipBounds.isEmpty()) {
     contourCanvas->clipRect(clipBounds, false);
   }
+  contourCanvas->scale(contentScale, contentScale);
   auto contourArgs = args;
   DetachFragmentSequenceCache(&contourArgs);
   contourArgs.opaqueContext = &opaqueContext;
@@ -2084,10 +2084,10 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
     if (needContent[i] && bucketUsable) {
       OpaqueContext opaqueContext;
       auto* contourCanvas = opaqueContext.beginRecording();
-      contourCanvas->scale(contentScale, contentScale);
       if (!sourceClipBounds.isEmpty()) {
         contourCanvas->clipRect(sourceClipBounds, false);
       }
+      contourCanvas->scale(contentScale, contentScale);
       drawContents(drawArgs, contourCanvas, 1.0f);
       auto picture = opaqueContext.finishRecordingAsPicture();
       if (picture == nullptr) {
