@@ -32,6 +32,53 @@ namespace tgfx {
 CatalogPipeline::CatalogPipeline(StageCompiler* compiler) : compiler(compiler) {
 }
 
+bool CompileRawCatalogModule(StageCompiler* compiler, const std::string& module,
+                             std::vector<uint32_t>* spirv, std::string* error) {
+  const auto& stage = compiler->compileSpirv(module, ShaderStageType::Fragment, "catalog", 0);
+  if (!stage.success) {
+    *error = stage.error;
+    return false;
+  }
+  *spirv = stage.spirv;
+  return true;
+}
+
+bool CatalogPipeline::ensureCanonical(const std::vector<CatalogEntry>& entries,
+                                      const std::string& defines, CatalogCompileFn compile,
+                                      const std::vector<uint32_t>** spirv, std::string* error) {
+  // (1) The one module the whole catalog is translated in: every source once in dependency order,
+  // so each shared helper and constant exists once and every temporary shares one numbering space.
+  auto moduleIt = modules.find(defines);
+  if (moduleIt == modules.end()) {
+    auto module = BuildCatalogModuleGLSL(entries, defines, error);
+    if (module.empty()) {
+      return false;
+    }
+    moduleIt = modules.emplace(defines, std::move(module)).first;
+  }
+  // (2) Compiled to raw SPIR-V, then (3) canonicalized: the contract every translator relies on
+  // (cleanup without inlining, no function writes a parameter, the module parses). Placing it here
+  // holds every language to the same form, and the canonical module is kept per define set.
+  auto canonicalIt = canonicalModules.find(defines);
+  if (canonicalIt == canonicalModules.end()) {
+    std::vector<uint32_t> words = {};
+    if (!compile(compiler, moduleIt->second, &words, error)) {
+      return false;
+    }
+    if (!CanonicalizeCatalogModule(&words, error)) {
+      return false;
+    }
+    canonicalIt = canonicalModules.emplace(defines, std::move(words)).first;
+  }
+  *spirv = &canonicalIt->second;
+  return true;
+}
+
+bool CatalogPipeline::canonicalModule(const std::vector<CatalogEntry>& entries, const char* defines,
+                                      const std::vector<uint32_t>** spirv, std::string* error) {
+  return ensureCanonical(entries, defines, CompileRawCatalogModule, spirv, error);
+}
+
 bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLanguagePlan& plan,
                           LinkedSection* section, std::string* error) {
   const std::string prefix = std::string(plan.section) + ": ";
@@ -40,45 +87,19 @@ bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLa
     catalogNames.insert(entry.name);
   }
 
-  // (1) The one module the whole catalog is translated in: every source once in dependency order,
-  // so each shared helper and constant exists once and every temporary shares one numbering space.
-  // Languages that compile the same source share the module and its canonical SPIR-V.
-  const std::string defines = plan.defines;
-  auto moduleIt = modules.find(defines);
-  if (moduleIt == modules.end()) {
-    std::string moduleError = {};
-    auto module = BuildCatalogModuleGLSL(entries, defines, &moduleError);
-    if (module.empty()) {
-      *error = prefix + moduleError;
-      return false;
-    }
-    moduleIt = modules.emplace(defines, std::move(module)).first;
+  // (1) to (3): the one module the whole catalog is translated in, compiled and canonicalized.
+  // Every section that compiles the same source shares the result.
+  const std::vector<uint32_t>* spirv = nullptr;
+  std::string moduleError = {};
+  if (!ensureCanonical(entries, plan.defines, plan.compile, &spirv, &moduleError)) {
+    *error = prefix + moduleError;
+    return false;
   }
-
-  // (2) Compiled to raw SPIR-V, then (3) canonicalized: the contract every translator relies on
-  // (cleanup without inlining, no function writes a parameter, the module parses). Placing it here
-  // holds every language to the same form, and the canonical module is kept per define set.
-  auto canonicalIt = canonicalModules.find(defines);
-  if (canonicalIt == canonicalModules.end()) {
-    std::vector<uint32_t> spirv = {};
-    std::string compileError = {};
-    if (!plan.compile(compiler, moduleIt->second, &spirv, &compileError)) {
-      *error = prefix + compileError;
-      return false;
-    }
-    std::string canonicalizeError = {};
-    if (!CanonicalizeCatalogModule(&spirv, &canonicalizeError)) {
-      *error = prefix + canonicalizeError;
-      return false;
-    }
-    canonicalIt = canonicalModules.emplace(defines, std::move(spirv)).first;
-  }
-  const std::vector<uint32_t>& spirv = canonicalIt->second;
 
   // (4) Translated from the canonical module into the language's text.
   std::string text = {};
   std::string translateError = {};
-  if (!plan.translate(compiler, spirv, &text, &translateError)) {
+  if (!plan.translate(compiler, *spirv, &text, &translateError)) {
     *error = prefix + translateError;
     return false;
   }

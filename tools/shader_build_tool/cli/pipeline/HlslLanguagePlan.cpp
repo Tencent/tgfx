@@ -19,23 +19,13 @@
 #include "cli/pipeline/HlslLanguagePlan.h"
 #include <string>
 #include <vector>
+#include "cli/pipeline/CatalogPipeline.h"
 #include "cli/pipeline/hlsl/HlslBlocks.h"
 #include "compile/StageCompiler.h"
 #include "core/BlockName.h"
 
 namespace tgfx {
 namespace {
-
-bool CompileCatalogModule(StageCompiler* compiler, const std::string& module,
-                          std::vector<uint32_t>* spirv, std::string* error) {
-  const auto& stage = compiler->compileSpirv(module, ShaderStageType::Fragment, "catalog", 0);
-  if (!stage.success) {
-    *error = "GLSL to SPIR-V: " + stage.error;
-    return false;
-  }
-  *spirv = stage.spirv;
-  return true;
-}
 
 bool TranslateCatalogToHlsl(StageCompiler* compiler, const std::vector<uint32_t>& spirv,
                             std::string* text, std::string* error) {
@@ -60,7 +50,7 @@ TextLanguagePlan HlslLanguagePlan() {
   plan.language = ShaderLibraryLanguage::HLSL;
   plan.section = "HLSL section";
   plan.defines = "";
-  plan.compile = CompileCatalogModule;
+  plan.compile = CompileRawCatalogModule;
   plan.translate = TranslateCatalogToHlsl;
   plan.collectBlocks = CollectHlslCatalogBlocks;
   plan.adapt = nullptr;

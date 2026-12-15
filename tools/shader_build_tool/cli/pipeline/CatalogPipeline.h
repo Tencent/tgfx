@@ -27,6 +27,13 @@
 
 namespace tgfx {
 
+class CatalogPipeline;
+
+/// Compiles the catalog module as it stands, the path the languages that need no source
+/// preparation share (MSL, HLSL and the SPIR-V section).
+bool CompileRawCatalogModule(StageCompiler* compiler, const std::string& module,
+                             std::vector<uint32_t>* spirv, std::string* error);
+
 /**
  * Runs the text-language pipeline over the catalog. Every operator of the catalog is compiled and
  * translated in one module, so every shared helper and constant appears once and two entries never
@@ -53,7 +60,25 @@ class CatalogPipeline {
   bool run(const std::vector<CatalogEntry>& entries, const TextLanguagePlan& plan,
            LinkedSection* section, std::string* error);
 
+  /**
+   * Hands back the canonical catalog module for one define set, assembling, compiling and
+   * canonicalizing it when no section asked for it yet. The SPIR-V section slices its operator
+   * modules out of it, so it shares the work the text sections do instead of compiling 146 wrappers
+   * of its own.
+   * @param entries  Every catalog entry.
+   * @param defines  The defines the module is compiled with.
+   * @param spirv    Receives the canonical module.
+   * @param error    Receives the failure reason.
+   * @return         True when the canonical module is available.
+   */
+  bool canonicalModule(const std::vector<CatalogEntry>& entries, const char* defines,
+                       const std::vector<uint32_t>** spirv, std::string* error);
+
  private:
+  bool ensureCanonical(const std::vector<CatalogEntry>& entries, const std::string& defines,
+                       CatalogCompileFn compile, const std::vector<uint32_t>** spirv,
+                       std::string* error);
+
   StageCompiler* compiler = nullptr;
   std::map<std::string, std::string> modules = {};
   std::map<std::string, std::vector<uint32_t>> canonicalModules = {};

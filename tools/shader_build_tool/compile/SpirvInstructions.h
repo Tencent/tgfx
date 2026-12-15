@@ -68,4 +68,24 @@ void AppendSpirvInstruction(const std::vector<uint32_t>& words, const SpirvInstr
 bool FindSpirvIdOperands(uint16_t opcode, const uint32_t* operands, uint32_t operandCount,
                          std::vector<uint32_t>* positions, std::string* error);
 
+/**
+ * The id one instruction defines. The grammar puts the result first on every instruction that has
+ * one (a Result Type, then the Result), so no full operand walk is needed.
+ * @param opcode        The instruction's opcode.
+ * @param operands      The instruction's operands, without the instruction word.
+ * @param operandCount  How many operands the instruction carries.
+ * @param resultId      Receives the defined id, or 0 when the instruction defines none.
+ * @param error         Receives the failure reason.
+ * @return              True when the grammar defines the opcode.
+ */
+bool FindSpirvResultId(uint16_t opcode, const uint32_t* operands, uint32_t operandCount,
+                       uint32_t* resultId, std::string* error);
+
+/**
+ * One literal string as SPIR-V spells it: NUL-terminated and padded to whole words.
+ * @param text  The string.
+ * @return      The words the string occupies in an instruction.
+ */
+std::vector<uint32_t> EncodeSpirvString(const std::string& text);
+
 }  // namespace tgfx

@@ -161,7 +161,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
       *error = "SPIR-V section: the build requested it without a stage compiler";
       return false;
     }
-    if (!AppendSpirvSection(shaderDir, compiler, *signatures, &spirv, error)) {
+    if (!AppendSpirvSection(entries, &pipeline, *signatures, &spirv, error)) {
       return false;
     }
   }

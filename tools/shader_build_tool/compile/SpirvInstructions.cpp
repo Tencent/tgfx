@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "compile/SpirvInstructions.h"
+#include <cstring>
 #include <string>
 #include <vector>
 #include "gpu/spirv/SPIRVOperandLayout.h"
@@ -63,6 +64,40 @@ void AppendSpirvInstruction(const std::vector<uint32_t>& words, const SpirvInstr
   const uint32_t* first = words.data() + instruction.offset;
   const uint32_t* last = first + instruction.wordCount;
   output->insert(output->end(), first, last);
+}
+
+bool FindSpirvResultId(uint16_t opcode, const uint32_t* operands, uint32_t operandCount,
+                       uint32_t* resultId, std::string* error) {
+  *resultId = 0;
+  const auto* layout = spirv::FindOperandLayout(opcode);
+  if (layout == nullptr) {
+    *error = "the grammar defines no layout for opcode " + std::to_string(opcode);
+    return false;
+  }
+  if (layout->count >= 1 && spirv::KindOf(layout->operands[0]) == spirv::OperandKind::Result) {
+    if (operandCount >= 1) {
+      *resultId = operands[0];
+    }
+    return true;
+  }
+  if (layout->count >= 2 && spirv::KindOf(layout->operands[0]) == spirv::OperandKind::ResultType &&
+      spirv::KindOf(layout->operands[1]) == spirv::OperandKind::Result) {
+    if (operandCount >= 2) {
+      *resultId = operands[1];
+    }
+  }
+  return true;
+}
+
+std::vector<uint32_t> EncodeSpirvString(const std::string& text) {
+  std::string padded = text;
+  padded.push_back('\0');
+  while (padded.size() % 4 != 0) {
+    padded.push_back('\0');
+  }
+  std::vector<uint32_t> words(padded.size() / 4, 0);
+  std::memcpy(words.data(), padded.data(), padded.size());
+  return words;
 }
 
 bool FindSpirvIdOperands(uint16_t opcode, const uint32_t* operands, uint32_t operandCount,

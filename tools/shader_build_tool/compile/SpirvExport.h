@@ -26,59 +26,12 @@
 
 namespace tgfx {
 
-class StageCompiler;
-
-/// One operator parameter as the wrapper builder spells it.
+/// One operator parameter as the manifest declares it.
 struct OperatorModuleParam {
   SLType type = SLType::Void;
   bool isArray = false;
   uint32_t arrayCount = 0;
 };
-
-/**
- * Builds the GLSL wrapper whose dummy entry forces the operator's emission: the dependency
- * sources (already expanded, callees first), the dummy samplers the signature needs, and a main
- * that calls the operator with type-appropriate placeholders. The compiler emits the operator body
- * into the module; ExportSPIRVFunctionForLinking then strips the entry and exports the function.
- * @param symbol          The operator's GLSL function name (the string the export carries).
- * @param returnType      The operator's return type; the call is widened to the dummy output.
- * @param params          The parameters in call order.
- * @param includeSources  The expanded dependency sources, in compile order.
- */
-std::string BuildOperatorWrapperSource(const char* symbol, SLType returnType,
-                                       const std::vector<OperatorModuleParam>& params,
-                                       const std::vector<std::string>& includeSources);
-
-/**
- * Turns one compiled wrapper module into a linkable SPIR-V library: the named function gains an
- * Export linkage decoration, the dummy entry point and its function body disappear, and the
- * Linkage capability rides along. The patch is instruction-level word surgery — whole
- * instructions inserted or removed at their section boundaries — so the module never needs a
- * disassembly round trip and introduces no dependency on SPIRV-Tools.
- * @param words         The compiled module (the wrapper's entry calls the exported function).
- * @param functionName  The GLSL function to export; the export is matched to the one function the
- *                      wrapper's entry calls.
- * @param error         Receives the failure reason.
- * @return              The patched module, or empty on failure.
- */
-std::vector<uint32_t> ExportSPIRVFunctionForLinking(const std::vector<uint32_t>& words,
-                                                    const char* functionName, std::string* error);
-
-/**
- * Builds one operator's linkable SPIR-V library module: compiles the wrapper (a fragment whose
- * dummy entry calls the operator, forcing its emission) and patches the result for linking.
- * @param compiler      The stage compiler every other module goes through, so the wrapper
- *                      result shares the run's cache.
- * @param wrapperSource  The wrapper's GLSL text, includes already expanded.
- * @param functionName   The operator's GLSL function name; the export carries this string.
- * @param shaderName     The shader name the compile diagnostics report.
- * @param error          Receives the compile or patch failure.
- * @return               The linkable module, or empty on failure.
- */
-std::vector<uint32_t> CompileSPIRVLibraryModule(StageCompiler* compiler,
-                                                const std::string& wrapperSource,
-                                                const char* functionName, const char* shaderName,
-                                                std::string* error);
 
 /**
  * Fails when a module does not have the shape the runtime linker reads: every opcode must be one
