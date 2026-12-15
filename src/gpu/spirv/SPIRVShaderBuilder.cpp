@@ -824,7 +824,7 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
   }
   {
     auto operands = std::vector<uint32_t>{outputId};
-    const auto name = spirv::NameWords(fragment ? "outputColor" : "gl_Position");
+    const auto name = spirv::NameWords(fragment ? "outputColor" : VERTEX_POSITION_NAME);
     operands.insert(operands.end(), name.begin(), name.end());
     writer.Inst(spirv::OP_NAME, operands);
   }

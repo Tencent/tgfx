@@ -62,7 +62,7 @@ enum class IRValueKind : uint8_t {
 /// color); the value's name stays a printing aid and never carries a decision.
 enum class IRStageRole : uint8_t {
   None = 0,
-  /// The clip-space position the vertex stage stores ("gl_Position").
+  /// The clip-space position the vertex stage stores (VERTEX_POSITION_NAME).
   VertexPosition,
   /// The framebuffer-fetched destination color an advanced blend reads ("tgfx_FragColor").
   DestinationColor,
@@ -70,6 +70,11 @@ enum class IRStageRole : uint8_t {
   /// swizzle applies to it and to nothing else.
   FragmentOutput,
 };
+
+/// The debug name the vertex position target carries: GLSL prints it as the stage output, and the
+/// SPIR-V builder names the BuiltIn position variable after it. The languages that keep the
+/// position in their own stage output spell their own target through TextDialect::positionTarget.
+inline constexpr char VERTEX_POSITION_NAME[] = "gl_Position";
 
 /// The scope of a value created outside every loop: the function body.
 inline constexpr uint32_t NO_SCOPE = 0xFFFFFFFFu;

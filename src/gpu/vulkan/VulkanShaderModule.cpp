@@ -57,8 +57,8 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
     LOGE("VulkanShaderModule: SPIR-V binary is empty or not a multiple of 4 bytes.");
     return;
   }
-  // The binary arrives as bytes, so copy it into word storage: reading the string's buffer through
-  // a uint32_t pointer is not defined for a buffer that carries no alignment promise.
+  // The binary arrives as bytes, so copy it into word storage: reading the byte vector through a
+  // uint32_t pointer would alias uint8_t objects as uint32_t, which the language does not define.
   std::vector<uint32_t> words(descriptor.binaryData.size() / sizeof(uint32_t));
   std::memcpy(words.data(), descriptor.binaryData.data(), descriptor.binaryData.size());
   if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {

@@ -366,7 +366,7 @@ void ShaderCtx::position(Value<Float4> clipSpace) const {
   // not a key anything resolves by. Interning keeps a second call on the one target instead of
   // silently overwriting the first.
   const auto value =
-      ir->InternValue("gl_Position", SLType::Float4, Precision::High, IRValueKind::Local);
+      ir->InternValue(VERTEX_POSITION_NAME, SLType::Float4, Precision::High, IRValueKind::Local);
   if (value == INVALID_VALUE_ID) {
     return;
   }
