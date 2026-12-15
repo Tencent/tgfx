@@ -28,7 +28,6 @@
 #include "base/TGFXTest.h"
 #include "core/utils/BlockAllocator.h"
 #include "core/utils/TaskGroup.h"
-#include "core/utils/TaskWait.h"
 #include "core/utils/UniqueID.h"
 #include "gpu/RectsVertexProvider.h"
 #include "gpu/resources/Resource.h"
@@ -268,7 +267,54 @@ TGFX_TEST(ResourceTest, TaskWaitInlineNotifiesWaiters) {
   EXPECT_EQ(task->status(), TaskStatus::Finished);
 }
 
-TGFX_TEST(ResourceTest, TaskWaitTimesOutWhileExecuting) {
+class TaskWaitNotifier {
+ public:
+  explicit TaskWaitNotifier(Task& task) : task(task) {
+  }
+
+  ~TaskWaitNotifier() {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      stopped = true;
+    }
+    condition.notify_one();
+    if (thread.joinable()) {
+      thread.join();
+    }
+  }
+
+  bool start() {
+    std::unique_lock<std::mutex> lock(mutex);
+    thread = std::thread(&TaskWaitNotifier::run, this);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!started) {
+      if (condition.wait_until(lock, deadline) == std::cv_status::timeout) {
+        return started;
+      }
+    }
+    return true;
+  }
+
+ private:
+  void run() {
+    std::unique_lock<std::mutex> lock(mutex);
+    started = true;
+    condition.notify_one();
+    while (!stopped) {
+      TGFX_PRIVATE_ACCESS(task.condition.notify_all();)
+      condition.wait_for(lock, std::chrono::milliseconds(1));
+    }
+  }
+
+  Task& task;
+  std::thread thread = {};
+  std::mutex mutex = {};
+  std::condition_variable condition = {};
+  bool started = false;
+  bool stopped = false;
+};
+
+TGFX_TEST_PRIVATE(ResourceTest, TaskWaitTimeoutUsesFixedDeadline) {
   constexpr uint64_t TimeoutMs = 80;
   auto task = std::make_shared<TaskWaitGate>();
   TaskWaitCaller executor(task);
@@ -276,72 +322,19 @@ TGFX_TEST(ResourceTest, TaskWaitTimesOutWhileExecuting) {
   TaskWaitGateGuard gateGuard(task);
   executor.start();
   ASSERT_TRUE(task->waitUntilStarted());
-  waiter.start();
-  ASSERT_TRUE(waiter.waitForResult(5000));
-  EXPECT_FALSE(waiter.result());
-  EXPECT_GE(waiter.elapsedMs(), TimeoutMs);
-  EXPECT_EQ(task->status(), TaskStatus::Executing);
+  {
+    TaskWaitNotifier notifier(*task);
+    ASSERT_TRUE(notifier.start());
+    waiter.start();
+    ASSERT_TRUE(waiter.waitForResult(5000));
+    EXPECT_FALSE(waiter.result());
+    EXPECT_GE(waiter.elapsedMs(), TimeoutMs);
+    EXPECT_EQ(task->status(), TaskStatus::Executing);
+  }
   task->release();
   EXPECT_TRUE(executor.waitForResult(2000));
 }
 #endif
-
-class ScriptedTaskWait {
- public:
-  using TimePoint = std::chrono::steady_clock::time_point;
-
-  ScriptedTaskWait(std::atomic<TaskStatus>& status, bool completes)
-      : status(status), completes(completes) {
-  }
-
-  TimePoint now() const {
-    return currentTime;
-  }
-
-  std::cv_status wait_until(std::unique_lock<std::mutex>&, TimePoint deadline) {
-    deadlines.push_back(deadline);
-    if (deadlines.size() <= 2) {
-      currentTime += std::chrono::milliseconds(20);
-      return std::cv_status::no_timeout;
-    }
-    if (deadlines.size() == 3 && !completes) {
-      currentTime = deadline;
-      return std::cv_status::timeout;
-    }
-    currentTime += std::chrono::milliseconds(20);
-    status.store(TaskStatus::Finished, std::memory_order_release);
-    return std::cv_status::no_timeout;
-  }
-
-  std::vector<TimePoint> deadlines = {};
-
- private:
-  std::atomic<TaskStatus>& status;
-  bool completes = false;
-  TimePoint currentTime{std::chrono::seconds(1)};
-};
-
-TGFX_TEST(ResourceTest, TaskWaitIgnoresNotifications) {
-  std::mutex mutex = {};
-  std::unique_lock<std::mutex> lock(mutex);
-  std::atomic<TaskStatus> status{TaskStatus::Executing};
-  ScriptedTaskWait wait(status, true);
-  EXPECT_TRUE(WaitForTaskWithTimeout(lock, status, wait, wait, 80));
-  EXPECT_EQ(wait.deadlines.size(), 3u);
-  EXPECT_EQ(status.load(), TaskStatus::Finished);
-}
-
-TGFX_TEST(ResourceTest, TaskWaitTimeoutUsesFixedDeadline) {
-  std::mutex mutex = {};
-  std::unique_lock<std::mutex> lock(mutex);
-  std::atomic<TaskStatus> status{TaskStatus::Executing};
-  ScriptedTaskWait wait(status, false);
-  auto deadline = wait.now() + std::chrono::milliseconds(80);
-  EXPECT_FALSE(WaitForTaskWithTimeout(lock, status, wait, wait, 80));
-  const std::vector<ScriptedTaskWait::TimePoint> expectedDeadlines(3, deadline);
-  EXPECT_EQ(wait.deadlines, expectedDeadlines);
-  EXPECT_EQ(status.load(), TaskStatus::Executing);
-}
 
 TGFX_TEST(ResourceTest, TaskWaitQueuedAndCanceled) {
   auto queued = std::make_shared<TaskWaitGate>();
