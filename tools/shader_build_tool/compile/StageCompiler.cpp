@@ -88,7 +88,11 @@ const TextStage& StageCompiler::translateMSL(const std::vector<uint32_t>& spirv,
     return it->second;
   }
   TextStage entry = {};
-  entry.text = TranslateToMSL(spirv, stage, &entry.error);
+  auto optimized = spirv;
+  if (!OptimizeForTranslation(&optimized, &entry.error)) {
+    return mslCache.emplace(std::move(key), std::move(entry)).first->second;
+  }
+  entry.text = TranslateToMSL(optimized, stage, &entry.error);
   entry.success = !entry.text.empty();
   return mslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
@@ -101,7 +105,11 @@ const TextStage& StageCompiler::translateHLSL(const std::vector<uint32_t>& spirv
     return it->second;
   }
   TextStage entry = {};
-  entry.text = TranslateToHLSL(spirv, stage, &entry.error);
+  auto optimized = spirv;
+  if (!OptimizeForTranslation(&optimized, &entry.error)) {
+    return hlslCache.emplace(std::move(key), std::move(entry)).first->second;
+  }
+  entry.text = TranslateToHLSL(optimized, stage, &entry.error);
   entry.success = !entry.text.empty();
   return hlslCache.emplace(std::move(key), std::move(entry)).first->second;
 }

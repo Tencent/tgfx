@@ -23,6 +23,7 @@
 #include <vector>
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 #include <shaderc/shaderc.hpp>
+#include <spirv-tools/optimizer.hpp>
 #include <spirv_hlsl.hpp>
 #include <spirv_msl.hpp>
 #include <spirv_parser.hpp>
@@ -319,6 +320,43 @@ std::vector<uint32_t> CompileSPIRVForWGSL(const std::string& source, ShaderStage
 }  // namespace
 #endif
 
+bool OptimizeForTranslation(std::vector<uint32_t>* spirv, std::string* error) {
+#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
+  spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_0);
+  std::string diagnostic = {};
+  optimizer.SetMessageConsumer(
+      [&diagnostic](spv_message_level_t, const char*, const spv_position_t&, const char* message) {
+        if (message != nullptr) {
+          diagnostic = message;
+        }
+      });
+  optimizer.RegisterPass(spvtools::CreateDeadBranchElimPass())
+      .RegisterPass(spvtools::CreateMergeReturnPass())
+      .RegisterPass(spvtools::CreateAggressiveDCEPass())
+      .RegisterPass(spvtools::CreatePrivateToLocalPass())
+      .RegisterPass(spvtools::CreateLocalSingleBlockLoadStoreElimPass())
+      .RegisterPass(spvtools::CreateLocalSingleStoreElimPass())
+      .RegisterPass(spvtools::CreateScalarReplacementPass())
+      .RegisterPass(spvtools::CreateLocalAccessChainConvertPass())
+      .RegisterPass(spvtools::CreateLocalMultiStoreElimPass())
+      .RegisterPass(spvtools::CreateCCPPass())
+      .RegisterPass(spvtools::CreateRedundancyEliminationPass())
+      .RegisterPass(spvtools::CreateSimplificationPass())
+      .RegisterPass(spvtools::CreateBlockMergePass())
+      .RegisterPass(spvtools::CreateAggressiveDCEPass());
+  std::vector<uint32_t> optimized = {};
+  if (!optimizer.Run(spirv->data(), spirv->size(), &optimized) || optimized.empty()) {
+    *error = diagnostic.empty() ? "the module failed to optimize before translation" : diagnostic;
+    return false;
+  }
+  *spirv = std::move(optimized);
+  return true;
+#else
+  // Without a translator nothing reaches a translation, so the module stays as it is.
+  return true;
+#endif
+}
+
 std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
                               const std::string& shaderName, uint32_t variantIndex,
                               std::string* error) {
@@ -337,6 +375,10 @@ std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
   auto spirv = CompileSPIRVForWGSL(vulkanGLSL, stage, &compileError);
   if (spirv.empty()) {
     *error = errorPrefix + "GLSL to SPIR-V: " + compileError;
+    return {};
+  }
+  if (!OptimizeForTranslation(&spirv, &compileError)) {
+    *error = errorPrefix + "SPIR-V optimize: " + compileError;
     return {};
   }
   // The reader options mirror WebGPUShaderModule::compileShader so the AOT and JIT paths

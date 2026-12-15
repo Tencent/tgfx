@@ -36,4 +36,15 @@ enum class ShaderStageType { Vertex, Fragment };
 /// error on failure.
 std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std::string* error);
 
+/**
+ * Cleans a module up before a translator reads it. Tint and SPIRV-Cross write what the module
+ * carries, so a catalog module's leftovers would otherwise reach every shader a program links. The
+ * passes match the library modules' minus inlining and dead-function elimination: a catalog
+ * wrapper's entry calls the operator, and that function has to survive as the bundle's unit.
+ * @param spirv  The module; replaced by its optimized form.
+ * @param error  Receives the failure reason.
+ * @return       True when the module was optimized, or when no translator is built in.
+ */
+bool OptimizeForTranslation(std::vector<uint32_t>* spirv, std::string* error);
+
 }  // namespace tgfx
