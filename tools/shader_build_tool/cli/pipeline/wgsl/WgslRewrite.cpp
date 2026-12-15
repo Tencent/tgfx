@@ -29,6 +29,10 @@ bool IsWgslWordChar(char character) {
   return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
 }
 
+bool IsWgslSpaceChar(char character) {
+  return std::isspace(static_cast<unsigned char>(character)) != 0;
+}
+
 /// Whether the character can end an operand: a `&` right after one of these is the bitwise AND,
 /// never the translator's address-of.
 bool IsWgslValueEnd(char character) {
@@ -230,6 +234,62 @@ bool StripWgslPointers(std::string* text, std::string* error) {
     }
   }
   return true;
+}
+
+std::string WgslDeclaredName(const std::string& block) {
+  size_t offset = 0;
+  while (offset <= block.size()) {
+    const auto end = block.find('\n', offset);
+    const auto stop = end == std::string::npos ? block.size() : end;
+    size_t pos = offset;
+    while (pos < stop && IsWgslSpaceChar(block[pos])) {
+      ++pos;
+    }
+    bool matched = false;
+    if (pos + 2 <= stop && block.compare(pos, 2, "fn") == 0) {
+      pos += 2;
+      matched = true;
+    } else if (pos + 5 <= stop && block.compare(pos, 5, "const") == 0) {
+      pos += 5;
+      matched = true;
+    } else if (pos + 6 <= stop && block.compare(pos, 6, "struct") == 0) {
+      pos += 6;
+      matched = true;
+    } else if (pos + 3 <= stop && block.compare(pos, 3, "var") == 0) {
+      pos += 3;
+      if (pos < stop && block[pos] == '<') {
+        const size_t close = block.find('>', pos);
+        if (close == std::string::npos || close >= stop) {
+          matched = false;
+        } else {
+          pos = close + 1;
+          matched = true;
+        }
+      } else {
+        matched = true;
+      }
+    }
+    if (matched) {
+      const size_t keywordsEnd = pos;
+      while (pos < stop && IsWgslSpaceChar(block[pos])) {
+        ++pos;
+      }
+      if (pos > keywordsEnd) {
+        const size_t nameStart = pos;
+        while (pos < stop && IsWgslWordChar(block[pos])) {
+          ++pos;
+        }
+        if (pos > nameStart) {
+          return block.substr(nameStart, pos - nameStart);
+        }
+      }
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    offset = end + 1;
+  }
+  return {};
 }
 
 }  // namespace tgfx

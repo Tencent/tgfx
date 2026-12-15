@@ -39,4 +39,8 @@ void RenameWgslWords(std::string* text, const std::map<std::string, std::string>
 /// one result return a struct instead.
 bool StripWgslPointers(std::string* text, std::string* error);
 
+/// The name a top-level WGSL block declares, or an empty string for a block that declares no name
+/// (a module directive such as `diagnostic(...)`).
+std::string WgslDeclaredName(const std::string& block);
+
 }  // namespace tgfx

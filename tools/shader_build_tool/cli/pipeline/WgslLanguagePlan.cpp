@@ -21,7 +21,6 @@
 #include <set>
 #include <string>
 #include "cli/pipeline/wgsl/WgslBlocks.h"
-#include "cli/pipeline/wgsl/WgslDeclaration.h"
 #include "cli/pipeline/wgsl/WgslMutable.h"
 #include "cli/pipeline/wgsl/WgslRewrite.h"
 #include "compile/StageCompiler.h"

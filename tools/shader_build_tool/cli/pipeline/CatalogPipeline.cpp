@@ -17,13 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/pipeline/CatalogPipeline.h"
-#include <map>
 #include <set>
 #include <string>
 #include <vector>
 #include "cli/catalog/FunctionModule.h"
+#include "cli/pipeline/BlockLinker.h"
 #include "compile/StageCompiler.h"
-#include "core/WordMatch.h"
 
 namespace tgfx {
 
@@ -72,64 +71,13 @@ bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLa
     }
   }
 
-  // (5) Every block becomes an entry named after the declaration it carries. A name that repeats
-  // is an overload group, which one entry carries whole; a declaration block that names nothing is
-  // a module directive the shell prints itself, so the bundle carries none.
-  std::map<std::string, std::string> byName = {};
-  for (const auto& block : blocks.functions) {
-    const std::string name = plan.functionName(block);
-    if (name.empty()) {
-      *error = prefix + "a translated block declares no name";
-      return false;
-    }
-    byName[name] += block;
-  }
-  if (plan.declarationName != nullptr) {
-    for (const auto& block : blocks.declarations) {
-      const std::string name = plan.declarationName(block);
-      if (!name.empty()) {
-        byName[name] += block;
-      }
-    }
+  // (5) Linked: named into entries, every entry tied to the entries its text mentions, entries the
+  // runtime never reaches dropped, and every catalog name covered.
+  if (!LinkBlocks(catalogNames, plan, blocks, prefix, section, error)) {
+    return false;
   }
 
-  // (6) An entry requires every declaration its text mentions, which is what lets a shader pull
-  // one function and receive everything that function needs and nothing else.
-  std::map<std::string, std::string>
-  requires = {};
-  std::set<std::string> required = {};
-  for (const auto& entry : byName) {
-    std::string list = {};
-    for (const auto& other : byName) {
-      if (other.first == entry.first || !MentionsWord(entry.second, other.first)) {
-        continue;
-      }
-      if (!list.empty()) {
-        list += ",";
-      }
-      list += other.first;
-      required.insert(other.first);
-    }
-    requires[entry.first] = list;
-  }
-
-  // (7) A declaration no function mentions and the runtime never looks up is the wrapper's own
-  // leftover: the dummy entry's output and the dummy samplers the collectors kept.
-  for (const auto& entry : byName) {
-    if (catalogNames.count(entry.first) == 0 && required.count(entry.first) == 0) {
-      continue;
-    }
-    section->entries.emplace(entry.first, entry.second);
-    section->requires.emplace(entry.first, requires[entry.first]);
-  }
-  for (const auto& name : catalogNames) {
-    if (section->entries.count(name) == 0) {
-      *error = prefix + "'" + name + "' was never translated";
-      return false;
-    }
-  }
-
-  // (8) The section's own check over the linked entries (MSL: the translator's texture spelling).
+  // (6) The section's own check over the linked entries (MSL: the translator's texture spelling).
   if (plan.checkEntries != nullptr) {
     std::string checkError = {};
     if (!plan.checkEntries(section->entries, &checkError)) {

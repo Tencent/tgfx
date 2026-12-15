@@ -22,17 +22,10 @@
 #include <string>
 #include <vector>
 #include "cli/catalog/CatalogEntry.h"
+#include "cli/pipeline/BlockLinker.h"
 #include "cli/pipeline/TextLanguagePlan.h"
 
 namespace tgfx {
-
-/// One text language's linked entries: the text by name, beside the comma-separated requires list
-/// that says which other entries each one pulls in.
-struct LinkedSection {
-  std::map<std::string, std::string> entries = {};
-  std::map<std::string, std::string>
-  requires = {};
-};
 
 /**
  * Runs the text-language pipeline over the catalog. Every operator of the catalog is compiled and
