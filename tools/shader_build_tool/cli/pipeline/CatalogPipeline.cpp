@@ -22,6 +22,7 @@
 #include <vector>
 #include "cli/catalog/FunctionModule.h"
 #include "cli/pipeline/BlockLinker.h"
+#include "compile/SpirvCanonicalizer.h"
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
@@ -46,15 +47,31 @@ bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLa
     return false;
   }
 
-  // (2) Translated to the language's text; the stage compiler caches the module per input.
+  // (2) Compiled to raw SPIR-V; the stage compiler caches the module per input.
+  std::vector<uint32_t> spirv = {};
+  std::string compileError = {};
+  if (!plan.compile(compiler, module, &spirv, &compileError)) {
+    *error = prefix + compileError;
+    return false;
+  }
+
+  // (3) Canonicalized and checked: the contract every backend relies on (clean passes, accepted
+  // opcodes). Placing it here holds every language to the same form.
+  std::string canonicalizeError = {};
+  if (!CanonicalizeCatalogModule(&spirv, &canonicalizeError)) {
+    *error = prefix + canonicalizeError;
+    return false;
+  }
+
+  // (4) Translated from the canonical module into the language's text.
   std::string text = {};
   std::string translateError = {};
-  if (!plan.translate(compiler, module, &text, &translateError)) {
+  if (!plan.translate(compiler, spirv, &text, &translateError)) {
     *error = prefix + translateError;
     return false;
   }
 
-  // (3) Cut into top-level blocks: functions and the declarations beside them.
+  // (5) Cut into top-level blocks: functions and the declarations beside them.
   TranslatedBlocks blocks = {};
   std::string collectError = {};
   if (!plan.collectBlocks(text, &blocks, &collectError)) {
@@ -62,7 +79,7 @@ bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLa
     return false;
   }
 
-  // (4) Repaired for the runtime's calling convention before the blocks are named.
+  // (6) Repaired for the runtime's calling convention before the blocks are named.
   if (plan.adapt != nullptr) {
     std::string adaptError = {};
     if (!plan.adapt(catalogNames, &blocks, &adaptError)) {
@@ -71,13 +88,13 @@ bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLa
     }
   }
 
-  // (5) Linked: named into entries, every entry tied to the entries its text mentions, entries the
+  // (7) Linked: named into entries, every entry tied to the entries its text mentions, entries the
   // runtime never reaches dropped, and every catalog name covered.
   if (!LinkBlocks(catalogNames, plan, blocks, prefix, section, error)) {
     return false;
   }
 
-  // (6) The section's own check over the linked entries (MSL: the translator's texture spelling).
+  // (8) The section's own check over the linked entries (MSL: the translator's texture spelling).
   if (plan.checkEntries != nullptr) {
     std::string checkError = {};
     if (!plan.checkEntries(section->entries, &checkError)) {

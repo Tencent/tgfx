@@ -20,18 +20,20 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 #include "compile/ShaderStage.h"
 
 namespace tgfx {
 
-/// Converts #define-expanded template GLSL to WGSL: preprocess into Vulkan GLSL with separated
-/// texture/sampler bindings, compile to SPIR-V via shaderc, optimize, then translate to WGSL via
-/// tint. Binding contract (must match WebGPURenderPipeline and the runtime JIT path in
-/// WebGPUShaderModule): group 0; binding 0/1 = vertex/fragment uniform blocks; per sampler i
-/// (declaration order): texture binding = 2+2i, sampler binding = 3+2i. Returns an empty string and
-/// sets error on failure.
-std::string CompileGLSLToWGSL(const std::string& source, ShaderStageType stage,
-                              const std::string& shaderName, uint32_t variantIndex,
-                              std::string* error);
+/// Prepares #define-expanded template GLSL for the WGSL reader: runs the preprocessor and rewrites
+/// combined image samplers into separated texture and sampler bindings (group 0; per sampler i in
+/// declaration order: texture binding = 2+2i, sampler binding = 3+2i). Returns the rewritten Vulkan
+/// GLSL text and sets error on failure.
+std::string PrepareWgslSource(const std::string& source, ShaderStageType stage, std::string* error);
+
+/// Translates canonical SPIR-V to WGSL via tint. The reader options mirror
+/// WebGPUShaderModule::compileShader so the AOT and JIT paths produce equivalent WGSL from the same
+/// shader sources. Returns the WGSL text and sets error on failure.
+std::string TranslateToWGSL(const std::vector<uint32_t>& spirv, std::string* error);
 
 }  // namespace tgfx

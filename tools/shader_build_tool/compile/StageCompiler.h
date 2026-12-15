@@ -54,11 +54,11 @@ struct TextStage {
 };
 
 /// Owns the reuse of compiled stages of one build. Every expensive compilation (GLSL to SPIR-V,
-/// GLSL to WGSL, SPIR-V to MSL, SPIR-V to HLSL) is looked up by a key built from everything that
-/// feeds it: the exact text the compiler receives, the stage, and the compiler options. The reuse
-/// spans one run only, which is where the repeats are: a vertex permutation shared by many
-/// fragment variants, and one module translated for several consumers. Failures are remembered
-/// for this run too, so a stage that cannot compile is attempted once.
+/// SPIR-V to MSL, SPIR-V to HLSL) is looked up by a key built from everything that feeds it: the
+/// exact text the compiler receives, the stage, and the compiler options. The reuse spans one run
+/// only, which is where the repeats are: a vertex permutation shared by many fragment variants,
+/// and one module translated for several consumers. Failures are remembered for this run too, so a
+/// stage that cannot compile is attempted once.
 class StageCompiler {
  public:
   StageCompiler() = default;
@@ -66,10 +66,6 @@ class StageCompiler {
   /// Compiles one GLSL stage to SPIR-V, reusing a previous compilation of the same inputs.
   const SpirvStage& compileSpirv(const std::string& source, ShaderStageType stage,
                                  const std::string& shaderName, uint32_t variantIndex);
-
-  /// Translates GLSL to WGSL, reusing a previous translation of the same inputs.
-  const TextStage& compileWgsl(const std::string& source, ShaderStageType stage,
-                               const std::string& shaderName, uint32_t variantIndex);
 
   /// Translates SPIR-V to MSL, reusing a previous translation of the same module: the emitters
   /// share one vertex module across many fragment variants, so the translation repeats within a
@@ -82,7 +78,6 @@ class StageCompiler {
 
  private:
   std::map<std::string, SpirvStage> spirvCache;
-  std::map<std::string, TextStage> wgslCache;
   std::map<std::string, TextStage> mslCache;
   std::map<std::string, TextStage> hlslCache;
 };

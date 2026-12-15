@@ -35,8 +35,13 @@ struct TranslatedBlocks {
   std::vector<std::string> declarations = {};
 };
 
-/// Compiles the catalog module and translates it into the language's text.
-using CatalogTranslateFn = bool (*)(StageCompiler* compiler, const std::string& module,
+/// Compiles the catalog module to raw SPIR-V. The pipeline canonicalizes the result before any
+/// translator reads it.
+using CatalogCompileFn = bool (*)(StageCompiler* compiler, const std::string& module,
+                                  std::vector<uint32_t>* spirv, std::string* error);
+
+/// Translates canonical SPIR-V into the language's text.
+using CatalogTranslateFn = bool (*)(StageCompiler* compiler, const std::vector<uint32_t>& spirv,
                                     std::string* text, std::string* error);
 
 /// Cuts a translated module into its top-level blocks.
@@ -57,10 +62,10 @@ using CatalogSectionCheckFn = bool (*)(const std::map<std::string, std::string>&
                                        std::string* error);
 
 /// Everything the text-language pipeline needs to know about one language, as data: how its
-/// catalog module is translated, how the translated text is cut into blocks, which adapter repairs
-/// the translator's output, how a block's declared name is found, and what the section carries
-/// beside the linked entries. A new text backend adds one instance and never a branch in the
-/// pipeline.
+/// catalog module is compiled and translated, how the translated text is cut into blocks, which
+/// adapter repairs the translator's output, how a block's declared name is found, and what the
+/// section carries beside the linked entries. A new text backend adds one instance and never a
+/// branch in the pipeline.
 struct TextLanguagePlan {
   /// The section this plan fills.
   ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
@@ -68,6 +73,7 @@ struct TextLanguagePlan {
   const char* section = "";
   /// The defines the catalog module is compiled with ("#define WEBGPU\n" for WGSL, "" otherwise).
   const char* defines = "";
+  CatalogCompileFn compile = nullptr;
   CatalogTranslateFn translate = nullptr;
   CatalogBlockCollectorFn collectBlocks = nullptr;
   CatalogBlockAdapterFn adapt = nullptr;

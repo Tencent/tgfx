@@ -39,11 +39,4 @@ std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType sta
                                   const std::string& shaderName, uint32_t variantIndex,
                                   std::string* error);
 
-/// The one GLSL to SPIR-V compile every translated section shares: zero optimization and the
-/// Vulkan 1.0 target the runtime validates against. The caller supplies the file name the
-/// diagnostics report. Returns the module words, or an empty vector with the compiler's raw
-/// diagnostic in *diagnostic.
-std::vector<uint32_t> CompileGLSLToSPIRV(const std::string& source, ShaderStageType stage,
-                                         const std::string& filename, std::string* diagnostic);
-
 }  // namespace tgfx

@@ -23,8 +23,6 @@
 #include "compile/GlslCompiler.h"
 #include "compile/HlslTranslator.h"
 #include "compile/MslTranslator.h"
-#include "compile/SpirvCanonicalizer.h"
-#include "compile/WgslTranslator.h"
 
 namespace tgfx {
 namespace {
@@ -71,20 +69,6 @@ const SpirvStage& StageCompiler::compileSpirv(const std::string& source, ShaderS
   return spirvCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 
-const TextStage& StageCompiler::compileWgsl(const std::string& source, ShaderStageType stage,
-                                            const std::string& shaderName, uint32_t variantIndex) {
-  auto key =
-      TextKey("wgsl", stage, shaderName + "_variant_" + std::to_string(variantIndex), source);
-  auto it = wgslCache.find(key);
-  if (it != wgslCache.end()) {
-    return it->second;
-  }
-  TextStage entry = {};
-  entry.text = CompileGLSLToWGSL(source, stage, shaderName, variantIndex, &entry.error);
-  entry.success = !entry.text.empty();
-  return wgslCache.emplace(std::move(key), std::move(entry)).first->second;
-}
-
 const TextStage& StageCompiler::translateMSL(const std::vector<uint32_t>& spirv,
                                              ShaderStageType stage) {
   auto key = ModuleKey("msl", stage, spirv);
@@ -93,11 +77,7 @@ const TextStage& StageCompiler::translateMSL(const std::vector<uint32_t>& spirv,
     return it->second;
   }
   TextStage entry = {};
-  auto optimized = spirv;
-  if (!OptimizeForTranslation(&optimized, &entry.error)) {
-    return mslCache.emplace(std::move(key), std::move(entry)).first->second;
-  }
-  entry.text = TranslateToMSL(optimized, stage, &entry.error);
+  entry.text = TranslateToMSL(spirv, stage, &entry.error);
   entry.success = !entry.text.empty();
   return mslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
@@ -110,11 +90,7 @@ const TextStage& StageCompiler::translateHLSL(const std::vector<uint32_t>& spirv
     return it->second;
   }
   TextStage entry = {};
-  auto optimized = spirv;
-  if (!OptimizeForTranslation(&optimized, &entry.error)) {
-    return hlslCache.emplace(std::move(key), std::move(entry)).first->second;
-  }
-  entry.text = TranslateToHLSL(optimized, stage, &entry.error);
+  entry.text = TranslateToHLSL(spirv, stage, &entry.error);
   entry.success = !entry.text.empty();
   return hlslCache.emplace(std::move(key), std::move(entry)).first->second;
 }

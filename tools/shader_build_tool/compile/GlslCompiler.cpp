@@ -78,8 +78,6 @@ namespace {
 // a higher version here would let a translation rely on what that validator rejects.
 constexpr auto SPIRV_TARGET_ENV = shaderc_env_version_vulkan_1_0;
 
-}  // namespace
-
 // One GLSL to SPIR-V compile with the options every translated section shares: zero optimization
 // (every section slices the module by function) and the Vulkan 1.0 target the runtime validates
 // against. Returns the words, or an empty vector with the compiler's raw diagnostic.
@@ -98,6 +96,8 @@ std::vector<uint32_t> CompileGLSLToSPIRV(const std::string& source, ShaderStageT
   }
   return {spvResult.cbegin(), spvResult.cend()};
 }
+
+}  // namespace
 
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
                                   const std::string& shaderName, uint32_t variantIndex,

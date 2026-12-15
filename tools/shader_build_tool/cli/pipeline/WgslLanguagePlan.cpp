@@ -20,26 +20,39 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 #include "cli/pipeline/wgsl/WgslBlocks.h"
 #include "cli/pipeline/wgsl/WgslMutable.h"
 #include "cli/pipeline/wgsl/WgslRewrite.h"
 #include "compile/StageCompiler.h"
+#include "compile/WgslTranslator.h"
 #include "core/BlockName.h"
 
 namespace tgfx {
 namespace {
 
-bool TranslateCatalogToWgsl(StageCompiler* compiler, const std::string& module, std::string* text,
-                            std::string* error) {
+bool CompileCatalogModule(StageCompiler* compiler, const std::string& module,
+                          std::vector<uint32_t>* spirv, std::string* error) {
   // WGSL requires implicit-lod reads in uniform control flow, so the WebGPU section selects the
   // uniform branch every conditional catalog source carries.
-  const auto& wgsl = compiler->compileWgsl(module, ShaderStageType::Fragment, "catalog_wgsl", 0);
-  if (!wgsl.success) {
-    *error = wgsl.error;
+  const std::string prepared = PrepareWgslSource(module, ShaderStageType::Fragment, error);
+  if (prepared.empty()) {
     return false;
   }
-  *text = wgsl.text;
+  const auto& stage =
+      compiler->compileSpirv(prepared, ShaderStageType::Fragment, "catalog_wgsl", 0);
+  if (!stage.success) {
+    *error = "GLSL to SPIR-V: " + stage.error;
+    return false;
+  }
+  *spirv = stage.spirv;
   return true;
+}
+
+bool TranslateCatalogToWgsl(StageCompiler* /*compiler*/, const std::vector<uint32_t>& spirv,
+                            std::string* text, std::string* error) {
+  *text = TranslateToWGSL(spirv, error);
+  return !text->empty();
 }
 
 bool CollectWgslCatalogBlocks(const std::string& text, TranslatedBlocks* blocks,
@@ -83,6 +96,7 @@ TextLanguagePlan WgslLanguagePlan() {
   plan.language = ShaderLibraryLanguage::WGSL;
   plan.section = "WGSL section";
   plan.defines = "#define WEBGPU\n";
+  plan.compile = CompileCatalogModule;
   plan.translate = TranslateCatalogToWgsl;
   plan.collectBlocks = CollectWgslCatalogBlocks;
   plan.adapt = AdaptWgslBlocks;

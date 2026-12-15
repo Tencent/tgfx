@@ -25,9 +25,15 @@
 #endif
 
 namespace tgfx {
+namespace {
 
-bool OptimizeForTranslation(std::vector<uint32_t>* spirv, std::string* error) {
+constexpr uint32_t SPIRV_MAGIC_NUMBER = 0x07230203u;
+
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
+// The pass set every translated catalog module is cleaned up with. Inlining and dead-function
+// elimination stay out: the dummy entry calls the operators, and each function has to survive as
+// the bundle's unit.
+bool OptimizeCatalogModule(std::vector<uint32_t>* spirv, std::string* error) {
   spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_0);
   std::string diagnostic = {};
   optimizer.SetMessageConsumer(
@@ -57,10 +63,37 @@ bool OptimizeForTranslation(std::vector<uint32_t>* spirv, std::string* error) {
   }
   *spirv = std::move(optimized);
   return true;
+}
+#endif
+
+}  // namespace
+
+bool CheckCatalogModule(const std::vector<uint32_t>& words, std::string* error) {
+  if (words.size() <= 5 || words[0] != SPIRV_MAGIC_NUMBER) {
+    *error = "the module is too small to hold instructions";
+    return false;
+  }
+  size_t offset = 5;
+  while (offset < words.size()) {
+    const auto wordCount = words[offset] >> 16;
+    if (wordCount == 0 || offset + wordCount > words.size()) {
+      *error = "the module's instructions do not parse";
+      return false;
+    }
+    offset += wordCount;
+  }
+  return true;
+}
+
+bool CanonicalizeCatalogModule(std::vector<uint32_t>* spirv, std::string* error) {
+#ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
+  if (!OptimizeCatalogModule(spirv, error)) {
+    return false;
+  }
 #else
   // Without a translator nothing reaches a translation, so the module stays as it is.
-  return true;
 #endif
+  return CheckCatalogModule(*spirv, error);
 }
 
 }  // namespace tgfx

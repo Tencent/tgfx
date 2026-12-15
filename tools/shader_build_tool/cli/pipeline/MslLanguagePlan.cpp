@@ -68,14 +68,20 @@ struct spvUnsafeArray
     }
 };)MSL";
 
-bool TranslateCatalogToMsl(StageCompiler* compiler, const std::string& module, std::string* text,
-                           std::string* error) {
-  const auto& spirv = compiler->compileSpirv(module, ShaderStageType::Fragment, "catalog", 0);
-  if (!spirv.success) {
-    *error = "GLSL to SPIR-V: " + spirv.error;
+bool CompileCatalogModule(StageCompiler* compiler, const std::string& module,
+                          std::vector<uint32_t>* spirv, std::string* error) {
+  const auto& stage = compiler->compileSpirv(module, ShaderStageType::Fragment, "catalog", 0);
+  if (!stage.success) {
+    *error = "GLSL to SPIR-V: " + stage.error;
     return false;
   }
-  const auto& translated = compiler->translateMSL(spirv.spirv, ShaderStageType::Fragment);
+  *spirv = stage.spirv;
+  return true;
+}
+
+bool TranslateCatalogToMsl(StageCompiler* compiler, const std::vector<uint32_t>& spirv,
+                           std::string* text, std::string* error) {
+  const auto& translated = compiler->translateMSL(spirv, ShaderStageType::Fragment);
   if (!translated.success) {
     *error = "SPIR-V to MSL: " + translated.error;
     return false;
@@ -146,6 +152,7 @@ TextLanguagePlan MslLanguagePlan() {
   plan.language = ShaderLibraryLanguage::MSL;
   plan.section = "MSL section";
   plan.defines = "";
+  plan.compile = CompileCatalogModule;
   plan.translate = TranslateCatalogToMsl;
   plan.collectBlocks = CollectMslCatalogBlocks;
   plan.adapt = AdaptMslBlocks;
