@@ -28,6 +28,7 @@
 #include "core/utils/StrokeUtils.h"
 #include "core/utils/USE.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/FilterEvaluationContext.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ops/AtlasTextOp.h"
 #include "gpu/ops/HairlineLineOp.h"
@@ -61,9 +62,10 @@ static bool HasDifferentViewMatrix(const std::vector<PlacementPtr<RectRecord>>& 
 
 OpsCompositor::OpsCompositor(std::shared_ptr<RenderTargetProxy> proxy, uint32_t renderFlags,
                              std::optional<PMColor> clearColor,
-                             std::shared_ptr<ColorSpace> colorSpace)
-    : context(proxy->getContext()), renderTarget(std::move(proxy)), renderFlags(renderFlags),
-      clearColor(clearColor), dstColorSpace(std::move(colorSpace)) {
+                             std::shared_ptr<ColorSpace> colorSpace,
+                             FilterEvaluationContext* filterContext)
+    : context(proxy->getContext()), filterContext(filterContext), renderTarget(std::move(proxy)),
+      renderFlags(renderFlags), clearColor(clearColor), dstColorSpace(std::move(colorSpace)) {
   DEBUG_ASSERT(renderTarget != nullptr);
 }
 
@@ -607,11 +609,17 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
       break;
   }
   if (drawOp != nullptr && pendingType == PendingOpType::Image) {
+    FilterEvaluationContext localFilterContext = {};
+    auto evaluationContext = filterContext != nullptr ? filterContext : &localFilterContext;
+    if (evaluationContext->hasError()) {
+      return;
+    }
     FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()),
                    drawScale.value_or(1.0f)};
+    args.filterContext = evaluationContext;
     auto processor =
         FragmentProcessor::Make(pendingImage, args, pendingSampling, pendingConstraint);
-    if (processor == nullptr) {
+    if (processor == nullptr || evaluationContext->hasError()) {
       return;
     }
     drawOp->addColorFP(std::move(processor));

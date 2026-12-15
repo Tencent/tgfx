@@ -33,6 +33,7 @@
 #include "core/utils/ShapeUtils.h"
 #include "core/utils/StrokeUtils.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/FilterEvaluationContext.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Window.h"
 
@@ -265,16 +266,17 @@ static SamplingOptions GetSamplingOptions(float glyphRenderScale, bool fauxItali
 
 RenderContext::RenderContext(std::shared_ptr<RenderTargetProxy> proxy, uint32_t renderFlags,
                              bool clearAll, Surface* surface,
-                             std::shared_ptr<ColorSpace> colorSpace)
+                             std::shared_ptr<ColorSpace> colorSpace,
+                             FilterEvaluationContext* filterContext)
     : renderTarget(std::move(proxy)), renderFlags(renderFlags), surface(surface),
-      _colorSpace(std::move(colorSpace)) {
+      _colorSpace(std::move(colorSpace)), filterContext(filterContext) {
   if (clearAll) {
     auto drawingManager = renderTarget->getContext()->drawingManager();
     auto target = surface ? surface->collectFrame(drawingManager, renderTarget) : renderTarget;
     if (target != nullptr) {
       renderTarget = std::move(target);
-      opsCompositor = drawingManager->addOpsCompositor(renderTarget, renderFlags,
-                                                       PMColor::Transparent(), _colorSpace);
+      opsCompositor = drawingManager->addOpsCompositor(
+          renderTarget, renderFlags, PMColor::Transparent(), _colorSpace, filterContext);
     }
   }
 }
@@ -491,8 +493,8 @@ OpsCompositor* RenderContext::getOpsCompositor(bool discardContent) {
       return nullptr;
     }
     renderTarget = std::move(target);
-    opsCompositor =
-        drawingManager->addOpsCompositor(renderTarget, renderFlags, std::nullopt, _colorSpace);
+    opsCompositor = drawingManager->addOpsCompositor(renderTarget, renderFlags, std::nullopt,
+                                                     _colorSpace, filterContext);
   } else if (discardContent) {
     opsCompositor->discardAll();
   }
@@ -510,8 +512,8 @@ void RenderContext::replaceRenderTarget(std::shared_ptr<RenderTargetProxy> newRe
     DEBUG_ASSERT(oldContent->width() == renderTarget->width() &&
                  oldContent->height() == renderTarget->height());
     auto drawingManager = renderTarget->getContext()->drawingManager();
-    opsCompositor =
-        drawingManager->addOpsCompositor(renderTarget, renderFlags, std::nullopt, _colorSpace);
+    opsCompositor = drawingManager->addOpsCompositor(renderTarget, renderFlags, std::nullopt,
+                                                     _colorSpace, filterContext);
     Brush brush = {{}, BlendMode::Src, false};
     opsCompositor->fillImageRect(std::move(oldContent), renderTarget->bounds(),
                                  renderTarget->bounds(), {}, Matrix::I(), ClipStack{}, brush,

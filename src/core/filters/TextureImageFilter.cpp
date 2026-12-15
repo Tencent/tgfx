@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <optional>
 #include "core/ClipStack.h"
@@ -27,10 +28,10 @@
 #include "core/images/PictureImage.h"
 #include "core/images/TextureImage.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
-#include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/TextureGrainNoise.h"
 #include "core/utils/Types.h"
+#include "gpu/FilterEvaluationContext.h"
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
@@ -73,6 +74,25 @@ enum class TextureSourceWindowStatus {
   Invalid,
   ExceedsLimit,
 };
+
+FilterWindowKey MakeTextureWindowKey(const void* producer, const std::shared_ptr<Image>& source,
+                                     const TextureSourceWindow& window, bool mipmapped,
+                                     FilterMode copyFilterMode, uint32_t renderFlags) {
+  FilterWindowKey key = {};
+  key.producer = producer;
+  key.source = source.get();
+  key.sourceRect = window.sourceRect;
+  key.recordedRect = window.recordedRect;
+  key.width = window.rasterWidth;
+  key.height = window.rasterHeight;
+  key.scale = window.scale;
+  key.mipmapped = mipmapped;
+  key.alphaOnly = source->isAlphaOnly();
+  key.colorSpace = source->colorSpace().get();
+  key.renderFlags = renderFlags;
+  key.copyFilterMode = copyFilterMode;
+  return key;
+}
 
 struct TextureGrainGradient {
   Point x = Point::Zero();
@@ -468,16 +488,22 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(
 
 void ReportTextureSourceWindowFailure(TextureSourceWindowStatus status, const Rect& drawRect,
                                       float scale, const TextureSourceWindow& window,
-                                      int maximumTextureDimension) {
+                                      int maximumTextureDimension,
+                                      FilterEvaluationContext* filterContext) {
+  char message[256] = {};
   if (status == TextureSourceWindowStatus::ExceedsLimit) {
-    LOGE(
-        "TextureImageFilter source window %dx%d exceeds GPU texture limit %d "
-        "(draw %.2fx%.2f, scale %.3f)",
-        window.rasterWidth, window.rasterHeight, maximumTextureDimension, drawRect.width(),
-        drawRect.height(), scale);
+    std::snprintf(message, sizeof(message),
+                  "TextureImageFilter source window %dx%d exceeds GPU texture limit %d "
+                  "(draw %.2fx%.2f, scale %.3f)",
+                  window.rasterWidth, window.rasterHeight, maximumTextureDimension,
+                  drawRect.width(), drawRect.height(), scale);
   } else if (status == TextureSourceWindowStatus::Invalid) {
-    LOGE("TextureImageFilter cannot represent source window for draw %.2fx%.2f", drawRect.width(),
-         drawRect.height());
+    std::snprintf(message, sizeof(message),
+                  "TextureImageFilter cannot represent source window for draw %.2fx%.2f",
+                  drawRect.width(), drawRect.height());
+  }
+  if (message[0] != '\0') {
+    ReportFilterError(filterContext, message);
   }
 }
 
@@ -505,17 +531,26 @@ FixedGridRaster MakeFixedGridRaster(const std::shared_ptr<Image>& source, const 
 
 std::shared_ptr<TextureProxy> MakePictureTextureProxy(const std::shared_ptr<Image>& source,
                                                       const FPArgs& args,
-                                                      const TextureSourceWindow& window) {
+                                                      const TextureSourceWindow& window,
+                                                      const void* producer) {
   auto pictureImage = Types::Get(source.get()) == Types::ImageType::Picture
                           ? static_cast<PictureImage*>(source.get())
                           : nullptr;
   if (pictureImage == nullptr) {
     return nullptr;
   }
+  auto context = args.filterContext;
+  FilterWindowKey key = {};
+  if (context != nullptr) {
+    key = MakeTextureWindowKey(producer, source, window, false, FilterMode::Nearest,
+                               args.renderFlags);
+    auto cached = context->findTexture(key);
+    if (cached != nullptr) {
+      return cached;
+    }
+  }
   auto raster = MakeFixedGridRaster(source, args, window, false);
   if (raster.target == nullptr) {
-    LOGE("TextureImageFilter failed to create picture window %dx%d", window.rasterWidth,
-         window.rasterHeight);
     return nullptr;
   }
   // The target texel centers and the source lattice use this single affine transform. The clip
@@ -525,14 +560,22 @@ std::shared_ptr<TextureProxy> MakePictureTextureProxy(const std::shared_ptr<Imag
   clipRect.roundOut();
   ClipStack clip = {};
   clip.clipRect(clipRect, Matrix::I(), false);
-  RenderContext renderContext(raster.target, args.renderFlags, true, nullptr, source->colorSpace());
+  RenderContext renderContext(raster.target, args.renderFlags, true, nullptr, source->colorSpace(),
+                              context);
   Matrix totalMatrix = raster.sourceToTarget;
   if (pictureImage->matrix != nullptr) {
     totalMatrix.preConcat(*pictureImage->matrix);
   }
   renderContext.drawPicture(pictureImage->picture, totalMatrix, clip);
   renderContext.flush();
-  return raster.target->asTextureProxy();
+  if (context != nullptr && context->hasError()) {
+    return nullptr;
+  }
+  auto textureProxy = raster.target->asTextureProxy();
+  if (context != nullptr) {
+    context->addTexture(key, textureProxy);
+  }
+  return textureProxy;
 }
 
 bool IsPlanarYUVTexture(const std::shared_ptr<Image>& source) {
@@ -548,16 +591,25 @@ bool IsPlanarYUVTexture(const std::shared_ptr<Image>& source) {
 std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Image>& source,
                                                         const FPArgs& args,
                                                         const SamplingOptions& sampling,
-                                                        const TextureSourceWindow& window) {
+                                                        const TextureSourceWindow& window,
+                                                        const void* producer) {
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
-  auto raster = MakeFixedGridRaster(source, args, window, mipmapped);
-  if (raster.target == nullptr) {
-    LOGE("TextureImageFilter failed to create source window %dx%d", window.rasterWidth,
-         window.rasterHeight);
-    return nullptr;
-  }
   auto copyFilterMode =
       FloatNearlyEqual(window.scale, 1.0f) ? FilterMode::Nearest : sampling.minFilterMode;
+  auto context = args.filterContext;
+  FilterWindowKey key = {};
+  if (context != nullptr) {
+    key =
+        MakeTextureWindowKey(producer, source, window, mipmapped, copyFilterMode, args.renderFlags);
+    auto cached = context->findTexture(key);
+    if (cached != nullptr) {
+      return cached;
+    }
+  }
+  auto raster = MakeFixedGridRaster(source, args, window, mipmapped);
+  if (raster.target == nullptr) {
+    return nullptr;
+  }
   auto copySampling = SamplingOptions(copyFilterMode, MipmapMode::None);
   auto targetBounds = Rect::MakeWH(raster.target->width(), raster.target->height());
   // The target is cleared to transparent and the draw is clipped to the real source domain.
@@ -568,12 +620,20 @@ std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Im
   }
   ClipStack clip = {};
   clip.clipRect(clipRect, Matrix::I(), false);
-  RenderContext renderContext(raster.target, args.renderFlags, true, nullptr, source->colorSpace());
+  RenderContext renderContext(raster.target, args.renderFlags, true, nullptr, source->colorSpace(),
+                              context);
   // Keep antialiasing at fractional source edges, matching normal Image drawing.
   Brush brush = {{}, BlendMode::Src};
   renderContext.drawImage(source, copySampling, raster.sourceToTarget, clip, brush);
   renderContext.flush();
-  return raster.target->asTextureProxy();
+  if (context != nullptr && context->hasError()) {
+    return nullptr;
+  }
+  auto textureProxy = raster.target->asTextureProxy();
+  if (context != nullptr) {
+    context->addTexture(key, textureProxy);
+  }
+  return textureProxy;
 }
 
 }  // namespace
@@ -668,8 +728,11 @@ std::shared_ptr<TextureProxy> TextureImageFilter::lockTextureProxy(std::shared_p
   auto scale = std::isfinite(args.drawScale) && args.drawScale > 0.0f ? args.drawScale : 1.0f;
   auto result = ImageFilter::lockTextureProxy(std::move(source), renderBounds, args);
   if (result == nullptr) {
-    LOGE("TextureImageFilter failed to render filtered texture %.2fx%.2f at scale %.3f",
-         renderBounds.width(), renderBounds.height(), scale);
+    char message[192] = {};
+    std::snprintf(message, sizeof(message),
+                  "TextureImageFilter failed to render filtered texture %.2fx%.2f at scale %.3f",
+                  renderBounds.width(), renderBounds.height(), scale);
+    ReportFilterError(args.filterContext, message);
   }
   return result;
 }
@@ -678,6 +741,9 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     std::shared_ptr<Image> source, const FPArgs& args, const SamplingOptions& sampling,
     SrcRectConstraint constraint, const Matrix* uvMatrix) const {
   if (source == nullptr || args.context == nullptr) {
+    return nullptr;
+  }
+  if (args.filterContext != nullptr && args.filterContext->hasError()) {
     return nullptr;
   }
   auto sourceType = Types::Get(source.get());
@@ -737,7 +803,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       auto result =
           finishProcessor(std::move(displacedSourceFragment), std::move(unshiftedSourceFragment),
                           std::move(attenuatedSourceFragment));
-      if (result != nullptr) {
+      if (result != nullptr && (args.filterContext == nullptr || !args.filterContext->hasError())) {
         return result;
       }
     }
@@ -749,18 +815,23 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   auto status = ComputeTextureSourceWindow(params, args.drawRect, scale, uvMatrix, sourceBounds,
                                            maximumTextureDimension, &window);
   if (status != TextureSourceWindowStatus::Success) {
-    ReportTextureSourceWindowFailure(status, args.drawRect, scale, window, maximumTextureDimension);
+    if (status != TextureSourceWindowStatus::Empty) {
+      ReportTextureSourceWindowFailure(status, args.drawRect, scale, window,
+                                       maximumTextureDimension, args.filterContext);
+    }
     return nullptr;
   }
   std::shared_ptr<TextureProxy> sourceProxy = nullptr;
   if (sourceType == Types::ImageType::Picture) {
-    sourceProxy = MakePictureTextureProxy(source, args, window);
+    sourceProxy = MakePictureTextureProxy(source, args, window, this);
   } else {
-    sourceProxy = MakeFixedGridTextureProxy(source, args, sampling, window);
+    sourceProxy = MakeFixedGridTextureProxy(source, args, sampling, window, this);
   }
   if (sourceProxy == nullptr) {
-    LOGE("TextureImageFilter failed to allocate source window %dx%d (GPU limit %d)",
-         window.rasterWidth, window.rasterHeight, maximumTextureDimension);
+    if (args.filterContext == nullptr || !args.filterContext->hasError()) {
+      ReportFilterError(args.filterContext,
+                        "TextureImageFilter failed to create its source window.");
+    }
     return nullptr;
   }
   auto makeProxyFragment = [&]() {
@@ -781,13 +852,17 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     unshiftedSourceFragment = makeOriginalSourceFragment();
     attenuatedSourceFragment = makeProxyFragment();
     if (unshiftedSourceFragment == nullptr || attenuatedSourceFragment == nullptr) {
-      LOGE("TextureImageFilter could not sample the original source alpha");
+      ReportFilterError(args.filterContext,
+                        "TextureImageFilter could not sample the original source alpha.");
       return nullptr;
     }
   }
   auto result =
       finishProcessor(std::move(displacedSourceFragment), std::move(unshiftedSourceFragment),
                       std::move(attenuatedSourceFragment));
+  if (args.filterContext != nullptr && args.filterContext->hasError()) {
+    return nullptr;
+  }
   return result;
 }
 

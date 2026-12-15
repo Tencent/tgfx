@@ -18,6 +18,7 @@
 
 #include "tgfx/core/ImageFilter.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/FilterEvaluationContext.h"
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
@@ -57,10 +58,14 @@ std::shared_ptr<TextureProxy> ImageFilter::lockTextureProxy(std::shared_ptr<Imag
   FPArgs fpArgs(args.context, args.renderFlags,
                 Rect::MakeWH(renderTarget->width(), renderTarget->height()),
                 std::max(textureScaleX, textureScaleY));
+  fpArgs.filterContext = args.filterContext;
   Matrix matrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   matrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
   auto processor =
       asFragmentProcessor(std::move(source), fpArgs, {}, SrcRectConstraint::Fast, &matrix);
+  if (processor == nullptr || (args.filterContext != nullptr && args.filterContext->hasError())) {
+    return nullptr;
+  }
   auto drawingManager = args.context->drawingManager();
   if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
     return nullptr;
@@ -94,6 +99,7 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
   auto isAlphaOnly = source->isAlphaOnly();
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
+  tpArgs.filterContext = args.filterContext;
   auto textureProxy = lockTextureProxy(std::move(source), dstBounds, tpArgs);
   if (textureProxy == nullptr) {
     return nullptr;

@@ -76,7 +76,12 @@ class FilterImage : public SubsetImage {
                                                       const Matrix* uvMatrix) const override;
 
  private:
+  friend class NoiseFilterImage;
+
   static std::shared_ptr<Image> Wrap(std::shared_ptr<Image> source, const Rect& bounds,
                                      std::shared_ptr<ImageFilter> filter);
+
+  std::shared_ptr<TextureProxy> lockTextureProxyForLocalBounds(const Rect& localBounds,
+                                                               const TPArgs& args) const;
 };
 }  // namespace tgfx

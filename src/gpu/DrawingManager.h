@@ -31,6 +31,7 @@
 
 namespace tgfx {
 struct RuntimeInputTexture;
+class FilterEvaluationContext;
 
 class DrawingManager {
  public:
@@ -169,7 +170,8 @@ class DrawingManager {
   std::shared_ptr<OpsCompositor> addOpsCompositor(std::shared_ptr<RenderTargetProxy> renderTarget,
                                                   uint32_t renderFlags,
                                                   std::optional<PMColor> clearColor = std::nullopt,
-                                                  std::shared_ptr<ColorSpace> colorSpace = nullptr);
+                                                  std::shared_ptr<ColorSpace> colorSpace = nullptr,
+                                                  FilterEvaluationContext* filterContext = nullptr);
 
   struct WindowTarget {
     std::weak_ptr<Window> window;

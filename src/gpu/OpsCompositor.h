@@ -28,6 +28,8 @@
 
 namespace tgfx {
 
+class FilterEvaluationContext;
+
 /**
  * AppliedClipStatus represents the result of applying a clip to a draw operation.
  */
@@ -148,9 +150,11 @@ class OpsCompositor {
    */
   OpsCompositor(std::shared_ptr<RenderTargetProxy> proxy, uint32_t renderFlags,
                 std::optional<PMColor> clearColor = std::nullopt,
-                std::shared_ptr<ColorSpace> colorSpace = nullptr);
+                std::shared_ptr<ColorSpace> colorSpace = nullptr,
+                FilterEvaluationContext* filterContext = nullptr);
 
   Context* context = nullptr;
+  FilterEvaluationContext* filterContext = nullptr;
   std::list<std::shared_ptr<OpsCompositor>>::iterator cachedPosition;
   std::shared_ptr<RenderTargetProxy> renderTarget = nullptr;
   uint32_t renderFlags = 0;

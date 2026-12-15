@@ -50,6 +50,7 @@ std::shared_ptr<TextureProxy> TransformImage::lockTextureProxySubset(
   auto sourceMatrix = concatUVMatrix(&uvMatrix);
   FPArgs fpArgs(args.context, args.renderFlags, Rect::MakeWH(rect.width(), rect.height()),
                 1.0f / sourceMatrix->getMinScale());
+  fpArgs.filterContext = args.filterContext;
   auto processor = FragmentProcessor::Make(source, fpArgs, samplingOptions, SrcRectConstraint::Fast,
                                            AddressOf(sourceMatrix));
   auto drawingManager = args.context->drawingManager();

@@ -22,6 +22,8 @@
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
+class FilterEvaluationContext;
+
 /**
  * PictureImage is an image that draws a Picture.
  */
@@ -73,7 +75,7 @@ class PictureImage : public Image {
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 
   bool drawPicture(std::shared_ptr<RenderTargetProxy> renderTarget, uint32_t renderFlags,
-                   const Matrix* extraMatrix) const;
+                   const Matrix* extraMatrix, FilterEvaluationContext* filterContext) const;
 
  private:
   int _width = 0;

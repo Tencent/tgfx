@@ -150,6 +150,7 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
   }
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
+  tpArgs.filterContext = args.filterContext;
   auto textureProxy = filter->lockTextureProxy(source, dstBounds, tpArgs);
   if (textureProxy == nullptr) {
     return nullptr;
@@ -163,5 +164,12 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
   auto allocator = args.context->drawingAllocator();
   return TiledTextureEffect::Make(allocator, textureProxy, samplingArgs, &matrix,
                                   source->isAlphaOnly());
+}
+
+std::shared_ptr<TextureProxy> FilterImage::lockTextureProxyForLocalBounds(
+    const Rect& localBounds, const TPArgs& args) const {
+  auto sourceBounds = localBounds;
+  sourceBounds.offset(bounds.x(), bounds.y());
+  return filter->lockTextureProxy(source, sourceBounds, args);
 }
 }  // namespace tgfx
