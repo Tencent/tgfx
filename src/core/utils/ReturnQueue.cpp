@@ -32,7 +32,7 @@ void ReturnQueue::NotifyReferenceReachedZero(ReturnNode* node) {
   // unreferencedQueue member afterwards.
   auto unreferencedQueue = std::move(node->unreferencedQueue);
   DEBUG_ASSERT(unreferencedQueue != nullptr);
-  unreferencedQueue->queue.enqueue(node);
+  unreferencedQueue->enqueue(node);
 }
 
 ReturnQueue::~ReturnQueue() {

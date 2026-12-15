@@ -90,8 +90,8 @@ class DrawingBuffer {
   void schedulePresents(Context* context);
 
   /**
-   * Delivers the batch's window presentations after the command buffer submission. When presented
-   * is false the frames are reclaimed without being presented.
+   * Presents the batch's scheduled frames if its outputs are usable. Otherwise discards every
+   * window frame the batch used or attempted to present.
    */
   void deliverFrames(Context* context, bool presented);
 

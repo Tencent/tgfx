@@ -298,6 +298,12 @@ bool D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
   TransitionResourceState(cmd, d3d12Src->d3d12Resource(), D3D12_RESOURCE_STATE_COPY_SOURCE,
                           D3D12_RESOURCE_STATE_COMMON);
   recordTextureStateChange(d3d12Src.get(), D3D12_RESOURCE_STATE_COMMON);
+  if (d3d12Dst->usage() & GPUBufferUsage::READBACK) {
+    // The submit path arms the fence only on success, so clear any fence left by a previous batch
+    // here; a batch that is abandoned or rejected must leave the buffer unreadable.
+    d3d12Dst->setReadbackFence(nullptr, 0);
+    session.readbacks.push_back(d3d12Dst.get());
+  }
   return true;
 }
 
@@ -443,10 +449,10 @@ std::shared_ptr<CommandBuffer> D3D12CommandEncoder::onFinish() {
   if (FAILED(hr)) {
     LOGE("D3D12CommandEncoder: ID3D12GraphicsCommandList::Close failed, HRESULT=0x%08X",
          static_cast<unsigned>(hr));
-    _gpu->reclaimAbandonedSession(std::move(session));
+    D3D12GPU::ReclaimAbandonedSession(std::move(session));
     return nullptr;
   }
-  return std::make_shared<D3D12CommandBuffer>(_gpu, std::move(session));
+  return std::make_shared<D3D12CommandBuffer>(std::move(session));
 }
 
 void D3D12CommandEncoder::recordTextureStateChange(D3D12Texture* texture,
@@ -471,13 +477,13 @@ void D3D12CommandEncoder::recordTextureStateChange(D3D12Texture* texture,
   }
 }
 
-void D3D12CommandEncoder::onRelease(D3D12GPU* gpu) {
+void D3D12CommandEncoder::onRelease(D3D12GPU*) {
   // If onFinish() was called, the session has already been moved to D3D12CommandBuffer.
   // This path only handles abandoned encoders (encoding was started but never finished).
   if (session.commandList == nullptr) {
     return;
   }
-  gpu->reclaimAbandonedSession(std::move(session));
+  D3D12GPU::ReclaimAbandonedSession(std::move(session));
 }
 
 }  // namespace tgfx

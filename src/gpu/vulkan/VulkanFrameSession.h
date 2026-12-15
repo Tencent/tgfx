@@ -19,6 +19,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <vector>
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanResource.h"
@@ -60,6 +61,14 @@ struct FrameSession {
   // When cleared after fence signals, refcounts decrement; resources reaching zero enter the
   // ReturnQueue and are safely destroyed during processUnreferencedResources().
   std::vector<std::shared_ptr<VulkanResource>> retainedResources;
+  // Encoders keep layout changes local until the queue accepts the commands.
+  struct ImageLayout {
+    VkImage image = VK_NULL_HANDLE;
+    std::shared_ptr<VkImageLayout> state;
+    std::optional<VkImageLayout> initialLayout;
+    VkImageLayout finalLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  };
+  std::vector<ImageLayout> imageLayouts;
 
 #if defined(_WIN32) && !defined(__ANDROID__)
   // VkDeviceMemory that must be guarded by a Win32 keyed mutex (key = 0) around this session's
@@ -76,7 +85,8 @@ struct FrameSession {
         descriptorPools(std::move(other.descriptorPools)),
         deferredFramebuffers(std::move(other.deferredFramebuffers)),
         deferredRenderPasses(std::move(other.deferredRenderPasses)),
-        retainedResources(std::move(other.retainedResources))
+        retainedResources(std::move(other.retainedResources)),
+        imageLayouts(std::move(other.imageLayouts))
 #if defined(_WIN32) && !defined(__ANDROID__)
         ,
         keyedMutexMemories(std::move(other.keyedMutexMemories))
@@ -95,6 +105,7 @@ struct FrameSession {
       deferredFramebuffers = std::move(other.deferredFramebuffers);
       deferredRenderPasses = std::move(other.deferredRenderPasses);
       retainedResources = std::move(other.retainedResources);
+      imageLayouts = std::move(other.imageLayouts);
 #if defined(_WIN32) && !defined(__ANDROID__)
       keyedMutexMemories = std::move(other.keyedMutexMemories);
 #endif

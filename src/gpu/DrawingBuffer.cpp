@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DrawingBuffer.h"
+#include <algorithm>
 #include "core/utils/UniqueID.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -87,6 +88,13 @@ void DrawingBuffer::deliverFrames(Context* context, bool presented) {
       proxy->onPresentFrame(context);
     } else {
       proxy->onDiscardFrame(context);
+    }
+  }
+  if (!presented) {
+    for (auto& proxy : windowUsages) {
+      if (std::find(presentables.begin(), presentables.end(), proxy) == presentables.end()) {
+        proxy->onDiscardFrame(context);
+      }
     }
   }
   presentables.clear();

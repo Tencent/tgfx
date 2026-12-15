@@ -42,6 +42,7 @@ static constexpr VkImageUsageFlags DesiredSwapchainUsage = VK_IMAGE_USAGE_COLOR_
                                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
+#if defined(_WIN32) || defined(__OHOS__) || defined(__ANDROID__)
 static void DestroySwapchainResources(VkDevice device, VkInstance instance, VkSurfaceKHR surface,
                                       VkSwapchainKHR swapchain) {
   if (swapchain != VK_NULL_HANDLE) {
@@ -51,6 +52,7 @@ static void DestroySwapchainResources(VkDevice device, VkInstance instance, VkSu
     vkDestroySurfaceKHR(instance, surface, nullptr);
   }
 }
+#endif
 
 static std::vector<std::shared_ptr<VulkanSwapchainImageState>> CreateImageStates(VkDevice device,
                                                                                  size_t count) {
@@ -123,8 +125,7 @@ static VkPresentModeKHR ChoosePresentMode(VkPhysicalDevice physicalDevice, VkSur
 // Holds all Vulkan-specific handles and swapchain resources. Defined here (not in the header) so
 // that vulkan.h is never required by downstream translation units that include VulkanWindow.h.
 struct VulkanWindow::PlatformState {
-  VkDevice cachedDevice = VK_NULL_HANDLE;
-  VkInstance cachedInstance = VK_NULL_HANDLE;
+  VulkanGPU* gpu = nullptr;
   VkSurfaceKHR surface = VK_NULL_HANDLE;
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
   std::vector<VkImage> images;
@@ -160,7 +161,15 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
         "Only sRGB output is currently available.");
   }
 
-  auto vulkanGPU = static_cast<VulkanGPU*>(device->lockContext()->gpu());
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    return nullptr;
+  }
+  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
+  if (!vulkanGPU->reclaimRetiredSwapchains() || vulkanGPU->isContextLost()) {
+    device->unlock();
+    return nullptr;
+  }
 
   if (!vulkanGPU->extensions().swapchain) {
     LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
@@ -293,8 +302,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
     return nullptr;
   }
   auto state = std::make_unique<PlatformState>();
-  state->cachedDevice = vkDevice;
-  state->cachedInstance = vkInstance;
+  state->gpu = vulkanGPU;
   state->surface = surface;
   state->swapchain = swapchain;
   state->images = std::move(images);
@@ -329,7 +337,15 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(OHNativeWindow* nativeWindo
         "Only sRGB output is currently available.");
   }
 
-  auto vulkanGPU = static_cast<VulkanGPU*>(device->lockContext()->gpu());
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    return nullptr;
+  }
+  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
+  if (!vulkanGPU->reclaimRetiredSwapchains() || vulkanGPU->isContextLost()) {
+    device->unlock();
+    return nullptr;
+  }
 
   if (!vulkanGPU->extensions().swapchain) {
     LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
@@ -475,8 +491,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(OHNativeWindow* nativeWindo
     return nullptr;
   }
   auto state = std::make_unique<PlatformState>();
-  state->cachedDevice = vkDevice;
-  state->cachedInstance = vkInstance;
+  state->gpu = vulkanGPU;
   state->surface = surface;
   state->swapchain = swapchain;
   state->images = std::move(images);
@@ -511,7 +526,15 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(ANativeWindow* nativeWindow
         "Only sRGB output is currently available.");
   }
 
-  auto vulkanGPU = static_cast<VulkanGPU*>(device->lockContext()->gpu());
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    return nullptr;
+  }
+  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
+  if (!vulkanGPU->reclaimRetiredSwapchains() || vulkanGPU->isContextLost()) {
+    device->unlock();
+    return nullptr;
+  }
 
   if (!vulkanGPU->extensions().swapchain) {
     LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
@@ -640,8 +663,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(ANativeWindow* nativeWindow
     return nullptr;
   }
   auto state = std::make_unique<PlatformState>();
-  state->cachedDevice = vkDevice;
-  state->cachedInstance = vkInstance;
+  state->gpu = vulkanGPU;
   state->surface = surface;
   state->swapchain = swapchain;
   state->images = std::move(images);
@@ -667,18 +689,23 @@ VulkanWindow::VulkanWindow(std::shared_ptr<Device> device, std::unique_ptr<Platf
 }
 
 VulkanWindow::~VulkanWindow() {
-  // Do not lock the device: this destructor may run inside a locked scope and the device mutex is
-  // not recursive. vkDeviceWaitIdle() is enough for the cleanup.
-  vkDeviceWaitIdle(_platformState->cachedDevice);
-  DestroyImageStates(_platformState->cachedDevice, _platformState->imageStates);
-  DestroySwapchainResources(_platformState->cachedDevice, _platformState->cachedInstance,
-                            _platformState->surface, _platformState->swapchain);
+  // This destructor may run inside a locked context. Finish acquisition even for frames that
+  // never made it to the queue; waiting for the device alone does not cover their WSI signals.
+  for (const auto& weakProxy : _platformState->activeProxies) {
+    if (auto proxy = weakProxy.lock()) {
+      proxy->onDiscardFrame(nullptr);
+    }
+  }
+  _platformState->gpu->deferSwapchainRelease(_platformState->swapchain, _platformState->surface,
+                                             std::move(_platformState->imageStates));
 }
 
 bool VulkanWindow::PlatformState::recreateSwapchain(VkDevice device,
                                                     const VkSurfaceCapabilitiesKHR& capabilities,
                                                     const VkExtent2D& extent) {
-  vkDeviceWaitIdle(device);
+  if (!gpu->drainForSwapchainChange() || gpu->isContextLost()) {
+    return false;
+  }
 
   uint32_t imageCount = capabilities.minImageCount + 1;
   if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount) {
@@ -706,7 +733,17 @@ bool VulkanWindow::PlatformState::recreateSwapchain(VkDevice device,
   swapchainInfo.oldSwapchain = swapchain;
 
   VkSwapchainKHR newSwapchain = VK_NULL_HANDLE;
-  if (vkCreateSwapchainKHR(device, &swapchainInfo, nullptr, &newSwapchain) != VK_SUCCESS) {
+  auto result = vkCreateSwapchainKHR(device, &swapchainInfo, nullptr, &newSwapchain);
+  if (swapchain != VK_NULL_HANDLE) {
+    // Vulkan retires oldSwapchain even when creation of its replacement fails.
+    DestroyImageStates(device, imageStates);
+    vkDestroySwapchainKHR(device, swapchain, nullptr);
+    swapchain = VK_NULL_HANDLE;
+    images.clear();
+    (*generation)++;
+  }
+  if (result != VK_SUCCESS) {
+    LOGE("VulkanWindow: could not recreate swapchain: %s", VkResultToString(result));
     return false;
   }
   uint32_t newImageCount = 0;
@@ -727,8 +764,6 @@ bool VulkanWindow::PlatformState::recreateSwapchain(VkDevice device,
     return false;
   }
 
-  DestroyImageStates(device, imageStates);
-  vkDestroySwapchainKHR(device, swapchain, nullptr);
   swapchain = newSwapchain;
   images = std::move(newImages);
   imageStates = std::move(newImageStates);
@@ -736,8 +771,6 @@ bool VulkanWindow::PlatformState::recreateSwapchain(VkDevice device,
   height = static_cast<int>(extent.height);
   supportsReadback = VulkanSupportsReadback(imageUsage);
   outOfDate = std::make_shared<bool>(false);
-  // Invalidate proxies of the old swapchain; callers must create a new Surface.
-  (*generation)++;
   return true;
 }
 

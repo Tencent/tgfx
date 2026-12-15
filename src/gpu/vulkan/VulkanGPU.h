@@ -23,6 +23,7 @@
 #include <deque>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 #include "core/utils/ReturnQueue.h"
@@ -185,7 +186,6 @@ class VulkanGPU : public GPU {
     VmaAllocation stagingAlloc = VK_NULL_HANDLE;
     std::shared_ptr<VulkanTexture> texture;
     VkBufferImageCopy region = {};
-    VkImageLayout originalLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   };
 
   // All parameters for a single vkQueueSubmit + optional vkQueuePresentKHR. After consumption,
@@ -195,14 +195,15 @@ class VulkanGPU : public GPU {
     std::vector<PendingUpload> uploads;
     std::vector<VkCommandBuffer> commandBuffers;
     std::shared_ptr<VulkanSemaphore> signalSemaphore;
-    std::shared_ptr<VulkanSemaphore> waitSemaphore;
+    std::vector<std::shared_ptr<VulkanSemaphore>> waitSemaphores;
     std::chrono::steady_clock::time_point frameTime = {};
 
     // A swapchain frame of this submission: either an acquire wait or a presentation, never both.
     struct PresentInfo {
       VkSwapchainKHR swapchain = VK_NULL_HANDLE;
       uint32_t imageIndex = 0;
-      VkSemaphore imageAvailable = VK_NULL_HANDLE;
+      VkImage image = VK_NULL_HANDLE;
+      VulkanAcquireSync acquire;
       VkSemaphore presentSemaphore = VK_NULL_HANDLE;
       std::shared_ptr<VkImageLayout> layout;
       std::shared_ptr<bool> outOfDate;
@@ -211,10 +212,37 @@ class VulkanGPU : public GPU {
     std::vector<PresentInfo> presents;
   };
 
-  bool executeSubmission(SubmitRequest request);
+  /** Submits the request, taking its resources only if the queue accepts it. */
+  bool executeSubmission(SubmitRequest& request);
   void waitAllInflightSubmissions();
+
+  /** Defers window destruction until the GPU can drain submissions on the context thread. */
+  void deferSwapchainRelease(VkSwapchainKHR swapchain, VkSurfaceKHR surface,
+                             std::vector<std::shared_ptr<VulkanSwapchainImageState>> images);
+
+  /** Reclaims swapchains retired by windows, on the context thread. */
+  bool reclaimRetiredSwapchains();
+
+  /** Drains submitted work and unconsumed acquisitions before changing a swapchain. */
+  bool drainForSwapchainChange();
+
   std::chrono::steady_clock::time_point lastFenceSignalTime() const;
+
+  /** Reports whether the device can no longer accept submissions. */
+  bool isContextLost() const {
+    return contextLost;
+  }
   void reclaimAbandonedSession(FrameSession session);
+
+  /** Makes a semaphore and a fence for a single swapchain acquisition. */
+  VulkanAcquireSync makeAcquireSync();
+
+  /** Releases the synchronization objects after the acquire has finished, if it succeeded. */
+  void releaseAcquireSync(VulkanAcquireSync acquire, bool acquired);
+
+  /** Releases acquisitions and invalidates presentations that were not submitted. */
+  void abandonPresents(std::vector<SubmitRequest::PresentInfo>& presents);
+
   VkDescriptorPool acquireDescriptorPool();
   void releaseDescriptorPool(VkDescriptorPool pool);
 
@@ -263,16 +291,26 @@ class VulkanGPU : public GPU {
     std::chrono::steady_clock::time_point frameTime = {};
     FrameSession session;
     std::vector<PendingUpload> uploads;
-    std::vector<VkSemaphore> ownedSemaphores;
+    std::vector<VulkanAcquireSync> acquisitions;
   };
 
   void reclaimSubmission(InflightSubmission& submission);
-  void abandonPresents(std::vector<SubmitRequest::PresentInfo>& presents);
   void pollCompletedSubmissions();
+  bool reclaimDeferredAcquisitions(bool wait);
   VkFence acquireFence();
   void recycleFence(VkFence fence);
 
   std::deque<InflightSubmission> inflightSubmissions;
+  std::mutex acquireMutex;
+  std::vector<VulkanAcquireSync> deferredAcquisitions;
+  struct RetiredSwapchain {
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    std::vector<std::shared_ptr<VulkanSwapchainImageState>> images;
+  };
+  std::mutex retiredSwapchainMutex;
+  std::vector<RetiredSwapchain> retiredSwapchains;
+  std::mutex fencePoolMutex;
   std::vector<VkFence> fencePool;
   std::atomic<int64_t> _lastFenceSignalTime = {0};
 

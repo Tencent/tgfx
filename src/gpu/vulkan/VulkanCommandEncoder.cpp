@@ -19,6 +19,7 @@
 #include "VulkanCommandEncoder.h"
 #include "VulkanBuffer.h"
 #include "VulkanCommandBuffer.h"
+#include "VulkanCommandQueue.h"
 #include "VulkanGPU.h"
 #include "VulkanRenderPass.h"
 #include "VulkanTexture.h"
@@ -132,6 +133,30 @@ GPU* VulkanCommandEncoder::gpu() const {
   return _gpu;
 }
 
+VkImageLayout VulkanCommandEncoder::textureLayout(const VulkanTexture& texture) const {
+  for (const auto& layout : session.imageLayouts) {
+    if (layout.state.get() == texture.layoutStatePtr().get()) {
+      return layout.finalLayout;
+    }
+  }
+  auto queue = static_cast<VulkanCommandQueue*>(_gpu->queue());
+  return queue->layoutAfterUploads(texture);
+}
+
+void VulkanCommandEncoder::setTextureLayout(const VulkanTexture& texture,
+                                            std::optional<VkImageLayout> initialLayout,
+                                            VkImageLayout finalLayout) {
+  auto state = texture.layoutStatePtr();
+  for (auto& layout : session.imageLayouts) {
+    if (layout.state == state) {
+      layout.finalLayout = finalLayout;
+      return;
+    }
+  }
+  session.imageLayouts.push_back(
+      {texture.vulkanImage(), std::move(state), initialLayout, finalLayout});
+}
+
 std::shared_ptr<RenderPass> VulkanCommandEncoder::onBeginRenderPass(
     const RenderPassDescriptor& descriptor) {
   return VulkanRenderPass::Make(this, descriptor);
@@ -161,11 +186,11 @@ void VulkanCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcText
   if (copyWidth == 0 || copyHeight == 0) {
     // Even if nothing is copied, ensure dst layout is valid for subsequent use.
     auto vulkanDst = std::static_pointer_cast<VulkanTexture>(dstTexture);
-    if (vulkanDst->currentLayout() == VK_IMAGE_LAYOUT_UNDEFINED) {
+    if (textureLayout(*vulkanDst) == VK_IMAGE_LAYOUT_UNDEFINED) {
       retainTexture(vulkanDst);
       TransitionImageLayout(session.commandBuffer, vulkanDst->vulkanImage(),
                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-      vulkanDst->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
+      setTextureLayout(*vulkanDst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     }
     return;
   }
@@ -178,10 +203,12 @@ void VulkanCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcText
 
   auto srcAspect = VkFormatToAspectFlags(vulkanSrc->vulkanFormat());
   auto dstAspect = VkFormatToAspectFlags(vulkanDst->vulkanFormat());
+  auto srcLayout = textureLayout(*vulkanSrc);
+  auto dstLayout = textureLayout(*vulkanDst);
 
-  TransitionImageLayout(commandBuffer, vulkanSrc->vulkanImage(), vulkanSrc->currentLayout(),
+  TransitionImageLayout(commandBuffer, vulkanSrc->vulkanImage(), srcLayout,
                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcAspect);
-  TransitionImageLayout(commandBuffer, vulkanDst->vulkanImage(), vulkanDst->currentLayout(),
+  TransitionImageLayout(commandBuffer, vulkanDst->vulkanImage(), dstLayout,
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dstAspect);
 
   VkImageCopy region = {};
@@ -199,8 +226,8 @@ void VulkanCommandEncoder::copyTextureToTexture(std::shared_ptr<Texture> srcText
   TransitionImageLayout(commandBuffer, vulkanDst->vulkanImage(),
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, dstAspect);
 
-  vulkanSrc->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
-  vulkanDst->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
+  setTextureLayout(*vulkanSrc, srcLayout, VK_IMAGE_LAYOUT_GENERAL);
+  setTextureLayout(*vulkanDst, dstLayout, VK_IMAGE_LAYOUT_GENERAL);
 }
 
 bool VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTexture,
@@ -235,8 +262,8 @@ bool VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextu
   retainResource(vulkanDst);
 
   auto aspectMask = VkFormatToAspectFlags(vulkanSrc->vulkanFormat());
-
-  TransitionImageLayout(commandBuffer, vulkanSrc->vulkanImage(), vulkanSrc->currentLayout(),
+  auto srcLayout = textureLayout(*vulkanSrc);
+  TransitionImageLayout(commandBuffer, vulkanSrc->vulkanImage(), srcLayout,
                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, aspectMask);
 
   auto bytesPerPixel = static_cast<uint32_t>(VkFormatBytesPerPixel(vulkanSrc->vulkanFormat()));
@@ -258,7 +285,7 @@ bool VulkanCommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextu
 
   TransitionImageLayout(commandBuffer, vulkanSrc->vulkanImage(),
                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, aspectMask);
-  vulkanSrc->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
+  setTextureLayout(*vulkanSrc, srcLayout, VK_IMAGE_LAYOUT_GENERAL);
   return true;
 }
 
@@ -271,6 +298,7 @@ void VulkanCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> te
     return;
   }
   retainTexture(vulkanTexture);
+  auto oldLayout = textureLayout(*vulkanTexture);
 
   auto commandBuffer = session.commandBuffer;
   auto image = vulkanTexture->vulkanImage();
@@ -290,7 +318,7 @@ void VulkanCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> te
   barrier.subresourceRange.levelCount = 1;
 
   barrier.subresourceRange.baseMipLevel = 0;
-  barrier.oldLayout = vulkanTexture->currentLayout();
+  barrier.oldLayout = oldLayout;
   barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
   barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
   barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -346,7 +374,7 @@ void VulkanCommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> te
                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
                        &barrier);
 
-  vulkanTexture->setCurrentLayout(VK_IMAGE_LAYOUT_GENERAL);
+  setTextureLayout(*vulkanTexture, oldLayout, VK_IMAGE_LAYOUT_GENERAL);
 }
 
 std::shared_ptr<CommandBuffer> VulkanCommandEncoder::onFinish() {
