@@ -88,13 +88,6 @@ TEST(ProgramAssemblerTest, SplitsTheOperatorLibraryPerStage) {
   EXPECT_EQ(vertexFunctions.find("tgfxApplyLuma"), std::string::npos);
   EXPECT_NE(functions.find("tgfxApplyLuma"), std::string::npos);
   EXPECT_EQ(functions.find("tgfxTransformPosition"), std::string::npos);
-
-  if (dialect->needsSupportPrelude) {
-    // The prelude carries the diagnostic directive the shell's own textureSample needs, so both
-    // shells take it even when a shell embeds no operator.
-    EXPECT_NE(functions.find("diagnostic(off, derivative_uniformity)"), std::string::npos);
-    EXPECT_NE(vertexFunctions.find("diagnostic(off, derivative_uniformity)"), std::string::npos);
-  }
 }
 
 }  // namespace tgfx

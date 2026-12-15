@@ -78,10 +78,6 @@ struct TextDialect {
   /// leaves that stage's slot unreported.
   int uniformSlots[2] = {-1, -1};
   AttributeBinding attributeBinding = AttributeBinding::ByName;
-  /// Whether the language needs a fixed prelude ahead of the operators. Every language places its
-  /// operator library per stage: each stage is its own module and the IR rejects a call that
-  /// crosses stages, so the prelude reaches both shells.
-  bool needsSupportPrelude = false;
   /// Whether the language spells a rectangle or an external sampler read. Only GLSL does: the other
   /// languages reject such a read rather than sampling the texture as a 2D one, which would read
   /// the wrong data without a diagnostic.

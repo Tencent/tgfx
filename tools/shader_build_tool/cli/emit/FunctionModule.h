@@ -32,4 +32,18 @@ std::string BuildFunctionModuleGLSL(const CatalogEntry& entry,
                                     const std::vector<const CatalogEntry*>& ordered,
                                     const std::string& defines, std::string* error);
 
+/**
+ * The one module the whole catalog is translated in: every source once in dependency order, the
+ * dummy samplers the calls need, and a main that calls each function inside its own block. A single
+ * module keeps one copy of every shared helper and one numbering space for the temporaries a
+ * translator invents, so the translated text splits into entries that never collide and never need
+ * deduplicating.
+ * @param entries  Every catalog entry, operators and helpers alike.
+ * @param defines  The defines the language needs, prepended after the version line.
+ * @param error    Receives the failure reason.
+ * @return         The module's GLSL text, or empty on failure.
+ */
+std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
+                                   const std::string& defines, std::string* error);
+
 }  // namespace tgfx

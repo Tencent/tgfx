@@ -30,6 +30,7 @@
 #include "cli/emit/MslCatalog.h"
 #include "cli/emit/SpirvSection.h"
 #include "cli/emit/WgslCatalog.h"
+#include "cli/verify/SectionSelfCheck.h"
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
@@ -125,22 +126,30 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
       return false;
     }
     std::map<std::string, std::string> wgslByName = {};
-    std::string support = {};
-    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &support, error)) {
+    std::map<std::string, std::string> wgslRequires = {};
+    if (!BuildCatalogWgsl(entries, compiler, &wgslByName, &wgslRequires, error)) {
       return false;
     }
-    wgsl.entries.reserve(sorted.size() + 1);
-    for (const CatalogEntry* entry : sorted) {
-      const auto found = wgslByName.find(entry->name);
-      if (found == wgslByName.end()) {
-        *error = "WGSL section: '" + entry->name + "' was never translated";
-        return false;
-      }
-      if (!AppendLibraryEntry(&wgsl, entry->name, found->second, RequiresOf(*entry), error)) {
+    wgsl.entries.reserve(wgslByName.size());
+    for (const auto& [name, text] : wgslByName) {
+      const auto requires = wgslRequires.find(name);
+      if (!AppendLibraryEntry(&wgsl, name, text,
+                              requires == wgslRequires.end() ? std::string() : requires->second,
+                              error)) {
         return false;
       }
     }
-    if (!AppendLibraryEntry(&wgsl, "__wgsl_support__", support, "", error)) {
+    // The section is self-contained by construction: a shader that pulls one entry receives
+    // everything that entry mentions and nothing else. The check fails the build if that ever stops
+    // holding, instead of leaving a shader to compile against a name it does not carry.
+    std::set<std::string> catalogNames = {};
+    for (const auto& entry : entries) {
+      catalogNames.insert(entry.name);
+    }
+    std::vector<SectionSelfCheckIssue> issues = {};
+    if (!CheckSectionSelfConsistency(wgsl, catalogNames, &issues)) {
+      *error = "the WGSL section is not self-contained: " + issues.front().entry + " " +
+               issues.front().detail;
       return false;
     }
   }

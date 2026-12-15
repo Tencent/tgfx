@@ -73,6 +73,10 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
 
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
+  // The shell reads textures with textureSample inside branches, which WGSL rejects unless the
+  // derivative-uniformity diagnostic is off. That is the shell's own requirement, so it is printed
+  // here instead of riding along in the library the shader pulls.
+  out.append("diagnostic(off, derivative_uniformity);\n\n");
   StageText::AppendSection(&out, inputs.functions);
   StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
   if (isVertex) {

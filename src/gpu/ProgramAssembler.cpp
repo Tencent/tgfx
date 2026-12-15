@@ -72,17 +72,6 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   // text has to appear in both modules.
   std::set<std::string> emittedFunctions = {};
   std::set<std::string> emittedVertexFunctions = {};
-  if (dialect.needsSupportPrelude) {
-    // The prelude carries the diagnostic directive the shell's own textureSample needs, so both
-    // shells take it even when a shell embeds no operator.
-    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__",
-                                                   &emittedFunctions, functions) ||
-        !ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__",
-                                                   &emittedVertexFunctions, vertexFunctions)) {
-      LOGE("ProgramAssembler: the WGSL section carries no support prelude");
-      return false;
-    }
-  }
   for (const auto& expr : ir.exprs) {
     const char* symbol = nullptr;
     bool vertexStage = false;
