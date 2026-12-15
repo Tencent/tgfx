@@ -1997,6 +1997,20 @@ TEST(ProgramIRTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {
   EXPECT_NE(builder.Failure().find("belongs to the vertex stage"), std::string::npos);
 }
 
+// A fragment-stage operator called from the vertex stage names a function the vertex shell does
+// not carry, so the builder refuses the call instead of emitting a broken shader.
+TEST(ProgramIRTest, RejectsAFragmentOperatorInTheVertexStage) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  ASSERT_NE(color, INVALID_VALUE_ID);
+  builder.SetStage(ShaderStage::Vertex);
+  const auto result = builder.CreateCall(OperatorID::Luma, {color, zero, zero, zero});
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos)
+      << builder.Failure();
+}
+
 TEST(ProgramIRTest, RejectsALoopHeaderThatReadsABodyWrittenValue) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);

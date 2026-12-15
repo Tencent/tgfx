@@ -123,7 +123,7 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
         continue;
       }
       symbol = desc->glslSymbol;
-      vertexStage = desc->vertexStage;
+      vertexStage = desc->stage == OperatorStage::Vertex;
     }
     if (symbol == nullptr) {
       continue;

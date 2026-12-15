@@ -40,6 +40,12 @@ struct OperatorParam {
   }
 };
 
+/// The stage an operator's body may be called from.
+enum class OperatorStage : uint8_t {
+  Vertex,
+  Fragment,
+};
+
 struct OperatorDesc {
   OperatorID id = INVALID_OPERATOR_ID;
   const char* debugName = nullptr;
@@ -47,10 +53,10 @@ struct OperatorDesc {
   SLType returnType = SLType::Void;
   std::vector<OperatorParam> params = {};
   std::vector<const char*> includes = {};
-  /// The stage the operator's body may be called from. The text route hands a vertex-stage
-  /// operator's body to the vertex shell alone, since the fragment operators may read
-  /// fragment-only builtins.
-  bool vertexStage = false;
+  /// The stage the operator's body may be called from. A vertex-stage operator's body travels to
+  /// the vertex shell alone and a fragment-stage operator's to the fragment shell alone, so a call
+  /// from the other stage would name a function the shader does not carry.
+  OperatorStage stage = OperatorStage::Fragment;
 };
 
 /// Returns the manifest entry for an operator, or null when the id is unknown.

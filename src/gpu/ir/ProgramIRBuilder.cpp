@@ -468,10 +468,14 @@ ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& 
     MarkFailed("a call names an operator the manifest does not carry");
     return INVALID_VALUE_ID;
   }
-  // A vertex-stage operator's body is only printed into the vertex shell, so calling it from the
-  // fragment stage would name a function the fragment shader does not carry.
-  if (desc->vertexStage && currentStage != ShaderStage::Vertex) {
-    MarkFailed("the operator '" + std::string(desc->debugName) + "' belongs to the vertex stage");
+  // A vertex-stage operator's body is printed into the vertex shell alone and a fragment-stage
+  // operator's into the fragment shell alone, so a call from the other stage would name a function
+  // the shader does not carry. The check runs both ways.
+  const bool vertexOperator = desc->stage == OperatorStage::Vertex;
+  const auto expectedStage = vertexOperator ? ShaderStage::Vertex : ShaderStage::Fragment;
+  if (currentStage != expectedStage) {
+    MarkFailed("the operator '" + std::string(desc->debugName) + "' belongs to the " +
+               (vertexOperator ? "vertex" : "fragment") + " stage");
     return INVALID_VALUE_ID;
   }
   std::vector<SLType> argTypes = {};

@@ -171,7 +171,7 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
       *text += "\"";
     }
     *text += "}, ";
-    *text += signature->stage == "vertex" ? "true" : "false";
+    *text += signature->stage == "vertex" ? "OperatorStage::Vertex" : "OperatorStage::Fragment";
     *text += "},\n";
   }
   if (sorted.empty()) {
