@@ -2335,7 +2335,6 @@ std::vector<Rect> DisplayList::makeStyleSourceRects(const std::vector<Rect>& ren
     }
     auto worldRect = inverse.mapRect(rect);
     worldRect.roundOut();
-    worldRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
     worldRects.push_back(worldRect);
   }
   return worldRects;
@@ -2386,6 +2385,9 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
     return false;
   }
   auto visibleRects = worldRects;
+  // Style sources are recorded against the captured area itself; their styles widen the clip by
+  // their own reach, while the blur sampling margin would only enlarge the recordings at high zoom.
+  auto styleSourceWorldRects = worldRects;
   // A background style whose blur radius is under a pixel on the device cannot change the picture:
   // it is the same rule the draw path uses to skip such a style. When every style in range is like
   // that, the capture would draw the tree and produce nothing, so skip it, because a capture that
@@ -2452,8 +2454,9 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   }
   // The cached layer style sources are reused by every pass drawing with this map, so they follow
   // styleSourceRects when the caller passes a wider area than the captured one.
-  snapshotMap->styleSourceRects =
-      styleSourceRects.empty() ? worldRects : makeStyleSourceRects(styleSourceRects, viewMatrix);
+  snapshotMap->styleSourceRects = styleSourceRects.empty()
+                                      ? styleSourceWorldRects
+                                      : makeStyleSourceRects(styleSourceRects, viewMatrix);
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           snapshotMap->styleSourceRects, 1.0f);
   return snapshotMap;

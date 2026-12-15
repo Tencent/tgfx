@@ -1410,7 +1410,7 @@ static Rect ComputeStyleSourceClip(const Matrix3D& localToWorld, const DrawArgs&
   // filterBounds is expressed in the content pixels the style draws with, so scale the reach back
   // to layer coordinates and keep the style's filter cache at the scale drawing uses.
   auto scale = 1.0f / contentScale;
-  float outset = 0.0f;
+  float outset = scale;
   for (const auto& style : styles) {
     if (style == nullptr) {
       continue;
@@ -1419,15 +1419,14 @@ static Rect ComputeStyleSourceClip(const Matrix3D& localToWorld, const DrawArgs&
     outset = std::max({outset, -styleBounds.left * scale, -styleBounds.top * scale,
                        styleBounds.right * scale, styleBounds.bottom * scale});
   }
-  if (outset > 0.0f) {
-    bounds.outset(outset, outset);
-  }
+  bounds.outset(outset, outset);
   return bounds;
 }
 
 std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArgs& args,
                                                                    float contentScale,
-                                                                   bool* contourMatchesContent) {
+                                                                   bool* contourMatchesContent,
+                                                                   const Rect* clipBounds) {
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
@@ -1435,9 +1434,11 @@ std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArg
   OpaqueContext opaqueContext;
   auto* contourCanvas = opaqueContext.beginRecording();
   contourCanvas->scale(contentScale, contentScale);
-  auto clipBounds = ComputeStyleSourceClip(getGlobalMatrix(), args, _layerStyles, contentScale);
-  if (!clipBounds.isEmpty()) {
-    contourCanvas->clipRect(clipBounds, false);
+  auto resolvedClip = clipBounds != nullptr ? *clipBounds
+                                            : ComputeStyleSourceClip(getGlobalMatrix(), args,
+                                                                     _layerStyles, contentScale);
+  if (!resolvedClip.isEmpty()) {
+    contourCanvas->clipRect(resolvedClip, false);
   }
   auto contourArgs = args;
   DetachFragmentSequenceCache(&contourArgs);
@@ -2053,8 +2054,14 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   }
   // Layer style source content is an intermediate artifact — skip background capture / consume.
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
+  auto localToWorld = getGlobalMatrix();
   auto sourceClipBounds =
-      ComputeStyleSourceClip(getGlobalMatrix(), drawArgs, _layerStyles, contentScale);
+      ComputeStyleSourceClip(localToWorld, drawArgs, _layerStyles, contentScale);
+  std::vector<Rect> sourceRenderRects = {};
+  if (!sourceClipBounds.isEmpty()) {
+    sourceRenderRects.push_back(localToWorld.mapRect(sourceClipBounds));
+    drawArgs.renderRects = &sourceRenderRects;
+  }
 
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
@@ -2074,7 +2081,8 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
 
     bool allContourMatch = false;
     if (needContour[i]) {
-      auto contourSource = getContentContourSource(drawArgs, contentScale, &allContourMatch);
+      auto contourSource =
+          getContentContourSource(drawArgs, contentScale, &allContourMatch, &sourceClipBounds);
       if (contourSource == nullptr) {
         bucketUsable = false;
       } else {
@@ -2117,7 +2125,8 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
         // A layer whose geometry lives in children records none, so fall back to the contour, which
         // keeps descendants' alpha=0 painters, and a failed recording only skips this style. This
         // recording reads drawArgs.excludeEffects, so it must stay inside the loop.
-        auto contourSource = getContentContourSource(drawArgs, contentScale, nullptr);
+        auto contourSource =
+            getContentContourSource(drawArgs, contentScale, nullptr, &sourceClipBounds);
         if (contourSource != nullptr) {
           group->contour = std::move(contourSource);
           bucketUsable = true;
