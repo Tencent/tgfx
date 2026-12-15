@@ -25,6 +25,8 @@
 #include "gpu/d3d12/D3D12GPU.h"
 #include "gpu/d3d12/D3D12Semaphore.h"
 #include "tgfx/gpu/Backend.h"
+#include "tgfx/gpu/CommandBuffer.h"
+#include "tgfx/gpu/GPUBuffer.h"
 #include "tgfx/gpu/Texture.h"
 #include "tgfx/gpu/d3d12/D3D12Device.h"
 #include "tgfx/gpu/d3d12/D3D12Types.h"
@@ -195,6 +197,56 @@ TGFX_TEST(D3D12BackendTextureTest, DeviceDestructionKeepsBlockedUploadAlive) {
   ASSERT_TRUE(data != nullptr);
   EXPECT_EQ((std::array<uint8_t, 4>{data[0], data[1], data[2], data[3]}), pixels);
   buffer->unmap();
+}
+
+static std::shared_ptr<CommandBuffer> EncodeReadbackCopy(D3D12GPU* gpu,
+                                                         std::shared_ptr<Texture> texture,
+                                                         std::shared_ptr<GPUBuffer> buffer) {
+  auto encoder = gpu->createCommandEncoder();
+  if (encoder == nullptr) {
+    return nullptr;
+  }
+  auto pass = encoder->beginRenderPass(RenderPassDescriptor(texture, LoadAction::Clear));
+  if (pass == nullptr) {
+    return nullptr;
+  }
+  pass->end();
+  if (!encoder->copyTextureToBuffer(std::move(texture), Rect::MakeWH(1, 1), std::move(buffer), 0,
+                                    256)) {
+    return nullptr;
+  }
+  return encoder->finish();
+}
+
+TGFX_TEST(D3D12BackendTextureTest, AbandonedCopyInvalidatesReadbackFence) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  TextureDescriptor descriptor(1, 1, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT);
+  auto texture = gpu->createTexture(descriptor);
+  auto buffer = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  ASSERT_TRUE(texture != nullptr);
+  ASSERT_TRUE(buffer != nullptr);
+  auto queue = gpu->queue();
+
+  auto commands = EncodeReadbackCopy(gpu, texture, buffer);
+  ASSERT_TRUE(commands != nullptr);
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  ASSERT_TRUE(buffer->isReady());
+
+  auto abandoned = EncodeReadbackCopy(gpu, texture, buffer);
+  ASSERT_TRUE(abandoned != nullptr);
+  abandoned.reset();
+  EXPECT_FALSE(buffer->isReady());
+  if (auto pixels = buffer->map()) {
+    buffer->unmap();
+    ADD_FAILURE() << "Readback was mapped after an abandoned copy";
+  }
 }
 
 }  // namespace tgfx

@@ -299,6 +299,9 @@ bool D3D12CommandEncoder::copyTextureToBuffer(std::shared_ptr<Texture> srcTextur
                           D3D12_RESOURCE_STATE_COMMON);
   recordTextureStateChange(d3d12Src.get(), D3D12_RESOURCE_STATE_COMMON);
   if (d3d12Dst->usage() & GPUBufferUsage::READBACK) {
+    // The submit path arms the fence only on success, so clear any fence left by a previous batch
+    // here; a batch that is abandoned or rejected must leave the buffer unreadable.
+    d3d12Dst->setReadbackFence(nullptr, 0);
     session.readbacks.push_back(d3d12Dst.get());
   }
   return true;

@@ -59,6 +59,7 @@ class D3D12Buffer : public GPUBuffer, public D3D12Resource {
   void* mappedPointer = nullptr;
 
   friend class D3D12GPU;
+  friend class D3D12CommandEncoder;
 };
 
 }  // namespace tgfx
