@@ -80,40 +80,34 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   msl.language = ShaderLibraryLanguage::MSL;
   if (withMSL) {
     std::map<std::string, std::string> mslByName = {};
+    std::map<std::string, std::string> mslRequires = {};
     std::string arraySupport = {};
-    std::string helperSupport = {};
-    std::set<std::string> helperUsers = {};
-    if (!BuildCatalogMsl(entries, compiler, &mslByName, &arraySupport, &helperSupport, &helperUsers,
-                         error)) {
+    if (!BuildCatalogMsl(entries, compiler, &mslByName, &mslRequires, &arraySupport, error)) {
       return false;
     }
-    msl.entries.reserve(sorted.size() + 3);
-    for (const CatalogEntry* entry : sorted) {
-      const auto found = mslByName.find(entry->name);
-      if (found == mslByName.end()) {
-        *error = "MSL section: '" + entry->name + "' was never translated";
-        return false;
-      }
-      // A function whose translation emitted a helper cannot compile without it, so its entry
-      // records the dependency and the assembling shader pulls the helper ahead of the function.
-      std::string requires = RequiresOf(*entry);
-      if (helperUsers.count(entry->name) != 0) {
-        requires += requires.empty() ? "" : ",";
-        requires += "__msl_helpers__";
-      }
-      if (!AppendLibraryEntry(&msl, entry->name, found->second, requires, error)) {
+    msl.entries.reserve(mslByName.size() + 1);
+    for (const auto& [name, text] : mslByName) {
+      const auto requires = mslRequires.find(name);
+      if (!AppendLibraryEntry(&msl, name, text,
+                              requires == mslRequires.end() ? std::string() : requires->second,
+                              error)) {
         return false;
       }
     }
-    // The support types the translator emitted travel once, under names no catalog function can
-    // claim. The array wrapper has to precede the struct that declares an array uniform, so the
-    // assembling printer pulls it on that test; the per-function helpers ride the requires edge
-    // above and land ahead of the functions that need them.
+    // The array wrapper precedes the struct that declares an array uniform, so the assembling
+    // printer pulls this entry itself and no function requires it.
     if (!AppendLibraryEntry(&msl, "__msl_array_support__", arraySupport, "", error)) {
       return false;
     }
-    if (!helperSupport.empty() &&
-        !AppendLibraryEntry(&msl, "__msl_helpers__", helperSupport, "", error)) {
+    std::set<std::string> roots = {};
+    for (const auto& entry : entries) {
+      roots.insert(entry.name);
+    }
+    roots.insert("__msl_array_support__");
+    std::vector<SectionSelfCheckIssue> issues = {};
+    if (!CheckSectionSelfConsistency(msl, roots, &issues)) {
+      *error = "the MSL section is not self-contained: " + issues.front().entry + " " +
+               issues.front().detail;
       return false;
     }
   }
@@ -174,22 +168,27 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
       return false;
     }
     std::map<std::string, std::string> hlslByName = {};
-    std::string hlslSupport = {};
-    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslSupport, error)) {
+    std::map<std::string, std::string> hlslRequires = {};
+    if (!BuildCatalogHlsl(entries, compiler, &hlslByName, &hlslRequires, error)) {
       return false;
     }
-    hlsl.entries.reserve(sorted.size() + 1);
-    for (const CatalogEntry* entry : sorted) {
-      const auto found = hlslByName.find(entry->name);
-      if (found == hlslByName.end()) {
-        *error = "HLSL section: '" + entry->name + "' was never translated";
-        return false;
-      }
-      if (!AppendLibraryEntry(&hlsl, entry->name, found->second, RequiresOf(*entry), error)) {
+    hlsl.entries.reserve(hlslByName.size());
+    for (const auto& [name, text] : hlslByName) {
+      const auto requires = hlslRequires.find(name);
+      if (!AppendLibraryEntry(&hlsl, name, text,
+                              requires == hlslRequires.end() ? std::string() : requires->second,
+                              error)) {
         return false;
       }
     }
-    if (!AppendLibraryEntry(&hlsl, "__hlsl_support__", hlslSupport, "", error)) {
+    std::set<std::string> roots = {};
+    for (const auto& entry : entries) {
+      roots.insert(entry.name);
+    }
+    std::vector<SectionSelfCheckIssue> issues = {};
+    if (!CheckSectionSelfConsistency(hlsl, roots, &issues)) {
+      *error = "the HLSL section is not self-contained: " + issues.front().entry + " " +
+               issues.front().detail;
       return false;
     }
   }

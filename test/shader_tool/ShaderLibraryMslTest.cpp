@@ -118,10 +118,12 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   ASSERT_EQ(sections.size(), 2u);
   EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::GLSL));
   EXPECT_EQ(sections[1].language, static_cast<uint32_t>(ShaderLibraryLanguage::MSL));
-  // The support text splits in two: the array wrapper the printer pulls on its uniform-block test,
-  // and the per-function helpers the functions that need them require.
+  // The array wrapper is the one block outside the requires graph: the printer pulls it on its
+  // uniform-block test. The translator's helpers are ordinary entries the functions that call them
+  // require.
   EXPECT_FALSE(SourceOf(data, sections[1], "__msl_array_support__").empty());
-  EXPECT_FALSE(SourceOf(data, sections[1], "__msl_helpers__").empty());
+  EXPECT_TRUE(SourceOf(data, sections[1], "__msl_helpers__").empty());
+  EXPECT_FALSE(SourceOf(data, sections[1], "mod").empty());
 
   // A function the MSL section keeps, translated under its own name.
   const auto repeatBlend = SourceOf(data, sections[1], "tgfxTiledRepeatBlendBoth");
@@ -163,7 +165,8 @@ TEST(ShaderLibraryMslTest, WritesOnlyTheRequestedMslSection) {
   ASSERT_EQ(sections.size(), 1u);
   EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::MSL));
   EXPECT_FALSE(SourceOf(data, sections[0], "__msl_array_support__").empty());
-  EXPECT_FALSE(SourceOf(data, sections[0], "__msl_helpers__").empty());
+  EXPECT_TRUE(SourceOf(data, sections[0], "__msl_helpers__").empty());
+  EXPECT_FALSE(SourceOf(data, sections[0], "mod").empty());
 }
 
 TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
@@ -216,7 +219,7 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   ASSERT_FALSE(data.empty());
   const auto sections = SectionsOf(data);
   ASSERT_EQ(sections.size(), 2u);
-  for (const auto* name : {"__msl_array_support__", "__msl_helpers__"}) {
+  for (const auto* name : {"__msl_array_support__", "mod"}) {
     const std::string support = SourceOf(data, sections[1], name);
     ASSERT_FALSE(support.empty());
     EXPECT_EQ(support.find("main0"), std::string::npos);

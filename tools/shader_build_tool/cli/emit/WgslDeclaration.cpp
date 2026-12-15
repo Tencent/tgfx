@@ -17,18 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/emit/WgslDeclaration.h"
-#include <cctype>
 #include <regex>
+#include "cli/emit/WordMatch.h"
 
 namespace tgfx {
-
-namespace {
-
-bool IsWordChar(char character) {
-  return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
-}
-
-}  // namespace
 
 std::string WgslDeclaredName(const std::string& block) {
   static const std::regex declaration(R"(^\s*(?:fn|const|var(?:<[^>]*>)?|struct)\s+(\w+))");
@@ -50,17 +42,7 @@ std::string WgslDeclaredName(const std::string& block) {
 }
 
 bool WgslMentions(const std::string& source, const std::string& name) {
-  size_t offset = 0;
-  while ((offset = source.find(name, offset)) != std::string::npos) {
-    const bool left = offset == 0 || !IsWordChar(source[offset - 1]);
-    const size_t end = offset + name.size();
-    const bool right = end >= source.size() || !IsWordChar(source[end]);
-    if (left && right) {
-      return true;
-    }
-    offset = end;
-  }
-  return false;
+  return MentionsWord(source, name);
 }
 
 }  // namespace tgfx

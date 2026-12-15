@@ -50,4 +50,24 @@ bool BuildTranslatedCatalog(const std::vector<CatalogEntry>& entries, StageCompi
                             std::string* helperSupport, std::set<std::string>* helperUsers,
                             std::string* error);
 
+/**
+ * Translates the whole catalog in one module and splits the result into entries: every top-level
+ * declaration becomes an entry named after what it declares, and an entry's requires list names
+ * every declaration its text mentions. A single module keeps one copy of every shared helper and one
+ * numbering space for the temporaries a translator invents, so nothing needs deduplicating and two
+ * entries can never disagree about a name.
+ * @param entries         Every catalog entry.
+ * @param compiler        The stage compiler the run caches every module in.
+ * @param options         The section's language, error prefix and array-wrapper rule.
+ * @param byName          Receives the entry text by name.
+ * @param requiresByName  Receives each entry's comma separated requires list by name.
+ * @param error           Receives the failure reason.
+ * @return                True when every catalog function became an entry.
+ */
+bool BuildTranslatedCatalogOnce(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
+                                const CatalogOptions& options,
+                                std::map<std::string, std::string>* byName,
+                                std::map<std::string, std::string>* requiresByName,
+                                std::string* error);
+
 }  // namespace tgfx

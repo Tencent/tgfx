@@ -24,13 +24,12 @@
 namespace tgfx {
 
 bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* hlslByName, std::string* support,
-                      std::string* error) {
+                      std::map<std::string, std::string>* hlslByName,
+                      std::map<std::string, std::string>* requiresByName, std::string* error) {
   CatalogOptions options = {};
   options.language = ShaderLibraryLanguage::HLSL;
   options.section = "HLSL section";
-  return BuildTranslatedCatalog(entries, compiler, options, hlslByName, support, support, nullptr,
-                                error);
+  return BuildTranslatedCatalogOnce(entries, compiler, options, hlslByName, requiresByName, error);
 }
 
 }  // namespace tgfx

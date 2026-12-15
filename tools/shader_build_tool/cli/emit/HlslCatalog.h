@@ -28,11 +28,12 @@ namespace tgfx {
 
 class StageCompiler;
 
-/// Translates every catalog function to HLSL, keyed by the name the GLSL source declares. The walk
-/// is the MSL section's (each function wrapped in a complete shader, compiled and translated), with
-/// the HLSL writer in place of the MSL one.
+/// Translates the whole catalog to HLSL in one module and splits the result into entries: every
+/// top-level declaration becomes an entry named after what it declares, and an entry's requires list
+/// names every declaration its text mentions. The overloads a translator emits for one GLSL builtin
+/// share a name and travel as one entry.
 bool BuildCatalogHlsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                      std::map<std::string, std::string>* hlslByName, std::string* support,
-                      std::string* error);
+                      std::map<std::string, std::string>* hlslByName,
+                      std::map<std::string, std::string>* requiresByName, std::string* error);
 
 }  // namespace tgfx

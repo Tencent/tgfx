@@ -90,18 +90,19 @@ bool ValidateMslTextureMarkers(const std::map<std::string, std::string>& mslByNa
 }
 
 bool BuildCatalogMsl(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                     std::map<std::string, std::string>* mslByName, std::string* arraySupport,
-                     std::string* helperSupport, std::set<std::string>* helperUsers,
+                     std::map<std::string, std::string>* mslByName,
+                     std::map<std::string, std::string>* requiresByName, std::string* arraySupport,
                      std::string* error) {
   CatalogOptions options = {};
   options.language = ShaderLibraryLanguage::MSL;
   options.section = "MSL section";
-  options.seedBlock = SPV_UNSAFE_ARRAY_BLOCK;
   options.rejectArrayWrapperReference = true;
-  if (!BuildTranslatedCatalog(entries, compiler, options, mslByName, arraySupport, helperSupport,
-                              helperUsers, error)) {
+  if (!BuildTranslatedCatalogOnce(entries, compiler, options, mslByName, requiresByName, error)) {
     return false;
   }
+  // The wrapper rides outside the requires graph: the assembling printer, not a function, is what
+  // references it, and it pulls the entry only for a stage whose uniform block declares an array.
+  *arraySupport = SPV_UNSAFE_ARRAY_BLOCK;
   return ValidateMslTextureMarkers(*mslByName, error);
 }
 
