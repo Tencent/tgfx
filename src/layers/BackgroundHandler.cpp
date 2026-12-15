@@ -445,6 +445,47 @@ bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*ca
 
 const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     Layer* layer, std::unique_ptr<LayerStyleSource> source) {
+  DEBUG_ASSERT(canCacheLayerStyleSource(layer, nullptr));
+  if (source == nullptr) {
+    return nullptr;
+  }
+  // Rasterize so the first draw uploads a GPU texture and the second reuses it. Wrapping an image
+  // again produces a new image object with its own GPU cache, so the geometry recording, which
+  // both buckets share, is wrapped once.
+  std::shared_ptr<Image> geometryRecording = nullptr;
+  std::shared_ptr<GeometryInputSource> rasterizedGeometry = nullptr;
+  for (auto& group : source->groups) {
+    if (group == nullptr) {
+      continue;
+    }
+    // A matching contour may also stand in as content. Wrap that one source once so both roles
+    // sample the same GPU image instead of creating two caches for one recording.
+    if (group->content != nullptr && group->content == group->contour &&
+        group->content->image() != nullptr) {
+      auto rasterizedSource =
+          std::static_pointer_cast<ContourInputSource>(group->content->makeRasterized());
+      group->content = rasterizedSource;
+      group->contour = std::move(rasterizedSource);
+    } else if (group->content != nullptr && group->content->image() != nullptr) {
+      group->content = group->content->makeRasterized();
+      if (group->contour != nullptr && group->contour->image() != nullptr) {
+        group->contour =
+            std::static_pointer_cast<ContourInputSource>(group->contour->makeRasterized());
+      }
+    } else if (group->contour != nullptr && group->contour->image() != nullptr) {
+      group->contour =
+          std::static_pointer_cast<ContourInputSource>(group->contour->makeRasterized());
+    }
+    if (group->geometry == nullptr || group->geometry->image() == nullptr) {
+      continue;
+    }
+    if (geometryRecording != group->geometry->image()) {
+      geometryRecording = group->geometry->image();
+      rasterizedGeometry =
+          std::static_pointer_cast<GeometryInputSource>(group->geometry->makeRasterized());
+    }
+    group->geometry = rasterizedGeometry;
+  }
   return CacheLayerStyleSource(snapshots, layer, std::move(source));
 }
 

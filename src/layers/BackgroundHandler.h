@@ -159,7 +159,7 @@ class BackgroundHandler {
     return nullptr;
   }
 
-  // Rasterizes source and stores it in snapshots under layer, returning the stored entry.
+  // Stores source in snapshots under layer, returning the stored entry.
   static const LayerStyleSource* CacheLayerStyleSource(BackgroundSnapshotMap* snapshots,
                                                        Layer* layer,
                                                        std::unique_ptr<LayerStyleSource> source);
