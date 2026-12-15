@@ -24,6 +24,7 @@
 #include "core/utils/Log.h"
 #include "core/utils/SingleOwner.h"
 #include "core/utils/SlidingWindowTracker.h"
+#include "gpu/CompletionCallback.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
@@ -121,21 +122,18 @@ bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
 }
 
 bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
-                     BackendSemaphore* signalSemaphore, RecordingCompletion completion) {
-  return submitRecording(recording.get(), syncCpu, signalSemaphore, std::move(completion));
+                     BackendSemaphore* signalSemaphore, RecordingCallback callback) {
+  return submitRecording(recording.get(), syncCpu, signalSemaphore, std::move(callback));
 }
 
 bool Context::submitRecording(const Recording* recording, bool syncCpu,
-                              BackendSemaphore* signalSemaphore, RecordingCompletion completion) {
+                              BackendSemaphore* signalSemaphore, RecordingCallback callback) {
   ASSERT_OWNER_THREAD;
   if (signalSemaphore != nullptr) {
     *signalSemaphore = {};
   }
+  CompletionCallback completion(std::move(callback));
   auto queue = gpu()->queue();
-  if (completion && !queue->supportsRecordingCompletion()) {
-    LOGE("Context::submit() Recording completion is not supported by this GPU backend.");
-    return false;
-  }
   _resourceCache->processUnreferencedResources();
   auto targetBuffer = getDrawingBuffer(recording);
   bool targetSubmitted = false;
@@ -178,7 +176,7 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
         if (commandBuffer != nullptr) {
           if (isLast && completion) {
             submitResult =
-                queue->submitWithCompletion(std::move(commandBuffer), std::move(completion));
+                queue->submitWithCompletion(std::move(commandBuffer), completion.release());
           } else {
             submitResult = queue->submit(std::move(commandBuffer));
           }
@@ -214,6 +212,11 @@ bool Context::flushAndSubmit(bool syncCpu) {
   ASSERT_OWNER_THREAD;
   auto recording = flush();
   return (recording != nullptr || syncCpu) && submitRecording(recording.get(), syncCpu, nullptr);
+}
+
+void Context::checkAsyncWorkCompletion() {
+  ASSERT_OWNER_THREAD;
+  gpu()->queue()->pollCompletion();
 }
 
 size_t Context::memoryUsage() const {

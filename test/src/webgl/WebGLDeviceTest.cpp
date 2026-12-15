@@ -18,6 +18,7 @@
 
 #include <emscripten/emscripten.h>
 #include <emscripten/val.h>
+#include <atomic>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -55,16 +56,16 @@ EM_JS(void, SetWebGLFenceWaitStatus, (unsigned status), {
 EM_JS(unsigned, CountWebGLSyncObjects, (), { return GL.syncs.filter(Boolean).length; });
 
 namespace {
-struct CollectWebGLRecordingResults {
-  void operator()(RecordingCompletionResult result) const {
-    results->push_back(std::move(result));
+struct CountWebGLRecordingCallbacks {
+  void operator()() const {
+    ++*calls;
   }
 
-  std::shared_ptr<std::vector<RecordingCompletionResult>> results;
+  std::shared_ptr<std::atomic<int>> calls;
 };
 }  // namespace
 
-TGFX_TEST(WebGLDeviceTest, ReportsQueueProgressAndFenceFailure) {
+TGFX_TEST(WebGLDeviceTest, NotifiesPendingCallbacks) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -77,38 +78,32 @@ TGFX_TEST(WebGLDeviceTest, ReportsQueueProgressAndFenceFailure) {
   auto target = context->flush();
   ASSERT_NE(target, nullptr);
 
-  auto results = std::make_shared<std::vector<RecordingCompletionResult>>();
-  CollectWebGLRecordingResults completion{results};
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  CountWebGLRecordingCallbacks completion{calls};
   auto queue = context->gpu()->queue();
   SetWebGLFenceWaitStatus(GL_TIMEOUT_EXPIRED);
   EXPECT_TRUE(context->submit(std::move(earlier), false, nullptr, completion));
   EXPECT_TRUE(context->submit(std::move(target), false, nullptr, completion));
-  EXPECT_TRUE(results->empty());
+  EXPECT_EQ(calls->load(), 0);
 
   SetWebGLFenceWaitStatus(GL_ALREADY_SIGNALED);
-  queue->waitUntilCompleted();
+  context->checkAsyncWorkCompletion();
   SetWebGLFenceWaitStatus(0);
-  ASSERT_EQ(results->size(), 2u);
-  EXPECT_EQ((*results)[0].status, RecordingCompletionStatus::QueueProgress);
-  EXPECT_EQ((*results)[1].status, RecordingCompletionStatus::QueueProgress);
+  EXPECT_EQ(calls->load(), 2);
 
   surface->getCanvas()->clear(Color::Green());
   auto failed = context->flush();
   ASSERT_NE(failed, nullptr);
   SetWebGLFenceWaitStatus(GL_WAIT_FAILED);
   EXPECT_TRUE(context->submit(std::move(failed), false, nullptr, completion));
-  EXPECT_EQ(results->size(), 2u);
+  EXPECT_EQ(calls->load(), 2);
   queue->waitUntilCompleted();
   queue->waitUntilCompleted();
   SetWebGLFenceWaitStatus(0);
-  ASSERT_EQ(results->size(), 3u);
-  const auto& result = results->back();
-  EXPECT_EQ(result.status, RecordingCompletionStatus::Error);
-  EXPECT_EQ(result.errorDomain, "OpenGL");
-  EXPECT_EQ(result.errorCode, GL_WAIT_FAILED);
+  EXPECT_EQ(calls->load(), 3);
 }
 
-TGFX_TEST(WebGLDeviceTest, ReleasesPendingProgressFenceOnDestroy) {
+TGFX_TEST(WebGLDeviceTest, NotifiesPendingCallbackOnDestroy) {
   auto canvas = MakeTestCanvas();
   auto device = WebGLDevice::MakeFrom(canvas);
   ASSERT_NE(device, nullptr);
@@ -116,23 +111,23 @@ TGFX_TEST(WebGLDeviceTest, ReleasesPendingProgressFenceOnDestroy) {
   ASSERT_NE(context, nullptr);
 
   auto syncCount = CountWebGLSyncObjects();
-  auto results = std::make_shared<std::vector<RecordingCompletionResult>>();
+  auto calls = std::make_shared<std::atomic<int>>(0);
   auto surface = Surface::Make(context, 16, 16);
   EXPECT_NE(surface, nullptr);
   if (surface != nullptr) {
     surface->getCanvas()->clear(Color::Red());
     auto recording = context->flush();
     EXPECT_NE(recording, nullptr);
-    EXPECT_TRUE(context->submit(std::move(recording), false, nullptr,
-                                CollectWebGLRecordingResults{results}));
+    EXPECT_TRUE(
+        context->submit(std::move(recording), false, nullptr, CountWebGLRecordingCallbacks{calls}));
     EXPECT_EQ(CountWebGLSyncObjects(), syncCount + 1);
-    EXPECT_TRUE(results->empty());
+    EXPECT_EQ(calls->load(), 0);
     surface.reset();
   }
   device->unlock();
   device.reset();
   EXPECT_EQ(CountWebGLSyncObjects(), syncCount);
-  EXPECT_TRUE(results->empty());
+  EXPECT_EQ(calls->load(), 1);
 }
 
 TGFX_TEST(WebGLDeviceTest, MakeFromCanvasObject) {

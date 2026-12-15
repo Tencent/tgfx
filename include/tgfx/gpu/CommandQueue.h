@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <memory>
+#include <utility>
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
@@ -121,12 +122,16 @@ class CommandQueue {
   std::chrono::steady_clock::time_point _frameTime = {};
 
  private:
-  virtual bool supportsRecordingCompletion() const {
-    return false;
+  virtual SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                            RecordingCallback callback) {
+    auto result = submit(std::move(commandBuffer));
+    if (callback) {
+      callback();
+    }
+    return result;
   }
 
-  virtual SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer>, RecordingCompletion) {
-    return SubmitResult::Failed;
+  virtual void pollCompletion() {
   }
 
   friend class Context;

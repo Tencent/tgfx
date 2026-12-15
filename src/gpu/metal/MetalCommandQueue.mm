@@ -28,6 +28,7 @@
 #include "MetalTexture.h"
 #include "MetalUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/CompletionCallback.h"
 
 namespace tgfx {
 
@@ -124,23 +125,14 @@ void MetalCommandQueue::discardSubmission() {
   pendingDrawables.clear();
 }
 
-static RecordingCompletionResult GetRecordingCompletionResult(id<MTLCommandBuffer> commands) {
-  RecordingCompletionResult result = {};
-  auto status = commands.status;
-  if (status == MTLCommandBufferStatusCompleted) {
-    result.status = RecordingCompletionStatus::Completed;
-    return result;
+static void LogMetalCommandBufferError(id<MTLCommandBuffer> commands) {
+  if (commands.status != MTLCommandBufferStatusError) {
+    return;
   }
-  DEBUG_ASSERT(status == MTLCommandBufferStatusError);
   auto error = commands.error;
-  if (auto domain = error.domain.UTF8String) {
-    result.errorDomain = domain;
-  }
-  result.errorCode = error.code;
-  if (auto description = error.localizedDescription.UTF8String) {
-    result.errorMessage = description;
-  }
-  return result;
+  auto description = error.localizedDescription;
+  LOGE("MetalCommandQueue: command buffer execution failed: %s (code=%ld).",
+       description != nil ? description.UTF8String : "unknown", static_cast<long>(error.code));
 }
 
 CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
@@ -148,7 +140,8 @@ CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuff
 }
 
 CommandQueue::SubmitResult MetalCommandQueue::submitWithCompletion(
-    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCallback callback) {
+  CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
     discardSubmission();
     return SubmitResult::Failed;
@@ -185,9 +178,11 @@ CommandQueue::SubmitResult MetalCommandQueue::submitWithCompletion(
       _completedFrameTime.store(frameTicks, std::memory_order_release);
     }];
     if (completion) {
+      auto completionCallback = completion.release();
       [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completedCommands) {
         @autoreleasepool {
-          completion(GetRecordingCompletionResult(completedCommands));
+          LogMetalCommandBufferError(completedCommands);
+          completionCallback();
         }
       }];
     }

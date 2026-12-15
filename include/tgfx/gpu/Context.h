@@ -178,39 +178,44 @@ class Context {
               BackendSemaphore* signalSemaphore = nullptr);
 
   /**
-   * Submits a Recording with an optional completion notification. A backend that cannot provide
-   * the notification rejects the call with false, clears the semaphore output, and leaves pending
-   * batches unsubmitted. An empty callback behaves the same as the overload without a callback.
+   * Submits a Recording with an optional completion callback. An empty callback behaves the same
+   * as the overload without a callback.
    *
-   * A nonempty callback is invoked once for a submitted target, subject to the polling and
-   * lifetime requirements below. If this call returns false, the callback is not invoked.
-   * Completed confirms that the target executed successfully; it does not report on earlier
-   * batches. OpenGL, WebGL, and WebGPU provide only queue progress: QueueProgress means a fence
-   * was reached or a queue completion request resolved. It does not confirm that the target was
-   * accepted, executed, or safe to publish. These backends never report Completed. Error may also
-   * mean that the progress notification itself failed.
+   * A nonempty callback is invoked exactly once for the target batch: when the backend has
+   * finished tracking its submitted work, when the batch could not be submitted, or when the
+   * notification is abandoned (for example, the Device is destroyed or the GPU context is lost).
+   * The callback carries no execution status; use the return value to check whether the target
+   * batch was submitted, and rely on backend logging or context-lost state for execution errors.
+   * It does not report on earlier pending batches. The callback may run before submit() returns.
    *
-   * Metal dispatches the callback on a completion thread; Vulkan and D3D12 normally dispatch it
-   * from a queue-owned thread. WebGPU uses the browser event loop. OpenGL and WebGL poll on the
-   * thread that owns the context during a subsequent submission or a wait for completion. On
-   * WebGL, fence progress requires returning control to the browser before polling again. A
-   * callback may run before submit() returns, for example if progress tracking cannot be started.
+   * Metal invokes the callback on a completion thread; Vulkan and D3D12 use a dedicated worker
+   * thread; WebGPU notifies on the browser event loop. OpenGL and WebGL deliver callbacks on the
+   * thread that owns the context during a subsequent submission, waitUntilCompleted(),
+   * checkAsyncWorkCompletion(), or destruction. On WebGL, the browser event loop has to run for a
+   * fence to make progress.
    *
-   * Do not read the semaphore output from the callback before submit() returns. Do not access this
-   * Context, lock or destroy its Device, or wait for GPU work on the same queue in the callback.
-   * Dispatch work that needs the Context to the thread that locks it. The callback does not
-   * change semaphore ownership, and the semaphore may not be signaled if execution fails.
-   * Pending callbacks may be dropped when the Device is destroyed or, for OpenGL and WebGL, when
-   * the context can no longer be polled.
+   * Do not access this Context, lock or destroy its Device, or wait for GPU work on the same queue
+   * from the callback. Dispatch work that needs the Context to the thread that locks it. The
+   * callback does not change semaphore ownership, and the semaphore may not be signaled if
+   * execution fails.
    *
    * @param recording The target recording, which also submits earlier pending batches in order.
    * @param syncCpu Whether to wait for submitted work to complete before returning.
    * @param signalSemaphore Optional output for a semaphore signaled after the target batch.
-   * @param completion Optional callback for the target's execution result or queue progress.
-   * @return True if the target batch was submitted, not whether execution succeeded.
+   * @param callback Optional callback invoked once when tracking of the target batch ends.
+   * @return True if the target batch was submitted.
    */
   bool submit(std::unique_ptr<Recording> recording, bool syncCpu, BackendSemaphore* signalSemaphore,
-              RecordingCompletion completion);
+              RecordingCallback callback);
+
+  /**
+   * Polls asynchronous work completion and invokes pending Recording callbacks on the calling
+   * thread. Backends that deliver callbacks independently ignore this call. OpenGL and WebGL
+   * deliver callbacks submitted with Context::submit() when the context posts more work, waits
+   * for completion, or calls this method; call it from the thread that owns the context when no
+   * more submissions are pending.
+   */
+  void checkAsyncWorkCompletion();
 
   /**
    * Flushes pending drawing operations and submits the resulting batch to the GPU. Returns false
@@ -248,7 +253,7 @@ class Context {
  private:
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
   bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore,
-                       RecordingCompletion completion = {});
+                       RecordingCallback callback = {});
 
   Device* _device = nullptr;
   GPU* _gpu = nullptr;

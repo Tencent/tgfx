@@ -71,12 +71,8 @@ class D3D12CommandQueue : public CommandQueue {
   std::chrono::steady_clock::time_point completedFrameTime() const override;
 
  private:
-  bool supportsRecordingCompletion() const override {
-    return true;
-  }
-
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCompletion completion) override;
+                                    RecordingCallback callback) override;
 
   SubmitResult submitRequest(D3D12GPU::SubmitRequest request);
 

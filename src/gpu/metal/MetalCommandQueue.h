@@ -85,12 +85,8 @@ class MetalCommandQueue : public CommandQueue {
     size_t bytes = 0;
   };
 
-  bool supportsRecordingCompletion() const override {
-    return true;
-  }
-
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCompletion completion) override;
+                                    RecordingCallback callback) override;
   bool ensureTextureUploadEncoder();
   bool flushPendingWaits();
   void encodePendingWaits(id<MTLCommandBuffer> commandBuffer);

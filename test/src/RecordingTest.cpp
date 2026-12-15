@@ -22,6 +22,9 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#if !defined(__EMSCRIPTEN__)
+#include <thread>
+#endif
 #if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
 #include <emscripten.h>
 #endif
@@ -48,7 +51,7 @@
 namespace tgfx {
 namespace {
 struct CountRecordingCompletions {
-  void operator()(RecordingCompletionResult) const {
+  void operator()() const {
     ++*count;
   }
 
@@ -186,26 +189,25 @@ TGFX_TEST(RecordingTest, EmptyFlush) {
   ASSERT_TRUE(recording == nullptr);
 }
 
-TGFX_TEST(RecordingTest, CompletionDoesNotRunForEmptyRecording) {
+TGFX_TEST(RecordingTest, EmptyRecordingNotifiesCompletion) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
   auto recording = context->flush();
   ASSERT_TRUE(recording == nullptr);
   auto calls = std::make_shared<std::atomic<int>>(0);
-  RecordingCompletion completion = CountRecordingCompletions{calls};
+  RecordingCallback completion = CountRecordingCompletions{calls};
   BackendSemaphore signal = {};
   EXPECT_FALSE(context->submit(std::move(recording), false, &signal, completion));
   EXPECT_FALSE(signal.isInitialized());
-  EXPECT_EQ(calls->load(), 0);
+  EXPECT_EQ(calls->load(), 1);
 }
 
 namespace {
 class RecordingCompletionWaiter {
  public:
-  void operator()(RecordingCompletionResult value) {
+  void operator()() {
     std::lock_guard<std::mutex> lock(mutex);
-    result = std::move(value);
     ++calls;
     condition.notify_all();
   }
@@ -231,20 +233,14 @@ class RecordingCompletionWaiter {
     return calls;
   }
 
-  RecordingCompletionResult outcome() {
-    std::lock_guard<std::mutex> lock(mutex);
-    return result;
-  }
-
  private:
   std::mutex mutex;
   std::condition_variable condition;
   int calls = 0;
-  RecordingCompletionResult result = {};
 };
 }  // namespace
 
-TGFX_TEST(RecordingTest, CompletionReportsBackendGuarantee) {
+TGFX_TEST(RecordingTest, CompletionInvokesCallbackOnce) {
 #if defined(__EMSCRIPTEN__) && !defined(TGFX_USE_ASYNCIFY)
   GTEST_SKIP() << "A real WebGL fence requires returning to the browser event loop";
 #endif
@@ -252,9 +248,6 @@ TGFX_TEST(RecordingTest, CompletionReportsBackendGuarantee) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
   auto backend = context->backend();
-  if (backend == Backend::Vulkan && !context->gpu()->features()->semaphore) {
-    GTEST_SKIP() << "Vulkan timeline semaphores not available";
-  }
   auto surface = Surface::Make(context, 16, 16);
   ASSERT_TRUE(surface != nullptr);
   surface->getCanvas()->clear(Color::Red());
@@ -262,25 +255,29 @@ TGFX_TEST(RecordingTest, CompletionReportsBackendGuarantee) {
   ASSERT_TRUE(recording != nullptr);
 
   auto waiter = std::make_shared<RecordingCompletionWaiter>();
-  ASSERT_TRUE(context->submit(
-      std::move(recording), false, nullptr,
-      std::bind(&RecordingCompletionWaiter::operator(), waiter, std::placeholders::_1)));
+  ASSERT_TRUE(context->submit(std::move(recording), false, nullptr,
+                              std::bind(&RecordingCompletionWaiter::operator(), waiter)));
   if (backend == Backend::OpenGL) {
     EXPECT_EQ(waiter->count(), 0);
-    context->gpu()->queue()->waitUntilCompleted();
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (waiter->count() == 0 && std::chrono::steady_clock::now() < deadline) {
+#if defined(__EMSCRIPTEN__)
+      emscripten_sleep(0);
+#else
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
+      context->checkAsyncWorkCompletion();
+    }
   }
   ASSERT_TRUE(waiter->wait(std::chrono::seconds(5)));
   EXPECT_EQ(waiter->count(), 1);
-  auto expected = backend == Backend::OpenGL || backend == Backend::WebGPU
-                      ? RecordingCompletionStatus::QueueProgress
-                      : RecordingCompletionStatus::Completed;
-  auto result = waiter->outcome();
-  EXPECT_EQ(result.status, expected);
-  EXPECT_TRUE(result.errorMessage.empty());
+  context->checkAsyncWorkCompletion();
+  context->gpu()->queue()->waitUntilCompleted();
+  EXPECT_EQ(waiter->count(), 1);
 }
 
 #ifdef TGFX_D3D12_TEST_HOOKS
-TGFX_TEST(RecordingTest, D3D12CompletionReportsFrameSignalFailure) {
+TGFX_TEST(RecordingTest, D3D12CompletionWaitsForFrameFenceRecovery) {
   auto device = D3D12Device::MakeWarp();
   if (device == nullptr) {
     GTEST_SKIP() << "D3D12 WARP not available";
@@ -304,22 +301,21 @@ TGFX_TEST(RecordingTest, D3D12CompletionReportsFrameSignalFailure) {
   auto fence = gpu->frameFence();
   BackendSemaphore signal = {};
   gpu->failNextFrameFenceSignalForTesting();
-  EXPECT_TRUE(context->submit(
-      std::move(recording), false, &signal,
-      std::bind(&RecordingCompletionWaiter::operator(), waiter, std::placeholders::_1)));
+  EXPECT_TRUE(context->submit(std::move(recording), false, &signal,
+                              std::bind(&RecordingCompletionWaiter::operator(), waiter)));
   auto targetValue = gpu->lastSignalledFenceValue();
   EXPECT_FALSE(signal.isInitialized());
   EXPECT_TRUE(gpu->isContextLost());
   EXPECT_TRUE(SUCCEEDED(gpu->device()->GetDeviceRemovedReason()));
   EXPECT_LT(fence->GetCompletedValue(), targetValue);
-  EXPECT_TRUE(waiter->wait(std::chrono::seconds(2)));
-  EXPECT_EQ(waiter->count(), 1);
-  EXPECT_EQ(waiter->outcome().status, RecordingCompletionStatus::Error);
-  EXPECT_FALSE(waiter->outcome().errorMessage.empty());
+  EXPECT_EQ(waiter->count(), 0);
 
   gpu->queue()->waitUntilCompleted();
   EXPECT_TRUE(SUCCEEDED(gpu->device()->GetDeviceRemovedReason()));
   EXPECT_GE(fence->GetCompletedValue(), targetValue);
+  EXPECT_TRUE(waiter->wait(std::chrono::seconds(2)));
+  EXPECT_EQ(waiter->count(), 1);
+  gpu->queue()->waitUntilCompleted();
   EXPECT_EQ(waiter->count(), 1);
 }
 #endif

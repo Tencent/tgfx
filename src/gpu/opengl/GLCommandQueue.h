@@ -19,6 +19,7 @@
 #pragma once
 
 #include <deque>
+#include "gpu/CompletionCallback.h"
 #include "tgfx/gpu/CommandQueue.h"
 
 namespace tgfx {
@@ -47,15 +48,15 @@ class GLCommandQueue : public CommandQueue {
   void waitUntilCompleted() override;
 
  private:
-  bool supportsRecordingCompletion() const override;
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCompletion completion) override;
+                                    RecordingCallback callback) override;
+  void pollCompletion() override;
   std::shared_ptr<GLSemaphore> makeFence();
   void pollCompletions();
 
   struct PendingCompletion {
     std::shared_ptr<GLSemaphore> fence = nullptr;
-    RecordingCompletion completion = {};
+    CompletionCallback callback;
   };
 
   GLGPU* gpu = nullptr;

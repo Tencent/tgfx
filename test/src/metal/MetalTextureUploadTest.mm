@@ -830,9 +830,8 @@ TGFX_TEST_PRIVATE(MetalTextureUploadTest, RecordingsPreserveUploadOrder) {
 
 namespace {
 struct CompletionObservation {
-  void record(RecordingCompletionResult value) {
+  void record() {
     std::lock_guard<std::mutex> lock(mutex);
-    result = std::move(value);
     ++calls;
   }
 
@@ -841,15 +840,9 @@ struct CompletionObservation {
     return calls;
   }
 
-  RecordingCompletionResult outcome() const {
-    std::lock_guard<std::mutex> lock(mutex);
-    return result;
-  }
-
  private:
   mutable std::mutex mutex;
   int calls = 0;
-  RecordingCompletionResult result;
 };
 
 class ObserveMetalRecording final : public RenderTask {
@@ -906,9 +899,8 @@ TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, NotifiesOnlyTargetAfterGPUComple
 
   auto observation = std::make_shared<CompletionObservation>();
   BackendSemaphore signal;
-  auto submitted = context->submit(
-      std::move(target), false, &signal,
-      std::bind(&CompletionObservation::record, observation, std::placeholders::_1));
+  auto submitted = context->submit(std::move(target), false, &signal,
+                                   std::bind(&CompletionObservation::record, observation));
   EXPECT_TRUE(submitted);
   EXPECT_TRUE(gate.isClosed());
   EXPECT_NE(earlierCommands, nil);
@@ -929,13 +921,9 @@ TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, NotifiesOnlyTargetAfterGPUComple
   [targetCommands waitUntilCompleted];
   EXPECT_EQ(targetCommands.status, MTLCommandBufferStatusCompleted);
   EXPECT_EQ(observation->count(), 1);
-  auto result = observation->outcome();
-  EXPECT_EQ(result.status, RecordingCompletionStatus::Completed);
-  EXPECT_TRUE(result.errorDomain.empty());
-  EXPECT_EQ(result.errorCode, 0);
-  EXPECT_TRUE(result.errorMessage.empty());
   EXPECT_FALSE(context->submit(std::move(earlier)));
   queue->waitUntilCompleted();
+  EXPECT_EQ(observation->count(), 1);
   if (info.event != nullptr) {
     CFRelease(info.event);
   }
@@ -943,7 +931,7 @@ TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, NotifiesOnlyTargetAfterGPUComple
   [earlierCommands release];
 }
 
-TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, ReportsInjectedExecutionErrorAfterCommit) {
+TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, NotifiesAfterInjectedExecutionError) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -961,11 +949,9 @@ TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, ReportsInjectedExecutionErrorAft
   auto testQueue = [[TGFXTestMetalCommandQueue alloc] init];
   testQueue.commandBuffer = (id<MTLCommandBuffer>)testCommands;
   queue->commandQueue = (id<MTLCommandQueue>)testQueue;
-  auto submitted = context->submit(
-      std::move(recording), false, nullptr,
-      std::bind(&CompletionObservation::record, observation, std::placeholders::_1));
+  auto submitted = context->submit(std::move(recording), false, nullptr,
+                                   std::bind(&CompletionObservation::record, observation));
   queue->commandQueue = nativeQueue;
-
   EXPECT_TRUE(submitted);
   EXPECT_EQ(commands, testQueue.commandBuffer);
   EXPECT_EQ(commands.status, MTLCommandBufferStatusCommitted);
@@ -985,14 +971,9 @@ TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, ReportsInjectedExecutionErrorAft
   [testCommands release];
 
   EXPECT_EQ(observation->count(), 1);
-  auto result = observation->outcome();
-  EXPECT_EQ(result.status, RecordingCompletionStatus::Error);
-  EXPECT_EQ(result.errorDomain, MTLCommandBufferErrorDomain.UTF8String);
-  EXPECT_EQ(result.errorCode, ErrorCode);
-  EXPECT_EQ(result.errorMessage, "Injected execution error");
 }
 
-TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, DoesNotNotifyWhenEncoderCreationFails) {
+TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, NotifiesWhenEncoderCreationFails) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -1008,17 +989,16 @@ TGFX_TEST_PRIVATE(MetalRecordingCompletionTest, DoesNotNotifyWhenEncoderCreation
   BackendSemaphore signal;
   auto nativeQueue = queue->commandQueue;
   queue->commandQueue = nil;
-  auto submitted = context->submit(
-      std::move(recording), false, &signal,
-      std::bind(&CompletionObservation::record, observation, std::placeholders::_1));
+  auto submitted = context->submit(std::move(recording), false, &signal,
+                                   std::bind(&CompletionObservation::record, observation));
   queue->commandQueue = nativeQueue;
   EXPECT_FALSE(submitted);
   EXPECT_FALSE(signal.isInitialized());
-  EXPECT_EQ(observation->count(), 0);
+  EXPECT_EQ(observation->count(), 1);
 
   surface->getCanvas()->clear(Color::Blue());
   EXPECT_TRUE(context->flushAndSubmit(true));
-  EXPECT_EQ(observation->count(), 0);
+  EXPECT_EQ(observation->count(), 1);
 }
 
 }  // namespace tgfx

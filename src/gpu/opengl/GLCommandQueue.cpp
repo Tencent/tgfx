@@ -78,17 +78,15 @@ CommandQueue::SubmitResult GLCommandQueue::submit(std::shared_ptr<CommandBuffer>
   return submitWithCompletion(std::move(commandBuffer), {});
 }
 
-bool GLCommandQueue::supportsRecordingCompletion() const {
-  auto gl = gpu->functions();
-  return gl->fenceSync != nullptr && gl->clientWaitSync != nullptr && gl->deleteSync != nullptr;
-}
-
 CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
-    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCallback callback) {
+  CompletionCallback completion(std::move(callback));
   pollCompletions();
   gpu->processUnreferencedResources();
-  auto trackProgress = commandBuffer != nullptr && completion;
-  auto fence = trackProgress ? makeFence() : nullptr;
+  std::shared_ptr<GLSemaphore> fence = nullptr;
+  if (commandBuffer != nullptr && completion) {
+    fence = makeFence();
+  }
   auto gl = gpu->functions();
   gl->flush();
   // OpenGL commands execute in order after glFlush(). Once glFlush() returns, all previously
@@ -96,14 +94,11 @@ CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
   // in the previous submit() call is now safe for resource reuse.
   completedTime = lastSubmittedFrameTime;
   lastSubmittedFrameTime = _frameTime;
-  // Reset GL state every frame to avoid interference from external GL calls.
+  // Reset GL state every frame to avoid interference with external GL calls.
   gpu->resetGLState();
-  if (trackProgress) {
+  if (completion && commandBuffer != nullptr) {
     if (fence == nullptr) {
-      RecordingCompletionResult error = {};
-      error.errorDomain = "OpenGL";
-      error.errorMessage = "Failed to create an OpenGL queue progress fence.";
-      completion(std::move(error));
+      LOGE("GLCommandQueue::submit() Failed to create a completion fence.");
     } else {
       pendingCompletions.push_back({std::move(fence), std::move(completion)});
     }
@@ -121,6 +116,9 @@ std::shared_ptr<Semaphore> GLCommandQueue::insertSemaphore() {
 
 std::shared_ptr<GLSemaphore> GLCommandQueue::makeFence() {
   auto gl = gpu->functions();
+  if (gl->fenceSync == nullptr) {
+    return nullptr;
+  }
   auto sync = gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   return sync == nullptr ? nullptr : gpu->makeResource<GLSemaphore>(sync);
 }
@@ -146,6 +144,11 @@ void GLCommandQueue::waitUntilCompleted() {
   pollCompletions();
 }
 
+void GLCommandQueue::pollCompletion() {
+  pollCompletions();
+  gpu->processUnreferencedResources();
+}
+
 void GLCommandQueue::pollCompletions() {
   if (pendingCompletions.empty()) {
     return;
@@ -154,6 +157,12 @@ void GLCommandQueue::pollCompletions() {
   while (!pendingCompletions.empty()) {
     auto& pending = pendingCompletions.front();
     auto sync = pending.fence->glSync();
+    if (sync == nullptr) {
+      auto completion = std::move(pending.callback);
+      pendingCompletions.pop_front();
+      completion.invoke();
+      continue;
+    }
 #if defined(__EMSCRIPTEN__)
     auto status = gl->clientWaitSync(sync, 0, 0, 0);
 #else
@@ -162,17 +171,12 @@ void GLCommandQueue::pollCompletions() {
     if (status == GL_TIMEOUT_EXPIRED) {
       break;
     }
-    auto completion = std::move(pending.completion);
-    pendingCompletions.pop_front();
-    RecordingCompletionResult result = {};
-    if (status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED) {
-      result.status = RecordingCompletionStatus::QueueProgress;
-    } else {
-      result.errorDomain = "OpenGL";
-      result.errorCode = status;
-      result.errorMessage = "OpenGL queue progress fence wait failed.";
+    if (status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED) {
+      LOGE("GLCommandQueue::pollCompletions() wait failed: 0x%X", static_cast<unsigned>(status));
     }
-    completion(std::move(result));
+    auto completion = std::move(pending.callback);
+    pendingCompletions.pop_front();
+    completion.invoke();
   }
 }
 

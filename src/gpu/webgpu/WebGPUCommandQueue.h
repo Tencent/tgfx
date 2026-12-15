@@ -19,10 +19,12 @@
 #pragma once
 
 #include <webgpu/webgpu.h>
+#include <memory>
 #include "tgfx/gpu/CommandQueue.h"
 
 namespace tgfx {
 
+struct WebGPUCompletionRegistry;
 class WebGPUGPU;
 
 /**
@@ -31,11 +33,7 @@ class WebGPUGPU;
 class WebGPUCommandQueue : public CommandQueue {
  public:
   explicit WebGPUCommandQueue(WebGPUGPU* gpu);
-  ~WebGPUCommandQueue() override {
-    if (queue) {
-      wgpuQueueRelease(queue);
-    }
-  }
+  ~WebGPUCommandQueue() override;
 
   WGPUQueue webgpuQueue() const {
     return queue;
@@ -56,13 +54,10 @@ class WebGPUCommandQueue : public CommandQueue {
   void waitUntilCompleted() override;
 
  private:
-  bool supportsRecordingCompletion() const override {
-    return true;
-  }
-
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCompletion completion) override;
+                                    RecordingCallback callback) override;
 
+  std::shared_ptr<WebGPUCompletionRegistry> completions;
   WebGPUGPU* _gpu = nullptr;
   WGPUQueue queue = nullptr;
 };

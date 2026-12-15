@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <emscripten.h>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <limits>
@@ -275,16 +276,16 @@ EM_ASYNC_JS(int, WebGPUPopErrorScope, (WGPUDevice deviceHandle), {
 });
 
 namespace {
-struct CollectWebGPURecordingResults {
-  void operator()(RecordingCompletionResult result) const {
-    results->push_back(std::move(result));
+struct CountWebGPURecordingCallbacks {
+  void operator()() const {
+    ++*calls;
   }
 
-  std::shared_ptr<std::vector<RecordingCompletionResult>> results;
+  std::shared_ptr<std::atomic<int>> calls;
 };
 }  // namespace
 
-TGFX_TEST(WebGPURecordingCompletionTest, ReportsOnlyProgressAfterValidationFailure) {
+TGFX_TEST(WebGPURecordingCompletionTest, NotifiesAfterValidationFailure) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -303,19 +304,18 @@ TGFX_TEST(WebGPURecordingCompletionTest, ReportsOnlyProgressAfterValidationFailu
   auto nativeTexture = static_cast<WebGPUTexture*>(texture.get())->webgpuTexture();
   wgpuTextureDestroy(nativeTexture);
   wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
-  auto results = std::make_shared<std::vector<RecordingCompletionResult>>();
+  auto calls = std::make_shared<std::atomic<int>>(0);
   auto submitted =
-      context->submit(std::move(recording), false, nullptr, CollectWebGPURecordingResults{results});
+      context->submit(std::move(recording), false, nullptr, CountWebGPURecordingCallbacks{calls});
   auto validationError = WebGPUPopErrorScope(device);
   EXPECT_TRUE(submitted);
   EXPECT_EQ(validationError, 1);
 
   auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (results->empty() && std::chrono::steady_clock::now() < deadline) {
+  while (calls->load() == 0 && std::chrono::steady_clock::now() < deadline) {
     emscripten_sleep(0);
   }
-  ASSERT_EQ(results->size(), 1u);
-  EXPECT_EQ(results->front().status, RecordingCompletionStatus::QueueProgress);
+  EXPECT_EQ(calls->load(), 1);
 }
 
 // Verifies that a draw with the given uniform binding range is rejected by tgfx itself rather

@@ -28,6 +28,34 @@
 #include "core/utils/Log.h"
 
 namespace tgfx {
+namespace {
+struct WaitForD3D12Fence {
+  ComPtr<ID3D12Fence> fence = nullptr;
+  ComPtr<ID3D12Device> device = nullptr;
+  HANDLE event = nullptr;
+  const CompletionWatcher* watcher = nullptr;
+  uint64_t value = 0;
+
+  bool operator()() const {
+    while (!watcher->isStopping()) {
+      auto completed = fence->GetCompletedValue();
+      if (completed == UINT64_MAX || FAILED(device->GetDeviceRemovedReason())) {
+        LOGE("D3D12CommandQueue: D3D12 device removed while waiting for completion.");
+        return true;
+      }
+      if (completed >= value) {
+        return true;
+      }
+      if (FAILED(fence->SetEventOnCompletion(value, event))) {
+        LOGE("D3D12CommandQueue: failed to set the completion fence event.");
+        return true;
+      }
+      WaitForSingleObject(event, 100);
+    }
+    return false;
+  }
+};
+}  // namespace
 
 template <typename T>
 static T AlignUp(T x, T alignment) {
@@ -279,7 +307,8 @@ CommandQueue::SubmitResult D3D12CommandQueue::submit(std::shared_ptr<CommandBuff
 }
 
 CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
-    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCompletion completion) {
+    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCallback callback) {
+  CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
     pendingSignalSemaphore = nullptr;
     return SubmitResult::Failed;
@@ -334,50 +363,16 @@ CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
   if (!completion || result == SubmitResult::Failed) {
     return result;
   }
-  if (result == SubmitResult::SubmittedWithoutOutputs) {
-    // A failed frame Signal can leave the fence value unreachable on a live device. Fence retries
-    // are for retiring resources, not for publishing this recording's outputs.
-    RecordingCompletionResult error = {};
-    error.errorDomain = "D3D12";
-    error.errorMessage = "D3D12 submission outputs are unavailable.";
-    completion(std::move(error));
-    return result;
-  }
   auto fence = gpu->frameFence();
   auto device = gpu->device();
   auto value = gpu->lastSignalledFenceValue();
   if (fence == nullptr || completionEvent == nullptr) {
-    RecordingCompletionResult error = {};
-    error.status = RecordingCompletionStatus::Error;
-    error.errorMessage = "D3D12 completion fence is unavailable.";
-    completion(std::move(error));
+    LOGE("D3D12CommandQueue::submitWithCompletion: completion fence is unavailable.");
     return result;
   }
   auto event = completionEvent;
-  auto* watcher = &completionWatcher;
-  completionWatcher.enqueue(
-      [fence, device, event, watcher, value](RecordingCompletionResult& completionResult) {
-        while (!watcher->isStopping()) {
-          auto completed = fence->GetCompletedValue();
-          if (completed == UINT64_MAX || FAILED(device->GetDeviceRemovedReason())) {
-            completionResult.status = RecordingCompletionStatus::Error;
-            completionResult.errorMessage = "D3D12 device removed.";
-            return true;
-          }
-          if (completed >= value) {
-            completionResult.status = RecordingCompletionStatus::Completed;
-            return true;
-          }
-          if (FAILED(fence->SetEventOnCompletion(value, event))) {
-            completionResult.status = RecordingCompletionStatus::Error;
-            completionResult.errorMessage = "D3D12 completion fence wait failed.";
-            return true;
-          }
-          WaitForSingleObject(event, 100);
-        }
-        return false;
-      },
-      std::move(completion));
+  completionWatcher.enqueue(WaitForD3D12Fence{fence, device, event, &completionWatcher, value},
+                            completion.release());
   return result;
 }
 

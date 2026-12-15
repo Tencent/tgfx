@@ -45,6 +45,36 @@
 #include "vk_mem_alloc.h"
 
 namespace tgfx {
+namespace {
+constexpr uint64_t COMPLETION_WAIT_TIMEOUT_NS = 100000000;
+
+struct WaitForFence {
+  bool operator()() const {
+    while (!watcher->isStopping()) {
+      VkFence native = lease->fence;
+      auto status = vkWaitForFences(device, 1, &native, VK_TRUE, COMPLETION_WAIT_TIMEOUT_NS);
+      if (status == VK_TIMEOUT) {
+        continue;
+      }
+      if (status != VK_SUCCESS) {
+        LOGE("VulkanGPU: waiting for the completion fence failed: %s", VkResultToString(status));
+      }
+      return true;
+    }
+    return false;
+  }
+
+  VkDevice device = VK_NULL_HANDLE;
+  std::shared_ptr<VulkanGPU::FenceLease> lease = nullptr;
+  const CompletionWatcher* watcher = nullptr;
+};
+}  // namespace
+
+VulkanGPU::FenceLease::~FenceLease() {
+  if (gpu != nullptr) {
+    gpu->recycleFence(fence);
+  }
+}
 
 #if defined(_WIN32) && !defined(__ANDROID__)
 // Driver-side GPU-time timeout for the keyed-mutex acquire chained onto vkQueueSubmit. Unlike
@@ -734,7 +764,11 @@ void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
   // Clearing retainedResources decrements refcounts. Resources reaching zero will enter the
   // ReturnQueue and be destroyed during the next processUnreferencedResources() call.
   s.retainedResources.clear();
-  recycleFence(submission.fence);
+  if (submission.fenceLease != nullptr) {
+    submission.fenceLease.reset();
+  } else {
+    recycleFence(submission.fence);
+  }
 }
 
 void VulkanGPU::abandonPresents(std::vector<SubmitRequest::PresentInfo>& presents) {
@@ -948,10 +982,6 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     signalSemaphores.push_back(request.signalSemaphore->vulkanSemaphore());
     signalValues.push_back(request.signalSemaphore->nextSignalValue());
   }
-  if (request.completionSemaphore) {
-    signalSemaphores.push_back(request.completionSemaphore->vulkanSemaphore());
-    signalValues.push_back(request.completionSemaphore->nextSignalValue());
-  }
 
   // (b) Acquire waits and present semaphore signals.
   for (auto& present : request.presents) {
@@ -983,7 +1013,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
 
   VkTimelineSemaphoreSubmitInfo timelineInfo = {};
   timelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-  if (!request.waitSemaphores.empty() || request.signalSemaphore || request.completionSemaphore) {
+  if (!request.waitSemaphores.empty() || request.signalSemaphore) {
     timelineInfo.waitSemaphoreValueCount = static_cast<uint32_t>(waitValues.size());
     timelineInfo.pWaitSemaphoreValues = waitValues.data();
     timelineInfo.signalSemaphoreValueCount = static_cast<uint32_t>(signalValues.size());
@@ -1055,10 +1085,6 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     request.signalSemaphore->commitSignalValue();
     submission.session.retainedResources.push_back(std::move(request.signalSemaphore));
   }
-  if (request.completionSemaphore) {
-    request.completionSemaphore->commitSignalValue();
-    submission.session.retainedResources.push_back(std::move(request.completionSemaphore));
-  }
   for (auto& present : request.presents) {
     if (present.acquire.semaphore != VK_NULL_HANDLE) {
       submission.acquisitions.push_back(present.acquire);
@@ -1068,7 +1094,18 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
       *present.layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     }
   }
+  std::shared_ptr<FenceLease> fenceLease = nullptr;
+  if (request.completion) {
+    fenceLease = std::make_shared<FenceLease>();
+    fenceLease->fence = fence;
+    fenceLease->gpu = this;
+    submission.fenceLease = fenceLease;
+  }
   inflightSubmissions.push_back(std::move(submission));
+  if (request.completion) {
+    completionWatcher.enqueue(WaitForFence{vulkanDevice, std::move(fenceLease), &completionWatcher},
+                              request.completion.release());
+  }
 
   std::vector<VkSwapchainKHR> swapchains;
   std::vector<uint32_t> imageIndices;
@@ -1120,6 +1157,7 @@ void VulkanGPU::releaseAll(bool releaseGPU) {
 
   // 2. Destroy the command queue (cleans up any pending uploads that were never submitted).
   commandQueue.reset();
+  completionWatcher.stopAndJoin();
   auto swapchainsReclaimed = reclaimRetiredSwapchains();
   auto acquisitionsReclaimed = reclaimDeferredAcquisitions(true);
   if (!inflightSubmissions.empty() && vulkanDevice != VK_NULL_HANDLE) {

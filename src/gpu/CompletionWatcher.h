@@ -25,6 +25,7 @@
 #include <mutex>
 #include <thread>
 #include <utility>
+#include "gpu/CompletionCallback.h"
 #include "tgfx/gpu/Recording.h"
 
 namespace tgfx {
@@ -37,10 +38,10 @@ namespace tgfx {
 class CompletionWatcher {
  public:
   /**
-   * Blocks until the submission reaches a terminal state and fills result. Returns false when the
-   * wait was interrupted by stopAndJoin.
+   * Blocks until the submission reaches a terminal state. Returns false when the wait was
+   * interrupted by stopAndJoin; the callback still runs exactly once.
    */
-  using WaitFunction = std::function<bool(RecordingCompletionResult& result)>;
+  using WaitFunction = std::function<bool()>;
 
   CompletionWatcher() = default;
 
@@ -52,37 +53,47 @@ class CompletionWatcher {
   CompletionWatcher& operator=(const CompletionWatcher&) = delete;
 
   /**
-   * Queues a completion to be delivered after its wait function returns true. Starts the worker on
-   * the first call.
+   * Queues a completion to be delivered once its wait function returns. Starts the worker on the
+   * first call. If the watcher is already stopping, the callback is invoked on the calling thread.
    */
-  void enqueue(WaitFunction wait, RecordingCompletion completion) {
-    std::lock_guard<std::mutex> lock(mutex);
-    if (stopping) {
+  void enqueue(WaitFunction wait, RecordingCallback callback) {
+    CompletionCallback completion(std::move(callback));
+    if (!completion) {
       return;
     }
-    tasks.push_back({std::move(wait), std::move(completion)});
-    if (!thread.joinable()) {
-      thread = std::thread(&CompletionWatcher::run, this);
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (!stopping) {
+        tasks.push_back({std::move(wait), std::move(completion)});
+        if (!thread.joinable()) {
+          thread = std::thread(&CompletionWatcher::run, this);
+        }
+        condition.notify_one();
+      }
     }
-    condition.notify_one();
   }
 
   /**
-   * Stops the worker and drops callbacks that have not run yet. Must be called before the native
-   * objects captured by the pending wait functions are destroyed.
+   * Stops the worker and invokes callbacks of tasks that have not run yet exactly once. Must be
+   * called before the native objects captured by the pending wait functions are destroyed.
    */
   void stopAndJoin() {
+    std::deque<Task> pending;
     {
       std::lock_guard<std::mutex> lock(mutex);
       if (stopping) {
         return;
       }
       stopping = true;
-      tasks.clear();
+      pending.swap(tasks);
     }
     condition.notify_all();
     if (thread.joinable()) {
       thread.join();
+    }
+    while (!pending.empty()) {
+      pending.front().callback.invoke();
+      pending.pop_front();
     }
   }
 
@@ -97,7 +108,7 @@ class CompletionWatcher {
  private:
   struct Task {
     WaitFunction wait;
-    RecordingCompletion completion;
+    CompletionCallback callback;
   };
 
   void run() {
@@ -105,20 +116,17 @@ class CompletionWatcher {
       Task task;
       {
         std::unique_lock<std::mutex> lock(mutex);
-        condition.wait(lock, [this] { return stopping || !tasks.empty(); });
+        while (!stopping && tasks.empty()) {
+          condition.wait(lock);
+        }
         if (stopping) {
           return;
         }
         task = std::move(tasks.front());
         tasks.pop_front();
       }
-      RecordingCompletionResult result = {};
-      if (!task.wait(result) || stopping.load(std::memory_order_acquire)) {
-        return;
-      }
-      if (task.completion) {
-        task.completion(std::move(result));
-      }
+      task.wait();
+      task.callback.invoke();
     }
   }
 

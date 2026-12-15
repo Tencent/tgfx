@@ -27,6 +27,8 @@
 #include <unordered_map>
 #include <vector>
 #include "core/utils/ReturnQueue.h"
+#include "gpu/CompletionCallback.h"
+#include "gpu/CompletionWatcher.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanCaps.h"
 #include "gpu/vulkan/VulkanExtensions.h"
@@ -179,6 +181,17 @@ class VulkanGPU : public GPU {
   // backpressure, vkQueueSubmit, inflight tracking, and resource reclamation after fence signal.
   static constexpr size_t MAX_FRAMES_IN_FLIGHT = 2;
 
+  /**
+   * Holds a VkFence shared with a completion waiter. The fence returns to the fence pool when the
+   * last lease is released, so a submission cannot reset or recycle it while a waiter is using it.
+   */
+  struct FenceLease {
+    VkFence fence = VK_NULL_HANDLE;
+    VulkanGPU* gpu = nullptr;
+
+    ~FenceLease();
+  };
+
   // Snapshot of a writeTexture() call. Staging buffer holds CPU-side pixel data; the GPU copy
   // is recorded at submit() time. Destroyed via reclaimSubmission() after fence signals.
   struct PendingUpload {
@@ -195,8 +208,8 @@ class VulkanGPU : public GPU {
     std::vector<PendingUpload> uploads;
     std::vector<VkCommandBuffer> commandBuffers;
     std::shared_ptr<VulkanSemaphore> signalSemaphore;
-    std::shared_ptr<VulkanSemaphore> completionSemaphore;
     std::vector<std::shared_ptr<VulkanSemaphore>> waitSemaphores;
+    CompletionCallback completion;
     std::chrono::steady_clock::time_point frameTime = {};
 
     // A swapchain frame of this submission: either an acquire wait or a presentation, never both.
@@ -289,6 +302,7 @@ class VulkanGPU : public GPU {
   // InflightSubmission holds per-frame resources until the fence confirms GPU completion.
   struct InflightSubmission {
     VkFence fence = VK_NULL_HANDLE;
+    std::shared_ptr<FenceLease> fenceLease = nullptr;
     std::chrono::steady_clock::time_point frameTime = {};
     FrameSession session;
     std::vector<PendingUpload> uploads;
@@ -313,6 +327,7 @@ class VulkanGPU : public GPU {
   std::vector<RetiredSwapchain> retiredSwapchains;
   std::mutex fencePoolMutex;
   std::vector<VkFence> fencePool;
+  CompletionWatcher completionWatcher;
   std::atomic<int64_t> _lastFenceSignalTime = {0};
 
   bool contextLost = false;
