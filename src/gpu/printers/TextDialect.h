@@ -68,14 +68,6 @@ enum class AttributeBinding { ByName, ByLocation };
 /// shared assembler cannot close the type before the name is spelled.
 enum class ArrayDimensionPlacement { InType, AfterName };
 
-/// How the operator library reaches the two shells.
-enum class LibraryPlacement : uint8_t {
-  /// Each stage's shell carries the operators that stage calls.
-  PerStage,
-  /// One library text reaches both shells, because the target language compiles a single module.
-  Shared,
-};
-
 /// Everything one text language needs apart from the shared structure: the module facts, the stage
 /// targets and the spelling hooks. A new text backend adds one instance and never a branch.
 struct TextDialect {
@@ -86,11 +78,9 @@ struct TextDialect {
   /// leaves that stage's slot unreported.
   int uniformSlots[2] = {-1, -1};
   AttributeBinding attributeBinding = AttributeBinding::ByName;
-  /// Where the operator library lands. GLSL, MSL and HLSL build one library per stage; WGSL
-  /// compiles a single module and embeds the same text in both shells.
-  LibraryPlacement libraryPlacement = LibraryPlacement::PerStage;
-  /// Whether the language needs a fixed prelude ahead of the operators, independent of where the
-  /// operators land.
+  /// Whether the language needs a fixed prelude ahead of the operators. Every language places its
+  /// operator library per stage: each stage is its own module and the IR rejects a call that
+  /// crosses stages, so the prelude reaches both shells.
   bool needsSupportPrelude = false;
   /// Whether the language spells a rectangle or an external sampler read. Only GLSL does: the other
   /// languages reject such a read rather than sampling the texture as a 2D one, which would read

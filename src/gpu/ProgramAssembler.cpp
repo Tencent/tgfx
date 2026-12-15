@@ -72,10 +72,13 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   // text has to appear in both modules.
   std::set<std::string> emittedFunctions = {};
   std::set<std::string> emittedVertexFunctions = {};
-  const bool sharesLibrary = dialect.libraryPlacement == LibraryPlacement::Shared;
   if (dialect.needsSupportPrelude) {
+    // The prelude carries the diagnostic directive the shell's own textureSample needs, so both
+    // shells take it even when a shell embeds no operator.
     if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__",
-                                                   &emittedFunctions, functions)) {
+                                                   &emittedFunctions, functions) ||
+        !ShaderLibraryBundle::Get().appendFunction(dialect.language, "__wgsl_support__",
+                                                   &emittedVertexFunctions, vertexFunctions)) {
       LOGE("ProgramAssembler: the WGSL section carries no support prelude");
       return false;
     }
@@ -126,9 +129,8 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     // The body comes from the section of the target language: a Metal or Direct3D shader must
     // never carry the GLSL text the bundle also stores.
     std::string functionText = {};
-    std::string* target = sharesLibrary || !vertexStage ? functions : vertexFunctions;
-    std::set<std::string>* emitted =
-        sharesLibrary || !vertexStage ? &emittedFunctions : &emittedVertexFunctions;
+    std::string* target = vertexStage ? vertexFunctions : functions;
+    std::set<std::string>* emitted = vertexStage ? &emittedVertexFunctions : &emittedFunctions;
     if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, symbol, emitted,
                                                    &functionText)) {
       LOGE("ProgramAssembler: the %u section is missing '%s'",

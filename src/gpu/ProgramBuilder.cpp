@@ -276,15 +276,9 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     inputs.interface = &programIRBuilder().IR().interface;
     inputs.body = *bodies[index];
     inputs.readsDestinationColor = index != 0 && readsDestinationColor;
-    // One embedded library goes to both shells; otherwise the vertex shell carries the
-    // vertex-stage operators alone, since the fragment ones may read fragment-only builtins.
-    if (dialect.libraryPlacement == LibraryPlacement::Shared) {
-      inputs.functions = functions;
-    } else if (index == 0) {
-      inputs.functions = vertexFunctions;
-    } else {
-      inputs.functions = functions;
-    }
+    // The vertex shell carries the vertex-stage operators alone, since the fragment ones may read
+    // fragment-only builtins.
+    inputs.functions = index == 0 ? vertexFunctions : functions;
     if (dialect.language == ShaderLibraryLanguage::GLSL) {
       // The GLSL shell reads its stage's builder facts: the version, the extensions, the
       // precision and the declared outputs. The other shells spell everything from the dialect.
