@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/OffscreenRenderer.h"
+#include <vector>
 #include "core/utils/PictureUtils.h"
 #include "layers/BackgroundHandler.h"
 #include "tgfx/core/PictureRecorder.h"
@@ -44,6 +45,12 @@ void SeedBackdrop(Canvas* canvas, const std::shared_ptr<Image>& backdrop, const 
   canvas->restore();
 }
 
+Point GetScaledImageOrigin(const Matrix& imageMatrix, float imageScale) {
+  // imageMatrix maps image pixels to layer-local coordinates; return the origin in density pixels.
+  auto origin = imageMatrix.mapXY(0.0f, 0.0f);
+  return Point::Make(origin.x * imageScale, origin.y * imageScale);
+}
+
 }  // namespace
 
 OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& args,
@@ -55,6 +62,19 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
   }
 
   bool hasFilter = !args.excludeEffects && !layer->filters().empty();
+  DrawArgs contentArgs = args;
+  std::vector<Rect> filterRenderRects = {};
+  if (hasFilter) {
+    // A filter can sample content outside the visible render rects. Keep the filter input region
+    // visible to descendant culling while preserving nullptr/empty as "no culling".
+    auto filterInputRect = layer->getGlobalMatrix().asMatrix().mapRect(*inputBounds);
+    filterInputRect.roundOut();
+    if (args.renderRects != nullptr && !args.renderRects->empty()) {
+      filterRenderRects = *args.renderRects;
+      filterRenderRects.push_back(filterInputRect);
+      contentArgs.renderRects = &filterRenderRects;
+    }
+  }
 
   // With filters active, force an isotropic scale so blur / drop-shadow operate in pixel space;
   // otherwise keep the full contentMatrix to preserve rotation/skew fidelity.
@@ -64,8 +84,8 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
   auto imageClip = density.mapRect(*inputBounds);
   imageClip.roundOut();
 
-  // Compute the scaled logical content size used by geometry-anchored filters. Input clipping does
-  // not move this anchor.
+  // Compute scaled content bounds. The actual input origin is applied before filtering so clipping
+  // and tiling cannot reset a geometry-anchored filter's phase.
   auto contentBounds = layer->getScaledContentBounds(density.getMaxScale());
 
   OffscreenResult result;
@@ -77,18 +97,20 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
         Surface::Make(args.context, static_cast<int>(imageClip.width()),
                       static_cast<int>(imageClip.height()), false, 1, false, 0, args.dstColorSpace);
     if (surface != nullptr) {
-      result = RenderContentOnSurface(layer, args, std::move(surface), density, imageClip,
+      result = RenderContentOnSurface(layer, contentArgs, std::move(surface), density, imageClip,
                                       *inputBounds, contentMatrix);
     } else {
-      result = RenderContentOnPicture(layer, args, density, imageClip, contentMatrix);
+      result = RenderContentOnPicture(layer, contentArgs, density, imageClip, contentMatrix);
     }
   } else {
-    result = RenderContentOnPicture(layer, args, density, imageClip, contentMatrix);
+    result = RenderContentOnPicture(layer, contentArgs, density, imageClip, contentMatrix);
   }
 
   if (result.image == nullptr || !hasFilter) {
     return result;
   }
+  auto imageOrigin = GetScaledImageOrigin(result.imageMatrix, density.getMaxScale());
+  contentBounds.offset(-imageOrigin.x, -imageOrigin.y);
   Point filterOffset = {};
   result.image = layer->applyFilters(std::move(result.image), density.getMaxScale(), contentBounds,
                                      &filterOffset);

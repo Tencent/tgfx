@@ -24,8 +24,9 @@ namespace tgfx {
 
 class GLSLTextureGrainFragmentProcessor : public TextureGrainFragmentProcessor {
  public:
-  GLSLTextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> source,
-                                    PlacementPtr<FragmentProcessor> originalSource,
+  GLSLTextureGrainFragmentProcessor(PlacementPtr<FragmentProcessor> displacedSource,
+                                    PlacementPtr<FragmentProcessor> unshiftedSource,
+                                    PlacementPtr<FragmentProcessor> attenuatedSource,
                                     PlacementPtr<FragmentProcessor> noise,
                                     const TextureGrainParams& params, bool sourceAlphaOnly);
 

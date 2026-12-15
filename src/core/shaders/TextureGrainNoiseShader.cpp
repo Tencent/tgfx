@@ -43,8 +43,8 @@ bool TextureGrainNoiseShader::isEqual(const Shader* shader) const {
   const auto* other = static_cast<const TextureGrainNoiseShader*>(customShader);
   return params.frequencyX == other->params.frequencyX &&
          params.frequencyY == other->params.frequencyY && params.seed == other->params.seed &&
-         params.nodeCenter == other->params.nodeCenter &&
-         params.pixelsPerLocalUnit == other->params.pixelsPerLocalUnit;
+         params.centerInSourcePixels == other->params.centerInSourcePixels &&
+         params.sourcePixelsPerLayerUnit == other->params.sourcePixelsPerLayerUnit;
 }
 
 PlacementPtr<FragmentProcessor> TextureGrainNoiseShader::asFragmentProcessor(
