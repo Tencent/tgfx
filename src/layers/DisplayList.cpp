@@ -2201,6 +2201,10 @@ void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector
             [](const DrawTask& a, const DrawTask& b) { return a.sourceIndex() < b.sourceIndex(); });
   auto canvas = surface->getCanvas();
   AutoCanvasRestore autoRestore(canvas);
+  if (autoClear) {
+    // A cell the frame leaves unpainted must show the background, not the previous frame.
+    canvas->clear(_backgroundColor);
+  }
   Paint paint = {};
   paint.setAntiAlias(false);
   if (autoClear) {

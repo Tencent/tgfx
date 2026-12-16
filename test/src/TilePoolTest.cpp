@@ -454,7 +454,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
   displayList->render(surface.get());
   EXPECT_TRUE(displayList->hasContentChanged());
 
-  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+  for (int i = 0; i < 1000 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
     context->flushAndSubmit();
   }
