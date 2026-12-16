@@ -49,6 +49,35 @@ std::string EmitFaceLight(FragmentShaderBuilder* fragBuilder) {
   return name;
 }
 
+// Shared bevel-to-rim blend used by both geometry paths. signedDistance is the normalized bevel
+// distance: 0 at the outline and 1 at the inner edge of the bevel band.
+std::string EmitEdgeMix(FragmentShaderBuilder* fragBuilder) {
+  auto name = fragBuilder->getMangledFunctionName("glassEdgeMix");
+  fragBuilder->addFunction("float " + name +
+                           "(float signedDistance) {\n"
+                           "  return smoothstep(0.0, 0.5, 1.0 - signedDistance);\n"
+                           "}\n");
+  return name;
+}
+
+// Shared edge-light response, including the soft dark band. bandRamp is the normalized inward
+// intensity ramp; refractDir is the final refraction direction and may be zero on degenerate
+// gradient pixels, where the edge term still lights the rim.
+std::string EmitEdgeLighting(FragmentShaderBuilder* fragBuilder) {
+  auto faceLight = EmitFaceLight(fragBuilder);
+  auto name = fragBuilder->getMangledFunctionName("glassEdgeLighting");
+  fragBuilder->addFunction(
+      "float " + name +
+      "(vec2 lightNormal, vec2 refractDir, vec2 lightDir, float edgeMix, float bandRamp) {\n"
+      "  float edgeLight = edgeMix * " +
+      faceLight +
+      "(lightNormal, vec2(-lightDir.x, -lightDir.y));\n"
+      "  float darkTerm = dot(refractDir, lightDir) * bandRamp * bandRamp * 0.05;\n"
+      "  return edgeLight + darkTerm;\n"
+      "}\n");
+  return name;
+}
+
 }  // namespace
 
 PlacementPtr<GlassSDFGeometryFragmentProcessor> GlassSDFGeometryFragmentProcessor::Make(
@@ -66,10 +95,10 @@ GLSLGlassSDFGeometryFragmentProcessor::GLSLGlassSDFGeometryFragmentProcessor(
 
 void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* fragBuilder = args.fragBuilder;
-  auto shape =
-      args.uniformHandler->addUniform("GlassShapeP0", UniformFormat::Float4, ShaderStage::Fragment);
-  auto effect =
-      args.uniformHandler->addUniform("GlassShapeP1", UniformFormat::Float4, ShaderStage::Fragment);
+  auto shape = args.uniformHandler->addUniform("GlassSDFShapeP0", UniformFormat::Float4,
+                                               ShaderStage::Fragment);
+  auto effect = args.uniformHandler->addUniform("GlassSDFShapeP1", UniformFormat::Float4,
+                                                ShaderStage::Fragment);
   auto lightDir = args.uniformHandler->addUniform("GlassLightDir", UniformFormat::Float2,
                                                   ShaderStage::Fragment);
   auto frame = args.uniformHandler->addUniform("GlassShapeFrame", UniformFormat::Float4,
@@ -178,50 +207,54 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppendf("  float bevel = max(%s.z, 0.0);", effect.c_str());
   fragBuilder->codeAppend("  float smoothingRadius = round(clamp(rd * 0.5, 2.0, 64.0));");
   fragBuilder->codeAppend("  float gradientStep = clamp(rd, 1.0, 6.0);");
-  fragBuilder->codeAppendf("  float heightGradient =", tentCoverage.c_str());
-  fragBuilder->codeAppendf("      (%s(edgeDist + gradientStep, smoothingRadius) -",
+  fragBuilder->codeAppendf("  float coverageCenter = %s(edgeDist, smoothingRadius);",
                            tentCoverage.c_str());
-  fragBuilder->codeAppendf("       %s(edgeDist - gradientStep, smoothingRadius)) /",
+  fragBuilder->codeAppendf(
+      "  float heightGradient = (%s(edgeDist + gradientStep, smoothingRadius) -",
+      tentCoverage.c_str());
+  fragBuilder->codeAppendf("      %s(edgeDist - gradientStep, smoothingRadius)) /",
                            tentCoverage.c_str());
   fragBuilder->codeAppend("      (2.0 * gradientStep);");
-  fragBuilder->codeAppend("  vec2 refractDir = vec2(0.0);");
-  fragBuilder->codeAppend("  float offsetDist = 0.0;");
-  fragBuilder->codeAppend("  float lightResponse = 0.0;");
-  fragBuilder->codeAppend("  if (heightGradient > 0.000001) {");
-  fragBuilder->codeAppend("    vec2 inwardNormal = vec2(0.0);");
+  fragBuilder->codeAppend("  vec2 inwardNormal = vec2(0.0);");
   if (shapeType == GlassShapeType::Ellipse) {
     fragBuilder->codeAppend(
-        "    vec2 sdfGradient = vec2(px / (halfW * halfW), py / (halfH * halfH));");
-    fragBuilder->codeAppend("    float gradientLength = length(sdfGradient);");
-    fragBuilder->codeAppend("    if (gradientLength > 0.000001) {");
-    fragBuilder->codeAppend("      inwardNormal = -sdfGradient / gradientLength;");
-    fragBuilder->codeAppend("    }");
+        "  vec2 sdfGradient = vec2(px / (halfW * halfW), py / (halfH * halfH));");
+    fragBuilder->codeAppend("  float gradientLength = length(sdfGradient);");
+    fragBuilder->codeAppend("  if (gradientLength > 0.000001) {");
+    fragBuilder->codeAppend("    inwardNormal = -sdfGradient / gradientLength;");
+    fragBuilder->codeAppend("  }");
   } else {
-    fragBuilder->codeAppend("    vec2 absP = abs(vec2(px, py));");
+    fragBuilder->codeAppend("  vec2 absP = abs(vec2(px, py));");
     // Expand the corner radius by depth and bevel so sharp corners blend through a wide virtual
     // arc instead of flipping the normal across the medial diagonal. This matches the smoothed
     // height gradient of the height-field path and avoids a visible diagonal seam.
     fragBuilder->codeAppend(
-        "    float r_effective = min(min(halfW, halfH), max(cornerRadius, max(rd, bevel)));");
+        "  float r_effective = min(min(halfW, halfH), max(cornerRadius, max(rd, bevel)));");
     fragBuilder->codeAppend(
-        "    vec2 cornerCenter = vec2(halfW - r_effective, halfH - r_effective);");
-    fragBuilder->codeAppend("    vec2 relToCorner = absP - cornerCenter;");
+        "  vec2 cornerCenter = vec2(halfW - r_effective, halfH - r_effective);");
+    fragBuilder->codeAppend("  vec2 relToCorner = absP - cornerCenter;");
+    fragBuilder->codeAppend("  float compensation = max(-min(relToCorner.x, relToCorner.y), 0.0);");
+    fragBuilder->codeAppend("  vec2 grad = relToCorner + vec2(compensation);");
+    fragBuilder->codeAppend("  float gradientLength = length(grad);");
+    fragBuilder->codeAppend("  if (gradientLength > 0.000001) {");
     fragBuilder->codeAppend(
-        "    float compensation = max(-min(relToCorner.x, relToCorner.y), 0.0);");
-    fragBuilder->codeAppend("    vec2 grad = relToCorner + vec2(compensation);");
-    fragBuilder->codeAppend("    float gradientLength = length(grad);");
-    fragBuilder->codeAppend("    if (gradientLength > 0.000001) {");
-    fragBuilder->codeAppend(
-        "      inwardNormal = -vec2(sign(px) * grad.x, sign(py) * grad.y) / gradientLength;");
-    fragBuilder->codeAppend("    }");
+        "    inwardNormal = -vec2(sign(px) * grad.x, sign(py) * grad.y) / gradientLength;");
+    fragBuilder->codeAppend("  }");
   }
-  fragBuilder->codeAppend("    float centerDistance = length(vec2(px, py));");
+  fragBuilder->codeAppend("  float centerDistance = length(vec2(px, py));");
   fragBuilder->codeAppend(
-      "    vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : "
-      "inwardNormal;");
-  fragBuilder->codeAppend("    vec2 mixedNormal = mix(inwardNormal, centerDir, effectiveSplay);");
-  fragBuilder->codeAppend(
-      "    vec2 lightNormal = mixedNormal / max(length(mixedNormal), 0.000001);");
+      "  vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : inwardNormal;");
+  fragBuilder->codeAppend("  vec2 mixedNormal = mix(inwardNormal, centerDir, effectiveSplay);");
+  fragBuilder->codeAppend("  vec2 lightNormal = mixedNormal / max(length(mixedNormal), 0.000001);");
+  auto edgeMix = EmitEdgeMix(fragBuilder);
+  fragBuilder->codeAppend("  float bevelSigned = bevel > 0.0 ?");
+  fragBuilder->codeAppend("      clamp(edgeDist / max(0.7 * bevel, 0.0001), 0.0, 1.0) : 1.0;");
+  fragBuilder->codeAppendf("  float edgeMix = bevel > 0.0 ? %s(bevelSigned) : 0.0;",
+                           edgeMix.c_str());
+  fragBuilder->codeAppend("  float bandRamp = clamp(2.0 * (1.0 - coverageCenter), 0.0, 1.0);");
+  fragBuilder->codeAppend("  vec2 refractDir = vec2(0.0);");
+  fragBuilder->codeAppend("  float offsetDist = 0.0;");
+  fragBuilder->codeAppend("  if (heightGradient > 0.000001) {");
   fragBuilder->codeAppend("    vec2 opticalVector = mixedNormal * heightGradient;");
   fragBuilder->codeAppend("    opticalVector *= (rd - 1.0) * 0.5;");
   fragBuilder->codeAppend(
@@ -232,19 +265,18 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
       effect.c_str());
   fragBuilder->codeAppendf("    vec2 inner = %s.x * opticalVector * 0.2 * maxDisplacement;",
                            effect.c_str());
-  fragBuilder->codeAppend(
-      "    float edgeMix = bevel > 0.0 ? smoothstep(0.0, 0.5, 1.0 - clamp(edgeDist / (0.7 * "
-      "bevel), 0.0, 1.0)) : 0.0;");
   fragBuilder->codeAppend("    vec2 displacement = mix(rim, inner, edgeMix);");
   fragBuilder->codeAppend("    offsetDist = length(displacement);");
   fragBuilder->codeAppend(
       "    refractDir = offsetDist > 0.000001 ? displacement / offsetDist : vec2(0.0);");
-  if (params.enableEdgeLighting) {
-    auto faceLight = EmitFaceLight(fragBuilder);
-    fragBuilder->codeAppendf("    lightResponse = edgeMix * %s(lightNormal, vec2(-%s.x, -%s.y));",
-                             faceLight.c_str(), lightDir.c_str(), lightDir.c_str());
-  }
   fragBuilder->codeAppend("  }");
+  fragBuilder->codeAppend("  float lightResponse = 0.0;");
+  if (params.enableEdgeLighting) {
+    auto edgeLighting = EmitEdgeLighting(fragBuilder);
+    fragBuilder->codeAppendf(
+        "  lightResponse = %s(lightNormal, refractDir, %s.xy, edgeMix, bandRamp);",
+        edgeLighting.c_str(), lightDir.c_str());
+  }
   fragBuilder->codeAppendf("  %s = vec4(refractDir, offsetDist, lightResponse);",
                            args.outputColor.c_str());
   fragBuilder->codeAppend("}");
@@ -253,9 +285,9 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
 void GLSLGlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
                                                       UniformData* fragmentUniformData) const {
   float shapeData[4] = {params.halfW, params.halfH, params.cornerRadius, params.glassThickness};
-  fragmentUniformData->setData("GlassShapeP0", shapeData);
+  fragmentUniformData->setData("GlassSDFShapeP0", shapeData);
   float effectData[4] = {params.refractionFactor, params.splay, params.bevelSize, 0.0f};
-  fragmentUniformData->setData("GlassShapeP1", effectData);
+  fragmentUniformData->setData("GlassSDFShapeP1", effectData);
   float angle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
   float lightDirData[2] = {std::sin(angle), std::cos(angle)};
   fragmentUniformData->setData("GlassLightDir", lightDirData);
@@ -286,10 +318,10 @@ GLSLGlassHeightFieldGeometryFragmentProcessor::GLSLGlassHeightFieldGeometryFragm
 
 void GLSLGlassHeightFieldGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* fragBuilder = args.fragBuilder;
-  auto shape =
-      args.uniformHandler->addUniform("GlassShapeP0", UniformFormat::Float4, ShaderStage::Fragment);
-  auto effect =
-      args.uniformHandler->addUniform("GlassShapeP1", UniformFormat::Float4, ShaderStage::Fragment);
+  auto shape = args.uniformHandler->addUniform("GlassHeightShapeP0", UniformFormat::Float4,
+                                               ShaderStage::Fragment);
+  auto effect = args.uniformHandler->addUniform("GlassHeightShapeP1", UniformFormat::Float4,
+                                                ShaderStage::Fragment);
   auto fieldMapping = args.uniformHandler->addUniform("GlassHeightFieldMapping",
                                                       UniformFormat::Float4, ShaderStage::Fragment);
   auto fieldOrigin = args.uniformHandler->addUniform("GlassHeightFieldOrigin",
@@ -342,19 +374,24 @@ void GLSLGlassHeightFieldGeometryFragmentProcessor::emitCode(EmitArgs& args) con
   fragBuilder->codeAppend(".a;");
   // The captured shader maps bevel alpha to [-1, 1] and mixes rim/inner inside smoothstep(0, 0.5).
   fragBuilder->codeAppend("float bevelSigned = encodedDistance * 2.0 - 1.0;");
-  fragBuilder->codeAppend("float edgeMix = smoothstep(0.0, 0.5, 1.0 - bevelSigned);");
-  fragBuilder->codeAppend("float lightResponse = 0.0;");
-  fragBuilder->codeAppendf("%s = vec4(0.0, 0.0, 0.0, lightResponse);", args.outputColor.c_str());
+  auto edgeMix = EmitEdgeMix(fragBuilder);
+  fragBuilder->codeAppendf("float edgeMix = %s(bevelSigned);", edgeMix.c_str());
+  fragBuilder->codeAppend(
+      "float coverageCenter = (heightRight + heightLeft + heightLower + heightUpper) * 0.25;");
+  fragBuilder->codeAppend("float bandRamp = clamp(2.0 * (1.0 - coverageCenter), 0.0, 1.0);");
+  fragBuilder->codeAppend("vec2 gradientDir = vec2(0.0);");
   fragBuilder->codeAppend("if (gradientLength > 0.000001) {");
-  fragBuilder->codeAppend("  vec2 gradientDir = gradient / gradientLength;");
-  fragBuilder->codeAppend("  float centerDistance = length(vec2(px, py));");
+  fragBuilder->codeAppend("  gradientDir = gradient / gradientLength;");
+  fragBuilder->codeAppend("}");
+  fragBuilder->codeAppend("float centerDistance = length(vec2(px, py));");
   fragBuilder->codeAppend(
-      "  vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : gradientDir;");
-  fragBuilder->codeAppendf("  vec2 opticalVector = mix(gradientDir, centerDir, %s.y) *",
-                           effect.c_str());
-  fragBuilder->codeAppend("      gradientLength;");
-  fragBuilder->codeAppend(
-      "  vec2 lightNormal = opticalVector / max(length(opticalVector), 0.000001);");
+      "vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : gradientDir;");
+  fragBuilder->codeAppendf("vec2 mixedNormal = mix(gradientDir, centerDir, %s.y);", effect.c_str());
+  fragBuilder->codeAppend("vec2 lightNormal = mixedNormal / max(length(mixedNormal), 0.000001);");
+  fragBuilder->codeAppend("vec2 refractDir = vec2(0.0);");
+  fragBuilder->codeAppend("float offsetDist = 0.0;");
+  fragBuilder->codeAppend("if (gradientLength > 0.000001) {");
+  fragBuilder->codeAppend("  vec2 opticalVector = mixedNormal * gradientLength;");
   fragBuilder->codeAppend("  opticalVector *= (refractionDistance - 1.0) * 0.5;");
   fragBuilder->codeAppend(
       "  opticalVector = sign(opticalVector) * pow(abs(opticalVector), vec2(1.4));");
@@ -366,32 +403,28 @@ void GLSLGlassHeightFieldGeometryFragmentProcessor::emitCode(EmitArgs& args) con
   fragBuilder->codeAppendf("  vec2 inner = %s.x * opticalVector * 0.2 * maxDisplacement;",
                            effect.c_str());
   fragBuilder->codeAppend("  vec2 displacement = mix(rim, inner, edgeMix);");
-  fragBuilder->codeAppend("  float offsetDist = length(displacement);");
+  fragBuilder->codeAppend("  offsetDist = length(displacement);");
   fragBuilder->codeAppend(
-      "  vec2 refractDir = offsetDist > 0.000001 ? displacement / offsetDist : vec2(0.0);");
-  // The captured light is the bevel edge term times the angular response of the pre-power
-  // height-gradient normal. The height field is tent-blurred, so its gradient stays continuous
-  // across the whole shape, including medial axes and sharp corners where a distance-field normal
-  // would flip direction. lightNormal points inward in the y-up geometry frame, while the SDF path
-  // and the captured light direction use outward normals; the negated light vector keeps both
-  // paths lighting the same side for every light angle.
-  if (params.enableEdgeLighting) {
-    auto faceLight = EmitFaceLight(fragBuilder);
-    fragBuilder->codeAppendf("  lightResponse = edgeMix * %s(lightNormal, vec2(-%s.x, -%s.y));",
-                             faceLight.c_str(), lightDir.c_str(), lightDir.c_str());
-  }
-  fragBuilder->codeAppendf("  %s = vec4(refractDir, offsetDist, lightResponse);",
-                           args.outputColor.c_str());
+      "  refractDir = offsetDist > 0.000001 ? displacement / offsetDist : vec2(0.0);");
   fragBuilder->codeAppend("}");
+  fragBuilder->codeAppend("float lightResponse = 0.0;");
+  if (params.enableEdgeLighting) {
+    auto edgeLighting = EmitEdgeLighting(fragBuilder);
+    fragBuilder->codeAppendf(
+        "lightResponse = %s(lightNormal, refractDir, %s.xy, edgeMix, bandRamp);",
+        edgeLighting.c_str(), lightDir.c_str());
+  }
+  fragBuilder->codeAppendf("%s = vec4(refractDir, offsetDist, lightResponse);",
+                           args.outputColor.c_str());
 }
 
 void GLSLGlassHeightFieldGeometryFragmentProcessor::onSetData(
     UniformData*, UniformData* fragmentUniformData) const {
   float shapeData[4] = {params.halfW, params.halfH, params.fieldPixelToLayerPixelX,
                         params.fieldPixelToLayerPixelY};
-  fragmentUniformData->setData("GlassShapeP0", shapeData);
+  fragmentUniformData->setData("GlassHeightShapeP0", shapeData);
   float effectData[4] = {params.refractionFactor, params.splay, params.glassThickness, 0.0f};
-  fragmentUniformData->setData("GlassShapeP1", effectData);
+  fragmentUniformData->setData("GlassHeightShapeP1", effectData);
   float mappingData[4] = {params.fullWidth, params.fullHeight, params.textureWidth,
                           params.textureHeight};
   fragmentUniformData->setData("GlassHeightFieldMapping", mappingData);

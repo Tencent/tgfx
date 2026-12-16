@@ -283,8 +283,8 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
 
   // Rebuilds a rectangle or rounded rectangle in layer space from its primitive when the layer
   // matrix only scales and translates it. Transforming the path itself pushes the corner conics
-  // through float math, so the four radii stop being bit-identical at some content scales; the
-  // glass shape detection then flips the layer between its SDF and its height-field path.
+  // through float math, so the four radii stop being bit-identical at some content scales; a
+  // shape consumer can then flip the layer between its analytical and height-field paths.
   bool TryMakeLayerRRect(const RRect& rRect, const Matrix& matrix, Path* path) const {
     auto layerMatrix = toLayerMatrix(matrix);
     if (layerMatrix.hasPerspective() || layerMatrix.getSkewX() != 0.0f ||
@@ -316,7 +316,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     if (!matrix.hasPerspective() && matrix.getSkewX() == 0.0f && matrix.getSkewY() == 0.0f) {
       // Dividing the scale components directly recovers the exact identity for a pure content
       // scale; multiplying by the reciprocal leaves a one-ulp round trip that changes extracted
-      // shape bounds across zoom and defeats the field cache key.
+      // shape bounds across zoom and defeats zoom-independent source cache keys.
       return Matrix::MakeAll(matrix.getScaleX() / scale, 0.0f, matrix.getTranslateX() / scale, 0.0f,
                              matrix.getScaleY() / scale, matrix.getTranslateY() / scale);
     }

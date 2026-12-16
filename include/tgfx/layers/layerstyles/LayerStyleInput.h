@@ -145,20 +145,31 @@ class StyleInputSource {
 class GeometryInputSource : public StyleInputSource {
  public:
   /**
+   * Optional metadata supplied while building a Geometry source. layerBounds is the layer's own
+   * geometry bounds in unscaled layer coordinates; it is scaled to the source pixel frame to clamp
+   * the raster to the painted geometry and backs layerBounds() before any shape is extracted.
+   * geometryVersion identifies the layer content the recording was captured from.
+   */
+  struct Options {
+    std::optional<Rect> layerBounds = std::nullopt;
+    uint64_t geometryVersion = 0;
+  };
+
+  /**
    * Builds the source from a recorded picture. The raster uses the picture's conservative bounds,
    * while getBounds(true) prefers the extracted shape's exact bounds and otherwise measures the
-   * drawn geometry from that same recording. imageBounds, when given, replaces the raster extent
-   * with the layer's own painted geometry bounds: expanded Inside/Outside stroke recordings
-   * otherwise cover a larger temporary outline than the layer paints, and glass reads this raster
-   * as its coverage. layerBounds, when given, is that same region in unscaled layer coordinates and
-   * backs layerBounds() before any shape is available.
+   * drawn geometry from that same recording. options.layerBounds, when given, replaces the raster
+   * extent with the layer's own painted geometry bounds: expanded Inside/Outside stroke recordings
+   * otherwise cover a larger temporary outline than the layer paints, and consumers read this
+   * raster as geometry coverage.
    */
   static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
                                                    float contentScale,
+                                                   std::shared_ptr<ColorSpace> colorSpace);
+  static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
+                                                   float contentScale,
                                                    std::shared_ptr<ColorSpace> colorSpace,
-                                                   const Rect* imageBounds = nullptr,
-                                                   uint64_t geometryVersion = 0,
-                                                   const Rect* layerBounds = nullptr);
+                                                   const Options& options);
 
   /** The same recording, rasterized for a GPU cache; the offset and shape are carried over. */
   std::shared_ptr<StyleInputSource> makeRasterized() const override;

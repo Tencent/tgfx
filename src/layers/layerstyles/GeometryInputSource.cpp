@@ -28,24 +28,38 @@
 namespace tgfx {
 
 std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
+    std::shared_ptr<Picture> picture, float contentScale, std::shared_ptr<ColorSpace> colorSpace) {
+  return Make(std::move(picture), contentScale, std::move(colorSpace), Options{});
+}
+
+std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
     std::shared_ptr<Picture> picture, float contentScale, std::shared_ptr<ColorSpace> colorSpace,
-    const Rect* imageBounds, uint64_t geometryVersion, const Rect* layerBounds) {
+    const Options& options) {
   if (picture == nullptr) {
     return nullptr;
   }
   auto shape = GeometryShapeContext::Extract(picture, contentScale);
   // The geometry extent is the path's own bounds: an inverse fill exposes the area inside its path,
-  // and an empty path leaves no extent at all, which rejects the source. imageBounds then clamps
-  // that extent to what the layer actually paints: an expanded Inside/Outside stroke records a
-  // larger temporary outline than the layer covers, and glass reads this raster as its coverage.
+  // and an empty path leaves no extent at all, which rejects the source. The optional layer bounds
+  // clamp that extent to what the layer actually paints: an expanded Inside/Outside stroke records
+  // a larger temporary outline than the layer covers, and consumers read this raster as coverage.
   auto pictureBounds = picture->getBounds();
   if (pictureBounds.isEmpty()) {
     return nullptr;
   }
-  // imageBounds is the layer's own painted geometry bounds in source pixel coordinates when the
-  // caller can supply them. It is authoritative over the picture's conservative bounds: unused
-  // text glyphs and expanded stroke outlines otherwise enlarge or shift the raster extent, moving
-  // the same content by a pixel between pooled and isolated recordings.
+  const Rect* imageBounds = nullptr;
+  Rect scaledLayerBounds = {};
+  if (options.layerBounds.has_value()) {
+    if (options.layerBounds->isEmpty()) {
+      return nullptr;
+    }
+    scaledLayerBounds = *options.layerBounds;
+    scaledLayerBounds.scale(contentScale, contentScale);
+    imageBounds = &scaledLayerBounds;
+  }
+  // The layer's own painted geometry bounds are authoritative over the picture's conservative
+  // bounds: unused text glyphs and expanded stroke outlines otherwise enlarge or shift the raster
+  // extent, moving the same content by a pixel between pooled and isolated recordings.
   auto rasterBounds = imageBounds != nullptr ? *imageBounds : pictureBounds;
   if (rasterBounds.isEmpty()) {
     return nullptr;
@@ -57,12 +71,12 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
     return nullptr;
   }
   std::optional<Rect> recordedBounds = std::nullopt;
-  if (!shape.has_value() && layerBounds != nullptr && !layerBounds->isEmpty()) {
-    recordedBounds = *layerBounds;
+  if (!shape.has_value() && options.layerBounds.has_value()) {
+    recordedBounds = *options.layerBounds;
   }
   return std::shared_ptr<GeometryInputSource>(
       new GeometryInputSource(picture, std::move(image), imageOffset, contentScale,
-                              std::move(shape), geometryVersion, recordedBounds));
+                              std::move(shape), options.geometryVersion, recordedBounds));
 }
 
 std::shared_ptr<StyleInputSource> GeometryInputSource::makeRasterized() const {
