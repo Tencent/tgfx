@@ -513,17 +513,18 @@ class DisplayList {
                                                          const std::vector<size_t>& taskIndices,
                                                          float rasterScale) const;
 
-  std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks, Surface* surface,
-                                  float zoomScale, double budgetMs,
-                                  std::chrono::steady_clock::time_point budgetStart,
-                                  const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-                                  std::vector<DrawTask>* droppedTasks);
+  std::vector<Rect> drawTileTasks(
+      const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetMs,
+      std::chrono::steady_clock::time_point budgetStart,
+      const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
+      std::vector<DrawTask>* droppedTasks);
 
   /**
    * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
    * or the finest coarser level still cached. Used after the budget dropped part of the frame.
    */
-  std::vector<DrawTask> assembleScreenTasks(const Surface* surface, std::vector<Rect>* skippedRects);
+  std::vector<DrawTask> assembleScreenTasks(const Surface* surface,
+                                            std::vector<Rect>* skippedRects);
 
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                        Surface* surface, bool autoClear) const;

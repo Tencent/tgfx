@@ -552,7 +552,8 @@ static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
       }
       if (auto coverage = FindFinestCoverage(coverages, subCellRect, tileSize)) {
         AppendFallbackScreenTasks(coverage, subCellRect, tileSize, tasks, backgroundRects);
-      } else if (!AppendSubCellScaleTasks(scales, tilePool, zoomScale, subCellRect, tileSize, tasks)) {
+      } else if (!AppendSubCellScaleTasks(scales, tilePool, zoomScale, subCellRect, tileSize,
+                                          tasks)) {
         backgroundRects->push_back(subCellRect);
       }
     }
@@ -586,8 +587,8 @@ static bool HasSubCellScaleCoverage(const std::vector<float>& scales, const Tile
 // scale covering it.
 static bool CellHasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
                                     const std::vector<float>& scales, const TilePool* tilePool,
-                                    float zoomScale, const std::pair<int, int>& grid,
-                                    int tileSize, const Rect& renderRect) {
+                                    float zoomScale, const std::pair<int, int>& grid, int tileSize,
+                                    const Rect& renderRect) {
   auto originX = static_cast<float>(grid.first * tileSize);
   auto originY = static_cast<float>(grid.second * tileSize);
   auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
@@ -1046,10 +1047,11 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         visible = Rect::Intersects(tile->getTileRect(_tileSize), scaledRect);
       }
       if (!visible) {
-        auto referenced = std::any_of(tileTasks.begin(), tileTasks.end(), [&](const DrawTask& task) {
-          return std::find(task.getTiles().begin(), task.getTiles().end(), tile) !=
-                 task.getTiles().end();
-        });
+        auto referenced =
+            std::any_of(tileTasks.begin(), tileTasks.end(), [&](const DrawTask& task) {
+              return std::find(task.getTiles().begin(), task.getTiles().end(), tile) !=
+                     task.getTiles().end();
+            });
         if (!referenced) {
           if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, entry.rasterScale})) {
             emptyTiles.push_back(std::move(recycled));
@@ -1187,8 +1189,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
   const bool budgetEnabled = budgetMs > 0.0;
   auto elapsedMs = [&]() {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
-                                                      budgetStart)
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - budgetStart)
         .count();
   };
   auto exceeded = [&]() { return budgetEnabled && elapsedMs() > budgetMs; };
@@ -1713,8 +1714,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     for (auto& grid : missingGrids) {
       auto gridRect = Rect::MakeXYWH(static_cast<float>(grid.first * _tileSize),
                                      static_cast<float>(grid.second * _tileSize),
-                                     static_cast<float>(_tileSize),
-                                     static_cast<float>(_tileSize));
+                                     static_cast<float>(_tileSize), static_cast<float>(_tileSize));
       if (!dirtyRects.empty() && IntersectsAnyRect(gridRect, dirtyRects)) {
         dirtyGrids.push_back(grid);
         mandatoryGrids.push_back(true);
