@@ -28,12 +28,25 @@
 namespace tgfx {
 
 std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
-    std::shared_ptr<Picture> picture, float contentScale, std::shared_ptr<ColorSpace> colorSpace) {
+    std::shared_ptr<Picture> picture, float contentScale, std::shared_ptr<ColorSpace> colorSpace,
+    const Rect* imageBounds, uint64_t geometryVersion, const Rect* layerBounds) {
   if (picture == nullptr) {
     return nullptr;
   }
   auto shape = GeometryShapeContext::Extract(picture, contentScale);
-  auto rasterBounds = picture->getBounds();
+  // The geometry extent is the path's own bounds: an inverse fill exposes the area inside its path,
+  // and an empty path leaves no extent at all, which rejects the source. imageBounds then clamps
+  // that extent to what the layer actually paints: an expanded Inside/Outside stroke records a
+  // larger temporary outline than the layer covers, and glass reads this raster as its coverage.
+  auto pictureBounds = picture->getBounds();
+  if (pictureBounds.isEmpty()) {
+    return nullptr;
+  }
+  // imageBounds is the layer's own painted geometry bounds in source pixel coordinates when the
+  // caller can supply them. It is authoritative over the picture's conservative bounds: unused
+  // text glyphs and expanded stroke outlines otherwise enlarge or shift the raster extent, moving
+  // the same content by a pixel between pooled and isolated recordings.
+  auto rasterBounds = imageBounds != nullptr ? *imageBounds : pictureBounds;
   if (rasterBounds.isEmpty()) {
     return nullptr;
   }
@@ -43,14 +56,27 @@ std::shared_ptr<GeometryInputSource> GeometryInputSource::Make(
   if (image == nullptr) {
     return nullptr;
   }
-  return std::shared_ptr<GeometryInputSource>(new GeometryInputSource(
-      picture, std::move(image), imageOffset, contentScale, std::move(shape)));
+  std::optional<Rect> recordedBounds = std::nullopt;
+  if (!shape.has_value() && layerBounds != nullptr && !layerBounds->isEmpty()) {
+    recordedBounds = *layerBounds;
+  }
+  return std::shared_ptr<GeometryInputSource>(
+      new GeometryInputSource(picture, std::move(image), imageOffset, contentScale,
+                              std::move(shape), geometryVersion, recordedBounds));
 }
 
 std::shared_ptr<StyleInputSource> GeometryInputSource::makeRasterized() const {
   auto rasterizedImage = image()->makeRasterized();
-  return std::shared_ptr<StyleInputSource>(new GeometryInputSource(
-      picture(), std::move(rasterizedImage), imageOffset(), _contentScale, shape()));
+  return std::shared_ptr<StyleInputSource>(
+      new GeometryInputSource(picture(), std::move(rasterizedImage), imageOffset(), _contentScale,
+                              shape(), geometryVersion(), _layerBounds));
+}
+
+const Rect& GeometryInputSource::layerBounds() {
+  if (!_layerBounds.has_value()) {
+    _layerBounds = _shape.has_value() ? _shape->getBounds(true) : Rect::MakeEmpty();
+  }
+  return *_layerBounds;
 }
 
 Rect GeometryInputSource::computeTightBounds() const {

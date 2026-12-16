@@ -33,12 +33,12 @@ class GLSLGlassSDFGeometryFragmentProcessor : public GlassSDFGeometryFragmentPro
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
-class GLSLGlassUDFGeometryFragmentProcessor : public GlassUDFGeometryFragmentProcessor {
+class GLSLGlassHeightFieldGeometryFragmentProcessor
+    : public GlassHeightFieldGeometryFragmentProcessor {
  public:
-  GLSLGlassUDFGeometryFragmentProcessor(std::shared_ptr<TextureProxy> mask,
-                                        std::shared_ptr<TextureProxy> edgeMask,
-                                        const GlassUDFGeometryParams& params,
-                                        bool enableEdgeLighting);
+  GLSLGlassHeightFieldGeometryFragmentProcessor(std::shared_ptr<TextureProxy> heightField,
+                                                std::shared_ptr<TextureProxy> bevelField,
+                                                const GlassHeightFieldGeometryParams& params);
 
   void emitCode(EmitArgs& args) const override;
 

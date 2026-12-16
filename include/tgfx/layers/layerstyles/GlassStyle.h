@@ -27,7 +27,7 @@
 namespace tgfx {
 
 class GlassRefractionImageFilter;
-struct GlassUDFRequest;
+struct GlassHeightFieldRequest;
 enum class GlassShapeType;
 struct GlassRefractionParams;
 
@@ -37,6 +37,8 @@ struct GlassRefractionParams;
  * background content below the layer and renders it with optical distortion shaped by the
  * layer's geometry.
  */
+class GlassHeightFieldCache;
+
 class GlassStyle : public LayerStyle {
  public:
   /**
@@ -161,7 +163,7 @@ class GlassStyle : public LayerStyle {
   void invalidateFrostFilter();
 
   struct BackgroundMapping;
-  struct UDFSampling;
+  struct HeightFieldSampling;
 
   GlassRefractionParams makeBaseRefractionParams(float halfW, float halfH,
                                                  const BackgroundMapping& mapping) const;
@@ -170,20 +172,20 @@ class GlassStyle : public LayerStyle {
       GlassShapeType shapeType, float cornerRadius, float halfWidth, float halfHeight,
       const BackgroundMapping& mapping, float contentScale);
 
-  std::shared_ptr<GlassRefractionImageFilter> getUDFRefractionFilter(
-      float halfWidth, float halfHeight, const UDFSampling& udf, const BackgroundMapping& mapping,
-      const GlassUDFRequest& maskRequest, const GlassUDFRequest& edgeMaskRequest,
-      float contentScale);
+  std::shared_ptr<GlassRefractionImageFilter> getHeightFieldRefractionFilter(
+      float halfWidth, float halfHeight, const HeightFieldSampling& heightField,
+      const BackgroundMapping& mapping, const GlassHeightFieldRequest& heightFieldRequest);
+
+  bool shouldUseTextureGeometry(GlassShapeType shapeType) const;
 
   float getRefractionFactor() const {
     return std::clamp(_refraction / 100.0f, 0.0f, 1.0f);
   }
 
-  // Scales the stored percentage to the shader factor: the shader offsets R/B UVs by
-  // uvOffset * (1 ± dispersion), so 100% maps to a 5% additional offset. The stored value is
-  // constrained to [0, 100] at the setters, so no clamping is needed here.
+  // The captured renderer maps a 100 percent dispersion setting to a 0.2 spectral fraction; the
+  // 8-tap loop applies this fraction to the displacement.
   float getDispersionFactor() const {
-    return _dispersion / 100.0f * 0.05f;
+    return std::clamp(_dispersion / 100.0f, 0.0f, 1.0f) * 0.2f;
   }
 
   // Scales lightIntensity to [0, 1] for the shader.
@@ -191,20 +193,29 @@ class GlassStyle : public LayerStyle {
     return std::clamp(_lightIntensity / 100.0f, 0.0f, 1.0f);
   }
 
-  // The refraction thickness is in layer-space pixels and is capped by half of the shorter content
-  // bound, min(halfWidth, halfHeight). This is a geometry-bound cap, not the shortest edge-to-center
-  // distance for arbitrary paths. A caller scaling geometry must also scale depth; no scale factor
-  // is applied here.
+  // The refraction thickness in layer-space pixels. The captured Figma draw passes the raw depth as
+  // refractionDistance and uses depth / 2 as the height-field tent radius, so the thickness is the
+  // raw depth for ordinary input. Non-finite depth falls back to minHalf, and extreme finite depth
+  // is capped to a bounded multiple of minHalf so derived bounds and shader intermediates stay
+  // finite. A caller scaling geometry must also scale depth; no scale factor is applied here.
   float getGlassThickness(float minHalf) const {
     if (std::isnan(_depth) || !std::isfinite(minHalf)) {
       return 0.0f;
     }
-    return std::clamp(_depth, 0.0f, std::max(minHalf, 0.0f));
+    auto bound = std::max(minHalf, 0.0f);
+    if (bound <= 0.0f || _depth <= 0.0f) {
+      return 0.0f;
+    }
+    if (!std::isfinite(_depth)) {
+      return bound;
+    }
+    static constexpr float MaxRefractionDepth = 4096.0f;
+    auto maxDepth = std::min(MaxRefractionDepth, std::max(bound * 4.0f, 128.0f));
+    return std::min(_depth, maxDepth);
   }
 
-  // Single physical displacement bound shared by the SDF and UDF shaders and the background-filter
-  // outset. The SDF displacement is already within this vector-length bound and retains its original
-  // component-wise clamp; the UDF profile can exceed it, so the UDF path clamps its scalar distance.
+  // Single physical displacement bound shared by the SDF and height-field shaders and the
+  // background-filter outset. Both evaluators keep their final vector within this bound.
   float getRefractionMaxDisplacement(float minHalf) const {
     return getGlassThickness(minHalf) * getRefractionFactor();
   }

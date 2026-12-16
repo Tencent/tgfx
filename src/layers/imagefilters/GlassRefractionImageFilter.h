@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include "layers/layerstyles/GlassUDF.h"
+#include "layers/layerstyles/GlassHeightField.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
 #include "tgfx/core/ImageFilter.h"
 
@@ -27,16 +27,13 @@ namespace tgfx {
 class GlassRefractionImageFilter : public ImageFilter {
  public:
   /**
-   * @param maskRequest Describes the refraction UDF field to generate at playback time. Empty on
-   * the analytical SDF path, which needs no field.
-   * @param edgeMaskRequest Describes the edge light UDF field. Empty when the edge light is off or
-   * on the analytical SDF path.
+   * @param heightFieldRequest Describes the height field to generate at playback time.
+   * Empty on the analytical SDF path, which needs no field.
    */
   GlassRefractionImageFilter(const GlassRefractionParams& params,
                              const GlassSDFGeometryParams& sdfParams,
-                             const GlassUDFGeometryParams& udfParams,
-                             const GlassUDFRequest& maskRequest = {},
-                             const GlassUDFRequest& edgeMaskRequest = {});
+                             const GlassHeightFieldGeometryParams& heightFieldParams,
+                             const GlassHeightFieldRequest& heightFieldRequest = {});
 
  protected:
   Type type() const override {
@@ -60,9 +57,8 @@ class GlassRefractionImageFilter : public ImageFilter {
  private:
   GlassRefractionParams params;
   GlassSDFGeometryParams sdfParams;
-  GlassUDFGeometryParams udfParams;
-  GlassUDFRequest maskRequest;
-  GlassUDFRequest edgeMaskRequest;
+  GlassHeightFieldGeometryParams heightFieldParams;
+  GlassHeightFieldRequest heightFieldRequest;
 };
 
 }  // namespace tgfx

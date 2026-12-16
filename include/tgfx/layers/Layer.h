@@ -815,6 +815,14 @@ class Layer : public std::enable_shared_from_this<Layer> {
   std::vector<std::shared_ptr<LayerFilter>> _filters = {};
   std::vector<std::shared_ptr<LayerStyle>> _layerStyles = {};
   std::unique_ptr<SubtreeCache> subtreeCache;
+  // Identifies the content the layer's geometry was last recorded from. It is reset whenever the
+  // content changes (not on style or child updates, which leave the geometry untouched) and
+  // assigned again on the next geometry read, so caches keyed by it are dropped with the content.
+  uint64_t geometryVersion = 0;
+  // Identifies the subtree content the layer's contour was last recorded from: own content edits
+  // and descendant changes reset it, while style updates and transforms leave it untouched. Caches
+  // derived from a contour (glass fields on containers) are keyed by it.
+  uint64_t subtreeVersion = 0;
   std::shared_ptr<LayerContent> layerContent = nullptr;
   Rect renderBounds = {};                       // in global coordinates
   Rect* contentBounds = nullptr;                //  in global coordinates

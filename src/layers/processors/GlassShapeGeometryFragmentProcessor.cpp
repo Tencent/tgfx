@@ -31,23 +31,24 @@ void GlassSDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey
   bytesKey->write(static_cast<uint32_t>(params.enableEdgeLighting));
 }
 
-GlassUDFGeometryFragmentProcessor::GlassUDFGeometryFragmentProcessor(
-    std::shared_ptr<TextureProxy> mask, std::shared_ptr<TextureProxy> edgeMask,
-    const GlassUDFGeometryParams& params, bool enableEdgeLighting)
-    : GlassShapeGeometryFragmentProcessor(ClassID()), maskProxy(std::move(mask)),
-      edgeMaskProxy(std::move(edgeMask)), params(params), enableEdgeLighting(enableEdgeLighting) {
+GlassHeightFieldGeometryFragmentProcessor::GlassHeightFieldGeometryFragmentProcessor(
+    std::shared_ptr<TextureProxy> heightField, std::shared_ptr<TextureProxy> bevelField,
+    const GlassHeightFieldGeometryParams& params)
+    : GlassShapeGeometryFragmentProcessor(ClassID()), heightFieldProxy(std::move(heightField)),
+      bevelFieldProxy(std::move(bevelField)), params(params) {
 }
 
-void GlassUDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
-  bytesKey->write(static_cast<uint32_t>(enableEdgeLighting));
+void GlassHeightFieldGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
+  bytesKey->write(static_cast<uint32_t>(params.enableEdgeLighting));
 }
 
-size_t GlassUDFGeometryFragmentProcessor::onCountTextureSamplers() const {
-  return enableEdgeLighting ? 2 : 1;
+size_t GlassHeightFieldGeometryFragmentProcessor::onCountTextureSamplers() const {
+  return 2;
 }
 
-std::shared_ptr<Texture> GlassUDFGeometryFragmentProcessor::onTextureAt(size_t index) const {
-  auto proxy = index == 0 ? maskProxy : edgeMaskProxy;
+std::shared_ptr<Texture> GlassHeightFieldGeometryFragmentProcessor::onTextureAt(
+    size_t index) const {
+  auto proxy = index == 0 ? heightFieldProxy : (index == 1 ? bevelFieldProxy : nullptr);
   if (proxy == nullptr) {
     return nullptr;
   }
@@ -55,7 +56,7 @@ std::shared_ptr<Texture> GlassUDFGeometryFragmentProcessor::onTextureAt(size_t i
   return textureView == nullptr ? nullptr : textureView->getTexture();
 }
 
-SamplerState GlassUDFGeometryFragmentProcessor::onSamplerStateAt(size_t) const {
+SamplerState GlassHeightFieldGeometryFragmentProcessor::onSamplerStateAt(size_t) const {
   return SamplerState(TileMode::Decal, TileMode::Decal);
 }
 

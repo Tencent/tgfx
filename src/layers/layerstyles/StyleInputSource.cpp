@@ -86,14 +86,14 @@ std::shared_ptr<StyleInputSource> StyleInputSource::makeRasterized() const {
 
 std::shared_ptr<ContourInputSource> ContourInputSource::MakeFromPicture(
     std::shared_ptr<Picture> picture, std::shared_ptr<ColorSpace> colorSpace,
-    std::optional<StyledShape> contentShape) {
+    std::optional<StyledShape> contentShape, uint64_t contentVersion) {
   Point imageOffset = {};
   auto image = CreatePictureImage(picture, std::move(colorSpace), &imageOffset);
   if (image == nullptr) {
     return nullptr;
   }
   return std::shared_ptr<ContourInputSource>(new ContourInputSource(
-      std::move(picture), std::move(image), imageOffset, std::move(contentShape)));
+      std::move(picture), std::move(image), imageOffset, std::move(contentShape), contentVersion));
 }
 
 std::shared_ptr<StyleInputSource> ContourInputSource::makeRasterized() const {
@@ -101,14 +101,14 @@ std::shared_ptr<StyleInputSource> ContourInputSource::makeRasterized() const {
     return nullptr;
   }
   auto rasterizedImage = image()->makeRasterized();
-  return std::shared_ptr<StyleInputSource>(
-      new ContourInputSource(picture(), std::move(rasterizedImage), imageOffset(), contentShape()));
+  return std::shared_ptr<StyleInputSource>(new ContourInputSource(
+      picture(), std::move(rasterizedImage), imageOffset(), contentShape(), contentVersion()));
 }
 
 std::shared_ptr<ContourInputSource> ContourInputSource::makeWithOffset(
     Point imageOffset, std::optional<StyledShape> contentShape) const {
-  return std::shared_ptr<ContourInputSource>(
-      new ContourInputSource(picture(), image(), imageOffset, std::move(contentShape)));
+  return std::shared_ptr<ContourInputSource>(new ContourInputSource(
+      picture(), image(), imageOffset, std::move(contentShape), contentVersion()));
 }
 
 }  // namespace tgfx

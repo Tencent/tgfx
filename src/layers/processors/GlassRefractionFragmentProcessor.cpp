@@ -33,7 +33,7 @@ GlassRefractionFragmentProcessor::GlassRefractionFragmentProcessor(
 
 void GlassRefractionFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = 0;
-  if (params.dispersion >= 0.01f) {
+  if (params.dispersion >= 0.001f) {
     flags |= 1;
   }
   if (params.lightIntensity > 0.0f) {

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <optional>
 #include "core/DrawContext.h"
 #include "core/utils/MathExtra.h"
@@ -35,6 +36,8 @@ namespace tgfx {
  * Reads back the shape a layer's geometry recording covers by playing its picture back, instead of
  * re-deriving it from the elements behind it. Any draw that is not the same outline rejects the
  * extraction, so callers fall back to a non-vector path rather than covering part of the layer.
+ * Consecutive text runs may append their glyph contours into one text outline only when their
+ * bounds do not overlap; overlapping runs reject because fill rules could cancel into holes.
  */
 class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
  public:
@@ -70,6 +73,10 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
       return;
     }
     Path path = {};
+    if (TryMakeLayerRRect(RRect::MakeRect(rect), matrix, &path)) {
+      addPath(std::move(path), matrix, nullptr, false, true);
+      return;
+    }
     path.addRect(rect);
     addPath(std::move(path), matrix, nullptr);
   }
@@ -80,6 +87,10 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
       return;
     }
     Path path = {};
+    if (TryMakeLayerRRect(rRect, matrix, &path)) {
+      addPath(std::move(path), matrix, nullptr, false, true);
+      return;
+    }
     path.addRRect(rRect);
     addPath(std::move(path), matrix, nullptr);
   }
@@ -88,6 +99,14 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
                 const Brush& brush) override {
     if (!accept(brush, clip, nullptr)) {
       return;
+    }
+    if (!path.isInverseFillType()) {
+      RRect rRect = {};
+      Path layerPath = {};
+      if (path.isRRect(&rRect) && TryMakeLayerRRect(rRect, matrix, &layerPath)) {
+        addPath(std::move(layerPath), matrix, nullptr, false, true);
+        return;
+      }
     }
     addPath(path, matrix, nullptr);
   }
@@ -109,6 +128,16 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     // Read the path before the move: argument evaluation order is unspecified, and moving the shape
     // first would leave the path being read from an empty pointer.
     auto path = shape->getPath();
+    if (path.isInverseFillType()) {
+      reject();
+      return;
+    }
+    RRect rRect = {};
+    Path layerPath = {};
+    if (path.isRRect(&rRect) && TryMakeLayerRRect(rRect, matrix, &layerPath)) {
+      addPath(std::move(layerPath), matrix, std::move(shape), false, true);
+      return;
+    }
     addPath(std::move(path), matrix, std::move(shape));
   }
 
@@ -152,7 +181,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     }
     // Read the path before the move, for the same reason as drawShape().
     auto path = shape->getPath();
-    addPath(std::move(path), matrix, std::move(shape));
+    addPath(std::move(path), matrix, std::move(shape), true);
   }
 
   void drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,
@@ -181,6 +210,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     Path path = {};
     Matrix matrix = Matrix::I();
     std::shared_ptr<Shape> source = nullptr;
+    bool isText = false;
   };
 
   void reject() {
@@ -210,7 +240,8 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     return true;
   }
 
-  void addPath(Path path, const Matrix& matrix, std::shared_ptr<Shape> source) {
+  void addPath(Path path, const Matrix& matrix, std::shared_ptr<Shape> source, bool isText = false,
+               bool inLayerSpace = false) {
     if (state == State::Rejected) {
       return;
     }
@@ -223,25 +254,72 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
       reject();
       return;
     }
-    path.transform(toLayerMatrix(matrix));
+    if (!inLayerSpace) {
+      path.transform(toLayerMatrix(matrix));
+    }
     if (state == State::NoCandidate) {
       candidate.path = std::move(path);
       candidate.matrix = matrix;
       candidate.source = std::move(source);
+      candidate.isText = isText;
       state = State::Candidate;
       return;
     }
-    // Two draws disagreeing on the outline cannot be expressed as one shape. Comparing the paths
-    // rather than their bounds keeps shapes covering the same box apart, which a bounds test would
-    // silently accept as coverage the layer never painted.
-    if (!(path == candidate.path)) {
-      reject();
+    if (path == candidate.path) {
+      return;
     }
+    // Consecutive text runs may append their contours into one text outline only when their
+    // bounds do not overlap. Overlapping runs can interact through fill-rule winding (a glyph hole
+    // cancelling another glyph's fill), so appending them would not describe the painted union;
+    // reject those and other multiple-shape recordings to the conservative AlphaMask path.
+    if (isText && candidate.isText) {
+      auto overlap = candidate.path.getBounds();
+      if (!overlap.intersect(path.getBounds()) && candidate.path.addPath(path)) {
+        return;
+      }
+    }
+    reject();
+  }
+
+  // Rebuilds a rectangle or rounded rectangle in layer space from its primitive when the layer
+  // matrix only scales and translates it. Transforming the path itself pushes the corner conics
+  // through float math, so the four radii stop being bit-identical at some content scales; the
+  // glass shape detection then flips the layer between its SDF and its height-field path.
+  bool TryMakeLayerRRect(const RRect& rRect, const Matrix& matrix, Path* path) const {
+    auto layerMatrix = toLayerMatrix(matrix);
+    if (layerMatrix.hasPerspective() || layerMatrix.getSkewX() != 0.0f ||
+        layerMatrix.getSkewY() != 0.0f || !(layerMatrix.getScaleX() > 0.0f) ||
+        !(layerMatrix.getScaleY() > 0.0f) || !std::isfinite(layerMatrix.getScaleX()) ||
+        !std::isfinite(layerMatrix.getScaleY()) || !std::isfinite(layerMatrix.getTranslateX()) ||
+        !std::isfinite(layerMatrix.getTranslateY())) {
+      return false;
+    }
+    auto rect = layerMatrix.mapRect(rRect.rect());
+    if (rRect.isOval()) {
+      path->addRRect(RRect::MakeOval(rect));
+      return true;
+    }
+    auto scaleX = layerMatrix.getScaleX();
+    auto scaleY = layerMatrix.getScaleY();
+    auto radii = rRect.radii();
+    std::array<Point, 4> scaledRadii = {};
+    for (size_t index = 0; index < scaledRadii.size(); index++) {
+      scaledRadii[index] = Point::Make(radii[index].x * scaleX, radii[index].y * scaleY);
+    }
+    path->addRRect(RRect::MakeRectRadii(rect, scaledRadii, rRect.smoothness()));
+    return true;
   }
 
   // The recording canvas is scaled by contentScale, so undo it to land in layer coordinates. The
   // image offset keeps the scaled coordinates; mixing the two would move the shape off the pixels.
   Matrix toLayerMatrix(const Matrix& matrix) const {
+    if (!matrix.hasPerspective() && matrix.getSkewX() == 0.0f && matrix.getSkewY() == 0.0f) {
+      // Dividing the scale components directly recovers the exact identity for a pure content
+      // scale; multiplying by the reciprocal leaves a one-ulp round trip that changes extracted
+      // shape bounds across zoom and defeats the field cache key.
+      return Matrix::MakeAll(matrix.getScaleX() / scale, 0.0f, matrix.getTranslateX() / scale, 0.0f,
+                             matrix.getScaleY() / scale, matrix.getTranslateY() / scale);
+    }
     Matrix result = Matrix::MakeScale(1.0f / scale);
     result.preConcat(matrix);
     return result;

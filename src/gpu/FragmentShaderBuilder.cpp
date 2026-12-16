@@ -25,6 +25,17 @@ namespace tgfx {
 FragmentShaderBuilder::FragmentShaderBuilder(ProgramBuilder* program) : ShaderBuilder(program) {
 }
 
+void FragmentShaderBuilder::appendTextureLookupWithGradients(SamplerHandle samplerHandle,
+                                                             const std::string& coordName,
+                                                             const std::string& dCoordDxName,
+                                                             const std::string& dCoordDyName) {
+  auto uniformHandler = programBuilder->uniformHandler();
+  auto sampler = uniformHandler->getSamplerVariable(samplerHandle);
+  codeAppendf("textureGrad(%s, %s, %s, %s)", sampler.name().c_str(), coordName.c_str(),
+              dCoordDxName.c_str(), dCoordDyName.c_str());
+  appendSamplerSwizzle(samplerHandle);
+}
+
 void FragmentShaderBuilder::declareCustomOutputColor() {
   auto typeModifier = ShaderVar::TypeModifier::Out;
   auto shaderCaps = programBuilder->getContext()->shaderCaps();

@@ -24,13 +24,12 @@
 
 namespace tgfx {
 
-GlassRefractionImageFilter::GlassRefractionImageFilter(const GlassRefractionParams& params,
-                                                       const GlassSDFGeometryParams& sdfParams,
-                                                       const GlassUDFGeometryParams& udfParams,
-                                                       const GlassUDFRequest& maskRequest,
-                                                       const GlassUDFRequest& edgeMaskRequest)
-    : params(params), sdfParams(sdfParams), udfParams(udfParams), maskRequest(maskRequest),
-      edgeMaskRequest(edgeMaskRequest) {
+GlassRefractionImageFilter::GlassRefractionImageFilter(
+    const GlassRefractionParams& params, const GlassSDFGeometryParams& sdfParams,
+    const GlassHeightFieldGeometryParams& heightFieldParams,
+    const GlassHeightFieldRequest& heightFieldRequest)
+    : params(params), sdfParams(sdfParams), heightFieldParams(heightFieldParams),
+      heightFieldRequest(heightFieldRequest) {
 }
 
 static std::shared_ptr<TextureProxy> MakeTextureProxy(Context* context,
@@ -70,31 +69,39 @@ PlacementPtr<FragmentProcessor> GlassRefractionImageFilter::asFragmentProcessor(
     return nullptr;
   }
 
-  // The UDF fields are generated here rather than while recording, because their tent blur passes
-  // need a GPU context that a recording canvas does not have yet.
-  std::shared_ptr<TextureProxy> maskProxy = nullptr;
-  if (maskRequest.isValid()) {
-    maskProxy = GenerateGlassUDFTexture(args.context, maskRequest);
-    if (maskProxy == nullptr) {
-      LOGE("GlassRefractionImageFilter: Failed to generate the refraction UDF.");
+  // The height field is generated here rather than while recording, because its GPU smoothing
+  // passes need a context that a recording canvas may not have.
+  std::shared_ptr<TextureProxy> heightFieldProxy = nullptr;
+  std::shared_ptr<TextureProxy> bevelFieldProxy = nullptr;
+  auto geometryParams = heightFieldParams;
+  if (heightFieldRequest.isValid()) {
+    auto heightField = GenerateGlassHeightField(args.context, heightFieldRequest);
+    if (!heightField.isValid()) {
+      LOGE("GlassRefractionImageFilter: Failed to generate the height field.");
       return nullptr;
     }
+    heightFieldProxy = std::move(heightField.texture);
+    bevelFieldProxy = std::move(heightField.bevelTexture);
+    geometryParams.fieldPixelToLayerPixelX = heightField.pixelToLayerPixel.x;
+    geometryParams.fieldPixelToLayerPixelY = heightField.pixelToLayerPixel.y;
+    geometryParams.fullWidth = static_cast<float>(heightField.fullWidth);
+    geometryParams.fullHeight = static_cast<float>(heightField.fullHeight);
+    geometryParams.textureOriginX = heightField.textureRect.left;
+    geometryParams.textureOriginY = heightField.textureRect.top;
+    geometryParams.textureWidth = heightField.textureRect.width();
+    geometryParams.textureHeight = heightField.textureRect.height();
+    geometryParams.bevelFullWidth = static_cast<float>(heightField.bevelFullWidth);
+    geometryParams.bevelFullHeight = static_cast<float>(heightField.bevelFullHeight);
+    geometryParams.bevelTextureOriginX = heightField.bevelTextureRect.left;
+    geometryParams.bevelTextureOriginY = heightField.bevelTextureRect.top;
+    geometryParams.bevelTextureWidth = heightField.bevelTextureRect.width();
+    geometryParams.bevelTextureHeight = heightField.bevelTextureRect.height();
   }
-  std::shared_ptr<TextureProxy> edgeMaskProxy = nullptr;
-  if (edgeMaskRequest.isValid()) {
-    edgeMaskProxy = GenerateGlassUDFTexture(args.context, edgeMaskRequest);
-    if (edgeMaskProxy == nullptr) {
-      LOGE("GlassRefractionImageFilter: Failed to generate the edge light UDF.");
-      return nullptr;
-    }
-  }
-
   auto allocator = args.context->drawingAllocator();
   PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry = nullptr;
   if (params.shapeType == GlassShapeType::AlphaMask) {
-    geometry = GlassUDFGeometryFragmentProcessor::Make(allocator, std::move(maskProxy),
-                                                       std::move(edgeMaskProxy), udfParams,
-                                                       params.lightIntensity > 0.0f);
+    geometry = GlassHeightFieldGeometryFragmentProcessor::Make(
+        allocator, std::move(heightFieldProxy), std::move(bevelFieldProxy), geometryParams);
   } else {
     geometry = GlassSDFGeometryFragmentProcessor::Make(allocator, params.shapeType, sdfParams);
   }

@@ -174,6 +174,13 @@ static void ComputeDirtyNodesForReordering(const std::vector<Layer*>& retainedCh
   }
 }
 
+// Versions come from one process-wide sequence, so no two layers share a geometry version and a
+// cache keyed by one cannot pick up another layer's geometry.
+static uint64_t NextGeometryVersion() {
+  static std::atomic<uint64_t> nextVersion = {0};
+  return nextVersion.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 static int GetMipmapCacheLongEdge(int maxSize, float contentScale, const Rect& layerBounds) {
   auto maxBoundsSize = std::max(layerBounds.width(), layerBounds.height());
   auto scaleBoundsSize = FloatRoundToInt(maxBoundsSize * contentScale);
@@ -1061,6 +1068,7 @@ void Layer::draw(Canvas* canvas, float alpha, BlendMode blendMode,
 }
 
 void Layer::invalidateContent() {
+  geometryVersion = 0;
   if (bitFields.dirtyContent) {
     return;
   }
@@ -1078,6 +1086,7 @@ void Layer::invalidateTransform() {
 }
 
 void Layer::invalidateDescendents() {
+  subtreeVersion = 0;
   if (bitFields.dirtyDescendents) {
     return;
   }
@@ -1419,7 +1428,11 @@ std::shared_ptr<ContourInputSource> Layer::getContentContourSource(const DrawArg
   if (contourMatchesContent) {
     *contourMatchesContent = allMatch;
   }
-  return ContourInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace);
+  if (subtreeVersion == 0) {
+    subtreeVersion = NextGeometryVersion();
+  }
+  return ContourInputSource::MakeFromPicture(std::move(picture), args.dstColorSpace, std::nullopt,
+                                             subtreeVersion);
 }
 
 std::shared_ptr<GeometryInputSource> Layer::getGeometrySource(const DrawArgs& args,
@@ -1434,15 +1447,28 @@ std::shared_ptr<GeometryInputSource> Layer::getGeometrySource(const DrawArgs& ar
   // it directly only leaves the descendants out, and asking for the geometries no paint captured
   // adds the coverage a Geometry style has to fill (the painters with alpha=0 stay in both).
   auto content = getContent();
+  Rect ownBounds = {};
+  Rect geometryBounds = {};
   if (content != nullptr) {
     content->drawContour(contourCanvas, bitFields.allowsEdgeAntialiasing, true);
+    // Use this layer's own content bounds, not getBounds(), which also joins descendants and
+    // effects even though Geometry never includes them. Expanded Inside/Outside strokes record a
+    // larger temporary outline than the layer covers; the content bounds clamp the raster back to
+    // the painted geometry without letting children or styles change its frame.
+    ownBounds = content->getBounds(true);
+    geometryBounds = ownBounds;
+    geometryBounds.scale(contentScale, contentScale);
   }
   auto picture = opaqueContext.finishRecordingAsPicture();
   if (picture == nullptr) {
     return nullptr;
   }
+  if (geometryVersion == 0) {
+    geometryVersion = NextGeometryVersion();
+  }
   // The source owns the pairing: the raster and the shape are read from this one picture.
-  return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace);
+  return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace,
+                                   &geometryBounds, geometryVersion, &ownBounds);
 }
 
 bool Layer::shouldPassThroughBackground(BlendMode blendMode) const {

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -88,6 +89,15 @@ class StyleInputSource {
   }
 
   /**
+   * Identifies the content this source was recorded from, or 0 when the source has no version.
+   * Sources with the same non-zero version describe the same content, so results derived from one
+   * of them can be reused for another.
+   */
+  virtual uint64_t contentVersion() const {
+    return 0;
+  }
+
+  /**
    * Returns the source extent in the image's pixel frame, whose origin is imageOffset(). When
    * requestTightBounds is true, a picture-backed source lazily measures and caches the drawn
    * bounds. Glyph measurement can use raster-ready backend bounds that are rounded or outset, so
@@ -135,13 +145,20 @@ class StyleInputSource {
 class GeometryInputSource : public StyleInputSource {
  public:
   /**
-   * Builds the source from a recorded picture. The raster keeps the picture's conservative bounds,
+   * Builds the source from a recorded picture. The raster uses the picture's conservative bounds,
    * while getBounds(true) prefers the extracted shape's exact bounds and otherwise measures the
-   * drawn geometry from that same recording.
+   * drawn geometry from that same recording. imageBounds, when given, replaces the raster extent
+   * with the layer's own painted geometry bounds: expanded Inside/Outside stroke recordings
+   * otherwise cover a larger temporary outline than the layer paints, and glass reads this raster
+   * as its coverage. layerBounds, when given, is that same region in unscaled layer coordinates and
+   * backs layerBounds() before any shape is available.
    */
   static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
                                                    float contentScale,
-                                                   std::shared_ptr<ColorSpace> colorSpace);
+                                                   std::shared_ptr<ColorSpace> colorSpace,
+                                                   const Rect* imageBounds = nullptr,
+                                                   uint64_t geometryVersion = 0,
+                                                   const Rect* layerBounds = nullptr);
 
   /** The same recording, rasterized for a GPU cache; the offset and shape are carried over. */
   std::shared_ptr<StyleInputSource> makeRasterized() const override;
@@ -151,17 +168,42 @@ class GeometryInputSource : public StyleInputSource {
     return _shape;
   }
 
+  /**
+   * Returns the tight bounds of the recorded geometry in layer coordinates, cached for the lifetime
+   * of this source: the extracted shape bounds when the recording has a single outline, otherwise
+   * the layer's own content bounds when supplied. The result is independent of the content scale,
+   * unlike the raster tight bounds.
+   */
+  const Rect& layerBounds();
+
+  /**
+   * Returns the version of the layer content this source was recorded from, or 0 when no version is
+   * known. Sources with the same non-zero version describe the same geometry, so a result derived
+   * from one of them can be reused for another.
+   */
+  uint64_t geometryVersion() const {
+    return _geometryVersion;
+  }
+
+  uint64_t contentVersion() const override {
+    return _geometryVersion;
+  }
+
  private:
   GeometryInputSource(std::shared_ptr<Picture> picture, std::shared_ptr<Image> image,
-                      Point imageOffset, float contentScale, std::optional<StyledShape> shape)
+                      Point imageOffset, float contentScale, std::optional<StyledShape> shape,
+                      uint64_t geometryVersion, std::optional<Rect> layerBounds)
       : StyleInputSource(Type::Geometry, std::move(picture), std::move(image), imageOffset),
-        _contentScale(contentScale), _shape(std::move(shape)) {
+        _contentScale(contentScale), _shape(std::move(shape)), _geometryVersion(geometryVersion),
+        _layerBounds(layerBounds) {
   }
 
   Rect computeTightBounds() const override;
 
   float _contentScale = 1.0f;
   std::optional<StyledShape> _shape = std::nullopt;
+  uint64_t _geometryVersion = 0;
+  std::optional<Rect> _layerBounds = std::nullopt;
 };
 
 /**
@@ -177,14 +219,15 @@ class ContourInputSource : public StyleInputSource {
    * @param contentShape The content shape this contour's spread fallback was derived from.
    */
   ContourInputSource(std::shared_ptr<Image> image, Point imageOffset,
-                     std::optional<StyledShape> contentShape = std::nullopt)
+                     std::optional<StyledShape> contentShape = std::nullopt,
+                     uint64_t contentVersion = 0)
       : StyleInputSource(Type::Contour, std::move(image), imageOffset),
-        _contentShape(std::move(contentShape)) {
+        _contentShape(std::move(contentShape)), _contentVersion(contentVersion) {
   }
 
   static std::shared_ptr<ContourInputSource> MakeFromPicture(
       std::shared_ptr<Picture> picture, std::shared_ptr<ColorSpace> colorSpace,
-      std::optional<StyledShape> contentShape = std::nullopt);
+      std::optional<StyledShape> contentShape = std::nullopt, uint64_t contentVersion = 0);
 
   std::shared_ptr<StyleInputSource> makeRasterized() const override;
 
@@ -197,13 +240,19 @@ class ContourInputSource : public StyleInputSource {
     return _contentShape;
   }
 
+  uint64_t contentVersion() const override {
+    return _contentVersion;
+  }
+
  private:
   std::optional<StyledShape> _contentShape = std::nullopt;
+  uint64_t _contentVersion = 0;
 
   ContourInputSource(std::shared_ptr<Picture> picture, std::shared_ptr<Image> image,
-                     Point imageOffset, std::optional<StyledShape> contentShape)
+                     Point imageOffset, std::optional<StyledShape> contentShape,
+                     uint64_t contentVersion)
       : StyleInputSource(Type::Contour, std::move(picture), std::move(image), imageOffset),
-        _contentShape(std::move(contentShape)) {
+        _contentShape(std::move(contentShape)), _contentVersion(contentVersion) {
   }
 };
 

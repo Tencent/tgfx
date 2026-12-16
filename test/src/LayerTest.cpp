@@ -23,8 +23,11 @@
 #include "core/shaders/GradientShader.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
+#include "gpu/ProxyProvider.h"
+#include "gpu/proxies/TextureProxy.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/DrawArgs.h"
+#include "layers/GeometryShapeContext.h"
 #include "layers/LayerStyleSource.h"
 #include "layers/OpaqueContext.h"
 #include "layers/RootLayer.h"
@@ -36,6 +39,7 @@
 #include "layers/contents/RRectsContent.h"
 #include "layers/contents/RectsContent.h"
 #include "layers/contents/TextContent.h"
+#include "layers/layerstyles/GlassHeightField.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
 #include "tgfx/core/CustomTypeface.h"
 #include "tgfx/core/ImageProvider.h"
@@ -5922,7 +5926,9 @@ TGFX_TEST_PRIVATE(LayerTest, TwoGroupAssemblyKeepsInteriorCoverage) {
   const Arm arms[] = {
       {"two-group rect refraction 100/100/14/100", false, 100, 100, 14, 100, 0},
       {"two-group rect frost 100", false, 0, 0, 100, 0, 0},
-      {"two-group rect frost 4", false, 0, 0, 4, 0, 0},
+      // The frost slider curve is convex, so a low value no longer perturbs a flat interior enough
+      // to reveal coverage. Use a mid-range value for the same purpose.
+      {"two-group rect frost 20", false, 0, 0, 20, 0, 0},
       {"two-group ellipse frost-only 0/100/32/0/16", true, 0, 100, 32, 0, 16},
   };
 
@@ -6277,10 +6283,10 @@ TGFX_TEST_PRIVATE(LayerTest, MaskFillAndStrokeUnionKeepsFullCoverageOnRoundedCor
   }
 }
 
-// Renders one UDF-path glass panel over a horizontal ramp and returns the layer-space width of the
-// refraction band on its left edge, measured as the inward reach of the differing samples at the
-// vertical centre. The ramp turns a backdrop displacement of d layer pixels into a difference of d
-// samples, so the reach is read straight from the difference profile.
+// Renders one arbitrary-shape glass panel over a horizontal ramp and returns the layer-space width
+// of the refraction band on its left edge, measured as the inward reach of the differing samples at
+// the vertical centre. The ramp turns a backdrop displacement of d layer pixels into a difference
+// of d samples, so the reach is read straight from the difference profile.
 static float MeasureLeftBandReach(Context* context, float zoom) {
   constexpr float shapeW = 200.0f;
   constexpr float shapeH = 120.0f;
@@ -6290,7 +6296,8 @@ static float MeasureLeftBandReach(Context* context, float zoom) {
   auto makePanel = [&](bool withGlass) {
     auto layer = VectorLayer::Make();
     Path path = {};
-    // Non-uniform corners keep the shape off the analytical SDF path, so this exercises the UDF band.
+    // Non-uniform corners keep the shape off the analytical SDF path, so this exercises the
+    // height-field band.
     path.addRRect(RRect::MakeRectXY(Rect::MakeWH(shapeW, shapeH), 40.0f, 20.0f));
     auto shape = ShapePath::Make();
     shape->setPath(std::move(path));
@@ -6358,7 +6365,7 @@ static float MeasureLeftBandReach(Context* context, float zoom) {
   return static_cast<float>(leftBand - left) / zoom;
 }
 
-TGFX_TEST(LayerTest, GlassUDFBandReachIsZoomInvariant) {
+TGFX_TEST(LayerTest, GlassBandReachIsZoomInvariant) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -6366,10 +6373,10 @@ TGFX_TEST(LayerTest, GlassUDFBandReachIsZoomInvariant) {
   const float reachAtFive = MeasureLeftBandReach(context, 5.0f);
   ASSERT_GT(reachAtOne, 0.0f);
   ASSERT_GT(reachAtFive, 0.0f);
-  // The density cap keeps radius * density inside the tent box, so the layer-space band must not
-  // shrink as the canvas zooms; without the cap the reach collapses at high zoom.
+  // The bevel density is capped independently of the viewport zoom, so the layer-space band must
+  // not shrink as the canvas zooms; without the cap the reach collapses at high zoom.
   EXPECT_NEAR(reachAtFive, reachAtOne, 3.0f)
-      << "UDF band reach changed with zoom: " << reachAtOne << " -> " << reachAtFive;
+      << "Glass band reach changed with zoom: " << reachAtOne << " -> " << reachAtFive;
 }
 
 TGFX_TEST(LayerTest, GlassCoverageKeepsTransparentColorRegion) {
@@ -6512,6 +6519,480 @@ TGFX_TEST(LayerTest, GlassStyleZoom) {
   RunGlassStyleTest("Zoom", 2.0f);
 }
 
+static std::unique_ptr<DisplayList> MakeFlatBackdropDisplayList(int width, int height) {
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Direct);
+  auto backdrop = ShapeLayer::Make();
+  Path backdropPath = {};
+  backdropPath.addRect(Rect::MakeWH(static_cast<float>(width), static_cast<float>(height)));
+  backdrop->setPath(backdropPath);
+  backdrop->setFillStyle(ShapeStyle::Make(Color::FromRGBA(128, 128, 128, 255)));
+  displayList->root()->addChild(backdrop);
+  return displayList;
+}
+
+static std::shared_ptr<ShapeLayer> AddGlassShapeLayer(DisplayList* displayList,
+                                                      std::shared_ptr<GlassStyle> style) {
+  auto glassLayer = ShapeLayer::Make();
+  glassLayer->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 100, 255, 0)));
+  glassLayer->setLayerStyles({std::move(style)});
+  displayList->root()->addChild(glassLayer);
+  return glassLayer;
+}
+
+static Path MakeWobblyBlob(float wobbleSign) {
+  Path path = {};
+  constexpr int Count = 180;
+  for (int i = 0; i < Count; i++) {
+    auto theta =
+        static_cast<float>(i) * 2.0f * static_cast<float>(M_PI) / static_cast<float>(Count);
+    auto radius = 110.0f + wobbleSign * 10.0f * std::sin(40.0f * theta);
+    auto x = 200.0f + radius * std::cos(theta);
+    auto y = 200.0f + radius * std::sin(theta);
+    if (i == 0) {
+      path.moveTo(x, y);
+    } else {
+      path.lineTo(x, y);
+    }
+  }
+  path.close();
+  return path;
+}
+
+static std::vector<uint32_t> RenderGlassOverFlatBackdrop(Context* context, DisplayList* displayList,
+                                                         ShapeLayer* glassLayer, const Path& path,
+                                                         int width, int height) {
+  glassLayer->setPath(path);
+  auto surface = Surface::Make(context, width, height);
+  displayList->render(surface.get());
+  std::vector<uint32_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height));
+  surface->readPixels(
+      ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied),
+      pixels.data());
+  return pixels;
+}
+
+// The height-field cache is keyed by geometry version: the same geometry shares a field across
+// style changes, while a path change rebuilds the exact bevel seed instead of reusing a stale one.
+TGFX_TEST(LayerTest, GlassFieldCacheContract) {
+  EXPECT_EQ(GetGlassHeightFieldCache(0), nullptr);
+  auto first = GetGlassHeightFieldCache(12345);
+  ASSERT_TRUE(first != nullptr);
+  EXPECT_EQ(first, GetGlassHeightFieldCache(12345));
+  EXPECT_EQ(first->geometryVersion(), 12345u);
+  auto other = GetGlassHeightFieldCache(54321);
+  ASSERT_TRUE(other != nullptr);
+  EXPECT_NE(first, other);
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int width = 400;
+  constexpr int height = 400;
+  auto shapeA = MakeWobblyBlob(1.0f);
+  auto shapeB = MakeWobblyBlob(-1.0f);
+  auto freshDisplayList = MakeFlatBackdropDisplayList(width, height);
+  auto freshGlass =
+      AddGlassShapeLayer(freshDisplayList.get(), GlassStyle::Make(80, 50, 0, 50, 0, 135, 50));
+  auto expected = RenderGlassOverFlatBackdrop(context, freshDisplayList.get(), freshGlass.get(),
+                                              shapeB, width, height);
+  auto warmDisplayList = MakeFlatBackdropDisplayList(width, height);
+  auto warmGlass =
+      AddGlassShapeLayer(warmDisplayList.get(), GlassStyle::Make(80, 50, 0, 50, 0, 135, 50));
+  RenderGlassOverFlatBackdrop(context, warmDisplayList.get(), warmGlass.get(), shapeA, width,
+                              height);
+  auto actual = RenderGlassOverFlatBackdrop(context, warmDisplayList.get(), warmGlass.get(), shapeB,
+                                            width, height);
+  ASSERT_EQ(expected.size(), actual.size());
+  EXPECT_TRUE(expected == actual) << "A geometry change reused a stale glass height field";
+
+  uint64_t firstVersion = 0;
+  TGFX_PRIVATE_ACCESS(firstVersion = warmGlass->geometryVersion;)
+  ASSERT_NE(firstVersion, 0u);
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface != nullptr);
+  warmDisplayList->render(surface.get());
+  auto recording = context->flush();
+  context->submit(std::move(recording), true);
+  warmGlass->setLayerStyles({GlassStyle::Make(70, 40, 0, 30, 10, 120, 60)});
+  warmDisplayList->render(surface.get());
+  recording = context->flush();
+  context->submit(std::move(recording), true);
+  uint64_t secondVersion = 0;
+  TGFX_PRIVATE_ACCESS(secondVersion = warmGlass->geometryVersion;)
+  EXPECT_EQ(firstVersion, secondVersion)
+      << "A style change must not invalidate the geometry version";
+  EXPECT_EQ(GetGlassHeightFieldCache(firstVersion), GetGlassHeightFieldCache(secondVersion));
+
+  auto depthDisplayList = MakeFlatBackdropDisplayList(width, height);
+  auto depthStyle = GlassStyle::Make(80, 2, 0, 0, 0, 0, 0);
+  auto depthGlass = AddGlassShapeLayer(depthDisplayList.get(), depthStyle);
+  depthGlass->setPath(shapeA);
+  auto depthSurface = Surface::Make(context, width, height);
+  ASSERT_TRUE(depthSurface != nullptr);
+  depthDisplayList->render(depthSurface.get());
+  auto depthRecording = context->flush();
+  context->submit(std::move(depthRecording), true);
+  uint64_t depthVersion = 0;
+  TGFX_PRIVATE_ACCESS(depthVersion = depthGlass->geometryVersion;)
+  ASSERT_NE(depthVersion, 0u);
+  auto depthCache = GetGlassHeightFieldCache(depthVersion);
+  ASSERT_TRUE(depthCache != nullptr);
+  depthStyle->setDepth(3.0f);
+  depthDisplayList->render(depthSurface.get());
+  depthRecording = context->flush();
+  context->submit(std::move(depthRecording), true);
+  size_t depthEntries = 0;
+  TGFX_PRIVATE_ACCESS(depthEntries = depthCache->_entries.size();)
+  EXPECT_EQ(depthEntries, 1u)
+      << "adjacent shallow depths with the same blur radius must share one glass field";
+}
+
+// Fractional zoom changes must not regenerate the field for a stable geometry, for both path
+// shapes and text glyph outlines.
+TGFX_TEST(LayerTest, GlassFieldCacheIsZoomStable) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int width = 400;
+  constexpr int height = 400;
+  auto displayList = MakeFlatBackdropDisplayList(width, height);
+  auto glassLayer =
+      AddGlassShapeLayer(displayList.get(), GlassStyle::Make(80, 50, 0, 50, 0, 135, 50));
+  glassLayer->setPath(MakeWobblyBlob(1.0f));
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface != nullptr);
+  const std::array<float, 5> zooms = {1.0f, 1.37f, 2.931f, 3.0f, 4.0f};
+  uint64_t geometryVersion = 0;
+  std::shared_ptr<GlassHeightFieldCache> cache = nullptr;
+  std::shared_ptr<TextureProxy> firstProxy = nullptr;
+  for (auto zoom : zooms) {
+    displayList->setZoomScale(zoom);
+    displayList->setContentOffset(width * 0.5f - 200.0f * zoom, height * 0.5f - 200.0f * zoom);
+    displayList->render(surface.get());
+    auto recording = context->flush();
+    context->submit(std::move(recording), true);
+    if (cache == nullptr) {
+      TGFX_PRIVATE_ACCESS(geometryVersion = glassLayer->geometryVersion;)
+      ASSERT_NE(geometryVersion, 0u);
+      cache = GetGlassHeightFieldCache(geometryVersion);
+      ASSERT_TRUE(cache != nullptr);
+    }
+    size_t entryCount = 0;
+    UniqueKey heightKey = {};
+    TGFX_PRIVATE_ACCESS({
+      entryCount = cache->_entries.size();
+      if (!cache->_entries.empty()) {
+        heightKey = cache->_entries.begin()->second.heightKey;
+      }
+    })
+    EXPECT_EQ(entryCount, 1u) << "Zoom " << zoom << " added a second glass height field";
+    auto proxy = context->proxyProvider()->findOrWrapTextureProxy(heightKey);
+    ASSERT_TRUE(proxy != nullptr);
+    if (firstProxy == nullptr) {
+      firstProxy = proxy;
+    } else {
+      EXPECT_EQ(proxy.get(), firstProxy.get())
+          << "Zoom " << zoom << " regenerated the glass height field";
+    }
+  }
+
+  auto typeface = MakeTypeface("resources/font/NotoSansSC-Regular.otf");
+  ASSERT_TRUE(typeface != nullptr);
+  auto textDisplayList = MakeFlatBackdropDisplayList(width, height);
+  auto textLayer = TextLayer::Make();
+  textLayer->setText("玻璃 Glass");
+  textLayer->setFont(Font(typeface, 48.0f));
+  textLayer->setTextColor(Color::FromRGBA(255, 255, 255, 0));
+  textLayer->setPosition(Point::Make(24.0f, 24.0f));
+  textLayer->setLayerStyles({GlassStyle::Make(80, 30, 0, 0, 0, 135, 80)});
+  textDisplayList->root()->addChild(textLayer);
+  auto textSurface = Surface::Make(context, width, height);
+  ASSERT_TRUE(textSurface != nullptr);
+  cache = nullptr;
+  firstProxy = nullptr;
+  for (auto zoom : {1.0f, 2.931f}) {
+    textDisplayList->setZoomScale(zoom);
+    textDisplayList->render(textSurface.get());
+    auto recording = context->flush();
+    context->submit(std::move(recording), true);
+    if (cache == nullptr) {
+      TGFX_PRIVATE_ACCESS(geometryVersion = textLayer->geometryVersion;)
+      ASSERT_NE(geometryVersion, 0u);
+      cache = GetGlassHeightFieldCache(geometryVersion);
+      ASSERT_TRUE(cache != nullptr);
+    }
+    size_t entryCount = 0;
+    TGFX_PRIVATE_ACCESS(entryCount = cache->_entries.size();)
+    EXPECT_EQ(entryCount, 1u) << "Text glass zoom " << zoom << " regenerated its field";
+  }
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+  textSurface->readPixels(info, pixels.data(), 0, 0);
+  size_t changedPixels = 0;
+  for (size_t pixel = 0; pixel < static_cast<size_t>(width) * static_cast<size_t>(height);
+       pixel++) {
+    auto red = pixels[pixel * 4];
+    if (red < 120 || red > 136) {
+      changedPixels++;
+    }
+  }
+  EXPECT_GT(changedPixels, 100u) << "Text glass must render over the glyph coverage";
+
+  auto rasterImage = MakeImage("resources/apitest/checker_128.png");
+  ASSERT_TRUE(rasterImage != nullptr);
+  auto rasterShader = Shader::MakeImageShader(rasterImage, TileMode::Clamp, TileMode::Clamp);
+  auto rasterDisplayList = MakeFlatBackdropDisplayList(width, height);
+  auto rasterGlass = ShapeLayer::Make();
+  Path rasterPath = {};
+  rasterPath.addRect(Rect::MakeXYWH(100.0f, 90.0f, 200.0f, 160.0f));
+  rasterGlass->setPath(rasterPath);
+  rasterGlass->setFillStyle(ShapeStyle::Make(rasterShader));
+  rasterGlass->setLayerStyles({GlassStyle::Make(80, 50, 0, 50, 0, 135, 50)});
+  rasterDisplayList->root()->addChild(rasterGlass);
+  auto rasterSurface = Surface::Make(context, width, height);
+  ASSERT_TRUE(rasterSurface != nullptr);
+  cache = nullptr;
+  for (auto zoom : {1.0f, 2.931f}) {
+    rasterDisplayList->setZoomScale(zoom);
+    rasterDisplayList->setContentOffset(width * 0.5f - 200.0f * zoom,
+                                        height * 0.5f - 170.0f * zoom);
+    rasterDisplayList->render(rasterSurface.get());
+    auto recording = context->flush();
+    context->submit(std::move(recording), true);
+    if (cache == nullptr) {
+      TGFX_PRIVATE_ACCESS(geometryVersion = rasterGlass->geometryVersion;)
+      ASSERT_NE(geometryVersion, 0u);
+      cache = GetGlassHeightFieldCache(geometryVersion);
+      ASSERT_TRUE(cache != nullptr);
+    }
+    size_t entryCount = 0;
+    TGFX_PRIVATE_ACCESS(entryCount = cache->_entries.size();)
+    EXPECT_EQ(entryCount, 1u) << "Raster glass zoom " << zoom << " regenerated its field";
+  }
+}
+
+// The bevel window and dense-field density must both respect the GPU texture and blur budgets.
+TGFX_TEST(LayerTest, GlassFieldBudgets) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto makeShapeImage = [](int width, int height, Path* path) {
+    path->reset();
+    path->addRoundRect(Rect::MakeXYWH(12.0f, 12.0f, static_cast<float>(width - 24),
+                                      static_cast<float>(height - 24)),
+                       8.0f, 8.0f);
+    PictureRecorder recorder;
+    auto* canvas = recorder.beginRecording();
+    Paint paint = {};
+    paint.setColor(Color::White());
+    canvas->drawPath(*path, paint);
+    return Image::MakeFrom(recorder.finishRecordingAsPicture(), width, height);
+  };
+  auto checkField = [&](int width, int height, Point pixelToLayer, const Rect& textureRect,
+                        const Path* outlineOverride = nullptr) {
+    Path path = {};
+    auto source = makeShapeImage(width, height, &path);
+    ASSERT_TRUE(source != nullptr);
+    if (outlineOverride != nullptr) {
+      path = *outlineOverride;
+    }
+    GlassHeightFieldRequest request = {};
+    request.source = source;
+    request.bevelSource = source;
+    request.bevelPath = path;
+    request.width = width;
+    request.height = height;
+    request.textureRect = textureRect;
+    request.smoothingRadiusLayerPixels = 20.0f;
+    request.bevelWidthLayerPixels = 1.0f;
+    request.bevelTexelsPerLayerPixel = 8.0f;
+    request.pixelToLayerPixel = pixelToLayer;
+    auto field = GenerateGlassHeightField(context, request);
+    ASSERT_TRUE(field.isValid());
+    auto maxDimension =
+        std::min(4096.0f, static_cast<float>(context->gpu()->limits()->maxTextureDimension2D));
+    EXPECT_LE(static_cast<float>(field.bevelTexture->width()), maxDimension);
+    EXPECT_LE(static_cast<float>(field.bevelTexture->height()), maxDimension);
+    EXPECT_LE(field.bevelTextureRect.width() * field.bevelTextureRect.height(),
+              2048.0f * 2048.0f * 1.25f);
+    EXPECT_LE(field.bevelTextureRect.left, 0.0f);
+    EXPECT_LE(field.bevelTextureRect.top, 0.0f);
+    EXPECT_GE(field.bevelTextureRect.right, static_cast<float>(field.bevelFullWidth));
+    EXPECT_GE(field.bevelTextureRect.bottom, static_cast<float>(field.bevelFullHeight));
+    auto ratioX = static_cast<float>(field.bevelFullWidth) / static_cast<float>(width);
+    auto ratioY = static_cast<float>(field.bevelFullHeight) / static_cast<float>(height);
+    auto outlineBounds = path.computeTightBounds();
+    EXPECT_LE(field.bevelTextureRect.left, outlineBounds.left * ratioX);
+    EXPECT_LE(field.bevelTextureRect.top, outlineBounds.top * ratioY);
+    EXPECT_GE(field.bevelTextureRect.right, outlineBounds.right * ratioX);
+    EXPECT_GE(field.bevelTextureRect.bottom, outlineBounds.bottom * ratioY);
+    auto spanLeft = std::min(0.0f, outlineBounds.left * ratioX);
+    auto spanTop = std::min(0.0f, outlineBounds.top * ratioY);
+    auto spanRight =
+        std::max(static_cast<float>(field.bevelFullWidth), outlineBounds.right * ratioX);
+    auto spanBottom =
+        std::max(static_cast<float>(field.bevelFullHeight), outlineBounds.bottom * ratioY);
+    EXPECT_LE(field.bevelTextureRect.width(), spanRight - spanLeft + 7.0f);
+    EXPECT_LE(field.bevelTextureRect.height(), spanBottom - spanTop + 7.0f);
+  };
+  checkField(400, 400, Point::Make(0.25f, 0.25f), Rect::MakeXYWH(-120.0f, -120.0f, 640.0f, 640.0f));
+  checkField(255, 100, Point::Make(1.0f, 1.0f), Rect::MakeXYWH(-80.0f, -80.0f, 415.0f, 260.0f));
+  Path overflow = {};
+  overflow.addRect(Rect::MakeLTRB(-0.2f, 10.0f, 254.3f, 90.0f));
+  checkField(254, 100, Point::Make(1.0f, 1.0f), Rect::MakeXYWH(-40.0f, -20.0f, 334.0f, 140.0f),
+             &overflow);
+  checkField(600, 80, Point::Make(1.0f, 1.0f), Rect::MakeXYWH(-30.0f, -20.0f, 660.0f, 120.0f));
+
+  constexpr int width = 400;
+  constexpr int height = 400;
+  auto displayList = MakeFlatBackdropDisplayList(width, height);
+  auto glassLayer =
+      AddGlassShapeLayer(displayList.get(), GlassStyle::Make(80, 130, 0, 0, 0, 135, 50));
+  glassLayer->setPath(MakeWobblyBlob(1.0f));
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface != nullptr);
+  displayList->render(surface.get());
+  auto recording = context->flush();
+  context->submit(std::move(recording), true);
+  uint64_t geometryVersion = 0;
+  TGFX_PRIVATE_ACCESS(geometryVersion = glassLayer->geometryVersion;)
+  ASSERT_NE(geometryVersion, 0u);
+  auto cache = GetGlassHeightFieldCache(geometryVersion);
+  ASSERT_TRUE(cache != nullptr);
+  Point pixelToLayer = {};
+  TGFX_PRIVATE_ACCESS({
+    ASSERT_FALSE(cache->_entries.empty());
+    pixelToLayer = cache->_entries.begin()->second.field.pixelToLayerPixel;
+  })
+  EXPECT_LE(64.0f / pixelToLayer.x, 64.0f + 0.01f);
+  EXPECT_LE(64.0f / pixelToLayer.y, 64.0f + 0.01f);
+}
+
+// Shape extraction must keep a perspective RRect as a transformed path and treat near-uniform
+// corner radii as one rounded rect, so small float differences do not switch rendering paths.
+TGFX_TEST_PRIVATE(LayerTest, GlassShapeExtraction) {
+  Matrix perspective = Matrix::MakeAll(2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.001f, 0.0f, 1.0f);
+  RRect perspectiveRRect = RRect::MakeRectXY(Rect::MakeWH(100.0f, 100.0f), 10.0f, 10.0f);
+  bool hasShape = false;
+  bool stillRRect = true;
+  TGFX_PRIVATE_ACCESS({
+    GeometryShapeContext context = {};
+    context.scale = 1.0f;
+    context.drawRRect(perspectiveRRect, perspective, ClipStack(), Brush(), nullptr);
+    auto shape = context.finish();
+    hasShape = shape.has_value();
+    if (hasShape) {
+      RRect extracted = {};
+      stillRRect = shape->shape != nullptr && shape->shape->getPath().isRRect(&extracted);
+    }
+  })
+  EXPECT_TRUE(hasShape);
+  EXPECT_FALSE(stillRRect) << "A perspective matrix must not be rebuilt as an axis-aligned RRect";
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int width = 400;
+  constexpr int height = 400;
+  auto render = [&](const RRect& rRect) {
+    auto surface = Surface::Make(context, width, height);
+    EXPECT_TRUE(surface != nullptr);
+    auto displayList = std::make_unique<DisplayList>();
+    displayList->setRenderMode(RenderMode::Direct);
+    auto bgImage = MakeImage("resources/apitest/checker_128.png");
+    auto bg = ImageLayer::Make();
+    bg->setImage(bgImage);
+    bg->setMatrix(
+        Matrix::MakeScale(static_cast<float>(width) / static_cast<float>(bgImage->width()),
+                          static_cast<float>(height) / static_cast<float>(bgImage->height())));
+    displayList->root()->addChild(bg);
+    auto glass = ShapeLayer::Make();
+    Path path = {};
+    path.addRRect(rRect);
+    glass->setPath(path);
+    glass->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 0)));
+    glass->setLayerStyles({GlassStyle::Make(80, 50, 0, 50, 0, 135, 80)});
+    displayList->root()->addChild(glass);
+    constexpr float zoom = 2.931f;
+    displayList->setZoomScale(zoom);
+    displayList->setContentOffset(
+        static_cast<float>(width) * 0.5f - rRect.rect().centerX() * zoom,
+        static_cast<float>(height) * 0.5f - rRect.rect().centerY() * zoom);
+    displayList->render(surface.get());
+    auto recording = context->flush();
+    context->submit(std::move(recording), true);
+    std::vector<uint32_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height));
+    surface->readPixels(
+        ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied),
+        pixels.data());
+    return pixels;
+  };
+  auto rect = Rect::MakeXYWH(60.0f, 60.0f, 240.0f, 180.0f);
+  auto expected = render(RRect::MakeRectXY(rect, 24.0f, 24.0f));
+  std::array<Point, 4> noisy = {Point::Make(24.0005f, 24.0f), Point::Make(24.0f, 24.0f),
+                                Point::Make(24.0f, 23.9995f), Point::Make(24.0f, 24.0f)};
+  auto actual = render(RRect::MakeRectRadii(rect, noisy));
+  ASSERT_EQ(expected.size(), actual.size());
+  EXPECT_TRUE(expected == actual) << "Near-uniform corner radii changed the glass rendering path";
+
+  auto image = MakeImage("resources/apitest/checker_128.png");
+  ASSERT_TRUE(image != nullptr);
+  auto shader = Shader::MakeImageShader(image, TileMode::Clamp, TileMode::Clamp);
+  auto rasterLayer = ShapeLayer::Make();
+  Path rasterPath = {};
+  rasterPath.addRect(Rect::MakeXYWH(40.0f, 30.0f, 180.0f, 120.0f));
+  rasterLayer->setPath(rasterPath);
+  rasterLayer->setFillStyle(ShapeStyle::Make(shader));
+  rasterLayer->setLayerStyles({GlassStyle::Make(80, 50, 0, 50, 0, 135, 50)});
+  DrawArgs drawArgs(context);
+  for (auto zoom : {1.0f, 2.931f}) {
+    SCOPED_TRACE(zoom);
+    TGFX_PRIVATE_ACCESS(
+        auto source =
+            rasterLayer->getLayerStyleSource(drawArgs, Matrix::MakeScale(zoom, zoom), 1.0f);
+        ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
+        ASSERT_TRUE(source->groups[0]->geometry != nullptr);
+        auto* geometry = static_cast<GeometryInputSource*>(source->groups[0]->geometry.get());
+        EXPECT_FALSE(geometry->shape().has_value()); auto bounds = geometry->layerBounds();
+        EXPECT_FLOAT_EQ(bounds.left, 40.0f); EXPECT_FLOAT_EQ(bounds.top, 30.0f);
+        EXPECT_FLOAT_EQ(bounds.width(), 180.0f); EXPECT_FLOAT_EQ(bounds.height(), 120.0f);)
+  }
+
+  Path roundedPath = {};
+  roundedPath.addRoundRect(Rect::MakeWH(100.0f, 80.0f), 24.0f, 24.0f);
+  bool hasRoundedPath = false;
+  RRect extractedRRect = {};
+  TGFX_PRIVATE_ACCESS({
+    GeometryShapeContext pathContext = {};
+    pathContext.scale = 2.931f;
+    pathContext.drawPath(roundedPath, Matrix::MakeScale(2.931f), ClipStack(), Brush());
+    auto pathShape = pathContext.finish();
+    hasRoundedPath = pathShape.has_value() && pathShape->shape != nullptr &&
+                     pathShape->shape->getPath().isRRect(&extractedRRect);
+  })
+  ASSERT_TRUE(hasRoundedPath);
+  for (const auto& radius : extractedRRect.radii()) {
+    EXPECT_FLOAT_EQ(radius.x, 24.0f);
+    EXPECT_FLOAT_EQ(radius.y, 24.0f);
+  }
+
+  auto typeface = MakeTypeface("resources/font/NotoSansSC-Regular.otf");
+  ASSERT_TRUE(typeface != nullptr);
+  auto textBlob = TextBlob::MakeFrom("O", Font(typeface, 48.0f));
+  ASSERT_TRUE(textBlob != nullptr);
+  PictureRecorder textRecorder;
+  auto* textCanvas = textRecorder.beginRecording();
+  Paint textPaint = {};
+  textPaint.setColor(Color::White());
+  textCanvas->drawTextBlob(textBlob, 20.0f, 70.0f, textPaint);
+  textCanvas->drawTextBlob(textBlob, 24.0f, 70.0f, textPaint);
+  auto textPicture = textRecorder.finishRecordingAsPicture();
+  ASSERT_TRUE(textPicture != nullptr);
+  EXPECT_FALSE(GeometryShapeContext::Extract(textPicture, 1.0f).has_value())
+      << "overlapping text runs must reject instead of approximating their union";
+}
+
 TGFX_TEST(LayerTest, GlassStyleRoundedRect) {
   // Rounded rectangle with unequal width/height (180x120, radius 30x30) exercises the SDF path.
   RunGlassStyleTest("RoundedRect", 1.0f, 180.0f, 120.0f, 30.0f, 30.0f);
@@ -6545,7 +7026,7 @@ TGFX_TEST(LayerTest, GlassStyleShallowDepthEdgeLight) {
   // diagonal, where the highlight used to be trapped inside the gradientLength > 0.000001 gate.
   // That only becomes visible when a degenerate sample also lands inside the edge-light band, i.e.
   // when r_eff (= glassThickness = depth) <= edgeDist <= band, with the band floor being
-  // max(1.5, 1 / contentScale) layer pixels. The degenerate set is |px| == |py| held exactly in
+  // max(1.0, 1 / contentScale) layer pixels. The degenerate set is |px| == |py| held exactly in
   // float and |px| <= halfW - r_eff, so a hit needs both the band window and the grid phase.
   // Cells 2, 4 and 6 hit that window; cells 1, 3 and 5 are controls. Cell 1 has the same depth and
   // band window as cell 2 but a 180 px panel, whose sampling phase keeps |px| == |py| from holding
@@ -6654,7 +7135,7 @@ TGFX_TEST(LayerTest, GlassStyleExtremeAspectRatioUDF) {
   greenCircle->setFillStyle(ShapeStyle::Make(Color::FromRGBA(50, 200, 80, 200)));
   displayList->root()->addChild(greenCircle);
 
-  // Three glass panels with increasing widths, all using the UDF path (rx != ry).
+  // Three glass panels with increasing widths, all using the height-field path (rx != ry).
   float glassWidths[] = {200, 400, 600};
   for (int i = 0; i < 3; i++) {
     float gw = glassWidths[i];
