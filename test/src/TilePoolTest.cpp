@@ -337,6 +337,64 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomShowsGridTilesOfThePreviousScale) {
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 4u));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, PartialScaleFallbackFillsTheRestWithBackground) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(0);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  auto scale = displayList->zoomScale();
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(displayList->tilePool->find({0, 0, scale}), nullptr);
+                      displayList->tilePool->erase({1, 0, scale}););
+
+  // Prefill so a sub-cell part left unpainted keeps this color instead of the background.
+  surface->getCanvas()->drawColor(Color::Green());
+  // The visible rect straddles the right edge of the remaining tile of the earlier scale, which
+  // falls at screen x = 256 / 0.6 * 4 - 1418.667 = 288.
+  displayList->setZoomScale(4.0f);
+  displayList->setContentOffset(-1418.667f, 0);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 270, 100), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 300, 100), OPAQUE_WHITE);
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, SmoothPartialScaleCoverageRasterizesTheUncoveredPart) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  auto scale = displayList->zoomScale();
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(displayList->tilePool->find({0, 0, scale}), nullptr);
+                      displayList->tilePool->erase({1, 0, scale}););
+
+  // Prefill green so the uncovered part shows whether the base tile was rasterized in this frame.
+  surface->getCanvas()->drawColor(Color::Green());
+  // Same geometry as PartialScaleFallbackFillsTheRestWithBackground: the visible rect straddles the
+  // right edge of the remaining tile of the earlier scale at screen x = 288.
+  displayList->setZoomScale(4.0f);
+  displayList->setContentOffset(-1418.667f, 0);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 270, 100), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 300, 100), OPAQUE_RED);
+}
+
 TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
   ContextScope scope;
   auto context = scope.getContext();
