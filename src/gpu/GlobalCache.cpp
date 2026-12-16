@@ -405,17 +405,18 @@ class AARRectIndicesProvider : public DataSource<Data> {
   bool stroke = false;
 };
 
-static constexpr uint16_t NonAARRectIndexPattern[] = {0, 1, 2, 0, 2, 3};
+static constexpr uint16_t RRectQuadIndexPattern[] = {0, 1, 2, 0, 2, 3};
 
-std::shared_ptr<GPUBufferProxy> GlobalCache::getRRectIndexBuffer(bool stroke, AAType aaType) {
-  if (aaType == AAType::None) {
-    if (nonAARRectIndexBuffer == nullptr) {
+std::shared_ptr<GPUBufferProxy> GlobalCache::getRRectIndexBuffer(bool stroke, AAType aaType,
+                                                                 bool isSmooth) {
+  if (isSmooth || aaType == AAType::None) {
+    if (rRectQuadIndexBuffer == nullptr) {
       auto provider = std::make_unique<RectIndicesProvider>(
-          NonAARRectIndexPattern, RRectDrawOp::IndicesPerNonAARRect, RRectDrawOp::MaxNumRRects,
-          RRectDrawOp::VerticesPerNonAARRect);
-      nonAARRectIndexBuffer = context->proxyProvider()->createIndexBufferProxy(std::move(provider));
+          RRectQuadIndexPattern, RRectDrawOp::IndicesPerRRectQuad, RRectDrawOp::MaxNumRRects,
+          RRectDrawOp::VerticesPerRRectQuad);
+      rRectQuadIndexBuffer = context->proxyProvider()->createIndexBufferProxy(std::move(provider));
     }
-    return nonAARRectIndexBuffer;
+    return rRectQuadIndexBuffer;
   }
   auto& indexBuffer = stroke ? rRectStrokeIndexBuffer : rRectFillIndexBuffer;
   if (indexBuffer == nullptr) {

@@ -18,6 +18,7 @@
 
 #include "PathRef.h"
 #include "core/utils/AtomicCache.h"
+#include "core/utils/Log.h"
 #include "tgfx/core/Path.h"
 
 namespace tgfx {
@@ -27,12 +28,18 @@ const SkPath& PathRef::ReadAccess(const Path& path) {
   return path.pathRef->path;
 }
 
-SkPath& PathRef::WriteAccess(Path& path) {
-  return path.writableRef()->path;
+SkPath& PathRef::WriteAccess(Path& path, bool resetToGeneral) {
+  return path.writableRef(resetToGeneral)->path;
 }
 
 UniqueKey PathRef::GetUniqueKey(const Path& path) {
   return path.pathRef->uniqueKey.get();
+}
+
+void PathRef::setShapeInfo(Type newType, float newSmoothness) {
+  DEBUG_ASSERT(newType == Type::RRect || newSmoothness == 0.0f);
+  type = newType;
+  smoothness = newSmoothness;
 }
 
 PathRef::~PathRef() {
