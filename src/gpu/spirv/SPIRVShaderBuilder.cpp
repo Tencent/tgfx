@@ -28,20 +28,6 @@
 namespace tgfx {
 namespace {
 
-bool Fail(std::string* error, const char* message) {
-  if (error != nullptr) {
-    *error = message;
-  }
-  return false;
-}
-
-bool Fail(std::string* error, const std::string& message) {
-  if (error != nullptr) {
-    *error = message;
-  }
-  return false;
-}
-
 bool IsFloatVector(SLType type) {
   return type == SLType::Float || type == SLType::Float2 || type == SLType::Float3 ||
          type == SLType::Float4;

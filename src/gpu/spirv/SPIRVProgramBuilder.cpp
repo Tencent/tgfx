@@ -22,13 +22,6 @@
 namespace tgfx {
 namespace {
 
-bool Fail(std::string* error, const char* message) {
-  if (error != nullptr) {
-    *error = message;
-  }
-  return false;
-}
-
 bool BuildStage(const ProgramIR& program, ShaderStage stage, std::vector<uint32_t>* words,
                 std::string* error, const OperatorBundle* operatorBundle) {
   SPIRVVertexShaderBuilder vertexBuilder = {};
