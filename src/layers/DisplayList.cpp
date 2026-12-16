@@ -1754,10 +1754,11 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       }
       // Pass 1: cells without any fallback are rasterized with the coarsest level, because it needs
       // the fewest tiles: the cost of a tile is dominated by the layers it intersects rather than by
-      // its area, and a large layer is drawn again for every tile it reaches. Smooth draws all of
-      // them in this frame regardless of the budget, or a cell would keep showing a partial fallback
-      // or the background. Fast spends the same budget it uses for pass 2, so a zoom that uncovers
-      // more cells than the budget allows leaves the ones it skips to their fallback or background.
+      // its area, and a large layer is drawn again for every tile it reaches. Once selected, these
+      // base tasks are required in both modes so a cell is covered in this frame instead of keeping
+      // a fragment of an older fallback or the background. Fast still caps how many cells pass 1
+      // selects per frame, so a zoom that uncovers more cells than the budget allows leaves the
+      // ones it skips to their fallback or background.
       if (!uncoveredRects.empty() && !coverages.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
@@ -1765,8 +1766,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           if (cells.size() > static_cast<size_t>(refineBudget)) {
             cells.resize(static_cast<size_t>(refineBudget));
           }
-          refineBudget -=
-              static_cast<int>(rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true));
+          refineBudget -= static_cast<int>(
+              rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true, true));
         } else {
           rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true, true);
         }
