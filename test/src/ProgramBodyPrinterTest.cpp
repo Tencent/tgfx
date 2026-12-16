@@ -130,6 +130,36 @@ TEST(ProgramBodyPrinterTest, PrintsAConditionalBreakInsideALoop) {
   EXPECT_NE(body.find("break;"), std::string::npos) << body;
 }
 
+TEST(ProgramBodyPrinterTest, AssignsTheLoopArgumentsBeforeABreak) {
+  ProgramIRBuilder builder = {};
+  const auto color = MakeColorSlot(&builder);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto white = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                    "index");
+    builder.AssignSlot(color,
+                       builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(color), white));
+    builder.CreateBreakWhen(one);
+  }
+  builder.StoreColorOutput(builder.ReadSlot(color));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  const auto breakAt = body.find("break;");
+  ASSERT_NE(breakAt, std::string::npos) << body;
+  // The loop variable only learns the new value at the loop end, so the break has to write it
+  // first or the loop leaves the previous iteration's value behind. The assignment the loop header
+  // declares the variable with sits before the branch, so the search starts at the break's own if.
+  const auto ifAt = body.rfind("if (", breakAt);
+  ASSERT_NE(ifAt, std::string::npos) << body;
+  const auto assignAt = body.find("color = ", ifAt);
+  EXPECT_NE(assignAt, std::string::npos) << body;
+  EXPECT_LT(assignAt, breakAt) << body;
+}
+
 TEST(ProgramBodyPrinterTest, PrintsTheCounterNameTheLoopOwns) {
   ProgramIRBuilder builder = {};
   const auto color = MakeColorSlot(&builder);

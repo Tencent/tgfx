@@ -114,8 +114,8 @@ void ProgramIRBuilder::NoteFacts(StageIR& stage, uint32_t nodeIndex, const Value
                                  size_t count) {
   const auto& node = stage.nodes[nodeIndex];
   // The operands the text spells. A merge and a loop result name the variable their region
-  // lowers to, a loop header only spells its bounds, a break only its test, and a loop end only
-  // the yields of the arguments the body changed.
+  // lowers to, a loop header only spells its bounds, and a loop end only the yields of the
+  // arguments the body changed. Every other kind, a break included, spells all of them.
   size_t spelled = count;
   switch (node.kind) {
     case IRNodeKind::IfMerge:
@@ -124,9 +124,6 @@ void ProgramIRBuilder::NoteFacts(StageIR& stage, uint32_t nodeIndex, const Value
       break;
     case IRNodeKind::ForBegin:
       spelled = count < 3 ? count : 3;
-      break;
-    case IRNodeKind::BreakWhen:
-      spelled = ConditionOperandCount(node);
       break;
     case IRNodeKind::ForEnd:
       for (size_t k = 0; k < count; ++k) {
