@@ -28,10 +28,10 @@ class Context;
 class Texture;
 class TextureView;
 
-// The procedural-noise source processor. The precompiled side is served by the pointwise chain's
-// NoiseGraph resource kind: the noise is a leaf in the chain graph (one instruction slot, its
-// parameters in the chain's fixed noise block), and any operators composed above it are ordinary
-// chain slots — the dedicated perlin kernel and its folded slot records were removed with it.
+// The procedural-noise source processor: an ordinary leaf of the fragment chain. Its parameters are
+// its own uniforms and its two lookup tables its own samplers, and emitCode emits the noise operator
+// the requested form needs. The dedicated perlin kernel and its folded slot records were removed
+// with the chain graph.
 class PerlinNoiseFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;

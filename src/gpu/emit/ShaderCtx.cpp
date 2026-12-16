@@ -441,10 +441,6 @@ Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordInde
   return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, coords[coordIndex]));
 }
 
-SamplerHandle ShaderCtx::childSamplerHandle(size_t childIndex, size_t samplerIndex) const {
-  return childSampler(childIndex, samplerIndex);
-}
-
 void ShaderCtx::publishStrictSubset(Value<Float4> subset) {
   if (subset.valid()) {
     rawPublishedSubset = ValueAccess::Id(subset);

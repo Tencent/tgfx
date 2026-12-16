@@ -72,7 +72,4 @@ void RemoveFile(const std::string& key);
 std::shared_ptr<Image> ScaleImage(const std::shared_ptr<Image>& image, float scale,
                                   const SamplingOptions& options = {});
 
-class Context;
-class GlobalCache;
-
 }  // namespace tgfx

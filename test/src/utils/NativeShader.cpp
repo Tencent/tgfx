@@ -18,11 +18,14 @@
 
 #include "utils/NativeShader.h"
 #include <string>
+#include "core/utils/Log.h"
 #include "gpu/ShaderCaps.h"
 
 namespace tgfx {
 
 std::string GLSLPrologue(GPU* gpu, const char* desktopVersion) {
+  // The prologue is GLSL only: a caller on another backend would compile a body with no #version.
+  DEBUG_ASSERT(gpu != nullptr && gpu->info()->backend == Backend::OpenGL);
   if (gpu == nullptr || gpu->info()->backend != Backend::OpenGL) {
     return {};
   }

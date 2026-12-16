@@ -403,11 +403,6 @@ class ShaderCtx {
   /// passes through. A parent that displaces the child's coordinate wants this one.
   Value<Float2> childProjectedCoord(size_t childIndex, size_t coordIndex) const;
 
-  /// The handle of one of a child's own samplers, for a caller that hands the handle to something
-  /// else instead of reading through it here. An index the child never declared yields the invalid
-  /// handle.
-  SamplerHandle childSamplerHandle(size_t childIndex, size_t samplerIndex) const;
-
   /// The coordinate a parent supplies in place of the processor's own first transformed coordinate.
   /// Optional: a top-level processor has none, and asking yields the invalid handle without a report.
   Value<Float2> coordOverride() const;

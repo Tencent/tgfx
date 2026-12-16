@@ -78,14 +78,6 @@ class TiledTextureEffect : public FragmentProcessor {
 
   bool isAlphaOnly() const;
 
-  bool isStrict() const {
-    return constraint == SrcRectConstraint::Strict;
-  }
-
-  bool hasPerspective() const {
-    return coordTransform.matrix.hasPerspective();
-  }
-
   /// The texture view the sampling references; null while the texture is not instantiated yet.
   const TextureView* getTextureView() const;
 

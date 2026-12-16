@@ -563,9 +563,9 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   // sampler the shader uses.
   for (size_t index = 0; index < samplerSlots.size(); ++index) {
     if (samplerSlots[index].name == samplerName) {
-      // The name already has a slot, but this registration still records a handle: a processor
-      // that appears twice in the tree keeps a non-zero span, so its slice stays in range instead
-      // of collapsing to a zero-length span that resolves to an invalid handle.
+      // The name already has a slot, and this registration records one more handle naming it: the
+      // slot count stays the number of distinct samplers while a processor that appears twice in
+      // the tree keeps a non-zero span. The scan is bounded by the samplers one stage may declare.
       samplerHandles.emplace_back(index);
       return SamplerHandle(index);
     }

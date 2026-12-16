@@ -50,8 +50,8 @@ GlassUDFTentBlurFragmentProcessor::GlassUDFTentBlurFragmentProcessor(
     bool inputIsPacked, GlassUDFField field)
     : FragmentProcessor(ClassID()), fineRadius(fineRadius), coarseRadius(coarseRadius),
       direction(direction), maxRadius(maxRadius), inputIsPacked(inputIsPacked), field(field) {
-  // The lowered node reads its source off child 0 (see lowerToAOT), so the active source is the
-  // one registered child either way.
+  // emitCode reads its source off child 0, so the field decides which of the two sources is
+  // registered as that child.
   if (field == GlassUDFField::EdgeLight) {
     registerChildProcessor(std::move(coarseSource));
   } else {

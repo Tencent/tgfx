@@ -73,7 +73,8 @@ class ProgramIRBuilder {
   ValueID AddUniform(UniformIR uniform);
 
   /// Sets the processor context AddOpUniform registers under: the owner index and the name suffix
-  /// the program assigns. ProgramBuilder's guard pairs every Enter with a Leave.
+  /// the program assigns. ProgramBuilder's scope stack calls this again with the processor on top
+  /// whenever a scope enters or leaves, so the context never names a processor that already left.
   /// @param ownerIndex The processor's index, or NO_UNIFORM_OWNER for a program-level uniform.
   /// @param suffix     The mangled suffix the uniform's name gains.
   void EnterProcessor(uint32_t ownerIndex, std::string suffix);

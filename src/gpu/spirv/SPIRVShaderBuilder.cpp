@@ -813,12 +813,12 @@ bool SPIRVShaderBuilder::EmitCondition(const ProgramIR& program, const StageIR& 
         opcode = integer ? spirv::OP_S_LESS_THAN_EQUAL : spirv::OP_F_ORD_LESS_THAN_EQUAL;
         break;
       case IRConditionOp::GreaterThanZero:
-        break;
+        return Fail(error, "a greater-than-zero test never reaches the comparison table");
     }
   }
   const auto boolType = BoolTypeId(error);
-  if (leftId == 0 || rightId == 0 || boolType == 0 || opcode == 0) {
-    return false;
+  if (leftId == 0 || rightId == 0 || boolType == 0) {
+    return Fail(error, "a conditional test could not read its operands");
   }
   writer.Sink(&writer.func);
   *result = writer.NewId();
