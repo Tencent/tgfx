@@ -69,7 +69,8 @@ class LayerFilter : public LayerProperty {
     MonoNoiseFilter,
     DuoNoiseFilter,
     MultiNoiseFilter,
-    TextureFilter
+    TextureFilter,
+    MeshDeformationFilter
   };
 
   virtual Type type() const {
