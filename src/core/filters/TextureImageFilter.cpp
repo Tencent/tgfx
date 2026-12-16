@@ -26,8 +26,9 @@
 #include <optional>
 #include "core/ClipStack.h"
 #include "core/filters/ComposeImageFilter.h"
-#include "core/images/ImageCapabilities.h"
+#include "core/images/NoiseFilterImage.h"
 #include "core/images/PictureImage.h"
+#include "core/images/RasterizedImage.h"
 #include "core/images/TextureImage.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
 #include "core/utils/MathExtra.h"
@@ -1104,6 +1105,9 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     return nullptr;
   }
   auto sourceType = Types::Get(source.get());
+  const auto* noiseImage = sourceType == Types::ImageType::NoiseFilter
+                               ? static_cast<const NoiseFilterImage*>(source.get())
+                               : nullptr;
   auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
   if (params.preserveInputAlpha && source->isAlphaOnly()) {
     return FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
@@ -1199,11 +1203,9 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   // Fold an upstream pixel-local overlay composite into the Texture sampling shader. The raw
   // source still needs the same fixed-grid window, but the overlay is evaluated only at the output
   // samples instead of being rasterized over the entire reverse-expanded window first.
-  CompositeSource compositeSource = {};
-  bool canFuseComposite = false;
-  if (auto* provider = GetCompositeSourceProvider(source.get())) {
-    canFuseComposite = provider->getCompositeSource(&compositeSource);
-  }
+  NoiseCompositeSource compositeSource = {};
+  bool canFuseComposite =
+      noiseImage != nullptr && noiseImage->getNoiseCompositeSource(&compositeSource);
   if (canFuseComposite) {
     auto outputSourceRect = windowRect;
     if (uvMatrix != nullptr) {
@@ -1247,7 +1249,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
         rawSourceToTarget.preConcat(*uvMatrix);
       }
       auto makeOverlayFragment = [&]() {
-        return FragmentProcessor::Make(compositeSource.overlayShader, effectiveArgs, uvMatrix);
+        return FragmentProcessor::Make(compositeSource.noiseOverlayShader, effectiveArgs, uvMatrix);
       };
       auto makeOffsettableSource = [&]() -> PlacementPtr<FragmentProcessor> {
         auto rawFragment =
@@ -1303,9 +1305,14 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   std::shared_ptr<TextureProxy> sourceProxy = nullptr;
   bool reusesWindowForOriginalSampling = false;
   if (args.filterContext != nullptr && CoversWholeSourceWindow(window) && !source->hasMipmaps()) {
-    if (auto* windowSource = GetWindowSamplingSource(source.get())) {
-      if (windowSource->isWindowSamplingInvariant()) {
-        sourceProxy = windowSource->lockTextureProxyForWindow(window.sourceRect, args);
+    if (sourceType == Types::ImageType::Rasterized) {
+      auto* rasterized = static_cast<const RasterizedImage*>(source.get());
+      if (rasterized->isWindowSamplingInvariant()) {
+        sourceProxy = rasterized->lockTextureProxyForWindow(window.sourceRect, args);
+      }
+    } else if (noiseImage != nullptr) {
+      if (noiseImage->isWindowSamplingInvariant()) {
+        sourceProxy = noiseImage->lockTextureProxyForWindow(window.sourceRect, args);
       }
     }
     if (args.filterContext->hasError()) {

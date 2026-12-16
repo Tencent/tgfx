@@ -19,7 +19,6 @@
 #pragma once
 
 #include "core/filters/BlendImageFilter.h"
-#include "core/images/ImageCapabilities.h"
 
 namespace tgfx {
 
@@ -30,9 +29,10 @@ namespace tgfx {
  */
 class NoiseCompositeImageFilter : public BlendImageFilter {
  public:
-  NoiseCompositeImageFilter(const CompositeSource& composite, std::shared_ptr<Shader> legacyShader)
-      : BlendImageFilter(composite.blendMode, std::move(legacyShader)),
-        noiseOverlayShader(composite.overlayShader) {
+  NoiseCompositeImageFilter(BlendMode blendMode, std::shared_ptr<Shader> legacyShader,
+                            std::shared_ptr<Shader> noiseOverlayShader)
+      : BlendImageFilter(blendMode, std::move(legacyShader)),
+        noiseOverlayShader(std::move(noiseOverlayShader)) {
   }
 
  protected:

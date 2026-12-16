@@ -20,7 +20,6 @@
 #include <utility>
 #include "core/filters/NoiseCompositeImageFilter.h"
 #include "core/images/FilterImage.h"
-#include "core/images/ImageCapabilities.h"
 #include "core/images/NoiseFilterImage.h"
 #include "core/shaders/NoiseOverlayShader.h"
 #include "layers/NoiseDensityUtils.h"
@@ -156,12 +155,12 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (noiseImageShader == nullptr) {
     return input;
   }
-  CompositeSource compositeSource = {};
+  NoiseCompositeSource compositeSource = {};
   compositeSource.source = input;
-  compositeSource.overlayShader = noiseShader;
+  compositeSource.noiseOverlayShader = noiseShader;
   compositeSource.blendMode = _blendMode;
-  auto compositeFilter =
-      std::make_shared<NoiseCompositeImageFilter>(compositeSource, std::move(noiseImageShader));
+  auto compositeFilter = std::make_shared<NoiseCompositeImageFilter>(
+      _blendMode, std::move(noiseImageShader), noiseShader);
   auto result =
       FilterImage::MakeFrom(std::move(input), std::move(compositeFilter), offset, nullptr);
   if (result == nullptr) {

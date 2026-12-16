@@ -738,8 +738,8 @@ TGFX_TEST(NoiseTextureWindowTest, NoiseFilterImagePreservesSnapshotContract) {
   TGFX_PRIVATE_ACCESS(
       { mipmappedFilter = static_cast<NoiseFilterImage*>(mipmapped.get())->filterImage; })
   ASSERT_NE(mipmappedFilter, nullptr);
-  CompositeSource composite = {};
-  ASSERT_TRUE(static_cast<NoiseFilterImage*>(mipmapped.get())->getCompositeSource(&composite));
+  NoiseCompositeSource composite = {};
+  ASSERT_TRUE(static_cast<NoiseFilterImage*>(mipmapped.get())->getNoiseCompositeSource(&composite));
   EXPECT_EQ(composite.source, mipmappedFilter->source);
 }
 

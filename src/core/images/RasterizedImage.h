@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include "core/images/ImageCapabilities.h"
 #include "core/images/PixelImage.h"
 #include "gpu/resources/ResourceKey.h"
 
@@ -27,7 +26,7 @@ namespace tgfx {
  * RasterizedImage is an image that rasterizes another image and stores the result as a GPU texture
  * for repeated rendering.
  */
-class RasterizedImage : public Image, public WindowSamplingSource {
+class RasterizedImage : public Image {
  public:
   RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
 
@@ -57,10 +56,10 @@ class RasterizedImage : public Image, public WindowSamplingSource {
 
   std::shared_ptr<Image> makeRasterized() const override;
 
-  std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
-                                                          const FPArgs& args) const override;
+  virtual std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
+                                                                  const FPArgs& args) const;
 
-  bool isWindowSamplingInvariant() const override;
+  virtual bool isWindowSamplingInvariant() const;
 
  protected:
   Type type() const override {

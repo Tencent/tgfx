@@ -104,7 +104,7 @@ PlacementPtr<FragmentProcessor> MakeWindowSampler(const FPArgs& args,
 }  // namespace
 
 std::shared_ptr<NoiseFilterImage> NoiseFilterImage::Make(std::shared_ptr<FilterImage> filterImage,
-                                                         CompositeSource compositeSource) {
+                                                         NoiseCompositeSource compositeSource) {
   if (filterImage == nullptr) {
     return nullptr;
   }
@@ -126,7 +126,7 @@ std::shared_ptr<NoiseFilterImage> NoiseFilterImage::Make(std::shared_ptr<FilterI
 }
 
 NoiseFilterImage::NoiseFilterImage(std::shared_ptr<FilterImage> filterImage,
-                                   CompositeSource compositeSource,
+                                   NoiseCompositeSource compositeSource,
                                    std::shared_ptr<RasterizedImage> fullSnapshot)
     : filterImage(std::move(filterImage)), compositeSource(std::move(compositeSource)),
       fullSnapshot(std::move(fullSnapshot)) {
@@ -164,7 +164,7 @@ bool NoiseFilterImage::isWindowSamplingInvariant() const {
   return !hasMipmaps();
 }
 
-bool NoiseFilterImage::getCompositeSource(CompositeSource* source) const {
+bool NoiseFilterImage::getNoiseCompositeSource(NoiseCompositeSource* source) const {
   if (source == nullptr || filterImage == nullptr || !compositeSource.isValid()) {
     return false;
   }

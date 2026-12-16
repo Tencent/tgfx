@@ -18,21 +18,36 @@
 
 #pragma once
 
-#include "core/images/ImageCapabilities.h"
+#include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
 class FilterImage;
 class RasterizedImage;
+class Shader;
+
+/**
+ * Describes a deferred Noise composite that may be evaluated directly by a sampling consumer
+ * instead of being materialized into a separate window texture first.
+ */
+struct NoiseCompositeSource {
+  std::shared_ptr<Image> source = nullptr;
+  std::shared_ptr<Shader> noiseOverlayShader = nullptr;
+  BlendMode blendMode = BlendMode::SrcOver;
+
+  bool isValid() const {
+    return source != nullptr && noiseOverlayShader != nullptr;
+  }
+};
 
 /**
  * Deferred Noise filter output. A root evaluation request can materialize only the output window
  * it actually needs, while makeRasterized() returns a stable full-image RasterizedImage snapshot.
  */
-class NoiseFilterImage : public Image, public WindowSamplingSource, public CompositeSourceProvider {
+class NoiseFilterImage : public Image {
  public:
   static std::shared_ptr<NoiseFilterImage> Make(std::shared_ptr<FilterImage> filterImage,
-                                                CompositeSource compositeSource);
+                                                NoiseCompositeSource compositeSource);
 
   int width() const override;
 
@@ -48,7 +63,7 @@ class NoiseFilterImage : public Image, public WindowSamplingSource, public Compo
 
   std::shared_ptr<Image> makeRasterized() const override;
 
-  bool isWindowSamplingInvariant() const override;
+  bool isWindowSamplingInvariant() const;
 
   /**
    * Locks a texture containing this Noise result for windowRect. The returned texture origin
@@ -56,13 +71,13 @@ class NoiseFilterImage : public Image, public WindowSamplingSource, public Compo
    * drawScale of args.
    */
   std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
-                                                          const FPArgs& args) const override;
+                                                          const FPArgs& args) const;
 
   /**
    * If this image is a deferred composite, returns the unfiltered source, overlay shader, and blend
    * mode so a sampling consumer can fold the overlay evaluation into its own shader.
    */
-  bool getCompositeSource(CompositeSource* source) const override;
+  bool getNoiseCompositeSource(NoiseCompositeSource* source) const;
 
  protected:
   Type type() const override {
@@ -83,7 +98,7 @@ class NoiseFilterImage : public Image, public WindowSamplingSource, public Compo
   std::shared_ptr<Image> onMakeMipmapped(bool enabled) const override;
 
  private:
-  NoiseFilterImage(std::shared_ptr<FilterImage> filterImage, CompositeSource compositeSource,
+  NoiseFilterImage(std::shared_ptr<FilterImage> filterImage, NoiseCompositeSource compositeSource,
                    std::shared_ptr<RasterizedImage> fullSnapshot);
 
   bool canUseWindow(const FPArgs& args, const SamplingArgs& samplingArgs,
@@ -97,7 +112,7 @@ class NoiseFilterImage : public Image, public WindowSamplingSource, public Compo
                                                        const FPArgs& args) const;
 
   std::shared_ptr<FilterImage> filterImage = nullptr;
-  CompositeSource compositeSource = {};
+  NoiseCompositeSource compositeSource = {};
   std::shared_ptr<RasterizedImage> fullSnapshot = nullptr;
 };
 }  // namespace tgfx
