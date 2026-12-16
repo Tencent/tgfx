@@ -91,8 +91,12 @@ void AppendUniformBlock(std::string* out, const TextDialect& dialect, const char
     return;
   }
   out->reserve(out->size() + uniforms.size() * 48);
-  dialect.openUniformBlock(out, blockName,
-                           dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1]);
+  if (dialect.openUniformBlockAt != nullptr) {
+    dialect.openUniformBlockAt(out, blockName,
+                               dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1]);
+  } else {
+    dialect.openUniformBlock(out, blockName);
+  }
   for (const auto& uniform : uniforms) {
     dialect.appendUniformMember(out, uniform, dialect);
   }

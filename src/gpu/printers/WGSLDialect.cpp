@@ -28,7 +28,7 @@ namespace {
 
 constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::WGSL;
 
-void AppendUniformBlockOpen(std::string* out, const char* blockName, int) {
+void AppendUniformBlockOpen(std::string* out, const char* blockName) {
   StageText::AppendParts(out, {"struct ", blockName, " {\n"});
 }
 

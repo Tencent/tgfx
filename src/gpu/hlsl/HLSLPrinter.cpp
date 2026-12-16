@@ -52,7 +52,7 @@ std::string PackOffset(const UniformIR& uniform) {
          ComponentOf((uniform.offset % 16) / 4) + ")";
 }
 
-void AppendUniformBlockOpen(std::string* out, const char* blockName, int slot) {
+void AppendUniformBlockAt(std::string* out, const char* blockName, int slot) {
   StageText::AppendParts(out,
                          {"cbuffer ", blockName, " : register(b", std::to_string(slot), ") {\n"});
 }
@@ -124,7 +124,7 @@ TextDialect MakeDialect() {
   dialect.zeroInitializer = "= 0";
   dialect.vertexUniformSource = "ub_";
   dialect.fragmentUniformSource = "ub_";
-  dialect.openUniformBlock = AppendUniformBlockOpen;
+  dialect.openUniformBlockAt = AppendUniformBlockAt;
   dialect.appendUniformMember = AppendUniformMember;
   dialect.arrayTypeName = ArrayTypeName;
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::AfterName;

@@ -40,7 +40,7 @@ const char* TypeName(SLType type) {
   return name != nullptr ? name : "float4";
 }
 
-void AppendUniformBlockOpen(std::string* out, const char* blockName, int) {
+void AppendUniformBlockOpen(std::string* out, const char* blockName) {
   StageText::AppendParts(out, {"struct ", blockName, " {\n"});
 }
 

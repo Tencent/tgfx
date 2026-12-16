@@ -121,8 +121,12 @@ struct TextDialect {
   /// WGSL, the prefixed global for HLSL, and nullptr for GLSL (its members are globals already).
   const char* vertexUniformSource = nullptr;
   const char* fragmentUniformSource = nullptr;
-  /// Writes the line that opens the uniform block, up to the newline.
-  void (*openUniformBlock)(std::string* out, const char* blockName, int slot) = nullptr;
+  /// Writes the line that opens the uniform block, up to the newline. A language that pins the
+  /// block to a register sets openUniformBlockAt instead; the slot-less form keeps the languages
+  /// that do not from carrying a parameter they never read.
+  void (*openUniformBlock)(std::string* out, const char* blockName) = nullptr;
+  /// The same for a language that pins the block to a physical slot.
+  void (*openUniformBlockAt)(std::string* out, const char* blockName, int slot) = nullptr;
   /// Writes one uniform block member line, up to the newline. The array spelling is the dialect's.
   void (*appendUniformMember)(std::string* out, const UniformIR& uniform,
                               const TextDialect& dialect) = nullptr;

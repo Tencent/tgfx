@@ -87,7 +87,7 @@ void AppendPrecision(std::string* out, const TextDialect& dialect, SLType type) 
   }
 }
 
-void AppendUniformBlockOpen(std::string* out, const char* blockName, int) {
+void AppendUniformBlockOpen(std::string* out, const char* blockName) {
   StageText::AppendParts(out, {"layout(std140) uniform ", blockName, " {\n"});
 }
 

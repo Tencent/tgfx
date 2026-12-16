@@ -92,7 +92,8 @@ static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
 
 // The kernel weight one tap reads: tgfxKernelWeight takes one vec4 slot per parameter, so the
 // array the table declares is spelled out here and nowhere else. The slot count bounds the
-// comparison chain; main emitted only that many branches per tap.
+// comparison chain; main emitted only that many branches per tap. The uniform array and the
+// operator's parameters still carry every slot: the count only folds the chain past it.
 Value<Float1> EmitKernelWeight(const ShaderCtx& ctx,
                                const std::array<Value<Float4>, TapKernelSlotCount>& slots,
                                Value<Float1> offset, int slotCount) {

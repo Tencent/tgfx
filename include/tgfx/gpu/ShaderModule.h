@@ -104,6 +104,14 @@ class ShaderModuleDescriptor {
   std::map<std::string, unsigned> uniformSlots;
 
   /**
+   * Whether a precompiled Metal library's fragment function writes the `[[sample_mask]]` output.
+   * A binary carries no source to inspect, so the pipeline's per-pipeline sample mask can only be
+   * honored when the creator states it. Leaving it false makes a pipeline that needs a non-default
+   * mask fail at creation instead of silently drawing with every sample enabled.
+   */
+  bool sampleMaskOutput = false;
+
+  /**
    * The payload format. Defaults to GLSL text source, which only the OpenGL backend accepts.
    */
   ShaderCodeFormat format = ShaderCodeFormat::GLSL;

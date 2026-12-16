@@ -33,6 +33,7 @@ constexpr uint16_t OP_FUNCTION_CALL = 57;
 constexpr uint16_t OP_LABEL = 248;
 constexpr uint16_t OP_CAPABILITY = 17;
 constexpr uint16_t OP_ENTRY_POINT = 15;
+constexpr uint16_t OP_EXT_INST_IMPORT = 11;
 constexpr uint16_t OP_TYPE_FLOAT = 22;
 constexpr uint16_t OP_TYPE_POINTER = 32;
 constexpr uint16_t OP_DECORATE = 71;
@@ -91,27 +92,31 @@ std::vector<uint32_t> Frame() {
   return words;
 }
 
-/// The module that exports "op": the same signature, its own types and a body that widens the
-/// loaded parameter into a vec4.
-std::vector<uint32_t> Library() {
+/// The module that exports `exportName`: the same signature, its own types and a body that widens
+/// the loaded parameter into a vec4.
+std::vector<uint32_t> LibraryNamed(const char* exportName) {
   auto words = Module(20);
-  Append(&words, 17, {1});                                // OpCapability Shader
-  Append(&words, 17, {5});                                // OpCapability Linkage
-  Append(&words, 14, {0, 1});                             // OpMemoryModel
-  Append(&words, 11, WithName({1}, "GLSL.std.450", {}));  // OpExtInstImport
-  Append(&words, 71, WithName({6, 41}, "op", {0}));       // LinkageAttributes Export
-  Append(&words, 22, {2, 32});                            // OpTypeFloat %2
-  Append(&words, 23, {3, 2, 4});                          // OpTypeVector %3
-  Append(&words, 32, {4, 7, 2});                          // OpTypePointer Function %2
-  Append(&words, 33, {5, 3, 4});                          // OpTypeFunction %3(%4)
-  Append(&words, 54, {3, 6, 0, 5});                       // OpFunction %6
-  Append(&words, 55, {4, 7});                             // OpFunctionParameter %7
-  Append(&words, 248, {8});                               // OpLabel
-  Append(&words, 61, {2, 9, 7});                          // OpLoad %9 = %7
-  Append(&words, 80, {3, 10, 9, 9, 9, 9});                // OpCompositeConstruct
-  Append(&words, 254, {10});                              // OpReturnValue
-  Append(&words, 56, {});                                 // OpFunctionEnd
+  Append(&words, 17, {1});                                 // OpCapability Shader
+  Append(&words, 17, {5});                                 // OpCapability Linkage
+  Append(&words, 14, {0, 1});                              // OpMemoryModel
+  Append(&words, 11, WithName({1}, "GLSL.std.450", {}));   // OpExtInstImport
+  Append(&words, 71, WithName({6, 41}, exportName, {0}));  // LinkageAttributes Export
+  Append(&words, 22, {2, 32});                             // OpTypeFloat %2
+  Append(&words, 23, {3, 2, 4});                           // OpTypeVector %3
+  Append(&words, 32, {4, 7, 2});                           // OpTypePointer Function %2
+  Append(&words, 33, {5, 3, 4});                           // OpTypeFunction %3(%4)
+  Append(&words, 54, {3, 6, 0, 5});                        // OpFunction %6
+  Append(&words, 55, {4, 7});                              // OpFunctionParameter %7
+  Append(&words, 248, {8});                                // OpLabel
+  Append(&words, 61, {2, 9, 7});                           // OpLoad %9 = %7
+  Append(&words, 80, {3, 10, 9, 9, 9, 9});                 // OpCompositeConstruct
+  Append(&words, 254, {10});                               // OpReturnValue
+  Append(&words, 56, {});                                  // OpFunctionEnd
   return words;
+}
+
+std::vector<uint32_t> Library() {
+  return LibraryNamed("op");
 }
 
 size_t CountOpcode(const std::vector<uint32_t>& words, uint16_t opcode) {
@@ -296,6 +301,50 @@ TEST(SPIRVLinkerTest, RejectsAnOpcodeTheLinkerDoesNotAccept) {
   std::string error = {};
   EXPECT_FALSE(LinkSPIRVModules(ViewOf(frame), {ViewOf(library)}, &linked, &error));
   EXPECT_NE(error.find("opcode 29"), std::string::npos) << error;
+}
+
+TEST(SPIRVLinkerTest, SharesOneExtInstImportAcrossModules) {
+  auto frame = Frame();
+  auto first = LibraryNamed("op");
+  auto second = LibraryNamed("op2");
+  std::vector<uint32_t> linked = {};
+  std::string error = {};
+  ASSERT_TRUE(LinkSPIRVModules(ViewOf(frame), {ViewOf(first), ViewOf(second)}, &linked, &error))
+      << error;
+  // Both libraries import GLSL.std.450, so one declaration serves both.
+  EXPECT_EQ(CountOpcode(linked, OP_EXT_INST_IMPORT), 1u);
+}
+
+TEST(SPIRVLinkerTest, RejectsAnInstructionWhoseWordCountRunsPastTheEnd) {
+  auto frame = Frame();
+  // The closing OpFunctionEnd claims five words where one remains.
+  frame.back() = (5u << 16) | 56;
+  auto library = Library();
+  std::vector<uint32_t> linked = {};
+  std::string error = {};
+  EXPECT_FALSE(LinkSPIRVModules(ViewOf(frame), {ViewOf(library)}, &linked, &error));
+  EXPECT_FALSE(error.empty());
+}
+
+TEST(SPIRVLinkerTest, RejectsAnIdBeyondTheModulesBound) {
+  auto frame = Frame();
+  // The frame's bound is 20; the float type now claims an id the bound does not cover.
+  for (size_t offset = 5; offset < frame.size();) {
+    const auto header = frame[offset];
+    const auto wordCount = header >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if ((header & 0xFFFFu) == OP_TYPE_FLOAT) {
+      frame[offset + 1] = 99;
+    }
+    offset += wordCount;
+  }
+  auto library = Library();
+  std::vector<uint32_t> linked = {};
+  std::string error = {};
+  EXPECT_FALSE(LinkSPIRVModules(ViewOf(frame), {ViewOf(library)}, &linked, &error));
+  EXPECT_NE(error.find("beyond its bound"), std::string::npos) << error;
 }
 
 }  // namespace tgfx
