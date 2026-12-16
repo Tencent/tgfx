@@ -560,10 +560,11 @@ static bool AppendSubCellScaleTasks(const std::vector<float>& scales, TilePool* 
         if (tile == nullptr || !tile->drawn) {
           continue;
         }
-        tilePool->touch({x, y, scale});
         auto drawRect = tile->getTileRect(tileSize);
         if (drawRect.intersect(zoomedRect)) {
+          tilePool->touch({x, y, scale});
           tasks->emplace_back(std::move(tile), tileSize, drawRect, 1.0f / scaleRatio);
+          ++fallbackProbe.heldFallbackTiles;
           ++scope.taskCount;
         }
       }
@@ -1530,7 +1531,6 @@ std::vector<Rect> DisplayList::drawTileTasks(
   size_t drawnCount = 0;
   int otherPicked = 0;
   int otherDrawn = 0;
-  int gridDrawn = 0;
   bool forced = false;
   // A base tile that does not fit means the frame cannot afford more optional work: the tiles after
   // it, including the finer levels refining the cells it would have covered, are dropped as if the
@@ -1539,7 +1539,6 @@ std::vector<Rect> DisplayList::drawTileTasks(
   for (auto taskIndex : order) {
     const auto& task = tileTasks[taskIndex];
     auto rasterScale = task.rasterScale();
-    auto isTreeTask = task.treeLevel() >= 0;
     size_t footprints = 0;
     bool taskForced = false;
     if (task.optional()) {
@@ -1557,10 +1556,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
         }
       } else {
         otherPicked++;
-        // The first grid tile is always drawn, so a static viewport keeps filling in even when the
-        // tasks before it have spent the budget.
-        auto guaranteed = !isTreeTask && gridDrawn == 0;
-        if (!guaranteed && (spent || exceeded())) {
+        if (spent || exceeded()) {
           if (otherDrawn > 0 || !starving || forced) {
             drop = true;
           } else {
@@ -1591,9 +1587,6 @@ std::vector<Rect> DisplayList::drawTileTasks(
       }
       if (!task.isBase()) {
         otherDrawn++;
-      }
-      if (!isTreeTask) {
-        gridDrawn++;
       }
       if (taskForced) {
         ++fallbackProbe.forcedClusters;
@@ -2011,7 +2004,9 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   screenTasks.reserve(tileCount);
   // Every tile this frame needs is looked up, touched and held before the frame asks the pool for a
   // free slot. The pool evicts neither held tiles nor, as long as the capacity covers the demand,
-  // the recently touched ones, which is what keeps the viewport safe without per-role quotas. A new
+  // the recently touched ones, which is what keeps the viewport safe without per-role quotas. Tiles
+  // of an earlier zoom scale are only touched when a cell actually shows them, so a viewport with
+  // many cached scales does not keep all of them alive and crowd out the new tiles. A new
   // allocation must not be added above this point.
   std::vector<TreeLevelCoverage> coverages = {};
   if (useFallback) {
@@ -2020,30 +2015,6 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   }
   auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, coverages);
   RecordFallbackCandidates(fallbackScales, coverages);
-  // Hold the fallback tiles this frame may display before new tiles ask the pool for slots, so
-  // the previous zoom scale is not evicted while the new scale is still filling in.
-  std::vector<std::shared_ptr<Tile>> heldFallbackTiles = {};
-  if (useFallback) {
-    for (auto scale : fallbackScales) {
-      if (FloatNearlyZero(scale) || FloatNearlyEqual(scale, zoomScale)) {
-        continue;
-      }
-      auto scaledRect = renderRect;
-      scaledRect.scale(scale / zoomScale, scale / zoomScale);
-      auto range = GetTileRange(scaledRect, _tileSize);
-      for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
-        for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
-          TileKey key = {tileX, tileY, scale};
-          auto tile = tilePool->find(key);
-          if (tile != nullptr && tile->drawn) {
-            tilePool->touch(key);
-            heldFallbackTiles.push_back(std::move(tile));
-          }
-        }
-      }
-    }
-  }
-  fallbackProbe.heldFallbackTiles += heldFallbackTiles.size();
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
   // A tile the pool lists but no task rasterized yet is drawn by the patch queued for it, so its

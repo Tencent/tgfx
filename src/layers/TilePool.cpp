@@ -124,20 +124,28 @@ std::vector<std::shared_ptr<Tile>> TilePool::evict(size_t count) {
 }
 
 void TilePool::evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* tiles) {
-  auto iterator = lru.end();
-  while (iterator != lru.begin() && tiles->size() < count) {
-    --iterator;
-    ++evictScanned;
-    auto result = entries.find(*iterator);
-    DEBUG_ASSERT(result != entries.end());
-    if (result->second.tile.use_count() > 1) {
-      ++evictHeld;
-      continue;
+  auto evictMatching = [&](bool grid) {
+    auto iterator = lru.end();
+    while (iterator != lru.begin() && tiles->size() < count) {
+      --iterator;
+      ++evictScanned;
+      auto result = entries.find(*iterator);
+      DEBUG_ASSERT(result != entries.end());
+      auto isGrid = !IsTileLevelScale(iterator->rasterScale);
+      if (isGrid != grid) {
+        continue;
+      }
+      if (result->second.tile.use_count() > 1) {
+        ++evictHeld;
+        continue;
+      }
+      tiles->push_back(std::move(result->second.tile));
+      entries.erase(result);
+      iterator = lru.erase(iterator);
     }
-    tiles->push_back(std::move(result->second.tile));
-    entries.erase(result);
-    iterator = lru.erase(iterator);
-  }
+  };
+  evictMatching(true);
+  evictMatching(false);
 }
 
 std::vector<std::shared_ptr<Tile>> TilePool::clear() {
