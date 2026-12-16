@@ -246,6 +246,11 @@ endif ()
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     list(APPEND TGFX_COMPILE_OPTIONS -Werror -Wall -Wextra -Weffc++ -Wconversion -pedantic -Werror=return-type -Wno-unused-command-line-argument)
+    if (APPLE)
+        # Newer Apple SDK headers trigger extension warnings that -Werror turns into errors; keep
+        # warnings non-fatal on Apple toolchains.
+        list(APPEND TGFX_COMPILE_OPTIONS -Wno-error)
+    endif ()
 endif ()
 
 if (WIN32)
