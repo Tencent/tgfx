@@ -583,9 +583,14 @@ static bool HasSubCellScaleCoverage(const std::vector<float>& scales, const Tile
   return false;
 }
 
-// Returns true when any sub-cell of the zoom-grid cell has neither a tree level nor a fallback
-// scale covering it.
-static bool CellHasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
+// What the sub-cells of a zoom-grid cell show: covered by a tree level or another scale, missed by
+// both, or a mix of the two.
+struct CellCoverage {
+  bool hasCovered = false;
+  bool hasUncovered = false;
+};
+
+static CellCoverage GetCellCoverage(std::vector<TreeLevelCoverage>* coverages,
                                     const std::vector<float>& scales, const TilePool* tilePool,
                                     float zoomScale, const std::pair<int, int>& grid, int tileSize,
                                     const Rect& renderRect) {
@@ -593,6 +598,7 @@ static bool CellHasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
   auto originY = static_cast<float>(grid.second * tileSize);
   auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
   auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
+  CellCoverage result = {};
   for (int gridY = 0; gridY < gridCount; gridY++) {
     for (int gridX = 0; gridX < gridCount; gridX++) {
       auto subCellRect =
@@ -601,16 +607,18 @@ static bool CellHasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
       if (!subCellRect.intersect(renderRect)) {
         continue;
       }
-      if (FindFinestCoverage(coverages, subCellRect, tileSize) != nullptr) {
-        continue;
+      if (FindFinestCoverage(coverages, subCellRect, tileSize) != nullptr ||
+          HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
+        result.hasCovered = true;
+      } else {
+        result.hasUncovered = true;
       }
-      if (HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
-        continue;
+      if (result.hasCovered && result.hasUncovered) {
+        return result;
       }
-      return true;
     }
   }
-  return false;
+  return result;
 }
 
 struct RefineCandidate {
@@ -1125,16 +1133,6 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   std::vector<DrawTask> droppedTasks = {};
   auto dirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetMs, budgetStart,
                                   captureLookup, &droppedTasks);
-  droppedBaseCells.clear();
-  droppedBaseLevel = -1;
-  for (auto& task : droppedTasks) {
-    if (!task.isBase()) {
-      continue;
-    }
-    droppedBaseLevel = task.treeLevel();
-    auto& tile = *task.getTiles().front();
-    droppedBaseCells.emplace_back(tile.tileX, tile.tileY);
-  }
   if (!droppedTasks.empty()) {
     recycleCurrentTileTasks(droppedTasks);
     auto onlyBase = std::all_of(droppedTasks.begin(), droppedTasks.end(),
@@ -1758,51 +1756,56 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         hasZoomBlurTiles = true;
       }
       std::vector<Rect> uncoveredRects = {};
+      std::vector<Rect> requiredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        if (CellHasUncoveredSubCell(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
-                                    _tileSize, renderRect)) {
+        auto coverage = GetCellCoverage(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
+                                        _tileSize, renderRect);
+        if (coverage.hasUncovered) {
           uncoveredRects.push_back(gridRect);
+        }
+        // A cell with no coverage at all would show the background for every sub-cell, so Smooth
+        // always rasterizes its base tile; a cell that already shows a fallback can wait for budget.
+        if (!coverage.hasCovered) {
+          requiredRects.push_back(gridRect);
         }
       }
       // Pass 1: cells without any fallback are rasterized with the coarsest level, because it needs
       // the fewest tiles: the cost of a tile is dominated by the layers it intersects rather than by
-      // its area, and a large layer is drawn again for every tile it reaches. Smooth rasterizes all
-      // of them regardless of the budget, or the cells would show the background. Fast spends the
-      // same budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows
-      // leaves the ones it skips with the tile of an earlier scale, or with the background where
-      // there is none.
+      // its area, and a large layer is drawn again for every tile it reaches. Fast spends the same
+      // budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows leaves
+      // the ones it skips with the tile of an earlier scale, or with the background where there is
+      // none. Smooth draws the cells without any coverage in this frame regardless of the budget, so
+      // they never show the background, while a cell with a partial fallback stays optional.
       if (!uncoveredRects.empty() && !coverages.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
-        // Smooth draws every uncovered cell in this frame regardless of the budget. In Fast a
-        // zoom-in still draws the coarsest level so the cells do not show the background; a cell the
-        // last frame dropped is left to the budget again: it showed the background then, so waiting
-        // one more frame pops nothing, while forcing it back can cost a whole frame of coarse
-        // rasterization.
-        if (_tileUpdateMode == TileUpdateMode::Fast && !zoomingIn) {
+        if (_tileUpdateMode == TileUpdateMode::Fast) {
           if (cells.size() > static_cast<size_t>(refineBudget)) {
             cells.resize(static_cast<size_t>(refineBudget));
           }
           refineBudget -=
               static_cast<int>(rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true));
-        } else if (_tileUpdateMode == TileUpdateMode::Fast) {
-          std::vector<std::pair<int, int>> forcedCells = {};
-          std::vector<std::pair<int, int>> budgetCells = {};
-          const auto remembers = coarsest.level == droppedBaseLevel;
+        } else if (requiredRects.empty()) {
+          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true);
+        } else {
+          auto requiredCells = CollectMissingTreeTiles(coarsest, requiredRects, _tileSize);
+          std::unordered_set<size_t> requiredIndices = {};
+          requiredIndices.reserve(requiredCells.size());
+          for (auto& cell : requiredCells) {
+            requiredIndices.insert(coarsest.indexOf(cell.first, cell.second));
+          }
+          std::vector<std::pair<int, int>> optionalCells = {};
+          requiredCells.clear();
           for (auto& cell : cells) {
-            auto dropped = remembers && std::find(droppedBaseCells.begin(), droppedBaseCells.end(),
-                                                  cell) != droppedBaseCells.end();
-            if (!dropped) {
-              forcedCells.push_back(cell);
+            if (requiredIndices.count(coarsest.indexOf(cell.first, cell.second)) > 0) {
+              requiredCells.push_back(cell);
             } else {
-              budgetCells.push_back(cell);
+              optionalCells.push_back(cell);
             }
           }
-          rasterizeTreeTiles(surface, budgetCells, &coarsest, tileTasks, true);
-          rasterizeTreeTiles(surface, forcedCells, &coarsest, tileTasks, true, true);
-        } else {
-          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true, true);
+          rasterizeTreeTiles(surface, optionalCells, &coarsest, tileTasks, true);
+          rasterizeTreeTiles(surface, requiredCells, &coarsest, tileTasks, true, true);
         }
       }
       // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels
@@ -2293,8 +2296,6 @@ void DisplayList::resetCaches() {
   totalTileCount = 0;
   emptyTiles.clear();
   pendingExactRedraws.clear();
-  droppedBaseCells.clear();
-  droppedBaseLevel = -1;
   baseCostMs.clear();
   budgetStarveFrames = 0;
   renderBudget = nullptr;

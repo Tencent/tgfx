@@ -757,12 +757,12 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is cached but out of range.
   displayList->setZoomScale(4.0f);
   displayList->render(surface.get());
-  std::shared_ptr<Tile> coarseTile = nullptr;
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
                       EXPECT_NE(pool->find({0, 0, leftoverScale}), nullptr);
-                      coarseTile = pool->find({0, 0, GetTileRasterScale(1)}));
-  ASSERT_NE(coarseTile, nullptr);
+                      // The tiles of the earlier scale cover every visible cell, so no tree level
+                      // has been rasterized for these zooms yet.
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
 
   auto blue = MakeSolid(20, 20, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(10, 10));
@@ -1331,8 +1331,9 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
   EXPECT_TRUE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(
       auto pool = displayList->tilePool.get(); auto scale = displayList->zoomScale();
-      EXPECT_GT(CountTilesAtScale(pool, scale), 0u);
-      EXPECT_LT(CountDrawnTilesAtScale(pool, scale), CountTilesAtScale(pool, scale)));
+      // Dropped tasks recycle their tiles, so the cut frame leaves only what it drew.
+      EXPECT_LT(CountDrawnTilesAtScale(pool, scale), 16u);
+      EXPECT_EQ(CountDrawnTilesAtScale(pool, scale), CountTilesAtScale(pool, scale)));
 
   // The frames that follow finish what the cut one left.
   for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
@@ -1342,8 +1343,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
   EXPECT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(auto filledPool = displayList->tilePool.get();
                       auto filledScale = displayList->zoomScale();
-                      EXPECT_EQ(CountDrawnTilesAtScale(filledPool, filledScale),
-                                CountTilesAtScale(filledPool, filledScale)));
+                      EXPECT_EQ(CountDrawnTilesAtScale(filledPool, filledScale), 16u);
+                      EXPECT_EQ(CountTilesAtScale(filledPool, filledScale), 16u));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {

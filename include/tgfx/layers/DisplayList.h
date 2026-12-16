@@ -428,10 +428,6 @@ class DisplayList {
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
-  // Cells whose coarsest base tile the budget dropped last frame, so the next zoom-in does not keep
-  // forcing a coarse redraw that cannot fit the frame.
-  std::vector<std::pair<int, int>> droppedBaseCells = {};
-  int droppedBaseLevel = -1;
   // Tiles drawn with subtree caches borrowed after the budget ran out; they are redrawn exactly
   // next frame while the screen keeps showing the borrowed result.
   struct ExactRedraw {
