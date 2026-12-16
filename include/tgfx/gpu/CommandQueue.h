@@ -19,7 +19,9 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <memory>
+#include <utility>
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
@@ -120,6 +122,18 @@ class CommandQueue {
   std::chrono::steady_clock::time_point _frameTime = {};
 
  private:
+  virtual SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                            std::function<void()> callback) {
+    auto result = submit(std::move(commandBuffer));
+    if (callback) {
+      callback();
+    }
+    return result;
+  }
+
+  virtual void pollCompletion() {
+  }
+
   friend class Context;
   friend class GlobalCache;
   friend class GPU;

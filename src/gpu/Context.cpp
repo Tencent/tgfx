@@ -17,12 +17,14 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/gpu/Context.h"
+#include <utility>
 #include "core/AtlasManager.h"
 #include "core/AtlasStrikeCache.h"
 #include "core/utils/BlockAllocator.h"
 #include "core/utils/Log.h"
 #include "core/utils/SingleOwner.h"
 #include "core/utils/SlidingWindowTracker.h"
+#include "gpu/CompletionCallback.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
@@ -119,14 +121,20 @@ bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
   return submitRecording(recording.get(), syncCpu, signalSemaphore);
 }
 
+bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
+                     BackendSemaphore* signalSemaphore, std::function<void()> callback) {
+  return submitRecording(recording.get(), syncCpu, signalSemaphore, std::move(callback));
+}
+
 bool Context::submitRecording(const Recording* recording, bool syncCpu,
-                              BackendSemaphore* signalSemaphore) {
+                              BackendSemaphore* signalSemaphore, std::function<void()> callback) {
   ASSERT_OWNER_THREAD;
   if (signalSemaphore != nullptr) {
     *signalSemaphore = {};
   }
-  _resourceCache->processUnreferencedResources();
+  CompletionCallback completion(std::move(callback));
   auto queue = gpu()->queue();
+  _resourceCache->processUnreferencedResources();
   auto targetBuffer = getDrawingBuffer(recording);
   bool targetSubmitted = false;
   std::shared_ptr<Semaphore> pendingFence = nullptr;
@@ -166,7 +174,12 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
         drawingBuffer->schedulePresents(this);
         CommandQueue::SubmitResult submitResult = CommandQueue::SubmitResult::Failed;
         if (commandBuffer != nullptr) {
-          submitResult = queue->submit(std::move(commandBuffer));
+          if (isLast && completion) {
+            submitResult =
+                queue->submitWithCompletion(std::move(commandBuffer), completion.release());
+          } else {
+            submitResult = queue->submit(std::move(commandBuffer));
+          }
         } else {
           queue->submit(nullptr);
         }
@@ -199,6 +212,11 @@ bool Context::flushAndSubmit(bool syncCpu) {
   ASSERT_OWNER_THREAD;
   auto recording = flush();
   return (recording != nullptr || syncCpu) && submitRecording(recording.get(), syncCpu, nullptr);
+}
+
+void Context::checkAsyncWorkCompletion() {
+  ASSERT_OWNER_THREAD;
+  gpu()->queue()->pollCompletion();
 }
 
 size_t Context::memoryUsage() const {

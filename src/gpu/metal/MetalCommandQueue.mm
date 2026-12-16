@@ -28,6 +28,7 @@
 #include "MetalTexture.h"
 #include "MetalUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/CompletionCallback.h"
 
 namespace tgfx {
 
@@ -124,7 +125,23 @@ void MetalCommandQueue::discardSubmission() {
   pendingDrawables.clear();
 }
 
+static void LogMetalCommandBufferError(id<MTLCommandBuffer> commands) {
+  if (commands.status != MTLCommandBufferStatusError) {
+    return;
+  }
+  auto error = commands.error;
+  auto description = error.localizedDescription;
+  LOGE("MetalCommandQueue: command buffer execution failed: %s (code=%ld).",
+       description != nil ? description.UTF8String : "unknown", static_cast<long>(error.code));
+}
+
 CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult MetalCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
+  CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
     discardSubmission();
     return SubmitResult::Failed;
@@ -160,6 +177,15 @@ CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuff
     [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
       _completedFrameTime.store(frameTicks, std::memory_order_release);
     }];
+    if (completion) {
+      auto completionCallback = completion.release();
+      [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completedCommands) {
+        @autoreleasepool {
+          LogMetalCommandBufferError(completedCommands);
+          completionCallback();
+        }
+      }];
+    }
 
     [nativeCommandBuffer commit];
 

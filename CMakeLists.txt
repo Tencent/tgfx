@@ -489,6 +489,9 @@ if (TGFX_USE_D3D12)
     file(GLOB_RECURSE GFX_PLATFORM_FILES src/gpu/d3d12/*.*)
     list(APPEND TGFX_FILES ${GFX_PLATFORM_FILES})
     list(APPEND TGFX_DEFINES TGFX_USE_D3D12)
+    if (TGFX_BUILD_TESTS)
+        list(APPEND TGFX_DEFINES TGFX_D3D12_TEST_HOOKS)
+    endif ()
     if (TGFX_D3D12_USE_WARP)
         # CI / headless opt-in: route DevicePool::Make() onto D3D12Device::MakeWarp() so the
         # tests run on the WARP software rasterizer instead of expecting a hardware GPU.

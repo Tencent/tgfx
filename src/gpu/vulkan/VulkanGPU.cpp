@@ -45,6 +45,36 @@
 #include "vk_mem_alloc.h"
 
 namespace tgfx {
+namespace {
+constexpr uint64_t COMPLETION_WAIT_TIMEOUT_NS = 100000000;
+
+struct WaitForFence {
+  bool operator()() const {
+    while (!watcher->isStopping()) {
+      VkFence native = lease->fence;
+      auto status = vkWaitForFences(device, 1, &native, VK_TRUE, COMPLETION_WAIT_TIMEOUT_NS);
+      if (status == VK_TIMEOUT) {
+        continue;
+      }
+      if (status != VK_SUCCESS) {
+        LOGE("VulkanGPU: waiting for the completion fence failed: %s", VkResultToString(status));
+      }
+      return true;
+    }
+    return false;
+  }
+
+  VkDevice device = VK_NULL_HANDLE;
+  std::shared_ptr<VulkanGPU::FenceLease> lease = nullptr;
+  const CompletionWatcher* watcher = nullptr;
+};
+}  // namespace
+
+VulkanGPU::FenceLease::~FenceLease() {
+  if (gpu != nullptr) {
+    gpu->recycleFence(fence);
+  }
+}
 
 #if defined(_WIN32) && !defined(__ANDROID__)
 // Driver-side GPU-time timeout for the keyed-mutex acquire chained onto vkQueueSubmit. Unlike
@@ -148,7 +178,7 @@ VulkanGPU::VulkanGPU() {
 }
 
 VulkanGPU::~VulkanGPU() {
-  DEBUG_ASSERT(returnQueue == nullptr);
+  DEBUG_ASSERT(inflightSubmissions.empty());
   DEBUG_ASSERT(resources.empty());
 }
 
@@ -734,7 +764,11 @@ void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
   // Clearing retainedResources decrements refcounts. Resources reaching zero will enter the
   // ReturnQueue and be destroyed during the next processUnreferencedResources() call.
   s.retainedResources.clear();
-  recycleFence(submission.fence);
+  if (submission.fenceLease != nullptr) {
+    submission.fenceLease.reset();
+  } else {
+    recycleFence(submission.fence);
+  }
 }
 
 void VulkanGPU::abandonPresents(std::vector<SubmitRequest::PresentInfo>& presents) {
@@ -1060,7 +1094,18 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
       *present.layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     }
   }
+  std::shared_ptr<FenceLease> fenceLease = nullptr;
+  if (request.completion) {
+    fenceLease = std::make_shared<FenceLease>();
+    fenceLease->fence = fence;
+    fenceLease->gpu = this;
+    submission.fenceLease = fenceLease;
+  }
   inflightSubmissions.push_back(std::move(submission));
+  if (request.completion) {
+    completionWatcher.enqueue(WaitForFence{vulkanDevice, std::move(fenceLease), &completionWatcher},
+                              request.completion.release());
+  }
 
   std::vector<VkSwapchainKHR> swapchains;
   std::vector<uint32_t> imageIndices;
@@ -1101,49 +1146,36 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   return true;
 }
 
-void VulkanGPU::releaseAll(bool releaseGPU) {
-  // Shutdown sequence must follow strict ordering to prevent use-after-free:
-  //   waitAll -> queue -> fences -> caches -> resources -> VMA -> Device -> Instance
-  // Each step depends on the subsequent resources still being valid.
-
-  // 1. Wait for all in-flight submissions and release their retained resources. This must happen
-  //    first so that retained shared_ptrs are decremented before we destroy the ReturnQueue.
+bool VulkanGPU::releaseAll() {
   waitAllInflightSubmissions();
-
-  // 2. Destroy the command queue (cleans up any pending uploads that were never submitted).
   commandQueue.reset();
-  auto swapchainsReclaimed = reclaimRetiredSwapchains();
-  auto acquisitionsReclaimed = reclaimDeferredAcquisitions(true);
-  if (!inflightSubmissions.empty() && vulkanDevice != VK_NULL_HANDLE) {
-    drainForSwapchainChange();
-  }
-  if (!swapchainsReclaimed || !acquisitionsReclaimed || !inflightSubmissions.empty()) {
-    LOGE("VulkanGPU::releaseAll: could not confirm completion of all device operations.");
+  completionWatcher.stopAndJoin();
+
+  // A failed wait does not prove the GPU has stopped using the submission's resources. Do not
+  // release its fence lease or tear down the native device until shutdown can be retried safely.
+  if (!reclaimRetiredSwapchains() || (!inflightSubmissions.empty() && !drainForSwapchainChange()) ||
+      !reclaimDeferredAcquisitions(true)) {
+    return false;
   }
 
-  // 3. Destroy fence pool. Fences are no longer needed after all submissions are reclaimed.
   for (auto fence : fencePool) {
     vkDestroyFence(vulkanDevice, fence, nullptr);
   }
   fencePool.clear();
 
-  // 4. Clear caches. Sampler cache holds shared_ptrs that may trigger ReturnQueue on release.
   samplerCache.clear();
+  processUnreferencedResources();
+  for (auto& resource : resources) {
+    resource->onRelease(this);
+  }
+  resources.clear();
+  returnQueue = nullptr;
   for (auto pool : descriptorPoolCache) {
     vkDestroyDescriptorPool(vulkanDevice, pool, nullptr);
   }
   descriptorPoolCache.clear();
 
-  // 5. Release all remaining resources via onRelease(). After this, no VulkanResource exists.
-  if (releaseGPU) {
-    for (auto& resource : resources) {
-      resource->onRelease(this);
-    }
-  }
-  resources.clear();
-  returnQueue = nullptr;
-
-  // 6. Destroy device-level objects in reverse creation order.
+  // Destroy device-level objects in reverse creation order.
   if (vulkanPipelineCache != VK_NULL_HANDLE) {
     vkDestroyPipelineCache(vulkanDevice, vulkanPipelineCache, nullptr);
     vulkanPipelineCache = VK_NULL_HANDLE;
@@ -1168,6 +1200,7 @@ void VulkanGPU::releaseAll(bool releaseGPU) {
       vulkanInstance = VK_NULL_HANDLE;
     }
   }
+  return true;
 }
 
 }  // namespace tgfx

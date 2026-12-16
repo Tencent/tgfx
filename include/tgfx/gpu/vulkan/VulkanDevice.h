@@ -40,8 +40,9 @@ class VulkanDevice : public Device {
   /**
    * Creates a VulkanDevice that wraps externally created Vulkan handles. This enables interop
    * scenarios where the host application (e.g., XR runtimes, game engines) owns the Vulkan context.
-   * The caller retains ownership of all passed handles and must keep them alive for the lifetime of
-   * the returned VulkanDevice. tgfx will NOT destroy the instance, device, or queue on shutdown.
+   * The caller retains ownership of all passed handles and must keep them alive until the
+   * returned VulkanDevice has been destroyed. Synchronize host access to the native device's
+   * queues during destruction. tgfx does not destroy the borrowed handles.
    * Returns nullptr if the handles are invalid or required extensions are not available.
    *
    * @param instance         A valid VkInstance (cast to void*).
@@ -53,6 +54,10 @@ class VulkanDevice : public Device {
   static std::shared_ptr<VulkanDevice> MakeFrom(void* instance, void* physicalDevice, void* device,
                                                 void* queue, uint32_t queueFamilyIndex);
 
+  /**
+   * Waits for GPU work before releasing resources; may block if completion is not confirmed.
+   * Unlock the Context and release windows, surfaces, recordings, and unsubmitted commands first.
+   */
   ~VulkanDevice() override;
 
  private:

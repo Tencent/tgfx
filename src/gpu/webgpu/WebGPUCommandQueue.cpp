@@ -17,21 +17,75 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPUCommandQueue.h"
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <utility>
 #include "WebGPUBuffer.h"
 #include "WebGPUCommandBuffer.h"
 #include "WebGPUGPU.h"
 #include "WebGPUTexture.h"
 #include "WebGPUUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/CompletionCallback.h"
 
 namespace tgfx {
 
-WebGPUCommandQueue::WebGPUCommandQueue(WebGPUGPU* gpu) : _gpu(gpu) {
+struct WebGPUCompletionRegistry {
+  std::mutex mutex;
+  std::unordered_map<uint64_t, CompletionCallback> callbacks;
+  uint64_t nextID = 1;
+};
+
+namespace {
+struct WebGPUCompletionData {
+  std::shared_ptr<WebGPUCompletionRegistry> registry;
+  uint64_t id = 0;
+};
+
+void OnSubmittedWorkDone(WGPUQueueWorkDoneStatus status, void* userdata) {
+  std::unique_ptr<WebGPUCompletionData> data(static_cast<WebGPUCompletionData*>(userdata));
+  if (status != WGPUQueueWorkDoneStatus_Success) {
+    LOGE("WebGPUCommandQueue: queue work done failed with status %d.", static_cast<int>(status));
+  }
+  CompletionCallback callback;
+  {
+    std::lock_guard<std::mutex> lock(data->registry->mutex);
+    auto it = data->registry->callbacks.find(data->id);
+    if (it != data->registry->callbacks.end()) {
+      callback = std::move(it->second);
+      data->registry->callbacks.erase(it);
+    }
+  }
+  callback.invoke();
+}
+}  // namespace
+
+WebGPUCommandQueue::WebGPUCommandQueue(WebGPUGPU* gpu)
+    : completions(std::make_shared<WebGPUCompletionRegistry>()), _gpu(gpu) {
   queue = wgpuDeviceGetQueue(gpu->device());
+}
+
+WebGPUCommandQueue::~WebGPUCommandQueue() {
+  std::unordered_map<uint64_t, CompletionCallback> pending;
+  {
+    std::lock_guard<std::mutex> lock(completions->mutex);
+    pending.swap(completions->callbacks);
+  }
+  pending.clear();
+  if (queue) {
+    wgpuQueueRelease(queue);
+  }
 }
 
 CommandQueue::SubmitResult WebGPUCommandQueue::submit(
     std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult WebGPUCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
+  CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
     return SubmitResult::Failed;
   }
@@ -41,6 +95,16 @@ CommandQueue::SubmitResult WebGPUCommandQueue::submit(
     return SubmitResult::Failed;
   }
   wgpuQueueSubmit(queue, 1, &cmdBuffer);
+  if (completion) {
+    auto data = std::make_unique<WebGPUCompletionData>();
+    data->registry = completions;
+    {
+      std::lock_guard<std::mutex> lock(completions->mutex);
+      data->id = completions->nextID++;
+      completions->callbacks.emplace(data->id, std::move(completion));
+    }
+    wgpuQueueOnSubmittedWorkDone(queue, OnSubmittedWorkDone, data.release());
+  }
   _gpu->processUnreferencedResources();
   return SubmitResult::Submitted;
 }

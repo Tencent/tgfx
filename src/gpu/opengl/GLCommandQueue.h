@@ -18,10 +18,15 @@
 
 #pragma once
 
+#include <deque>
+#include <functional>
+#include <mutex>
+#include "gpu/CompletionCallback.h"
 #include "tgfx/gpu/CommandQueue.h"
 
 namespace tgfx {
 class GLGPU;
+class GLSemaphore;
 
 class GLCommandQueue : public CommandQueue {
  public:
@@ -44,9 +49,28 @@ class GLCommandQueue : public CommandQueue {
 
   void waitUntilCompleted() override;
 
+  /**
+   * Ends all pending completion notifications without calling GL functions.
+   */
+  void abandonCompletions();
+
  private:
+  SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                    std::function<void()> callback) override;
+  void pollCompletion() override;
+  std::shared_ptr<GLSemaphore> makeFence();
+  void pollCompletions();
+
+  struct PendingCompletion {
+    std::shared_ptr<GLSemaphore> fence = nullptr;
+    CompletionCallback callback;
+  };
+
   GLGPU* gpu = nullptr;
   std::chrono::steady_clock::time_point completedTime = {};
   std::chrono::steady_clock::time_point lastSubmittedFrameTime = {};
+  std::mutex completionMutex;
+  std::deque<PendingCompletion> pendingCompletions = {};
+  bool completionsAbandoned = false;
 };
 }  // namespace tgfx

@@ -24,6 +24,7 @@
 #include "VulkanTexture.h"
 #include "VulkanUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/CompletionCallback.h"
 #include "vk_mem_alloc.h"
 
 namespace tgfx {
@@ -235,6 +236,12 @@ CommandQueue::SubmitResult VulkanCommandQueue::discardSubmission(FrameSession se
 
 CommandQueue::SubmitResult VulkanCommandQueue::submit(
     std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
+  CompletionCallback completion(std::move(callback));
   if (commandBuffer == nullptr) {
     return discardSubmission({});
   }
@@ -302,6 +309,7 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
 
   request.signalSemaphore = std::move(pendingSignalSemaphore);
   request.presents.swap(pendingPresents);
+  request.completion = std::move(completion);
   return submitRequest(std::move(request));
 }
 

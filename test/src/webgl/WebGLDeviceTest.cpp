@@ -16,8 +16,16 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <emscripten/emscripten.h>
 #include <emscripten/val.h>
+#include <atomic>
+#include <memory>
+#include <utility>
+#include <vector>
+#include "gpu/opengl/GLDefines.h"
+#include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/opengl/webgl/WebGLDevice.h"
 #include "tgfx/gpu/opengl/webgl/WebGLWindow.h"
 #include "utils/TestUtils.h"
@@ -32,6 +40,140 @@ static emscripten::val MakeTestCanvas() {
   canvas.set("width", 64);
   canvas.set("height", 64);
   return canvas;
+}
+
+EM_JS(void, SetWebGLFenceWaitStatus, (unsigned status), {
+  const gl = GL.currentContext.GLctx;
+  if (!status) {
+    delete gl.clientWaitSync;
+  } else {
+    gl.clientWaitSync = function() {
+      return status;
+    };
+  }
+});
+
+EM_JS(unsigned, CountWebGLSyncObjects, (), { return GL.syncs.filter(Boolean).length; });
+
+EM_JS(bool, LoseCurrentWebGLContext, (), {
+  const gl = GL.currentContext.GLctx;
+  const extension = gl.getExtension('WEBGL_lose_context');
+  if (!extension) {
+    return false;
+  }
+  extension.loseContext();
+  return gl.isContextLost();
+});
+
+namespace {
+struct CountWebGLRecordingCallbacks {
+  void operator()() const {
+    ++*calls;
+  }
+
+  std::shared_ptr<std::atomic<int>> calls;
+};
+}  // namespace
+
+TGFX_TEST(WebGLDeviceTest, NotifiesPendingCallbacks) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto earlier = context->flush();
+  ASSERT_NE(earlier, nullptr);
+  surface->getCanvas()->clear(Color::Blue());
+  auto target = context->flush();
+  ASSERT_NE(target, nullptr);
+
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  CountWebGLRecordingCallbacks completion{calls};
+  auto queue = context->gpu()->queue();
+  SetWebGLFenceWaitStatus(GL_TIMEOUT_EXPIRED);
+  EXPECT_TRUE(context->submit(std::move(earlier), false, nullptr, completion));
+  EXPECT_TRUE(context->submit(std::move(target), false, nullptr, completion));
+  EXPECT_EQ(calls->load(), 0);
+
+  SetWebGLFenceWaitStatus(GL_ALREADY_SIGNALED);
+  context->checkAsyncWorkCompletion();
+  SetWebGLFenceWaitStatus(0);
+  EXPECT_EQ(calls->load(), 2);
+
+  surface->getCanvas()->clear(Color::Green());
+  auto failed = context->flush();
+  ASSERT_NE(failed, nullptr);
+  SetWebGLFenceWaitStatus(GL_WAIT_FAILED);
+  EXPECT_TRUE(context->submit(std::move(failed), false, nullptr, completion));
+  EXPECT_EQ(calls->load(), 2);
+  queue->waitUntilCompleted();
+  queue->waitUntilCompleted();
+  SetWebGLFenceWaitStatus(0);
+  EXPECT_EQ(calls->load(), 3);
+}
+
+TGFX_TEST(WebGLDeviceTest, NotifiesPendingCallbackOnDestroy) {
+  auto canvas = MakeTestCanvas();
+  auto device = WebGLDevice::MakeFrom(canvas);
+  ASSERT_NE(device, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+
+  auto syncCount = CountWebGLSyncObjects();
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  auto surface = Surface::Make(context, 16, 16);
+  EXPECT_NE(surface, nullptr);
+  if (surface != nullptr) {
+    surface->getCanvas()->clear(Color::Red());
+    auto recording = context->flush();
+    EXPECT_NE(recording, nullptr);
+    EXPECT_TRUE(
+        context->submit(std::move(recording), false, nullptr, CountWebGLRecordingCallbacks{calls}));
+    EXPECT_EQ(CountWebGLSyncObjects(), syncCount + 1);
+    EXPECT_EQ(calls->load(), 0);
+    surface.reset();
+  }
+  device->unlock();
+  device.reset();
+  EXPECT_EQ(CountWebGLSyncObjects(), syncCount);
+  EXPECT_EQ(calls->load(), 1);
+}
+
+TGFX_TEST(WebGLDeviceTest, LostCurrentContextNotifiesPendingCallbackOnce) {
+  auto device = WebGLDevice::MakeFrom(MakeTestCanvas());
+  ASSERT_NE(device, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto nativeContext = emscripten_webgl_get_current_context();
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  auto surface = Surface::Make(context, 16, 16);
+  if (surface == nullptr) {
+    device->unlock();
+    FAIL() << "Could not create a render surface";
+  }
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  EXPECT_TRUE(
+      context->submit(std::move(recording), false, nullptr, CountWebGLRecordingCallbacks{calls}));
+  EXPECT_EQ(calls->load(), 0);
+  surface.reset();
+  auto lost = LoseCurrentWebGLContext();
+  device->unlock();
+  if (!lost) {
+    GTEST_SKIP() << "WEBGL_lose_context is unavailable";
+  }
+
+  ASSERT_EQ(emscripten_webgl_make_context_current(nativeContext), EMSCRIPTEN_RESULT_SUCCESS);
+  auto reopened = device->lockContext();
+  EXPECT_EQ(reopened, nullptr);
+  if (reopened != nullptr) {
+    device->unlock();
+  }
+  EXPECT_EQ(calls->load(), 1);
+  emscripten_webgl_make_context_current(0);
+  device.reset();
+  EXPECT_EQ(calls->load(), 1);
 }
 
 TGFX_TEST(WebGLDeviceTest, MakeFromCanvasObject) {

@@ -967,8 +967,7 @@ CommandQueue::SubmitResult D3D12GPU::trackSubmission(SubmitRequest& request,
   _rtvRing.commit(_lastSignalledFenceValue);
   _dsvRing.commit(_lastSignalledFenceValue);
   _uploadHeap.commit(_lastSignalledFenceValue);
-  auto cmdQueue = commandQueue->d3d12CommandQueue();
-  auto signalHr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+  auto signalHr = signalFrameFence();
   bool canDeliver = SUCCEEDED(signalHr) && SUCCEEDED(d3d12Device->GetDeviceRemovedReason());
   for (auto* buffer : request.session.readbacks) {
     buffer->setReadbackFence(canDeliver ? _frameFence.Get() : nullptr, _lastSignalledFenceValue);
@@ -1018,12 +1017,21 @@ void D3D12GPU::waitAllInflightSubmissions() {
   pollCompletedSubmissions();
 }
 
+HRESULT D3D12GPU::signalFrameFence() {
+#ifdef TGFX_D3D12_TEST_HOOKS
+  if (std::exchange(failNextFrameFenceSignal, false)) {
+    return E_FAIL;
+  }
+#endif
+  auto cmdQueue = commandQueue->d3d12CommandQueue();
+  return cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+}
+
 HRESULT D3D12GPU::retryCompletionSignal() {
   if (!completionSignalMissing) {
     return S_OK;
   }
-  auto cmdQueue = commandQueue->d3d12CommandQueue();
-  auto hr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+  auto hr = signalFrameFence();
   completionSignalMissing = FAILED(hr);
   return hr;
 }
