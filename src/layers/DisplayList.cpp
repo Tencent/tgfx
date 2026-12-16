@@ -1280,6 +1280,8 @@ std::vector<Rect> DisplayList::drawTileTasks(
     CrossPassCache* capture = nullptr;
     if (task.optional() && budgetEnabled) {
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
+        // Capture only after the budget admits this task, so a dropped tile pays nothing; if
+        // several optional tasks of one scale are admitted, each captures on its own.
         auto singleIndex = std::vector<size_t>{taskIndex};
         tileCapture = captureTaskBackgrounds(surface, tileTasks, singleIndex, rasterScale);
         capture = tileCapture.get();
