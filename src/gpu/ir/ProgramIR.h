@@ -297,6 +297,17 @@ inline NodeOperands OperandsOf(const StageIR& stage, const IRNode& node) {
   return {stage.operandPool.data() + node.operandOffset, node.operandCount};
 }
 
+/// Whether the stage's list carries a node of the kind. A fact about a whole stage is the presence
+/// of a node, never a field scan.
+inline bool StageHasNode(const StageIR& stage, IRNodeKind kind) {
+  for (const auto& node : stage.nodes) {
+    if (node.kind == kind) {
+      return true;
+    }
+  }
+  return false;
+}
+
 struct AttributeIR {
   std::string name = {};
   SLType type = SLType::Void;

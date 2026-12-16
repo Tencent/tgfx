@@ -310,15 +310,9 @@ Value<Float4> ShaderCtx::destinationColor() const {
   if (ir == nullptr) {
     return {};
   }
-  // The framebuffer fetch binds this local in the shell, so the emission interns it by name and
-  // marks the role: a caller that reads it twice lands on the one value the shell binds.
-  const auto id = ir->InternValue(CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4, Precision::High,
-                                  IRValueKind::Local);
-  if (id == INVALID_VALUE_ID) {
-    return {};
-  }
-  ir->MarkStageRole(id, IRStageRole::DestinationColor);
-  return Value<Float4>::Make(ir, id);
+  // The framebuffer fetch is a read node, so the shell binds its spelling and every later read
+  // spells the same builtin.
+  return Value<Float4>::Make(ir, ir->ReadDestinationColor());
 }
 
 Value<Float2> ShaderCtx::fragCoord() const {
@@ -362,16 +356,8 @@ void ShaderCtx::position(Value<Float4> clipSpace) const {
     return;
   }
   // The clip-space position is a stage target, so the body never declares it: a language that keeps
-  // it in its own stage output writes there, and GLSL prints this name. The spelling is the stage's,
-  // not a key anything resolves by. Interning keeps a second call on the one target instead of
-  // silently overwriting the first.
-  const auto value =
-      ir->InternValue(VERTEX_POSITION_NAME, SLType::Float4, Precision::High, IRValueKind::Local);
-  if (value == INVALID_VALUE_ID) {
-    return;
-  }
-  ir->MarkStageRole(value, IRStageRole::VertexPosition);
-  ir->StoreOutput(value, clipSpace);
+  // it in its own stage output writes there, and GLSL prints its builtin name.
+  ir->StorePosition(ValueAccess::Id(clipSpace));
 }
 
 void ShaderCtx::transformedPosition(Value<Float3x3> matrix, Value<Float2> position,
@@ -545,15 +531,10 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
   childCtx.rawCoords = ChildCoords(childIndex, &childCtx.rawCoordCount);
   childCtx.rawOwner = child;
 
-  // A non-default input becomes a local minted inside the child's scope, so its mangled name is
-  // unique to the child. The local must carry the parent-side value: without the assignment the IR
-  // printer sees an unresolved name.
+  // A non-default input is the parent's own value, which the child reads directly: the program is
+  // single assignment, so no alias has to be minted for it.
   if (inputColor.valid()) {
-    std::string inputName = "_childInput";
-    inputName += programBuilder->getProgramInfo()->getMangledSuffix(child);
-    auto childInput = childCtx.namedLocal<Float4>(inputName);
-    childInput.assign(inputColor);
-    childCtx.rawInput = ValueAccess::Id(childInput.handle());
+    childCtx.rawInput = ValueAccess::Id(inputColor);
   } else {
     // An omitted input is the retired text route's vec4(1.0), not the parent's own color and not a
     // missing value: strict children read it through input(), and modulating children multiply by

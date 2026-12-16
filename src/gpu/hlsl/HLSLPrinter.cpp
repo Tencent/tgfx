@@ -115,6 +115,9 @@ TextDialect MakeDialect() {
   dialect.indent = "    ";
   dialect.positionTarget = "stage_output.position";
   dialect.flipPositionY = true;
+  dialect.shellLocals[0] = "stage_input";
+  dialect.shellLocals[1] = "stage_output";
+  dialect.shellLocalCount = 2;
   dialect.discardStatement = "discard;";
   dialect.loopCounterPrefix = "int ";
   dialect.typedLocals = true;

@@ -423,6 +423,10 @@ ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, const SwizzleMask& mask,
   if (!CheckOperand(source, "swizzle")) {
     return INVALID_VALUE_ID;
   }
+  // A scalar has one component, so selecting it adds no node and nothing to print.
+  if (mask.count == 1 && SLTypeComponentCount(ir.values[source].type) == 1) {
+    return source;
+  }
   SLType type = SLType::Void;
   std::string error = {};
   if (!TypeCheckSwizzle(ir.values[source].type, mask, &type, &error)) {
@@ -905,6 +909,10 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
     openRegions.pop_back();
     return INVALID_VALUE_ID;
   }
+  // The counter lowers to a variable of its own, so it takes a temp number no argument shares.
+  (currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment)
+      .nodes[ir.values[counter].node]
+      .temp = nextTemp++;
 
   // Every slot that had a definition when the loop opened becomes a loop argument, so a read
   // inside the body sees the value of the previous iteration without the builder knowing yet

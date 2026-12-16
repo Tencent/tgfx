@@ -103,10 +103,10 @@ struct TextDialect {
   /// Whether the language has the ++ operator at all. WGSL removed increment and decrement, so
   /// its loop update falls back to the compound assignment every language here accepts.
   bool incrementShorthand = true;
-  /// Whether a multi-component vector selection can be the target of an assignment. WGSL exposes a
-  /// multi-component swizzle as a value rather than a writable reference, so its printer rebuilds
-  /// and stores the whole vector instead.
-  bool supportsVectorSwizzleAssignment = true;
+  /// The identifiers the stage shell declares inside the entry point. A body local must not shadow
+  /// one, so the name pool keeps them out.
+  const char* shellLocals[5] = {};
+  uint8_t shellLocalCount = 0;
 
   // ---- shell spelling
   /// Whether GLSL block members and globals carry a precision qualifier (the device's caps).

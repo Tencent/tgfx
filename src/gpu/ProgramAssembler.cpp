@@ -47,19 +47,20 @@ std::string CollectOperatorNotes(const ProgramIR& ir) {
   // sit at different addresses, and a pointer-keyed set would note the operator twice.
   std::set<std::string_view> noted = {};
   std::string notes = {};
-  for (const auto& expr : ir.exprs) {
-    const auto* call = ExprData<CallData>(expr);
-    if (call == nullptr) {
-      continue;
-    }
-    const auto* desc = FindOperator(call->op);
-    if (desc == nullptr || desc->glslSymbol == nullptr || desc->includes.empty()) {
-      continue;
-    }
-    if (noted.insert(desc->glslSymbol).second) {
-      notes += "// op ";
-      notes += DescribeOperatorLine(desc);
-      notes += "\n";
+  for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    for (const auto& node : ir.Stage(stage).nodes) {
+      if (node.kind != IRNodeKind::Call) {
+        continue;
+      }
+      const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
+      if (desc == nullptr || desc->glslSymbol == nullptr || desc->includes.empty()) {
+        continue;
+      }
+      if (noted.insert(desc->glslSymbol).second) {
+        notes += "// op ";
+        notes += DescribeOperatorLine(desc);
+        notes += "\n";
+      }
     }
   }
   return notes;
@@ -72,36 +73,32 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   // text has to appear in both modules.
   std::set<std::string> emittedFunctions = {};
   std::set<std::string> emittedVertexFunctions = {};
-  for (const auto& expr : ir.exprs) {
-    const char* symbol = nullptr;
-    bool vertexStage = false;
-    const auto* sample = ExprData<SampleData>(expr);
-    if (sample != nullptr) {
-      if (!dialect.supportsRectOrExternalSampler) {
-        // The language spells a 2D read only. An external or rect sampler has no spelling in it,
-        // and reading it as a 2D texture would silently sample the wrong data, so the program
-        // fails instead of drawing with wrong pixels.
-        const auto samplerType = sample->samplerType;
-        if (samplerType == SLType::TextureExternalSampler ||
-            samplerType == SLType::Texture2DRectSampler) {
-          LOGE("ProgramAssembler: the %u language cannot sample a %s texture",
-               static_cast<unsigned>(dialect.language),
-               samplerType == SLType::TextureExternalSampler ? "external" : "rect");
-          return false;
+  for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    for (const auto& node : ir.Stage(stage).nodes) {
+      if (node.kind == IRNodeKind::Sample) {
+        if (!dialect.supportsRectOrExternalSampler) {
+          // The language spells a 2D read only. An external or rect sampler has no spelling in it,
+          // and reading it as a 2D texture would silently sample the wrong data, so the program
+          // fails instead of drawing with wrong pixels.
+          const auto samplerType = static_cast<SLType>(node.aux);
+          if (samplerType == SLType::TextureExternalSampler ||
+              samplerType == SLType::Texture2DRectSampler) {
+            LOGE("ProgramAssembler: the %u language cannot sample a %s texture",
+                 static_cast<unsigned>(dialect.language),
+                 samplerType == SLType::TextureExternalSampler ? "external" : "rect");
+            return false;
+          }
         }
-      }
-      // The read is the language's own builtin: the IR node carries the sampler and the coordinate,
-      // so no catalog function is linked for it.
-      continue;
-    } else {
-      const auto* call = ExprData<CallData>(expr);
-      if (call == nullptr) {
+        // The read is the language's own builtin: the node carries the sampler and the coordinate,
+        // so no catalog function is linked for it.
         continue;
       }
-      const auto* desc = FindOperator(call->op);
+      if (node.kind != IRNodeKind::Call) {
+        continue;
+      }
+      const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
       if (desc == nullptr) {
-        LOGE("ProgramAssembler: the operator %u has no manifest entry",
-             static_cast<unsigned>(call->op));
+        LOGE("ProgramAssembler: the operator %u has no manifest entry", node.aux);
         return false;
       }
       // An operator without module sources is emitted inline by the printers; only a linked one
@@ -109,30 +106,26 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
       if (desc->glslSymbol == nullptr || desc->includes.empty()) {
         continue;
       }
-      symbol = desc->glslSymbol;
-      vertexStage = desc->stage == OperatorStage::Vertex;
-    }
-    if (symbol == nullptr) {
-      continue;
-    }
-    // The body comes from the section of the target language: a Metal or Direct3D shader must
-    // never carry the GLSL text the bundle also stores.
-    std::string functionText = {};
-    std::string* target = vertexStage ? vertexFunctions : functions;
-    std::set<std::string>* emitted = vertexStage ? &emittedVertexFunctions : &emittedFunctions;
-    if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, symbol, emitted,
-                                                   &functionText)) {
-      LOGE("ProgramAssembler: the %u section is missing '%s'",
-           static_cast<unsigned>(dialect.language), symbol);
-      return false;
-    }
-    if (!functionText.empty()) {
-      // A shared library goes to both shells; otherwise the vertex stage's operators travel to the
-      // vertex shell alone and everything else to the fragment shell.
-      if (!target->empty()) {
-        target->append("\n");
+      const auto vertexStage = desc->stage == OperatorStage::Vertex;
+      // The body comes from the section of the target language: a Metal or Direct3D shader must
+      // never carry the GLSL text the bundle also stores.
+      std::string functionText = {};
+      std::string* target = vertexStage ? vertexFunctions : functions;
+      std::set<std::string>* emitted = vertexStage ? &emittedVertexFunctions : &emittedFunctions;
+      if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, desc->glslSymbol, emitted,
+                                                     &functionText)) {
+        LOGE("ProgramAssembler: the %u section is missing '%s'",
+             static_cast<unsigned>(dialect.language), desc->glslSymbol);
+        return false;
       }
-      target->append(functionText);
+      if (!functionText.empty()) {
+        // A shared library goes to both shells; otherwise the vertex stage's operators travel to the
+        // vertex shell alone and everything else to the fragment shell.
+        if (!target->empty()) {
+          target->append("\n");
+        }
+        target->append(functionText);
+      }
     }
   }
   if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody)) {

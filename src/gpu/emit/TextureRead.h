@@ -47,16 +47,7 @@ inline ValueID EmitPerspCoordIR(ProgramIRBuilder* ir, const CoordValue& coordVar
   }
   const auto xy = ir->CreateSwizzle(sourceValue, "xy");
   const auto z = ir->CreateSwizzle(sourceValue, "z");
-  const auto projected = ir->CreateBinary(IRBinaryOp::Div, xy, z);
-  // The IR definition of the projection: without it a sampler that consumes this coordinate
-  // registers an undefined value (the class of unresolved-name failures).
-  const auto perspValue = ir->InternValue("persp_" + coordVar.name(), SLType::Float2,
-                                          Precision::High, IRValueKind::Local);
-  if (perspValue == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  ir->Assign({perspValue}, projected);
-  return perspValue;
+  return ir->CreateBinary(IRBinaryOp::Div, xy, z, "persp_" + coordVar.name());
 }
 
 /// The subset clamps that precede a texture read: the strict-constraint clamp when strictSubset is

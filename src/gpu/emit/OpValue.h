@@ -232,11 +232,6 @@ struct ValueAccess {
   }
 };
 
-template <typename Tag>
-inline void ProgramIRBuilder::StoreOutput(ValueID dst, const Value<Tag>& src) {
-  StoreOutput(dst, ValueAccess::Id(src));
-}
-
 // The result tag of an arithmetic operation. Only the listed pairs are legal: a vector with its
 // own type or with the scalar, both orders. A missing specialization makes the mispaired
 // expression a compile error instead of a silently widened result.
@@ -548,85 +543,76 @@ inline Value<Float1> ToFloat(ProgramIRBuilder* ir, Value<Int1> value) {
   return Value<Float1>::Make(ir, ir->CreateConvert(ValueAccess::Id(value), SLType::Float));
 }
 
-/// A shared local: the declaration names it, assign() writes it, value() reads it. The handle
-/// keeps the builder and the type, so an assignment of another type does not compile. A null
-/// builder yields the invalid handle and a no-op assign.
+/// A variable a processor writes and reads. The handle keeps the builder and the type, so an
+/// assignment of another type does not compile. The variable itself is a slot in the builder: it
+/// carries the current definition of every component, and the program it builds stays single
+/// assignment. A null builder yields a handle whose every call does nothing.
 template <typename Tag>
 class Local {
  public:
   Local(ProgramIRBuilder* ir, const char* name)
-      : ir_(ir),
-        value_(ir != nullptr
-                   ? Value<Tag>::Make(ir, ir->CreateValue(TagTraits<Tag>::TYPE, Precision::High,
-                                                          IRValueKind::Local, name))
-                   : Value<Tag>()) {
+      : ir_(ir), slot_(ir != nullptr ? ir->CreateSlot(TagTraits<Tag>::TYPE, name) : 0) {
   }
 
   Local(ProgramIRBuilder* ir, const char* name, const Value<Tag>& initial) : Local(ir, name) {
     assign(initial);
   }
 
+  /// Defines the whole variable as the given value.
+  /// @param value The value every component takes.
   void assign(const Value<Tag>& value) {
     if (ir_ == nullptr) {
       return;
     }
-    ir_->Assign({ValueAccess::Id(value_)}, ValueAccess::Id(value));
+    ir_->AssignSlot(slot_, ValueAccess::Id(value));
   }
 
-  /// Writes one component of the local: the plane readers of a YUV texture accumulate into a shared
-  /// local channel by channel, and the destination's width is checked against the source's.
+  /// Writes one component of the variable: the plane readers of a YUV texture accumulate into a
+  /// shared variable channel by channel, and the destination's width is checked against the
+  /// source's.
   /// @param component The component spelling the destination carries, such as "x" or "yz".
+  /// @param value     The value the selected components take.
   void assignComponent(const char* component, const Value<Float1>& value) {
-    if (ir_ == nullptr) {
-      return;
-    }
-    SwizzleMask mask = {};
-    if (!ParseSwizzleMask(component, &mask)) {
-      ir_->MarkFailed("an assignment names a component the local does not carry");
-      return;
-    }
-    ir_->Assign({ValueAccess::Id(value_), mask}, ValueAccess::Id(value));
+    assignComponents(component, ValueAccess::Id(value));
   }
 
-  /// Writes two components of the local at once: a subsampled chroma plane carries two channels
-  /// that land in adjacent fields of the shared local.
+  /// Writes two components of the variable at once: a subsampled chroma plane carries two channels
+  /// that land in adjacent fields of the shared variable.
+  /// @param component The component spelling the destination carries, such as "yz".
+  /// @param value     The value the selected components take.
   void assignComponent(const char* component, const Value<Float2>& value) {
+    assignComponents(component, ValueAccess::Id(value));
+  }
+
+  /// The variable's current definition. A slot has no storage of its own, so the handle and the
+  /// reading are one value: a later write defines the variable again and leaves this one untouched.
+  Value<Tag> read() const {
     if (ir_ == nullptr) {
-      return;
-    }
-    SwizzleMask mask = {};
-    if (!ParseSwizzleMask(component, &mask)) {
-      ir_->MarkFailed("an assignment names a component the local does not carry");
-      return;
-    }
-    ir_->Assign({ValueAccess::Id(value_), mask}, ValueAccess::Id(value));
-  }
-
-  /// Reads the slot's current value here, as one statement: the returned handle keeps what the
-  /// slot holds at this point, and a later write does not change it. A caller that wants the
-  /// value a write just produced reads again after it.
-  Value<Tag> read() {
-    if (ir_ == nullptr || !value_.valid()) {
       return Value<Tag>();
     }
-    const auto read = ir_->CreateValue(TagTraits<Tag>::TYPE, Precision::High, IRValueKind::Local);
-    if (read == INVALID_VALUE_ID) {
-      return Value<Tag>();
-    }
-    ir_->Assign({read}, ValueAccess::Id(value_));
-    return Value<Tag>::Make(ir_, read);
+    return Value<Tag>::Make(ir_, ir_->ReadSlot(slot_));
   }
 
-  /// The slot handle itself. It names storage, not a reading: passing it where a value is expected
-  /// makes the consumer read the slot when it runs, so prefer read(). The two callers that need the
-  /// storage identity are the ones that alias a child's input and the ones that write it.
+  /// The same as read(): a slot names a definition, not storage, so there is no second spelling.
   Value<Tag> handle() const {
-    return value_;
+    return read();
   }
 
  private:
-  ProgramIRBuilder* ir_;
-  Value<Tag> value_;
+  void assignComponents(const char* component, ValueID value) {
+    if (ir_ == nullptr) {
+      return;
+    }
+    SwizzleMask mask = {};
+    if (!ParseSwizzleMask(component, &mask)) {
+      ir_->MarkFailed("an assignment names a component the local does not carry");
+      return;
+    }
+    ir_->AssignSlotComponent(slot_, mask, value);
+  }
+
+  ProgramIRBuilder* ir_ = nullptr;
+  ProgramIRBuilder::SlotID slot_ = 0;
 };
 
 }  // namespace tgfx

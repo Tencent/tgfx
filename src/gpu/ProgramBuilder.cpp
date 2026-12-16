@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramBuilder.h"
-#include <set>
 #include "core/utils/Log.h"
 #include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingContract.h"
@@ -209,38 +208,6 @@ ProgramBuilder::makeStageModules(const std::string& vertexText, const std::strin
   return {vertexShader, fragmentShader};
 }
 
-bool ProgramBuilder::checkVaryingWriters() const {
-  const auto& program = programIRBuilder().IR();
-  std::set<ValueID> writtenVaryings = {};
-  std::set<ValueID> readValues = {};
-  for (const auto& statement : program.vertexStatements) {
-    if (statement.kind == IRStatementKind::StoreVarying) {
-      writtenVaryings.insert(statement.dst.base);
-    }
-    if (statement.src < program.values.size()) {
-      readValues.insert(statement.src);
-    }
-    if (statement.dst.base < program.values.size()) {
-      readValues.insert(statement.dst.base);
-    }
-  }
-  for (const auto& expr : program.exprs) {
-    for (const auto arg : ExprArgs(program, expr)) {
-      if (arg < program.values.size()) {
-        readValues.insert(arg);
-      }
-    }
-  }
-  for (const auto id : readValues) {
-    if (program.values[id].kind == IRValueKind::Varying && writtenVaryings.count(id) == 0) {
-      LOGE("ProgramBuilder: the varying '%s' has no vertex-side IR writer",
-           program.values[id].debugName.c_str());
-      return false;
-    }
-  }
-  return true;
-}
-
 std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dialect,
                                                           StageShellPrinter printShell) {
   // Only the GLSL shell prints the color output declaration; the other languages spell their
@@ -259,14 +226,12 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
                           &vertexFunctions)) {
     return nullptr;
   }
-  if (!WritesVertexPosition(programIRBuilder().IR())) {
+  if (!StageHasNode(programIRBuilder().IR().vertex, IRNodeKind::StorePosition)) {
     LOGE("ProgramBuilder: the vertex stage never writes the clip-space position");
     return nullptr;
   }
-  if (!checkVaryingWriters()) {
-    return nullptr;
-  }
-  const bool readsDestinationColor = ReadsDestinationColor(programIRBuilder().IR());
+  const bool readsDestinationColor =
+      StageHasNode(programIRBuilder().IR().fragment, IRNodeKind::ReadDestinationColor);
   const std::string* bodies[2] = {&vertexBody, &fragmentBody};
   std::string texts[2] = {};
   for (size_t index = 0; index < 2; ++index) {
@@ -563,10 +528,7 @@ void ProgramBuilder::emitAndInstallXferProc() {
   }
   // The orchestrator owns the one store into the fragment output: the output swizzle applies
   // exactly once, and a missing xfer result is a failure instead of a silent pass-through.
-  const auto outputValue = programIRBuilder().CreateValue(SLType::Float4, Precision::High,
-                                                          IRValueKind::Local, "fragmentOutput");
-  programIRBuilder().MarkStageRole(outputValue, IRStageRole::FragmentOutput);
-  programIRBuilder().StoreOutput(outputValue, ValueAccess::Id(output));
+  programIRBuilder().StoreColorOutput(ValueAccess::Id(output));
 }
 
 SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,

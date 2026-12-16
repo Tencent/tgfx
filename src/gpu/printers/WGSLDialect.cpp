@@ -83,7 +83,11 @@ TextDialect MakeDialect() {
   // WGSL removed the increment and decrement operators, so the loop update must spell the
   // compound assignment instead of i++.
   dialect.incrementShorthand = false;
-  dialect.supportsVectorSwizzleAssignment = false;
+  dialect.shellLocals[0] = "in";
+  dialect.shellLocals[1] = "out";
+  dialect.shellLocals[2] = "vb";
+  dialect.shellLocals[3] = "fb";
+  dialect.shellLocalCount = 4;
   dialect.localKeyword = "let ";
   dialect.typedLocals = false;
   dialect.vertexUniformSource = "vb.";

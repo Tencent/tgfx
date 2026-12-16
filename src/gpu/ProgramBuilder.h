@@ -236,10 +236,6 @@ class ProgramBuilder {
   std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
                                                 const TextDialect& dialect) const;
 
-  /// A varying the fragment body reads must be written by the printed vertex body, or the link
-  /// stage rejects the program. The comparison runs on value ids: the names only print.
-  bool checkVaryingWriters() const;
-
   /// Pushes the processor onto the name-mangling stack and mirrors its owner and suffix into
   /// the IR builder, so every uniform the processors register lands under the same identity.
   /// The leave restores the parent scope, never a blank one.

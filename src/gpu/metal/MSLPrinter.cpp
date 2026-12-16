@@ -90,6 +90,12 @@ TextDialect MakeDialect() {
   dialect.indent = "    ";
   dialect.positionTarget = "out.position";
   dialect.flipPositionY = true;
+  dialect.shellLocals[0] = "in";
+  dialect.shellLocals[1] = "out";
+  dialect.shellLocals[2] = "vb";
+  dialect.shellLocals[3] = "fb";
+  dialect.shellLocals[4] = "tgfx_DstColor";
+  dialect.shellLocalCount = 5;
   dialect.discardStatement = "discard_fragment();";
   dialect.loopCounterPrefix = "int ";
   dialect.typedLocals = true;
