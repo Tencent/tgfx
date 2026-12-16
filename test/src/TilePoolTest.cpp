@@ -328,11 +328,13 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomShowsGridTilesOfThePreviousScale) {
   EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
   EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_RED);
 
-  // Content that changed under them drops the stale tiles, which would show it outdated.
+  // The dirty region covers the visible cells, so their missing grid tiles are drawn as mandatory
+  // repairs even in Fast mode with no refinement budget.
   layer->setColor(Color::Blue());
   displayList->render(surface.get());
-  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_WHITE);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 0u));
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_BLUE);
+  EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_BLUE);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 4u));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {

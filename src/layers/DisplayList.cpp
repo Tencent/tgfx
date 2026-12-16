@@ -862,7 +862,8 @@ void DisplayList::showDirtyRegions(bool show) {
 }
 
 bool DisplayList::hasContentChanged() const {
-  if (_hasContentChanged || hasZoomBlurTiles || _root->bitFields.dirtyDescendents) {
+  if (_hasContentChanged || hasZoomBlurTiles || !pendingExactRedraws.empty() ||
+      _root->bitFields.dirtyDescendents) {
     return true;
   }
   if (!_showDirtyRegions) {
@@ -1164,7 +1165,7 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
     taskRects.push_back(tileTasks[index].tileRect());
   }
   auto cache = std::make_unique<CrossPassCache>();
-  if (!captureBackgroundsInto(surface, taskRects, viewMatrix, cache.get(), {})) {
+  if (!captureBackgroundsInto(surface, taskRects, viewMatrix, cache.get())) {
     // No background style samples inside this group, so there is nothing to capture. The layer style
     // sources are still shared: the first task records each one and the others reuse it.
     CrossPassCache::ScaleCapture capture = {};
@@ -1774,24 +1775,25 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       if (!uncoveredRects.empty() && !coverages.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
-        // On a zoom-in the coarsest level is the only content those cells can show this frame, so it
-        // is drawn regardless of the budget. A cell the last frame dropped is left to the budget
-        // again: it showed the background then, so waiting one more frame pops nothing, while
-        // forcing it back can cost a whole frame of coarse rasterization.
+        // Smooth draws every uncovered cell in this frame regardless of the budget. In Fast a
+        // zoom-in still draws the coarsest level so the cells do not show the background; a cell the
+        // last frame dropped is left to the budget again: it showed the background then, so waiting
+        // one more frame pops nothing, while forcing it back can cost a whole frame of coarse
+        // rasterization.
         if (_tileUpdateMode == TileUpdateMode::Fast && !zoomingIn) {
           if (cells.size() > static_cast<size_t>(refineBudget)) {
             cells.resize(static_cast<size_t>(refineBudget));
           }
           refineBudget -=
               static_cast<int>(rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true));
-        } else {
+        } else if (_tileUpdateMode == TileUpdateMode::Fast) {
           std::vector<std::pair<int, int>> forcedCells = {};
           std::vector<std::pair<int, int>> budgetCells = {};
           const auto remembers = coarsest.level == droppedBaseLevel;
           for (auto& cell : cells) {
             auto dropped = remembers && std::find(droppedBaseCells.begin(), droppedBaseCells.end(),
                                                   cell) != droppedBaseCells.end();
-            if (zoomingIn && !dropped) {
+            if (!dropped) {
               forcedCells.push_back(cell);
             } else {
               budgetCells.push_back(cell);
@@ -1799,6 +1801,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           }
           rasterizeTreeTiles(surface, budgetCells, &coarsest, tileTasks, true);
           rasterizeTreeTiles(surface, forcedCells, &coarsest, tileTasks, true, true);
+        } else {
+          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true, true);
         }
       }
       // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels
@@ -2610,11 +2614,10 @@ std::vector<Rect> DisplayList::makeStyleSourceRects(const std::vector<Rect>& ren
   return worldRects;
 }
 
-std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureBackgrounds(
-    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
-    const std::vector<Rect>& styleSourceRects) const {
-  DEBUG_ASSERT(surface != nullptr);
-  if (!_root->hasBackgroundStyle(1.0f)) {
+std::unique_ptr<CrossPassCache> DisplayList::captureBackgrounds(
+    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
+  auto crossPassCache = std::make_unique<CrossPassCache>();
+  if (!captureBackgroundsInto(surface, renderRects, viewMatrix, crossPassCache.get())) {
     return nullptr;
   }
   return crossPassCache;
@@ -2719,10 +2722,8 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   if (_backgroundColor != Color::Transparent()) {
     bgSource->getCanvas()->drawColor(_backgroundColor, BlendMode::SrcOver);
   }
-  // The cached layer style sources are reused by every pass drawing with this map, so they follow
-  // styleSourceRects when the caller passes a wider area than the captured one.
-  snapshotMap->styleSourceRects =
-      styleSourceRects.empty() ? worldRects : makeStyleSourceRects(styleSourceRects, viewMatrix);
+  // The cached layer style sources are reused by every pass drawing with this map.
+  snapshotMap->styleSourceRects = worldRects;
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           snapshotMap->styleSourceRects, 1.0f);
   return snapshotMap;
