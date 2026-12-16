@@ -23,12 +23,23 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/ir/OperatorManifest.h"
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
+
+/// Records why a program cannot be built and returns false, so a caller writes
+/// `return Fail(error, "...")`. A null error still fails the check. Every layer that reports a
+/// reason shares this one function; only the entry point of a build writes the reason to the log.
+inline bool Fail(std::string* error, std::string message) {
+  if (error != nullptr) {
+    *error = std::move(message);
+  }
+  return false;
+}
 
 using ValueID = uint32_t;
 constexpr ValueID INVALID_VALUE_ID = static_cast<ValueID>(-1);

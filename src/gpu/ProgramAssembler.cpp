@@ -124,8 +124,9 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
       }
     }
   }
-  if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody)) {
-    LOGE("ProgramAssembler: the stage bodies cannot be printed from the IR");
+  std::string printError = {};
+  if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody, &printError)) {
+    LOGE("ProgramAssembler: %s", printError.c_str());
     return false;
   }
   // The notes lead the fragment body, so a dumped shader names the operators it links.

@@ -17,17 +17,9 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/IRTypeRules.h"
-#include <utility>
 
 namespace tgfx {
 namespace {
-
-bool Fail(std::string* error, std::string message) {
-  if (error != nullptr) {
-    *error = std::move(message);
-  }
-  return false;
-}
 
 size_t MatrixDimensionOf(SLType type) {
   return SLTypeInfoOf(type).dimension;

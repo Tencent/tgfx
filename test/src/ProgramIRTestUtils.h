@@ -39,8 +39,9 @@ namespace tgfx {
 inline std::string PrintFragmentBody(const ProgramIR& program) {
   std::string vertexBody = {};
   std::string fragmentBody = {};
-  if (!ProgramBodyPrinter::Print(program, GLSLPrinter::Dialect(false), &vertexBody,
-                                 &fragmentBody)) {
+  std::string error = {};
+  if (!ProgramBodyPrinter::Print(program, GLSLPrinter::Dialect(false), &vertexBody, &fragmentBody,
+                                 &error)) {
     return {};
   }
   return fragmentBody;
@@ -49,7 +50,8 @@ inline std::string PrintFragmentBody(const ProgramIR& program) {
 inline std::string PrintFragmentBody(const ProgramIR& program, const TextDialect& dialect) {
   std::string vertexBody = {};
   std::string fragmentBody = {};
-  if (!ProgramBodyPrinter::Print(program, dialect, &vertexBody, &fragmentBody)) {
+  std::string error = {};
+  if (!ProgramBodyPrinter::Print(program, dialect, &vertexBody, &fragmentBody, &error)) {
     return {};
   }
   return fragmentBody;

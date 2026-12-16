@@ -238,11 +238,6 @@ std::string NodeLabel(size_t index, const IRNode& node) {
   return std::string(NodeKindName(node.kind)) + " (node " + std::to_string(index) + ")";
 }
 
-bool Fail(std::string* error, const std::string& message) {
-  *error = message;
-  return false;
-}
-
 /// Whether a value defined inside a closed branch or loop may still be read here. The node that
 /// closes a region, and the merge values that follow it, are the one place such a read is legal:
 /// they carry what the region left behind.

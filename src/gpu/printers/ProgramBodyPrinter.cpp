@@ -24,7 +24,6 @@
 #include <deque>
 #include <string_view>
 #include <unordered_set>
-#include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/IRTypeRules.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
@@ -115,9 +114,9 @@ class NamePool {
 class StagePrinter {
  public:
   StagePrinter(const ProgramIR& program, ShaderStage which, const TextDialect& dialect,
-               std::string* out)
-      : program_(program), which_(which), stage_(program.Stage(which)), dialect_(dialect),
-        out_(out) {
+               std::string* out, std::string* error)
+      : program_(program), stage_(program.Stage(which)), dialect_(dialect), out_(out),
+        error_(error) {
   }
 
   bool Run() {
@@ -125,8 +124,6 @@ class StagePrinter {
     out_->reserve(out_->size() + BODY_RESERVE + BODY_RESERVE);
     for (size_t index = 0; index < stage_.nodes.size(); ++index) {
       if (!Emit(index)) {
-        LOGE("ProgramBodyPrinter: the %s stage cannot be printed: %s",
-             which_ == ShaderStage::Vertex ? "vertex" : "fragment", error_.c_str());
         return false;
       }
     }
@@ -135,10 +132,7 @@ class StagePrinter {
 
  private:
   bool Fail(std::string error) {
-    if (error_.empty()) {
-      error_ = std::move(error);
-    }
-    return false;
+    return ::tgfx::Fail(error_, std::move(error));
   }
 
   const std::string* HintOf(ValueID value) const {
@@ -850,7 +844,6 @@ class StagePrinter {
   }
 
   const ProgramIR& program_;
-  ShaderStage which_ = ShaderStage::Fragment;
   const StageIR& stage_;
   const TextDialect& dialect_;
   std::string* out_ = nullptr;
@@ -861,15 +854,16 @@ class StagePrinter {
   std::vector<size_t> openLoops_ = {};
   std::vector<std::string> indents_ = {};
   NamePool pool_ = {};
-  std::string error_ = {};
+  std::string* error_ = nullptr;
 };
 
 }  // namespace
 
 bool ProgramBodyPrinter::Print(const ProgramIR& program, const TextDialect& dialect,
-                               std::string* vertexBody, std::string* fragmentBody) {
-  return StagePrinter(program, ShaderStage::Vertex, dialect, vertexBody).Run() &&
-         StagePrinter(program, ShaderStage::Fragment, dialect, fragmentBody).Run();
+                               std::string* vertexBody, std::string* fragmentBody,
+                               std::string* error) {
+  return StagePrinter(program, ShaderStage::Vertex, dialect, vertexBody, error).Run() &&
+         StagePrinter(program, ShaderStage::Fragment, dialect, fragmentBody, error).Run();
 }
 
 }  // namespace tgfx

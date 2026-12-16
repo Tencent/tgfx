@@ -182,8 +182,9 @@ bool RunOnce(const Shape& shape, Timings* timings) {
   start = Clock::now();
   std::string vertexBody = {};
   std::string fragmentBody = {};
-  if (!ProgramBodyPrinter::Print(ir->IR(), GLSLPrinter::Dialect(false), &vertexBody,
-                                 &fragmentBody)) {
+  std::string printError = {};
+  if (!ProgramBodyPrinter::Print(ir->IR(), GLSLPrinter::Dialect(false), &vertexBody, &fragmentBody,
+                                 &printError)) {
     return false;
   }
   timings->print = MsSince(start);

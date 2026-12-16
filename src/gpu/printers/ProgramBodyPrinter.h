@@ -39,9 +39,11 @@ class ProgramBodyPrinter {
   /// @param dialect      The language's spelling hooks.
   /// @param vertexBody   Receives the vertex statements, without an entry point.
   /// @param fragmentBody Receives the fragment statements, without an entry point.
+  /// @param error        Receives the reason a stage cannot be printed; the caller writes it to
+  ///                     the log, so one failed build reports one line.
   /// @return Whether both bodies were printed.
   static bool Print(const ProgramIR& program, const TextDialect& dialect, std::string* vertexBody,
-                    std::string* fragmentBody);
+                    std::string* fragmentBody, std::string* error);
 };
 
 }  // namespace tgfx
