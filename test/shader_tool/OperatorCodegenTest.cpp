@@ -22,11 +22,11 @@
 // generated sources are only asserted for content here; the runtime links them once the
 // migration's first processor batch adopts the glue.
 
-#include <unistd.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
+#include "ScratchDir.h"
 #include "cli/BuildCommand.h"
 #include "cli/catalog/CatalogScan.h"
 #include "gtest/gtest.h"
@@ -37,14 +37,8 @@ namespace {
 class OperatorCodegenTest : public testing::Test {
  protected:
   void SetUp() override {
-    root =
-        std::filesystem::temp_directory_path() / ("tgfx_opcodegen_" + std::to_string(::getpid()));
-    std::filesystem::remove_all(root);
+    root = scratch.dir();
     std::filesystem::create_directories(root / "fn");
-  }
-
-  void TearDown() override {
-    std::filesystem::remove_all(root);
   }
 
   void WriteInc(const std::string& name, const std::string& text) {
@@ -58,6 +52,8 @@ class OperatorCodegenTest : public testing::Test {
            CollectOperatorSignatures(entries, signatures, error);
   }
 
+  // The scratch directory removes itself with the fixture, so the test needs no teardown.
+  ScratchDir scratch{"opcodegen"};
   std::filesystem::path root = {};
 };
 
