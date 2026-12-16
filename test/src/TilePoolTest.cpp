@@ -156,6 +156,19 @@ TGFX_TEST(TilePoolTest, EvictsLeastRecentlyUsedFirst) {
   EXPECT_EQ(pool.size(), 1u);
 }
 
+TGFX_TEST(TilePoolTest, EvictsGridTilesBeforeLevelTiles) {
+  TilePool pool = {};
+  pool.insert(Key(0, 0.5f), std::make_shared<Tile>());
+  pool.insert(Key(1, 0.7f), std::make_shared<Tile>());
+  // The grid tile is more recent than the level tile and still goes first: a scale that is not a
+  // tree level cannot serve as a fallback at another zoom scale.
+  pool.touch(Key(1, 0.7f));
+  auto evicted = pool.evict(1);
+  EXPECT_EQ(evicted.size(), 1u);
+  EXPECT_EQ(pool.find(Key(1, 0.7f)), nullptr);
+  EXPECT_NE(pool.find(Key(0, 0.5f)), nullptr);
+}
+
 TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
   TilePool pool = {};
   auto inUse = std::make_shared<Tile>();

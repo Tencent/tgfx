@@ -181,10 +181,10 @@ class TilePool {
   std::shared_ptr<Tile> erase(const TileKey& key);
 
   /**
-   * Removes up to count tiles and returns them, least recently used first. A tile of any scale can
-   * fill a cell no exact tile covers, so the order is the only thing that says which ones the frame
-   * still needs: the tiles it looks up and displays are the recently used ones. Tiles that are
-   * referenced outside the pool are in use by the current frame and stay in the pool.
+   * Removes up to count tiles and returns them. Tiles of a scale that is not a tree level go first,
+   * least recently used among them, because they cannot serve as a fallback at another zoom scale;
+   * the tree levels follow in least recently used order. Tiles that are referenced outside the pool
+   * are in use by the current frame and stay in the pool.
    */
   std::vector<std::shared_ptr<Tile>> evict(size_t count);
 
@@ -196,10 +196,6 @@ class TilePool {
   size_t size() const {
     return lru.size();
   }
-
-  // TEMP: what the evictions since the last reset walked past. Remove with the probes.
-  size_t evictScanned = 0;
-  size_t evictHeld = 0;
 
   /**
    * Returns the keys ordered from the most to the least recently used.

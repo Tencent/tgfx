@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <chrono>
 #include <deque>
 #include <unordered_map>
 #include "tgfx/core/Surface.h"
@@ -320,39 +319,6 @@ class DisplayList {
   void setMinFallbackScale(float scale);
 
   /**
-   * The viewport of one rendered frame, with the counters the tiled path measured for it.
-   */
-  struct ViewportFrame {
-    int64_t zoomScaleInt = 0;
-    float offsetX = 0.0f;
-    float offsetY = 0.0f;
-    // Whether the layer tree produced dirty regions before the frame was rendered.
-    bool contentChanged = false;
-    // The counters of the frame, as the tiled path reports them.
-    std::string counters;
-  };
-
-  /**
-   * Records the viewport and the tiled counters of every frame rendered until
-   * stopViewportRecording().
-   */
-  void startViewportRecording();
-
-  /**
-   * Stops recording and returns the frames, one per line: the zoom scale, the content offset, whether
-   * the content changed, and the counters of the frame.
-   */
-  std::string stopViewportRecording();
-
-  /**
-   * Replays the frames returned by stopViewportRecording(): every render() applies the next one
-   * instead of the viewport set on the display list, which is ignored until stopViewportReplay().
-   */
-  void startViewportReplay(const std::string& frames);
-
-  void stopViewportReplay();
-
-  /**
    * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
    * Zero means no limit. The default value is 0.
    */
@@ -458,13 +424,6 @@ class DisplayList {
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
   int treeLevelCount = 0;
-  std::vector<ViewportFrame> recordedFrames = {};
-  std::vector<ViewportFrame> replayFrames = {};
-  size_t replayIndex = 0;
-  bool recordingViewport = false;
-  bool replayingViewport = false;
-  // The counters of the frame rendered last, kept for the recording.
-  std::string lastFrameCounters;
   std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
   std::unique_ptr<TilePool> tilePool;
   std::unique_ptr<BlankTileSet> blankTiles;
@@ -506,11 +465,6 @@ class DisplayList {
    * scale, from the viewport's level up.
    */
   int fallbackLevelCount() const;
-
-  /**
-   * Applies the next recorded frame to the viewport, or the last one once the frames run out.
-   */
-  void applyNextViewportFrame();
 
   void checkTileCount(Surface* renderSurface);
 

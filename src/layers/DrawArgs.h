@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <chrono>
 #include <memory>
 #include <vector>
 #include "layers/compositing3d/Layer3DContext.h"
@@ -34,13 +33,11 @@ class OpaqueContext;
  * The time budget shared by the tiles rasterized in one frame of tiled rendering.
  */
 struct RenderBudget {
-  // The default never passes, so a budget that was never given a deadline draws the whole frame.
-  std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
-  // Set once a layer drew a subtree cache of another size because the deadline had passed, which
+  // Set once a layer drew a subtree cache of another size because the budget had run out, which
   // leaves the tile to be rasterized again.
   bool borrowedCache = false;
-  // Whether the deadline has passed, read from the clock once per task instead of once per layer:
-  // every layer of a task sees the same answer, and a passed deadline stays passed for the rest of
+  // Whether the budget has run out, read from the clock once per task instead of once per layer:
+  // every layer of a task sees the same answer, and an expired budget stays expired for the rest of
   // the frame.
   bool expiredNow = false;
 

@@ -128,7 +128,6 @@ void TilePool::evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* t
     auto iterator = lru.end();
     while (iterator != lru.begin() && tiles->size() < count) {
       --iterator;
-      ++evictScanned;
       auto result = entries.find(*iterator);
       DEBUG_ASSERT(result != entries.end());
       auto isGrid = !IsTileLevelScale(iterator->rasterScale);
@@ -136,7 +135,6 @@ void TilePool::evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* t
         continue;
       }
       if (result->second.tile.use_count() > 1) {
-        ++evictHeld;
         continue;
       }
       tiles->push_back(std::move(result->second.tile));
