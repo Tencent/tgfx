@@ -37,7 +37,6 @@ struct GlassRefractionParams;
  * background content below the layer and renders it with optical distortion shaped by the
  * layer's geometry.
  */
-class GlassHeightFieldCache;
 
 class GlassStyle : public LayerStyle {
  public:
@@ -183,7 +182,7 @@ class GlassStyle : public LayerStyle {
   }
 
   // The captured renderer maps a 100 percent dispersion setting to a 0.2 spectral fraction; the
-  // 8-tap loop applies this fraction to the displacement.
+  // dispersion loop applies this fraction to the displacement.
   float getDispersionFactor() const {
     return std::clamp(_dispersion / 100.0f, 0.0f, 1.0f) * 0.2f;
   }
