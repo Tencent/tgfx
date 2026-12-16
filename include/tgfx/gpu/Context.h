@@ -182,26 +182,21 @@ class Context {
    * Submits a Recording with an optional completion callback. An empty callback behaves the same
    * as the overload without a callback.
    *
-   * A nonempty callback is invoked exactly once for the target batch: when the backend has
-   * finished tracking its submitted work, when the batch could not be submitted, or when the
-   * notification is abandoned (for example, the Device is destroyed or the GPU context is lost).
-   * The callback carries no execution status; use the return value to check whether the target
-   * batch was submitted, and rely on backend logging or context-lost state for execution errors.
-   * Receiving the callback does not guarantee that the GPU has finished executing the batch or
-   * that its resources are safe to reuse. Abandoning the notification does not cancel GPU work or
-   * change how the backend retains its resources. The callback does not report on earlier batches.
+   * A nonempty callback is invoked exactly once for the target batch, either when tracking of its
+   * submitted work ends or when the batch is dropped or its notification is abandoned. The
+   * callback carries no execution result; use the return value to check whether the target batch
+   * was submitted, and rely on backend logging or context-lost state for execution errors. It
+   * does not guarantee that the GPU has finished executing the batch or that its resources are
+   * safe to reuse. Abandoning the notification does not cancel GPU work or change how resources
+   * are retained. The callback does not report on earlier batches.
    *
-   * Metal normally notifies on a completion thread, Vulkan and D3D12 on a worker thread, and
-   * WebGPU through the browser event loop. OpenGL and WebGL normally notify when the context
-   * thread submits, waits, or calls checkAsyncWorkCompletion(). WebGL needs the browser event
-   * loop to make fence progress. A callback may run before submit() returns, or on the thread
-   * that detects context loss or destroys the device. A terminated browser runtime cannot
-   * deliver callbacks.
-   *
-   * Do not access this Context, lock or destroy its Device, or wait for GPU work on the same queue
-   * from the callback. Dispatch work that needs the Context to the thread that locks it. Do not
-   * read the semaphore output until submit() returns. The callback does not change semaphore
-   * ownership, and the semaphore may not be signaled if execution fails.
+   * The callback may run before submit() returns or on another thread, including when the Device
+   * is destroyed or the GPU context is lost. Do not access this Context, lock or destroy its
+   * Device, or wait for GPU work on the same queue from the callback. Dispatch work that needs
+   * the Context to the thread that locks it. Do not read the semaphore output until submit()
+   * returns. The callback does not change semaphore ownership, and the semaphore may not be
+   * signaled if execution fails. On OpenGL and WebGL, call checkAsyncWorkCompletion() from the
+   * context thread if no further submissions or waits occur.
    *
    * @param recording The target recording, which also submits earlier pending batches in order.
    * @param syncCpu Whether to wait for submitted work to complete before returning.
@@ -213,11 +208,8 @@ class Context {
               std::function<void()> callback);
 
   /**
-   * Polls asynchronous work completion and invokes pending Recording callbacks on the calling
-   * thread. Backends that deliver callbacks independently ignore this call. OpenGL and WebGL
-   * deliver callbacks submitted with Context::submit() when the context posts more work, waits
-   * for completion, or calls this method; call it from the thread that owns the context when no
-   * more submissions are pending.
+   * Delivers pending Recording completion callbacks on the calling thread. Call from the thread
+   * that owns the Context when no further submissions or waits are pending.
    */
   void checkAsyncWorkCompletion();
 

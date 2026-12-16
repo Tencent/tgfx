@@ -55,10 +55,10 @@ class VulkanDevice : public Device {
                                                 void* queue, uint32_t queueFamilyIndex);
 
   /**
-   * Waits for GPU work to finish before releasing resources and retries if completion cannot be
-   * confirmed. Destruction may block indefinitely if the driver continues to fail. Unlock the
-   * Context and release associated windows, surfaces, recordings, and unsubmitted command buffers
-   * and encoders before releasing the last reference to this device.
+   * Waits for GPU work before releasing resources and may block indefinitely if the GPU cannot
+   * confirm completion. Unlock the Context and release associated windows, surfaces, recordings,
+   * and unsubmitted command buffers and encoders before releasing the last reference to this
+   * device.
    */
   ~VulkanDevice() override;
 
