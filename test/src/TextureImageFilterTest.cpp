@@ -1160,7 +1160,7 @@ TGFX_TEST(TextureImageFilterTest, DirectSampledSourceWindowIsTightAndConservativ
       SCOPED_TRACE(preserveInputAlpha);
       auto params = MakeTextureGrainParams(4.0f, 4.0f, 4.0f, Point::Make(centerX, centerY), 0,
                                            512.0f, preserveInputAlpha);
-      auto filter = std::make_shared<TextureImageFilter>(params);
+      auto filter = std::make_shared<TextureImageFilterTestPeer>(params);
       FilterEvaluationContext evaluation = {};
       FPArgs args(context, 0, drawRect, 1.0f);
       args.filterContext = &evaluation;
