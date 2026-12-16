@@ -179,37 +179,23 @@ class Context {
               BackendSemaphore* signalSemaphore = nullptr);
 
   /**
-   * Submits a Recording with an optional completion callback. An empty callback behaves the same
-   * as the overload without a callback.
+   * Submits a Recording with an optional callback invoked once for the target batch when
+   * completion is reported or the batch is dropped or abandoned. It may run before this call
+   * returns or on another thread without guaranteeing GPU completion or resource reuse, and
+   * must not access this Context, lock or destroy its Device, or wait on the same queue.
+   * On OpenGL and WebGL, call checkAsyncWorkCompletion() from the context thread when idle.
    *
-   * A nonempty callback is invoked exactly once for the target batch, either when tracking of its
-   * submitted work ends or when the batch is dropped or its notification is abandoned. The
-   * callback carries no execution result; use the return value to check whether the target batch
-   * was submitted, and rely on backend logging or context-lost state for execution errors. It
-   * does not guarantee that the GPU has finished executing the batch or that its resources are
-   * safe to reuse. Abandoning the notification does not cancel GPU work or change how resources
-   * are retained. The callback does not report on earlier batches.
-   *
-   * The callback may run before submit() returns or on another thread, including when the Device
-   * is destroyed or the GPU context is lost. Do not access this Context, lock or destroy its
-   * Device, or wait for GPU work on the same queue from the callback. Dispatch work that needs
-   * the Context to the thread that locks it. Do not read the semaphore output until submit()
-   * returns. The callback does not change semaphore ownership, and the semaphore may not be
-   * signaled if execution fails. On OpenGL and WebGL, call checkAsyncWorkCompletion() from the
-   * context thread if no further submissions or waits occur.
-   *
-   * @param recording The target recording, which also submits earlier pending batches in order.
+   * @param recording The recording to submit; earlier pending batches are submitted first.
    * @param syncCpu Whether to wait for submitted work to complete before returning.
    * @param signalSemaphore Optional output for a semaphore signaled after the target batch.
-   * @param callback Optional callback invoked once when tracking of the target batch ends.
+   * @param callback Optional callback; empty behaves as if omitted.
    * @return True if the target batch was submitted.
    */
   bool submit(std::unique_ptr<Recording> recording, bool syncCpu, BackendSemaphore* signalSemaphore,
               std::function<void()> callback);
 
   /**
-   * Delivers pending Recording completion callbacks on the calling thread. Call from the thread
-   * that owns the Context when no further submissions or waits are pending.
+   * Delivers pending Recording callbacks on the calling thread when the context is idle.
    */
   void checkAsyncWorkCompletion();
 
