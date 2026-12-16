@@ -1,20 +1,21 @@
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  license is distributed on an "AS IS" basis, without warranties or conditions of any kind,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
 #include <memory>
@@ -25,13 +26,30 @@
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/ir/StageDeclarations.h"
-#include "gpu/printers/BodyPlanner.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+namespace {
+
+// Stores a black color, so a program whose subject is the interface has a complete fragment stage.
+void StoreBlack(ProgramIRBuilder* builder) {
+  const auto zero = builder->CreateConstant(0.0f);
+  builder->StoreColorOutput(builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+}
+
+// Replaces the first operand of the last node, the way a hand-built program would carry a dangling
+// id. The tests compile without access control, so the builder's own table can be reached.
+void CorruptLastOperand(ProgramIRBuilder* builder, ShaderStage stage, ValueID operand) {
+  auto& list = stage == ShaderStage::Vertex ? builder->ir.vertex : builder->ir.fragment;
+  const auto& node = list.nodes.back();
+  list.operandPool[node.operandOffset] = operand;
+}
+
+}  // namespace
 
 TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
   InterfaceIR interface = {};
@@ -48,9 +66,11 @@ TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
 TEST(ProgramIRValidationTest, AcceptsProductionExpressionShapes) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
-  const auto vector2 = builder.CreateValue(SLType::Float2, Precision::High, IRValueKind::Local);
-  const auto vector3 = builder.CreateValue(SLType::Float3, Precision::High, IRValueKind::Local);
-  const auto matrix = builder.CreateValue(SLType::Float3x3, Precision::High, IRValueKind::Local);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto vector2 = builder.CreateConstruct(SLType::Float2, {zero, one});
+  const auto vector3 = builder.CreateConstruct(SLType::Float3, {zero, one, one});
+  const auto matrix =
+      builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
   const auto integer0 = builder.CreateIntConstant(0);
   const auto integer1 = builder.CreateIntConstant(1);
   builder.CreateBinary(IRBinaryOp::Mul, matrix, vector3);
@@ -59,27 +79,19 @@ TEST(ProgramIRValidationTest, AcceptsProductionExpressionShapes) {
   builder.CreateBinary(IRBinaryOp::Add, integer0, integer1);
   builder.CreateBinary(IRBinaryOp::Min, vector3, vector3);
   builder.CreateConstruct(SLType::Float4, {vector3, one});
-  builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
   builder.CreateSwizzle(vector3, "xy");
   builder.CreateConvert(integer0, SLType::Float);
+  StoreBlack(&builder);
 
   std::string error;
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
 TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
-  const auto makeOutput = [](ProgramIRBuilder* builder) {
-    const auto zero = builder->CreateConstant(0.0f);
-    const auto output =
-        builder->CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-    builder->MarkStageRole(output, IRStageRole::FragmentOutput);
-    builder->StoreOutput(output,
-                         builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-  };
   {
     ProgramIRBuilder builder = {};
     builder.AddAttribute({"matrix", SLType::Float3x3, Precision::High, 0});
-    makeOutput(&builder);
+    StoreBlack(&builder);
     std::string error = {};
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
     EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
@@ -87,7 +99,7 @@ TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
   {
     ProgramIRBuilder builder = {};
     builder.AddVarying({"matrix", SLType::Float3x3, Precision::High, 0, false});
-    makeOutput(&builder);
+    StoreBlack(&builder);
     std::string error = {};
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
     EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
@@ -95,7 +107,7 @@ TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
   {
     ProgramIRBuilder builder = {};
     builder.AddVarying({"index", SLType::Int, Precision::High, 0, false});
-    makeOutput(&builder);
+    StoreBlack(&builder);
     std::string error = {};
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
     EXPECT_NE(error.find("must be flat"), std::string::npos) << error;
@@ -103,7 +115,7 @@ TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
   {
     ProgramIRBuilder builder = {};
     builder.AddUniform({"matrix", SLType::Float2x2, Precision::High, ShaderStage::Fragment, 1});
-    makeOutput(&builder);
+    StoreBlack(&builder);
     std::string error = {};
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
     EXPECT_NE(error.find("std140 layout differs"), std::string::npos) << error;
@@ -113,12 +125,12 @@ TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
 TEST(ProgramIRValidationTest, RejectsValueTypesTheBackendsDoNotAllLower) {
   for (const auto type : {SLType::Half2, SLType::Int2, SLType::Int3, SLType::Int4}) {
     ProgramIRBuilder builder = {};
-    builder.CreateValue(type, Precision::High, IRValueKind::Local, "unsupported");
-    const auto zero = builder.CreateConstant(0.0f);
-    const auto output =
-        builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-    builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-    builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+    const auto source =
+        type == SLType::Half2 ? builder.CreateConstant(0.0f) : builder.CreateIntConstant(0);
+    const auto width = SLTypeComponentCount(type);
+    builder.CreateConstruct(type, std::vector<ValueID>(width, source));
+    ASSERT_FALSE(builder.Failed()) << builder.Failure();
+    StoreBlack(&builder);
     std::string error = {};
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type);
     EXPECT_NE(error.find("backends do not all lower"), std::string::npos) << error;
@@ -135,10 +147,10 @@ TEST(ProgramIRValidationTest, StopsWritingAfterAFailure) {
   ASSERT_TRUE(builder.Failed());
 
   const auto valueCount = builder.IR().values.size();
-  const auto statementCount = builder.IR().fragmentStatements.size();
+  const auto nodeCount = builder.IR().fragment.nodes.size();
   EXPECT_EQ(builder.CreateConstant(2.0f), INVALID_VALUE_ID);
   EXPECT_EQ(builder.IR().values.size(), valueCount);
-  EXPECT_EQ(builder.IR().fragmentStatements.size(), statementCount);
+  EXPECT_EQ(builder.IR().fragment.nodes.size(), nodeCount);
 }
 
 TEST(ProgramIRValidationTest, DescribesEverySLType) {
@@ -177,11 +189,7 @@ TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
   EXPECT_EQ(uniforms[0].offset, 0u);
   EXPECT_EQ(uniforms[1].offset, 12u);
 
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  StoreBlack(&builder);
 
   std::string error = {};
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
@@ -201,14 +209,68 @@ TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {
   EXPECT_EQ(uniforms[0].offset, 0u);
   EXPECT_EQ(uniforms[1].offset, 16u);
 
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto output =
-      builder.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "fragmentOutput");
-  builder.MarkStageRole(output, IRStageRole::FragmentOutput);
-  builder.StoreOutput(output, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  StoreBlack(&builder);
 
   std::string error = {};
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+// Every operand of every node is checked, whatever the node's kind: a discard whose source names
+// no value is refused, the way any other dangling operand is.
+TEST(ProgramIRValidationTest, RejectsAnOperandTheProgramDoesNotCarry) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  builder.StoreColorOutput(color);
+  builder.CreateDiscard(color);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  CorruptLastOperand(&builder, ShaderStage::Fragment, 99);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("names a value the program does not carry"), std::string::npos) << error;
+}
+
+// A loop argument belongs to the loop: reading it after the loop closed names a value the body
+// cannot see.
+TEST(ProgramIRValidationTest, RejectsALoopArgumentReadAfterItsLoop) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
+  builder.AssignSlot(slot, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  ValueID argument = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(1), builder.CreateIntConstant(1),
+                                    "index");
+    argument = builder.ReadSlot(slot);
+  }
+  builder.StoreColorOutput(builder.ReadSlot(slot));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  CorruptLastOperand(&builder, ShaderStage::Fragment, argument);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("outside the block that defines it"), std::string::npos) << error;
+}
+
+// A varying the fragment stage reads and the vertex stage never stores names an input the link
+// stage has no producer for.
+TEST(ProgramIRValidationTest, RejectsAVaryingThatIsReadButNeverStored) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.StoreColorOutput(builder.CreateBinary(
+      IRBinaryOp::Mul, varying, builder.CreateConstruct(SLType::Float4, {one, one, one, one})));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("is read but no vertex node stores it"), std::string::npos) << error;
 }
 
 }  // namespace tgfx

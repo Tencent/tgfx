@@ -50,6 +50,14 @@ void ProgramIRBuilder::ReportMissing(const char* what) {
   MarkFailed(std::string("the IR emitter is missing its ") + what);
 }
 
+std::string ProgramIRBuilder::DescribeValue(ValueID id) const {
+  if (id >= ir.values.size()) {
+    return "#" + std::to_string(id);
+  }
+  const auto* name = ir.DebugNameOf(id);
+  return name == nullptr ? "#" + std::to_string(id) : "'" + *name + "'";
+}
+
 uint32_t ProgramIRBuilder::CurrentScope() const {
   return openRegions.empty() ? NO_SCOPE : openRegions.back();
 }
@@ -68,7 +76,8 @@ bool ProgramIRBuilder::CheckOperand(ValueID id, const char* what) {
   const bool stageBound = value.kind == IRValueKind::Node || value.kind == IRValueKind::Attribute ||
                           value.kind == IRValueKind::Uniform;
   if (stageBound && value.stage != currentStage) {
-    MarkFailed(std::string("the ") + what + " reads a value outside the stage that defined it");
+    MarkFailed(std::string("the ") + what + " reads the value " + DescribeValue(id) +
+               " outside the stage that defined it");
     return false;
   }
   if (value.scope == NO_SCOPE) {
@@ -79,7 +88,8 @@ bool ProgramIRBuilder::CheckOperand(ValueID id, const char* what) {
       return true;
     }
   }
-  MarkFailed(std::string("the ") + what + " reads a value outside the block that defines it");
+  MarkFailed(std::string("the ") + what + " reads the value " + DescribeValue(id) +
+             " outside the block that defines it");
   return false;
 }
 
@@ -614,6 +624,8 @@ ProgramIRBuilder::SlotID ProgramIRBuilder::CreateSlot(SLType type, std::string d
   const auto width = SLTypeComponentCount(type);
   slot.width = width == 0 ? 1 : static_cast<uint8_t>(width);
   slot.debugName = std::move(debugName);
+  const auto& list = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
+  slot.createdAt = static_cast<uint32_t>(list.nodes.size());
   slots.push_back(std::move(slot));
   return static_cast<SlotID>(slots.size() - 1);
 }
@@ -983,10 +995,12 @@ void ProgramIRBuilder::EndForLoop() {
     results.emplace_back(index, yield);
   }
   // A slot with no definition when the loop opened and one written inside it has no value when the
-  // loop runs zero times.
+  // loop runs zero times. A slot created inside the body is different: it never existed outside
+  // the loop, so it needs no value there.
   for (size_t slot = 0; slot < slots.size(); ++slot) {
-    if (loop.dirty[slot] == 0 || std::find(loop.argSlots.begin(), loop.argSlots.end(),
-                                           static_cast<SlotID>(slot)) != loop.argSlots.end()) {
+    if (loop.dirty[slot] == 0 || slots[slot].createdAt > loop.beginNode ||
+        std::find(loop.argSlots.begin(), loop.argSlots.end(), static_cast<SlotID>(slot)) !=
+            loop.argSlots.end()) {
       continue;
     }
     MarkFailed(SlotLabel(slots[slot].debugName, static_cast<SlotID>(slot)) +
@@ -1089,6 +1103,11 @@ void ProgramIRBuilder::EndIf() {
       continue;
     }
     auto& entry = slots[slot];
+    if (entry.createdAt > branch.beginNode) {
+      // The slot was created inside the branch: it lives and dies with it, so it needs no value
+      // on the path that skips the branch.
+      continue;
+    }
     const uint8_t required = static_cast<uint8_t>((1u << entry.width) - 1u);
     if (branch.savedValues[slot] == INVALID_VALUE_ID) {
       MarkFailed(

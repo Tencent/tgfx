@@ -97,6 +97,18 @@ class NamePool {
     }
   }
 
+  /// How many values asked for this hint.
+  size_t HintCount(const std::string* hint) const {
+    const auto found = hintCounts_.find(*hint);
+    return found == hintCounts_.end() ? 0 : found->second;
+  }
+
+  /// Marks a hint one value alone will keep. It is reserved before the first generated name is
+  /// handed out, so a nameless value declared earlier cannot take it.
+  void ReserveKept(const std::string& hint) {
+    kept_.insert(hint);
+  }
+
   /// The spelling of one declared value: its debug name when nothing else claims it, otherwise a
   /// generated one.
   std::string KeepOrGenerate(const std::string* hint) {
@@ -107,7 +119,7 @@ class NamePool {
     std::string candidate = {};
     do {
       candidate = "v" + std::to_string(counter_++);
-    } while (Holds(candidate));
+    } while (Holds(candidate) || kept_.count(candidate) != 0);
     taken_.insert(candidate);
     return candidate;
   }
@@ -126,6 +138,7 @@ class NamePool {
 
  private:
   std::set<std::string> taken_ = {};
+  std::set<std::string> kept_ = {};
   std::unordered_map<std::string, size_t> hintCounts_ = {};
   size_t counter_ = 0;
 };
@@ -229,6 +242,11 @@ class StagePrinter {
           break;
       }
       for (size_t k = 0; k < counted; ++k) {
+        // A loop end spells the yield of an argument only when the body changed it; an unchanged
+        // one repeats the value the loop entered with and prints nothing.
+        if (node.kind == IRNodeKind::ForEnd && ((node.aux >> k) & 1u) == 0) {
+          continue;
+        }
         if (operands[k] < uses_.size()) {
           ++uses_[operands[k]];
         }
@@ -252,6 +270,7 @@ class StagePrinter {
     }
 
     std::set<uint32_t> countedTemps = {};
+    std::vector<const std::string*> hints = {};
     for (size_t index = 0; index < stage_.nodes.size(); ++index) {
       const auto& node = stage_.nodes[index];
       const auto result = resultOf_[index];
@@ -266,6 +285,7 @@ class StagePrinter {
       if (IsRegionValue(node.kind)) {
         if (countedTemps.insert(node.temp).second) {
           pool_.CountHint(HintOf(result));
+          hints.push_back(HintOf(result));
         }
         continue;
       }
@@ -279,6 +299,14 @@ class StagePrinter {
       declared_[result] = declare ? 1 : 0;
       if (declare) {
         pool_.CountHint(HintOf(result));
+        hints.push_back(HintOf(result));
+      }
+    }
+    // Every name exactly one declared value asks for is reserved before the walk begins, so a
+    // generated name never takes it.
+    for (const auto* hint : hints) {
+      if (hint != nullptr && !hint->empty() && pool_.HintCount(hint) == 1) {
+        pool_.ReserveKept(*hint);
       }
     }
   }

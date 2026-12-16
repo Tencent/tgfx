@@ -346,6 +346,9 @@ class ProgramIRBuilder {
     uint8_t width = 1;
     SlotState state = {};
     std::string debugName = {};
+    /// The stage's node count when the slot was created. A slot created inside a branch or a loop
+    /// lives and dies with that body, so it needs no value on the path that skips it.
+    uint32_t createdAt = 0;
   };
 
   /// One open branch: the node that opens it, the slot states it entered with, the value each slot
@@ -399,6 +402,9 @@ class ProgramIRBuilder {
   /// The single value a slot state spells: the one value every component shares, or a construct of
   /// the components that differ.
   ValueID ValueOf(const SlotState& state, SLType type, uint8_t width);
+
+  /// The value's debug name in quotes, or its id when it carries none: the subject of an error.
+  std::string DescribeValue(ValueID id) const;
 
   /// The innermost open block as the index of the node that opens it, or NO_SCOPE.
   uint32_t CurrentScope() const;
