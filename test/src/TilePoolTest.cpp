@@ -1406,6 +1406,35 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
                       EXPECT_EQ(CountTilesAtScale(filledPool, filledScale), 16u));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, StarvedBaseTasksStillAdvance) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(1.0f);
+  displayList->render(surface.get());
+
+  // A budget below the measured base cost drops base tasks every frame. Moving the viewport keeps
+  // Pass1 selecting them, so they must eventually be forced instead of spinning forever.
+  displayList->setTileTimeBudget(1e-9f);
+  displayList->setZoomScale(0.7f);
+  for (int i = 0; i < 10; i++) {
+    displayList->setContentOffset(-static_cast<float>(i), 0);
+    displayList->render(surface.get());
+  }
+  TGFX_PRIVATE_ACCESS(auto zoom = displayList->zoomScale();
+                      auto level = GetTileLevel(zoom) + displayList->fallbackLevelCount() - 1;
+                      auto pool = displayList->tilePool.get();
+                      EXPECT_GT(CountDrawnTilesAtScale(pool, GetTileRasterScale(level)), 0u));
+}
+
 TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
   ContextScope scope;
   auto context = scope.getContext();

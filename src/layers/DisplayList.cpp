@@ -1285,6 +1285,8 @@ std::vector<Rect> DisplayList::drawTileTasks(
   };
   int otherPicked = 0;
   int otherDrawn = 0;
+  int basePicked = 0;
+  int baseDrawn = 0;
   bool forced = false;
   // A base tile that does not fit means the frame cannot afford more optional work: the tiles after
   // it, including the finer levels refining the cells it would have covered, are dropped as if the
@@ -1297,6 +1299,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
     if (task.optional()) {
       bool drop = false;
       if (task.isBase()) {
+        basePicked++;
         if (spent) {
           drop = true;
         } else {
@@ -1304,7 +1307,13 @@ std::vector<Rect> DisplayList::drawTileTasks(
             footprints = footprintCountFor(task);
           }
           drop = !baseFits(task.treeLevel(), footprints);
-          spent = drop;
+          if (drop && starving && !forced) {
+            forced = true;
+            drop = false;
+            spent = true;
+          } else {
+            spent = drop;
+          }
         }
       } else {
         otherPicked++;
@@ -1320,7 +1329,9 @@ std::vector<Rect> DisplayList::drawTileTasks(
         droppedTasks->push_back(task);
         continue;
       }
-      if (!task.isBase()) {
+      if (task.isBase()) {
+        baseDrawn++;
+      } else {
         otherDrawn++;
       }
     }
@@ -1388,7 +1399,9 @@ std::vector<Rect> DisplayList::drawTileTasks(
     }
   }
   if (budgetEnabled) {
-    budgetStarveFrames = otherPicked > 0 && otherDrawn == 0 ? budgetStarveFrames + 1 : 0;
+    auto picked = basePicked + otherPicked;
+    auto drawn = baseDrawn + otherDrawn;
+    budgetStarveFrames = picked > 0 && drawn == 0 ? budgetStarveFrames + 1 : 0;
   } else {
     budgetStarveFrames = 0;
   }
@@ -1544,34 +1557,35 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     }
   }
   // A tile still waiting for its first rasterization is not returned by the query above, so a dirty
-  // region over it has to promote the full redraw to mandatory explicitly.
-  for (auto& dirtyRect : dirtyRects) {
-    auto range = GetTileRange(dirtyRect, _tileSize);
-    for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
-      for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
-        auto tile = tilePool->find({tileX, tileY, zoomScale});
-        if (tile == nullptr || tile->drawn) {
-          continue;
-        }
-        if (!Rect::Intersects(tile->getTileRect(_tileSize), viewportRect)) {
-          continue;
-        }
-        auto queued = false;
-        for (auto& task : *tileTasks) {
-          if (task.coversTiles() && task.rasterScale() == zoomScale &&
-              task.getTiles().size() == 1 && task.getTiles().front() == tile) {
-            queued = true;
-            break;
-          }
-        }
-        if (queued) {
-          continue;
-        }
-        tile->rasterized = true;
-        DrawTask task(tile, _tileSize, zoomScale);
-        tileTasks->push_back(std::move(task));
+  // region over it has to promote the full redraw to mandatory explicitly. Walking the pool's keys
+  // instead of the cells of each dirty rect keeps a huge dirty region from turning into millions of
+  // lookups when only a few tiles exist.
+  for (auto& key : tilePool->keys()) {
+    if (key.rasterScale != zoomScale) {
+      continue;
+    }
+    auto tile = tilePool->find(key);
+    if (tile == nullptr || tile->drawn) {
+      continue;
+    }
+    auto tileRect = tile->getTileRect(_tileSize);
+    if (!Rect::Intersects(tileRect, viewportRect) || !IntersectsAnyRect(tileRect, dirtyRects)) {
+      continue;
+    }
+    auto queued = false;
+    for (auto& task : *tileTasks) {
+      if (task.coversTiles() && task.rasterScale() == zoomScale && task.getTiles().size() == 1 &&
+          task.getTiles().front() == tile) {
+        queued = true;
+        break;
       }
     }
+    if (queued) {
+      continue;
+    }
+    tile->rasterized = true;
+    DrawTask task(tile, _tileSize, zoomScale);
+    tileTasks->push_back(std::move(task));
   }
   if (tilePool->size() == 0) {
     return;
