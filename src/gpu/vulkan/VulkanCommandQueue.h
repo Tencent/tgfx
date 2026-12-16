@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <unordered_set>
 #include <vector>
@@ -83,7 +84,7 @@ class VulkanCommandQueue : public CommandQueue {
 
  private:
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCallback callback) override;
+                                    std::function<void()> callback) override;
 
   VkCommandBuffer beginCommands(VkCommandPool pool);
   VkCommandBuffer recordUploads(VkCommandPool pool);

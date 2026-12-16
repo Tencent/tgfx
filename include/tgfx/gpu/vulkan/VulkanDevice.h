@@ -40,8 +40,9 @@ class VulkanDevice : public Device {
   /**
    * Creates a VulkanDevice that wraps externally created Vulkan handles. This enables interop
    * scenarios where the host application (e.g., XR runtimes, game engines) owns the Vulkan context.
-   * The caller retains ownership of all passed handles. Keep them alive until close() succeeds or
-   * the returned VulkanDevice has been destroyed. tgfx does not destroy the borrowed handles.
+   * The caller retains ownership of all passed handles and must keep them alive until the
+   * returned VulkanDevice has been destroyed. Synchronize host access to the native device's
+   * queues during destruction. tgfx does not destroy the borrowed handles.
    * Returns nullptr if the handles are invalid or required extensions are not available.
    *
    * @param instance         A valid VkInstance (cast to void*).
@@ -54,20 +55,11 @@ class VulkanDevice : public Device {
                                                 void* queue, uint32_t queueFamilyIndex);
 
   /**
-   * Stops accepting work and attempts to release GPU resources. Call without a locked Context,
-   * after releasing windows, surfaces, recordings, and any unsubmitted command buffers and
-   * encoders associated with this device. If the native device is borrowed, synchronize host
-   * access to its queues during this call.
-   *
-   * Once close begins, lockContext() returns nullptr, even if close must be retried. If the GPU
-   * cannot confirm that its work has ended, in-flight resources are retained. Keep the wrapper and
-   * borrowed native handles alive and retry. Without a successful close, destruction waits until
-   * it can safely release those resources and may block indefinitely.
-   *
-   * @return True if GPU resources have been released, including on repeated calls after success.
+   * Waits for GPU work to finish before releasing resources and retries if completion cannot be
+   * confirmed. Destruction may block indefinitely if the driver continues to fail. Unlock the
+   * Context and release associated windows, surfaces, recordings, and unsubmitted command buffers
+   * and encoders before releasing the last reference to this device.
    */
-  bool close();
-
   ~VulkanDevice() override;
 
  private:

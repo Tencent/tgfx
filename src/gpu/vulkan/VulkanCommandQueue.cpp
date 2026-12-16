@@ -240,7 +240,7 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
 }
 
 CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
-    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCallback callback) {
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
   CompletionCallback completion(std::move(callback));
   if (commandBuffer == nullptr) {
     return discardSubmission({});

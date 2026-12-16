@@ -84,7 +84,7 @@ CommandQueue::SubmitResult WebGPUCommandQueue::submit(
 }
 
 CommandQueue::SubmitResult WebGPUCommandQueue::submitWithCompletion(
-    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCallback callback) {
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
   CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
     return SubmitResult::Failed;

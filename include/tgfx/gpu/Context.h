@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/Device.h"
@@ -209,7 +210,7 @@ class Context {
    * @return True if the target batch was submitted.
    */
   bool submit(std::unique_ptr<Recording> recording, bool syncCpu, BackendSemaphore* signalSemaphore,
-              RecordingCallback callback);
+              std::function<void()> callback);
 
   /**
    * Polls asynchronous work completion and invokes pending Recording callbacks on the calling
@@ -256,7 +257,7 @@ class Context {
  private:
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
   bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore,
-                       RecordingCallback callback = {});
+                       std::function<void()> callback = {});
 
   Device* _device = nullptr;
   GPU* _gpu = nullptr;

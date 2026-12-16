@@ -140,7 +140,7 @@ CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuff
 }
 
 CommandQueue::SubmitResult MetalCommandQueue::submitWithCompletion(
-    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCallback callback) {
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
   CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
     discardSubmission();

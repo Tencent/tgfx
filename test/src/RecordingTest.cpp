@@ -196,7 +196,7 @@ TGFX_TEST(RecordingTest, EmptyRecordingNotifiesCompletion) {
   auto recording = context->flush();
   ASSERT_TRUE(recording == nullptr);
   auto calls = std::make_shared<std::atomic<int>>(0);
-  RecordingCallback completion = CountRecordingCompletions{calls};
+  std::function<void()> completion = CountRecordingCompletions{calls};
   BackendSemaphore signal = {};
   EXPECT_FALSE(context->submit(std::move(recording), false, &signal, completion));
   EXPECT_FALSE(signal.isInitialized());

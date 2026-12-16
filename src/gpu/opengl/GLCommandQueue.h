@@ -19,6 +19,7 @@
 #pragma once
 
 #include <deque>
+#include <functional>
 #include <mutex>
 #include "gpu/CompletionCallback.h"
 #include "tgfx/gpu/CommandQueue.h"
@@ -55,7 +56,7 @@ class GLCommandQueue : public CommandQueue {
 
  private:
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCallback callback) override;
+                                    std::function<void()> callback) override;
   void pollCompletion() override;
   std::shared_ptr<GLSemaphore> makeFence();
   void pollCompletions();

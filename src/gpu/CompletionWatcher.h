@@ -26,7 +26,6 @@
 #include <thread>
 #include <utility>
 #include "gpu/CompletionCallback.h"
-#include "tgfx/gpu/Recording.h"
 
 namespace tgfx {
 
@@ -56,7 +55,7 @@ class CompletionWatcher {
    * Queues a completion to be delivered once its wait function returns. Starts the worker on the
    * first call. If the watcher is already stopping, the callback is invoked on the calling thread.
    */
-  void enqueue(WaitFunction wait, RecordingCallback callback) {
+  void enqueue(WaitFunction wait, std::function<void()> callback) {
     CompletionCallback completion(std::move(callback));
     if (!completion) {
       return;

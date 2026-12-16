@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -279,16 +280,89 @@ TGFX_TEST(VulkanPresentationStateTest, RejectedSubmissionNotifiesCallbackOnce) {
   EXPECT_EQ(calls->load(), 1);
 }
 
-static VKAPI_ATTR VkResult VKAPI_CALL RejectCloseFenceWait(VkDevice, uint32_t, const VkFence*,
-                                                           VkBool32, uint64_t timeout) {
-  return timeout == UINT64_MAX ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_TIMEOUT;
-}
+namespace {
+struct VulkanShutdownHooks {
+  VulkanShutdownHooks(VulkanGPU* gpu, const std::atomic<int>& calls)
+      : gpu(gpu), device(gpu->device()), calls(calls) {
+    Current = this;
+    vkWaitForFences = WaitForFences;
+    vkDeviceWaitIdle = WaitIdle;
+    vkDestroyFence = DestroyFence;
+  }
 
-static VKAPI_ATTR VkResult VKAPI_CALL RejectCloseDeviceWait(VkDevice) {
-  return VK_ERROR_OUT_OF_HOST_MEMORY;
-}
+  ~VulkanShutdownHooks() {
+    vkDestroyFence = destroyFence;
+    vkDeviceWaitIdle = waitIdle;
+    vkWaitForFences = waitForFences;
+    Current = nullptr;
+  }
 
-TGFX_TEST(VulkanPresentationStateTest, CloseRetainsInflightWorkUntilRetrySucceeds) {
+  static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device, uint32_t count,
+                                                      const VkFence* fences, VkBool32 waitAll,
+                                                      uint64_t timeout) {
+    auto hooks = Current;
+    if (device != hooks->device) {
+      return hooks->waitForFences(device, count, fences, waitAll, timeout);
+    }
+    if (timeout != UINT64_MAX) {
+      return VK_TIMEOUT;
+    }
+    if (count != 1 || fences[0] != hooks->fence) {
+      return hooks->waitForFences(device, count, fences, waitAll, timeout);
+    }
+    if (++hooks->fenceWaits == 1) {
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    const auto& inflight = hooks->gpu->inflightSubmissions;
+    const auto& pool = hooks->gpu->fencePool;
+    hooks->retainedOnRetry = inflight.size() == 1 && inflight.front().fence == hooks->fence &&
+                             inflight.front().fenceLease != nullptr &&
+                             std::find(pool.begin(), pool.end(), hooks->fence) == pool.end();
+    hooks->callsOnRetry = hooks->calls.load();
+    auto result = hooks->waitForFences(device, count, fences, waitAll, timeout);
+    hooks->waitSucceeded = result == VK_SUCCESS;
+    return result;
+  }
+
+  static VKAPI_ATTR VkResult VKAPI_CALL WaitIdle(VkDevice device) {
+    auto hooks = Current;
+    if (device == hooks->device && ++hooks->idleWaits == 1) {
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    return hooks->waitIdle(device);
+  }
+
+  static VKAPI_ATTR void VKAPI_CALL DestroyFence(VkDevice device, VkFence fence,
+                                                 const VkAllocationCallbacks* allocator) {
+    auto hooks = Current;
+    if (device == hooks->device && fence == hooks->fence) {
+      ++hooks->fenceDestroys;
+      hooks->destroyedBeforeWait |= !hooks->waitSucceeded;
+    }
+    hooks->destroyFence(device, fence, allocator);
+  }
+
+  VulkanGPU* gpu;
+  VkDevice device;
+  const std::atomic<int>& calls;
+  VkFence fence = VK_NULL_HANDLE;
+  int fenceWaits = 0;
+  int idleWaits = 0;
+  int callsOnRetry = 0;
+  int fenceDestroys = 0;
+  bool retainedOnRetry = false;
+  bool waitSucceeded = false;
+  bool destroyedBeforeWait = false;
+
+ private:
+  static inline VulkanShutdownHooks* Current = nullptr;
+  PFN_vkWaitForFences waitForFences = vkWaitForFences;
+  PFN_vkDeviceWaitIdle waitIdle = vkDeviceWaitIdle;
+  PFN_vkDestroyFence destroyFence = vkDestroyFence;
+};
+}  // namespace
+
+TGFX_TEST(VulkanPresentationStateTest, DestructionRetainsInflightWorkUntilRetrySucceeds) {
   auto device = VulkanDevice::Make();
   if (device == nullptr) {
     GTEST_SKIP() << "Vulkan backend not available";
@@ -304,35 +378,26 @@ TGFX_TEST(VulkanPresentationStateTest, CloseRetainsInflightWorkUntilRetrySucceed
   surface->getCanvas()->clear(Color::Red());
   auto recording = context->flush();
   auto calls = std::make_shared<std::atomic<int>>(0);
-  auto waitFences = std::exchange(vkWaitForFences, RejectCloseFenceWait);
+  VulkanShutdownHooks hooks(gpu, *calls);
   auto submitted =
       context->submit(std::move(recording), false, nullptr, CountVulkanRecordingCallbacks{calls});
+  EXPECT_EQ(gpu->inflightSubmissions.size(), 1u);
+  if (gpu->inflightSubmissions.size() == 1) {
+    hooks.fence = gpu->inflightSubmissions.front().fence;
+  }
   surface.reset();
   device->unlock();
-
-  auto waitIdle = std::exchange(vkDeviceWaitIdle, RejectCloseDeviceWait);
-  auto closed = device->close();
-  vkDeviceWaitIdle = waitIdle;
-  vkWaitForFences = waitFences;
+  device.reset();
 
   EXPECT_TRUE(submitted);
-  ASSERT_FALSE(closed);
-  EXPECT_EQ(calls->load(), 1);
-  EXPECT_NE(gpu->device(), VK_NULL_HANDLE);
-  ASSERT_EQ(gpu->inflightSubmissions.size(), 1u);
-  const auto& active = gpu->inflightSubmissions.front();
-  ASSERT_NE(active.fenceLease, nullptr);
-  EXPECT_EQ(active.fenceLease->fence, active.fence);
-  for (auto fence : gpu->fencePool) {
-    EXPECT_NE(fence, active.fence);
-  }
-  auto reopened = device->lockContext();
-  EXPECT_EQ(reopened, nullptr);
-  if (reopened != nullptr) {
-    device->unlock();
-  }
-  EXPECT_TRUE(device->close());
-  EXPECT_TRUE(device->close());
+  EXPECT_NE(hooks.fence, VK_NULL_HANDLE);
+  EXPECT_EQ(hooks.fenceWaits, 2);
+  EXPECT_EQ(hooks.idleWaits, 1);
+  EXPECT_TRUE(hooks.retainedOnRetry);
+  EXPECT_TRUE(hooks.waitSucceeded);
+  EXPECT_FALSE(hooks.destroyedBeforeWait);
+  EXPECT_EQ(hooks.fenceDestroys, 1);
+  EXPECT_EQ(hooks.callsOnRetry, 1);
   EXPECT_EQ(calls->load(), 1);
 }
 #endif

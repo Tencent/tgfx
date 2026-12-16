@@ -19,19 +19,13 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace tgfx {
 
 class Window;
-
-/**
- * Receives the completion notification for a submitted Recording. See Context::submit() for
- * invocation, threading, and lifetime requirements.
- */
-using RecordingCallback = std::function<void()>;
 
 /**
  * Recording represents a snapshot of rendering commands that have been flushed from a Context but

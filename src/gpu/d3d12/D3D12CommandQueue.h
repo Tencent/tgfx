@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <vector>
 #include "D3D12GPU.h"
@@ -72,7 +73,7 @@ class D3D12CommandQueue : public CommandQueue {
 
  private:
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCallback callback) override;
+                                    std::function<void()> callback) override;
 
   SubmitResult submitRequest(D3D12GPU::SubmitRequest request);
 

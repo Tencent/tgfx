@@ -19,12 +19,12 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <utility>
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
-#include "tgfx/gpu/Recording.h"
 #include "tgfx/gpu/Semaphore.h"
 #include "tgfx/gpu/Texture.h"
 
@@ -123,7 +123,7 @@ class CommandQueue {
 
  private:
   virtual SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                            RecordingCallback callback) {
+                                            std::function<void()> callback) {
     auto result = submit(std::move(commandBuffer));
     if (callback) {
       callback();

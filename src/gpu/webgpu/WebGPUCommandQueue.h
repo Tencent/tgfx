@@ -19,6 +19,7 @@
 #pragma once
 
 #include <webgpu/webgpu.h>
+#include <functional>
 #include <memory>
 #include "tgfx/gpu/CommandQueue.h"
 
@@ -55,7 +56,7 @@ class WebGPUCommandQueue : public CommandQueue {
 
  private:
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
-                                    RecordingCallback callback) override;
+                                    std::function<void()> callback) override;
 
   std::shared_ptr<WebGPUCompletionRegistry> completions;
   WebGPUGPU* _gpu = nullptr;

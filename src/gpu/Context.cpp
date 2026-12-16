@@ -122,12 +122,12 @@ bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
 }
 
 bool Context::submit(std::unique_ptr<Recording> recording, bool syncCpu,
-                     BackendSemaphore* signalSemaphore, RecordingCallback callback) {
+                     BackendSemaphore* signalSemaphore, std::function<void()> callback) {
   return submitRecording(recording.get(), syncCpu, signalSemaphore, std::move(callback));
 }
 
 bool Context::submitRecording(const Recording* recording, bool syncCpu,
-                              BackendSemaphore* signalSemaphore, RecordingCallback callback) {
+                              BackendSemaphore* signalSemaphore, std::function<void()> callback) {
   ASSERT_OWNER_THREAD;
   if (signalSemaphore != nullptr) {
     *signalSemaphore = {};

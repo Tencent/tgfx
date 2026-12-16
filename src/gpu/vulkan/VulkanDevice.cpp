@@ -49,25 +49,15 @@ std::shared_ptr<VulkanDevice> VulkanDevice::MakeFrom(void* instance, void* physi
 VulkanDevice::VulkanDevice(std::unique_ptr<VulkanGPU> gpu) : Device(std::move(gpu)) {
 }
 
-bool VulkanDevice::close() {
-  std::lock_guard<std::mutex> lock(locker);
-  _contextLost = true;
-  if (_gpu == nullptr) {
-    return true;
-  }
-  delete context;
-  context = nullptr;
-  auto gpu = static_cast<VulkanGPU*>(_gpu);
-  if (!gpu->releaseAll()) {
-    return false;
-  }
-  delete gpu;
-  _gpu = nullptr;
-  return true;
-}
-
 VulkanDevice::~VulkanDevice() {
-  while (!close()) {
+  {
+    std::lock_guard<std::mutex> lock(locker);
+    _contextLost = true;
+    delete context;
+    context = nullptr;
+  }
+  auto gpu = static_cast<VulkanGPU*>(_gpu);
+  while (!gpu->releaseAll()) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
 }

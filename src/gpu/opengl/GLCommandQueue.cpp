@@ -79,7 +79,7 @@ CommandQueue::SubmitResult GLCommandQueue::submit(std::shared_ptr<CommandBuffer>
 }
 
 CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
-    std::shared_ptr<CommandBuffer> commandBuffer, RecordingCallback callback) {
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
   CompletionCallback completion(std::move(callback));
   pollCompletions();
   gpu->processUnreferencedResources();

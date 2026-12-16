@@ -18,20 +18,20 @@
 
 #pragma once
 
+#include <functional>
 #include <utility>
-#include "tgfx/gpu/Recording.h"
 
 namespace tgfx {
 
 /**
- * Owns a RecordingCallback and guarantees that it is invoked exactly once. The callback runs when
- * invoke() is called or, if the guard is destroyed first, when it is destroyed.
+ * Owns a completion callback and guarantees that it is invoked exactly once. The callback runs
+ * when invoke() is called or, if the guard is destroyed first, when it is destroyed.
  */
 class CompletionCallback {
  public:
   CompletionCallback() = default;
 
-  explicit CompletionCallback(RecordingCallback callback) : callback(std::move(callback)) {
+  explicit CompletionCallback(std::function<void()> callback) : callback(std::move(callback)) {
   }
 
   CompletionCallback(CompletionCallback&& other) noexcept : callback(std::move(other.callback)) {
@@ -62,7 +62,7 @@ class CompletionCallback {
     }
   }
 
-  RecordingCallback release() {
+  std::function<void()> release() {
     auto current = std::move(callback);
     callback = nullptr;
     return current;
@@ -73,7 +73,7 @@ class CompletionCallback {
   }
 
  private:
-  RecordingCallback callback = nullptr;
+  std::function<void()> callback = nullptr;
 };
 
 }  // namespace tgfx
