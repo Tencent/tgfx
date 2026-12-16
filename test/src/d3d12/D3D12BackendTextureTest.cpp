@@ -18,8 +18,10 @@
 
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <future>
 #include <memory>
+#include <string>
 #include <thread>
 #include <utility>
 #include "gpu/d3d12/D3D12GPU.h"
@@ -247,6 +249,144 @@ TGFX_TEST(D3D12BackendTextureTest, AbandonedCopyInvalidatesReadbackFence) {
     buffer->unmap();
     ADD_FAILURE() << "Readback was mapped after an abandoned copy";
   }
+}
+
+static constexpr char DEPTH_TEST_VERTEX_SHADER[] = R"(
+        in vec2 inPosition;
+        void main() {
+            gl_Position = vec4(inPosition, 1.0, 1.0);
+        }
+    )";
+
+static constexpr char DEPTH_TEST_FRAGMENT_SHADER[] = R"(
+        precision mediump float;
+        out vec4 tgfx_FragColor;
+        void main() {
+            tgfx_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
+        }
+    )";
+
+struct DepthTestVertex {
+  float x;
+  float y;
+};
+
+static std::shared_ptr<RenderPipeline> CreateDepthTestPipeline(GPU* gpu) {
+  auto info = gpu->info();
+  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
+  auto prefix = std::string(isDesktop ? "#version 150\n\n" : "#version 300 es\n\n");
+  ShaderModuleDescriptor vertexModule = {};
+  vertexModule.code = prefix + DEPTH_TEST_VERTEX_SHADER;
+  vertexModule.stage = ShaderStage::Vertex;
+  auto vertexShader = gpu->createShaderModule(vertexModule);
+  if (vertexShader == nullptr) {
+    return nullptr;
+  }
+  ShaderModuleDescriptor fragmentModule = {};
+  fragmentModule.code = prefix + DEPTH_TEST_FRAGMENT_SHADER;
+  fragmentModule.stage = ShaderStage::Fragment;
+  auto fragmentShader = gpu->createShaderModule(fragmentModule);
+  if (fragmentShader == nullptr) {
+    return nullptr;
+  }
+  RenderPipelineDescriptor descriptor = {};
+  Attribute position = {"inPosition", VertexFormat::Float2};
+  VertexBufferLayout vertexLayout({position}, VertexStepMode::Vertex);
+  descriptor.vertex.bufferLayouts = {vertexLayout};
+  descriptor.vertex.module = vertexShader;
+  descriptor.fragment.module = fragmentShader;
+  PipelineColorAttachment colorAttachment = {};
+  colorAttachment.blendEnable = false;
+  descriptor.fragment.colorAttachments.push_back(colorAttachment);
+  descriptor.depthStencil.format = PixelFormat::DEPTH24_STENCIL8;
+  descriptor.depthStencil.depthCompare = CompareFunction::LessEqual;
+  descriptor.depthStencil.depthWriteEnabled = false;
+  return gpu->createRenderPipeline(descriptor);
+}
+
+TGFX_TEST(D3D12BackendTextureTest, ScratchRenderTargetsReusedAcrossPasses) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  ASSERT_TRUE(gpu != nullptr);
+
+  TextureDescriptor colorDescriptor(1, 1, PixelFormat::RGBA_8888, false, 1,
+                                    TextureUsage::RENDER_ATTACHMENT);
+  auto color0 = gpu->createTexture(colorDescriptor);
+  auto color1 = gpu->createTexture(colorDescriptor);
+  ASSERT_TRUE(color0 != nullptr);
+  ASSERT_TRUE(color1 != nullptr);
+  TextureDescriptor depthDescriptor(1, 1, PixelFormat::DEPTH24_STENCIL8, false, 1,
+                                    TextureUsage::RENDER_ATTACHMENT);
+  auto depth0 = gpu->createTexture(depthDescriptor);
+  auto depth1 = gpu->createTexture(depthDescriptor);
+  ASSERT_TRUE(depth0 != nullptr);
+  ASSERT_TRUE(depth1 != nullptr);
+
+  auto pipeline = CreateDepthTestPipeline(gpu);
+  ASSERT_TRUE(pipeline != nullptr);
+  constexpr DepthTestVertex quadVertices[] = {
+      {-1.0f, -1.0f},
+      {1.0f, -1.0f},
+      {-1.0f, 1.0f},
+      {1.0f, 1.0f},
+  };
+  auto vertexBuffer = gpu->createBuffer(sizeof(quadVertices), GPUBufferUsage::VERTEX);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  auto* mappedVertices = static_cast<DepthTestVertex*>(vertexBuffer->map());
+  ASSERT_TRUE(mappedVertices != nullptr);
+  memcpy(mappedVertices, quadVertices, sizeof(quadVertices));
+  vertexBuffer->unmap();
+
+  auto buffer0 = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  auto buffer1 = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  ASSERT_TRUE(buffer0 != nullptr);
+  ASSERT_TRUE(buffer1 != nullptr);
+
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(encoder != nullptr);
+
+  // More passes than the former 512-slot RTV / DSV rings could hold in one command buffer.
+  constexpr int PASS_COUNT = 520;
+  for (int i = 0; i < PASS_COUNT; ++i) {
+    bool useFirst = (i % 2) == 0;
+    auto color = useFirst ? color0 : color1;
+    auto depth = useFirst ? depth0 : depth1;
+    RenderPassDescriptor descriptor(color, LoadAction::Clear, StoreAction::Store,
+                                    useFirst ? PMColor::Red() : PMColor::Blue());
+    descriptor.depthStencilAttachment = DepthStencilAttachment(
+        depth, LoadAction::Clear, StoreAction::DontCare, useFirst ? 1.0f : 0.5f);
+    auto pass = encoder->beginRenderPass(descriptor);
+    ASSERT_TRUE(pass != nullptr) << "pass " << i;
+    pass->setPipeline(pipeline);
+    pass->setVertexBuffer(0, vertexBuffer);
+    pass->draw(PrimitiveType::TriangleStrip, 4);
+    pass->end();
+  }
+
+  ASSERT_TRUE(encoder->copyTextureToBuffer(color0, Rect::MakeWH(1, 1), buffer0, 0, 256));
+  ASSERT_TRUE(encoder->copyTextureToBuffer(color1, Rect::MakeWH(1, 1), buffer1, 0, 256));
+  auto commands = encoder->finish();
+  ASSERT_TRUE(commands != nullptr);
+  auto queue = gpu->queue();
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+
+  ASSERT_TRUE(buffer0->isReady());
+  ASSERT_TRUE(buffer1->isReady());
+  auto pixels0 = static_cast<const uint8_t*>(buffer0->map());
+  ASSERT_TRUE(pixels0 != nullptr);
+  EXPECT_EQ((std::array<uint8_t, 4>{pixels0[0], pixels0[1], pixels0[2], pixels0[3]}),
+            (std::array<uint8_t, 4>{0, 255, 0, 255}));
+  buffer0->unmap();
+  auto pixels1 = static_cast<const uint8_t*>(buffer1->map());
+  ASSERT_TRUE(pixels1 != nullptr);
+  EXPECT_EQ((std::array<uint8_t, 4>{pixels1[0], pixels1[1], pixels1[2], pixels1[3]}),
+            (std::array<uint8_t, 4>{0, 0, 255, 255}));
+  buffer1->unmap();
 }
 
 }  // namespace tgfx
