@@ -27,8 +27,8 @@ PlacementPtr<NoiseOverlayFragmentProcessor> NoiseOverlayFragmentProcessor::Make(
   if (allocator == nullptr || noise == nullptr) {
     return nullptr;
   }
-  return allocator->make<GLSLNoiseOverlayFragmentProcessor>(
-      allocator, std::move(noise), params, firstColor, secondColor);
+  return allocator->make<GLSLNoiseOverlayFragmentProcessor>(allocator, std::move(noise), params,
+                                                            firstColor, secondColor);
 }
 
 GLSLNoiseOverlayFragmentProcessor::GLSLNoiseOverlayFragmentProcessor(
@@ -58,8 +58,7 @@ std::string GLSLNoiseOverlayFragmentProcessor::EmitBandMask(EmitArgs& args,
   std::string maskColor = prefix + "BandMask";
   fragBuilder->codeAppendf("vec4 %s;", maskColor.c_str());
   fragBuilder->codeAppend("{");
-  AppendMode(fragBuilder, upperColor, "vec4(1.0)", lowerColor, maskColor, BlendMode::DstOut,
-             false);
+  AppendMode(fragBuilder, upperColor, "vec4(1.0)", lowerColor, maskColor, BlendMode::DstOut, false);
   fragBuilder->codeAppend("}");
   return maskColor;
 }
@@ -88,9 +87,8 @@ void GLSLNoiseOverlayFragmentProcessor::emitCode(EmitArgs& args) const {
   }
 
   if (params.mode == NoiseOverlayMode::Duo) {
-    auto brightMask =
-        EmitBandMask(args, lumaColor, "noiseBright", upperBrightIndex,
-                     params.brightLowerThreshold > 0.0f, lowerBrightIndex);
+    auto brightMask = EmitBandMask(args, lumaColor, "noiseBright", upperBrightIndex,
+                                   params.brightLowerThreshold > 0.0f, lowerBrightIndex);
     std::string firstFill = "noiseFirstFill";
     std::string secondFill = "noiseSecondFill";
     emitChild(firstColorIndex, &firstFill, args);
@@ -119,8 +117,7 @@ void GLSLNoiseOverlayFragmentProcessor::emitCode(EmitArgs& args) const {
   std::string maskedColor = "noiseMasked";
   fragBuilder->codeAppendf("vec4 %s;", maskedColor.c_str());
   fragBuilder->codeAppend("{");
-  AppendMode(fragBuilder, darkMask, coverage, contrastColor, maskedColor, BlendMode::DstIn,
-             false);
+  AppendMode(fragBuilder, darkMask, coverage, contrastColor, maskedColor, BlendMode::DstIn, false);
   fragBuilder->codeAppend("}");
   fragBuilder->codeAppendf("%s *= %s.a;", maskedColor.c_str(), args.inputColor.c_str());
   emitChild(alphaScaleIndex, maskedColor, args);

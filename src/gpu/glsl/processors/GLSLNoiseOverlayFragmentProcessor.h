@@ -32,9 +32,8 @@ class GLSLNoiseOverlayFragmentProcessor : public NoiseOverlayFragmentProcessor {
   void emitCode(EmitArgs& args) const override;
 
  private:
-  std::string EmitBandMask(EmitArgs& args, const std::string& lumaColor,
-                           const std::string& prefix, size_t upperIndex, bool hasLower,
-                           size_t lowerIndex) const;
+  std::string EmitBandMask(EmitArgs& args, const std::string& lumaColor, const std::string& prefix,
+                           size_t upperIndex, bool hasLower, size_t lowerIndex) const;
 };
 
 }  // namespace tgfx

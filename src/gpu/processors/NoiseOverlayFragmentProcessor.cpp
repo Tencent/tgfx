@@ -24,9 +24,11 @@
 
 namespace tgfx {
 
-NoiseOverlayFragmentProcessor::NoiseOverlayFragmentProcessor(
-    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> noise,
-    const NoiseOverlayParams& params, PMColor firstColor, PMColor secondColor)
+NoiseOverlayFragmentProcessor::NoiseOverlayFragmentProcessor(BlockAllocator* allocator,
+                                                             PlacementPtr<FragmentProcessor> noise,
+                                                             const NoiseOverlayParams& params,
+                                                             PMColor firstColor,
+                                                             PMColor secondColor)
     : FragmentProcessor(ClassID()), params(params) {
   noiseIndex = registerChildProcessor(std::move(noise));
   lumaIndex =
@@ -38,8 +40,8 @@ NoiseOverlayFragmentProcessor::NoiseOverlayFragmentProcessor(
         AlphaThresholdFragmentProcessor::Make(allocator, params.darkLowerThreshold));
   }
   if (params.mode == NoiseOverlayMode::Mono) {
-    firstColorIndex = registerChildProcessor(
-        ConstColorProcessor::Make(allocator, firstColor, InputMode::Ignore));
+    firstColorIndex =
+        registerChildProcessor(ConstColorProcessor::Make(allocator, firstColor, InputMode::Ignore));
   } else if (params.mode == NoiseOverlayMode::Duo) {
     upperBrightIndex = registerChildProcessor(
         AlphaThresholdFragmentProcessor::Make(allocator, params.brightUpperThreshold));
@@ -47,15 +49,15 @@ NoiseOverlayFragmentProcessor::NoiseOverlayFragmentProcessor(
       lowerBrightIndex = registerChildProcessor(
           AlphaThresholdFragmentProcessor::Make(allocator, params.brightLowerThreshold));
     }
-    firstColorIndex = registerChildProcessor(
-        ConstColorProcessor::Make(allocator, firstColor, InputMode::Ignore));
+    firstColorIndex =
+        registerChildProcessor(ConstColorProcessor::Make(allocator, firstColor, InputMode::Ignore));
     secondColorIndex = registerChildProcessor(
         ConstColorProcessor::Make(allocator, secondColor, InputMode::Ignore));
   } else {
-    contrastIndex =
-        registerChildProcessor(ColorMatrixFragmentProcessor::Make(allocator, NoiseContrastMatrix()));
-    alphaScaleIndex = registerChildProcessor(ColorMatrixFragmentProcessor::Make(
-        allocator, NoiseAlphaScaleMatrix(params.opacity)));
+    contrastIndex = registerChildProcessor(
+        ColorMatrixFragmentProcessor::Make(allocator, NoiseContrastMatrix()));
+    alphaScaleIndex = registerChildProcessor(
+        ColorMatrixFragmentProcessor::Make(allocator, NoiseAlphaScaleMatrix(params.opacity)));
   }
 }
 

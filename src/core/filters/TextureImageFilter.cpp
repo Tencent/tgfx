@@ -374,7 +374,8 @@ struct GrainSampleGrid {
 };
 
 GrainSampleGrid MakeGrainSampleGrid(const Rect& sourceRect, float localFrequencyX,
-                                    float localFrequencyY, float radiusSource, const Point& center) {
+                                    float localFrequencyY, float radiusSource,
+                                    const Point& center) {
   GrainSampleGrid grid = {};
   auto width = std::max(0.0f, sourceRect.width());
   auto height = std::max(0.0f, sourceRect.height());
@@ -407,9 +408,9 @@ GrainSampleGrid MakeGrainSampleGrid(const Rect& sourceRect, float localFrequency
   }
   grid.stepX = width / static_cast<float>(grid.countX);
   grid.stepY = height / static_cast<float>(grid.countY);
-  auto maxCoordinate = std::max({std::abs(sourceRect.left), std::abs(sourceRect.top),
-                                 std::abs(sourceRect.right), std::abs(sourceRect.bottom),
-                                 std::abs(center.x), std::abs(center.y)});
+  auto maxCoordinate =
+      std::max({std::abs(sourceRect.left), std::abs(sourceRect.top), std::abs(sourceRect.right),
+                std::abs(sourceRect.bottom), std::abs(center.x), std::abs(center.y)});
   // Cover float rounding of both the sample position and the sampled coordinate.
   auto coordinateJitter = 2.0f * maxCoordinate * std::numeric_limits<float>::epsilon();
   grid.coordinateJitter = coordinateJitter;
@@ -424,9 +425,9 @@ GrainSampleGrid MakeGrainSampleGrid(const Rect& sourceRect, float localFrequency
 }
 
 bool SampleGrainEnvelope(const TextureGrainParams& params, const Rect& sourceRect,
-                         float localFrequencyX, float localFrequencyY,
-                         float radiusSource, const GrainSampleGrid& grid,
-                         TextureGrainDisplacementBounds* envelope, Rect* sampledSourceRect) {
+                         float localFrequencyX, float localFrequencyY, float radiusSource,
+                         const GrainSampleGrid& grid, TextureGrainDisplacementBounds* envelope,
+                         Rect* sampledSourceRect) {
   if (envelope == nullptr || grid.countX <= 0 || grid.countY <= 0 || !std::isfinite(grid.margin)) {
     return false;
   }
@@ -545,12 +546,11 @@ bool EstimateGrainEnvelope(const TextureGrainParams& params, const Rect& drawRec
       !std::isfinite(params.centerInSourcePixels.y)) {
     return SetGlobalGrainEnvelope(params, sourcePixelsPerLayerUnit, envelope);
   }
-  auto maxCoordinate = std::max({std::abs(sourceRect->left), std::abs(sourceRect->top),
-                                 std::abs(sourceRect->right), std::abs(sourceRect->bottom),
-                                 std::abs(params.centerInSourcePixels.x),
-                                 std::abs(params.centerInSourcePixels.y)});
-  auto coordinateJitter =
-      2.0f * maxCoordinate * std::numeric_limits<float>::epsilon();
+  auto maxCoordinate =
+      std::max({std::abs(sourceRect->left), std::abs(sourceRect->top), std::abs(sourceRect->right),
+                std::abs(sourceRect->bottom), std::abs(params.centerInSourcePixels.x),
+                std::abs(params.centerInSourcePixels.y)});
+  auto coordinateJitter = 2.0f * maxCoordinate * std::numeric_limits<float>::epsilon();
   auto intervalSourceRect = *sourceRect;
   intervalSourceRect.outset(coordinateJitter, coordinateJitter);
   // Match the shader's uniform operation order: (source - center) * (frequency / density).
@@ -589,8 +589,7 @@ bool EstimateGrainEnvelope(const TextureGrainParams& params, const Rect& drawRec
   TextureGrainDisplacementBounds intervalEnvelope = {};
   auto displacementX = ScaleInterval(noiseInterval.x, radiusSource);
   auto displacementY = ScaleInterval(noiseInterval.y, radiusSource);
-  auto roundingMargin =
-      std::abs(radiusSource) * 4.0f * std::numeric_limits<float>::epsilon();
+  auto roundingMargin = std::abs(radiusSource) * 4.0f * std::numeric_limits<float>::epsilon();
   intervalEnvelope.minDx = displacementX.low - roundingMargin;
   intervalEnvelope.maxDx = displacementX.high + roundingMargin;
   intervalEnvelope.minDy = displacementY.low - roundingMargin;
@@ -609,8 +608,8 @@ bool EstimateGrainEnvelope(const TextureGrainParams& params, const Rect& drawRec
   TextureGrainDisplacementBounds sampledEnvelope = {};
   if (std::isfinite(grid.margin) && std::isfinite(maximumDisplacement) &&
       grid.margin < maximumDisplacement && 4.0f * grid.margin < intervalSpan &&
-      SampleGrainEnvelope(params, *sourceRect, localFrequencyX, localFrequencyY,
-                          radiusSource, grid, &sampledEnvelope, sampledSourceRect)) {
+      SampleGrainEnvelope(params, *sourceRect, localFrequencyX, localFrequencyY, radiusSource, grid,
+                          &sampledEnvelope, sampledSourceRect)) {
     auto sampledSpan = std::max(sampledEnvelope.maxDx - sampledEnvelope.minDx,
                                 sampledEnvelope.maxDy - sampledEnvelope.minDy);
     if (sampledSpan < intervalSpan) {
@@ -698,8 +697,7 @@ bool AlignTextureGridCrop(Rect* crop, float requestedScale, const Point& center,
 }
 
 TextureSourceWindowStatus AlignTextureSourceWindow(const Rect& candidateRect, float scale,
-                                                   const Point& center,
-                                                   const Rect& sourceBounds,
+                                                   const Point& center, const Rect& sourceBounds,
                                                    TextureSourceWindow* window) {
   if (window == nullptr) {
     return TextureSourceWindowStatus::Invalid;
@@ -754,9 +752,8 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(
     return TextureSourceWindowStatus::Invalid;
   }
   auto displacementWindow = TextureSourceWindow{};
-  auto displacementStatus =
-      AlignTextureSourceWindow(sourceRect, scale, params.centerInSourcePixels, sourceBounds,
-                               &displacementWindow);
+  auto displacementStatus = AlignTextureSourceWindow(sourceRect, scale, params.centerInSourcePixels,
+                                                     sourceBounds, &displacementWindow);
 
   auto sampledWindow = TextureSourceWindow{};
   auto sampledStatus = TextureSourceWindowStatus::Empty;
@@ -771,9 +768,8 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(
                                  sampledRect.right + margin, sampledRect.bottom + margin);
     if (std::isfinite(sampledRect.left) && std::isfinite(sampledRect.top) &&
         std::isfinite(sampledRect.right) && std::isfinite(sampledRect.bottom)) {
-      sampledStatus =
-          AlignTextureSourceWindow(sampledRect, scale, params.centerInSourcePixels, sourceBounds,
-                                   &sampledWindow);
+      sampledStatus = AlignTextureSourceWindow(sampledRect, scale, params.centerInSourcePixels,
+                                               sourceBounds, &sampledWindow);
     }
   }
   if (displacementStatus != TextureSourceWindowStatus::Success &&
@@ -1205,7 +1201,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   // samples instead of being rasterized over the entire reverse-expanded window first.
   CompositeSource compositeSource = {};
   bool canFuseComposite = false;
-  if (auto* provider = dynamic_cast<const CompositeSourceProvider*>(source.get())) {
+  if (auto* provider = GetCompositeSourceProvider(source.get())) {
     canFuseComposite = provider->getCompositeSource(&compositeSource);
   }
   if (canFuseComposite) {
@@ -1215,8 +1211,8 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     }
     auto outputArea = static_cast<double>(std::max(0.0f, outputSourceRect.width())) *
                       static_cast<double>(std::max(0.0f, outputSourceRect.height()));
-    auto windowArea = static_cast<double>(window.rasterWidth) *
-                      static_cast<double>(window.rasterHeight);
+    auto windowArea =
+        static_cast<double>(window.rasterWidth) * static_cast<double>(window.rasterHeight);
     // Clip-on evaluates the composite at the unshifted, displaced, and attenuated samples, three
     // times per output pixel. The precomputed path evaluates it once per source-window pixel, so a
     // single draw fuses only when the reverse-expanded window is larger than the work it replaces.
@@ -1229,15 +1225,13 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
         supportsFusionSampling && outputArea > 0.0 &&
         (params.preserveInputAlpha ? windowArea > ClipOnCompositeSampleCount * outputArea
                                    : windowArea >= outputArea);
-    canFuseComposite = compositeSource.isValid() &&
-                       compositeSource.blendMode != BlendMode::Clear &&
+    canFuseComposite = compositeSource.isValid() && compositeSource.blendMode != BlendMode::Clear &&
                        compositeSource.blendMode != BlendMode::Dst && !source->isAlphaOnly() &&
                        !source->hasMipmaps() &&
                        compositeSource.source->width() == source->width() &&
                        compositeSource.source->height() == source->height() &&
                        FloatNearlyEqual(window.scale, 1.0f) &&
-                       (uvMatrix == nullptr || !uvMatrix->hasPerspective()) &&
-                       savesCompositeWork;
+                       (uvMatrix == nullptr || !uvMatrix->hasPerspective()) && savesCompositeWork;
   }
   if (canFuseComposite) {
     std::shared_ptr<TextureProxy> rawSourceProxy = nullptr;
@@ -1256,31 +1250,31 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
         return FragmentProcessor::Make(compositeSource.overlayShader, effectiveArgs, uvMatrix);
       };
       auto makeOffsettableSource = [&]() -> PlacementPtr<FragmentProcessor> {
-        auto rawFragment = TiledTextureEffect::Make(allocator, rawSourceProxy, samplingArgs,
-                                                    &rawSourceToTarget,
-                                                    compositeSource.source->isAlphaOnly());
+        auto rawFragment =
+            TiledTextureEffect::Make(allocator, rawSourceProxy, samplingArgs, &rawSourceToTarget,
+                                     compositeSource.source->isAlphaOnly());
         auto overlayFragment = makeOverlayFragment();
         if (rawFragment == nullptr || overlayFragment == nullptr) {
           return nullptr;
         }
         CoordTransform outerTransform(rawSourceToTarget, rawSourceProxy.get());
-        return OverlayCompositeFragmentProcessor::Make(
-            allocator, std::move(rawFragment), std::move(overlayFragment),
-            compositeSource.blendMode, &outerTransform);
+        return OverlayCompositeFragmentProcessor::Make(allocator, std::move(rawFragment),
+                                                       std::move(overlayFragment),
+                                                       compositeSource.blendMode, &outerTransform);
       };
       auto displacedSourceFragment = makeOffsettableSource();
       PlacementPtr<FragmentProcessor> unshiftedSourceFragment = nullptr;
       PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
       if (displacedSourceFragment != nullptr && params.preserveInputAlpha) {
         bool reusesRawWindowForOriginalSampling = CoversWholeSourceWindow(window);
-        auto rawFragment = reusesRawWindowForOriginalSampling
-                               ? TiledTextureEffect::Make(
-                                     allocator, rawSourceProxy,
-                                     SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling,
-                                                  constraint),
-                                     &rawSourceToTarget, compositeSource.source->isAlphaOnly())
-                               : FragmentProcessor::Make(compositeSource.source, effectiveArgs,
-                                                         sampling, constraint, uvMatrix);
+        auto rawFragment =
+            reusesRawWindowForOriginalSampling
+                ? TiledTextureEffect::Make(
+                      allocator, rawSourceProxy,
+                      SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling, constraint),
+                      &rawSourceToTarget, compositeSource.source->isAlphaOnly())
+                : FragmentProcessor::Make(compositeSource.source, effectiveArgs, sampling,
+                                          constraint, uvMatrix);
         auto overlayFragment = makeOverlayFragment();
         if (rawFragment != nullptr && overlayFragment != nullptr) {
           unshiftedSourceFragment = OverlayCompositeFragmentProcessor::Make(
@@ -1293,10 +1287,10 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
           (!params.preserveInputAlpha ||
            (unshiftedSourceFragment != nullptr && attenuatedSourceFragment != nullptr))) {
         auto result =
-            finishProcessor(std::move(displacedSourceFragment),
-                            std::move(unshiftedSourceFragment),
+            finishProcessor(std::move(displacedSourceFragment), std::move(unshiftedSourceFragment),
                             std::move(attenuatedSourceFragment));
-        if (result != nullptr && (args.filterContext == nullptr || !args.filterContext->hasError())) {
+        if (result != nullptr &&
+            (args.filterContext == nullptr || !args.filterContext->hasError())) {
           return result;
         }
       }
@@ -1309,7 +1303,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   std::shared_ptr<TextureProxy> sourceProxy = nullptr;
   bool reusesWindowForOriginalSampling = false;
   if (args.filterContext != nullptr && CoversWholeSourceWindow(window) && !source->hasMipmaps()) {
-    if (auto* windowSource = dynamic_cast<const WindowSamplingSource*>(source.get())) {
+    if (auto* windowSource = GetWindowSamplingSource(source.get())) {
       if (windowSource->isWindowSamplingInvariant()) {
         sourceProxy = windowSource->lockTextureProxyForWindow(window.sourceRect, args);
       }

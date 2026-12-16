@@ -24,6 +24,7 @@
 #include "core/images/FilterImage.h"
 #include "core/images/RasterizedImage.h"
 #include "core/utils/MathExtra.h"
+#include "core/utils/Types.h"
 #include "gpu/FilterEvaluationContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/TiledTextureEffect.h"
@@ -88,9 +89,8 @@ PlacementPtr<FragmentProcessor> MakeWindowSampler(const FPArgs& args,
     auto sampleArea = *samplingArgs.sampleArea;
     sampleArea.offset(-windowRect.left, -windowRect.top);
     sampleArea.scale(scaleX, scaleY);
-    auto textureBounds =
-        Rect::MakeWH(static_cast<float>(textureProxy->width()),
-                     static_cast<float>(textureProxy->height()));
+    auto textureBounds = Rect::MakeWH(static_cast<float>(textureProxy->width()),
+                                      static_cast<float>(textureProxy->height()));
     if (sampleArea.intersect(textureBounds)) {
       samplerArgs.sampleArea = sampleArea;
     } else {
@@ -115,13 +115,12 @@ std::shared_ptr<NoiseFilterImage> NoiseFilterImage::Make(std::shared_ptr<FilterI
     return nullptr;
   }
   auto snapshot = filterImage->makeRasterized();
-  auto fullSnapshot = std::dynamic_pointer_cast<RasterizedImage>(snapshot);
-  if (fullSnapshot == nullptr) {
+  if (snapshot == nullptr || Types::Get(snapshot.get()) != Types::ImageType::Rasterized) {
     return nullptr;
   }
-  auto image = std::shared_ptr<NoiseFilterImage>(
-      new NoiseFilterImage(std::move(filterImage), std::move(compositeSource),
-                           std::move(fullSnapshot)));
+  auto fullSnapshot = std::static_pointer_cast<RasterizedImage>(snapshot);
+  auto image = std::shared_ptr<NoiseFilterImage>(new NoiseFilterImage(
+      std::move(filterImage), std::move(compositeSource), std::move(fullSnapshot)));
   image->weakThis = image;
   return image;
 }
@@ -287,8 +286,7 @@ std::shared_ptr<TextureProxy> NoiseFilterImage::lockTextureProxy(const TPArgs& a
   tpArgs.backingFit = BackingFit::Exact;
   auto textureProxy = filterImage->lockTextureProxy(tpArgs);
   if (textureProxy == nullptr) {
-    ReportFilterError(args.filterContext,
-                      "Noise filter failed to materialize its full texture.");
+    ReportFilterError(args.filterContext, "Noise filter failed to materialize its full texture.");
   }
   return textureProxy;
 }
@@ -341,8 +339,7 @@ PlacementPtr<FragmentProcessor> NoiseFilterImage::makeFullProcessor(
   }
   auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
   if (width() > maximumTextureDimension || height() > maximumTextureDimension) {
-    ReportWindowLimitError(args.filterContext, "full", width(), height(),
-                           maximumTextureDimension);
+    ReportWindowLimitError(args.filterContext, "full", width(), height(), maximumTextureDimension);
     return nullptr;
   }
   auto result = fullSnapshot->asFragmentProcessor(args, samplingArgs, uvMatrix);
@@ -396,8 +393,7 @@ PlacementPtr<FragmentProcessor> NoiseFilterImage::asFragmentProcessor(
     if (!IsFiniteRect(mappedRect) || mappedRect.isEmpty()) {
       args.filterContext->markFallback();
       mappedRect = tileRect;
-    } else if (samplingArgs.sampleArea &&
-               !mappedRect.intersect(*samplingArgs.sampleArea)) {
+    } else if (samplingArgs.sampleArea && !mappedRect.intersect(*samplingArgs.sampleArea)) {
       args.filterContext->markFallback();
       mappedRect = tileRect;
     }
@@ -466,10 +462,10 @@ std::shared_ptr<Image> NoiseFilterImage::onMakeDecoded(Context* context, bool tr
   if (decoded == nullptr || decoded == filterImage) {
     return nullptr;
   }
-  auto decodedFilter = std::dynamic_pointer_cast<FilterImage>(decoded);
-  if (decodedFilter == nullptr) {
+  if (Types::Get(decoded.get()) != Types::ImageType::Filter) {
     return nullptr;
   }
+  auto decodedFilter = std::static_pointer_cast<FilterImage>(decoded);
   return Make(std::move(decodedFilter), compositeSource);
 }
 
@@ -481,8 +477,11 @@ std::shared_ptr<Image> NoiseFilterImage::onMakeMipmapped(bool enabled) const {
   if (newFilter == filterImage) {
     return weakThis.lock();
   }
-  auto filter = std::dynamic_pointer_cast<FilterImage>(newFilter);
-  return filter == nullptr ? nullptr : Make(std::move(filter), compositeSource);
+  if (Types::Get(newFilter.get()) != Types::ImageType::Filter) {
+    return nullptr;
+  }
+  auto filter = std::static_pointer_cast<FilterImage>(newFilter);
+  return Make(std::move(filter), compositeSource);
 }
 
 }  // namespace tgfx

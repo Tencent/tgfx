@@ -30,7 +30,7 @@ RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> sou
 }
 
 std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxyForWindow(const Rect&,
-                                                                          const FPArgs&) const {
+                                                                         const FPArgs&) const {
   return nullptr;
 }
 

@@ -29,9 +29,7 @@ class RasterizedImage;
  * Deferred Noise filter output. A root evaluation request can materialize only the output window
  * it actually needs, while makeRasterized() returns a stable full-image RasterizedImage snapshot.
  */
-class NoiseFilterImage : public Image,
-                         public WindowSamplingSource,
-                         public CompositeSourceProvider {
+class NoiseFilterImage : public Image, public WindowSamplingSource, public CompositeSourceProvider {
  public:
   static std::shared_ptr<NoiseFilterImage> Make(std::shared_ptr<FilterImage> filterImage,
                                                 CompositeSource compositeSource);
@@ -85,8 +83,8 @@ class NoiseFilterImage : public Image,
   std::shared_ptr<Image> onMakeMipmapped(bool enabled) const override;
 
  private:
-  NoiseFilterImage(std::shared_ptr<FilterImage> filterImage,
-                   CompositeSource compositeSource, std::shared_ptr<RasterizedImage> fullSnapshot);
+  NoiseFilterImage(std::shared_ptr<FilterImage> filterImage, CompositeSource compositeSource,
+                   std::shared_ptr<RasterizedImage> fullSnapshot);
 
   bool canUseWindow(const FPArgs& args, const SamplingArgs& samplingArgs,
                     const Matrix* uvMatrix) const;

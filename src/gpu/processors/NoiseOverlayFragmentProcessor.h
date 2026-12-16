@@ -25,9 +25,10 @@ namespace tgfx {
 
 class NoiseOverlayFragmentProcessor : public FragmentProcessor {
  public:
-  static PlacementPtr<NoiseOverlayFragmentProcessor> Make(
-      BlockAllocator* allocator, PlacementPtr<FragmentProcessor> noise,
-      const NoiseOverlayParams& params, PMColor firstColor, PMColor secondColor);
+  static PlacementPtr<NoiseOverlayFragmentProcessor> Make(BlockAllocator* allocator,
+                                                          PlacementPtr<FragmentProcessor> noise,
+                                                          const NoiseOverlayParams& params,
+                                                          PMColor firstColor, PMColor secondColor);
 
   std::string name() const override {
     return "NoiseOverlayFragmentProcessor";

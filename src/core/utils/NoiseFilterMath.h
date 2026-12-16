@@ -26,28 +26,22 @@ namespace tgfx {
 // fragment processor. Keeping them in one place guarantees both paths apply identical math.
 inline constexpr std::array<float, 20> NoiseLumaMatrix() {
   return {
-      0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-      0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-      0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-      0.2126f, 0.7152f, 0.0722f, 0.0f, 0.0f,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2126f, 0.7152f, 0.0722f, 0.0f, 0.0f,
   };
 }
 
 inline constexpr std::array<float, 20> NoiseContrastMatrix() {
   return {
-      2.0f,  0.0f, 0.0f, 0.0f, -0.5f,
-      0.0f,  2.0f, 0.0f, 0.0f, -0.5f,
-      0.0f,  0.0f, 2.0f, 0.0f, -0.5f,
-      0.0f,  0.0f, 0.0f, 1.0f, 0.0f,
+      2.0f, 0.0f, 0.0f, 0.0f, -0.5f, 0.0f, 2.0f, 0.0f, 0.0f, -0.5f,
+      0.0f, 0.0f, 2.0f, 0.0f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
   };
 }
 
 inline std::array<float, 20> NoiseAlphaScaleMatrix(float opacity) {
   return {
-      1.0f, 0.0f, 0.0f, 0.0f,    0.0f,
-      0.0f, 1.0f, 0.0f, 0.0f,    0.0f,
-      0.0f, 0.0f, 1.0f, 0.0f,    0.0f,
-      0.0f, 0.0f, 0.0f, opacity, 0.0f,
+      1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,    0.0f,
+      0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, opacity, 0.0f,
   };
 }
 

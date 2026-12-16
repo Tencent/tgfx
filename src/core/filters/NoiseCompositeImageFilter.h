@@ -30,8 +30,7 @@ namespace tgfx {
  */
 class NoiseCompositeImageFilter : public BlendImageFilter {
  public:
-  NoiseCompositeImageFilter(const CompositeSource& composite,
-                            std::shared_ptr<Shader> legacyShader)
+  NoiseCompositeImageFilter(const CompositeSource& composite, std::shared_ptr<Shader> legacyShader)
       : BlendImageFilter(composite.blendMode, std::move(legacyShader)),
         noiseOverlayShader(composite.overlayShader) {
   }

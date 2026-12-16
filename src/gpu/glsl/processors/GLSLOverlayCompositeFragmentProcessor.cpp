@@ -59,9 +59,8 @@ void GLSLOverlayCompositeFragmentProcessor::emitCode(EmitArgs& args) const {
     auto overlayMatrixName = args.uniformHandler->addUniform(
         "OverlayCompositeOverlayMatrix", UniformFormat::Float3x3, ShaderStage::Fragment);
     std::string overlayCoordName = "overlayCompositeOverlayCoord";
-    fragBuilder->codeAppendf("highp vec2 %s = (%s * vec3(%s, 1.0)).xy;",
-                             overlayCoordName.c_str(), overlayMatrixName.c_str(),
-                             sourceCoordName.c_str());
+    fragBuilder->codeAppendf("highp vec2 %s = (%s * vec3(%s, 1.0)).xy;", overlayCoordName.c_str(),
+                             overlayMatrixName.c_str(), sourceCoordName.c_str());
     auto sourceCoordFunc = [&sourceCoordName](std::string_view) { return sourceCoordName; };
     auto overlayCoordFunc = [&overlayCoordName](std::string_view) { return overlayCoordName; };
     emitChild(0, childInput, &sourceColor, args, sourceCoordFunc);
@@ -91,8 +90,8 @@ void GLSLOverlayCompositeFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppendf("%s *= %s.a;", args.outputColor.c_str(), args.inputColor.c_str());
 }
 
-void GLSLOverlayCompositeFragmentProcessor::onSetData(
-    UniformData*, UniformData* fragmentUniformData) const {
+void GLSLOverlayCompositeFragmentProcessor::onSetData(UniformData*,
+                                                      UniformData* fragmentUniformData) const {
   if (numCoordTransforms() == 0) {
     return;
   }

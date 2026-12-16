@@ -76,4 +76,15 @@ class CompositeSourceProvider {
 
   virtual bool getCompositeSource(CompositeSource* source) const = 0;
 };
+
+/**
+ * Returns the window-sampling capability exposed by image, or nullptr if unsupported. The lookup
+ * uses Image::Type so it works when RTTI is disabled.
+ */
+const WindowSamplingSource* GetWindowSamplingSource(const Image* image);
+
+/**
+ * Returns the composite-source capability exposed by image, or nullptr if unsupported.
+ */
+const CompositeSourceProvider* GetCompositeSourceProvider(const Image* image);
 }  // namespace tgfx

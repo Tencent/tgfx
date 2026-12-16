@@ -1029,10 +1029,9 @@ TGFX_TEST(TextureImageFilterTest, WindowReuseRequiresInvariantRasterizedSource) 
   FilterEvaluationContext evaluation = {};
   FPArgs args(context, 0, Rect::MakeXYWH(64.0f, 48.0f, 64.0f, 48.0f), 1.0f);
   args.filterContext = &evaluation;
-  auto fragment =
-      filter->asFragmentProcessor(rasterized, args,
-                                  SamplingOptions(FilterMode::Linear, MipmapMode::None),
-                                  SrcRectConstraint::Fast, nullptr);
+  auto fragment = filter->asFragmentProcessor(rasterized, args,
+                                              SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                                              SrcRectConstraint::Fast, nullptr);
   ASSERT_NE(fragment, nullptr);
   EXPECT_FALSE(evaluation.hasError());
   EXPECT_EQ(windowRequests, 0);
@@ -1152,8 +1151,8 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
   }
 
   SCOPED_TRACE("transformed draw");
-  auto params = MakeTextureGrainParams(4.0f, 4.0f, 4.0f, Point::Make(-12216.3f, 7578.2f), 0,
-                                       512.0f);
+  auto params =
+      MakeTextureGrainParams(4.0f, 4.0f, 4.0f, Point::Make(-12216.3f, 7578.2f), 0, 512.0f);
   auto matrix = Matrix::MakeRotate(37.0f);
   matrix.postScale(1.2f, 0.8f);
   matrix.postTranslate(5120.0f, 3900.0f);
@@ -1175,9 +1174,8 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
   // where float spacing at the 1e7 center changes by one source pixel.
   auto largeCenterRect = Rect::MakeWH(0.502f, 0.502f);
   TextureGrainDisplacementBounds largeCenterSampled = {};
-  ASSERT_TRUE(
-      SampleDisplacementBounds(largeCenterParams, largeCenterRect, 500.0f, nullptr,
-                               &largeCenterSampled));
+  ASSERT_TRUE(SampleDisplacementBounds(largeCenterParams, largeCenterRect, 500.0f, nullptr,
+                                       &largeCenterSampled));
   TextureGrainDisplacementBounds largeCenterEstimated = {};
   ASSERT_TRUE(EstimateTextureGrainDisplacementBounds(largeCenterParams, largeCenterRect, nullptr,
                                                      &largeCenterEstimated));
@@ -1217,8 +1215,8 @@ TGFX_TEST(TextureImageFilterTest, DirectSampledSourceWindowIsTightAndConservativ
       FilterEvaluationContext evaluation = {};
       FPArgs args(context, 0, drawRect, 1.0f);
       args.filterContext = &evaluation;
-      auto fragment = filter->asFragmentProcessor(source, args, sampling, SrcRectConstraint::Fast,
-                                                  &uvMatrix);
+      auto fragment =
+          filter->asFragmentProcessor(source, args, sampling, SrcRectConstraint::Fast, &uvMatrix);
       ASSERT_NE(fragment, nullptr);
       ASSERT_FALSE(evaluation.hasError());
       auto sourceKey = FilterWindowKey{};
@@ -1280,8 +1278,7 @@ TGFX_TEST(TextureImageFilterTest, DirectSampledSourceWindowIsTightAndConservativ
     }
   };
 
-  runCase("axis-aligned", Rect::MakeWH(256.0f, 256.0f), Matrix::MakeTrans(5376.0f, 5120.0f),
-          true);
+  runCase("axis-aligned", Rect::MakeWH(256.0f, 256.0f), Matrix::MakeTrans(5376.0f, 5120.0f), true);
   auto transformed = Matrix::MakeRotate(37.0f);
   transformed.postScale(1.2f, 0.8f);
   transformed.postTranslate(5200.0f, 5000.0f);

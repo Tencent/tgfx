@@ -26,14 +26,12 @@ class GLSLOverlayCompositeFragmentProcessor : public OverlayCompositeFragmentPro
  public:
   GLSLOverlayCompositeFragmentProcessor(PlacementPtr<FragmentProcessor> source,
                                         PlacementPtr<FragmentProcessor> overlay,
-                                        BlendMode blendMode,
-                                        const CoordTransform* outerTransform);
+                                        BlendMode blendMode, const CoordTransform* outerTransform);
 
   void emitCode(EmitArgs& args) const override;
 
  private:
-  void onSetData(UniformData* vertexUniformData,
-                 UniformData* fragmentUniformData) const override;
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 };
 
 }  // namespace tgfx

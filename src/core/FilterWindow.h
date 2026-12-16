@@ -35,9 +35,9 @@ namespace tgfx {
  */
 template <typename LockProxy, typename MakeProcessor, typename ComputeFallback>
 PlacementPtr<FragmentProcessor> MaterializeFilterWindow(
-    const Image* source, const void* producer, const FPArgs& args,
-    const SamplingOptions& sampling, const Rect& dstBounds, const Rect& clipBounds,
-    LockProxy&& lockProxy, MakeProcessor&& makeProcessor, ComputeFallback&& computeFallback) {
+    const Image* source, const void* producer, const FPArgs& args, const SamplingOptions& sampling,
+    const Rect& dstBounds, const Rect& clipBounds, LockProxy&& lockProxy,
+    MakeProcessor&& makeProcessor, ComputeFallback&& computeFallback) {
   auto context = args.filterContext;
   if (context != nullptr && context->hasError()) {
     return nullptr;

@@ -31,8 +31,8 @@ std::shared_ptr<Shader> NoiseOverlayShader::Make(std::shared_ptr<Shader> noiseSh
   if (noiseShader == nullptr) {
     return nullptr;
   }
-  auto shader = std::make_shared<NoiseOverlayShader>(std::move(noiseShader), params, firstColor,
-                                                     secondColor);
+  auto shader =
+      std::make_shared<NoiseOverlayShader>(std::move(noiseShader), params, firstColor, secondColor);
   shader->weakThis = shader;
   return shader;
 }
