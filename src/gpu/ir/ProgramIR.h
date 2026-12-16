@@ -358,6 +358,23 @@ inline size_t ConditionOperandCount(const IRNode& node) {
   return static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
 }
 
+/// The operands a ForBegin carries before its loop arguments: the initial value, the bound and the
+/// step.
+inline constexpr size_t LOOP_HEADER_FIXED_OPERANDS = 3;
+
+/// The loop arguments a ForBegin carries: its operands past the fixed three. A header that does
+/// not carry the three bounds carries no argument.
+inline size_t LoopArgumentCount(const IRNode& begin) {
+  return begin.operandCount > LOOP_HEADER_FIXED_OPERANDS
+             ? begin.operandCount - LOOP_HEADER_FIXED_OPERANDS
+             : 0;
+}
+
+/// Whether the ForEnd's yield k is one the body changed: bit k of the node's own fact.
+inline bool LoopYieldChanged(const IRNode& end, size_t k) {
+  return ((end.aux >> k) & 1u) != 0;
+}
+
 struct AttributeIR {
   std::string name = {};
   SLType type = SLType::Void;

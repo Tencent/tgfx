@@ -123,11 +123,11 @@ void ProgramIRBuilder::NoteFacts(StageIR& stage, uint32_t nodeIndex, const Value
       spelled = 0;
       break;
     case IRNodeKind::ForBegin:
-      spelled = count < 3 ? count : 3;
+      spelled = count < LOOP_HEADER_FIXED_OPERANDS ? count : LOOP_HEADER_FIXED_OPERANDS;
       break;
     case IRNodeKind::ForEnd:
       for (size_t k = 0; k < count; ++k) {
-        if (((node.aux >> k) & 1u) != 0) {
+        if (LoopYieldChanged(node, k)) {
           ++ir.values[operands[k]].uses;
         }
       }
@@ -742,6 +742,18 @@ ProgramIRBuilder::SlotID ProgramIRBuilder::CreateSlot(SLType type, std::string d
   const auto& list = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
   slot.createdAt = static_cast<uint32_t>(list.nodes.size());
   slots.push_back(std::move(slot));
+  // Every open region sized its bookkeeping when it opened, so a slot born inside one needs an
+  // entry there: it had no state, no value on the path that skipped the body, and nothing written
+  // yet. The region ends skip it by the node count it was created at.
+  for (auto& open : openIfs) {
+    open.saved.push_back({});
+    open.savedValues.push_back(INVALID_VALUE_ID);
+    open.dirty.push_back(0);
+  }
+  for (auto& open : openLoops) {
+    open.saved.push_back({});
+    open.dirty.push_back(0);
+  }
   return static_cast<SlotID>(slots.size() - 1);
 }
 
@@ -1065,6 +1077,11 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
   auto& begin = list.nodes[beginNode];
   begin.operandOffset = AppendOperands(headerOperands);
   begin.operandCount = static_cast<uint8_t>(headerOperands.size());
+  // The bounds join the node after its facts were recorded, and the text spells each of them in
+  // the loop header.
+  for (size_t k = 0; k < LOOP_HEADER_FIXED_OPERANDS; ++k) {
+    ++ir.values[headerOperands[k]].uses;
+  }
   openLoops.push_back(std::move(loop));
   return counter;
 }
@@ -1139,8 +1156,7 @@ void ProgramIRBuilder::EndForLoop() {
     for (const auto breakNode : loop.breakNodes) {
       const auto& node = list.nodes[breakNode];
       // A break's operands are its test, then one exit value per loop argument.
-      const size_t testCount =
-          static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
+      const size_t testCount = ConditionOperandCount(node);
       operands.push_back(OperandsOf(list, node)[testCount + index]);
     }
     const auto result =
@@ -1264,8 +1280,17 @@ void ProgramIRBuilder::EndIf() {
   const auto existing = OperandsOf(list, begin);
   std::vector<ValueID> all(existing.begin(), existing.end());
   all.insert(all.end(), elseValues.begin(), elseValues.end());
+  if (all.size() > UINT8_MAX) {
+    MarkFailed("a branch carries more values than one node can hold");
+    return;
+  }
   begin.operandOffset = AppendOperands(all);
   begin.operandCount = static_cast<uint8_t>(all.size());
+  // The values the path that skips the branch carries join the node after its facts were recorded,
+  // and the text spells each of them when it declares its merge's variable.
+  for (const auto elseValue : elseValues) {
+    ++ir.values[elseValue].uses;
+  }
 
   for (size_t index = 0; index < mergedSlots.size(); ++index) {
     const auto slot = mergedSlots[index];

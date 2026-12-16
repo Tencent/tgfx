@@ -522,10 +522,10 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
     case IRNodeKind::IfBegin:
       return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
     case IRNodeKind::ForBegin: {
-      if (operands.size() < 3) {
+      if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
         return fail(" needs an initial value, a bound and a step");
       }
-      for (size_t k = 0; k < 3; ++k) {
+      for (size_t k = 0; k < LOOP_HEADER_FIXED_OPERANDS; ++k) {
         if (program.values[operands[k]].type != SLType::Int) {
           return fail(" needs int bounds");
         }
@@ -591,7 +591,7 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
           return Fail(error, NodeLabel(index, node) + " has no matching begin");
         }
         const auto& begin = stage.nodes[open.back()];
-        const auto arguments = OperandsOf(stage, begin).size() - 3;
+        const auto arguments = LoopArgumentCount(begin);
         if (OperandsOf(stage, node).size() != arguments) {
           return Fail(error,
                       NodeLabel(index, node) + " does not yield one value per loop argument");
@@ -600,6 +600,22 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
           return Fail(error, NodeLabel(index, node) + " marks an argument the loop does not carry");
         }
         open.pop_back();
+        break;
+      }
+      case IRNodeKind::BreakWhen: {
+        size_t loop = open.size();
+        while (loop > 0 && stage.nodes[open[loop - 1]].kind != IRNodeKind::ForBegin) {
+          --loop;
+        }
+        if (loop == 0) {
+          return Fail(error, NodeLabel(index, node) + " has no open loop to leave");
+        }
+        const auto& begin = stage.nodes[open[loop - 1]];
+        if (OperandsOf(stage, node).size() !=
+            ConditionOperandCount(node) + LoopArgumentCount(begin)) {
+          return Fail(error,
+                      NodeLabel(index, node) + " does not leave one value per loop argument");
+        }
         break;
       }
       default:

@@ -587,7 +587,7 @@ class StagePrinter {
         return true;
       }
       case IRNodeKind::ForBegin: {
-        if (operands.size() < 3) {
+        if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
           return Fail("a loop header has no bounds");
         }
         // The counter is the first node the header creates.
@@ -602,7 +602,7 @@ class StagePrinter {
         const auto counterValue = stage_.results[counterIndex];
         const auto counter = pool_.KeepOrGenerate(HintOf(counterValue));
         names_[counterValue] = counter;
-        for (size_t k = 3; k < operands.size(); ++k) {
+        for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
           const auto argValue = operands[k];
           const auto& argNode = NodeOf(argValue);
           if (argNode.kind != IRNodeKind::LoopArg) {
@@ -654,12 +654,12 @@ class StagePrinter {
         const auto begin = openLoops_.back();
         openLoops_.pop_back();
         const auto header = OperandsOf(stage_, stage_.nodes[begin]);
-        if (header.size() - 3 != operands.size()) {
+        if (LoopArgumentCount(stage_.nodes[begin]) != operands.size()) {
           return Fail("a loop end yields a different number of values than the loop carries");
         }
         std::vector<std::pair<std::string_view, ValueID>> group = {};
         for (size_t k = 0; k < operands.size(); ++k) {
-          const auto argValue = header[3 + k];
+          const auto argValue = header[LOOP_HEADER_FIXED_OPERANDS + k];
           const auto& argNode = NodeOf(argValue);
           const auto& name = TempName(argNode.temp, argValue);
           // The loop result of a changed argument reads the same variable after the loop.
@@ -671,7 +671,7 @@ class StagePrinter {
               names_[stage_.results[result]] = name;
             }
           }
-          if ((node.aux >> k) & 1u) {
+          if (LoopYieldChanged(node, k)) {
             group.emplace_back(name, operands[k]);
           }
         }
@@ -769,25 +769,27 @@ class StagePrinter {
         if (openLoops_.empty()) {
           return Fail("a break has no open loop to leave");
         }
-        const auto header = OperandsOf(stage_, stage_.nodes[openLoops_.back()]);
-        if (header.size() < 3) {
+        const auto& beginNode = stage_.nodes[openLoops_.back()];
+        const auto header = OperandsOf(stage_, beginNode);
+        if (header.size() < LOOP_HEADER_FIXED_OPERANDS) {
           return Fail("a loop header has no bounds");
         }
         const auto testCount = ConditionOperandCount(node);
-        if (operands.size() != testCount + header.size() - 3) {
+        if (operands.size() != testCount + LoopArgumentCount(beginNode)) {
           return Fail("a break leaves a different number of values than the loop carries");
         }
         // The IR records what each loop argument holds when the break leaves the loop, while the
         // text variable only learns a new value at the loop end. Writing it here is what keeps a
         // break that follows an assignment from leaving the previous iteration's value behind.
         std::vector<std::pair<std::string_view, ValueID>> group = {};
-        for (size_t k = 3; k < header.size(); ++k) {
+        for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < header.size(); ++k) {
           const auto argValue = header[k];
           const auto& argNode = NodeOf(argValue);
           if (argNode.kind != IRNodeKind::LoopArg) {
             return Fail("a loop header carries a value that is not a loop argument");
           }
-          group.emplace_back(TempName(argNode.temp, argValue), operands[testCount + k - 3]);
+          group.emplace_back(TempName(argNode.temp, argValue),
+                             operands[testCount + k - LOOP_HEADER_FIXED_OPERANDS]);
         }
         out_->append(dialect_.indent);
         out_->append("if (");

@@ -829,7 +829,7 @@ bool SPIRVShaderBuilder::EmitCondition(const ProgramIR& program, const StageIR& 
 bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& list, size_t index,
                                       std::string* error) {
   const auto operands = OperandsOf(list, list.nodes[index]);
-  if (operands.size() < 3) {
+  if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
     return Fail(error, "a loop header has no bounds");
   }
   const auto initId = ValueIdOf(program, operands[0], error);
@@ -874,7 +874,7 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
   loop.counterBackEdge = offset + 2;
   valueIds[(*results)[counterIndex]] = loop.counterId;
 
-  for (size_t k = 3; k < operands.size(); ++k) {
+  for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
     const auto argumentValue = operands[k];
     const auto& argumentNode = list.nodes[program.values[argumentValue].node];
     if (argumentNode.kind != IRNodeKind::LoopArg) {
@@ -939,7 +939,7 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
   writer.Inst(spirv::OP_I_ADD, {intType, next, loop.counterId, loop.stepId});
   writer.func[loop.counterBackEdge] = next;
   for (size_t k = 0; k < loop.arguments.size(); ++k) {
-    if (((node.aux >> k) & 1u) != 0) {
+    if (LoopYieldChanged(node, k)) {
       writer.func[loop.arguments[k].backEdge] = yields[k];
     } else {
       // An argument the body never changed carries the value it was entered with around the loop.
@@ -964,9 +964,7 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
     const auto& argument = loop.arguments[argumentIndex];
     std::vector<std::pair<uint32_t, uint32_t>> incoming = {{argument.id, loop.headerLabel}};
     for (const auto& exit : loop.exits) {
-      if (argumentIndex < exit.values.size()) {
-        incoming.emplace_back(exit.values[argumentIndex], exit.parentLabel);
-      }
+      incoming.emplace_back(exit.values[argumentIndex], exit.parentLabel);
     }
     const auto id = EmitPhi(resultNode.type, incoming, nullptr, error);
     if (id == 0) {
@@ -1064,6 +1062,10 @@ bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const StageIR& 
   }
   const auto operands = OperandsOf(list, node);
   const auto testCount = ConditionOperandCount(node);
+  auto& loop = loopStack.back();
+  if (operands.size() - testCount != loop.arguments.size()) {
+    return Fail(error, "a break leaves a different number of values than the loop carries");
+  }
   LoopInfo::Exit exit = {};
   exit.parentLabel = currentLabel;
   for (size_t k = testCount; k < operands.size(); ++k) {
@@ -1073,7 +1075,6 @@ bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const StageIR& 
     }
     exit.values.push_back(id);
   }
-  auto& loop = loopStack.back();
   loop.exits.push_back(std::move(exit));
   writer.Sink(&writer.func);
   // The loop header already named the exit as its merge block, so this branch needs no selection
