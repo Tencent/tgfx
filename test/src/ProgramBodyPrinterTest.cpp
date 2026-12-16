@@ -160,6 +160,63 @@ TEST(ProgramBodyPrinterTest, AssignsTheLoopArgumentsBeforeABreak) {
   EXPECT_LT(assignAt, breakAt) << body;
 }
 
+// An argument the body has not written yet still holds its own value, which the variable already
+// carries: the break writes nothing for it.
+TEST(ProgramBodyPrinterTest, LeavesTheBreakBlockEmptyWhenNoArgumentChanged) {
+  ProgramIRBuilder builder = {};
+  const auto color = MakeColorSlot(&builder);
+  const auto one = builder.CreateConstant(1.0f);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                    "index");
+    builder.CreateBreakWhen(one);
+  }
+  builder.StoreColorOutput(builder.ReadSlot(color));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  const auto breakAt = body.find("break;");
+  ASSERT_NE(breakAt, std::string::npos) << body;
+  const auto ifAt = body.rfind("if (", breakAt);
+  ASSERT_NE(ifAt, std::string::npos) << body;
+  const auto assignAt = body.find(" = ", ifAt);
+  EXPECT_TRUE(assignAt == std::string::npos || assignAt > breakAt) << body;
+}
+
+TEST(ProgramBodyPrinterTest, WritesOnlyTheArgumentTheBreakChanged) {
+  ProgramIRBuilder builder = {};
+  const auto changed = MakeColorSlot(&builder);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto untouched = builder.CreateSlot(SLType::Float4, "kept");
+  builder.AssignSlot(untouched, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  const auto one = builder.CreateConstant(1.0f);
+  const auto white = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                    "index");
+    builder.AssignSlot(changed,
+                       builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(changed), white));
+    builder.CreateBreakWhen(one);
+  }
+  builder.StoreColorOutput(builder.ReadSlot(untouched));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  const auto body = PrintFragmentBody(builder.IR());
+  ASSERT_FALSE(body.empty());
+  const auto breakAt = body.find("break;");
+  ASSERT_NE(breakAt, std::string::npos) << body;
+  const auto ifAt = body.rfind("if (", breakAt);
+  ASSERT_NE(ifAt, std::string::npos) << body;
+  const auto block = body.substr(ifAt, breakAt - ifAt);
+  EXPECT_NE(block.find("color = "), std::string::npos) << body;
+  EXPECT_EQ(block.find("kept = "), std::string::npos) << body;
+  // One member is assigned straight from the value it was declared under, so no local is staged.
+  EXPECT_EQ(block.find("highp "), std::string::npos) << body;
+}
+
 TEST(ProgramBodyPrinterTest, PrintsTheCounterNameTheLoopOwns) {
   ProgramIRBuilder builder = {};
   const auto color = MakeColorSlot(&builder);

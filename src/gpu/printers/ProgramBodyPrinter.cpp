@@ -788,8 +788,13 @@ class StagePrinter {
           if (argNode.kind != IRNodeKind::LoopArg) {
             return Fail("a loop header carries a value that is not a loop argument");
           }
-          group.emplace_back(TempName(argNode.temp, argValue),
-                             operands[testCount + k - LOOP_HEADER_FIXED_OPERANDS]);
+          const auto exitValue = operands[testCount + k - LOOP_HEADER_FIXED_OPERANDS];
+          // The argument's own value is what its variable already holds, whatever the iteration: a
+          // loop argument prints as the variable, so the two are one storage.
+          if (exitValue == argValue) {
+            continue;
+          }
+          group.emplace_back(TempName(argNode.temp, argValue), exitValue);
         }
         out_->append(dialect_.indent);
         out_->append("if (");
