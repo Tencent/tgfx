@@ -48,8 +48,6 @@ class TransformImage : public Image {
   std::shared_ptr<Image> source = nullptr;
 
  protected:
-  friend class NoiseFilterImage;
-
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxySubset(

@@ -26,7 +26,6 @@
 #include <vector>
 #include "core/filters/NoiseCompositeImageFilter.h"
 #include "core/images/FilterImage.h"
-#include "core/images/NoiseFilterImage.h"
 #include "core/utils/Types.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/FilterEvaluationContext.h"
@@ -38,6 +37,7 @@
 #include "gtest/gtest.h"
 #include "layers/FrameRenderCache.h"
 #include "layers/OffscreenRenderer.h"
+#include "layers/filters/FilterWindowSupport.h"
 #include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageInfo.h"
@@ -421,15 +421,15 @@ class CountingEmitFragmentProcessor : public FragmentProcessor {
     return allocator->make<CountingEmitFragmentProcessor>(count);
   }
 
+  explicit CountingEmitFragmentProcessor(int* count) : FragmentProcessor(ClassID()), count(count) {
+  }
+
   std::string name() const override {
     return "CountingEmitFragmentProcessor";
   }
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
-
-  explicit CountingEmitFragmentProcessor(int* count) : FragmentProcessor(ClassID()), count(count) {
-  }
 
   void emitCode(EmitArgs& args) const override {
     ++(*count);
@@ -551,24 +551,29 @@ TestImage RenderCanvasRegion(Context* context, const std::shared_ptr<Image>& ima
 
 std::shared_ptr<NoiseCompositeImageFilter> GetNoiseCompositeFilter(
     const std::shared_ptr<Image>& image) {
-  if (image == nullptr || Types::Get(image.get()) != Types::ImageType::NoiseFilter) {
+  if (image == nullptr || Types::Get(image.get()) != Types::ImageType::Filter) {
     return nullptr;
   }
-  std::shared_ptr<FilterImage> innerFilter = nullptr;
-  TGFX_PRIVATE_ACCESS({ innerFilter = static_cast<NoiseFilterImage*>(image.get())->filterImage; })
-  if (innerFilter == nullptr || innerFilter->filter == nullptr) {
+  const auto* filterImage = static_cast<const FilterImage*>(image.get());
+  if (filterImage->filter == nullptr) {
     return nullptr;
   }
-  return std::static_pointer_cast<NoiseCompositeImageFilter>(innerFilter->filter);
+  return std::static_pointer_cast<NoiseCompositeImageFilter>(filterImage->filter);
 }
 
 std::shared_ptr<FilterImage> GetNoiseFilterImage(const std::shared_ptr<Image>& image) {
-  if (image == nullptr || Types::Get(image.get()) != Types::ImageType::NoiseFilter) {
+  if (image == nullptr || Types::Get(image.get()) != Types::ImageType::Filter) {
     return nullptr;
   }
-  std::shared_ptr<FilterImage> innerFilter = nullptr;
-  TGFX_PRIVATE_ACCESS({ innerFilter = static_cast<NoiseFilterImage*>(image.get())->filterImage; })
-  return innerFilter;
+  const auto* filterImage = static_cast<const FilterImage*>(image.get());
+  if (filterImage->source == nullptr || filterImage->filter == nullptr) {
+    return nullptr;
+  }
+  auto plain = FilterImage::MakeFrom(filterImage->source, filterImage->filter);
+  if (plain == nullptr || Types::Get(plain.get()) != Types::ImageType::Filter) {
+    return nullptr;
+  }
+  return std::static_pointer_cast<FilterImage>(plain);
 }
 
 int CountVisiblePixels(const TestImage& image) {
@@ -723,7 +728,7 @@ TGFX_TEST(NoiseTextureWindowTest, NoiseFilterImagePreservesSnapshotContract) {
   Point offset = {};
   auto noiseImage = noiseFilter->filterImage(source, 1.0f, Rect::MakeWH(width, height), &offset);
   ASSERT_NE(noiseImage, nullptr);
-  EXPECT_EQ(Types::Get(noiseImage.get()), Types::ImageType::NoiseFilter);
+  EXPECT_EQ(Types::Get(noiseImage.get()), Types::ImageType::Filter);
   EXPECT_NE(Types::Get(noiseImage.get()), Types::ImageType::Rasterized);
 
   auto snapshot = noiseImage->makeRasterized();
@@ -734,13 +739,22 @@ TGFX_TEST(NoiseTextureWindowTest, NoiseFilterImagePreservesSnapshotContract) {
 
   auto mipmapped = noiseImage->makeMipmapped(true);
   ASSERT_NE(mipmapped, nullptr);
-  std::shared_ptr<FilterImage> mipmappedFilter = nullptr;
-  TGFX_PRIVATE_ACCESS(
-      { mipmappedFilter = static_cast<NoiseFilterImage*>(mipmapped.get())->filterImage; })
+  EXPECT_NE(mipmapped, noiseImage);
+  EXPECT_TRUE(mipmapped->hasMipmaps());
+  ASSERT_EQ(Types::Get(mipmapped.get()), Types::ImageType::Filter);
+  auto* mipmappedFilter = static_cast<FilterImage*>(mipmapped.get());
   ASSERT_NE(mipmappedFilter, nullptr);
-  NoiseCompositeSource composite = {};
-  ASSERT_TRUE(static_cast<NoiseFilterImage*>(mipmapped.get())->getNoiseCompositeSource(&composite));
+  OverlayCompositeSource composite = {};
+  ASSERT_TRUE(mipmappedFilter->getOverlayCompositeSource(&composite));
   EXPECT_EQ(composite.source, mipmappedFilter->source);
+
+  auto scaled = noiseImage->makeScaled(32, 24, SamplingOptions());
+  ASSERT_NE(scaled, nullptr);
+  EXPECT_EQ(Types::Get(scaled.get()), Types::ImageType::Rasterized);
+
+  auto filtered = noiseImage->makeWithFilter(ImageFilter::ColorFilter(ColorFilter::Luma()));
+  ASSERT_NE(filtered, nullptr);
+  EXPECT_EQ(Types::Get(filtered.get()), Types::ImageType::Filter);
 }
 
 TGFX_TEST(NoiseTextureWindowTest, NoiseTextureFusesIntoDisplacedSampling) {
@@ -1324,13 +1338,14 @@ TGFX_TEST_PRIVATE(NoiseTextureWindowTest, NoiseCompositeMatchesLegacyBlendPipeli
     ASSERT_EQ(legacy.height, height);
     EXPECT_LE(MaxDifference(fused, legacy), 1);
 
-    if (blendMode == BlendMode::Clear) {
+    if (blendMode == BlendMode::Clear || blendMode == BlendMode::SrcOut) {
       EXPECT_EQ(CountVisiblePixels(fused), 0);
-      EXPECT_EQ(CountVisiblePixels(legacy), 0);
     } else if (blendMode == BlendMode::Src) {
       EXPECT_GT(CountPixelsOverFour(fused, bare), 32);
     } else if (blendMode == BlendMode::Dst) {
       EXPECT_LE(MaxDifference(fused, bare), 1);
+    } else {
+      EXPECT_GT(CountVisiblePixels(fused), 0);
     }
   }
 }
@@ -1357,6 +1372,7 @@ TGFX_TEST(NoiseTextureWindowTest, WindowLimitsAndFallbacksStayExplicit) {
   ASSERT_NE(smallFragment, nullptr);
   EXPECT_FALSE(smallEvaluation.hasError());
   EXPECT_EQ(smallEvaluation.materializationCount(), 2);
+  smallFragment = nullptr;
 
   // Strict sampling must stay on a bounded window instead of forcing the oversized full snapshot.
   FilterEvaluationContext strictEvaluation = {};
@@ -1376,6 +1392,7 @@ TGFX_TEST(NoiseTextureWindowTest, WindowLimitsAndFallbacksStayExplicit) {
     }
   }
   EXPECT_TRUE(sawStrictWindow);
+  strictFragment = nullptr;
 
   FilterEvaluationContext fullEvaluation = {};
   FPArgs fullArgs = {context, 0, Rect::MakeWH(static_cast<float>(textureLimit + 1), 8.0f), 1.0f};
@@ -1400,6 +1417,36 @@ TGFX_TEST(NoiseTextureWindowTest, WindowLimitsAndFallbacksStayExplicit) {
       FragmentProcessor::Make(textured, textureArgs, SamplingOptions(FilterMode::Linear));
   EXPECT_EQ(textureFragment, nullptr);
   EXPECT_TRUE(textureEvaluation.hasError());
+
+  auto mipmappedNoise = largeNoise->makeMipmapped(true);
+  ASSERT_NE(mipmappedNoise, nullptr);
+  EXPECT_NE(mipmappedNoise, largeNoise);
+  EXPECT_TRUE(mipmappedNoise->hasMipmaps());
+  ASSERT_EQ(Types::Get(mipmappedNoise.get()), Types::ImageType::Filter);
+  auto* mipmappedFilter = static_cast<FilterImage*>(mipmappedNoise.get());
+  ASSERT_NE(mipmappedFilter, nullptr);
+  EXPECT_TRUE(mipmappedFilter->isWindowSamplingInvariant(
+      SamplingOptions(FilterMode::Linear, MipmapMode::None)));
+  EXPECT_FALSE(mipmappedFilter->isWindowSamplingInvariant(
+      SamplingOptions(FilterMode::Linear, MipmapMode::Linear)));
+
+  FilterEvaluationContext mipmapNoneEvaluation = {};
+  FPArgs mipmapNoneArgs = {context, 0, Rect::MakeXYWH(16.0f, 0.0f, 64.0f, 8.0f), 1.0f};
+  mipmapNoneArgs.filterContext = &mipmapNoneEvaluation;
+  auto mipmapNoneFragment = FragmentProcessor::Make(
+      mipmappedNoise, mipmapNoneArgs, SamplingOptions(FilterMode::Linear, MipmapMode::None));
+  ASSERT_NE(mipmapNoneFragment, nullptr);
+  EXPECT_FALSE(mipmapNoneEvaluation.hasError());
+  EXPECT_GT(mipmapNoneEvaluation.materializationCount(), 0);
+  mipmapNoneFragment = nullptr;
+
+  FilterEvaluationContext mipmapLinearEvaluation = {};
+  FPArgs mipmapLinearArgs = mipmapNoneArgs;
+  mipmapLinearArgs.filterContext = &mipmapLinearEvaluation;
+  auto mipmapLinearFragment = FragmentProcessor::Make(
+      mipmappedNoise, mipmapLinearArgs, SamplingOptions(FilterMode::Linear, MipmapMode::Linear));
+  EXPECT_EQ(mipmapLinearFragment, nullptr);
+  EXPECT_TRUE(mipmapLinearEvaluation.hasError());
 
   auto smallSource = MakeSolidPictureImage(64, 48);
   ASSERT_NE(smallSource, nullptr);
@@ -1436,6 +1483,7 @@ TGFX_TEST(NoiseTextureWindowTest, WindowLimitsAndFallbacksStayExplicit) {
     }
   }
   EXPECT_TRUE(sawScaledWindow);
+  scaledFragment = nullptr;
 
   FilterEvaluationContext snapshotEvaluation = {};
   FPArgs snapshotArgs = {context, 0, Rect::MakeXYWH(16.0f, 12.0f, 32.0f, 24.0f), 1.0f};
@@ -1451,6 +1499,7 @@ TGFX_TEST(NoiseTextureWindowTest, WindowLimitsAndFallbacksStayExplicit) {
     }
   }
   EXPECT_TRUE(sawFullSnapshot);
+  snapshotFragment = nullptr;
 
   FilterEvaluationContext repeatEvaluation = {};
   FPArgs repeatArgs = {context, 0, Rect::MakeXYWH(16.0f, 12.0f, 32.0f, 24.0f), 1.0f};
@@ -1468,6 +1517,7 @@ TGFX_TEST(NoiseTextureWindowTest, WindowLimitsAndFallbacksStayExplicit) {
   EXPECT_EQ(tiledEffect->textureProxy->width(), 64);
   EXPECT_EQ(tiledEffect->textureProxy->height(), 48);
 #endif
+  repeatFragment = nullptr;
 
   // A SubsetImage passes a restricted sampleArea; NoiseFilterImage must still materialize only the
   // requested window instead of rejecting the sampleArea or falling back to the full image.
@@ -1481,17 +1531,140 @@ TGFX_TEST(NoiseTextureWindowTest, WindowLimitsAndFallbacksStayExplicit) {
   FilterEvaluationContext subsetEvaluation = {};
   auto subsetFragment = RenderFragment(context, subset, Matrix::I(), 32, 24, &subsetEvaluation);
   ASSERT_FALSE(subsetFragment.pixels.empty());
+  EXPECT_GT(CountVisiblePixels(subsetFragment), 0);
   EXPECT_FALSE(subsetEvaluation.hasError());
+  auto subsetFull = RenderFragment(context, subset, Matrix::I(), 32, 24, nullptr);
+  ASSERT_GT(CountVisiblePixels(subsetFull), 0);
+  EXPECT_LE(MaxDifference(subsetFragment, subsetFull), 2);
   bool sawSubsetWindow = false;
   for (int index = 0; index < subsetEvaluation.materializationCount(); ++index) {
     const auto& key = subsetEvaluation.materializationKey(index);
     if (key.producer == subsetNoise.get()) {
       sawSubsetWindow = true;
-      EXPECT_LT(key.width, 64);
-      EXPECT_LT(key.height, 48);
+      EXPECT_LE(key.width, 36);
+      EXPECT_LE(key.height, 28);
     }
   }
   EXPECT_TRUE(sawSubsetWindow);
+}
+
+TGFX_TEST(NoiseTextureWindowTest, ScaledNoiseWindowsShareFixedSourceGrid) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  struct ScaleCase {
+    int sourceWidth = 0;
+    int sourceHeight = 0;
+    int targetWidth = 0;
+    int targetHeight = 0;
+    Rect windowDrawRect = {};
+  };
+  const ScaleCase cases[] = {
+      {100, 100, 50, 50, Rect::MakeXYWH(5.0f, 5.0f, 40.0f, 40.0f)},
+      {65, 48, 33, 24, Rect::MakeXYWH(4.0f, 4.0f, 25.0f, 16.0f)},
+  };
+  auto render = [&](const std::shared_ptr<Image>& image, int targetWidth, int targetHeight,
+                    const Matrix& uvMatrix, const Rect& drawRect,
+                    FilterEvaluationContext* evaluation) {
+    auto target = RenderTargetProxy::Make(context, targetWidth, targetHeight, false, 1, false,
+                                          ImageOrigin::TopLeft, BackingFit::Exact);
+    if (target == nullptr) {
+      return TestImage{};
+    }
+    FPArgs args(context, 0, drawRect, 0.5f);
+    args.filterContext = evaluation;
+    auto fragment =
+        FragmentProcessor::Make(image, args, SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                                SrcRectConstraint::Fast, &uvMatrix);
+    if (fragment == nullptr ||
+        !context->drawingManager()->fillRTWithFP(target, std::move(fragment), 0) ||
+        !context->flushAndSubmit(true)) {
+      return TestImage{};
+    }
+    auto backing = target->getRenderTarget();
+    if (backing == nullptr) {
+      return TestImage{};
+    }
+    auto surface =
+        Surface::MakeFrom(context, backing->getBackendRenderTarget(), ImageOrigin::TopLeft);
+    return ReadSurface(surface.get());
+  };
+  auto findNoiseKey = [](const FilterEvaluationContext& evaluation, const void* producer) {
+    for (int index = 0; index < evaluation.materializationCount(); ++index) {
+      if (evaluation.materializationKey(index).producer == producer) {
+        return index;
+      }
+    }
+    return -1;
+  };
+
+  for (const auto& scaleCase : cases) {
+    SCOPED_TRACE(scaleCase.sourceWidth);
+    auto source = MakePatternBufferImage(scaleCase.sourceWidth, scaleCase.sourceHeight);
+    ASSERT_NE(source, nullptr);
+    auto bounds = Rect::MakeWH(static_cast<float>(scaleCase.sourceWidth),
+                               static_cast<float>(scaleCase.sourceHeight));
+    auto noiseFilter =
+        NoiseFilter::MakeMono(10.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220), 42.0f);
+    Point offset = {};
+    auto noiseImage = noiseFilter->filterImage(source, 1.0f, bounds, &offset);
+    ASSERT_NE(noiseImage, nullptr);
+    auto uvMatrix = Matrix::MakeScale(
+        static_cast<float>(scaleCase.sourceWidth) / static_cast<float>(scaleCase.targetWidth),
+        static_cast<float>(scaleCase.sourceHeight) / static_cast<float>(scaleCase.targetHeight));
+
+    FilterEvaluationContext fullEvaluation = {};
+    auto full = render(noiseImage, scaleCase.targetWidth, scaleCase.targetHeight, uvMatrix,
+                       Rect::MakeWH(static_cast<float>(scaleCase.targetWidth),
+                                    static_cast<float>(scaleCase.targetHeight)),
+                       &fullEvaluation);
+    ASSERT_GT(CountVisiblePixels(full), 0);
+    auto fullKeyIndex = findNoiseKey(fullEvaluation, noiseImage.get());
+    ASSERT_GE(fullKeyIndex, 0);
+    auto fullKey = fullEvaluation.materializationKey(fullKeyIndex);
+    EXPECT_EQ(fullKey.sourceRect, bounds);
+    EXPECT_EQ(fullKey.width, scaleCase.targetWidth);
+    EXPECT_EQ(fullKey.height, scaleCase.targetHeight);
+
+    FilterEvaluationContext windowEvaluation = {};
+    auto window = render(noiseImage, scaleCase.targetWidth, scaleCase.targetHeight, uvMatrix,
+                         scaleCase.windowDrawRect, &windowEvaluation);
+    ASSERT_GT(CountVisiblePixels(window), 0);
+    auto windowKeyIndex = findNoiseKey(windowEvaluation, noiseImage.get());
+    ASSERT_GE(windowKeyIndex, 0);
+    auto windowKey = windowEvaluation.materializationKey(windowKeyIndex);
+    EXPECT_NEAR(static_cast<float>(windowKey.width) / windowKey.sourceRect.width(),
+                static_cast<float>(fullKey.width) / fullKey.sourceRect.width(), 1e-4f);
+    EXPECT_NEAR(static_cast<float>(windowKey.height) / windowKey.sourceRect.height(),
+                static_cast<float>(fullKey.height) / fullKey.sourceRect.height(), 1e-4f);
+    if (scaleCase.sourceWidth == 100) {
+      EXPECT_EQ(windowKey.sourceRect, Rect::MakeLTRB(8.0f, 8.0f, 92.0f, 92.0f));
+      EXPECT_EQ(windowKey.width, 42);
+      EXPECT_EQ(windowKey.height, 42);
+    } else {
+      EXPECT_EQ(windowKey.width, 27);
+      EXPECT_EQ(windowKey.height, 18);
+    }
+
+    auto x0 = static_cast<int>(scaleCase.windowDrawRect.left) + 1;
+    auto y0 = static_cast<int>(scaleCase.windowDrawRect.top) + 1;
+    auto x1 = static_cast<int>(scaleCase.windowDrawRect.right) - 1;
+    auto y1 = static_cast<int>(scaleCase.windowDrawRect.bottom) - 1;
+    int maximumDifference = 0;
+    for (int y = y0; y < y1; ++y) {
+      for (int x = x0; x < x1; ++x) {
+        auto offset =
+            (static_cast<size_t>(y) * static_cast<size_t>(full.width) + static_cast<size_t>(x)) * 4;
+        for (size_t channel = 0; channel < 4; ++channel) {
+          maximumDifference = std::max(maximumDifference,
+                                       std::abs(static_cast<int>(full.pixels[offset + channel]) -
+                                                static_cast<int>(window.pixels[offset + channel])));
+        }
+      }
+    }
+    EXPECT_LE(maximumDifference, 2);
+  }
 }
 
 TGFX_TEST(NoiseTextureWindowTest, StrictClipOnTextureOverNoiseUsesBoundedWindow) {
@@ -1862,12 +2035,12 @@ TGFX_TEST(NoiseTextureWindowTest, WindowInvariantPolicyCoversBuiltInFilters) {
   ASSERT_NE(noiseFilter, nullptr);
   ASSERT_NE(textureFilter, nullptr);
   ASSERT_NE(blurFilter, nullptr);
-  EXPECT_TRUE(FrameRenderCache::IsWindowInvariant(blendFilter.get()));
-  EXPECT_TRUE(FrameRenderCache::IsWindowInvariant(colorMatrixFilter.get()));
-  EXPECT_TRUE(FrameRenderCache::IsWindowInvariant(noiseFilter.get()));
-  EXPECT_TRUE(FrameRenderCache::IsWindowInvariant(textureFilter.get()));
-  EXPECT_FALSE(FrameRenderCache::IsWindowInvariant(blurFilter.get()));
-  EXPECT_FALSE(FrameRenderCache::IsWindowInvariant(customFilter.get()));
+  EXPECT_TRUE(IsWindowInvariantFilter(blendFilter.get()));
+  EXPECT_TRUE(IsWindowInvariantFilter(colorMatrixFilter.get()));
+  EXPECT_TRUE(IsWindowInvariantFilter(noiseFilter.get()));
+  EXPECT_TRUE(IsWindowInvariantFilter(textureFilter.get()));
+  EXPECT_FALSE(IsWindowInvariantFilter(blurFilter.get()));
+  EXPECT_FALSE(IsWindowInvariantFilter(customFilter.get()));
 }
 
 TGFX_TEST(NoiseTextureWindowTest, TiledFrameSharedChainsMatchDirect) {
@@ -1981,6 +2154,31 @@ TGFX_TEST(NoiseTextureWindowTest, PictureFailureIsIsolatedToAffectedDraw) {
   EXPECT_GT(pixelAlpha(16, 16), 200);
   EXPECT_GT(pixelAlpha(16, 80), 200);
   EXPECT_EQ(pixelAlpha(16, 48), 0);
+}
+
+TGFX_TEST(NoiseTextureWindowTest, TextureSourceFailureDoesNotCacheTransparentWindow) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  constexpr int width = 64;
+  constexpr int height = 64;
+  auto source = FailingImage::Make(width, height);
+  ASSERT_NE(source, nullptr);
+  auto textureFilter = TextureFilter::Make(24.0f, 24.0f, 8.0f, 3491, true);
+  ASSERT_NE(textureFilter, nullptr);
+  auto filtered = textureFilter->filterImage(source, 1.0f, Rect::MakeWH(width, height), nullptr);
+  ASSERT_NE(filtered, nullptr);
+
+  FilterEvaluationContext evaluation = {};
+  FPArgs args(context, 0, Rect::MakeWH(width, height), 1.0f);
+  args.filterContext = &evaluation;
+  auto fragment = FragmentProcessor::Make(filtered, args,
+                                          SamplingOptions(FilterMode::Linear, MipmapMode::None));
+  EXPECT_EQ(fragment, nullptr);
+  EXPECT_TRUE(evaluation.hasError());
+  EXPECT_EQ(evaluation.materializationCount(), 0);
+  EXPECT_EQ(source->asFragmentProcessorCount(), 1);
 }
 
 TGFX_TEST(NoiseTextureWindowTest, BufferBackedNoiseTextureParity) {
@@ -2150,11 +2348,14 @@ TGFX_TEST_PRIVATE(NoiseTextureWindowTest, SharedTextureWindowPlanIsReused) {
     ASSERT_NE(first, nullptr);
     ASSERT_FALSE(evaluation.hasError());
     EXPECT_EQ(evaluation.windowPlans.size(), 1u);
+    auto firstMaterializationCount = evaluation.materializationCount();
+    ASSERT_GT(firstMaterializationCount, 0);
 
     auto second = makeFragment(Rect::MakeXYWH(64.0f, 0.0f, 64.0f, 64.0f));
     ASSERT_NE(second, nullptr);
     ASSERT_FALSE(evaluation.hasError());
     EXPECT_EQ(evaluation.windowPlans.size(), 1u);
+    EXPECT_EQ(evaluation.materializationCount(), firstMaterializationCount);
     for (int index = 0; index < evaluation.materializationCount(); ++index) {
       const auto& key = evaluation.materializationKey(index);
       EXPECT_GT(key.width, 0);

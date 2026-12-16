@@ -40,6 +40,27 @@ class TPArgs;
  * the rect and scale describe the exact output grid.
  */
 struct FilterWindowKey {
+  /**
+   * Inputs for constructing a window key. The owner supplies alphaOnly and colorSpace, while
+   * source identifies the sampled object and may not be an Image.
+   */
+  struct Spec {
+    const void* producer = nullptr;
+    const void* source = nullptr;
+    const Image* owner = nullptr;
+    Rect sourceRect = {};
+    Rect recordedRect = {};
+    int width = 0;
+    int height = 0;
+    float scale = 1.0f;
+    bool mipmapped = false;
+    uint32_t renderFlags = 0;
+    FilterMode copyFilterMode = FilterMode::Nearest;
+    BackingFit backingFit = BackingFit::Approx;
+  };
+
+  static FilterWindowKey Make(const Spec& spec);
+
   // producer identifies the immutable filter or image instance that owns the cached window.
   const void* producer = nullptr;
   // source identifies the image sampled by the producer.

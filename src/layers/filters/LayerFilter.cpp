@@ -17,8 +17,27 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/filters/LayerFilter.h"
+#include "core/utils/Types.h"
+#include "layers/filters/FilterWindowSupport.h"
 
 namespace tgfx {
+
+bool IsWindowInvariantFilter(const LayerFilter* filter) {
+  if (filter == nullptr) {
+    return false;
+  }
+  switch (Types::Get(filter)) {
+    case Types::LayerFilterType::BlendFilter:
+    case Types::LayerFilterType::ColorMatrixFilter:
+    case Types::LayerFilterType::MonoNoiseFilter:
+    case Types::LayerFilterType::DuoNoiseFilter:
+    case Types::LayerFilterType::MultiNoiseFilter:
+    case Types::LayerFilterType::TextureFilter:
+      return true;
+    default:
+      return false;
+  }
+}
 
 std::shared_ptr<Image> LayerFilter::filterImage(std::shared_ptr<Image> input, float scale,
                                                 const Rect& contentBounds, Point* offset) {

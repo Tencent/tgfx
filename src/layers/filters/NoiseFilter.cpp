@@ -141,8 +141,8 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (noiseShader == nullptr) {
     return input;
   }
-  // Keep the original two-stage BlendImageFilter graph as the legacy fallback and export
-  // structure, while the common ImageFilter materialization path fuses it into one processor.
+  // Keep the original two-stage BlendImageFilter graph as the non-default-sampling fallback,
+  // while the common ImageFilter materialization path fuses it into one processor.
   auto clipFilter = ImageFilter::Blend(BlendMode::SrcIn, noiseShader);
   if (clipFilter == nullptr) {
     return input;
@@ -155,9 +155,9 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (noiseImageShader == nullptr) {
     return input;
   }
-  NoiseCompositeSource compositeSource = {};
+  OverlayCompositeSource compositeSource = {};
   compositeSource.source = input;
-  compositeSource.noiseOverlayShader = noiseShader;
+  compositeSource.overlayShader = noiseShader;
   compositeSource.blendMode = _blendMode;
   auto compositeFilter = std::make_shared<NoiseCompositeImageFilter>(
       _blendMode, std::move(noiseImageShader), noiseShader);

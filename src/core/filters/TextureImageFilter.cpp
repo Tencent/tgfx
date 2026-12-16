@@ -26,9 +26,8 @@
 #include <optional>
 #include "core/ClipStack.h"
 #include "core/filters/ComposeImageFilter.h"
-#include "core/images/NoiseFilterImage.h"
+#include "core/images/FilterImage.h"
 #include "core/images/PictureImage.h"
-#include "core/images/RasterizedImage.h"
 #include "core/images/TextureImage.h"
 #include "core/shaders/TextureGrainNoiseShader.h"
 #include "core/utils/MathExtra.h"
@@ -99,21 +98,20 @@ struct TextureSourceWindowPlan {
 FilterWindowKey MakeTextureWindowKey(const void* producer, const std::shared_ptr<Image>& source,
                                      const TextureSourceWindow& window, bool mipmapped,
                                      FilterMode copyFilterMode, uint32_t renderFlags) {
-  FilterWindowKey key = {};
-  key.producer = producer;
-  key.source = source.get();
-  key.sourceRect = window.sourceRect;
-  key.recordedRect = window.recordedRect;
-  key.width = window.rasterWidth;
-  key.height = window.rasterHeight;
-  key.scale = window.scale;
-  key.mipmapped = mipmapped;
-  key.alphaOnly = source->isAlphaOnly();
-  key.colorSpace = source->colorSpace().get();
-  key.renderFlags = renderFlags;
-  key.copyFilterMode = copyFilterMode;
-  key.backingFit = BackingFit::Exact;
-  return key;
+  FilterWindowKey::Spec spec = {};
+  spec.producer = producer;
+  spec.source = source.get();
+  spec.owner = source.get();
+  spec.sourceRect = window.sourceRect;
+  spec.recordedRect = window.recordedRect;
+  spec.width = window.rasterWidth;
+  spec.height = window.rasterHeight;
+  spec.scale = window.scale;
+  spec.mipmapped = mipmapped;
+  spec.renderFlags = renderFlags;
+  spec.copyFilterMode = copyFilterMode;
+  spec.backingFit = BackingFit::Exact;
+  return FilterWindowKey::Make(spec);
 }
 
 struct TextureGrainGradient {
@@ -984,7 +982,7 @@ std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Im
   Brush brush = {{}, BlendMode::Src};
   renderContext.drawImage(source, copySampling, raster.sourceToTarget, clip, brush);
   renderContext.flush();
-  if (context != nullptr && context->hasError()) {
+  if (renderContext.hadDrawFailure() || (context != nullptr && context->hasError())) {
     return nullptr;
   }
   auto textureProxy = raster.target->asTextureProxy();
@@ -1105,9 +1103,9 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
     return nullptr;
   }
   auto sourceType = Types::Get(source.get());
-  const auto* noiseImage = sourceType == Types::ImageType::NoiseFilter
-                               ? static_cast<const NoiseFilterImage*>(source.get())
-                               : nullptr;
+  const auto* filterImage = sourceType == Types::ImageType::Filter
+                                ? static_cast<const FilterImage*>(source.get())
+                                : nullptr;
   auto maximumTextureDimension = args.context->gpu()->limits()->maxTextureDimension2D;
   if (params.preserveInputAlpha && source->isAlphaOnly()) {
     return FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
@@ -1203,9 +1201,9 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
   // Fold an upstream pixel-local overlay composite into the Texture sampling shader. The raw
   // source still needs the same fixed-grid window, but the overlay is evaluated only at the output
   // samples instead of being rasterized over the entire reverse-expanded window first.
-  NoiseCompositeSource compositeSource = {};
+  OverlayCompositeSource compositeSource = {};
   bool canFuseComposite =
-      noiseImage != nullptr && noiseImage->getNoiseCompositeSource(&compositeSource);
+      filterImage != nullptr && filterImage->getOverlayCompositeSource(&compositeSource);
   if (canFuseComposite) {
     auto outputSourceRect = windowRect;
     if (uvMatrix != nullptr) {
@@ -1229,7 +1227,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
                                    : windowArea >= outputArea);
     canFuseComposite = compositeSource.isValid() && compositeSource.blendMode != BlendMode::Clear &&
                        compositeSource.blendMode != BlendMode::Dst && !source->isAlphaOnly() &&
-                       !source->hasMipmaps() &&
+                       (!source->hasMipmaps() || sampling.mipmapMode == MipmapMode::None) &&
                        compositeSource.source->width() == source->width() &&
                        compositeSource.source->height() == source->height() &&
                        FloatNearlyEqual(window.scale, 1.0f) &&
@@ -1249,7 +1247,7 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
         rawSourceToTarget.preConcat(*uvMatrix);
       }
       auto makeOverlayFragment = [&]() {
-        return FragmentProcessor::Make(compositeSource.noiseOverlayShader, effectiveArgs, uvMatrix);
+        return FragmentProcessor::Make(compositeSource.overlayShader, effectiveArgs, uvMatrix);
       };
       auto makeOffsettableSource = [&]() -> PlacementPtr<FragmentProcessor> {
         auto rawFragment =
@@ -1304,17 +1302,9 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
 
   std::shared_ptr<TextureProxy> sourceProxy = nullptr;
   bool reusesWindowForOriginalSampling = false;
-  if (args.filterContext != nullptr && CoversWholeSourceWindow(window) && !source->hasMipmaps()) {
-    if (sourceType == Types::ImageType::Rasterized) {
-      auto* rasterized = static_cast<const RasterizedImage*>(source.get());
-      if (rasterized->isWindowSamplingInvariant()) {
-        sourceProxy = rasterized->lockTextureProxyForWindow(window.sourceRect, args);
-      }
-    } else if (noiseImage != nullptr) {
-      if (noiseImage->isWindowSamplingInvariant()) {
-        sourceProxy = noiseImage->lockTextureProxyForWindow(window.sourceRect, args);
-      }
-    }
+  if (args.filterContext != nullptr && CoversWholeSourceWindow(window) && filterImage != nullptr &&
+      filterImage->isWindowSamplingInvariant(sampling)) {
+    sourceProxy = filterImage->lockTextureProxyForWindow(window.sourceRect, args);
     if (args.filterContext->hasError()) {
       return nullptr;
     }

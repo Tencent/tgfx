@@ -612,6 +612,7 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
     FilterEvaluationContext localFilterContext = {};
     auto evaluationContext = filterContext != nullptr ? filterContext : &localFilterContext;
     if (evaluationContext->hasError()) {
+      drawFailed = true;
       return;
     }
     FilterEvaluationContext::Scope drawScope(evaluationContext);
@@ -624,6 +625,7 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
     // A draw failure skips only this draw. Later draws in the same picture can still render.
     drawScope.dismiss();
     if (failed) {
+      drawFailed = true;
       return;
     }
     drawOp->addColorFP(std::move(processor));

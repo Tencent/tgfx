@@ -23,13 +23,13 @@
 #include "core/images/RasterizedImage.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
-#include "core/utils/Types.h"
 #include "gpu/FilterEvaluationContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/FrameRenderCache.h"
+#include "layers/filters/FilterWindowSupport.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/layers/Layer.h"
@@ -67,7 +67,7 @@ double RectArea(const Rect& rect) {
 
 bool CanShareFilterEvaluation(const Layer* layer) {
   for (const auto& filter : layer->filters()) {
-    if (filter != nullptr && !FrameRenderCache::IsWindowInvariant(filter.get())) {
+    if (filter != nullptr && !IsWindowInvariantFilter(filter.get())) {
       return false;
     }
   }

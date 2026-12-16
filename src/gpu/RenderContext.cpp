@@ -476,6 +476,9 @@ bool RenderContext::flush() {
   if (opsCompositor != nullptr) {
     auto closed = opsCompositor->isClosed();
     opsCompositor->makeClosed();
+    if (opsCompositor->hadDrawFailure()) {
+      drawFailed = true;
+    }
     opsCompositor = nullptr;
     return !closed;
   }
@@ -487,6 +490,9 @@ OpsCompositor* RenderContext::getOpsCompositor(bool discardContent) {
     return nullptr;
   }
   if (opsCompositor == nullptr || opsCompositor->isClosed()) {
+    if (opsCompositor != nullptr && opsCompositor->hadDrawFailure()) {
+      drawFailed = true;
+    }
     auto drawingManager = renderTarget->getContext()->drawingManager();
     auto target = surface ? surface->collectFrame(drawingManager, renderTarget) : renderTarget;
     if (target == nullptr) {
@@ -511,6 +517,9 @@ void RenderContext::replaceRenderTarget(std::shared_ptr<RenderTargetProxy> newRe
   if (oldContent != nullptr) {
     DEBUG_ASSERT(oldContent->width() == renderTarget->width() &&
                  oldContent->height() == renderTarget->height());
+    if (opsCompositor != nullptr && opsCompositor->hadDrawFailure()) {
+      drawFailed = true;
+    }
     auto drawingManager = renderTarget->getContext()->drawingManager();
     opsCompositor = drawingManager->addOpsCompositor(renderTarget, renderFlags, std::nullopt,
                                                      _colorSpace, filterContext);

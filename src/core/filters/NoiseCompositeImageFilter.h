@@ -24,8 +24,8 @@ namespace tgfx {
 
 /**
  * NoiseFilter's outer filter. It keeps the legacy BlendImageFilter graph for non-default sampling
- * and export compatibility, and fuses source clipping and blending into one processor when the
- * ImageFilter materialization path uses default sampling.
+ * and fuses source clipping and blending into one processor when the ImageFilter materialization
+ * path uses default sampling.
  */
 class NoiseCompositeImageFilter : public BlendImageFilter {
  public:

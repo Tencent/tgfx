@@ -149,19 +149,20 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   if (context != nullptr) {
     // The source rect and target dimensions determine the exact raster transform, so sibling
     // branches of the same request can share one picture window.
-    key.producer = this;
-    key.source = picture.get();
-    key.sourceRect = clipRect;
-    key.recordedRect = clipRect;
-    key.width = textureWidth;
-    key.height = textureHeight;
-    key.scale = 1.0f;
-    key.mipmapped = mipmapped;
-    key.alphaOnly = isAlphaOnly();
-    key.colorSpace = colorSpace().get();
-    key.renderFlags = args.renderFlags;
-    key.copyFilterMode = FilterMode::Nearest;
-    key.backingFit = BackingFit::Approx;
+    FilterWindowKey::Spec spec = {};
+    spec.producer = this;
+    spec.source = picture.get();
+    spec.owner = this;
+    spec.sourceRect = clipRect;
+    spec.recordedRect = clipRect;
+    spec.width = textureWidth;
+    spec.height = textureHeight;
+    spec.scale = 1.0f;
+    spec.mipmapped = mipmapped;
+    spec.renderFlags = args.renderFlags;
+    spec.copyFilterMode = FilterMode::Nearest;
+    spec.backingFit = BackingFit::Approx;
+    key = FilterWindowKey::Make(spec);
     textureProxy = context->findTexture(key);
   }
   if (textureProxy == nullptr) {

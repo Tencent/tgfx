@@ -17,13 +17,16 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "FilterImage.h"
+#include <cmath>
 #include "core/FilterWindow.h"
 #include "core/filters/ComposeImageFilter.h"
 #include "core/images/ScaledImage.h"
 #include "core/images/SubsetImage.h"
 #include "core/utils/AddressOf.h"
+#include "gpu/DrawingManager.h"
 #include "gpu/FilterEvaluationContext.h"
 #include "gpu/processors/TiledTextureEffect.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 
 namespace tgfx {
 std::shared_ptr<Image> FilterImage::MakeFrom(std::shared_ptr<Image> source,
@@ -196,5 +199,40 @@ std::shared_ptr<TextureProxy> FilterImage::lockTextureProxyForLocalBounds(
   auto sourceBounds = localBounds;
   sourceBounds.offset(bounds.x(), bounds.y());
   return filter->lockTextureProxy(source, sourceBounds, args);
+}
+
+std::shared_ptr<TextureProxy> FilterImage::lockTextureProxyForGrid(const Rect& localBounds,
+                                                                   int width, int height,
+                                                                   float scaleX, float scaleY,
+                                                                   const TPArgs& args) const {
+  if (args.context == nullptr || source == nullptr || filter == nullptr || localBounds.isEmpty() ||
+      width <= 0 || height <= 0 || !std::isfinite(scaleX) || !std::isfinite(scaleY) ||
+      scaleX <= 0.0f || scaleY <= 0.0f) {
+    return nullptr;
+  }
+  auto renderTarget =
+      RenderTargetProxy::Make(args.context, width, height, isAlphaOnly(), 1, args.mipmapped,
+                              ImageOrigin::TopLeft, args.backingFit);
+  if (renderTarget == nullptr) {
+    return nullptr;
+  }
+  auto sourceBounds = localBounds;
+  sourceBounds.offset(bounds.x(), bounds.y());
+  FPArgs fpArgs(args.context, args.renderFlags,
+                Rect::MakeWH(static_cast<float>(width), static_cast<float>(height)),
+                std::max(scaleX, scaleY));
+  fpArgs.filterContext = args.filterContext;
+  Matrix matrix = Matrix::MakeTrans(sourceBounds.left, sourceBounds.top);
+  matrix.preScale(1.0f / scaleX, 1.0f / scaleY);
+  auto processor =
+      filter->asFragmentProcessor(source, fpArgs, {}, SrcRectConstraint::Fast, &matrix);
+  if (processor == nullptr || (args.filterContext != nullptr && args.filterContext->hasError())) {
+    return nullptr;
+  }
+  auto drawingManager = args.context->drawingManager();
+  if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
+    return nullptr;
+  }
+  return renderTarget->asTextureProxy();
 }
 }  // namespace tgfx

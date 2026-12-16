@@ -79,6 +79,15 @@ class RenderContext : public DrawContext {
    */
   bool flush();
 
+  /**
+   * Returns true if an image draw in this context was skipped because its fragment processor
+   * failed to build. Per-draw failures remain isolated for picture playback; callers that render
+   * an internal source window can use this to reject an otherwise transparent target.
+   */
+  bool hadDrawFailure() const {
+    return drawFailed;
+  }
+
   const std::shared_ptr<ColorSpace>& colorSpace() const {
     return _colorSpace;
   }
@@ -106,6 +115,7 @@ class RenderContext : public DrawContext {
   std::shared_ptr<OpsCompositor> opsCompositor = nullptr;
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
   FilterEvaluationContext* filterContext = nullptr;
+  bool drawFailed = false;
 
   Rect getClipBounds(const ClipStack& clip);
   OpsCompositor* getOpsCompositor(bool discardContent = false);

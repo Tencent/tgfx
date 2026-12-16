@@ -30,6 +30,7 @@ namespace tgfx {
  * Holds state shared by the capture and consume passes of one render. Snapshots and 3D fragment
  * sequences belong to the same raster-scale capture, so a consume pass cannot borrow a sequence
  * clipped by a different scale group. A subtree omitted from capture stores no sequence.
+ * Frame-local tile filter sharing is owned separately by FrameRenderCache.
  */
 struct CrossPassCache {
   struct ScaleCapture {

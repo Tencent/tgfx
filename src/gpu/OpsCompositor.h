@@ -137,6 +137,13 @@ class OpsCompositor {
     return renderTarget == nullptr;
   }
 
+  /**
+   * Returns true if an image draw was skipped because its fragment processor failed to build.
+   */
+  bool hadDrawFailure() const {
+    return drawFailed;
+  }
+
  private:
   // Only DrawingManager creates a compositor, and only RenderContext obtains one, so every draw that
   // reaches a render target passes through RenderContext::getOpsCompositor(), the single place that
@@ -161,6 +168,7 @@ class OpsCompositor {
   uint32_t cachedClipID = 0;
   std::shared_ptr<TextureProxy> clipTexture = nullptr;
   bool hasRectToRectDraw = false;
+  bool drawFailed = false;
   PendingOpType pendingType = PendingOpType::Unknown;
   ClipStack pendingClip = {};
   Brush pendingBrush = {};

@@ -34,6 +34,24 @@ bool FilterWindowKey::operator==(const FilterWindowKey& other) const {
          copyFilterMode == other.copyFilterMode && backingFit == other.backingFit;
 }
 
+FilterWindowKey FilterWindowKey::Make(const Spec& spec) {
+  FilterWindowKey key = {};
+  key.producer = spec.producer;
+  key.source = spec.source;
+  key.sourceRect = spec.sourceRect;
+  key.recordedRect = spec.recordedRect;
+  key.width = spec.width;
+  key.height = spec.height;
+  key.scale = spec.scale;
+  key.mipmapped = spec.mipmapped;
+  key.alphaOnly = spec.owner != nullptr && spec.owner->isAlphaOnly();
+  key.colorSpace = spec.owner != nullptr ? spec.owner->colorSpace().get() : nullptr;
+  key.renderFlags = spec.renderFlags;
+  key.copyFilterMode = spec.copyFilterMode;
+  key.backingFit = spec.backingFit;
+  return key;
+}
+
 bool FilterWindowCacheKey::operator==(const FilterWindowCacheKey& other) const {
   return producer == other.producer && source == other.source && rect == other.rect &&
          matrix == other.matrix && scale == other.scale &&
@@ -123,26 +141,25 @@ bool FilterEvaluationContext::hasError() const {
 
 FilterWindowKey MakeImageFilterWindowKey(const void* producer, const Image* source,
                                          const Rect& renderBounds, const TPArgs& args) {
-  FilterWindowKey key = {};
-  key.producer = producer;
-  key.source = source;
-  key.sourceRect = renderBounds;
-  key.recordedRect = renderBounds;
+  FilterWindowKey::Spec spec = {};
+  spec.producer = producer;
+  spec.source = source;
+  spec.owner = source;
+  spec.sourceRect = renderBounds;
+  spec.recordedRect = renderBounds;
   auto scaledBounds = renderBounds;
   if (args.drawScale < 1.0f) {
     scaledBounds.scale(args.drawScale, args.drawScale);
   }
   scaledBounds.roundOut();
-  key.width = static_cast<int>(scaledBounds.width());
-  key.height = static_cast<int>(scaledBounds.height());
-  key.scale = args.drawScale;
-  key.mipmapped = args.mipmapped;
-  key.alphaOnly = source != nullptr && source->isAlphaOnly();
-  key.colorSpace = source != nullptr ? source->colorSpace().get() : nullptr;
-  key.renderFlags = args.renderFlags;
-  key.copyFilterMode = FilterMode::Nearest;
-  key.backingFit = args.backingFit;
-  return key;
+  spec.width = static_cast<int>(scaledBounds.width());
+  spec.height = static_cast<int>(scaledBounds.height());
+  spec.scale = args.drawScale;
+  spec.mipmapped = args.mipmapped;
+  spec.renderFlags = args.renderFlags;
+  spec.copyFilterMode = FilterMode::Nearest;
+  spec.backingFit = args.backingFit;
+  return FilterWindowKey::Make(spec);
 }
 
 void ReportFilterError(FilterEvaluationContext* context, const std::string& message) {

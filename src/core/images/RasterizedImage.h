@@ -56,11 +56,6 @@ class RasterizedImage : public Image {
 
   std::shared_ptr<Image> makeRasterized() const override;
 
-  virtual std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
-                                                                  const FPArgs& args) const;
-
-  virtual bool isWindowSamplingInvariant() const;
-
  protected:
   Type type() const override {
     return Type::Rasterized;
