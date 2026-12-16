@@ -4,15 +4,16 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied.  see the License for the specific language governing permissions and
+//  limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -26,15 +27,21 @@
 namespace tgfx {
 namespace {
 
+// A loop carries at most this many slot arguments: ForEnd records which of them changed in a bit
+// mask, and a branch's merge list travels in IfBegin's operand pool.
+constexpr size_t MAX_LOOP_ARGUMENTS = 31;
+
 bool CanAppend(size_t count) {
   return count < static_cast<size_t>(INVALID_VALUE_ID);
 }
 
-// The stage outputs and the framebuffer-fetched destination color are written by the emitter that
-// owns their stage, so an assignment through one of them would bypass the stage contract.
-bool IsReadOnlyRole(IRStageRole role) {
-  return role == IRStageRole::VertexPosition || role == IRStageRole::DestinationColor ||
-         role == IRStageRole::FragmentOutput;
+bool IsSamplerType(SLType type) {
+  return type == SLType::Texture2DSampler || type == SLType::TextureExternalSampler ||
+         type == SLType::Texture2DRectSampler;
+}
+
+std::string SlotLabel(const std::string& debugName, uint32_t slot) {
+  return debugName.empty() ? "slot " + std::to_string(slot) : "the slot '" + debugName + "'";
 }
 
 }  // namespace
@@ -44,41 +51,62 @@ void ProgramIRBuilder::ReportMissing(const char* what) {
 }
 
 uint32_t ProgramIRBuilder::CurrentScope() const {
-  return openBlocks.empty() ? NO_SCOPE : openBlocks.back().index;
+  return openRegions.empty() ? NO_SCOPE : openRegions.back();
 }
 
-bool ProgramIRBuilder::CheckVisible(ValueID id, const char* what) {
+bool ProgramIRBuilder::CheckOperand(ValueID id, const char* what) {
   if (id == INVALID_VALUE_ID || id >= ir.values.size()) {
     MarkFailed(std::string("the ") + what + " was asked for an unknown value");
     return false;
   }
   const auto& value = ir.values[id];
-  // A local or an expression belongs to exactly one stage, and an attribute or a uniform exists in
-  // the interface of the stage that declared it: reading any of them from the other stage would
-  // name something the shader does not carry. A varying, a sampler and a constant serve both.
-  const bool stageBound = !HasNoStorage(value) || value.kind == IRValueKind::Attribute ||
+  // A node belongs to exactly one stage, and an attribute or a uniform exists in the interface of
+  // the stage that declared it: reading any of them from the other stage would name something the
+  // shader does not carry. A varying and a sampler serve both.
+  const bool stageBound = value.kind == IRValueKind::Node || value.kind == IRValueKind::Attribute ||
                           value.kind == IRValueKind::Uniform;
   if (stageBound && value.stage != currentStage) {
-    MarkFailed(std::string("the ") + what + " reads the value '" + value.debugName +
-               "' outside the stage that declared it");
+    MarkFailed(std::string("the ") + what + " reads a value outside the stage that defined it");
     return false;
   }
-  if (HasNoStorage(value) || value.scope == NO_SCOPE) {
+  if (value.scope == NO_SCOPE) {
     return true;
   }
-  for (const auto& open : openBlocks) {
-    if (open.index == value.scope) {
+  for (const auto open : openRegions) {
+    if (open == value.scope) {
       return true;
     }
   }
-  MarkFailed(std::string("the ") + what + " reads the value '" + value.debugName +
-             "' outside the block that owns it");
+  MarkFailed(std::string("the ") + what + " reads a value outside the block that defines it");
   return false;
+}
+
+bool ProgramIRBuilder::CheckType(ValueID id, SLType expected, const char* what) {
+  if (!CheckOperand(id, what)) {
+    return false;
+  }
+  if (ir.values[id].type != expected) {
+    MarkFailed(std::string("the ") + what + " must be " + SLTypeName(expected));
+    return false;
+  }
+  return true;
+}
+
+void ProgramIRBuilder::NoteRead(ValueID id) {
+  if (id >= ir.values.size() || ir.values[id].kind != IRValueKind::Varying) {
+    return;
+  }
+  for (auto& varying : ir.interface.varyings) {
+    if (varying.value == id) {
+      varying.read = true;
+      return;
+    }
+  }
 }
 
 bool ProgramIRBuilder::CheckConditionTest(IRConditionOp op, ValueID left, ValueID right,
                                           const char* what) {
-  if (!CheckVisible(left, what)) {
+  if (!CheckOperand(left, what)) {
     return false;
   }
   if (op == IRConditionOp::GreaterThanZero) {
@@ -92,7 +120,7 @@ bool ProgramIRBuilder::CheckConditionTest(IRConditionOp op, ValueID left, ValueI
     }
     return true;
   }
-  if (!CheckVisible(right, what)) {
+  if (!CheckOperand(right, what)) {
     return false;
   }
   std::string error = {};
@@ -103,62 +131,82 @@ bool ProgramIRBuilder::CheckConditionTest(IRConditionOp op, ValueID left, ValueI
   return true;
 }
 
-ValueID ProgramIRBuilder::CreateValue(SLType type, Precision precision, IRValueKind kind,
-                                      std::string debugName) {
+uint32_t ProgramIRBuilder::AppendOperands(const std::vector<ValueID>& operands) {
+  auto& pool =
+      currentStage == ShaderStage::Vertex ? ir.vertex.operandPool : ir.fragment.operandPool;
+  const auto offset = static_cast<uint32_t>(pool.size());
+  pool.insert(pool.end(), operands.begin(), operands.end());
+  return offset;
+}
+
+ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type,
+                                       const std::vector<ValueID>& operands, uint32_t aux,
+                                       Precision precision, std::string debugName) {
   if (Failed()) {
     return INVALID_VALUE_ID;
   }
-  if (!CanAppend(ir.values.size())) {
+  auto& stage = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
+  if (!CanAppend(stage.nodes.size()) || !CanAppend(ir.values.size())) {
     MarkFailed("the IR value table is full");
     return INVALID_VALUE_ID;
   }
-  // An expression carries a name for the dump only: it expands in place, nothing resolves it by
-  // name, and the body planner names its locals independently of it. A storage-backed value's name
-  // is the key InternValue resolves by, and two of them sharing a name is a legal local
-  // declaration the body planner renames apart.
-  const bool namedStorage = !debugName.empty() && kind != IRValueKind::Expr;
+  IRNode node = {};
+  node.kind = kind;
+  node.type = type;
+  node.operandOffset = AppendOperands(operands);
+  node.operandCount = static_cast<uint8_t>(operands.size());
+  node.aux = aux;
+  const auto nodeIndex = static_cast<uint32_t>(stage.nodes.size());
+  stage.nodes.push_back(node);
   IRValue value = {};
-  value.id = static_cast<ValueID>(ir.values.size());
   value.type = type;
   value.precision = precision;
-  value.kind = kind;
+  value.kind = IRValueKind::Node;
+  value.node = nodeIndex;
   value.stage = currentStage;
-  value.debugName = debugName;
   value.scope = CurrentScope();
-  const auto id = value.id;
-  ir.values.push_back(std::move(value));
-  if (namedStorage) {
-    valuesByName.emplace(debugName, id);
+  const auto id = static_cast<ValueID>(ir.values.size());
+  ir.values.push_back(value);
+  if (!debugName.empty()) {
+    ir.debugNames[id] = std::move(debugName);
   }
   return id;
 }
 
-ValueID ProgramIRBuilder::InternValue(const std::string& name, SLType type, Precision precision,
-                                      IRValueKind kind) {
-  if (name.empty()) {
-    return CreateValue(type, precision, kind);
+uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, const std::vector<ValueID>& operands,
+                                         uint32_t aux) {
+  auto& stage = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
+  if (!CanAppend(stage.nodes.size())) {
+    MarkFailed("the IR node table is full");
+    return INVALID_NODE;
   }
-  const auto found = valuesByName.find(name);
-  if (found != valuesByName.end()) {
-    auto& value = ir.values[found->second];
-    if (value.kind != kind) {
-      MarkFailed("the name '" + name + "' already belongs to another kind of value");
-      return INVALID_VALUE_ID;
-    }
-    if (!HasNoStorage(value) && value.stage != currentStage) {
-      MarkFailed("the name '" + name + "' already belongs to a value the other stage created");
-      return INVALID_VALUE_ID;
-    }
-    if (value.type == SLType::Void && type != SLType::Void) {
-      value.type = type;
-    } else if (type != SLType::Void && value.type != type) {
-      MarkFailed("the name '" + name + "' is registered twice with different types");
-      return INVALID_VALUE_ID;
-    }
-    return found->second;
-  }
-  return CreateValue(type, precision, kind, name);
+  IRNode node = {};
+  node.kind = kind;
+  node.operandOffset = AppendOperands(operands);
+  node.operandCount = static_cast<uint8_t>(operands.size());
+  node.aux = aux;
+  const auto nodeIndex = static_cast<uint32_t>(stage.nodes.size());
+  stage.nodes.push_back(node);
+  return nodeIndex;
 }
+
+// ── Interface declarations ────────────────────────────────────────────────────────────────────
+
+namespace {
+
+ValueID AppendInterfaceValue(ProgramIR& ir, IRValueKind kind, SLType type, Precision precision,
+                             ShaderStage stage) {
+  IRValue value = {};
+  value.type = type;
+  value.precision = precision;
+  value.kind = kind;
+  value.stage = stage;
+  const auto id = static_cast<ValueID>(ir.values.size());
+  ir.values.push_back(value);
+  return id;
+}
+
+}  // namespace
 
 ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   if (Failed()) {
@@ -170,19 +218,15 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
         MarkFailed("attribute '" + attribute.name + "' is declared twice with different types");
         return INVALID_VALUE_ID;
       }
-      return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Attribute);
+      return existing.value;
     }
   }
-  const auto precision = attribute.precision;
-  const auto id = InternValue(attribute.name, attribute.type, precision, IRValueKind::Attribute);
-  if (id == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  attribute.location = nextAttributeLocation++;
-  attribute.value = id;
   // An attribute exists in the vertex stage's input interface whatever stage is emitting when the
   // declaration is recorded: the fragment stage has no attribute inputs to read it from.
-  ir.values[id].stage = ShaderStage::Vertex;
+  const auto id = AppendInterfaceValue(ir, IRValueKind::Attribute, attribute.type,
+                                       attribute.precision, ShaderStage::Vertex);
+  attribute.location = nextAttributeLocation++;
+  attribute.value = id;
   ir.interface.attributes.push_back(std::move(attribute));
   return id;
 }
@@ -197,14 +241,11 @@ ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
         MarkFailed("varying '" + varying.name + "' is declared twice with different types");
         return INVALID_VALUE_ID;
       }
-      return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Varying);
+      return existing.value;
     }
   }
-  const auto precision = varying.precision;
-  const auto id = InternValue(varying.name, varying.type, precision, IRValueKind::Varying);
-  if (id == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
+  const auto id =
+      AppendInterfaceValue(ir, IRValueKind::Varying, varying.type, varying.precision, currentStage);
   varying.location = nextVaryingLocation++;
   varying.value = id;
   ir.interface.varyings.push_back(std::move(varying));
@@ -247,7 +288,7 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
                  "' is registered twice with different types or counts");
       return INVALID_VALUE_ID;
     }
-    return InternValue(existing.name, existing.type, existing.precision, IRValueKind::Uniform);
+    return existing.value;
   }
   if (uniform.count == 0) {
     MarkFailed("the uniform '" + uniform.name + "' declares a zero element count");
@@ -285,16 +326,13 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
     MarkFailed("the uniform '" + uniform.name + "' does not fit before the block wraps");
     return INVALID_VALUE_ID;
   }
-  const auto id = InternValue(uniform.name, uniform.type, uniform.precision, IRValueKind::Uniform);
-  if (id == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  cursor = uniform.offset + uniform.size;
-  uniform.value = id;
   // The uniform's stage is the declaration's, not the emitter's: a program-level uniform such as
   // RTAdjust is declared before the vertex stage starts emitting, and its value must still read as
   // a vertex-stage resource.
-  ir.values[id].stage = uniform.stage;
+  const auto id = AppendInterfaceValue(ir, IRValueKind::Uniform, uniform.type, uniform.precision,
+                                       uniform.stage);
+  cursor = uniform.offset + uniform.size;
+  uniform.value = id;
   auto& block = EnsureUniformBlock(uniform.stage, uniform.binding);
   block.size = Std140AlignUp(cursor, 16);
   ir.interface.uniforms.push_back(std::move(uniform));
@@ -329,226 +367,15 @@ ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
         MarkFailed("sampler '" + sampler.name + "' is declared twice with different types");
         return INVALID_VALUE_ID;
       }
-      return InternValue(existing.name, existing.type, Precision::Default, IRValueKind::Sampler);
+      return existing.value;
     }
   }
-  const auto id = InternValue(sampler.name, sampler.type, Precision::Default, IRValueKind::Sampler);
-  if (id == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
+  const auto id = AppendInterfaceValue(ir, IRValueKind::Sampler, sampler.type, Precision::Default,
+                                       currentStage);
   sampler.binding = nextSamplerBinding++;
   sampler.value = id;
   ir.interface.samplers.push_back(std::move(sampler));
   return id;
-}
-
-ValueID ProgramIRBuilder::AddExpr(IRExpr expr, const std::string& debugName) {
-  if (Failed()) {
-    return INVALID_VALUE_ID;
-  }
-  if (!CanAppend(ir.exprs.size())) {
-    MarkFailed("the IR expression table is full");
-    return INVALID_VALUE_ID;
-  }
-  const auto result = CreateValue(expr.type, Precision::High, IRValueKind::Expr, debugName);
-  if (result == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  expr.id = static_cast<ExprID>(ir.exprs.size());
-  ir.values[result].definingExpr = expr.id;
-  ir.exprs.push_back(std::move(expr));
-  return result;
-}
-
-ValueID ProgramIRBuilder::Anchor(ValueID expression, const std::string& name) {
-  if (Failed() || expression == INVALID_VALUE_ID) {
-    return expression;
-  }
-  const auto& source = ir.values[expression];
-  const auto anchored = CreateValue(source.type, source.precision, IRValueKind::Local, name);
-  if (anchored == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  Assign({anchored}, expression);
-  return Failed() ? INVALID_VALUE_ID : anchored;
-}
-
-ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
-  const auto result = AddExpr(IRExpr(SLType::Float, FloatConstantData{FloatBits(value)}));
-  if (result != INVALID_VALUE_ID) {
-    ir.values[result].kind = IRValueKind::Constant;
-    ir.values[result].precision = precision;
-  }
-  return result;
-}
-
-ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
-  const auto result = AddExpr(IRExpr(SLType::Int, IntConstantData{static_cast<uint32_t>(value)}));
-  if (result != INVALID_VALUE_ID) {
-    ir.values[result].kind = IRValueKind::Constant;
-    ir.values[result].precision = Precision::High;
-  }
-  return result;
-}
-
-ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, const SwizzleMask& mask,
-                                        std::string debugName) {
-  if (!CheckVisible(source, "swizzle")) {
-    return INVALID_VALUE_ID;
-  }
-  SLType type = SLType::Void;
-  std::string error = {};
-  if (!TypeCheckSwizzle(ir.values[source].type, mask, &type, &error)) {
-    MarkFailed(std::move(error));
-    return INVALID_VALUE_ID;
-  }
-  return AddExpr(IRExpr(type, SwizzleData{source, mask}), debugName);
-}
-
-ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
-                                        std::string debugName) {
-  if (!CheckVisible(source, "swizzle")) {
-    return INVALID_VALUE_ID;
-  }
-  SwizzleMask mask = {};
-  if (!ParseSwizzleMask(swizzle, &mask)) {
-    MarkFailed("a swizzle spelling must select one to four components");
-    return INVALID_VALUE_ID;
-  }
-  return CreateSwizzle(source, mask, std::move(debugName));
-}
-
-ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID>& args) {
-  std::vector<SLType> operandTypes = {};
-  for (const auto argument : args) {
-    if (!CheckVisible(argument, "construct operand")) {
-      return INVALID_VALUE_ID;
-    }
-    operandTypes.push_back(ir.values[argument].type);
-  }
-  std::string error = {};
-  if (!TypeCheckConstruct(type, operandTypes, &error)) {
-    MarkFailed(std::move(error));
-    return INVALID_VALUE_ID;
-  }
-  // The slice is spelled into the pool after the expression exists, so an AddExpr failure leaves
-  // no orphaned operands behind.
-  const auto poolOffset = ir.operandPool.size();
-  const auto result = AddExpr(IRExpr(type, ConstructData{static_cast<uint32_t>(poolOffset),
-                                                         static_cast<uint8_t>(args.size())}),
-                              std::string());
-  if (result == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  ir.operandPool.insert(ir.operandPool.end(), args.begin(), args.end());
-  return result;
-}
-
-ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID right,
-                                       std::string debugName) {
-  if (!CheckVisible(left, "binary left operand") || !CheckVisible(right, "binary right operand")) {
-    return INVALID_VALUE_ID;
-  }
-  SLType type = SLType::Void;
-  std::string error = {};
-  if (!TypeCheckBinary(op, ir.values[left].type, ir.values[right].type, &type, &error)) {
-    MarkFailed(std::move(error));
-    return INVALID_VALUE_ID;
-  }
-  return AddExpr(IRExpr(type, BinaryData{op, {left, right}}), debugName);
-}
-
-ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& args,
-                                     std::string debugName) {
-  if (Failed()) {
-    return INVALID_VALUE_ID;
-  }
-  const auto* desc = FindOperator(op);
-  if (desc == nullptr) {
-    MarkFailed("a call names an operator the manifest does not carry");
-    return INVALID_VALUE_ID;
-  }
-  // A vertex-stage operator's body is printed into the vertex shell alone and a fragment-stage
-  // operator's into the fragment shell alone, so a call from the other stage would name a function
-  // the shader does not carry. The check runs both ways.
-  const bool vertexOperator = desc->stage == OperatorStage::Vertex;
-  const auto expectedStage = vertexOperator ? ShaderStage::Vertex : ShaderStage::Fragment;
-  if (currentStage != expectedStage) {
-    MarkFailed("the operator '" + std::string(desc->debugName) + "' belongs to the " +
-               (vertexOperator ? "vertex" : "fragment") + " stage");
-    return INVALID_VALUE_ID;
-  }
-  std::vector<SLType> argTypes = {};
-  for (const auto argument : args) {
-    if (!CheckVisible(argument, "call argument")) {
-      return INVALID_VALUE_ID;
-    }
-    argTypes.push_back(ir.values[argument].type);
-  }
-  std::string error = {};
-  if (!TypeCheckCall(*desc, argTypes, &error)) {
-    MarkFailed(std::move(error));
-    return INVALID_VALUE_ID;
-  }
-  // The slice is spelled into the pool after the expression exists, so an AddExpr failure leaves
-  // no orphaned operands behind.
-  const auto poolOffset = ir.operandPool.size();
-  const auto result = AddExpr(
-      IRExpr(desc->returnType,
-             CallData{op, static_cast<uint32_t>(poolOffset), static_cast<uint8_t>(args.size())}),
-      std::move(debugName));
-  if (result == INVALID_VALUE_ID) {
-    return INVALID_VALUE_ID;
-  }
-  ir.operandPool.insert(ir.operandPool.end(), args.begin(), args.end());
-  return Anchor(result);
-}
-
-namespace {
-/// The spelling the IR value and the text printers carry for one builtin. The per-language
-/// spelling table arrives with the backend traits; for now every text language uses the GL name.
-const char* BuiltinSpelling(IRBuiltin builtin) {
-  switch (builtin) {
-    case IRBuiltin::FragCoord:
-      return "gl_FragCoord";
-  }
-  return "";
-}
-}  // namespace
-
-ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
-  if (builtin != IRBuiltin::FragCoord) {
-    MarkFailed("a builtin read names a builtin the IR does not carry");
-    return INVALID_VALUE_ID;
-  }
-  if (currentStage != ShaderStage::Fragment) {
-    MarkFailed("a builtin read belongs to the fragment stage");
-    return INVALID_VALUE_ID;
-  }
-  return AddExpr(IRExpr(SLType::Float4, BuiltinData{builtin}), BuiltinSpelling(builtin));
-}
-
-ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
-                                              std::string debugName) {
-  if (currentStage != ShaderStage::Fragment) {
-    MarkFailed("an implicit-lod texture read belongs to the fragment stage");
-    return INVALID_VALUE_ID;
-  }
-  if (!CheckVisible(sampler, "texture read sampler") ||
-      !CheckVisible(coordinate, "texture read coordinate")) {
-    return INVALID_VALUE_ID;
-  }
-  SLType type = SLType::Void;
-  std::string error = {};
-  if (!TypeCheckSample(ir.values[sampler].type, ir.values[coordinate].type, &type, &error)) {
-    MarkFailed(std::move(error));
-    return INVALID_VALUE_ID;
-  }
-  // The name lands on the local the read is anchored into, which is the value every later
-  // reference spells; the expression behind it expands nowhere.
-  return Anchor(
-      AddExpr(IRExpr(type, SampleData{{sampler, coordinate}, ir.values[sampler].type}), debugName),
-      debugName);
 }
 
 ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {
@@ -578,8 +405,147 @@ const UniformIR* ProgramIRBuilder::FindUniformByValue(ValueID id) const {
   return nullptr;
 }
 
+// ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
+
+ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
+  return AddValueNode(IRNodeKind::ConstFloat, SLType::Float, {}, FloatBits(value), precision, {});
+}
+
+ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
+  return AddValueNode(IRNodeKind::ConstInt, SLType::Int, {}, static_cast<uint32_t>(value),
+                      Precision::High, {});
+}
+
+ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, const SwizzleMask& mask,
+                                        std::string debugName) {
+  if (!CheckOperand(source, "swizzle")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckSwizzle(ir.values[source].type, mask, &type, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Swizzle, type, {source}, PackSwizzleMask(mask), Precision::High,
+                      std::move(debugName));
+}
+
+ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
+                                        std::string debugName) {
+  SwizzleMask mask = {};
+  if (!ParseSwizzleMask(swizzle, &mask)) {
+    MarkFailed("a swizzle spelling must select one to four components");
+    return INVALID_VALUE_ID;
+  }
+  return CreateSwizzle(source, mask, std::move(debugName));
+}
+
+ValueID ProgramIRBuilder::CreateConstruct(SLType type, const std::vector<ValueID>& args) {
+  std::vector<SLType> operandTypes = {};
+  operandTypes.reserve(args.size());
+  for (const auto argument : args) {
+    if (!CheckOperand(argument, "construct operand")) {
+      return INVALID_VALUE_ID;
+    }
+    operandTypes.push_back(ir.values[argument].type);
+  }
+  std::string error = {};
+  if (!TypeCheckConstruct(type, operandTypes, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Construct, type, args, 0, Precision::High, {});
+}
+
+ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID right,
+                                       std::string debugName) {
+  if (!CheckOperand(left, "binary left operand") || !CheckOperand(right, "binary right operand")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckBinary(op, ir.values[left].type, ir.values[right].type, &type, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Binary, type, {left, right}, static_cast<uint32_t>(op),
+                      Precision::High, std::move(debugName));
+}
+
+ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& args,
+                                     std::string debugName) {
+  if (Failed()) {
+    return INVALID_VALUE_ID;
+  }
+  const auto* desc = FindOperator(op);
+  if (desc == nullptr) {
+    MarkFailed("a call names an operator the manifest does not carry");
+    return INVALID_VALUE_ID;
+  }
+  // A vertex-stage operator's body is printed into the vertex shell alone and a fragment-stage
+  // operator's into the fragment shell alone, so a call from the other stage would name a function
+  // the shader does not carry. The check runs both ways.
+  const bool vertexOperator = desc->stage == OperatorStage::Vertex;
+  const auto expectedStage = vertexOperator ? ShaderStage::Vertex : ShaderStage::Fragment;
+  if (currentStage != expectedStage) {
+    MarkFailed("the operator '" + std::string(desc->debugName) + "' belongs to the " +
+               (vertexOperator ? "vertex" : "fragment") + " stage");
+    return INVALID_VALUE_ID;
+  }
+  std::vector<SLType> argTypes = {};
+  argTypes.reserve(args.size());
+  for (const auto argument : args) {
+    if (!CheckOperand(argument, "call argument")) {
+      return INVALID_VALUE_ID;
+    }
+    argTypes.push_back(ir.values[argument].type);
+  }
+  std::string error = {};
+  if (!TypeCheckCall(*desc, argTypes, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Call, desc->returnType, args, static_cast<uint32_t>(op),
+                      Precision::High, std::move(debugName));
+}
+
+ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
+  if (builtin != IRBuiltin::FragCoord) {
+    MarkFailed("a builtin read names a builtin the IR does not carry");
+    return INVALID_VALUE_ID;
+  }
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("a builtin read belongs to the fragment stage");
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Builtin, SLType::Float4, {}, static_cast<uint32_t>(builtin),
+                      Precision::High, "gl_FragCoord");
+}
+
+ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
+                                              std::string debugName) {
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("an implicit-lod texture read belongs to the fragment stage");
+    return INVALID_VALUE_ID;
+  }
+  if (!CheckOperand(sampler, "texture read sampler") ||
+      !CheckOperand(coordinate, "texture read coordinate")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckSample(ir.values[sampler].type, ir.values[coordinate].type, &type, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Sample, type, {sampler, coordinate},
+                      static_cast<uint32_t>(ir.values[sampler].type), Precision::High,
+                      std::move(debugName));
+}
+
 ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
-  if (!CheckVisible(array, "array element array") || !CheckVisible(index, "array element index")) {
+  if (!CheckOperand(array, "array element array") || !CheckOperand(index, "array element index")) {
     return INVALID_VALUE_ID;
   }
   const auto* uniform = FindUniformByValue(array);
@@ -593,88 +559,298 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
   }
   // A compile-time index is checked here. A runtime one (a loop counter) cannot be, so the shader
   // reads whatever the loop bound allows.
-  const auto& indexValue = ir.values[index];
-  if (indexValue.kind == IRValueKind::Constant && indexValue.definingExpr < ir.exprs.size()) {
-    if (const auto* constant = ExprData<IntConstantData>(ir.exprs[indexValue.definingExpr])) {
-      if (constant->bits >= uniform->count) {
-        MarkFailed("an array element index is outside the uniform array");
-        return INVALID_VALUE_ID;
-      }
+  const auto* indexNode = ir.NodeOf(index);
+  if (indexNode != nullptr && indexNode->kind == IRNodeKind::ConstInt) {
+    if (indexNode->aux >= uniform->count) {
+      MarkFailed("an array element index is outside the uniform array");
+      return INVALID_VALUE_ID;
     }
   }
-  return AddExpr(IRExpr(uniform->type, IndexData{{array, index}}), std::string());
+  return AddValueNode(IRNodeKind::Index, uniform->type, {array, index}, 0, Precision::High, {});
 }
 
-void ProgramIRBuilder::SetStage(ShaderStage stage) {
-  // A loop belongs to one stage's list, so a switch inside a loop body would leave the begin and
-  // the end in different lists. Refusing it here keeps every loop paired at all times.
-  if (!openBlocks.empty()) {
-    MarkFailed("the stage cannot change inside a loop or a branch");
-    return;
+ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
+  if (!CheckOperand(source, "conversion source")) {
+    return INVALID_VALUE_ID;
   }
-  if (Failed()) {
-    return;
+  if (ir.values[source].type == target) {
+    return source;
   }
-  currentStage = stage;
+  std::string error = {};
+  if (!TypeCheckConvert(ir.values[source].type, target, &error)) {
+    MarkFailed(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Convert, target, {source}, 0, Precision::High, {});
 }
 
-void ProgramIRBuilder::MarkStageRole(ValueID value, IRStageRole role) {
+ValueID ProgramIRBuilder::ReadDestinationColor() {
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("the framebuffer color belongs to the fragment stage");
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::ReadDestinationColor, SLType::Float4, {}, 0, Precision::High,
+                      "tgfx_FragColor");
+}
+
+// ── Slots ─────────────────────────────────────────────────────────────────────────────────────
+
+ProgramIRBuilder::SlotID ProgramIRBuilder::CreateSlot(SLType type, std::string debugName) {
   if (Failed()) {
+    return 0;
+  }
+  if (IsSamplerType(type) || type == SLType::Void) {
+    MarkFailed(std::string("a slot cannot hold ") + SLTypeName(type));
+    return 0;
+  }
+  Slot slot = {};
+  slot.type = type;
+  const auto width = SLTypeComponentCount(type);
+  slot.width = width == 0 ? 1 : static_cast<uint8_t>(width);
+  slot.debugName = std::move(debugName);
+  slots.push_back(std::move(slot));
+  return static_cast<SlotID>(slots.size() - 1);
+}
+
+ValueID ProgramIRBuilder::ValueOf(const SlotState& state, SLType type, uint8_t width) {
+  bool same = true;
+  for (uint8_t component = 1; component < width; ++component) {
+    same = same && state.components[component] == state.components[0];
+  }
+  if (same) {
+    return state.components[0];
+  }
+  std::vector<ValueID> operands(state.components, state.components + width);
+  return CreateConstruct(type, operands);
+}
+
+ValueID ProgramIRBuilder::ReadSlot(SlotID slot) {
+  if (Failed() || slot >= slots.size()) {
+    MarkFailed("a read names a slot the program does not carry");
+    return INVALID_VALUE_ID;
+  }
+  const auto& entry = slots[slot];
+  const uint8_t required = static_cast<uint8_t>((1u << entry.width) - 1u);
+  if ((entry.state.assignedMask & required) != required) {
+    std::string missing = {};
+    for (uint8_t component = 0; component < entry.width; ++component) {
+      if ((entry.state.assignedMask & (1u << component)) == 0) {
+        missing += "xyzw"[component];
+      }
+    }
+    MarkFailed(SlotLabel(entry.debugName, slot) + std::string(" is read before its component ") +
+               missing + " is assigned");
+    return INVALID_VALUE_ID;
+  }
+  return ValueOf(entry.state, entry.type, entry.width);
+}
+
+void ProgramIRBuilder::AssignSlot(SlotID slot, ValueID value) {
+  if (Failed() || slot >= slots.size()) {
+    MarkFailed("an assignment names a slot the program does not carry");
     return;
   }
-  if (value == INVALID_VALUE_ID || value >= ir.values.size()) {
-    MarkFailed("a stage role was marked on an invalid value");
+  auto& entry = slots[slot];
+  if (!CheckType(value, entry.type, "assignment source")) {
     return;
   }
-  // A stage owns one value per role. Two values carrying one role would both print to the same
-  // stage target and the second store would silently overwrite the first, so the duplicate is
-  // refused where the role is assigned rather than where the writes later collide.
-  if (role != IRStageRole::None) {
-    const auto stage = ir.values[value].stage;
-    for (const auto& existing : ir.values) {
-      if (existing.id != value && existing.stage == stage && existing.role == role) {
-        MarkFailed("the stage already has a value with this role");
+  for (uint8_t component = 0; component < entry.width; ++component) {
+    entry.state.components[component] = value;
+  }
+  entry.state.assignedMask = static_cast<uint8_t>((1u << entry.width) - 1u);
+  for (auto& open : openIfs) {
+    open.dirty[slot] = 1;
+  }
+  for (auto& open : openLoops) {
+    open.dirty[slot] = 1;
+  }
+}
+
+void ProgramIRBuilder::AssignSlotComponent(SlotID slot, const SwizzleMask& mask, ValueID value) {
+  if (Failed() || slot >= slots.size()) {
+    MarkFailed("an assignment names a slot the program does not carry");
+    return;
+  }
+  auto& entry = slots[slot];
+  if (mask.count == 0 || mask.count > 4) {
+    MarkFailed("a component assignment selects one to four components");
+    return;
+  }
+  for (size_t index = 0; index < mask.count; ++index) {
+    if (mask.components[index] >= entry.width) {
+      MarkFailed(SlotLabel(entry.debugName, slot) + " has no component the assignment selects");
+      return;
+    }
+    for (size_t other = index + 1; other < mask.count; ++other) {
+      if (mask.components[index] == mask.components[other]) {
+        MarkFailed("an assignment writes one component twice");
         return;
       }
     }
   }
-  ir.values[value].role = role;
+  const auto componentType = VectorTypeOf(FamilyOf(entry.type), mask.count);
+  if (!CheckType(value, componentType, "component assignment source")) {
+    return;
+  }
+  if (mask.count == 1) {
+    entry.state.components[mask.components[0]] = value;
+    entry.state.assignedMask |= static_cast<uint8_t>(1u << mask.components[0]);
+  } else {
+    // Several components take one value: the source carries exactly the selected width, so each
+    // selected component reads its own part through a selection of the source.
+    for (size_t index = 0; index < mask.count; ++index) {
+      const auto component = mask.components[index];
+      SwizzleMask pick = {};
+      pick.count = 1;
+      pick.components[0] = static_cast<uint8_t>(index);
+      entry.state.components[component] = CreateSwizzle(value, pick);
+      entry.state.assignedMask |= static_cast<uint8_t>(1u << component);
+    }
+  }
+  for (auto& open : openIfs) {
+    open.dirty[slot] = 1;
+  }
+  for (auto& open : openLoops) {
+    open.dirty[slot] = 1;
+  }
 }
 
+// ── Effects ───────────────────────────────────────────────────────────────────────────────────
+
+void ProgramIRBuilder::StoreColorOutput(ValueID src) {
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("the color output is written from the vertex stage");
+    return;
+  }
+  if (!CheckType(src, SLType::Float4, "color output source")) {
+    return;
+  }
+  if (!outputSwizzle.empty()) {
+    src = CreateSwizzle(src, outputSwizzle);
+    if (src == INVALID_VALUE_ID) {
+      return;
+    }
+  }
+  AddEffectNode(IRNodeKind::StoreColorOutput, {src}, 0);
+}
+
+void ProgramIRBuilder::StorePosition(ValueID src) {
+  if (currentStage != ShaderStage::Vertex) {
+    MarkFailed("the clip-space position is written from the fragment stage");
+    return;
+  }
+  if (!CheckType(src, SLType::Float4, "clip-space position source")) {
+    return;
+  }
+  AddEffectNode(IRNodeKind::StorePosition, {src}, 0);
+}
+
+void ProgramIRBuilder::StoreVarying(ValueID varying, ValueID src) {
+  if (currentStage != ShaderStage::Vertex) {
+    MarkFailed("a varying is only written from the vertex stage");
+    return;
+  }
+  if (!CheckOperand(varying, "varying store") || !CheckOperand(src, "varying source")) {
+    return;
+  }
+  if (ir.values[varying].kind != IRValueKind::Varying) {
+    MarkFailed("a varying store targets a value that is not a varying");
+    return;
+  }
+  if (ir.values[varying].type != ir.values[src].type) {
+    MarkFailed("a varying store writes a value of another type");
+    return;
+  }
+  for (auto& declaration : ir.interface.varyings) {
+    if (declaration.value == varying) {
+      declaration.stored = true;
+    }
+  }
+  AddEffectNode(IRNodeKind::StoreVarying, {varying, src}, 0);
+}
+
+void ProgramIRBuilder::CreateDiscard(ValueID condition) {
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("a discard belongs to the fragment stage");
+    return;
+  }
+  if (!CheckOperand(condition, "discard condition")) {
+    return;
+  }
+  const auto type = ir.values[condition].type;
+  if (type != SLType::Float3 && type != SLType::Float4) {
+    MarkFailed("a discard condition must be a three or four component float value");
+    return;
+  }
+  AddEffectNode(IRNodeKind::Discard, {condition}, 0);
+}
+
+void ProgramIRBuilder::CreateDiscardWhen(ValueID condition) {
+  CreateDiscardWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
+}
+
+void ProgramIRBuilder::CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID right) {
+  if (currentStage != ShaderStage::Fragment) {
+    MarkFailed("a conditional discard belongs to the fragment stage");
+    return;
+  }
+  if (!CheckConditionTest(op, left, right, "conditional discard test")) {
+    return;
+  }
+  std::vector<ValueID> operands = {left};
+  if (op != IRConditionOp::GreaterThanZero) {
+    operands.push_back(right);
+  }
+  AddEffectNode(IRNodeKind::DiscardWhen, operands, static_cast<uint32_t>(op));
+}
+
+void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
+  CreateBreakWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
+}
+
+void ProgramIRBuilder::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right) {
+  if (openLoops.empty()) {
+    MarkFailed("a break has no open loop to leave");
+    return;
+  }
+  if (!CheckConditionTest(op, left, right, "conditional break test")) {
+    return;
+  }
+  std::vector<ValueID> operands = {left};
+  if (op != IRConditionOp::GreaterThanZero) {
+    operands.push_back(right);
+  }
+  // The break leaves the loop with what each carried slot holds at this point, so the node records
+  // one exit value per loop argument.
+  auto& loop = openLoops.back();
+  for (const auto slot : loop.argSlots) {
+    operands.push_back(ValueOf(slots[slot].state, slots[slot].type, slots[slot].width));
+  }
+  const auto node = AddEffectNode(IRNodeKind::BreakWhen, operands, static_cast<uint32_t>(op));
+  if (node != INVALID_NODE) {
+    loop.breakNodes.push_back(node);
+  }
+}
+
+// ── Control ───────────────────────────────────────────────────────────────────────────────────
+
 bool ProgramIRBuilder::CheckLoopStep(ValueID step, std::string* error) const {
-  const auto& value = ir.values[step];
-  if (value.type != SLType::Int || value.definingExpr == INVALID_EXPR_ID) {
-    *error = "a loop step must be an int constant so termination can be proven";
+  if (step == INVALID_VALUE_ID || step >= ir.values.size()) {
+    *error = "a loop step must be a positive int constant so termination can be proven";
     return false;
   }
-  const auto* constant = std::get_if<IntConstantData>(&ir.exprs[value.definingExpr].data);
-  if (constant == nullptr) {
-    *error = "a loop step must be an int constant so termination can be proven";
+  const auto* node = ir.NodeOf(step);
+  if (node == nullptr || node->kind != IRNodeKind::ConstInt) {
+    *error = "a loop step must be a positive int constant so termination can be proven";
     return false;
   }
   // Zero never advances and a negative step only decreases the counter under a <= test, so both
-  // run forever once the body is entered and IR has no break to leave early.
-  if (constant->bits == 0 || (constant->bits & 0x80000000u) != 0) {
+  // run forever once the body is entered.
+  if (node->aux == 0 || (node->aux & 0x80000000u) != 0) {
     *error = "a loop step must be a positive int constant";
     return false;
   }
   return true;
-}
-
-bool ProgramIRBuilder::WritesLoopCounter(ValueID value) const {
-  if (value == INVALID_VALUE_ID) {
-    return false;
-  }
-  for (const auto& open : openBlocks) {
-    if (open.kind != IRStatementKind::ForLoopBegin) {
-      continue;
-    }
-    const auto& statements = ir.StatementsOf(open.stage);
-    if (open.index < statements.size() && statements[open.index].loopCounter == value) {
-      return true;
-    }
-  }
-  return false;
 }
 
 ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step,
@@ -682,8 +858,8 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
   if (Failed()) {
     return INVALID_VALUE_ID;
   }
-  if (!CheckVisible(init, "loop initial value") || !CheckVisible(bound, "loop bound") ||
-      !CheckVisible(step, "loop step")) {
+  if (!CheckOperand(init, "loop initial value") || !CheckOperand(bound, "loop bound") ||
+      !CheckOperand(step, "loop step")) {
     return INVALID_VALUE_ID;
   }
   std::string error = {};
@@ -697,29 +873,266 @@ ValueID ProgramIRBuilder::BeginForLoop(ValueID init, ValueID bound, ValueID step
     MarkFailed(std::move(stepError));
     return INVALID_VALUE_ID;
   }
-  auto& statements = ir.StatementsOf(currentStage);
-  if (!CanAppend(statements.size())) {
-    MarkFailed("the IR statement table is full");
+
+  OpenLoop loop = {};
+  loop.saved.reserve(slots.size());
+  for (const auto& slot : slots) {
+    loop.saved.push_back(slot.state);
+    loop.dirty.push_back(0);
+    const uint8_t required = static_cast<uint8_t>((1u << slot.width) - 1u);
+    if ((slot.state.assignedMask & required) == required) {
+      loop.argSlots.push_back(static_cast<SlotID>(loop.saved.size() - 1));
+    }
+  }
+  if (loop.argSlots.size() > MAX_LOOP_ARGUMENTS) {
+    MarkFailed("a loop carries more slots than one program may");
     return INVALID_VALUE_ID;
   }
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::ForLoopBegin;
-  statement.loopInit = init;
-  statement.loopBound = bound;
-  statement.loopStep = step;
-  const auto beginIndex = static_cast<uint32_t>(statements.size());
-  statements.push_back(std::move(statement));
-  openBlocks.push_back({currentStage, beginIndex, IRStatementKind::ForLoopBegin});
-  // The counter is created inside its own loop, so the body reads it by id and a reference from
-  // outside the loop cannot name it at all.
-  const auto counter = CreateValue(SLType::Int, Precision::High, IRValueKind::Local, counterName);
+
+  std::vector<ValueID> headerOperands = {init, bound, step};
+  const auto beginNode = AddEffectNode(IRNodeKind::ForBegin, {}, 0);
+  if (beginNode == INVALID_NODE) {
+    return INVALID_VALUE_ID;
+  }
+  loop.beginNode = beginNode;
+  openRegions.push_back(beginNode);
+
+  const auto counter =
+      AddValueNode(IRNodeKind::LoopCounter, SLType::Int, {}, 0, Precision::High, counterName);
   if (counter == INVALID_VALUE_ID) {
-    openBlocks.pop_back();
-    statements.pop_back();
+    openRegions.pop_back();
     return INVALID_VALUE_ID;
   }
-  statements[beginIndex].loopCounter = counter;
+
+  // Every slot that had a definition when the loop opened becomes a loop argument, so a read
+  // inside the body sees the value of the previous iteration without the builder knowing yet
+  // whether the body writes it. The header's operand list is filled in once the arguments exist.
+  auto& list = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
+  for (const auto slot : loop.argSlots) {
+    auto& entry = slots[slot];
+    const auto initial = ValueOf(entry.state, entry.type, entry.width);
+    if (initial == INVALID_VALUE_ID) {
+      openRegions.pop_back();
+      return INVALID_VALUE_ID;
+    }
+    const auto arg = AddValueNode(IRNodeKind::LoopArg, entry.type, {initial}, 0, Precision::High,
+                                  entry.debugName);
+    if (arg == INVALID_VALUE_ID) {
+      openRegions.pop_back();
+      return INVALID_VALUE_ID;
+    }
+    list.nodes[ir.values[arg].node].temp = nextTemp++;
+    for (uint8_t component = 0; component < entry.width; ++component) {
+      entry.state.components[component] = arg;
+    }
+    loop.argInitials.push_back(initial);
+    loop.argTemps.push_back(list.nodes[ir.values[arg].node].temp);
+    headerOperands.push_back(arg);
+  }
+  auto& begin = list.nodes[beginNode];
+  begin.operandOffset = AppendOperands(headerOperands);
+  begin.operandCount = static_cast<uint8_t>(headerOperands.size());
+  openLoops.push_back(std::move(loop));
   return counter;
+}
+
+void ProgramIRBuilder::EndForLoop() {
+  if (Failed() || openLoops.empty()) {
+    if (!Failed()) {
+      MarkFailed("a for loop end has no matching begin");
+    }
+    return;
+  }
+  auto loop = std::move(openLoops.back());
+  openLoops.pop_back();
+  openRegions.pop_back();
+
+  std::vector<ValueID> yields = {};
+  uint32_t changedMask = 0;
+  std::vector<std::pair<size_t, ValueID>> results = {};
+  for (size_t index = 0; index < loop.argSlots.size(); ++index) {
+    const auto slot = loop.argSlots[index];
+    auto& entry = slots[slot];
+    const uint8_t required = static_cast<uint8_t>((1u << entry.width) - 1u);
+    if (loop.dirty[slot] == 0) {
+      yields.push_back(loop.argInitials[index]);
+      continue;
+    }
+    if ((entry.state.assignedMask & required) != required) {
+      MarkFailed(
+          SlotLabel(entry.debugName, slot) +
+          " is only partly assigned inside the loop and has no value when it runs zero times");
+      return;
+    }
+    const auto yield = ValueOf(entry.state, entry.type, entry.width);
+    if (yield == INVALID_VALUE_ID) {
+      return;
+    }
+    yields.push_back(yield);
+    changedMask |= 1u << index;
+    results.emplace_back(index, yield);
+  }
+  // A slot with no definition when the loop opened and one written inside it has no value when the
+  // loop runs zero times.
+  for (size_t slot = 0; slot < slots.size(); ++slot) {
+    if (loop.dirty[slot] == 0 || std::find(loop.argSlots.begin(), loop.argSlots.end(),
+                                           static_cast<SlotID>(slot)) != loop.argSlots.end()) {
+      continue;
+    }
+    MarkFailed(SlotLabel(slots[slot].debugName, static_cast<SlotID>(slot)) +
+               " is first assigned inside the loop and has no value when it runs zero times");
+    return;
+  }
+
+  AddEffectNode(IRNodeKind::ForEnd, yields, changedMask);
+  if (Failed()) {
+    return;
+  }
+
+  // The loop's result for a changed argument is what the slot holds on every path out: the value
+  // it entered with when the loop ran zero times, the last yield when it ran out, and what each
+  // break left behind.
+  auto& list = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
+  for (const auto& [index, yield] : results) {
+    const auto slot = loop.argSlots[index];
+    auto& entry = slots[slot];
+    std::vector<ValueID> operands = {loop.argInitials[index], yield};
+    for (const auto breakNode : loop.breakNodes) {
+      const auto& node = list.nodes[breakNode];
+      // A break's operands are its test, then one exit value per loop argument.
+      const size_t testCount =
+          static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
+      operands.push_back(OperandsOf(list, node)[testCount + index]);
+    }
+    const auto result =
+        AddValueNode(IRNodeKind::LoopResult, entry.type, operands, static_cast<uint32_t>(index),
+                     Precision::High, entry.debugName);
+    if (result == INVALID_VALUE_ID) {
+      return;
+    }
+    list.nodes[ir.values[result].node].temp = loop.argTemps[index];
+    for (uint8_t component = 0; component < entry.width; ++component) {
+      entry.state.components[component] = result;
+    }
+  }
+  // An argument the body never changed reads as the value it entered with, and a slot the body
+  // never touched keeps its state.
+  for (size_t slot = 0; slot < slots.size(); ++slot) {
+    if (loop.dirty[slot] != 0) {
+      continue;
+    }
+    slots[slot].state = loop.saved[slot];
+  }
+}
+
+bool ProgramIRBuilder::BeginIf(IRConditionOp op, ValueID left, ValueID right) {
+  if (Failed()) {
+    return false;
+  }
+  if (!CheckConditionTest(op, left, right, "branch test")) {
+    return false;
+  }
+  OpenIf branch = {};
+  branch.saved.reserve(slots.size());
+  branch.savedValues.reserve(slots.size());
+  for (const auto& slot : slots) {
+    branch.saved.push_back(slot.state);
+    const uint8_t required = static_cast<uint8_t>((1u << slot.width) - 1u);
+    branch.savedValues.push_back((slot.state.assignedMask & required) == required
+                                     ? ValueOf(slot.state, slot.type, slot.width)
+                                     : INVALID_VALUE_ID);
+    branch.dirty.push_back(0);
+  }
+  if (Failed()) {
+    return false;
+  }
+  std::vector<ValueID> operands = {left};
+  if (op != IRConditionOp::GreaterThanZero) {
+    operands.push_back(right);
+  }
+  const auto beginNode = AddEffectNode(IRNodeKind::IfBegin, operands, static_cast<uint32_t>(op));
+  if (beginNode == INVALID_NODE) {
+    return false;
+  }
+  branch.beginNode = beginNode;
+  openRegions.push_back(beginNode);
+  openIfs.push_back(std::move(branch));
+  return true;
+}
+
+void ProgramIRBuilder::EndIf() {
+  if (Failed() || openIfs.empty()) {
+    if (!Failed()) {
+      MarkFailed("a branch end has no matching begin");
+    }
+    return;
+  }
+  auto branch = std::move(openIfs.back());
+  openIfs.pop_back();
+  openRegions.pop_back();
+
+  std::vector<ValueID> elseValues = {};
+  std::vector<ValueID> thenValues = {};
+  std::vector<size_t> mergedSlots = {};
+  for (size_t slot = 0; slot < slots.size(); ++slot) {
+    if (branch.dirty[slot] == 0) {
+      continue;
+    }
+    auto& entry = slots[slot];
+    const uint8_t required = static_cast<uint8_t>((1u << entry.width) - 1u);
+    if (branch.savedValues[slot] == INVALID_VALUE_ID) {
+      MarkFailed(
+          SlotLabel(entry.debugName, static_cast<SlotID>(slot)) +
+          " is first assigned inside the branch and has no value when the branch is skipped");
+      return;
+    }
+    if ((entry.state.assignedMask & required) != required) {
+      MarkFailed(SlotLabel(entry.debugName, static_cast<SlotID>(slot)) +
+                 " is only partly assigned inside the branch and has no value when the branch is "
+                 "skipped");
+      return;
+    }
+    const auto thenValue = ValueOf(entry.state, entry.type, entry.width);
+    if (thenValue == INVALID_VALUE_ID) {
+      return;
+    }
+    elseValues.push_back(branch.savedValues[slot]);
+    thenValues.push_back(thenValue);
+    mergedSlots.push_back(slot);
+  }
+  if (Failed()) {
+    return;
+  }
+
+  // The end node carries what the branch left in each changed slot, and the merges that follow it
+  // carry both sides. The begin node learns its merges here, so a printer can declare each merge's
+  // variable ahead of the branch.
+  AddEffectNode(IRNodeKind::IfEnd, thenValues, 0);
+  if (Failed()) {
+    return;
+  }
+  auto& list = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
+  auto& begin = list.nodes[branch.beginNode];
+  const auto existing = OperandsOf(list, begin);
+  std::vector<ValueID> all(existing.begin(), existing.end());
+  all.insert(all.end(), elseValues.begin(), elseValues.end());
+  begin.operandOffset = AppendOperands(all);
+  begin.operandCount = static_cast<uint8_t>(all.size());
+
+  for (size_t index = 0; index < mergedSlots.size(); ++index) {
+    const auto slot = mergedSlots[index];
+    auto& entry = slots[slot];
+    const auto merge =
+        AddValueNode(IRNodeKind::IfMerge, entry.type, {elseValues[index], thenValues[index]}, 0,
+                     Precision::High, entry.debugName);
+    if (merge == INVALID_VALUE_ID) {
+      return;
+    }
+    list.nodes[ir.values[merge].node].temp = nextTemp++;
+    for (uint8_t component = 0; component < entry.width; ++component) {
+      entry.state.components[component] = merge;
+    }
+  }
 }
 
 ProgramIRBuilder::ForScope::ForScope(ProgramIRBuilder* builder, ValueID init, ValueID bound,
@@ -734,30 +1147,6 @@ ProgramIRBuilder::ForScope::~ForScope() {
   }
 }
 
-void ProgramIRBuilder::EndForLoop() {
-  if (Failed()) {
-    return;
-  }
-  if (openBlocks.empty()) {
-    MarkFailed("a for loop end has no matching begin");
-    return;
-  }
-  if (openBlocks.back().kind != IRStatementKind::ForLoopBegin) {
-    MarkFailed("a for loop end has no matching begin");
-    return;
-  }
-  const auto loopStage = openBlocks.back().stage;
-  auto& statements = ir.StatementsOf(loopStage);
-  if (!CanAppend(statements.size())) {
-    MarkFailed("the IR statement table is full");
-    return;
-  }
-  openBlocks.pop_back();
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::ForLoopEnd;
-  statements.push_back(std::move(statement));
-}
-
 ProgramIRBuilder::IfScope::IfScope(ProgramIRBuilder* builder, IRConditionOp op, ValueID left,
                                    ValueID right)
     : builder(builder) {
@@ -770,271 +1159,21 @@ ProgramIRBuilder::IfScope::~IfScope() {
   }
 }
 
-bool ProgramIRBuilder::BeginIf(IRConditionOp op, ValueID left, ValueID right) {
-  if (Failed()) {
-    return false;
+void ProgramIRBuilder::SetStage(ShaderStage stage) {
+  // A region belongs to one stage's list, so a switch inside it would leave its begin and its end
+  // in different lists. Refusing it here keeps every region paired at all times.
+  if (!openRegions.empty()) {
+    MarkFailed("the stage cannot change inside a loop or a branch");
+    return;
   }
-  if (!CheckConditionTest(op, left, right, "branch test")) {
-    return false;
-  }
-  auto& statements = ir.StatementsOf(currentStage);
-  if (!CanAppend(statements.size())) {
-    MarkFailed("the IR statement table is full");
-    return false;
-  }
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::IfBegin;
-  statement.condOp = op;
-  statement.src = left;
-  statement.condRight = right;
-  openBlocks.push_back(
-      {currentStage, static_cast<uint32_t>(statements.size()), IRStatementKind::IfBegin});
-  statements.push_back(std::move(statement));
-  return true;
-}
-
-void ProgramIRBuilder::EndIf() {
   if (Failed()) {
     return;
   }
-  if (openBlocks.empty() || openBlocks.back().kind != IRStatementKind::IfBegin) {
-    MarkFailed("a branch end has no matching begin");
-    return;
-  }
-  const auto branchStage = openBlocks.back().stage;
-  auto& statements = ir.StatementsOf(branchStage);
-  if (!CanAppend(statements.size())) {
-    MarkFailed("the IR statement table is full");
-    return;
-  }
-  openBlocks.pop_back();
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::IfEnd;
-  statements.push_back(std::move(statement));
-}
-
-ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
-  if (!CheckVisible(source, "conversion source")) {
-    return INVALID_VALUE_ID;
-  }
-  if (ir.values[source].type == target) {
-    return source;
-  }
-  std::string error = {};
-  if (!TypeCheckConvert(ir.values[source].type, target, &error)) {
-    MarkFailed(std::move(error));
-    return INVALID_VALUE_ID;
-  }
-  return AddExpr(IRExpr(target, ConvertData{source}), std::string());
-}
-
-void ProgramIRBuilder::Assign(LValue dst, ValueID src) {
-  if (Failed()) {
-    return;
-  }
-  if (!CheckVisible(dst.base, "assignment destination") ||
-      !CheckVisible(src, "assignment source")) {
-    return;
-  }
-  const auto role = ir.values[dst.base].role;
-  if (IsReadOnlyRole(role)) {
-    MarkFailed("an assignment cannot write a stage output");
-    return;
-  }
-  // A uniform, an attribute, a varying and a constant are interface values: the shell declares
-  // them and the body only reads. A store to one would print as an assignment to a declaration the
-  // stage does not own.
-  if (ir.values[dst.base].kind != IRValueKind::Local) {
-    MarkFailed("an assignment targets a value that is not a local");
-    return;
-  }
-  // The counter is the loop's own state: a body store to it changes the iteration count or never
-  // terminates, and no backend prints a phi for it.
-  if (WritesLoopCounter(dst.base)) {
-    MarkFailed("an assignment writes a loop counter");
-    return;
-  }
-  std::string error = {};
-  if (!TypeCheckAssign(ir.values[dst.base].type, dst.swizzle, ir.values[src].type, &error)) {
-    MarkFailed(std::move(error));
-    return;
-  }
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::Assign;
-  statement.dst = std::move(dst);
-  statement.src = src;
-  ir.StatementsOf(currentStage).push_back(std::move(statement));
+  currentStage = stage;
 }
 
 void ProgramIRBuilder::SetOutputSwizzle(std::string swizzle) {
   outputSwizzle = std::move(swizzle);
-}
-
-void ProgramIRBuilder::StoreOutput(ValueID dst, ValueID src) {
-  if (Failed()) {
-    return;
-  }
-  if (!CheckVisible(dst, "output store destination") || !CheckVisible(src, "output store source")) {
-    return;
-  }
-  const auto role = ir.values[dst].role;
-  if (role == IRStageRole::FragmentOutput) {
-    if (currentStage != ShaderStage::Fragment) {
-      MarkFailed("the fragment color output is written from the vertex stage");
-      return;
-    }
-    if (!outputSwizzle.empty()) {
-      src = CreateSwizzle(src, outputSwizzle);
-      if (src == INVALID_VALUE_ID) {
-        return;
-      }
-    }
-  } else if (role == IRStageRole::VertexPosition) {
-    if (currentStage != ShaderStage::Vertex) {
-      MarkFailed("the clip-space position is written from the fragment stage");
-      return;
-    }
-  } else if (role == IRStageRole::DestinationColor) {
-    // The shell binds and writes the framebuffer fetch; a body store would target a declaration the
-    // stage does not own, and the plain assign below would let it through.
-    MarkFailed("the fetched destination color is read only");
-    return;
-  }
-  if (role != IRStageRole::FragmentOutput && role != IRStageRole::VertexPosition) {
-    // A value without a stage-output role has no framebuffer target, so the write is an ordinary
-    // local store and passes the same checks Assign enforces instead of bypassing them.
-    if (ir.values[dst].kind != IRValueKind::Local) {
-      MarkFailed("an output store without a stage role targets a value that is not a local");
-      return;
-    }
-    if (WritesLoopCounter(dst)) {
-      MarkFailed("an output store writes a loop counter");
-      return;
-    }
-  }
-  // The role decides where the write lands. A value without a stage-output role has no
-  // framebuffer target, so the write is an ordinary local store; treating it as an output is
-  // what let a program ship with no color write at all.
-  const bool isStageOutput =
-      role == IRStageRole::FragmentOutput || role == IRStageRole::VertexPosition;
-  std::string shapeError = {};
-  const SwizzleMask wholeValue = {};
-  if (!TypeCheckAssign(ir.values[dst].type, wholeValue, ir.values[src].type, &shapeError)) {
-    MarkFailed("an output store writes a value of another type: " + shapeError);
-    return;
-  }
-  IRStatement statement = {};
-  statement.kind = isStageOutput ? IRStatementKind::StoreOutput : IRStatementKind::Assign;
-  statement.dst.base = dst;
-  statement.src = src;
-  ir.StatementsOf(currentStage).push_back(std::move(statement));
-}
-
-void ProgramIRBuilder::CreateDiscard(ValueID condition) {
-  if (Failed()) {
-    return;
-  }
-  if (!CheckVisible(condition, "discard condition")) {
-    return;
-  }
-  if (currentStage != ShaderStage::Fragment) {
-    MarkFailed("a discard belongs to the fragment stage");
-    return;
-  }
-  const auto conditionType = ir.values[condition].type;
-  if (conditionType != SLType::Float3 && conditionType != SLType::Float4) {
-    MarkFailed("a discard condition must be a three or four component float value");
-    return;
-  }
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::Discard;
-  statement.src = condition;
-  ir.StatementsOf(currentStage).push_back(std::move(statement));
-}
-
-void ProgramIRBuilder::CreateDiscardWhen(ValueID condition) {
-  CreateDiscardWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
-}
-
-void ProgramIRBuilder::CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID right) {
-  if (Failed()) {
-    return;
-  }
-  if (currentStage != ShaderStage::Fragment) {
-    MarkFailed("a conditional discard belongs to the fragment stage");
-    return;
-  }
-  if (!CheckConditionTest(op, left, right, "conditional discard test")) {
-    return;
-  }
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::DiscardWhen;
-  statement.condOp = op;
-  statement.src = left;
-  statement.condRight = right;
-  ir.StatementsOf(currentStage).push_back(std::move(statement));
-}
-
-void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
-  CreateBreakWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
-}
-
-void ProgramIRBuilder::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right) {
-  if (Failed()) {
-    return;
-  }
-  bool insideLoop = false;
-  for (const auto& open : openBlocks) {
-    insideLoop = insideLoop || open.kind == IRStatementKind::ForLoopBegin;
-  }
-  if (!insideLoop) {
-    MarkFailed("a break has no open loop to leave");
-    return;
-  }
-  if (!CheckConditionTest(op, left, right, "conditional break test")) {
-    return;
-  }
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::BreakWhen;
-  statement.condOp = op;
-  statement.src = left;
-  statement.condRight = right;
-  ir.StatementsOf(currentStage).push_back(std::move(statement));
-}
-
-void ProgramIRBuilder::StoreVarying(LValue dst, ValueID src) {
-  if (Failed()) {
-    return;
-  }
-  // The stage rule comes first: a varying store from the fragment stage is the more specific
-  // mistake, and the operands are usually vertex values whose stage error would mask it.
-  if (currentStage != ShaderStage::Vertex) {
-    MarkFailed("a varying is only written from the vertex stage");
-    return;
-  }
-  if (!CheckVisible(dst.base, "varying store") || !CheckVisible(src, "varying source")) {
-    return;
-  }
-  if (ir.values[dst.base].kind != IRValueKind::Varying) {
-    MarkFailed("a varying store targets a value that is not a varying");
-    return;
-  }
-  if (dst.swizzle.count != 0) {
-    // The text shells and the SPIR-V builder write a varying as one interface value; a component
-    // store would need a second lowering path and currently has no caller.
-    MarkFailed("a varying store cannot write a component selection");
-    return;
-  }
-  std::string shapeError = {};
-  if (!TypeCheckAssign(ir.values[dst.base].type, dst.swizzle, ir.values[src].type, &shapeError)) {
-    MarkFailed("a varying store writes a value of another type: " + shapeError);
-    return;
-  }
-  IRStatement statement = {};
-  statement.kind = IRStatementKind::StoreVarying;
-  statement.dst = std::move(dst);
-  statement.src = src;
-  ir.StatementsOf(currentStage).push_back(std::move(statement));
 }
 
 }  // namespace tgfx
