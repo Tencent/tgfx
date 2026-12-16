@@ -583,14 +583,9 @@ static bool HasSubCellScaleCoverage(const std::vector<float>& scales, const Tile
   return false;
 }
 
-// What the sub-cells of a zoom-grid cell show: covered by a tree level or another scale, missed by
-// both, or a mix of the two.
-struct CellCoverage {
-  bool hasCovered = false;
-  bool hasUncovered = false;
-};
-
-static CellCoverage GetCellCoverage(std::vector<TreeLevelCoverage>* coverages,
+// Returns true when any sub-cell of the zoom-grid cell has neither a tree level nor a fallback
+// scale covering it.
+static bool CellHasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
                                     const std::vector<float>& scales, const TilePool* tilePool,
                                     float zoomScale, const std::pair<int, int>& grid, int tileSize,
                                     const Rect& renderRect) {
@@ -598,7 +593,6 @@ static CellCoverage GetCellCoverage(std::vector<TreeLevelCoverage>* coverages,
   auto originY = static_cast<float>(grid.second * tileSize);
   auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
   auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
-  CellCoverage result = {};
   for (int gridY = 0; gridY < gridCount; gridY++) {
     for (int gridX = 0; gridX < gridCount; gridX++) {
       auto subCellRect =
@@ -607,18 +601,13 @@ static CellCoverage GetCellCoverage(std::vector<TreeLevelCoverage>* coverages,
       if (!subCellRect.intersect(renderRect)) {
         continue;
       }
-      if (FindFinestCoverage(coverages, subCellRect, tileSize) != nullptr ||
-          HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
-        result.hasCovered = true;
-      } else {
-        result.hasUncovered = true;
-      }
-      if (result.hasCovered && result.hasUncovered) {
-        return result;
+      if (FindFinestCoverage(coverages, subCellRect, tileSize) == nullptr &&
+          !HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
+        return true;
       }
     }
   }
-  return result;
+  return false;
 }
 
 struct RefineCandidate {
@@ -1756,27 +1745,19 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
         hasZoomBlurTiles = true;
       }
       std::vector<Rect> uncoveredRects = {};
-      std::vector<Rect> requiredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        auto coverage = GetCellCoverage(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
-                                        _tileSize, renderRect);
-        if (coverage.hasUncovered) {
+        if (CellHasUncoveredSubCell(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
+                                    _tileSize, renderRect)) {
           uncoveredRects.push_back(gridRect);
-        }
-        // A cell with no coverage at all would show the background for every sub-cell, so Smooth
-        // always rasterizes its base tile; a cell that already shows a fallback can wait for budget.
-        if (!coverage.hasCovered) {
-          requiredRects.push_back(gridRect);
         }
       }
       // Pass 1: cells without any fallback are rasterized with the coarsest level, because it needs
       // the fewest tiles: the cost of a tile is dominated by the layers it intersects rather than by
-      // its area, and a large layer is drawn again for every tile it reaches. Fast spends the same
-      // budget it uses for pass 2, so a zoom that uncovers more cells than the budget allows leaves
-      // the ones it skips with the tile of an earlier scale, or with the background where there is
-      // none. Smooth draws the cells without any coverage in this frame regardless of the budget, so
-      // they never show the background, while a cell with a partial fallback stays optional.
+      // its area, and a large layer is drawn again for every tile it reaches. Smooth draws all of
+      // them in this frame regardless of the budget, or a cell would keep showing a partial fallback
+      // or the background. Fast spends the same budget it uses for pass 2, so a zoom that uncovers
+      // more cells than the budget allows leaves the ones it skips to their fallback or background.
       if (!uncoveredRects.empty() && !coverages.empty()) {
         auto& coarsest = coverages.back();
         auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
@@ -1786,26 +1767,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
           }
           refineBudget -=
               static_cast<int>(rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true));
-        } else if (requiredRects.empty()) {
-          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true);
         } else {
-          auto requiredCells = CollectMissingTreeTiles(coarsest, requiredRects, _tileSize);
-          std::unordered_set<size_t> requiredIndices = {};
-          requiredIndices.reserve(requiredCells.size());
-          for (auto& cell : requiredCells) {
-            requiredIndices.insert(coarsest.indexOf(cell.first, cell.second));
-          }
-          std::vector<std::pair<int, int>> optionalCells = {};
-          requiredCells.clear();
-          for (auto& cell : cells) {
-            if (requiredIndices.count(coarsest.indexOf(cell.first, cell.second)) > 0) {
-              requiredCells.push_back(cell);
-            } else {
-              optionalCells.push_back(cell);
-            }
-          }
-          rasterizeTreeTiles(surface, optionalCells, &coarsest, tileTasks, true);
-          rasterizeTreeTiles(surface, requiredCells, &coarsest, tileTasks, true, true);
+          rasterizeTreeTiles(surface, cells, &coarsest, tileTasks, true, true);
         }
       }
       // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels
@@ -2201,10 +2164,6 @@ void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector
             [](const DrawTask& a, const DrawTask& b) { return a.sourceIndex() < b.sourceIndex(); });
   auto canvas = surface->getCanvas();
   AutoCanvasRestore autoRestore(canvas);
-  if (autoClear) {
-    // A cell the frame leaves unpainted must show the background, not the previous frame.
-    canvas->clear(_backgroundColor);
-  }
   Paint paint = {};
   paint.setAntiAlias(false);
   if (autoClear) {
