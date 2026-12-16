@@ -29,8 +29,7 @@ namespace {
 // outlives the inputs that point into it.
 StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::string_view body) {
   interface->attributes.push_back({"aPosition", SLType::Float2, Precision::High, 0, 0});
-  interface->varyings.push_back(
-      {"vColor", SLType::Float4, Precision::High, 0, true, false, false, 1});
+  interface->varyings.push_back({"vColor", SLType::Float4, Precision::High, 0, true, 1});
   interface->uniforms.push_back(
       {"Matrix", SLType::Float3x3, Precision::High, ShaderStage::Vertex, 1});
   interface->uniforms.push_back(

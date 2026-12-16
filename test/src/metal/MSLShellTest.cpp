@@ -30,10 +30,8 @@ namespace {
 StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::string_view body,
                             bool readsDestinationColor) {
   interface->attributes.push_back({"aPosition", SLType::Float2, Precision::High, 0, 0});
-  interface->varyings.push_back(
-      {"uvCoord", SLType::Float2, Precision::High, 0, false, 1};
-  interface->varyings.push_back(
-      {"vTexSubset", SLType::Float4, Precision::High, 1, true, 2};
+  interface->varyings.push_back({"uvCoord", SLType::Float2, Precision::High, 0, false, 1});
+  interface->varyings.push_back({"vTexSubset", SLType::Float4, Precision::High, 1, true, 2});
   interface->uniforms.push_back(
       {"Matrix", SLType::Float3x3, Precision::High, ShaderStage::Vertex, 1});
   interface->uniforms.push_back(
