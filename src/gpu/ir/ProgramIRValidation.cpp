@@ -624,6 +624,24 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
   return true;
 }
 
+/// Whether the node reads a texture. A sample does, and so does a call that passes a sampler: the
+/// operator's module may sample with implicit lod, and the IR does not record what a module body
+/// does.
+bool ReadsATexture(const ProgramIR& program, const StageIR& stage, const IRNode& node) {
+  if (node.kind == IRNodeKind::Sample) {
+    return true;
+  }
+  if (node.kind != IRNodeKind::Call) {
+    return false;
+  }
+  for (const auto operand : OperandsOf(stage, node)) {
+    if (operand < program.values.size() && SLTypeInfoOf(program.values[operand].type).sampler) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
@@ -654,6 +672,34 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   }
   return ValidateStage(program, ShaderStage::Vertex, error) &&
          ValidateStage(program, ShaderStage::Fragment, error);
+}
+
+bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
+  if (error == nullptr) {
+    return false;
+  }
+  error->clear();
+  for (const auto which : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    const auto& stage = program.Stage(which);
+    // Only a branch counts: a loop whose bounds are constants or uniforms, which is what every
+    // loop header carries, stays uniform. So one counter of open branches is the whole state.
+    size_t openBranches = 0;
+    for (size_t index = 0; index < stage.nodes.size(); ++index) {
+      const auto& node = stage.nodes[index];
+      if (node.kind == IRNodeKind::IfBegin) {
+        ++openBranches;
+      }
+      if (openBranches > 0 && ReadsATexture(program, stage, node)) {
+        return Fail(error, NodeLabel(index, node) +
+                               " reads a texture inside a branch, which WebGPU forbids: read it "
+                               "before the branch and use the value inside it");
+      }
+      if (node.kind == IRNodeKind::IfEnd && openBranches > 0) {
+        --openBranches;
+      }
+    }
+  }
+  return true;
 }
 
 }  // namespace tgfx

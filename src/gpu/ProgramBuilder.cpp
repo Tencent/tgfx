@@ -358,6 +358,12 @@ bool ProgramBuilder::emitAndInstallProcessors() {
     LOGE("ProgramBuilder: %s", validationError.c_str());
     return false;
   }
+  const auto* caps = getContext()->shaderCaps();
+  if (caps != nullptr && caps->requiresUniformControlFlow &&
+      !ValidateUniformControlFlow(programIR.IR(), &validationError)) {
+    LOGE("ProgramBuilder: %s", validationError.c_str());
+    return false;
+  }
   if (dumpIdentity != nullptr) {
     ShaderDump::DumpIR(*dumpIdentity, DumpProgramIR(programIR.IR()));
   }
